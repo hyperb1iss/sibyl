@@ -659,12 +659,14 @@ async def test_purge_due_deleted_raw_captures_deletes_due_rows(
 
     purged = await purge_due_deleted_raw_captures(now=now)
 
-    assert len(purged) == 2
-    assert purged[0]["uuid"]
+    assert purged == 2
     query, params = client.calls[0]
+    # One statement deletes the due captures and parks a receipt for each.
+    assert "INSERT INTO pending_purge_receipts" in query
     assert "DELETE FROM raw_captures" in query
     assert "deleted_at != NONE" in query
     assert "purge_after <= $now" in query
+    assert "RETURN $before.uuid AS uuid" in query
     assert params["now"] == now
 
 

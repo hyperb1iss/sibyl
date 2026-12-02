@@ -159,13 +159,14 @@ CONTENT_TABLES = (
     "reflection_supersessions",
     "net_messages",
     "net_threads",
+    "pending_purge_receipts",
     EMBEDDING_STATES_TABLE,
     EMBEDDING_DEPLOYMENT_TABLE,
     RAW_EMBEDDING_REFUSALS_TABLE,
     *RAW_LEXICAL_TABLES,
     RAW_LEXICAL_STATE_TABLE,
 )
-CONTENT_SCHEMA_CURRENT_VERSION = 61
+CONTENT_SCHEMA_CURRENT_VERSION = 62
 CONTENT_SCHEMA_NAME = "content"
 _SCHEMA_CHECK_BATCH_SIZE = 128
 _CONTENT_MEMORY_SCOPE_VALUES = tuple(scope.value for scope in MemoryScope)
@@ -213,6 +214,9 @@ CONTENT_REFLECTION_SUPERSESSION_DEFINITIONS = (
     _SCHEMA_DIR / "37_reflection_supersessions.surql"
 ).read_text(encoding="utf-8")
 CONTENT_NET_DEFINITIONS = (_SCHEMA_DIR / "38_net.surql").read_text(encoding="utf-8")
+CONTENT_PENDING_PURGE_RECEIPT_DEFINITIONS = (
+    _SCHEMA_DIR / "39_pending_purge_receipts.surql"
+).read_text(encoding="utf-8")
 CONTENT_SCHEMA_DEFINITIONS = (
     _load_schema_file("10_tables.surql")
     + "\n"
@@ -220,6 +224,7 @@ CONTENT_SCHEMA_DEFINITIONS = (
     + "\n"
     + CONTENT_REFLECTION_SUPERSESSION_DEFINITIONS
     + CONTENT_NET_DEFINITIONS
+    + CONTENT_PENDING_PURGE_RECEIPT_DEFINITIONS
     + EMBEDDING_STATE_DEFINITIONS
     + EMBEDDING_DEPLOYMENT_DEFINITIONS
     + RAW_EMBEDDING_REFUSAL_DEFINITIONS
@@ -365,6 +370,7 @@ ALTER TABLE IF EXISTS dream_source_cursors PERMISSIONS NONE;
 ALTER TABLE IF EXISTS reflection_supersessions PERMISSIONS NONE;
 ALTER TABLE IF EXISTS net_messages PERMISSIONS NONE;
 ALTER TABLE IF EXISTS net_threads PERMISSIONS NONE;
+ALTER TABLE IF EXISTS pending_purge_receipts PERMISSIONS NONE;
 ALTER TABLE IF EXISTS embedding_states PERMISSIONS NONE;
 ALTER TABLE IF EXISTS embedding_deployment PERMISSIONS NONE;
 ALTER TABLE IF EXISTS raw_embedding_refusals PERMISSIONS NONE;
@@ -1354,6 +1360,11 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
                 "DEFINE FIELD OVERWRITE kind ON net_messages TYPE string "
                 "ASSERT $value IN ['message', 'decision', 'event']",
             ),
+        ),
+        SchemaMigration(
+            version=62,
+            name="content_pending_purge_receipts",
+            statements=tuple(split_statements(CONTENT_PENDING_PURGE_RECEIPT_DEFINITIONS)),
         ),
     )
 

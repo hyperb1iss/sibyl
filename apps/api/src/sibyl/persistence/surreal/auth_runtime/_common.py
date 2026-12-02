@@ -988,9 +988,16 @@ async def _log_audit_event(
     organization_id: UUID | None,
     request: Request | None,
     details: SurrealRecord,
+    audit_id: str | None = None,
 ) -> str | None:
+    """Write one audit event and return its id, or None when a transient fault skipped it.
+
+    A caller-chosen ``audit_id`` names a single receipt: a retry that finds it
+    already written returns the id without writing a second one.
+    """
     now = _utcnow()
-    audit_id = str(uuid4())
+    explicit_id = audit_id is not None
+    audit_id = audit_id or str(uuid4())
     record = {
         "uuid": audit_id,
         "user_id": _uuid_str(user_id),
@@ -1003,6 +1010,12 @@ async def _log_audit_event(
         "updated_at": now,
     }
     try:
+        if explicit_id and _normalize_records(
+            await client.execute_query(
+                "SELECT uuid FROM audit_logs WHERE uuid = $uuid LIMIT 1;", uuid=audit_id
+            )
+        ):
+            return audit_id
         await client.execute_query("CREATE audit_logs CONTENT $record;", record=record)
     except Exception as exc:
         if _is_transient_connection_error(exc):
