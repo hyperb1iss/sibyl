@@ -791,7 +791,8 @@ unless an admin turns its automatic backups off in its backup settings. An organ
 once every person in it has account deletion pending; its bots do not keep it on the schedule. Under
 Redis coordination the API and workers run as separate processes, so scheduled backups run only once
 `SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names a store they all share; without one, the
-scheduler logs a warning and schedules none.
+scheduler logs a warning and schedules none, and creating a backup returns 409
+`backup_archive_store_not_shared`.
 
 | Variable                             | Default            | Description                                                                           |
 | ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |

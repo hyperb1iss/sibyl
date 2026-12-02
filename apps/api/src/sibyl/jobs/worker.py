@@ -23,6 +23,7 @@ from arq.connections import RedisSettings
 from arq.cron import cron
 from arq.jobs import Job
 
+from sibyl.backup_archives import SHARED_ARCHIVE_STORE_REMEDIATION, backup_archives_shared
 from sibyl.config import settings
 
 # Import job functions from their modules
@@ -267,33 +268,17 @@ def _parse_cron_schedule(schedule: str) -> dict[str, int | set[int] | None]:
     }
 
 
-def _backup_archives_are_shared() -> bool:
-    """Whether every process of this deployment writes backups to one store.
-
-    A single process always does. Under Redis coordination the API and the
-    workers run apart, usually in separate pods, and the default backup_dir
-    is each one's own home directory: a worker would write archives the API
-    cannot serve, onto disk a restart discards. Only an S3 archive URL or a
-    backup_dir someone configured counts there.
-    """
-    if settings.resolved_coordination_backend != "redis":
-        return True
-    return bool(settings.backup_archive_url) or "backup_dir" in settings.model_fields_set
-
-
 def get_schedule_specs() -> list[ScheduleSpec]:
     """Build the schedule definitions shared by Redis and local runtimes."""
     schedule_specs: list[ScheduleSpec] = []
 
-    if settings.backup_enabled and not _backup_archives_are_shared():
+    if settings.backup_enabled and not backup_archives_shared():
         log.warning(
             "scheduled_backups_off_without_shared_archive_store",
             message=(
                 "Scheduled backups are off: with Redis coordination every API and worker "
-                "process must share one archive store. Set SIBYL_BACKUP_ARCHIVE_URL to an "
-                "S3 prefix, or SIBYL_BACKUP_DIR to a volume every process mounts (Helm: "
-                "backend.backupArchives). Set SIBYL_BACKUP_ENABLED=false if backups are "
-                "handled outside Sibyl."
+                f"process must share one archive store. {SHARED_ARCHIVE_STORE_REMEDIATION} "
+                "Set SIBYL_BACKUP_ENABLED=false if backups are handled outside Sibyl."
             ),
         )
     elif settings.backup_enabled:

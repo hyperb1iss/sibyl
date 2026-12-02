@@ -75,7 +75,8 @@ backend:
   # use a dedicated claim or S3. SIBYL_BACKUP_FREE_SPACE_RESERVE_MB (via
   # backend.env, default 512) stays free on a claim for receipts. With Redis
   # coordination and no archive store at all (no url, no claim here or for
-  # receipts), scheduled backups do not run and the worker logs why.
+  # receipts), scheduled backups do not run, creating one is refused, and the
+  # worker logs why.
   backupArchives:
     # -- Amazon S3 location, s3://bucket[/prefix][?region=name], using the
     # pod's AWS identity like receipts. Use a prefix apart from receipts.

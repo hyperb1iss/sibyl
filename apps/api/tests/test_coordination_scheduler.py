@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from sibyl import backup_archives
 from sibyl.config import Settings
 from sibyl.coordination._local import scheduler as local_scheduler
 from sibyl.coordination._local.scheduler import LocalScheduler
@@ -70,9 +71,9 @@ def _backup_specs_under(
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(
-        worker_module, "settings", Settings(_env_file=None, store="surreal", **overrides)
-    )
+    process_settings = Settings(_env_file=None, store="surreal", **overrides)
+    monkeypatch.setattr(worker_module, "settings", process_settings)
+    monkeypatch.setattr(backup_archives, "settings", process_settings)
     warning = MagicMock()
     monkeypatch.setattr(worker_module.log, "warning", warning)
     names = {spec.name for spec in worker_module.get_schedule_specs()}
