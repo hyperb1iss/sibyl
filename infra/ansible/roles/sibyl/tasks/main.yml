@@ -176,34 +176,55 @@
       {{ sibyl_backend_mounts.rc == 0 and '/home/sibyl/.sibyl' not in
       sibyl_backend_mounts.stdout.split() }}
 
-- name: Stop the old backend so its state is final
-  ansible.builtin.command:
-    argv: [docker, stop, sibyl-backend]
+- name: Carry the old backend's state onto the host
   when: sibyl_carry_state | bool
-  notify: Restart sibyl
+  block:
+    - name: Stop the old backend so its state is final
+      ansible.builtin.command:
+        argv: [docker, stop, sibyl-backend]
 
-- name: Copy the old backend's state onto the host
-  ansible.builtin.command:
-    argv:
-      - docker
-      - cp
-      - sibyl-backend:/home/sibyl/.sibyl/.
-      - "{{ sibyl_dir }}/state/"
-  register: sibyl_state_carried
-  when: sibyl_carry_state | bool
-  # A container whose API never started has no ~/.sibyl to carry.
-  changed_when: sibyl_state_carried.rc == 0
-  failed_when:
-    - sibyl_state_carried.rc != 0
-    - "'Could not find the file' not in sibyl_state_carried.stderr"
+    - name: Copy the old backend's state onto the host
+      ansible.builtin.command:
+        argv:
+          - docker
+          - cp
+          - sibyl-backend:/home/sibyl/.sibyl/.
+          - "{{ sibyl_dir }}/state/"
+      register: sibyl_state_carried
+      # A container whose API never started has no ~/.sibyl to carry.
+      changed_when: sibyl_state_carried.rc == 0
+      failed_when:
+        - sibyl_state_carried.rc != 0
+        - "'Could not find the file' not in sibyl_state_carried.stderr"
 
-- name: Hand the carried-over state to the API user
-  ansible.builtin.file:
-    path: "{{ sibyl_dir }}/state"
-    owner: "10001"
-    group: "10001"
-    recurse: true
-  when: sibyl_state_carried is changed
+    - name: Hand the carried-over state to the API user
+      ansible.builtin.file:
+        path: "{{ sibyl_dir }}/state"
+        owner: "10001"
+        group: "10001"
+        recurse: true
+      when: sibyl_state_carried is changed
+
+    # Only now may the restart remove the old container: its state is on the
+    # host. The compose change notifies it too; this covers a rerun whose
+    # compose file already landed.
+    - name: Queue the restart onto the state mount
+      ansible.builtin.debug:
+        msg: Backend state is on the host; restarting onto the state mount.
+      changed_when: true
+      notify: Restart sibyl
+
+  rescue:
+    - name: Start the old backend again after a failed copy
+      ansible.builtin.command:
+        argv: [docker, start, sibyl-backend]
+
+    - name: Stop before the restart can remove the only copy of the state
+      ansible.builtin.fail:
+        msg: >-
+          Copying ~/.sibyl out of the old backend failed, so the upgrade stopped with the old
+          backend running again and its state untouched. Fix the cause (often free space under {{
+          sibyl_dir }}/state) and rerun the role.
 
 - name: Deploy the compose and Caddy config
   ansible.builtin.copy:
