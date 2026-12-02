@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from sibyl.api.routes.memory_auth import enforce_memory_policy_decision
 from sibyl.api.schemas import (
     DocumentCollectionListResponse,
     DocumentCollectionResponse,
@@ -111,9 +112,15 @@ async def _source_import_policy_context(
         accessible_projects=accessible_projects,
         source_surface="source_import",
     )
-    decision = authorize_memory_write(policy_context=policy_context)
-    if not decision.allowed:
-        raise _source_import_http_error(ValueError(decision.reason))
+    await enforce_memory_policy_decision(
+        ctx=ctx,
+        decision=authorize_memory_write(policy_context=policy_context),
+        policy_context=policy_context,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+        surface="source_import",
+        project_id=scope_key if memory_scope == "project" else None,
+    )
     return memory_policy_context_payload(policy_context)
 
 

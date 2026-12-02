@@ -297,7 +297,34 @@ async def authorize_memory_policy(
     else:
         msg = f"Unsupported raw memory policy action: {action.value}"
         raise ValueError(msg)
+    return await enforce_memory_policy_decision(
+        ctx=ctx,
+        decision=decision,
+        policy_context=policy_context,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+        surface=surface,
+        request=request,
+        project_id=project_id,
+    )
 
+
+async def enforce_memory_policy_decision(
+    *,
+    ctx: AuthContext,
+    decision: MemoryPolicyDecision,
+    policy_context: MemoryPolicyContext,
+    memory_scope: str,
+    scope_key: str | None,
+    surface: str,
+    request: Request | None = None,
+    project_id: str | None = None,
+) -> MemoryPolicyDecision:
+    """Refuse a denied decision, or one the caller's API key memory spaces exclude.
+
+    Every refusal is logged and audited and answers with the policy's status,
+    so each surface that decides its own policy context refuses the same way.
+    """
     _log_policy_decision(ctx=ctx, decision=decision, surface=surface)
     if not decision.allowed:
         await log_memory_audit(
@@ -318,7 +345,7 @@ async def authorize_memory_policy(
         )
     if not api_key_memory_scope_allowed(ctx, memory_scope=memory_scope, scope_key=scope_key):
         deny_decision = _api_key_memory_scope_denial(
-            action=action,
+            action=decision.action,
             memory_scope=memory_scope,
             scope_key=scope_key,
             policy_context=policy_context,
