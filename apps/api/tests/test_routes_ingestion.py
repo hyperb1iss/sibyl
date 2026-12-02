@@ -27,6 +27,7 @@ from sibyl.api.schemas import (
 )
 from sibyl.config import settings
 from sibyl.persistence.content_common import RawCaptureRecord
+from sibyl_core.auth import ProjectRole
 from sibyl_core.models.sources import (
     SourceAdapterCapability,
     SourceAdapterDescriptor,
@@ -35,6 +36,7 @@ from sibyl_core.models.sources import (
 )
 from sibyl_core.services.mailbox_adapter import IMAP_ADAPTER_NAME
 from sibyl_core.services.source_adapters import clear_source_adapters
+from tests.harness.auth import DEFAULT_ORG_ID, DEFAULT_USER_ID, stub_auth_context
 
 
 def _source_import_payload(
@@ -388,6 +390,81 @@ async def test_start_document_import_route_uses_text_payload_identity() -> None:
     assert call["adapter_name"] == "document_text"
     assert call["options"]["text"] == "Pinned launch notes"
     assert call["options"]["title"] == "Launch notes"
+
+
+def _project_grants(*, read: set[str], write: set[str]) -> AsyncMock:
+    by_role = {ProjectRole.VIEWER: read, ProjectRole.CONTRIBUTOR: write}
+    return AsyncMock(
+        side_effect=lambda _ctx, required_role=ProjectRole.VIEWER: set(by_role[required_role])
+    )
+
+
+@pytest.mark.asyncio
+async def test_document_import_refuses_a_project_viewer() -> None:
+    request = DocumentImportRequest(
+        kind="text", text="viewer notes", target_scope_key="project_123"
+    )
+
+    with (
+        patch(
+            "sibyl.api.routes.ingestion.list_accessible_project_graph_ids",
+            _project_grants(read={"project_123"}, write=set()),
+        ),
+        patch("sibyl.api.routes.ingestion.start_source_import", AsyncMock()) as start,
+        patch("sibyl.jobs.queue.enqueue_source_import_drain", AsyncMock()) as enqueue,
+        pytest.raises(HTTPException) as exc,
+    ):
+        await start_document_import_route(
+            request,
+            org=SimpleNamespace(id=DEFAULT_ORG_ID),
+            ctx=stub_auth_context(),
+        )
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "unverified_membership"
+    start.assert_not_awaited()
+    enqueue.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_document_import_admits_a_project_contributor() -> None:
+    request = DocumentImportRequest(
+        kind="text",
+        text="contributor notes",
+        target_scope_key="project_123",
+    )
+
+    with (
+        patch(
+            "sibyl.api.routes.ingestion.list_accessible_project_graph_ids",
+            _project_grants(read={"project_123", "project_456"}, write={"project_123"}),
+        ),
+        patch(
+            "sibyl.api.routes.ingestion.start_source_import",
+            AsyncMock(
+                return_value=_source_import_payload(
+                    adapter_name="document_text",
+                    target_memory_scope="project",
+                    target_scope_key="project_123",
+                )
+            ),
+        ) as start,
+        patch("sibyl.jobs.queue.enqueue_source_import_drain", AsyncMock()) as enqueue,
+    ):
+        response = await start_document_import_route(
+            request,
+            org=SimpleNamespace(id=DEFAULT_ORG_ID),
+            ctx=stub_auth_context(),
+        )
+
+    assert response.status == "pending"
+    policy_context = start.await_args.kwargs["policy_context"]
+    assert policy_context["actor_user_id"] == str(DEFAULT_USER_ID)
+    assert policy_context["memory_space"] == "project"
+    assert policy_context["scope_key"] == "project_123"
+    # The worker admits against this set, so it carries write grants only.
+    assert policy_context["accessible_projects"] == ["project_123"]
+    assert enqueue.await_args.kwargs["policy_context"] == policy_context
 
 
 @pytest.mark.asyncio

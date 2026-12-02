@@ -41,7 +41,12 @@ from sibyl.services.document_adapters import (
     DOCUMENT_URL_ADAPTER_NAME,
     ensure_document_adapters_registered,
 )
-from sibyl_core.auth import AuthOrganization, OrganizationRole
+from sibyl_core.auth import (
+    AuthOrganization,
+    OrganizationRole,
+    ProjectRole,
+    authorize_memory_write,
+)
 from sibyl_core.models.sources import SourceAdapterDescriptor
 from sibyl_core.services.mailbox_adapter import IMAP_ADAPTER_NAME, ensure_mailbox_adapter_registered
 from sibyl_core.services.source_adapters import list_source_adapters
@@ -94,16 +99,22 @@ async def _source_import_policy_context(
         raise HTTPException(status_code=401, detail="Not authenticated")
     accessible_projects = None
     if memory_scope == "project":
-        project_ids = await list_accessible_project_graph_ids(ctx) or set()
-        accessible_projects = {str(project_id) for project_id in project_ids}
-    return memory_policy_context_payload(
-        ctx.to_memory_policy_context(
-            memory_space=memory_scope,
-            scope_key=scope_key,
-            accessible_projects=accessible_projects,
-            source_surface="source_import",
+        # An import writes memory, so it takes the grant a direct write takes.
+        project_ids = (
+            await list_accessible_project_graph_ids(ctx, required_role=ProjectRole.CONTRIBUTOR)
+            or set()
         )
+        accessible_projects = {str(project_id) for project_id in project_ids}
+    policy_context = ctx.to_memory_policy_context(
+        memory_space=memory_scope,
+        scope_key=scope_key,
+        accessible_projects=accessible_projects,
+        source_surface="source_import",
     )
+    decision = authorize_memory_write(policy_context=policy_context)
+    if not decision.allowed:
+        raise _source_import_http_error(ValueError(decision.reason))
+    return memory_policy_context_payload(policy_context)
 
 
 def _source_import_response(payload: dict[str, object]) -> SourceImportStatusResponse:
