@@ -787,8 +787,8 @@ Scheduled archive backups run from the worker. See [Monitoring](monitoring.md) f
 detail.
 
 While `SIBYL_BACKUP_ENABLED` is on, every organization is backed up on `SIBYL_BACKUP_SCHEDULE`
-unless an admin turns its automatic backups off in its backup settings. An organization whose
-remaining members all have account deletion pending is skipped.
+unless an admin turns its automatic backups off in its backup settings. An organization is skipped
+once every person in it has account deletion pending; its bots do not keep it on the schedule.
 
 | Variable                             | Default            | Description                                                                           |
 | ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |

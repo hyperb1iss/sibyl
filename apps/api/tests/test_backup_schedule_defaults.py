@@ -4,8 +4,8 @@ An organization's backup settings row is written the first time an admin
 loads its backup settings, so the schedule cannot be driven by those rows: an
 organization nobody configured would never be backed up. The scheduler walks
 the organizations in the auth store instead, uses a stored row when there is
-one and the defaults otherwise, and skips an organization whose remaining
-members have all asked for their accounts to be deleted.
+one and the defaults otherwise, and skips an organization with no person left
+whose account deletion is not pending. A bot never counts as that person.
 
 Both stores run on the embedded engine, so the queries are the real ones.
 """
@@ -33,6 +33,9 @@ from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 
 LIVE_USER = UUID("00000000-0000-0000-0000-0000000000a1")
 DELETED_USER = UUID("00000000-0000-0000-0000-0000000000d1")
+# Bots each person sponsors; a bot is a member of its sponsor's organization.
+LIVE_USERS_BOT = UUID("00000000-0000-0000-0000-00000000b0a1")
+DELETED_USERS_BOT = UUID("00000000-0000-0000-0000-00000000b0d1")
 
 # No backup settings row: nobody ever opened the settings page.
 FRESH = UUID("00000000-0000-0000-0000-000000000f01")
@@ -46,6 +49,10 @@ PURGING = UUID("00000000-0000-0000-0000-000000000f04")
 SHARED = UUID("00000000-0000-0000-0000-000000000f05")
 # A settings row left behind by an organization the auth store no longer has.
 STALE = UUID("00000000-0000-0000-0000-000000000f06")
+# The person pending deletion and the bot they sponsored.
+PURGING_WITH_BOT = UUID("00000000-0000-0000-0000-000000000f07")
+# A live person and the bot they sponsored.
+LIVE_WITH_BOT = UUID("00000000-0000-0000-0000-000000000f08")
 
 _MEMBERS = {
     FRESH: [LIVE_USER],
@@ -53,7 +60,17 @@ _MEMBERS = {
     CONFIGURED: [LIVE_USER],
     PURGING: [DELETED_USER],
     SHARED: [LIVE_USER, DELETED_USER],
+    PURGING_WITH_BOT: [DELETED_USER, DELETED_USERS_BOT],
+    LIVE_WITH_BOT: [LIVE_USER, LIVE_USERS_BOT],
 }
+
+# (user, deleted, sponsor) for each users row; a sponsor marks a bot.
+_USERS = (
+    (LIVE_USER, False, None),
+    (DELETED_USER, True, None),
+    (LIVE_USERS_BOT, False, LIVE_USER),
+    (DELETED_USERS_BOT, False, DELETED_USER),
+)
 
 
 @pytest_asyncio.fixture
@@ -68,14 +85,16 @@ async def auth_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SurrealA
 
     monkeypatch.setattr(surreal_organization_runtime, "_auth_client_scope", scope)
     now = datetime.now(UTC)
-    for user_id, deleted_at in ((LIVE_USER, None), (DELETED_USER, now)):
+    for user_id, deleted, sponsor_id in _USERS:
         await client.execute_query(
             "CREATE users CONTENT $record;",
             record={
                 "uuid": str(user_id),
-                "email": f"{user_id.hex[-4:]}@example.test",
-                "deleted_at": deleted_at,
-                "purge_after": now + timedelta(days=30) if deleted_at else None,
+                "kind": "service" if sponsor_id else "user",
+                "sponsor_user_id": str(sponsor_id) if sponsor_id else None,
+                "email": None if sponsor_id else f"{user_id.hex[-4:]}@example.test",
+                "deleted_at": now if deleted else None,
+                "purge_after": now + timedelta(days=30) if deleted else None,
             },
         )
     for offset, (org_id, members) in enumerate(_MEMBERS.items()):
@@ -137,7 +156,27 @@ async def test_organizations_pending_purge_drop_out(auth_client: SurrealAuthClie
 
     org_ids = await surreal_organization_runtime.list_org_ids_with_active_members()
 
-    assert org_ids == [str(FRESH), str(OPTED_OUT), str(CONFIGURED), str(SHARED)]
+    assert org_ids == [
+        str(FRESH),
+        str(OPTED_OUT),
+        str(CONFIGURED),
+        str(SHARED),
+        str(LIVE_WITH_BOT),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_bot_never_makes_an_organization_eligible(
+    auth_client: SurrealAuthClient,
+) -> None:
+    # The bot of a person pending deletion is not itself pending deletion, but
+    # it cannot keep their personal organization on the backup schedule.
+    del auth_client
+
+    org_ids = await surreal_organization_runtime.list_org_ids_with_active_members()
+
+    assert str(PURGING_WITH_BOT) not in org_ids
+    assert str(LIVE_WITH_BOT) in org_ids
 
 
 @pytest.mark.asyncio
@@ -172,8 +211,8 @@ async def test_the_scheduler_backs_up_an_organization_nobody_configured(
         result = await backup_jobs.run_scheduled_backups({})
 
     queued = {call.args[0] for call in enqueue.await_args_list}
-    assert queued == {str(FRESH), str(CONFIGURED), str(SHARED)}
-    assert result == {"success": True, "orgs_queued": 3, "orgs_skipped": 0, "errors": []}
+    assert queued == {str(FRESH), str(CONFIGURED), str(SHARED), str(LIVE_WITH_BOT)}
+    assert result == {"success": True, "orgs_queued": 4, "orgs_skipped": 0, "errors": []}
     records = await content_client.execute_query(
         "SELECT VALUE organization_id FROM backups WHERE triggered_by = 'scheduled';"
     )

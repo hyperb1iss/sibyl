@@ -703,12 +703,13 @@ async def list_org_ids() -> list[str]:
 
 
 async def list_org_ids_with_active_members() -> list[str]:
-    """Organizations at least one member can still use, oldest first.
+    """Organizations at least one person can still use, oldest first.
 
-    A member whose account deletion is pending no longer counts, so an
-    organization left with no one else, usually that person's personal
-    organization, drops out. Jobs that copy an organization's data use this
-    so they stop copying memories already queued for purge.
+    Only a person whose account deletion is not pending counts. A bot never
+    does, since it outlives its sponsor's deletion request, so an organization
+    left with no such person, usually the personal organization of someone
+    leaving, drops out. Jobs that copy an organization's data use this so
+    they stop copying memories already queued for purge.
     """
     async with _auth_client_scope() as client:
         payload = _record_payload(
@@ -720,19 +721,21 @@ async def list_org_ids_with_active_members() -> list[str]:
                             ORDER BY created_at ASC LIMIT $limit
                         ),
                         memberships: (SELECT organization_id, user_id FROM organization_members),
-                        deleted_user_ids: (
-                            SELECT VALUE uuid FROM users WHERE deleted_at != NONE
-                        ),
+                        live_users: (SELECT uuid, kind FROM users WHERE deleted_at = NONE),
                     };
                 """,
                 limit=100_000,
             )
         )
-    deleted_user_ids = {str(user_id) for user_id in payload.get("deleted_user_ids") or []}
+    live_person_ids = {
+        str(user.get("uuid"))
+        for user in _normalize_records(payload.get("live_users"))
+        if not is_service_record(user)
+    }
     active_org_ids = {
         str(membership.get("organization_id"))
         for membership in _normalize_records(payload.get("memberships"))
-        if str(membership.get("user_id")) not in deleted_user_ids
+        if str(membership.get("user_id")) in live_person_ids
     }
     return [
         str(record["uuid"])
