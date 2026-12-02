@@ -66,6 +66,9 @@ services:
       SIBYL_COORDINATION_BACKEND: ${SIBYL_COORDINATION_BACKEND:-local}
       SIBYL_REDIS_HOST: ${SIBYL_REDIS_HOST:-redis}
       SIBYL_REDIS_PORT: 6379
+      # Shared with the other service through the volume at ~/.sibyl, so
+      # backups stay on when SIBYL_COORDINATION_BACKEND=redis.
+      SIBYL_BACKUP_DIR: /home/sibyl/.sibyl/backups
       # SurrealDB connection (internal Docker network)
       SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
       SIBYL_SURREAL_USERNAME: ${SIBYL_SURREAL_USERNAME:-root}
@@ -126,6 +129,9 @@ services:
       SIBYL_COORDINATION_BACKEND: ${SIBYL_COORDINATION_BACKEND:-local}
       SIBYL_REDIS_HOST: ${SIBYL_REDIS_HOST:-redis}
       SIBYL_REDIS_PORT: 6379
+      # Shared with the other service through the volume at ~/.sibyl, so
+      # backups stay on when SIBYL_COORDINATION_BACKEND=redis.
+      SIBYL_BACKUP_DIR: /home/sibyl/.sibyl/backups
       SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
       SIBYL_SURREAL_USERNAME: ${SIBYL_SURREAL_USERNAME:-root}
       SIBYL_SURREAL_PASSWORD: ${SIBYL_SURREAL_PASSWORD:-sibyl_quickstart}

@@ -1442,9 +1442,11 @@ def test_production_compose_validation_receipts_share_durable_state() -> None:
     for owner in ("backend", "worker"):
         service = compose["services"][owner]
         assert "validation_receipts:/home/sibyl/.sibyl" in service["volumes"]
-        # Backup archives default to ~/.sibyl/backups, on this same shared
-        # volume, so a worker's archive downloads through the backend.
-        assert "SIBYL_BACKUP_DIR" not in service["environment"]
+        # Backup archives live in ~/.sibyl/backups, on this same shared
+        # volume, so a worker's archive downloads through the backend. The
+        # directory is named explicitly because a Redis-coordinated process
+        # only schedules backups into a store it was told is shared.
+        assert service["environment"]["SIBYL_BACKUP_DIR"] == "/home/sibyl/.sibyl/backups"
         assert (
             service["depends_on"]["receipts-init"]["condition"] == "service_completed_successfully"
         )
