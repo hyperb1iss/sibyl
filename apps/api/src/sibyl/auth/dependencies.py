@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import cast
 from uuid import UUID
 
@@ -346,3 +347,27 @@ async def require_person(user: AuthUser = Depends(get_current_user)) -> AuthUser
     if user.is_service:
         raise bot_forbidden()
     return user
+
+
+def require_unbound_credential(action: str) -> Callable[..., Awaitable[None]]:
+    """Refuse an API key narrowed to projects or memory spaces.
+
+    For actions that reach past any one project: changing who belongs to the
+    organization, minting credentials or sessions, or acting on the whole
+    organization's data. A narrowed key that could do these could widen its
+    own reach, so they need a session or an unrestricted key. ``action``
+    names what was refused in the error message.
+    """
+
+    async def dependency(ctx: AuthContext = Depends(get_auth_context)) -> None:
+        if ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": "api_key_scope_denied",
+                    "message": f"{action} needs a session or an unrestricted API key.",
+                    "remediation": "Sign in, or use a key with no project or memory-space limits.",
+                },
+            )
+
+    return dependency
