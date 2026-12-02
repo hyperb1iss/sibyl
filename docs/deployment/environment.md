@@ -788,7 +788,10 @@ detail.
 
 While `SIBYL_BACKUP_ENABLED` is on, every organization is backed up on `SIBYL_BACKUP_SCHEDULE`
 unless an admin turns its automatic backups off in its backup settings. An organization is skipped
-once every person in it has account deletion pending; its bots do not keep it on the schedule.
+once every person in it has account deletion pending; its bots do not keep it on the schedule. Under
+Redis coordination the API and workers run as separate processes, so scheduled backups run only once
+`SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names a store they all share; without one, the
+scheduler logs a warning and schedules none.
 
 | Variable                             | Default            | Description                                                                           |
 | ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |
