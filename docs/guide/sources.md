@@ -250,6 +250,12 @@ The [memory workspace](./memory-workspace.md) tracks import jobs at `/memory/imp
 checkpoint progress and the records each source produced. Imported records are raw memory, scoped
 like every other memory and ready for reflection and recall.
 
+An import writes as whoever started it, so it needs what a direct write needs: a member, admin, or
+owner role in the organization, plus contributor on the target project for a project-scoped import.
+Every batch checks that access again. If the importer leaves the organization, loses a role, or is a
+bot whose sponsor left, the job stops as `failed` with the refusal as its error, and nothing past
+the last finished batch is written.
+
 Configure where importable archives live with the `SIBYL_SOURCE_IMPORT_DIR` environment variable.
 
 ## Best Practices
