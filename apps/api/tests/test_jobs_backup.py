@@ -204,7 +204,11 @@ async def test_run_scheduled_backups_uses_runtime_helpers() -> None:
 
     with (
         patch(
-            "sibyl.jobs.backup.list_enabled_backup_settings",
+            "sibyl.jobs.backup.list_org_ids_with_active_members",
+            AsyncMock(return_value=[str(org_id)]),
+        ),
+        patch(
+            "sibyl.jobs.backup.list_scheduled_backup_settings",
             AsyncMock(return_value=[settings]),
         ) as list_settings,
         patch(
@@ -228,7 +232,7 @@ async def test_run_scheduled_backups_uses_runtime_helpers() -> None:
         "orgs_skipped": 0,
         "errors": [],
     }
-    list_settings.assert_awaited_once_with()
+    list_settings.assert_awaited_once_with([str(org_id)])
     create_record.assert_awaited_once()
     enqueue_backup.assert_awaited_once()
     attach_job.assert_awaited_once_with(backup.id, "job-123")
@@ -251,7 +255,11 @@ async def test_run_scheduled_backups_disables_postgres_in_fully_surreal_mode(
 
     with (
         patch(
-            "sibyl.jobs.backup.list_enabled_backup_settings",
+            "sibyl.jobs.backup.list_org_ids_with_active_members",
+            AsyncMock(return_value=[str(org_id)]),
+        ),
+        patch(
+            "sibyl.jobs.backup.list_scheduled_backup_settings",
             AsyncMock(return_value=[settings]),
         ),
         patch(
@@ -297,7 +305,11 @@ async def test_run_scheduled_backups_removes_orphan_record_when_queue_fails() ->
 
     with (
         patch(
-            "sibyl.jobs.backup.list_enabled_backup_settings",
+            "sibyl.jobs.backup.list_org_ids_with_active_members",
+            AsyncMock(return_value=[str(org_id)]),
+        ),
+        patch(
+            "sibyl.jobs.backup.list_scheduled_backup_settings",
             AsyncMock(return_value=[settings]),
         ),
         patch(

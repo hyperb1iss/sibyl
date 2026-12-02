@@ -245,7 +245,7 @@ def require_project_admin(project_id_param: str = "project_id", use_graph_id: bo
 
 
 async def _path_graph_project_id(ctx: AuthContext, project_id: str | None) -> str | None:
-    """Graph id of a project named in a path by graph id or by record UUID.
+    """Graph id of a project a request names by graph id or by record UUID.
 
     A graph id is returned as given. A UUID resolves through the project record
     in the caller's organization; a value that names no project resolves to
@@ -273,30 +273,58 @@ async def _path_graph_project_id(ctx: AuthContext, project_id: str | None) -> st
     return str(project.graph_project_id or "").strip() or None
 
 
+async def verify_api_key_project_scope(ctx: AuthContext, project_id: str | None) -> None:
+    """Refuse a bound key whose project falls outside its project binding.
+
+    The project may be named by graph id or record UUID. Session callers and
+    unbound keys pass untouched. A bound key gets the same 403 the search and
+    capture routes give for a project outside its grants, whether the project
+    exists or not.
+    """
+    allowed = ctx.api_key_project_ids
+    if allowed is None:
+        return
+    graph_project_id = await _path_graph_project_id(ctx, project_id)
+    if graph_project_id is None or graph_project_id not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="project_scope_denied",
+        )
+
+
+async def verify_api_key_project_memory_grant(ctx: AuthContext, project_id: str | None) -> None:
+    """Require a memory-bound key to hold the project's memory space.
+
+    For changes to who reaches a project's memory or where its captures land.
+    Session callers and keys without a memory-space binding pass untouched.
+    """
+    allowed = ctx.api_key_memory_scope_keys
+    if allowed is None:
+        return
+    graph_project_id = await _path_graph_project_id(ctx, project_id)
+    if (
+        graph_project_id is None
+        or api_key_memory_scope_key(MemoryScope.PROJECT.value, graph_project_id) not in allowed
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="api_key_memory_space_denied",
+        )
+
+
 def require_api_key_project_scope(
     project_id_param: str = "project_id",
 ) -> Callable[..., Awaitable[None]]:
-    """Refuse a request whose project falls outside the API key's project binding.
+    """Dependency form of verify_api_key_project_scope for a path or query project.
 
-    Session callers and unbound keys pass untouched. A bound key gets the same
-    403 the search and capture routes give for a project outside its grants,
-    whether the project exists or not, before any role lookup runs.
+    As a router dependency it runs before any role lookup.
     """
 
     async def dependency(
         request: Request,
         ctx: AuthContext = Depends(get_auth_context),
     ) -> None:
-        allowed = ctx.api_key_project_ids
-        if allowed is None:
-            return
-        project_id = _request_project_id(request, project_id_param)
-        graph_project_id = await _path_graph_project_id(ctx, project_id)
-        if graph_project_id is None or graph_project_id not in allowed:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="project_scope_denied",
-            )
+        await verify_api_key_project_scope(ctx, _request_project_id(request, project_id_param))
 
     return dependency
 
@@ -304,30 +332,15 @@ def require_api_key_project_scope(
 def require_api_key_project_memory_grant(
     project_id_param: str = "project_id",
 ) -> Callable[..., Awaitable[None]]:
-    """Require a memory-bound API key to hold the project's memory space.
-
-    For routes that change who reaches a project's memory or where its
-    captures land. Session callers and keys without a memory-space binding
-    pass untouched.
-    """
+    """Dependency form of verify_api_key_project_memory_grant for a path or query project."""
 
     async def dependency(
         request: Request,
         ctx: AuthContext = Depends(get_auth_context),
     ) -> None:
-        allowed = ctx.api_key_memory_scope_keys
-        if allowed is None:
-            return
-        project_id = _request_project_id(request, project_id_param)
-        graph_project_id = await _path_graph_project_id(ctx, project_id)
-        if (
-            graph_project_id is None
-            or api_key_memory_scope_key(MemoryScope.PROJECT.value, graph_project_id) not in allowed
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="api_key_memory_space_denied",
-            )
+        await verify_api_key_project_memory_grant(
+            ctx, _request_project_id(request, project_id_param)
+        )
 
     return dependency
 

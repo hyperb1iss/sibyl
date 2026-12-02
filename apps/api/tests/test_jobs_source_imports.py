@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import mailbox
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 import pytest
 
+from sibyl.auth.api_key_common import ApiKeyAuth, api_key_memory_scope_key
 from sibyl.jobs import source_imports
 from sibyl.jobs.raw_changefeed import (
     poll_all_raw_capture_changefeeds,
@@ -17,10 +22,13 @@ from sibyl.jobs.raw_changefeed import (
 )
 from sibyl.jobs.raw_promotion import promote_raw_captures
 from sibyl.jobs.worker import WorkerSettings
+from sibyl.persistence.auth_common import SuspendedPrincipalError
 from sibyl.persistence.surreal.source_import_runs import (
     SourceImportRevisionConflictError,
     SurrealSourceImportRunRepository,
 )
+from sibyl.services import operational_authority
+from sibyl_core.auth import AuthContext, OrganizationRole, ProjectRole
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.backends.surreal.records import SurrealQueryError
 from sibyl_core.models.sources import SourceRecord
@@ -31,6 +39,13 @@ from sibyl_core.services.source_adapters import (
     clear_source_adapters,
 )
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
+from tests.harness.auth import (
+    DEFAULT_BOT_ID,
+    DEFAULT_ORG_ID,
+    DEFAULT_USER_ID,
+    stub_auth_context,
+    stub_bot_context,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +65,35 @@ def _clear_registry() -> Iterator[None]:
         yield
     clear_source_adapters()
     source_imports.clear_source_import_runs()
+
+
+@pytest.fixture(autouse=True)
+def _importer_still_holds_admission() -> Iterator[None]:
+    """Every batch re-resolves its importer; by default nothing has changed.
+
+    Most tests here use placeholder ids no real resolver accepts, so the
+    current authority is a member who still holds everything the admission
+    did. Tests about the lookup itself run the real one via _live_authority.
+    """
+
+    async def current_member(*, organization_id: str, actor_id: str, **_: object):
+        return SimpleNamespace(
+            user_id=actor_id,
+            organization_id=organization_id,
+            org_role=OrganizationRole.MEMBER,
+            user=SimpleNamespace(is_admin=True),
+            accessible_teams=frozenset(),
+            accessible_delegations=frozenset(),
+        )
+
+    with (
+        patch("sibyl.jobs.source_imports.current_writer_context", current_member),
+        patch(
+            "sibyl.jobs.source_imports.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project-1"}),
+        ),
+    ):
+        yield
 
 
 def _policy_context(
@@ -1499,6 +1543,256 @@ async def test_resume_source_import_rechecks_current_policy_context(tmp_path: Pa
                 promotion_preview_approved=True,
                 remember=fake_remember,
             )
+
+
+_ORG = str(DEFAULT_ORG_ID)
+_USER = str(DEFAULT_USER_ID)
+_KEY_ID = "00000000-0000-0000-0000-00000000d00d"
+
+
+def _admission(
+    *,
+    principal_id: str = _USER,
+    memory_space: str = "project",
+    credential: str | None = "session",
+) -> dict[str, object]:
+    payload = _policy_context(
+        organization_id=_ORG,
+        actor_user_id=principal_id,
+        memory_space=memory_space,
+        scope_key="project-1" if memory_space == "project" else None,
+    )
+    if credential is not None:
+        payload["credential"] = credential
+        payload["api_key_id"] = _KEY_ID if credential == "api_key" else None
+    return payload
+
+
+def _import_key(*, scopes: tuple[str, ...] = ("api:write",)) -> ApiKeyAuth:
+    return ApiKeyAuth(
+        api_key_id=UUID(_KEY_ID),
+        user_id=DEFAULT_USER_ID,
+        organization_id=DEFAULT_ORG_ID,
+        scopes=list(scopes),
+    )
+
+
+def _keyed_context(*, bound_project: str | None = None) -> AuthContext:
+    return stub_auth_context(
+        scopes=frozenset({"api:write"}),
+        api_key_id=_KEY_ID,
+        api_key_memory_scope_keys=(
+            None if bound_project is None else {api_key_memory_scope_key("project", bound_project)}
+        ),
+    )
+
+
+@contextmanager
+def _live_authority(*, resolve: AsyncMock, key: AsyncMock | None = None) -> Iterator[AsyncMock]:
+    """Run the real credential-aware lookup over stubbed auth storage."""
+    key = key or AsyncMock(return_value=None)
+    with (
+        patch(
+            "sibyl.jobs.source_imports.current_writer_context",
+            operational_authority.current_writer_context,
+        ),
+        patch("sibyl.services.operational_authority.resolve_auth_context", resolve),
+        patch("sibyl.services.operational_authority.resolve_api_key_authority", key),
+    ):
+        yield key
+
+
+async def _drain_two_records(
+    tmp_path: Path,
+    admitted: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, Any]]:
+    """Drain a two-record import one record per batch; a refusal stops it."""
+    principal_id = str(admitted["actor_user_id"])
+    options = {
+        "target_memory_scope": admitted["memory_space"],
+        "target_scope_key": admitted["scope_key"],
+    }
+    writes: list[dict[str, object]] = []
+
+    async def fake_remember(**kwargs: object) -> RawMemory:
+        writes.append(dict(kwargs))
+        return _raw_memory_from_kwargs(dict(kwargs), raw_id=f"raw-{len(writes)}")
+
+    mbox_path = _write_resume_mbox(tmp_path / "authority.mbox")
+    with patch("sibyl.jobs.source_imports.settings.source_import_dir", tmp_path):
+        started = await source_imports.start_source_import(
+            source_uri=str(mbox_path),
+            organization_id=_ORG,
+            principal_id=principal_id,
+            policy_context=admitted,
+            options=options,
+            batch_size=1,
+            promotion_preview_approved=True,
+        )
+        try:
+            await source_imports.drain_source_import(
+                {},
+                started["import_id"],
+                organization_id=_ORG,
+                principal_id=principal_id,
+                policy_context=admitted,
+                batch_size=1,
+                promotion_preview_approved=True,
+                remember=fake_remember,
+            )
+        except source_imports.SourceImportRefusedError:
+            pass
+        status = await source_imports.get_source_import_status(
+            started["import_id"],
+            organization_id=_ORG,
+            principal_id=principal_id,
+        )
+    return writes, status
+
+
+def _assert_refused_after_first_batch(
+    writes: list[dict[str, object]], status: dict[str, Any], reason: str
+) -> None:
+    assert len(writes) == 1
+    assert status["status"] == "failed"
+    assert status["progress"]["imported_count"] == 1
+    assert status["checkpoint"]["done"] is False
+    assert status["errors"][-1]["type"] == "SourceImportRefusedError"
+    assert status["errors"][-1]["message"] == reason
+
+
+_MEMBERSHIP_ENDINGS = {
+    "member_removed_from_org": (_USER, "private", replace(stub_auth_context(), org_role=None)),
+    "bot_sponsor_left": (
+        str(DEFAULT_BOT_ID),
+        "private",
+        SuspendedPrincipalError("Bot is suspended: its sponsor is not an active member"),
+    ),
+    "member_demoted_to_org_viewer": (
+        _USER,
+        "private",
+        stub_auth_context(org_role=OrganizationRole.VIEWER),
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", list(_MEMBERSHIP_ENDINGS))
+async def test_drain_stops_when_importer_membership_ends_between_batches(
+    tmp_path: Path,
+    ending: str,
+) -> None:
+    principal_id, scope, after = _MEMBERSHIP_ENDINGS[ending]
+    before = stub_bot_context() if principal_id == str(DEFAULT_BOT_ID) else stub_auth_context()
+    resolve = AsyncMock(side_effect=[before, after])
+
+    with _live_authority(resolve=resolve) as key:
+        writes, status = await _drain_two_records(
+            tmp_path, _admission(principal_id=principal_id, memory_space=scope)
+        )
+
+    _assert_refused_after_first_batch(writes, status, "importer_authority_revoked")
+    assert resolve.await_count == 2
+    resolve.assert_awaited_with(claims={"sub": principal_id, "org": _ORG})
+    key.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_drain_stops_when_project_contributor_drops_to_viewer(tmp_path: Path) -> None:
+    resolve = AsyncMock(return_value=stub_auth_context())
+    with (
+        _live_authority(resolve=resolve),
+        patch(
+            "sibyl.jobs.source_imports.list_accessible_project_graph_ids",
+            AsyncMock(side_effect=[{"project-1"}, set()]),
+        ),
+    ):
+        writes, status = await _drain_two_records(tmp_path, _admission())
+
+    _assert_refused_after_first_batch(writes, status, "unverified_membership")
+
+
+_KEY_ENDINGS = {
+    "revoked_or_expired": ([_import_key(), None], [_keyed_context()]),
+    "lost_write_scope": (
+        [_import_key(), _import_key(scopes=("api:read",))],
+        [_keyed_context()],
+    ),
+    "unbound_from_project_memory_space": (
+        [_import_key(), _import_key()],
+        [_keyed_context(), _keyed_context(bound_project="project-2")],
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", list(_KEY_ENDINGS))
+async def test_drain_stops_when_the_import_key_stops_authorizing(
+    tmp_path: Path,
+    ending: str,
+) -> None:
+    keys, contexts = _KEY_ENDINGS[ending]
+    resolve = AsyncMock(side_effect=contexts)
+
+    with _live_authority(resolve=resolve, key=AsyncMock(side_effect=keys)) as key:
+        writes, status = await _drain_two_records(tmp_path, _admission(credential="api_key"))
+
+    _assert_refused_after_first_batch(writes, status, "importer_authority_revoked")
+    assert key.await_count == 2
+    key.assert_awaited_with(
+        api_key_id=UUID(_KEY_ID), organization_id=DEFAULT_ORG_ID, user_id=DEFAULT_USER_ID
+    )
+    assert resolve.await_args_list[0].kwargs["claims"]["api_key_id"] == _KEY_ID
+
+
+@pytest.mark.asyncio
+async def test_a_still_valid_import_key_carries_every_batch(tmp_path: Path) -> None:
+    resolve = AsyncMock(return_value=_keyed_context(bound_project="project-1"))
+
+    with _live_authority(resolve=resolve, key=AsyncMock(return_value=_import_key())) as key:
+        writes, status = await _drain_two_records(tmp_path, _admission(credential="api_key"))
+
+    assert status["status"] == "completed"
+    assert len(writes) == 2
+    assert key.await_count == 2
+    assert all(call.kwargs["claims"]["api_key_id"] == _KEY_ID for call in resolve.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_legacy_snapshot_without_credential_is_checked_as_the_user(tmp_path: Path) -> None:
+    admitted = _admission(credential=None)
+    assert "credential" not in admitted
+    resolve = AsyncMock(return_value=stub_auth_context())
+
+    with _live_authority(resolve=resolve) as key:
+        writes, status = await _drain_two_records(tmp_path, admitted)
+
+    assert status["status"] == "completed"
+    assert len(writes) == 2
+    key.assert_not_awaited()
+    assert resolve.await_count == 2
+    resolve.assert_awaited_with(claims={"sub": _USER, "org": _ORG})
+
+
+@pytest.mark.asyncio
+async def test_queued_viewer_admission_is_refused_before_its_first_write(
+    tmp_path: Path,
+) -> None:
+    # Imports queued before admission took contributor carry a viewer's
+    # project in their snapshot; the live contributor check still stops them.
+    with (
+        _live_authority(resolve=AsyncMock(return_value=stub_auth_context())),
+        patch(
+            "sibyl.jobs.source_imports.list_accessible_project_graph_ids",
+            AsyncMock(return_value=set()),
+        ) as writable,
+    ):
+        writes, status = await _drain_two_records(tmp_path, _admission(credential=None))
+
+    assert writable.await_args.kwargs == {"required_role": ProjectRole.CONTRIBUTOR}
+    assert writes == []
+    assert status["status"] == "failed"
+    assert status["errors"][-1]["message"] == "unverified_membership"
 
 
 def test_worker_settings_registers_source_import_job() -> None:

@@ -12,7 +12,7 @@ from sibyl.persistence.surreal.backups import (
     get_backup_retention,
     get_backup_settings,
     list_backups,
-    list_enabled_backup_settings,
+    list_scheduled_backup_settings,
     update_backup_record,
     update_backup_settings,
 )
@@ -27,7 +27,7 @@ __all__ = [
     "get_backup_retention",
     "get_backup_settings",
     "list_backups",
-    "list_enabled_backup_settings",
+    "list_scheduled_backup_settings",
     "update_backup_record",
     "update_backup_settings",
 ]

@@ -2271,18 +2271,56 @@ async def soft_delete_private_raw_captures_for_user(
     return count
 
 
-async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> list[SurrealRecord]:
+async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
+    """Delete captures whose retention window has elapsed, leaving a pending receipt for each.
+
+    The audit receipt belongs to the auth store, which no content transaction
+    reaches, so one statement deletes each due capture and records its receipt
+    fields in pending_purge_receipts: both happen or neither does. Each row
+    mints its own receipt_id, so the receipt belongs to this deletion and a
+    capture purged again later owes a receipt of its own. The purge job
+    writes the receipts and clears them; a receipt it cannot write stays
+    pending for the next run. Returns how many captures were deleted.
+    """
     cutoff = now or _utcnow()
+    async with surreal_content_client() as client:
+        pending = await _select_many(
+            client,
+            """
+                INSERT INTO pending_purge_receipts (
+                    DELETE FROM raw_captures
+                    WHERE deleted_at != NONE
+                        AND purge_after != NONE
+                        AND purge_after <= $now
+                    RETURN $before.uuid AS uuid,
+                        $before.organization_id AS organization_id,
+                        $before.principal_id AS principal_id,
+                        $before.deleted_at AS deleted_at,
+                        $before.purge_after AS purge_after,
+                        $now AS purged_at,
+                        <string> rand::uuid() AS receipt_id
+                );
+            """,
+            now=cutoff,
+        )
+    return len(pending)
+
+
+async def list_pending_purge_receipts() -> list[SurrealRecord]:
     async with surreal_content_client() as client:
         return await _select_many(
             client,
-            """
-                DELETE FROM raw_captures
-                WHERE deleted_at != NONE
-                    AND purge_after != NONE
-                    AND purge_after <= $now;
-            """,
-            now=cutoff,
+            "SELECT receipt_id, uuid, organization_id, principal_id, deleted_at, purge_after, "
+            "purged_at FROM pending_purge_receipts ORDER BY purged_at;",
+        )
+
+
+async def clear_pending_purge_receipt(receipt_id: str) -> None:
+    async with surreal_content_client() as client:
+        await _select_many(
+            client,
+            "DELETE FROM pending_purge_receipts WHERE receipt_id = $receipt_id;",
+            receipt_id=receipt_id,
         )
 
 

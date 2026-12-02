@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -16,6 +16,7 @@ import structlog
 
 from sibyl.api.event_types import WSEvent
 from sibyl.config import settings
+from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.source_import_runtime import (
     SourceImportRevisionConflictError,
     load_source_import_run_record,
@@ -26,7 +27,13 @@ from sibyl.services.document_adapters import (
     DOCUMENT_URL_ADAPTER_NAME,
     ensure_document_adapters_registered,
 )
-from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
+from sibyl.services.operational_authority import current_writer_context
+from sibyl_core.auth import (
+    AuthContext,
+    MemoryPolicyContext,
+    ProjectRole,
+    authorize_memory_write,
+)
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleState,
@@ -56,6 +63,10 @@ from sibyl_core.services.surreal_content import (
 from sibyl_core.services.transcript_adapters import ensure_transcript_adapters_registered
 
 log = structlog.get_logger()
+
+
+class SourceImportRefusedError(ValueError):
+    """The importer may not write this import's memory, so the import stops."""
 
 
 class SourceImportStatus(StrEnum):
@@ -411,27 +422,94 @@ def memory_policy_context_payload(context: MemoryPolicyContext) -> dict[str, Any
     }
 
 
-def _authorize_source_import(
+def admission_policy_payload(ctx: AuthContext, context: MemoryPolicyContext) -> dict[str, Any]:
+    """The snapshot a queued import carries: its policy and the credential behind it."""
+    return {
+        **memory_policy_context_payload(context),
+        "credential": "session" if ctx.api_key_id is None else "api_key",
+        "api_key_id": ctx.api_key_id,
+    }
+
+
+def _admitted_api_key_id(payload: Mapping[str, Any]) -> str | None:
+    """The API key an import was admitted under, or None for a session.
+
+    Imports queued before admission recorded a credential carry neither field
+    and are re-checked against the user's own grants.
+    """
+    credential = payload.get("credential")
+    if credential is None or credential == "session":
+        return None
+    api_key_id = payload.get("api_key_id")
+    if credential != "api_key" or not api_key_id:
+        raise ValueError("job_policy_context_stale")
+    return str(api_key_id)
+
+
+def _still_held(
+    admitted: frozenset[str] | None,
+    current: Iterable[str],
+) -> frozenset[str] | None:
+    return None if admitted is None else admitted & frozenset(current)
+
+
+async def _current_import_authority(
     *,
     organization_id: str,
     principal_id: str,
     context_payload: dict[str, Any] | None,
+) -> MemoryPolicyContext:
+    """The admitted policy context, narrowed to what the importer holds now.
+
+    The context is captured when the import is admitted and rides along with
+    every queued batch, while membership can end, a role can drop, a bot's
+    sponsor can leave, and the importing key can be revoked or expire. Each
+    batch resolves the importer again under the credential it was admitted
+    with and keeps only what both the admission and the present grant.
+    """
+    admitted = _policy_context_from_payload(context_payload)
+    if admitted.organization_id != organization_id or admitted.actor_user_id != principal_id:
+        raise ValueError("job_policy_context_stale")
+    current = await current_writer_context(
+        organization_id=organization_id,
+        actor_id=principal_id,
+        api_key_id=_admitted_api_key_id(context_payload or {}),
+        memory_scope=str(admitted.memory_space),
+        scope_key=admitted.scope_key,
+    )
+    if current is None:
+        raise SourceImportRefusedError("importer_authority_revoked")
+    writable_projects = (
+        await list_accessible_project_graph_ids(current, required_role=ProjectRole.CONTRIBUTOR)
+        if admitted.memory_space == MemoryScope.PROJECT
+        else set()
+    )
+    return replace(
+        admitted,
+        organization_role=current.org_role,
+        is_global_admin=admitted.is_global_admin and current.user.is_admin,
+        accessible_projects=_still_held(admitted.accessible_projects, writable_projects),
+        accessible_teams=_still_held(admitted.accessible_teams, current.accessible_teams),
+        accessible_delegations=_still_held(
+            admitted.accessible_delegations, current.accessible_delegations
+        ),
+    )
+
+
+def _authorize_source_import(
+    authority: MemoryPolicyContext,
+    *,
     manifest_target_scope: str,
     manifest_target_scope_key: str | None,
 ) -> str:
-    context = _policy_context_from_payload(context_payload)
-    if context.organization_id != organization_id:
+    if authority.memory_space != manifest_target_scope:
         raise ValueError("job_policy_context_stale")
-    if context.actor_user_id != principal_id:
-        raise ValueError("job_policy_context_stale")
-    if context.memory_space != manifest_target_scope:
-        raise ValueError("job_policy_context_stale")
-    if context.scope_key != manifest_target_scope_key:
+    if authority.scope_key != manifest_target_scope_key:
         raise ValueError("job_policy_context_stale")
 
-    decision = authorize_memory_write(policy_context=context)
+    decision = authorize_memory_write(policy_context=authority)
     if not decision.allowed:
-        raise ValueError(decision.reason)
+        raise SourceImportRefusedError(decision.reason)
     return decision.reason
 
 
@@ -651,12 +729,18 @@ async def import_source_archive(
     """Import a bounded source archive batch into raw memory."""
     _ensure_builtin_source_adapters()
     option_values = dict(options or {})
-    context_payload = policy_context if policy_context is not None else ctx.get("policy_context")
+    authority = await _current_import_authority(
+        organization_id=organization_id,
+        principal_id=principal_id,
+        context_payload=(
+            policy_context if policy_context is not None else ctx.get("policy_context")
+        ),
+    )
     _validate_source_import_uri(adapter_name, source_uri)
     _validate_source_import_options(
         adapter_name,
         option_values,
-        policy_context=context_payload,
+        policy_context=memory_policy_context_payload(authority),
     )
     source_uri = _resolve_import_source_uri_for_adapter(adapter_name, source_uri)
     adapter = get_source_adapter(adapter_name)
@@ -666,9 +750,7 @@ async def import_source_archive(
     )
     plan = plan_source_import(adapter, manifest)
     policy_reason = _authorize_source_import(
-        organization_id=organization_id,
-        principal_id=principal_id,
-        context_payload=context_payload,
+        authority,
         manifest_target_scope=plan.policy.target_memory_scope.value,
         manifest_target_scope_key=plan.policy.target_scope_key,
     )
@@ -1025,8 +1107,10 @@ async def cancel_source_import(
 
 
 __all__ = [
+    "SourceImportRefusedError",
     "SourceImportRun",
     "SourceImportStatus",
+    "admission_policy_payload",
     "cancel_source_import",
     "clear_source_import_runs",
     "drain_source_import",

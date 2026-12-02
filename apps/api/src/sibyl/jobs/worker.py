@@ -23,6 +23,7 @@ from arq.connections import RedisSettings
 from arq.cron import cron
 from arq.jobs import Job
 
+from sibyl.backup_archives import SHARED_ARCHIVE_STORE_REMEDIATION, backup_archives_shared
 from sibyl.config import settings
 
 # Import job functions from their modules
@@ -271,7 +272,16 @@ def get_schedule_specs() -> list[ScheduleSpec]:
     """Build the schedule definitions shared by Redis and local runtimes."""
     schedule_specs: list[ScheduleSpec] = []
 
-    if settings.backup_enabled:
+    if settings.backup_enabled and not backup_archives_shared():
+        log.warning(
+            "scheduled_backups_off_without_shared_archive_store",
+            message=(
+                "Scheduled backups are off: with Redis coordination every API and worker "
+                f"process must share one archive store. {SHARED_ARCHIVE_STORE_REMEDIATION} "
+                "Set SIBYL_BACKUP_ENABLED=false if backups are handled outside Sibyl."
+            ),
+        )
+    elif settings.backup_enabled:
         try:
             schedule_kwargs = _parse_cron_schedule(settings.backup_schedule)
             schedule_specs.append(
@@ -355,9 +365,10 @@ def get_schedule_specs() -> list[ScheduleSpec]:
         ScheduleSpec(
             name="purge_due_deleted_personal_memories",
             function=purge_due_deleted_personal_memories,
-            schedule_label="0 4 * * *",
-            hour=4,
-            minute=0,
+            # Hourly, so a receipt left pending by a failed audit write is
+            # retried well before the next nightly backup reads the stores.
+            schedule_label="15 * * * *",
+            minute=15,
         )
     )
     if settings.raw_capture_changefeed_poll_enabled:

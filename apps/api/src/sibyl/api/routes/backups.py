@@ -17,8 +17,17 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from sibyl.api.routes.jobs import job_visible_to_org
-from sibyl.auth.dependencies import get_current_organization, get_current_user, require_org_admin
-from sibyl.backup_archives import backup_archive_store
+from sibyl.auth.dependencies import (
+    get_current_organization,
+    get_current_user,
+    require_org_admin,
+    require_unbound_credential,
+)
+from sibyl.backup_archives import (
+    SHARED_ARCHIVE_STORE_REMEDIATION,
+    backup_archive_store,
+    backup_archives_shared,
+)
 from sibyl.backup_ids import generate_backup_id
 from sibyl.config import settings
 from sibyl.persistence.backups_common import (
@@ -78,10 +87,15 @@ def _backup_settings_response(settings) -> "BackupSettingsResponse":
     )
 
 
+# Every backup holds the whole organization, reads included, so no route here
+# is open to a key narrowed to some projects or memory spaces.
 router = APIRouter(
     prefix="/backups",
     tags=["backups"],
-    dependencies=[Depends(require_org_admin())],
+    dependencies=[
+        Depends(require_org_admin()),
+        Depends(require_unbound_credential("Backup management")),
+    ],
 )
 
 
@@ -246,6 +260,20 @@ async def create_backup(
 
     Returns a job ID that can be used to track progress.
     """
+    if not backup_archives_shared():
+        # A worker would write the archive to its own disk, where no API
+        # process can serve it and a restart discards it.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "backup_archive_store_not_shared",
+                "message": (
+                    "Backups need an archive store every API and worker process shares, "
+                    "and this deployment has none."
+                ),
+                "remediation": SHARED_ARCHIVE_STORE_REMEDIATION,
+            },
+        )
     options = _backup_runtime_options(
         include_database_dump=request.include_database_dump,
         include_graph=request.include_graph,

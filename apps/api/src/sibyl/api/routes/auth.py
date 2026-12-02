@@ -24,6 +24,7 @@ from sibyl.auth.dependencies import (
     get_auth_context,
     require_org_admin,
     require_person,
+    require_unbound_credential,
     resolve_claims,
 )
 from sibyl.auth.http import select_access_token
@@ -1740,7 +1741,12 @@ async def list_api_keys(
     }
 
 
-@router.post("/api-keys", dependencies=[Depends(require_person)])
+# A narrowed key that could mint or revoke keys could trade itself for an
+# unrestricted one, so key management needs a session or an unrestricted key.
+_UNBOUND_KEYS = Depends(require_unbound_credential("API key management"))
+
+
+@router.post("/api-keys", dependencies=[Depends(require_person), _UNBOUND_KEYS])
 async def create_api_key(
     request: Request,
     body: ApiKeyCreateRequest,
@@ -1778,7 +1784,7 @@ async def create_api_key(
     }
 
 
-@router.post("/api-keys/{api_key_id}/revoke", dependencies=[Depends(require_person)])
+@router.post("/api-keys/{api_key_id}/revoke", dependencies=[Depends(require_person), _UNBOUND_KEYS])
 async def revoke_api_key(
     request: Request,
     api_key_id: UUID,
@@ -1862,7 +1868,9 @@ async def me(
     }
 
 
-@router.patch("/me")
+# The account email changes without re-authentication and password resets go
+# to it, so a narrowed key that changed it could reset its way into a session.
+@router.patch("/me", dependencies=[Depends(require_unbound_credential("Changing your account"))])
 async def update_me(
     request: Request,
     body: MeUpdateRequest,

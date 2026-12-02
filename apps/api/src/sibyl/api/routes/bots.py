@@ -12,37 +12,29 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from sibyl.api.routes.auth import ApiKeyCreateRequest
 from sibyl.auth.context import AuthContext
-from sibyl.auth.dependencies import get_auth_context, require_org_role, require_person
+from sibyl.auth.dependencies import (
+    get_auth_context,
+    require_org_role,
+    require_person,
+    require_unbound_credential,
+)
 from sibyl.persistence import auth_runtime
 from sibyl_core.auth import OrganizationRole, ProjectRole
 
-
-async def require_unbound_credential(ctx: AuthContext = Depends(get_auth_context)) -> None:
-    """Refuse an API key narrowed to projects or memory spaces.
-
-    A bot made through a narrowed key could hold a key that reaches past that
-    narrowing, so bot management needs a session or an unrestricted key.
-    """
-    if ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "error": "api_key_scope_denied",
-                "message": "Bot management needs a session or an unrestricted API key.",
-                "remediation": "Sign in, or use a key with no project or memory-space limits.",
-            },
-        )
-
-
+# A bot made through a narrowed key could hold a key that reaches past that
+# narrowing, so bot management needs a session or an unrestricted key.
 router = APIRouter(
     prefix="/bots",
     tags=["bots"],
-    dependencies=[Depends(require_person), Depends(require_unbound_credential)],
+    dependencies=[
+        Depends(require_person),
+        Depends(require_unbound_credential("Bot management")),
+    ],
 )
 
 _ADMIN_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN)

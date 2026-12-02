@@ -179,8 +179,12 @@ curl -sf https://<sibyl_domain>/api/health
   `rocksdb:///data/sibyl.db`. The role refuses a path that does not match the image's major, and an
   image reference without a version tag, because a 3.x server opened with `surrealkv://` serves an
   empty database beside the data; the stack's `surreal-init` checks the same pairing on every start.
-- **Backups:** schedule `surreal export` against the running stack and copy the dump off-host. The
-  graph is your memory; back it up.
+- **Backups:** the backend writes a nightly archive of auth, content and graph at 02:00 UTC and
+  keeps 30 days of them in `/opt/sibyl/state/backups` on the host. That is the same disk as the
+  store, so copy the directory off the host on a timer (`rclone copy` to any remote works); the
+  graph is your memory. [Backup and restore](../admin/backup-restore.md) covers restoring an
+  archive. Releases before 1.5.2 kept this state inside the backend container; the first run of the
+  1.5.2 role copies it to `/opt/sibyl/state` before recreating the container.
 
 ## Reference
 

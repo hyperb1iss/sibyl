@@ -1215,11 +1215,21 @@ async def _filter_legacy_source_fields(client, integrity, scope):
     ), dropped_fields
 
 
-def _existing_rows_sql(spec: ContentArchiveTableSpec) -> str:
+# Every identity filter in a row's statement names the row's own client
+# parameter. SurrealDB 4.0 plans a statement before it runs, and a DELETE
+# whose filter operand is bound inside the batch (a block LET or a FOR
+# variable) scans the whole table: 72.8 s for 200 deletes over 4,000 rows on
+# 4.0.1, against 0.65 s with a client parameter. With 6,000 document chunks
+# the content restore went quadratic, each batch slower by about 4 s.
+def _existing_rows_sql(spec: ContentArchiveTableSpec, identity: str) -> str:
     return (
         f"LET $existing = SELECT * OMIT id FROM {spec.name} "  # noqa: S608
-        f"WHERE {spec.target_identity_field} = $identity;\n"
+        f"WHERE {spec.target_identity_field} = {identity};\n"
     )
+
+
+def _delete_by_identity_sql(spec: ContentArchiveTableSpec, identity: str) -> str:
+    return spec.delete_by_identity_sql.replace("$identity", identity)
 
 
 def _retained_comparison(
@@ -1257,10 +1267,14 @@ def _auxiliary_restore_statement(
     organization_id: str | None,
     record: dict[str, object],
     *,
+    identity: str,
     legacy: bool = False,
 ) -> str:
-    """Preserve operation history and reject foreign identities in the same transaction."""
-    existing = _existing_rows_sql(spec)
+    """Preserve operation history and reject foreign identities in the same transaction.
+
+    ``identity`` names the client parameter holding the row's identity.
+    """
+    existing = _existing_rows_sql(spec, identity)
     ownership_guard = ""
     if organization_id is not None:
         ownership_guard = (
@@ -1283,7 +1297,7 @@ def _auxiliary_restore_statement(
     elif spec.name == "net_threads":
         write = _NET_THREAD_MERGE
     else:
-        write = f"{spec.delete_by_identity_sql}\n{spec.create_sql}\n"
+        write = f"{_delete_by_identity_sql(spec, identity)}\n{spec.create_sql}\n"
     if spec.name in _VALIDATION_ARCHIVE_TABLES:
         from sibyl_core.services.validation_execution import validation_archive_guard
 
@@ -1292,7 +1306,7 @@ def _auxiliary_restore_statement(
 
 
 def _auxiliary_history_check(
-    spec: ContentArchiveTableSpec, record: dict[str, object], *, legacy: bool
+    spec: ContentArchiveTableSpec, record: dict[str, object], *, identity: str, legacy: bool
 ) -> str | None:
     """Read-only form of the write's conflict with history the destination keeps.
 
@@ -1300,7 +1314,7 @@ def _auxiliary_history_check(
     write. The validation and dream source checks read restored captures and
     stay with the write.
     """
-    existing = _existing_rows_sql(spec)
+    existing = _existing_rows_sql(spec, identity)
     if spec.name == "dream_source_checkpoints":
         return (
             existing + "IF array::len($existing) > 0 AND $existing != [$record] { "
@@ -1557,19 +1571,19 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
             if spec.name == "eval_attempts" and record.get("admitted_at") is None:
                 record.pop("admitted_at", None)
             index = rows_restored
+            identity_parameter = f"$archive_identity_{index}"
             try:
                 statement = _auxiliary_restore_statement(
-                    spec, organization_id, record, legacy=legacy
+                    spec, organization_id, record, identity=identity_parameter, legacy=legacy
                 )
             except ValueError as exc:
                 if len(errors) < 50:
                     errors.append(f"{spec.name} invalid archive row ({type(exc).__name__})")
                 continue
-            bind = (
-                f"FOR $archive_once IN [true] {{ LET $record = $archive_record_{index}; "
-                f"LET $identity = $archive_identity_{index}; "
+            bind = f"FOR $archive_once IN [true] {{ LET $record = $archive_record_{index}; "
+            check = _auxiliary_history_check(
+                spec, record, identity=identity_parameter, legacy=legacy
             )
-            check = _auxiliary_history_check(spec, record, legacy=legacy)
             restores.append(
                 _AuxiliaryRow(
                     table=spec.name,

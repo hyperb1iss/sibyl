@@ -207,8 +207,13 @@ async def log_memory_audit_event(
     policy_allowed: bool | None = None,
     policy_reason: str | None = None,
     details: Mapping[str, object] | None = None,
+    audit_id: str | None = None,
 ) -> str | None:
-    """Record metadata-only memory audit receipts exposed through inspect APIs."""
+    """Record metadata-only memory audit receipts exposed through inspect APIs.
+
+    Returns the receipt id, or None when a transient fault skipped the write.
+    A caller-chosen ``audit_id`` is written at most once.
+    """
     bounded_source_ids, source_ids_truncated = _bounded_audit_id_list(source_ids)
     bounded_derived_ids, derived_ids_truncated = _bounded_audit_id_list(derived_ids)
     payload: SurrealRecord = {
@@ -236,6 +241,7 @@ async def log_memory_audit_event(
             organization_id=_coerce_optional_uuid(organization_id),
             request=request,
             details=payload,
+            audit_id=audit_id,
         )
 
 
