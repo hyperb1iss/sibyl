@@ -702,6 +702,45 @@ async def list_org_ids() -> list[str]:
         return [str(record["uuid"]) for record in organizations if record.get("uuid") is not None]
 
 
+async def list_org_ids_with_active_members() -> list[str]:
+    """Organizations at least one member can still use, oldest first.
+
+    A member whose account deletion is pending no longer counts, so an
+    organization left with no one else, usually that person's personal
+    organization, drops out. Jobs that copy an organization's data use this
+    so they stop copying memories already queued for purge.
+    """
+    async with _auth_client_scope() as client:
+        payload = _record_payload(
+            await client.execute_query(
+                """
+                    RETURN {
+                        organizations: (
+                            SELECT uuid, created_at FROM organizations
+                            ORDER BY created_at ASC LIMIT $limit
+                        ),
+                        memberships: (SELECT organization_id, user_id FROM organization_members),
+                        deleted_user_ids: (
+                            SELECT VALUE uuid FROM users WHERE deleted_at != NONE
+                        ),
+                    };
+                """,
+                limit=100_000,
+            )
+        )
+    deleted_user_ids = {str(user_id) for user_id in payload.get("deleted_user_ids") or []}
+    active_org_ids = {
+        str(membership.get("organization_id"))
+        for membership in _normalize_records(payload.get("memberships"))
+        if str(membership.get("user_id")) not in deleted_user_ids
+    }
+    return [
+        str(record["uuid"])
+        for record in _normalize_records(payload.get("organizations"))
+        if str(record.get("uuid")) in active_org_ids
+    ]
+
+
 async def create_org(
     *,
     request: Request,

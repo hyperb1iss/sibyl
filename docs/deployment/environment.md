@@ -786,6 +786,10 @@ setting SMTP passwords in a Compose `.env` file, escape literal `$` characters a
 Scheduled archive backups run from the worker. See [Monitoring](monitoring.md) for operational
 detail.
 
+While `SIBYL_BACKUP_ENABLED` is on, every organization is backed up on `SIBYL_BACKUP_SCHEDULE`
+unless an admin turns its automatic backups off in its backup settings. An organization whose
+remaining members all have account deletion pending is skipped.
+
 | Variable                             | Default            | Description                                                                           |
 | ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |
 | `SIBYL_BACKUP_ENABLED`               | `true`             | Enable scheduled automatic backups                                                    |

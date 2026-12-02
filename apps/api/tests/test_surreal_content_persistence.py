@@ -32,7 +32,7 @@ from sibyl.persistence.surreal.backups import (
     get_backup_retention,
     get_backup_settings,
     list_backups,
-    list_enabled_backup_settings,
+    list_scheduled_backup_settings,
     update_backup_record,
     update_backup_settings,
 )
@@ -2480,7 +2480,7 @@ async def test_surreal_backup_helpers_round_trip(
             include_database_dump=False,
             include_graph=True,
         )
-        enabled = await list_enabled_backup_settings()
+        enabled = await list_scheduled_backup_settings([org_id])
         created = await create_backup_record(
             org_id=org_id,
             backup_id="backup_fixed",

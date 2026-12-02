@@ -1,0 +1,180 @@
+"""Scheduled backups cover every organization that has not turned them off.
+
+An organization's backup settings row is written the first time an admin
+loads its backup settings, so the schedule cannot be driven by those rows: an
+organization nobody configured would never be backed up. The scheduler walks
+the organizations in the auth store instead, uses a stored row when there is
+one and the defaults otherwise, and skips an organization whose remaining
+members have all asked for their accounts to be deleted.
+
+Both stores run on the embedded engine, so the queries are the real ones.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+import pytest_asyncio
+
+from sibyl.jobs import backup as backup_jobs
+from sibyl.persistence.surreal import (
+    backups as surreal_backups,
+    content as surreal_content,
+    organization_runtime as surreal_organization_runtime,
+)
+from sibyl_core.backends.surreal import SurrealAuthClient, SurrealContentClient
+from sibyl_core.backends.surreal.auth_schema import bootstrap_auth_schema
+from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
+
+LIVE_USER = UUID("00000000-0000-0000-0000-0000000000a1")
+DELETED_USER = UUID("00000000-0000-0000-0000-0000000000d1")
+
+# No backup settings row: nobody ever opened the settings page.
+FRESH = UUID("00000000-0000-0000-0000-000000000f01")
+# A stored row that turns backups off.
+OPTED_OUT = UUID("00000000-0000-0000-0000-000000000f02")
+# A stored row that keeps them on with its own retention.
+CONFIGURED = UUID("00000000-0000-0000-0000-000000000f03")
+# The personal organization of a user whose deletion is pending.
+PURGING = UUID("00000000-0000-0000-0000-000000000f04")
+# A live member alongside one pending deletion.
+SHARED = UUID("00000000-0000-0000-0000-000000000f05")
+# A settings row left behind by an organization the auth store no longer has.
+STALE = UUID("00000000-0000-0000-0000-000000000f06")
+
+_MEMBERS = {
+    FRESH: [LIVE_USER],
+    OPTED_OUT: [LIVE_USER],
+    CONFIGURED: [LIVE_USER],
+    PURGING: [DELETED_USER],
+    SHARED: [LIVE_USER, DELETED_USER],
+}
+
+
+@pytest_asyncio.fixture
+async def auth_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SurrealAuthClient]:
+    client = SurrealAuthClient(url="memory://", namespace="backup_schedule_" + uuid4().hex)
+    await client.connect()
+    await bootstrap_auth_schema(client)
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[SurrealAuthClient]:
+        yield client
+
+    monkeypatch.setattr(surreal_organization_runtime, "_auth_client_scope", scope)
+    now = datetime.now(UTC)
+    for user_id, deleted_at in ((LIVE_USER, None), (DELETED_USER, now)):
+        await client.execute_query(
+            "CREATE users CONTENT $record;",
+            record={
+                "uuid": str(user_id),
+                "email": f"{user_id.hex[-4:]}@example.test",
+                "deleted_at": deleted_at,
+                "purge_after": now + timedelta(days=30) if deleted_at else None,
+            },
+        )
+    for offset, (org_id, members) in enumerate(_MEMBERS.items()):
+        await client.execute_query(
+            "CREATE organizations CONTENT $record;",
+            record={
+                "uuid": str(org_id),
+                "name": f"org {offset}",
+                "slug": f"org-{offset}",
+                "is_personal": org_id == PURGING,
+                "created_at": now + timedelta(seconds=offset),
+            },
+        )
+        for user_id in members:
+            await client.execute_query(
+                "CREATE organization_members CONTENT $record;",
+                record={
+                    "uuid": str(uuid4()),
+                    "organization_id": str(org_id),
+                    "user_id": str(user_id),
+                    "role": "owner",
+                },
+            )
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
+@pytest_asyncio.fixture
+async def content_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SurrealContentClient]:
+    await surreal_content.close_shared_surreal_content_client()
+    client = SurrealContentClient(url="memory://")
+    await bootstrap_content_schema(client, reset=True)
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[SurrealContentClient]:
+        yield client
+
+    monkeypatch.setattr(surreal_backups, "surreal_content_client", scope)
+    await surreal_backups.update_backup_settings(OPTED_OUT, enabled=False)
+    await surreal_backups.update_backup_settings(CONFIGURED, enabled=True, retention_days=14)
+    await surreal_backups.update_backup_settings(STALE, enabled=True)
+    try:
+        yield client
+    finally:
+        await surreal_content.close_shared_surreal_content_client()
+        await client.close()
+
+
+async def _settings_rows(client: SurrealContentClient) -> set[str]:
+    rows = await client.execute_query("SELECT VALUE organization_id FROM backup_settings;")
+    return {str(row) for row in rows or []}
+
+
+@pytest.mark.asyncio
+async def test_organizations_pending_purge_drop_out(auth_client: SurrealAuthClient) -> None:
+    del auth_client
+
+    org_ids = await surreal_organization_runtime.list_org_ids_with_active_members()
+
+    assert org_ids == [str(FRESH), str(OPTED_OUT), str(CONFIGURED), str(SHARED)]
+
+
+@pytest.mark.asyncio
+async def test_missing_rows_take_the_defaults_and_stored_rows_win(
+    content_client: SurrealContentClient,
+) -> None:
+    rows_before = await _settings_rows(content_client)
+
+    scheduled = await surreal_backups.list_scheduled_backup_settings(
+        [str(FRESH), OPTED_OUT, str(CONFIGURED)]
+    )
+
+    by_org = {settings.organization_id: settings for settings in scheduled}
+    assert set(by_org) == {FRESH, CONFIGURED}
+    assert by_org[FRESH].enabled is True
+    assert by_org[FRESH].retention_days == 30
+    assert by_org[CONFIGURED].retention_days == 14
+    # Defaulting reads; it does not write a row for the organization.
+    assert await _settings_rows(content_client) == rows_before
+    assert str(FRESH) not in rows_before
+
+
+@pytest.mark.asyncio
+async def test_the_scheduler_backs_up_an_organization_nobody_configured(
+    auth_client: SurrealAuthClient,
+    content_client: SurrealContentClient,
+) -> None:
+    del auth_client
+    enqueue = AsyncMock(side_effect=lambda org_id, **_kwargs: f"job-{org_id}")
+
+    with patch("sibyl.jobs.queue.enqueue_backup", enqueue):
+        result = await backup_jobs.run_scheduled_backups({})
+
+    queued = {call.args[0] for call in enqueue.await_args_list}
+    assert queued == {str(FRESH), str(CONFIGURED), str(SHARED)}
+    assert result == {"success": True, "orgs_queued": 3, "orgs_skipped": 0, "errors": []}
+    records = await content_client.execute_query(
+        "SELECT VALUE organization_id FROM backups WHERE triggered_by = 'scheduled';"
+    )
+    assert {str(org_id) for org_id in records or []} == queued

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -272,16 +273,19 @@ async def _save_backup(backup: BackupRecord) -> BackupRecord:
     return persisted
 
 
+def _default_backup_settings(org_id: UUID) -> BackupSettingsRecord:
+    """The settings an organization has until an admin changes them."""
+    return BackupSettingsRecord(
+        organization_id=org_id,
+        include_database_dump=_effective_include_database_dump(),
+    )
+
+
 async def get_backup_settings(org_id: UUID) -> BackupSettingsRecord:
     settings = await _get_backup_settings_for_org(org_id)
     if settings is not None:
         return settings
-    return await _save_backup_settings(
-        BackupSettingsRecord(
-            organization_id=org_id,
-            include_database_dump=_effective_include_database_dump(),
-        )
-    )
+    return await _save_backup_settings(_default_backup_settings(org_id))
 
 
 async def update_backup_settings(
@@ -442,8 +446,28 @@ async def update_backup_record(
     return backup
 
 
-async def list_enabled_backup_settings() -> list[BackupSettingsRecord]:
-    rows = await _execute_query("SELECT * FROM backup_settings WHERE enabled = true;")
-    settings = [_backup_settings_from_record(row) for row in rows]
-    settings.sort(key=lambda item: str(item.organization_id))
-    return settings
+async def list_scheduled_backup_settings(
+    organization_ids: Iterable[UUID | str],
+) -> list[BackupSettingsRecord]:
+    """Settings for each of these organizations the scheduled backup covers.
+
+    Backups are on unless an organization's stored settings turn them off.
+    An organization with no stored row, because no admin has opened its backup
+    settings, gets the defaults that page would create, and no row is written.
+    """
+    org_ids = sorted(
+        {_coerce_uuid(org_id, field_name="organization_id") for org_id in organization_ids},
+        key=str,
+    )
+    if not org_ids:
+        return []
+    rows = await _execute_query(
+        "SELECT * FROM backup_settings WHERE organization_id IN $organization_ids;",
+        organization_ids=[str(org_id) for org_id in org_ids],
+    )
+    stored = {
+        settings.organization_id: settings
+        for settings in (_backup_settings_from_record(row) for row in rows)
+    }
+    resolved = (stored.get(org_id) or _default_backup_settings(org_id) for org_id in org_ids)
+    return [settings for settings in resolved if settings.enabled]
