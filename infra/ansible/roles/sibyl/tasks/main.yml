@@ -150,21 +150,39 @@
 
 # Before 1.5.2 the backend kept ~/.sibyl (backup archives, validation
 # receipts, a generated settings.key) in its writable layer, and the restart
-# below recreates the container. Copy that state onto the host first.
-- name: Read the running backend's mounts
+# below recreates the container. Copy that state onto the host first, from a
+# stopped container so no backup can land after the copy.
+- name: Look up the existing backend container
   ansible.builtin.command:
     argv:
       - docker
+      - container
       - inspect
       - --format
       - "{% raw %}{{range .Mounts}}{{.Destination}} {{end}}{% endraw %}"
       - sibyl-backend
   register: sibyl_backend_mounts
   changed_when: false
-  failed_when: false
   check_mode: false
+  # Only a container that does not exist takes the fresh-install path; any
+  # other Docker error stops the play before the restart can drop state.
+  failed_when:
+    - sibyl_backend_mounts.rc != 0
+    - "'No such container' not in sibyl_backend_mounts.stderr"
 
-- name: Carry the backend state over from a container without the state mount
+- name: Decide whether the backend state needs carrying over
+  ansible.builtin.set_fact:
+    sibyl_carry_state: >-
+      {{ sibyl_backend_mounts.rc == 0 and '/home/sibyl/.sibyl' not in
+      sibyl_backend_mounts.stdout.split() }}
+
+- name: Stop the old backend so its state is final
+  ansible.builtin.command:
+    argv: [docker, stop, sibyl-backend]
+  when: sibyl_carry_state | bool
+  notify: Restart sibyl
+
+- name: Copy the old backend's state onto the host
   ansible.builtin.command:
     argv:
       - docker
@@ -172,9 +190,12 @@
       - sibyl-backend:/home/sibyl/.sibyl/.
       - "{{ sibyl_dir }}/state/"
   register: sibyl_state_carried
-  when:
-    - sibyl_backend_mounts.rc == 0
-    - "'/home/sibyl/.sibyl' not in sibyl_backend_mounts.stdout.split()"
+  when: sibyl_carry_state | bool
+  # A container whose API never started has no ~/.sibyl to carry.
+  changed_when: sibyl_state_carried.rc == 0
+  failed_when:
+    - sibyl_state_carried.rc != 0
+    - "'Could not find the file' not in sibyl_state_carried.stderr"
 
 - name: Hand the carried-over state to the API user
   ansible.builtin.file:
