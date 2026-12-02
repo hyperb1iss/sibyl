@@ -41,6 +41,11 @@ only those projects, named by graph id or UUID; any other project returns 403
 `project_scope_denied`. A key bound to memory spaces also needs the project's memory space to change
 a link (403 `api_key_memory_space_denied`).
 
+Team members inherit every project the team is linked to and the team's memory space, so adding or
+removing a member, or deleting the team, changes who reaches all of them. A key bound to projects
+can do it only when every project the team is linked to is inside its binding. A key bound to memory
+spaces also needs each of those projects' memory spaces and the team's own.
+
 ### Deleted scope targets and upgrades
 
 Deleting a bound project or memory space removes that grant. The key keeps its restriction,

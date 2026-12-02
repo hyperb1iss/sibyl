@@ -6,9 +6,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.authorization import (
     verify_api_key_project_memory_grant,
     verify_api_key_project_scope,
@@ -27,6 +28,7 @@ from sibyl.persistence.auth_runtime import (
     update_team_record as runtime_update_team,
 )
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
+from sibyl_core.models.memory_scope import MemoryScope
 
 router = APIRouter(prefix="/teams", tags=["teams"])
 _ADMIN_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN)
@@ -115,6 +117,36 @@ async def _verify_key_reaches_project(ctx: AuthContext, project_ref: str) -> Non
     """
     await verify_api_key_project_scope(ctx, project_ref)
     await verify_api_key_project_memory_grant(ctx, project_ref)
+
+
+async def _verify_key_reaches_team(ctx: AuthContext, org: AuthOrganization, team_ref: str) -> None:
+    """Refuse a narrowed API key changing who is on a team it cannot fully reach.
+
+    Team members inherit every project link the team holds and the team's
+    memory space, so adding or removing one, or deleting the team, changes who
+    reaches each of those. A key bound to projects needs every linked project
+    inside its binding; a key bound to memory spaces also needs each linked
+    project's space and the team's own. Sessions and unbound keys skip the
+    team lookup entirely.
+    """
+    if ctx.api_key_project_ids is None and ctx.api_key_memory_scope_keys is None:
+        return
+    team = await runtime_get_team(organization_id=org.id, team_ref=team_ref)
+    linked = [project.graph_project_id for project in team.projects]
+    for graph_project_id in linked:
+        await verify_api_key_project_scope(ctx, graph_project_id)
+    for graph_project_id in linked:
+        await verify_api_key_project_memory_grant(ctx, graph_project_id)
+    allowed_spaces = ctx.api_key_memory_scope_keys
+    if (
+        allowed_spaces is not None
+        and api_key_memory_scope_key(MemoryScope.TEAM.value, team.memory_scope_key)
+        not in allowed_spaces
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="api_key_memory_space_denied",
+        )
 
 
 def _team_member_response(member: Any) -> TeamMemberResponse:
@@ -238,8 +270,10 @@ async def update_team(
 async def delete_team(
     team_id: str,
     org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> dict[str, bool]:
     """Delete a team control-plane record and its team memory-space binding."""
+    await _verify_key_reaches_team(ctx, org, team_id)
     await runtime_delete_team(organization_id=org.id, team_ref=team_id)
     return {"success": True}
 
@@ -253,8 +287,10 @@ async def add_team_member(
     team_id: str,
     request: TeamMemberCreateRequest,
     org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> TeamMemberResponse:
     """Add or update a team member."""
+    await _verify_key_reaches_team(ctx, org, team_id)
     member = await runtime_add_team_member(
         organization_id=org.id,
         team_ref=team_id,
@@ -272,8 +308,10 @@ async def remove_team_member(
     team_id: str,
     user_id: UUID,
     org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> dict[str, bool]:
     """Remove a team member."""
+    await _verify_key_reaches_team(ctx, org, team_id)
     await runtime_remove_team_member(
         organization_id=org.id,
         team_ref=team_id,

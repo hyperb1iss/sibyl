@@ -129,6 +129,7 @@ async def test_create_team_uses_authenticated_actor() -> None:
 @pytest.mark.asyncio
 async def test_add_team_member_passes_role_value() -> None:
     org = _org()
+    session = stub_auth_context(org_role=OrganizationRole.ADMIN)
     user_id = uuid4()
     member = _member(user_id=user_id, role="admin")
 
@@ -140,6 +141,7 @@ async def test_add_team_member_passes_role_value() -> None:
             "memory-guild",
             TeamMemberCreateRequest(user_id=user_id, role=OrganizationRole.ADMIN),
             org=org,
+            ctx=session,
         )
 
     add_member.assert_awaited_once_with(
@@ -197,13 +199,14 @@ async def test_team_project_link_and_unlink_use_project_reference() -> None:
 @pytest.mark.asyncio
 async def test_remove_team_member_returns_success() -> None:
     org = _org()
+    session = stub_auth_context(org_role=OrganizationRole.ADMIN)
     user_id = uuid4()
 
     with patch(
         "sibyl.api.routes.teams.runtime_remove_team_member",
         AsyncMock(return_value=True),
     ) as remove_member:
-        response = await remove_team_member("memory-guild", user_id, org=org)
+        response = await remove_team_member("memory-guild", user_id, org=org, ctx=session)
 
     remove_member.assert_awaited_once_with(
         organization_id=org.id,

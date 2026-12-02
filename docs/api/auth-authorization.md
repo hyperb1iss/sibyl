@@ -282,6 +282,8 @@ control-plane record and its memory-space binding.
 An API key bound to projects can link or unlink a team only for its own projects. Any other project
 returns 403 `project_scope_denied`, even for an organization admin's key. A key bound to memory
 spaces also needs the project's memory space to change a link (403 `api_key_memory_space_denied`).
+Adding or removing a member and deleting a team need every project the team is linked to inside the
+key's binding, and a memory-bound key also needs those projects' memory spaces and the team's own.
 See [auth-api-keys.md](./auth-api-keys.md) for key bindings.
 
 | Method | Path                                         | Purpose                              |
