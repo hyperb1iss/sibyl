@@ -8,11 +8,15 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, Field
 
 from sibyl.api.websocket import broadcast_event
-from sibyl.auth.dependencies import get_current_user
+from sibyl.auth.dependencies import get_current_user, require_unbound_credential
 from sibyl.persistence import organization_runtime
 from sibyl_core.auth import AuthUser, OrganizationRole
 
 router = APIRouter(prefix="/orgs/{slug}/members", tags=["org-members"])
+
+# An org role reaches every project in the organization, so a key narrowed to
+# some of them cannot change who holds one.
+_UNBOUND = [Depends(require_unbound_credential("Organization administration"))]
 
 
 class MemberAddRequest(BaseModel):
@@ -32,7 +36,7 @@ async def list_members(
     return {"members": await organization_runtime.list_org_members(slug=slug, actor_id=user.id)}
 
 
-@router.post("")
+@router.post("", dependencies=_UNBOUND)
 async def add_member(
     request: Request,
     slug: str,
@@ -62,7 +66,7 @@ async def add_member(
     return {"user_id": str(membership.user_id), "role": membership.role.value}
 
 
-@router.patch("/{user_id}")
+@router.patch("/{user_id}", dependencies=_UNBOUND)
 async def update_member_role(
     request: Request,
     slug: str,
@@ -93,7 +97,7 @@ async def update_member_role(
     return {"user_id": str(membership.user_id), "role": membership.role.value}
 
 
-@router.delete("/{user_id}")
+@router.delete("/{user_id}", dependencies=_UNBOUND)
 async def remove_member(
     request: Request,
     slug: str,

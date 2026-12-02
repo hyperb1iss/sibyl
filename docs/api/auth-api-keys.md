@@ -46,6 +46,13 @@ removing a member, or deleting the team, changes who reaches all of them. A key 
 can do it only when every project the team is linked to is inside its binding. A key bound to memory
 spaces also needs each of those projects' memory spaces and the team's own.
 
+Anything that reaches past every binding at once needs a session or a key with no project or
+memory-space binding. That covers organization members, roles and invitations, accepting an
+invitation, creating, switching, renaming or deleting an organization, creating or revoking API
+keys, account updates through `PATCH /api/auth/me`, and backups, restore and organization-wide
+backfills. A bound key gets 403 `api_key_scope_denied` for these, the same refusal bot management
+gives.
+
 ### Deleted scope targets and upgrades
 
 Deleting a bound project or memory space removes that grant. The key keeps its restriction,

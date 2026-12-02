@@ -33,6 +33,10 @@ Organization (org-level roles)
 
 Organization owners and admins have full project access across the organization.
 
+Changing organization members, roles, invitations or the organization itself needs a session or an
+API key with no project or memory-space binding; a bound key gets 403 `api_key_scope_denied`. See
+[auth-api-keys.md](./auth-api-keys.md) for the full list.
+
 ### Project Roles
 
 | Role                  | Permissions                                          |

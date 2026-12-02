@@ -17,7 +17,12 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from sibyl.api.routes.jobs import job_visible_to_org
-from sibyl.auth.dependencies import get_current_organization, get_current_user, require_org_admin
+from sibyl.auth.dependencies import (
+    get_current_organization,
+    get_current_user,
+    require_org_admin,
+    require_unbound_credential,
+)
 from sibyl.backup_archives import backup_archive_store
 from sibyl.backup_ids import generate_backup_id
 from sibyl.config import settings
@@ -78,10 +83,15 @@ def _backup_settings_response(settings) -> "BackupSettingsResponse":
     )
 
 
+# Every backup holds the whole organization, reads included, so no route here
+# is open to a key narrowed to some projects or memory spaces.
 router = APIRouter(
     prefix="/backups",
     tags=["backups"],
-    dependencies=[Depends(require_org_admin())],
+    dependencies=[
+        Depends(require_org_admin()),
+        Depends(require_unbound_credential("Backup management")),
+    ],
 )
 
 

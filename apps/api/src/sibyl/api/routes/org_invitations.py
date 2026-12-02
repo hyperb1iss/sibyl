@@ -9,12 +9,19 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from sibyl import config as config_module
-from sibyl.auth.dependencies import get_current_user
+from sibyl.auth.dependencies import get_current_user, require_unbound_credential
 from sibyl.persistence import organization_runtime
 from sibyl_core.auth import AuthUser, OrganizationRole
 
 router = APIRouter(prefix="/orgs/{slug}/invitations", tags=["org-invitations"])
 invitations_router = APIRouter(prefix="/invitations", tags=["invitations"])
+
+# An invitation hands out an org role, and accepting one mints a full session,
+# so neither is open to a key narrowed to some projects or memory spaces.
+_UNBOUND_ADMIN = [Depends(require_unbound_credential("Organization administration"))]
+_UNBOUND_SESSION = [
+    Depends(require_unbound_credential("Switching, creating or joining an organization"))
+]
 
 
 class InvitationCreateRequest(BaseModel):
@@ -86,7 +93,7 @@ async def list_invitations(
     }
 
 
-@router.post("")
+@router.post("", dependencies=_UNBOUND_ADMIN)
 async def create_invitation(
     request: Request,
     slug: str,
@@ -112,7 +119,7 @@ async def create_invitation(
     }
 
 
-@router.delete("/{invitation_id}")
+@router.delete("/{invitation_id}", dependencies=_UNBOUND_ADMIN)
 async def delete_invitation(
     request: Request,
     slug: str,
@@ -128,7 +135,7 @@ async def delete_invitation(
     return {"success": True}
 
 
-@invitations_router.post("/{token}/accept")
+@invitations_router.post("/{token}/accept", dependencies=_UNBOUND_SESSION)
 async def accept_invitation(
     request: Request,
     token: str,

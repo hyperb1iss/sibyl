@@ -9,11 +9,24 @@ from pydantic import BaseModel, Field
 
 from sibyl import config as config_module
 from sibyl.auth.context import AuthContext
-from sibyl.auth.dependencies import get_auth_context, get_current_user, require_person
+from sibyl.auth.dependencies import (
+    get_auth_context,
+    get_current_user,
+    require_person,
+    require_unbound_credential,
+)
 from sibyl.persistence import organization_runtime
 from sibyl_core.auth import AuthUser
 
 router = APIRouter(prefix="/orgs", tags=["orgs"])
+
+# Changing or deleting the organization reaches every project in it, and
+# creating or switching an organization mints a full session, so none of these
+# is open to a key narrowed to some projects or memory spaces.
+_UNBOUND_ADMIN = [Depends(require_unbound_credential("Organization administration"))]
+_UNBOUND_SESSION = [
+    Depends(require_unbound_credential("Switching, creating or joining an organization"))
+]
 
 ACCESS_TOKEN_COOKIE = "sibyl_access_token"  # noqa: S105
 REFRESH_TOKEN_COOKIE = "sibyl_refresh_token"  # noqa: S105
@@ -90,7 +103,7 @@ async def list_orgs(
     }
 
 
-@router.post("")
+@router.post("", dependencies=_UNBOUND_SESSION)
 async def create_org(
     request: Request,
     body: OrganizationCreateRequest,
@@ -131,7 +144,7 @@ async def get_org(
     }
 
 
-@router.patch("/{slug}")
+@router.patch("/{slug}", dependencies=_UNBOUND_ADMIN)
 async def update_org(
     request: Request,
     slug: str,
@@ -148,7 +161,7 @@ async def update_org(
     return {"organization": {"id": str(updated.id), "slug": updated.slug, "name": updated.name}}
 
 
-@router.delete("/{slug}")
+@router.delete("/{slug}", dependencies=_UNBOUND_ADMIN)
 async def delete_org(
     request: Request,
     slug: str,
@@ -158,7 +171,7 @@ async def delete_org(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{slug}/switch")
+@router.post("/{slug}/switch", dependencies=_UNBOUND_SESSION)
 async def switch_org(
     request: Request,
     slug: str,
