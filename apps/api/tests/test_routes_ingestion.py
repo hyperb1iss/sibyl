@@ -468,6 +468,8 @@ async def test_document_import_admits_a_project_contributor() -> None:
     assert policy_context["scope_key"] == "project_123"
     # The worker admits against this set, so it carries write grants only.
     assert policy_context["accessible_projects"] == ["project_123"]
+    assert policy_context["credential"] == "session"
+    assert policy_context["api_key_id"] is None
     assert enqueue.await_args.kwargs["policy_context"] == policy_context
 
 
@@ -539,8 +541,12 @@ async def test_document_import_admits_a_key_bound_to_the_project_memory_space() 
         )
 
     assert response.status == "pending"
-    assert start.await_args.kwargs["policy_context"]["accessible_projects"] == ["project_123"]
-    enqueue.assert_awaited_once()
+    policy_context = start.await_args.kwargs["policy_context"]
+    assert policy_context["accessible_projects"] == ["project_123"]
+    # Queued batches re-check this key, so admission records which one it was.
+    assert policy_context["credential"] == "api_key"
+    assert policy_context["api_key_id"] == _KEY_ID
+    assert enqueue.await_args.kwargs["policy_context"] == policy_context
 
 
 @pytest.mark.asyncio

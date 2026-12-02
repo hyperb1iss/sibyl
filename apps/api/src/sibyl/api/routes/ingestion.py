@@ -27,9 +27,9 @@ from sibyl.auth.dependencies import get_auth_context, get_current_organization, 
 from sibyl.config import settings
 from sibyl.jobs import queue as job_queue
 from sibyl.jobs.source_imports import (
+    admission_policy_payload,
     cancel_source_import,
     get_source_import_status,
-    memory_policy_context_payload,
     start_source_import,
 )
 from sibyl.persistence import content_runtime
@@ -121,7 +121,7 @@ async def _source_import_policy_context(
         surface="source_import",
         project_id=scope_key if memory_scope == "project" else None,
     )
-    return memory_policy_context_payload(policy_context)
+    return admission_policy_payload(ctx, policy_context)
 
 
 def _source_import_response(payload: dict[str, object]) -> SourceImportStatusResponse:

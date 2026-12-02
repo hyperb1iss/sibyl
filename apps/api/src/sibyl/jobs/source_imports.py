@@ -16,12 +16,7 @@ import structlog
 
 from sibyl.api.event_types import WSEvent
 from sibyl.config import settings
-from sibyl.persistence.auth_runtime import (
-    InvalidAuthClaimsError,
-    UserNotFoundError,
-    list_accessible_project_graph_ids,
-    resolve_auth_context,
-)
+from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.source_import_runtime import (
     SourceImportRevisionConflictError,
     load_source_import_run_record,
@@ -32,9 +27,10 @@ from sibyl.services.document_adapters import (
     DOCUMENT_URL_ADAPTER_NAME,
     ensure_document_adapters_registered,
 )
+from sibyl.services.operational_authority import current_writer_context
 from sibyl_core.auth import (
+    AuthContext,
     MemoryPolicyContext,
-    OrganizationRole,
     ProjectRole,
     authorize_memory_write,
 )
@@ -176,9 +172,6 @@ _IMAP_SECRET_OPTION_MARKERS = (
     "token",
 )
 _SOURCE_IMPORT_PRIVILEGED_OPTIONS = frozenset({"allow_private_network"})
-_IMPORTER_ORG_ROLES = frozenset(
-    {OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER}
-)
 
 
 def _store_run(run: SourceImportRun) -> None:
@@ -429,6 +422,30 @@ def memory_policy_context_payload(context: MemoryPolicyContext) -> dict[str, Any
     }
 
 
+def admission_policy_payload(ctx: AuthContext, context: MemoryPolicyContext) -> dict[str, Any]:
+    """The snapshot a queued import carries: its policy and the credential behind it."""
+    return {
+        **memory_policy_context_payload(context),
+        "credential": "session" if ctx.api_key_id is None else "api_key",
+        "api_key_id": ctx.api_key_id,
+    }
+
+
+def _admitted_api_key_id(payload: Mapping[str, Any]) -> str | None:
+    """The API key an import was admitted under, or None for a session.
+
+    Imports queued before admission recorded a credential carry neither field
+    and are re-checked against the user's own grants.
+    """
+    credential = payload.get("credential")
+    if credential is None or credential == "session":
+        return None
+    api_key_id = payload.get("api_key_id")
+    if credential != "api_key" or not api_key_id:
+        raise ValueError("job_policy_context_stale")
+    return str(api_key_id)
+
+
 def _still_held(
     admitted: frozenset[str] | None,
     current: Iterable[str],
@@ -445,25 +462,23 @@ async def _current_import_authority(
     """The admitted policy context, narrowed to what the importer holds now.
 
     The context is captured when the import is admitted and rides along with
-    every queued batch, while membership can end, a role can drop, and a bot's
-    sponsor can leave. Each batch resolves the importer again and keeps only
-    what both the admission and the present grant.
+    every queued batch, while membership can end, a role can drop, a bot's
+    sponsor can leave, and the importing key can be revoked or expire. Each
+    batch resolves the importer again under the credential it was admitted
+    with and keeps only what both the admission and the present grant.
     """
     admitted = _policy_context_from_payload(context_payload)
     if admitted.organization_id != organization_id or admitted.actor_user_id != principal_id:
         raise ValueError("job_policy_context_stale")
-    try:
-        current = await resolve_auth_context(claims={"sub": principal_id, "org": organization_id})
-    except (InvalidAuthClaimsError, UserNotFoundError) as exc:
-        raise SourceImportRefusedError("importer_authority_revoked") from exc
-    if (
-        current.user_id != principal_id
-        or current.organization_id != organization_id
-        or current.org_role is None
-    ):
+    current = await current_writer_context(
+        organization_id=organization_id,
+        actor_id=principal_id,
+        api_key_id=_admitted_api_key_id(context_payload or {}),
+        memory_scope=str(admitted.memory_space),
+        scope_key=admitted.scope_key,
+    )
+    if current is None:
         raise SourceImportRefusedError("importer_authority_revoked")
-    if current.org_role not in _IMPORTER_ORG_ROLES:
-        raise SourceImportRefusedError("member_org_role_required")
     writable_projects = (
         await list_accessible_project_graph_ids(current, required_role=ProjectRole.CONTRIBUTOR)
         if admitted.memory_space == MemoryScope.PROJECT
@@ -1095,6 +1110,7 @@ __all__ = [
     "SourceImportRefusedError",
     "SourceImportRun",
     "SourceImportStatus",
+    "admission_policy_payload",
     "cancel_source_import",
     "clear_source_import_runs",
     "drain_source_import",
