@@ -139,6 +139,15 @@
     group: root
     mode: "0750"
 
+- name: Create the backend state directory
+  ansible.builtin.file:
+    path: "{{ sibyl_dir }}/state"
+    state: directory
+    # The API image runs as sibyl, uid and gid 10001.
+    owner: "10001"
+    group: "10001"
+    mode: "0700"
+
 - name: Deploy the compose and Caddy config
   ansible.builtin.copy:
     src: "{{ item }}"
