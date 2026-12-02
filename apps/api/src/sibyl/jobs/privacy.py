@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -26,8 +27,8 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
             policy_allowed=True,
             policy_reason="retention_window_elapsed",
             details={
-                "deleted_at": _optional_str(row.get("deleted_at")),
-                "purge_after": _optional_str(row.get("purge_after")),
+                "deleted_at": _optional_instant(row.get("deleted_at")),
+                "purge_after": _optional_instant(row.get("purge_after")),
             },
         )
     log.info("deleted_personal_memories_purged", count=len(purged))
@@ -36,3 +37,8 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
 
 def _optional_str(value: object) -> str | None:
     return str(value) if value is not None else None
+
+
+def _optional_instant(value: object) -> str | None:
+    """ISO 8601, matching the personal_scheduled receipt that opened the window."""
+    return value.isoformat() if isinstance(value, datetime) else _optional_str(value)

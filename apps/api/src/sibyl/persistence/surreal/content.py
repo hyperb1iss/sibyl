@@ -2272,6 +2272,12 @@ async def soft_delete_private_raw_captures_for_user(
 
 
 async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> list[SurrealRecord]:
+    """Delete captures whose retention window has elapsed and return one receipt per row.
+
+    A bare DELETE returns no rows, so the receipt fields are projected from
+    each row's pre-delete state; the purge job audits exactly what this
+    statement removed, and the captured content never leaves the database.
+    """
     cutoff = now or _utcnow()
     async with surreal_content_client() as client:
         return await _select_many(
@@ -2280,7 +2286,12 @@ async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> list
                 DELETE FROM raw_captures
                 WHERE deleted_at != NONE
                     AND purge_after != NONE
-                    AND purge_after <= $now;
+                    AND purge_after <= $now
+                RETURN $before.uuid AS uuid,
+                    $before.principal_id AS principal_id,
+                    $before.organization_id AS organization_id,
+                    $before.deleted_at AS deleted_at,
+                    $before.purge_after AS purge_after;
             """,
             now=cutoff,
         )
