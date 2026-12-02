@@ -148,6 +148,42 @@
     group: "10001"
     mode: "0700"
 
+# Before 1.5.2 the backend kept ~/.sibyl (backup archives, validation
+# receipts, a generated settings.key) in its writable layer, and the restart
+# below recreates the container. Copy that state onto the host first.
+- name: Read the running backend's mounts
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{% raw %}{{range .Mounts}}{{.Destination}} {{end}}{% endraw %}"
+      - sibyl-backend
+  register: sibyl_backend_mounts
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Carry the backend state over from a container without the state mount
+  ansible.builtin.command:
+    argv:
+      - docker
+      - cp
+      - sibyl-backend:/home/sibyl/.sibyl/.
+      - "{{ sibyl_dir }}/state/"
+  register: sibyl_state_carried
+  when:
+    - sibyl_backend_mounts.rc == 0
+    - "'/home/sibyl/.sibyl' not in sibyl_backend_mounts.stdout.split()"
+
+- name: Hand the carried-over state to the API user
+  ansible.builtin.file:
+    path: "{{ sibyl_dir }}/state"
+    owner: "10001"
+    group: "10001"
+    recurse: true
+  when: sibyl_state_carried is changed
+
 - name: Deploy the compose and Caddy config
   ansible.builtin.copy:
     src: "{{ item }}"

@@ -183,10 +183,8 @@ curl -sf https://<sibyl_domain>/api/health
   keeps 30 days of them in `/opt/sibyl/state/backups` on the host. That is the same disk as the
   store, so copy the directory off the host on a timer (`rclone copy` to any remote works); the
   graph is your memory. [Backup and restore](../admin/backup-restore.md) covers restoring an
-  archive. Releases before 1.5.2 kept the archives inside the backend container, and the upgrade
-  recreates it without them. To keep them, copy them out before re-running the role:
-  `sudo docker cp sibyl-backend:/home/sibyl/.sibyl/. /opt/sibyl/state/` then
-  `sudo chown -R 10001:10001 /opt/sibyl/state`.
+  archive. Releases before 1.5.2 kept this state inside the backend container; the first run of the
+  1.5.2 role copies it to `/opt/sibyl/state` before recreating the container.
 
 ## Reference
 
