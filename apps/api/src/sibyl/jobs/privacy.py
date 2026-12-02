@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 import structlog
 
@@ -26,10 +25,10 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
     Captures live in the content store and receipts in the auth store, so no
     transaction spans both. The purge records each deleted capture's receipt
     fields as a pending row in the statement that deletes it, and receipts are
-    written from those rows and then cleared. Every pending row is written
-    under an id derived from its capture, so a row left behind by an audit
-    outage or a crash is written on the next run, and one whose receipt had
-    already landed is cleared without a second receipt.
+    written from those rows and then cleared. Each row carries the receipt id
+    its deletion minted, so a row left behind by an audit outage or a crash
+    is written on the next run, one whose receipt had already landed is
+    cleared without a second receipt, and a capture purged twice gets two.
     """
     del ctx
     purged = await purge_due_deleted_raw_captures()
@@ -56,6 +55,7 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
 
 async def _write_purge_receipt(row: dict[str, Any]) -> None:
     capture_id = str(row["uuid"])
+    receipt_id = str(row["receipt_id"])
     written = await log_memory_audit_event(
         action=PURGED_ACTION,
         user_id=_optional_str(row.get("principal_id")),
@@ -70,12 +70,12 @@ async def _write_purge_receipt(row: dict[str, Any]) -> None:
             "purge_after": _optional_instant(row.get("purge_after")),
             "purged_at": _optional_instant(row.get("purged_at")),
         },
-        audit_id=str(uuid5(NAMESPACE_URL, f"sibyl:{PURGED_ACTION}:{capture_id}")),
+        audit_id=receipt_id,
     )
     if written is None:
         msg = "the audit store skipped the receipt write"
         raise RuntimeError(msg)
-    await clear_pending_purge_receipt(capture_id)
+    await clear_pending_purge_receipt(receipt_id)
 
 
 def _optional_str(value: object) -> str | None:

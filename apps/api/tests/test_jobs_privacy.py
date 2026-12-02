@@ -1,4 +1,4 @@
-"""The personal-memory purge leaves exactly one audit receipt per purged capture.
+"""The personal-memory purge leaves exactly one audit receipt per deletion.
 
 Captures live in the content store and receipts in the auth store, so the
 purge parks each deleted capture's receipt in a pending row written by the
@@ -237,6 +237,37 @@ async def test_a_crash_mid_purge_recovers_on_the_next_run_without_duplicates(
 
     assert await privacy.purge_due_deleted_personal_memories({}) == {"purged": 0, "receipts": 0}
     await assert_one_receipt_per_purged_capture(world)
+
+
+async def test_a_capture_purged_again_after_a_restore_gets_a_second_receipt(
+    world: SimpleNamespace,
+) -> None:
+    """A backup brings a purged capture back; purging it again is a deletion of its own."""
+    assert await privacy.purge_due_deleted_personal_memories({}) == {"purged": 2, "receipts": 2}
+    restored = next(iter(world.due))
+    await world.stores.content.execute_query(
+        "CREATE raw_captures CONTENT $record;",
+        record={
+            "uuid": restored,
+            "organization_id": world.organization_id,
+            "principal_id": world.ada,
+            "memory_scope": "private",
+            "raw_content": "a private note",
+            "deleted_at": world.requested,
+            "purge_after": world.window_closed,
+        },
+    )
+
+    assert await privacy.purge_due_deleted_personal_memories({}) == {"purged": 1, "receipts": 1}
+
+    events = await receipts(world)
+    assert sorted(source for event in events for source in event["details"]["source_ids"]) == (
+        sorted([*world.due, restored])
+    )
+    assert len({event["uuid"] for event in events}) == 3
+    assert await pending(world) == set()
+    assert await privacy.purge_due_deleted_personal_memories({}) == {"purged": 0, "receipts": 0}
+    assert len(await receipts(world)) == 3
 
 
 async def test_a_purge_that_cannot_park_its_receipt_deletes_nothing(

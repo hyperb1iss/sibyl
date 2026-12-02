@@ -667,6 +667,7 @@ async def test_purge_due_deleted_raw_captures_deletes_due_rows(
     assert "deleted_at != NONE" in query
     assert "purge_after <= $now" in query
     assert "RETURN $before.uuid AS uuid" in query
+    assert "rand::uuid() AS receipt_id" in query
     assert params["now"] == now
 
 
