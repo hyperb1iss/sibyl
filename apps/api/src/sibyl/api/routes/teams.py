@@ -9,6 +9,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from sibyl.auth.authorization import (
+    verify_api_key_project_memory_grant,
+    verify_api_key_project_scope,
+)
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.persistence.auth_runtime import (
@@ -98,6 +102,19 @@ def _actor_user_uuid(ctx: AuthContext) -> UUID:
         return UUID(str(ctx.user_id))
     except ValueError as exc:
         raise HTTPException(status_code=401, detail="invalid_actor") from exc
+
+
+async def _verify_key_reaches_project(ctx: AuthContext, project_ref: str) -> None:
+    """Refuse a narrowed API key changing a project link outside its binding.
+
+    A project link grants every team member a role on the project and a share
+    of its memory, so linking or unlinking needs what the project members
+    routes need: the project inside the key's binding and, for a key bound to
+    memory spaces, the project's memory space too. The project may be named
+    by graph id or record UUID.
+    """
+    await verify_api_key_project_scope(ctx, project_ref)
+    await verify_api_key_project_memory_grant(ctx, project_ref)
 
 
 def _team_member_response(member: Any) -> TeamMemberResponse:
@@ -274,8 +291,10 @@ async def link_team_project(
     team_id: str,
     request: TeamProjectLinkRequest,
     org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> TeamProjectResponse:
     """Grant a team a project role."""
+    await _verify_key_reaches_project(ctx, request.project_id)
     project = await runtime_link_team_project(
         organization_id=org.id,
         team_ref=team_id,
@@ -293,8 +312,10 @@ async def unlink_team_project(
     team_id: str,
     project_id: str,
     org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> dict[str, bool]:
     """Remove a team's project grant."""
+    await _verify_key_reaches_project(ctx, project_id)
     await runtime_unlink_team_project(
         organization_id=org.id,
         team_ref=team_id,

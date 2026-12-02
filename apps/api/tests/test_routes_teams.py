@@ -19,6 +19,7 @@ from sibyl.api.routes.teams import (
     unlink_team_project,
 )
 from sibyl_core.auth import OrganizationRole, ProjectRole
+from tests.harness.auth import stub_auth_context
 
 
 def _org() -> MagicMock:
@@ -153,6 +154,7 @@ async def test_add_team_member_passes_role_value() -> None:
 @pytest.mark.asyncio
 async def test_team_project_link_and_unlink_use_project_reference() -> None:
     org = _org()
+    session = stub_auth_context(org_role=OrganizationRole.ADMIN)
     linked = _project(organization_id=org.id, role=ProjectRole.MAINTAINER)
 
     with patch(
@@ -166,6 +168,7 @@ async def test_team_project_link_and_unlink_use_project_reference() -> None:
                 role=ProjectRole.MAINTAINER,
             ),
             org=org,
+            ctx=session,
         )
 
     link_project.assert_awaited_once_with(
@@ -181,7 +184,7 @@ async def test_team_project_link_and_unlink_use_project_reference() -> None:
         "sibyl.api.routes.teams.runtime_unlink_team_project",
         AsyncMock(return_value=True),
     ) as unlink_project:
-        removed = await unlink_team_project("memory-guild", "project_alpha", org=org)
+        removed = await unlink_team_project("memory-guild", "project_alpha", org=org, ctx=session)
 
     unlink_project.assert_awaited_once_with(
         organization_id=org.id,

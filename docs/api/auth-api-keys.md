@@ -35,6 +35,12 @@ also needs that project's memory space to change its settings or members; withou
 returns 403 `api_key_memory_space_denied`. Reading settings and listing members need only the
 project binding.
 
+Team project links follow the same rule, because a link hands every team member a role on the
+project and a share of its memory. A key bound to projects can link a team to, or unlink it from,
+only those projects, named by graph id or UUID; any other project returns 403
+`project_scope_denied`. A key bound to memory spaces also needs the project's memory space to change
+a link (403 `api_key_memory_space_denied`).
+
 ### Deleted scope targets and upgrades
 
 Deleting a bound project or memory space removes that grant. The key keeps its restriction,

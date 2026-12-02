@@ -170,6 +170,9 @@ sibyl team link-project <team_id> <project_id> [options]
 sibyl team link-project platform proj_abc123
 ```
 
+An API key bound to projects can link a team only to those projects. A key bound to memory spaces
+also needs the project's memory space. `unlink-project` follows the same rule.
+
 ---
 
 ## team unlink-project

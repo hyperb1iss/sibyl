@@ -279,6 +279,11 @@ Teams are managed over REST under `/api/teams`. Every endpoint requires org `own
 Creating a team also creates its canonical team memory space; deleting a team removes the
 control-plane record and its memory-space binding.
 
+An API key bound to projects can link or unlink a team only for its own projects. Any other project
+returns 403 `project_scope_denied`, even for an organization admin's key. A key bound to memory
+spaces also needs the project's memory space to change a link (403 `api_key_memory_space_denied`).
+See [auth-api-keys.md](./auth-api-keys.md) for key bindings.
+
 | Method | Path                                         | Purpose                              |
 | ------ | -------------------------------------------- | ------------------------------------ |
 | GET    | `/api/teams`                                 | List teams in the organization       |
