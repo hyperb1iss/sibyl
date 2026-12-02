@@ -36,10 +36,13 @@ def test_get_schedule_specs_does_not_log_registered_jobs(monkeypatch) -> None:
     assert all(call.args[:1] != ("cron_job_registered",) for call in info.call_args_list)
 
 
-def test_privacy_purge_job_is_scheduled_and_registered() -> None:
-    spec_names = {spec.name for spec in worker_module.get_schedule_specs()}
+def test_privacy_purge_job_runs_hourly_and_is_registered() -> None:
+    specs = {spec.name: spec for spec in worker_module.get_schedule_specs()}
 
-    assert "purge_due_deleted_personal_memories" in spec_names
+    # Hourly, so a receipt a failed audit write left pending is retried long
+    # before the nightly backup exports the stores.
+    spec = specs["purge_due_deleted_personal_memories"]
+    assert (spec.minute, spec.hour, spec.schedule_label) == (15, None, "15 * * * *")
     assert worker_module.purge_due_deleted_personal_memories in (
         worker_module.WorkerSettings.functions
     )

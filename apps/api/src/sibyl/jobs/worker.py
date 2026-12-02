@@ -365,9 +365,10 @@ def get_schedule_specs() -> list[ScheduleSpec]:
         ScheduleSpec(
             name="purge_due_deleted_personal_memories",
             function=purge_due_deleted_personal_memories,
-            schedule_label="0 4 * * *",
-            hour=4,
-            minute=0,
+            # Hourly, so a receipt left pending by a failed audit write is
+            # retried well before the next nightly backup reads the stores.
+            schedule_label="15 * * * *",
+            minute=15,
         )
     )
     if settings.raw_capture_changefeed_poll_enabled:
