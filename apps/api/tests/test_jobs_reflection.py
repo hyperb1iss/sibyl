@@ -931,3 +931,180 @@ async def test_selection_counts_candidates_without_a_readable_observation(monkey
     # The miss falls back to full authorization and is logged once, not reread.
     assert selection.unobserved == {"lost"}
     read.assert_awaited_once_with(ORG_ID, ["seen", "lost"])
+
+
+def _keyset_reader(rows: list[RawMemory]):
+    """Serve pending candidates oldest first behind a keyset cursor, as the store does."""
+
+    async def _reader(*, organization_id, review_state, limit, after):
+        assert review_state == "pending"
+        ordered = sorted(rows, key=lambda memory: (memory.captured_at, memory.id))
+        if after is not None:
+            ordered = [memory for memory in ordered if (memory.captured_at, memory.id) > after]
+        return ordered[:limit]
+
+    return _reader
+
+
+def _pending_candidates(count: int) -> list[RawMemory]:
+    from datetime import timedelta
+
+    start = datetime(2026, 5, 16, 3, 30, tzinfo=UTC)
+    return [
+        _raw_memory(
+            id=f"candidate-{index:03d}",
+            capture_surface="reflection_candidate",
+            captured_at=start + timedelta(minutes=index),
+        )
+        for index in range(count)
+    ]
+
+
+async def _drain(candidates, review, *, limit=50, reader=None):
+    """Run the drain over ``candidates`` inside a run ledger, as the cycle does."""
+    from sibyl.jobs.reflection import _drain_dream_candidates
+    from sibyl_core.ai.llm.budget import llm_run_spend_ledger
+
+    with (
+        patch(
+            "sibyl.jobs.reflection.list_reflection_candidate_reviews",
+            reader or _keyset_reader(candidates),
+        ),
+        patch("sibyl.jobs.reflection._drain_dream_candidate", review),
+        patch("sibyl.jobs.reflection.save_raw_memory", AsyncMock()) as save,
+        llm_run_spend_ledger(None),
+    ):
+        results = await _drain_dream_candidates(
+            group_id=ORG_ID,
+            run_id="run-1",
+            dry_run=False,
+            limit=limit,
+            confidence_threshold=None,
+        )
+    save.assert_not_awaited()
+    return results
+
+
+def _monthly_refusal():
+    from sibyl_core.ai.errors import LLMBudgetExceededError
+
+    return LLMBudgetExceededError(
+        "LLM user monthly budget exceeded", details={"subject_type": "user"}
+    )
+
+
+async def test_dream_drain_reaches_candidates_behind_refused_ones() -> None:
+    """Fifty drafts refused at the head of the walk no longer hold newer ones back.
+
+    The oldest fifty mirror what stalled live instances: drafts whose evidence
+    no longer verifies, drafts whose author is gone, and drafts whose author's
+    monthly budget is spent. Each is refused before any model call, so none
+    spends the limit and all stay pending, and the ten drafts behind them run.
+    """
+    from sibyl.persistence.auth_common import UserNotFoundError
+    from sibyl_core.services.source_observations import SourceUnavailableError
+
+    candidates = _pending_candidates(60)
+    unavailable = {memory.id for memory in candidates[0:20]}
+    departed = {memory.id for memory in candidates[20:35]}
+    spent = {memory.id for memory in candidates[35:50]}
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        if candidate.id in unavailable:
+            raise SourceUnavailableError
+        if candidate.id in departed:
+            raise UserNotFoundError(f"User not found: {candidate.principal_id}")
+        if candidate.id in spent:
+            raise _monthly_refusal()
+        reviewed.append(candidate.id)
+        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+    results = await _drain(candidates, _review)
+
+    assert reviewed == [memory.id for memory in candidates[50:]]
+    refused = [result for result in results if result.get("refused")]
+    assert {result["candidate_id"] for result in refused} == unavailable | departed | spent
+    assert {result["outcome"] for result in refused} == {"error"}
+
+
+async def test_a_refused_reservation_leaves_the_limit_for_a_cheaper_draft() -> None:
+    expensive, cheaper, later = _pending_candidates(3)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        if candidate.id == expensive.id:
+            raise _monthly_refusal()
+        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+    results = await _drain([expensive, cheaper, later], _review, limit=1)
+
+    assert reviewed == [expensive.id, cheaper.id]
+    assert results[0]["refused"] is True
+    assert results[0]["budget"]["subject_type"] == "user"
+
+
+async def test_a_refusal_after_a_model_call_spends_the_limit() -> None:
+    from sibyl_core.ai.llm.budget import get_llm_run_spend_ledger
+    from sibyl_core.services.source_observations import SourceUnavailableError
+
+    paid, later = _pending_candidates(2)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        get_llm_run_spend_ledger().record_reservation(800)
+        raise SourceUnavailableError
+
+    results = await _drain([paid, later], _review, limit=1)
+
+    assert reviewed == [paid.id]
+    assert results[0]["refused"] is False
+
+
+async def test_an_infrastructure_failure_still_spends_the_limit() -> None:
+    """An outage stops the walk at the limit instead of reading the whole backlog."""
+    candidates = _pending_candidates(5)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        raise ConnectionError("auth store unreachable")
+
+    await _drain(candidates, _review, limit=2)
+
+    assert reviewed == [memory.id for memory in candidates[:2]]
+
+
+async def test_dream_drain_ends_when_the_reader_repeats_a_candidate() -> None:
+    """A refusal spends no limit, so a reader that ignores the cursor must not
+    turn the walk into an unbounded loop."""
+    from sibyl_core.services.source_observations import SourceUnavailableError
+
+    (candidate,) = _pending_candidates(1)
+
+    async def _review(*, candidate, **_kwargs):
+        raise SourceUnavailableError
+
+    results = await _drain([candidate], _review, reader=AsyncMock(return_value=[candidate]))
+
+    assert [result["candidate_id"] for result in results] == [candidate.id]
+
+
+async def test_a_spent_org_budget_ends_the_walk() -> None:
+    from sibyl_core.ai.errors import LLMBudgetExceededError
+
+    candidates = _pending_candidates(4)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        raise LLMBudgetExceededError(
+            "LLM org monthly budget exceeded", details={"subject_type": "org"}
+        )
+
+    results = await _drain(candidates, _review)
+
+    assert reviewed == [candidates[0].id]
+    assert results[0]["refused"] is True
