@@ -43,7 +43,6 @@ from sibyl_core.memory_pipeline.observations import (
 )
 from sibyl_core.services import memory_reflection
 from sibyl_core.services.memory import ReflectionPromotionResult
-from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.source_state_store import RawSourceSnapshot
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 
@@ -425,12 +424,6 @@ async def test_dream_cycle_resolves_membership_for_the_capture_principal(
         patch("sibyl.jobs.reflection.resolve_accessible_team_scope_keys", team_lookup),
         patch("sibyl.jobs.reflection.promote_reflection_candidate_review", AsyncMock()) as promote,
         patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()),
-        # The fixture author has no auth-store row; the drain checks the
-        # author before review, so the send gate answers for them here.
-        patch(
-            "sibyl.jobs.ordinary_cohorts.writable_source_authority",
-            AsyncMock(side_effect=lambda org, principal: SourceReadAuthority(principal)),
-        ),
     ):
         receipt = await run_reflection_dream_cycle(
             {},

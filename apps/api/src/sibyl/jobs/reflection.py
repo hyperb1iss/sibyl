@@ -13,17 +13,17 @@ from uuid import uuid4
 
 import structlog
 
-from sibyl.persistence.auth_common import (
-    InvalidAuthClaimsError,
-    SuspendedPrincipalError,
-    UserNotFoundError,
-)
+from sibyl.persistence.auth_common import InvalidAuthClaimsError, UserNotFoundError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
     resolve_accessible_project_graph_ids,
     resolve_accessible_team_scope_keys,
 )
-from sibyl_core.ai.errors import provider_error_detail
+from sibyl_core.ai.errors import (
+    LLMBudgetExceededError,
+    LLMRunBudgetExceededError,
+    provider_error_detail,
+)
 from sibyl_core.ai.llm.budget import (
     RUN_TOKEN_CEILING,
     budget_failure_fields,
@@ -56,7 +56,6 @@ from sibyl_core.services.memory_autonomy import (
     ReflectionAutonomyOutcome,
     ReflectionAutonomyPolicy,
     decide_reflection_candidate_autonomy,
-    reflection_candidate_blocking_reasons,
 )
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.observed_sources import load_authorized_source_snapshot
@@ -66,7 +65,6 @@ from sibyl_core.services.source_state_store import RawSourceSnapshot
 from sibyl_core.services.surreal_content import (
     MemoryScope,
     RawMemory,
-    get_raw_memory,
     list_reflection_candidate_reviews,
     list_reflection_dream_neighbours,
     list_reflection_dream_source_memories,
@@ -200,9 +198,9 @@ async def run_reflection_dream_cycle(
             len(item.get("superseded_retired") or ()) for item in candidate_results
         ),
         "exceptioned": sum(1 for item in candidate_results if item["outcome"] == "exception"),
-        "retired": sum(1 for item in candidate_results if item.get("retired") is True),
         "skipped": sum(1 for item in all_results if item["outcome"] == "skip"),
         "failed": sum(1 for item in all_results if item["outcome"] == "error"),
+        "refused": sum(1 for item in candidate_results if item.get("refused") is True),
         "budget_refused": _budget_refusals(all_results),
         "spend": spend.snapshot(),
         "stopped_reason": spend.stopped_reason,
@@ -613,7 +611,6 @@ async def _drain_dream_candidates(
         return []
     results: list[dict[str, Any]] = []
     handled_frontiers: set[str] = set()
-    author_status: dict[str, str | None] = {}
     visited: set[str] = set()
     remaining = limit
     cursor = None
@@ -623,9 +620,9 @@ async def _drain_dream_candidates(
         # many rows came back makes a reader change able to strand candidates
         # silently. Only a page with nothing this walk has not seen ends it; the
         # keyset cursor advances per candidate, so the cost is one extra query
-        # and every pending candidate is still visited exactly once. A draft
-        # that fails before any model call does not spend the limit, so the
-        # visited set, not the limit, is what bounds the walk.
+        # and every pending candidate is still visited exactly once. A refusal
+        # before any model call does not spend the limit, so the visited set,
+        # not the limit, is what bounds the walk.
         page_size = remaining
         candidates = await list_reflection_candidate_reviews(
             organization_id=group_id,
@@ -650,21 +647,6 @@ async def _drain_dream_candidates(
                 return results
             reserved_before = _run_reserved_tokens()
             try:
-                retirement = await _permanent_retirement(
-                    candidate, group_id=group_id, author_status=author_status
-                )
-                if retirement is not None:
-                    results.append(
-                        await _retire_dream_candidate(
-                            candidate=candidate,
-                            group_id=group_id,
-                            run_id=run_id,
-                            dry_run=dry_run,
-                            reasons=retirement[0],
-                            autonomy_outcome=retirement[1],
-                        )
-                    )
-                    continue
                 with llm_budget_context(
                     user_id=candidate.principal_id or None, organization_id=group_id
                 ):
@@ -680,29 +662,74 @@ async def _drain_dream_candidates(
                 if result["outcome"] != "skip":
                     remaining -= 1
             except Exception as exc:
-                # A failure spends the limit only once the attempt reserved
-                # model tokens. A denial or budget refusal before any call
-                # leaves the draft pending without holding newer drafts back.
-                if _spent_model_tokens(reserved_before):
+                refused = _draft_refusal(exc) and not _spent_model_tokens(reserved_before)
+                if refused:
+                    # A verdict on this draft, reached before any model call,
+                    # costs nothing; spending the limit on it let drafts that
+                    # fail the same way every night hold every newer one back.
+                    log.info(
+                        "reflection_dream_candidate_refused",
+                        candidate_id=candidate.id,
+                        error=str(exc),
+                        raised_at=_raised_at(exc),
+                    )
+                else:
                     remaining -= 1
-                log.warning(
-                    "reflection_dream_candidate_failed",
-                    candidate_id=candidate.id,
-                    error=str(exc),
-                    raised_at=_raised_at(exc),
-                    exc_info=True,
-                )
+                    log.warning(
+                        "reflection_dream_candidate_failed",
+                        candidate_id=candidate.id,
+                        error=str(exc),
+                        raised_at=_raised_at(exc),
+                        exc_info=True,
+                    )
                 results.append(
                     {
                         "candidate_id": candidate.id,
                         "outcome": "error",
                         "reason": str(exc),
+                        "refused": refused,
                         "provider_error": provider_error_detail(exc),
                         "dry_run": dry_run,
                         **budget_failure_fields(exc),
                     }
                 )
     return results
+
+
+# Refusals that judge one draft: its evidence no longer verifies for its
+# author, the author is gone, or the author's monthly budget is spent. Any
+# other failure, such as a store or provider outage, still spends the limit,
+# so an outage stops the walk instead of reading the whole backlog.
+_DRAFT_REFUSALS = (
+    SourceUnavailableError,
+    UserNotFoundError,
+    InvalidAuthClaimsError,
+    LLMBudgetExceededError,
+)
+
+
+def _draft_refusal(exc: BaseException) -> bool:
+    return isinstance(exc, _DRAFT_REFUSALS) and not isinstance(exc, LLMRunBudgetExceededError)
+
+
+def _run_reserved_tokens() -> int | None:
+    ledger = get_llm_run_spend_ledger()
+    return None if ledger is None else ledger.reserved_tokens
+
+
+def _spent_model_tokens(reserved_before: int | None) -> bool:
+    """Whether the attempt reserved model tokens; without a ledger, assume it did."""
+    reserved_now = _run_reserved_tokens()
+    return reserved_before is None or reserved_now is None or reserved_now > reserved_before
+
+
+def _raised_at(exc: BaseException) -> str:
+    """Name the check that refused, since every evidence denial shares one message."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return type(exc).__name__
+    frame = frames[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
 
 
 async def _drain_dream_candidate(
@@ -979,7 +1006,6 @@ async def _archive_dream_exception_candidate(
     decision_reason: str,
     exception_reasons: list[str],
     run_id: str,
-    autonomy_outcome: str = "exception",
 ) -> RawMemory:
     archived_at = datetime.now(UTC).isoformat()
     metadata = {
@@ -988,7 +1014,7 @@ async def _archive_dream_exception_candidate(
         "archived_at": archived_at,
         "archive_reason": decision_reason,
         "archive_reasons": list(exception_reasons),
-        "autonomy_outcome": autonomy_outcome,
+        "autonomy_outcome": "exception",
         "autonomy_recommended_action": "abstain",
         "reflection_dream_run_id": run_id,
     }
@@ -996,154 +1022,6 @@ async def _archive_dream_exception_candidate(
         replace(candidate, review_state="archived", metadata=metadata),
         expected_revision=candidate.revision,
     )
-
-
-def _run_reserved_tokens() -> int | None:
-    ledger = get_llm_run_spend_ledger()
-    return None if ledger is None else ledger.reserved_tokens
-
-
-def _spent_model_tokens(reserved_before: int | None) -> bool:
-    """Whether the attempt reserved model tokens; without a ledger, assume it did."""
-    reserved_now = _run_reserved_tokens()
-    return reserved_before is None or reserved_now is None or reserved_now > reserved_before
-
-
-def _raised_at(exc: BaseException) -> str:
-    """Name the check that refused, since every evidence denial shares one message."""
-    frames = traceback.extract_tb(exc.__traceback__)
-    if not frames:
-        return type(exc).__name__
-    frame = frames[-1]
-    return f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
-
-
-def _correction_parent_id(candidate: RawMemory) -> str | None:
-    marker = candidate.metadata.get("automatic_correction")
-    if isinstance(marker, dict) and isinstance(marker.get("parent_id"), str):
-        return marker["parent_id"]
-    return None
-
-
-async def _missing_author_reason(group_id: str, principal: str) -> str | None:
-    from sibyl.jobs.ordinary_cohorts import writable_source_authority
-
-    try:
-        await writable_source_authority(group_id, principal)
-    except SuspendedPrincipalError:
-        # A suspended bot returns when its sponsor does.
-        return None
-    except (UserNotFoundError, InvalidAuthClaimsError):
-        return "author_unavailable"
-    except SourceUnavailableError:
-        # Membership and project access can come back; the review decides.
-        return None
-    return None
-
-
-async def _permanent_retirement(
-    candidate: RawMemory,
-    *,
-    group_id: str,
-    author_status: dict[str, str | None],
-) -> tuple[list[str], str] | None:
-    """Reasons a draft can never pass review on any later run, before any model call.
-
-    Only states nothing in the system reverses qualify. Every other refusal
-    leaves the draft pending, because access, source validation and correction
-    chains can all settle by a later run.
-    """
-    if candidate.metadata.get("duplicate_of_source_id"):
-        # Reflection stamps this on a near-duplicate as it writes the draft.
-        # The stamp takes the draft out of recall, so review refuses it before
-        # the autonomy policy, which archives it as an exception, ever runs.
-        return reflection_candidate_blocking_reasons(candidate.metadata), "exception"
-    principal = str(candidate.principal_id or "")
-    if principal not in author_status:
-        author_status[principal] = await _missing_author_reason(group_id, principal)
-    author_reason = author_status[principal]
-    if author_reason is not None:
-        return [author_reason], "unreviewable"
-    parent_id = _correction_parent_id(candidate)
-    if parent_id is not None:
-        # A correction child is proved against its parent as a pending draft.
-        # Archiving is terminal, so a child of an archived or missing parent
-        # can never be proved again.
-        parent = await get_raw_memory(organization_id=group_id, memory_id=parent_id)
-        if parent is None or parent.review_state == "archived":
-            return ["parent_unavailable"], "unreviewable"
-    return None
-
-
-def _scope_value(candidate: RawMemory) -> str | None:
-    scope = candidate.memory_scope
-    return str(getattr(scope, "value", scope)) if scope else None
-
-
-async def _retire_dream_candidate(
-    *,
-    candidate: RawMemory,
-    group_id: str,
-    run_id: str,
-    dry_run: bool,
-    reasons: list[str],
-    autonomy_outcome: str,
-) -> dict[str, Any]:
-    reason = reasons[0]
-    review_state = candidate.review_state or "pending"
-    if not dry_run:
-        archived = await _archive_dream_exception_candidate(
-            candidate=candidate,
-            decision_reason=reason,
-            exception_reasons=reasons,
-            run_id=run_id,
-            autonomy_outcome=autonomy_outcome,
-        )
-        review_state = archived.review_state
-    outcome = autonomy_outcome if dry_run else "abstained"
-    log.info(
-        "reflection_dream_candidate_retired",
-        candidate_id=candidate.id,
-        group_id=group_id,
-        run_id=run_id,
-        reason=reason,
-        dry_run=dry_run,
-    )
-    await _log_dream_candidate_audit(
-        candidate=candidate,
-        group_id=group_id,
-        run_id=run_id,
-        dry_run=dry_run,
-        preview_allowed=False,
-        decision_reason=reason,
-        outcome=outcome,
-        recommended_action="abstain",
-        memory_scope=_scope_value(candidate),
-        scope_key=candidate.scope_key,
-        project=candidate.project_id,
-        raw_source_ids=[],
-        promoted_id=None,
-        exception_reasons=reasons,
-        review_state=review_state,
-    )
-    return {
-        "validation_executions": [],
-        "candidate_id": candidate.id,
-        "outcome": outcome,
-        "recommended_action": "abstain",
-        "applied": False,
-        "archived": not dry_run,
-        "retired": True,
-        "dry_run": dry_run,
-        "reason": reason,
-        "review_state": review_state,
-        "promoted_id": None,
-        "superseded_retired": [],
-        "raw_source_ids": [],
-        "policy_reasons": [],
-        "exception_reasons": reasons,
-        "confidence": None,
-    }
 
 
 async def _accessible_projects_for_source(
@@ -1330,9 +1208,9 @@ def _summary_log_fields(receipt: dict[str, Any]) -> dict[str, Any]:
             "archived",
             "superseded_retired",
             "exceptioned",
-            "retired",
             "skipped",
             "failed",
+            "refused",
             "latency_ms",
         )
     }

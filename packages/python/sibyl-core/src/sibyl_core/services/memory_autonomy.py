@@ -259,23 +259,11 @@ def _exception_reasons(
     if remember_kind and remember_kind.lower() in _DESTRUCTIVE_KINDS:
         reasons.append("destructive_candidate")
 
-    for reason in reflection_candidate_blocking_reasons(metadata):
-        if reason not in reasons:
-            reasons.append(reason)
-    return reasons
-
-
-def reflection_candidate_blocking_reasons(metadata: Mapping[str, Any]) -> list[str]:
-    """Exception reasons for the stamps reflection writes on a draft.
-
-    A duplicate or stale stamp sends the draft to an exception under the
-    autonomy policy, and the dream cycle names the same reasons when it
-    archives a stamped draft whose evidence no longer verifies.
-    """
-    reasons: list[str] = []
     for key, reason in _BLOCKING_FLAGS:
-        if metadata.get(key) and reason not in reasons:
+        value = metadata.get(key)
+        if value and reason not in reasons:
             reasons.append(reason)
+
     return reasons
 
 

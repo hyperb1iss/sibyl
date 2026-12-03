@@ -757,9 +757,9 @@ async def test_a_budget_refusal_in_the_correction_loop_resumes_on_the_next_revie
     assert [row["state"] for row in rows] == ["returned"] * 5
 
 
-async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_the_limit(
-    dream_store, monkeypatch
-):
+async def test_refused_drafts_stay_pending_without_spending_the_limit(dream_store, monkeypatch):
+    """The real review refuses a duplicate-stamped draft and an authorless one
+    before any model call; neither spends the limit, so one run reaches both."""
     from dataclasses import replace
 
     from sibyl.persistence.auth_common import UserNotFoundError
@@ -788,7 +788,7 @@ async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_th
     assert set(drafts) == {"owner", "departed"}
 
     # Reflection stamps a near-duplicate draft as it writes it; the stamp takes
-    # the draft out of recall, so review would refuse it for good.
+    # the draft out of recall, so review refuses it.
     owners = await get_raw_memory(organization_id="dream-org", memory_id=drafts["owner"])
     await save_raw_memory(
         replace(owners, metadata={**owners.metadata, "duplicate_of_source_id": "earlier"}),
@@ -797,29 +797,25 @@ async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_th
 
     async def authority(org, principal):
         if principal == "departed":
-            raise UserNotFoundError("User not found")
+            raise UserNotFoundError(f"User not found: {principal}")
         return SourceReadAuthority(principal)
 
     monkeypatch.setattr(
         "sibyl.jobs.ordinary_cohorts.writable_source_authority",
         AsyncMock(side_effect=authority),
     )
-    monkeypatch.setattr(reflection, "log_memory_audit_event", AsyncMock())
 
     receipt = await reflection.run_reflection_dream_cycle(
         {}, "dream-org", source_limit=0, candidate_limit=1
     )
 
-    assert receipt["failed"] == 0, receipt
-    assert receipt["retired"] == 2, receipt
-    archived = {
-        row["uuid"]: row
+    assert receipt["candidates_scanned"] == 2, receipt
+    assert receipt["refused"] == 2, receipt
+    states = {
+        row["uuid"]: row["review_state"]
         for row in await dream_store.execute_query(
-            "SELECT uuid, review_state, metadata FROM raw_captures "
+            "SELECT uuid, review_state FROM raw_captures "
             "WHERE capture_surface='reflection_candidate';"
         )
     }
-    assert archived[drafts["owner"]]["review_state"] == "archived"
-    assert archived[drafts["owner"]]["metadata"]["archive_reason"] == "duplicate_candidate"
-    assert archived[drafts["departed"]]["review_state"] == "archived"
-    assert archived[drafts["departed"]]["metadata"]["archive_reason"] == "author_unavailable"
+    assert set(states.values()) == {"pending"}
