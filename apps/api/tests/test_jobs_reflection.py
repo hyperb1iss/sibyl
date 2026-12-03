@@ -43,6 +43,14 @@ def dispatch_cursor(monkeypatch):
     monkeypatch.setattr(
         "sibyl.jobs.reflection.resolve_accessible_team_scope_keys", AsyncMock(return_value=set())
     )
+    # Fixture principals never exist in an auth store; the drain checks the
+    # author before review, so the send gate answers for them here.
+    from sibyl_core.services.memory_source_validation import SourceReadAuthority
+
+    monkeypatch.setattr(
+        "sibyl.jobs.ordinary_cohorts.writable_source_authority",
+        AsyncMock(side_effect=lambda org, principal: SourceReadAuthority(principal)),
+    )
     # These orchestration tests stub the validator; the public cohort tests
     # exercise the durable binding and real publisher together.
     monkeypatch.setattr(
@@ -961,40 +969,25 @@ def _pending_candidates(count: int, **overrides: object) -> list[RawMemory]:
     ]
 
 
-async def test_dream_drain_reaches_candidates_behind_unreviewable_ones() -> None:
-    """Fifty dead drafts at the head of the walk no longer hold newer ones back.
+DEPARTED_USER = "00000000-0000-0000-0000-000000000999"
 
-    The oldest fifty mirror what stalled a live instance: drafts reflection
-    stamped as duplicates, drafts whose evidence no longer verifies, and drafts
-    whose author was never carried over. Each is archived with its reason
-    without spending the limit, so the ten reviewable drafts behind them run.
-    """
-    from sibyl.jobs.reflection import _drain_dream_candidates
+
+def _authority(org, principal):
     from sibyl.persistence.auth_common import UserNotFoundError
-    from sibyl_core.services.source_observations import SourceUnavailableError
+    from sibyl_core.services.memory_source_validation import SourceReadAuthority
 
-    candidates = _pending_candidates(60)
-    duplicates = {memory.id for memory in candidates[0:20]}
-    unavailable = {memory.id for memory in candidates[20:40]}
-    authorless = {memory.id for memory in candidates[40:50]}
-    candidates = [
-        replace(memory, metadata={**memory.metadata, "duplicate_of_source_id": "source-0"})
-        if memory.id in duplicates
-        else memory
-        for memory in candidates
-    ]
-    reviewed: list[str] = []
+    if principal == DEPARTED_USER:
+        raise UserNotFoundError(f"User not found: {principal}")
+    return SourceReadAuthority(principal)
 
-    async def _review(*, candidate, **_kwargs):
-        # The real review refuses a duplicate-stamped draft the same way it
-        # refuses one whose evidence is gone, so a regression that sends the
-        # stamped drafts back through review fails here too.
-        if candidate.id in duplicates or candidate.id in unavailable:
-            raise SourceUnavailableError
-        if candidate.id in authorless:
-            raise UserNotFoundError("User not found")
-        reviewed.append(candidate.id)
-        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+async def _drain(candidates, review, *, limit=50, dry_run=False, parents=None):
+    """Run the drain over ``candidates`` inside a run ledger, as the cycle does."""
+    from sibyl.jobs.reflection import _drain_dream_candidates
+    from sibyl_core.ai.llm.budget import llm_run_spend_ledger
+
+    async def _parent(*, organization_id, memory_id):
+        return (parents or {}).get(memory_id)
 
     async def _save(memory, **_kwargs):
         return memory
@@ -1003,121 +996,148 @@ async def test_dream_drain_reaches_candidates_behind_unreviewable_ones() -> None
         patch(
             "sibyl.jobs.reflection.list_reflection_candidate_reviews", _keyset_reader(candidates)
         ),
-        patch("sibyl.jobs.reflection._drain_dream_candidate", _review),
+        patch("sibyl.jobs.reflection._drain_dream_candidate", review),
+        patch("sibyl.jobs.reflection.get_raw_memory", _parent),
+        patch(
+            "sibyl.jobs.ordinary_cohorts.writable_source_authority",
+            AsyncMock(side_effect=_authority),
+        ),
         patch("sibyl.jobs.reflection.save_raw_memory", AsyncMock(side_effect=_save)) as save,
         patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()),
+        llm_run_spend_ledger(None),
     ):
         results = await _drain_dream_candidates(
             group_id=ORG_ID,
             run_id="run-1",
-            dry_run=False,
-            limit=50,
+            dry_run=dry_run,
+            limit=limit,
             confidence_threshold=None,
         )
+    return results, {call.args[0].id: call.args[0] for call in save.await_args_list}
 
-    assert reviewed == [memory.id for memory in candidates[50:]]
-    archived = {call.args[0].id: call.args[0] for call in save.await_args_list}
-    assert set(archived) == duplicates | unavailable | authorless
+
+def _stamp(memory: RawMemory, **metadata: object) -> RawMemory:
+    return replace(memory, metadata={**memory.metadata, **metadata})
+
+
+async def test_dream_drain_reaches_candidates_behind_unreviewable_ones() -> None:
+    """Fifty dead drafts at the head of the walk no longer hold newer ones back.
+
+    The oldest fifty mirror what stalled live instances. Duplicate-stamped
+    drafts, drafts whose author is gone, and correction children of an archived
+    parent can never pass, so they are archived. Drafts refused for a reason
+    that can settle stay pending. None of them spend the limit, so the ten
+    reviewable drafts behind them run.
+    """
+    from sibyl_core.services.source_observations import SourceUnavailableError
+
+    candidates = _pending_candidates(60)
+    parent = _raw_memory(id="parent-0", capture_surface="reflection_candidate")
+    archived_parent = replace(parent, review_state="archived")
+    duplicates = {memory.id for memory in candidates[0:15]}
+    departed = {memory.id for memory in candidates[15:30]}
+    orphans = {memory.id for memory in candidates[30:40]}
+    denied = {memory.id for memory in candidates[40:50]}
+    candidates = [
+        _stamp(memory, duplicate_of_source_id="source-0")
+        if memory.id in duplicates
+        else replace(memory, principal_id=DEPARTED_USER)
+        if memory.id in departed
+        else _stamp(memory, automatic_correction={"parent_id": "parent-0", "execution_id": "x"})
+        if memory.id in orphans
+        else memory
+        for memory in candidates
+    ]
+    attempted: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        attempted.append(candidate.id)
+        if candidate.id in duplicates | departed | orphans | denied:
+            # The real review refuses every one of these before a model call.
+            raise SourceUnavailableError
+        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+    results, archived = await _drain(candidates, _review, parents={"parent-0": archived_parent})
+
+    newest = [memory.id for memory in candidates[50:]]
+    assert attempted == [*sorted(denied), *newest]
+    assert set(archived) == duplicates | departed | orphans
     assert all(memory.review_state == "archived" for memory in archived.values())
     reasons = {
         memory_id: memory.metadata["archive_reason"] for memory_id, memory in archived.items()
     }
     assert {reasons[memory_id] for memory_id in duplicates} == {"duplicate_candidate"}
-    assert {reasons[memory_id] for memory_id in unavailable} == {"evidence_unavailable"}
-    assert {reasons[memory_id] for memory_id in authorless} == {"author_unavailable"}
+    assert {reasons[memory_id] for memory_id in departed} == {"author_unavailable"}
+    assert {reasons[memory_id] for memory_id in orphans} == {"parent_unavailable"}
     by_id = {result["candidate_id"]: result for result in results}
-    assert all(by_id[memory_id]["outcome"] == "abstained" for memory_id in archived)
-    assert not any(result["outcome"] == "error" for result in results)
+    assert {by_id[memory_id]["outcome"] for memory_id in denied} == {"error"}
 
 
-async def test_dream_drain_leaves_an_authors_drafts_pending_once_their_budget_is_spent() -> None:
-    from sibyl.jobs.reflection import _drain_dream_candidates
+async def test_a_refused_reservation_leaves_the_limit_for_another_author() -> None:
     from sibyl_core.ai.errors import LLMBudgetExceededError
 
-    spent_user = "00000000-0000-0000-0000-000000000333"
-    candidates = _pending_candidates(8)
-    candidates = [
-        replace(memory, principal_id=spent_user) if index % 2 == 0 else memory
-        for index, memory in enumerate(candidates)
-    ]
-    reviewed: list[str] = []
+    spent, other, later = _pending_candidates(3)
+    spent = replace(spent, principal_id="00000000-0000-0000-0000-000000000333")
+    attempted: list[str] = []
 
     async def _review(*, candidate, **_kwargs):
-        reviewed.append(candidate.id)
-        if candidate.principal_id == spent_user:
+        attempted.append(candidate.id)
+        if candidate.id == spent.id:
             raise LLMBudgetExceededError(
-                "LLM user monthly budget exceeded",
-                details={"subject_type": "user", "subject_id": spent_user},
+                "LLM user monthly budget exceeded", details={"subject_type": "user"}
             )
         return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
 
-    with (
-        patch(
-            "sibyl.jobs.reflection.list_reflection_candidate_reviews", _keyset_reader(candidates)
-        ),
-        patch("sibyl.jobs.reflection._drain_dream_candidate", _review),
-        patch("sibyl.jobs.reflection.save_raw_memory", AsyncMock()) as save,
-    ):
-        results = await _drain_dream_candidates(
-            group_id=ORG_ID,
-            run_id="run-1",
-            dry_run=False,
-            limit=50,
-            confidence_threshold=None,
-        )
+    results, archived = await _drain([spent, other, later], _review, limit=1)
 
-    spent = [memory.id for memory in candidates if memory.principal_id == spent_user]
-    others = [memory.id for memory in candidates if memory.principal_id != spent_user]
-    assert reviewed == [spent[0], *others]
-    by_id = {result["candidate_id"]: result for result in results}
-    assert by_id[spent[0]]["outcome"] == "error"
-    assert by_id[spent[0]]["budget"]["subject_type"] == "user"
-    assert all(
-        by_id[memory_id]["reason"] == "principal_budget_exhausted" for memory_id in spent[1:]
-    )
-    save.assert_not_awaited()
+    assert attempted == [spent.id, other.id]
+    assert archived == {}
+    assert results[0]["budget"]["subject_type"] == "user"
+
+
+async def test_a_denial_after_a_model_call_spends_the_limit() -> None:
+    from sibyl_core.ai.llm.budget import get_llm_run_spend_ledger
+    from sibyl_core.services.source_observations import SourceUnavailableError
+
+    paid, later = _pending_candidates(2)
+    attempted: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        attempted.append(candidate.id)
+        get_llm_run_spend_ledger().record_reservation(800)
+        raise SourceUnavailableError
+
+    results, archived = await _drain([paid, later], _review, limit=1)
+
+    assert attempted == [paid.id]
+    assert archived == {}
+    assert results[0]["outcome"] == "error"
 
 
 async def test_dream_drain_dry_run_reports_retirements_without_writing() -> None:
-    from sibyl.jobs.reflection import _drain_dream_candidates
-    from sibyl_core.services.source_observations import SourceUnavailableError
+    duplicate, departed, orphan = _pending_candidates(3)
+    duplicate = _stamp(duplicate, duplicate_of_source_id="source-0")
+    departed = replace(departed, principal_id=DEPARTED_USER)
+    orphan = _stamp(orphan, automatic_correction={"parent_id": "gone", "execution_id": "x"})
+    review = AsyncMock()
 
-    stamped, unavailable = _pending_candidates(2)
-    stamped = replace(stamped, metadata={**stamped.metadata, "stale_source_ids": ["source-0"]})
+    results, archived = await _drain([duplicate, departed, orphan], review, dry_run=True)
 
-    async def _review(*, candidate, **_kwargs):
-        raise SourceUnavailableError
-
-    with (
-        patch(
-            "sibyl.jobs.reflection.list_reflection_candidate_reviews",
-            _keyset_reader([stamped, unavailable]),
-        ),
-        patch("sibyl.jobs.reflection._drain_dream_candidate", _review),
-        patch("sibyl.jobs.reflection.save_raw_memory", AsyncMock()) as save,
-        patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()),
-    ):
-        results = await _drain_dream_candidates(
-            group_id=ORG_ID,
-            run_id="run-1",
-            dry_run=True,
-            limit=50,
-            confidence_threshold=None,
-        )
-
-    save.assert_not_awaited()
-    by_id = {result["candidate_id"]: result for result in results}
-    assert by_id[stamped.id]["outcome"] == "unreviewable"
-    assert by_id[stamped.id]["exception_reasons"] == ["stale_candidate", "evidence_unavailable"]
-    assert by_id[unavailable.id]["outcome"] == "unreviewable"
-    assert by_id[unavailable.id]["reason"] == "evidence_unavailable"
+    review.assert_not_awaited()
+    assert archived == {}
+    assert [(result["outcome"], result["reason"]) for result in results] == [
+        ("exception", "duplicate_candidate"),
+        ("unreviewable", "author_unavailable"),
+        ("unreviewable", "parent_unavailable"),
+    ]
     assert not any(result["archived"] for result in results)
 
 
-async def test_dream_drain_ends_when_the_reader_repeats_a_retired_candidate() -> None:
-    """Retirements do not spend the limit, so a reader that ignores the cursor
-    must not turn the walk into an unbounded loop."""
+async def test_dream_drain_ends_when_the_reader_repeats_a_candidate() -> None:
+    """A denial spends no limit, so a reader that ignores the cursor must not
+    turn the walk into an unbounded loop."""
     from sibyl.jobs.reflection import _drain_dream_candidates
+    from sibyl_core.ai.llm.budget import llm_run_spend_ledger
     from sibyl_core.services.source_observations import SourceUnavailableError
 
     (candidate,) = _pending_candidates(1)
@@ -1131,8 +1151,11 @@ async def test_dream_drain_ends_when_the_reader_repeats_a_retired_candidate() ->
             AsyncMock(return_value=[candidate]),
         ),
         patch("sibyl.jobs.reflection._drain_dream_candidate", _review),
-        patch("sibyl.jobs.reflection.save_raw_memory", AsyncMock(side_effect=lambda m, **_: m)),
-        patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()),
+        patch(
+            "sibyl.jobs.ordinary_cohorts.writable_source_authority",
+            AsyncMock(side_effect=_authority),
+        ),
+        llm_run_spend_ledger(None),
     ):
         results = await _drain_dream_candidates(
             group_id=ORG_ID,
@@ -1143,4 +1166,3 @@ async def test_dream_drain_ends_when_the_reader_repeats_a_retired_candidate() ->
         )
 
     assert [result["candidate_id"] for result in results] == [candidate.id]
-    assert results[0]["reason"] == "evidence_unavailable"

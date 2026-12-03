@@ -788,7 +788,7 @@ async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_th
     assert set(drafts) == {"owner", "departed"}
 
     # Reflection stamps a near-duplicate draft as it writes it; the stamp takes
-    # the draft out of recall, so the evidence check refuses it for good.
+    # the draft out of recall, so review would refuse it for good.
     owners = await get_raw_memory(organization_id="dream-org", memory_id=drafts["owner"])
     await save_raw_memory(
         replace(owners, metadata={**owners.metadata, "duplicate_of_source_id": "earlier"}),
@@ -811,7 +811,7 @@ async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_th
     )
 
     assert receipt["failed"] == 0, receipt
-    assert receipt["unreviewable"] == 2, receipt
+    assert receipt["retired"] == 2, receipt
     archived = {
         row["uuid"]: row
         for row in await dream_store.execute_query(
