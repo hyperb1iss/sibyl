@@ -1061,8 +1061,9 @@ async def _permanent_retirement(
     principal = str(candidate.principal_id or "")
     if principal not in author_status:
         author_status[principal] = await _missing_author_reason(group_id, principal)
-    if author_status[principal] is not None:
-        return [author_status[principal]], "unreviewable"
+    author_reason = author_status[principal]
+    if author_reason is not None:
+        return [author_reason], "unreviewable"
     parent_id = _correction_parent_id(candidate)
     if parent_id is not None:
         # A correction child is proved against its parent as a pending draft.
