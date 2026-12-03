@@ -755,3 +755,71 @@ async def test_a_budget_refusal_in_the_correction_loop_resumes_on_the_next_revie
     )
     rows = await dream_store.execute_query("SELECT state FROM memory_validation_executions;")
     assert [row["state"] for row in rows] == ["returned"] * 5
+
+
+async def test_unreviewable_drafts_are_archived_in_the_store_without_spending_the_limit(
+    dream_store, monkeypatch
+):
+    from dataclasses import replace
+
+    from sibyl.persistence.auth_common import UserNotFoundError
+    from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
+
+    for principal, text in (
+        ("owner", "Decision: validate inputs before parsing."),
+        ("departed", "Decision: retry only idempotent writes."),
+    ):
+        await remember_raw_memory(
+            organization_id="dream-org",
+            principal_id=principal,
+            source_id=f"session-{principal}",
+            raw_content=text,
+            embedding_provider=None,
+        )
+    drafted = await reflection.run_reflection_dream_cycle({}, "dream-org", candidate_limit=0)
+    assert drafted["failed"] == 0
+    drafts = {
+        row["principal_id"]: row["uuid"]
+        for row in await dream_store.execute_query(
+            "SELECT uuid, principal_id FROM raw_captures "
+            "WHERE capture_surface='reflection_candidate';"
+        )
+    }
+    assert set(drafts) == {"owner", "departed"}
+
+    # Reflection stamps a near-duplicate draft as it writes it; the stamp takes
+    # the draft out of recall, so the evidence check refuses it for good.
+    owners = await get_raw_memory(organization_id="dream-org", memory_id=drafts["owner"])
+    await save_raw_memory(
+        replace(owners, metadata={**owners.metadata, "duplicate_of_source_id": "earlier"}),
+        expected_revision=owners.revision,
+    )
+
+    async def authority(org, principal):
+        if principal == "departed":
+            raise UserNotFoundError("User not found")
+        return SourceReadAuthority(principal)
+
+    monkeypatch.setattr(
+        "sibyl.jobs.ordinary_cohorts.writable_source_authority",
+        AsyncMock(side_effect=authority),
+    )
+    monkeypatch.setattr(reflection, "log_memory_audit_event", AsyncMock())
+
+    receipt = await reflection.run_reflection_dream_cycle(
+        {}, "dream-org", source_limit=0, candidate_limit=1
+    )
+
+    assert receipt["failed"] == 0, receipt
+    assert receipt["unreviewable"] == 2, receipt
+    archived = {
+        row["uuid"]: row
+        for row in await dream_store.execute_query(
+            "SELECT uuid, review_state, metadata FROM raw_captures "
+            "WHERE capture_surface='reflection_candidate';"
+        )
+    }
+    assert archived[drafts["owner"]]["review_state"] == "archived"
+    assert archived[drafts["owner"]]["metadata"]["archive_reason"] == "duplicate_candidate"
+    assert archived[drafts["departed"]]["review_state"] == "archived"
+    assert archived[drafts["departed"]]["metadata"]["archive_reason"] == "author_unavailable"

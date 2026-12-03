@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -17,7 +19,11 @@ from sibyl.persistence.auth_runtime import (
     resolve_accessible_project_graph_ids,
     resolve_accessible_team_scope_keys,
 )
-from sibyl_core.ai.errors import provider_error_detail
+from sibyl_core.ai.errors import (
+    LLMBudgetExceededError,
+    LLMRunBudgetExceededError,
+    provider_error_detail,
+)
 from sibyl_core.ai.llm.budget import (
     RUN_TOKEN_CEILING,
     budget_failure_fields,
@@ -49,6 +55,7 @@ from sibyl_core.services.memory_autonomy import (
     ReflectionAutonomyOutcome,
     ReflectionAutonomyPolicy,
     decide_reflection_candidate_autonomy,
+    reflection_candidate_blocking_reasons,
 )
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.observed_sources import load_authorized_source_snapshot
@@ -191,6 +198,7 @@ async def run_reflection_dream_cycle(
             len(item.get("superseded_retired") or ()) for item in candidate_results
         ),
         "exceptioned": sum(1 for item in candidate_results if item["outcome"] == "exception"),
+        "unreviewable": sum(1 for item in candidate_results if item.get("unreviewable") is True),
         "skipped": sum(1 for item in all_results if item["outcome"] == "skip"),
         "failed": sum(1 for item in all_results if item["outcome"] == "error"),
         "budget_refused": _budget_refusals(all_results),
@@ -603,15 +611,19 @@ async def _drain_dream_candidates(
         return []
     results: list[dict[str, Any]] = []
     handled_frontiers: set[str] = set()
+    exhausted_principals: set[str] = set()
+    visited: set[str] = set()
     remaining = limit
     cursor = None
     while remaining > 0:
         # The walk does not read page length as an end signal. The reader filters
         # rows of its own after the query limit, so coupling the drain to how
         # many rows came back makes a reader change able to strand candidates
-        # silently. Only an empty page ends the walk; the keyset cursor advances
-        # per candidate, so the cost is one extra query and every pending
-        # candidate is still visited exactly once.
+        # silently. Only a page with nothing this walk has not seen ends it; the
+        # keyset cursor advances per candidate, so the cost is one extra query
+        # and every pending candidate is still visited exactly once. Retirements
+        # do not spend the limit, so the visited set, not the reader's cursor,
+        # is what bounds the walk.
         page_size = remaining
         candidates = await list_reflection_candidate_reviews(
             organization_id=group_id,
@@ -619,9 +631,11 @@ async def _drain_dream_candidates(
             limit=page_size,
             after=cursor,
         )
-        if not candidates:
+        fresh = [candidate for candidate in candidates if candidate.id not in visited]
+        if not fresh:
             break
-        for candidate in candidates:
+        for candidate in fresh:
+            visited.add(candidate.id)
             cursor = (candidate.captured_at or candidate.created_at, candidate.id)
             if candidate.id in handled_frontiers:
                 continue
@@ -632,6 +646,20 @@ async def _drain_dream_candidates(
                     {"candidate_id": candidate.id, "outcome": "skip", "reason": RUN_TOKEN_CEILING}
                 )
                 return results
+            # Retiring a draft that can never be reviewed costs no model call,
+            # so it does not spend the run's limit; otherwise drafts that fail
+            # at the head of the walk would hold every newer one back.
+            principal = str(candidate.principal_id or "")
+            if principal in exhausted_principals:
+                results.append(
+                    {
+                        "candidate_id": candidate.id,
+                        "outcome": "skip",
+                        "reason": "principal_budget_exhausted",
+                        "dry_run": dry_run,
+                    }
+                )
+                continue
             try:
                 with llm_budget_context(
                     user_id=candidate.principal_id or None, organization_id=group_id
@@ -647,8 +675,19 @@ async def _drain_dream_candidates(
                 results.append(result)
                 if result["outcome"] != "skip":
                     remaining -= 1
+            except _UNREVIEWABLE_ERRORS as exc:
+                retired = await _retire_unreviewable_dream_candidate(
+                    candidate=candidate, group_id=group_id, run_id=run_id, dry_run=dry_run, exc=exc
+                )
+                results.append(retired)
+                if retired["outcome"] == "error":
+                    remaining -= 1
             except Exception as exc:
                 remaining -= 1
+                if _principal_budget_spent(exc):
+                    # Every other draft by this author would be refused the
+                    # same way until the month turns; leave them pending.
+                    exhausted_principals.add(principal)
                 log.warning(
                     "reflection_dream_candidate_failed",
                     candidate_id=candidate.id,
@@ -942,6 +981,7 @@ async def _archive_dream_exception_candidate(
     decision_reason: str,
     exception_reasons: list[str],
     run_id: str,
+    autonomy_outcome: str = "exception",
 ) -> RawMemory:
     archived_at = datetime.now(UTC).isoformat()
     metadata = {
@@ -950,7 +990,7 @@ async def _archive_dream_exception_candidate(
         "archived_at": archived_at,
         "archive_reason": decision_reason,
         "archive_reasons": list(exception_reasons),
-        "autonomy_outcome": "exception",
+        "autonomy_outcome": autonomy_outcome,
         "autonomy_recommended_action": "abstain",
         "reflection_dream_run_id": run_id,
     }
@@ -958,6 +998,126 @@ async def _archive_dream_exception_candidate(
         replace(candidate, review_state="archived", metadata=metadata),
         expected_revision=candidate.revision,
     )
+
+
+# A draft whose evidence no longer verifies for its author, or whose author is
+# gone, fails the same way on every run, so it is archived with the reason
+# instead of staying pending.
+_UNREVIEWABLE_ERRORS = (SourceUnavailableError, InvalidAuthClaimsError, UserNotFoundError)
+
+
+def _principal_budget_spent(exc: BaseException) -> bool:
+    return (
+        isinstance(exc, LLMBudgetExceededError)
+        and not isinstance(exc, LLMRunBudgetExceededError)
+        and dict(getattr(exc, "details", None) or {}).get("subject_type") == "user"
+    )
+
+
+def _scope_value(candidate: RawMemory) -> str | None:
+    scope = candidate.memory_scope
+    return str(getattr(scope, "value", scope)) if scope else None
+
+
+def _raised_at(exc: BaseException) -> str:
+    """Name the check that refused, since every evidence denial shares one message."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return type(exc).__name__
+    frame = frames[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
+
+
+async def _retire_unreviewable_dream_candidate(
+    *,
+    candidate: RawMemory,
+    group_id: str,
+    run_id: str,
+    dry_run: bool,
+    exc: BaseException,
+) -> dict[str, Any]:
+    if isinstance(exc, SourceUnavailableError):
+        # A stamp reflection wrote on the draft, such as a duplicate mark, is
+        # the likelier cause and names it better than the shared denial.
+        reasons = [
+            *reflection_candidate_blocking_reasons(candidate.metadata),
+            "evidence_unavailable",
+        ]
+    else:
+        reasons = ["author_unavailable"]
+    reason = reasons[0]
+    raised_at = _raised_at(exc)
+    review_state = candidate.review_state or "pending"
+    if not dry_run:
+        try:
+            archived = await _archive_dream_exception_candidate(
+                candidate=candidate,
+                decision_reason=reason,
+                exception_reasons=reasons,
+                run_id=run_id,
+                autonomy_outcome="unreviewable",
+            )
+        except Exception as archive_exc:
+            # The row moved under the run; it stays pending for the next one.
+            log.warning(
+                "reflection_dream_candidate_failed",
+                candidate_id=candidate.id,
+                error=str(archive_exc),
+                exc_info=True,
+            )
+            return {
+                "candidate_id": candidate.id,
+                "outcome": "error",
+                "reason": str(archive_exc),
+                "provider_error": None,
+                "dry_run": dry_run,
+            }
+        review_state = archived.review_state
+    log.info(
+        "reflection_dream_candidate_unreviewable",
+        candidate_id=candidate.id,
+        group_id=group_id,
+        run_id=run_id,
+        reason=reason,
+        raised_at=raised_at,
+        dry_run=dry_run,
+    )
+    outcome = "unreviewable" if dry_run else "abstained"
+    await _log_dream_candidate_audit(
+        candidate=candidate,
+        group_id=group_id,
+        run_id=run_id,
+        dry_run=dry_run,
+        preview_allowed=False,
+        decision_reason=reason,
+        outcome=outcome,
+        recommended_action="abstain",
+        memory_scope=_scope_value(candidate),
+        scope_key=candidate.scope_key,
+        project=candidate.project_id,
+        raw_source_ids=[],
+        promoted_id=None,
+        exception_reasons=reasons,
+        review_state=review_state,
+    )
+    return {
+        "validation_executions": [],
+        "candidate_id": candidate.id,
+        "outcome": outcome,
+        "recommended_action": "abstain",
+        "applied": False,
+        "archived": not dry_run,
+        "unreviewable": True,
+        "dry_run": dry_run,
+        "reason": reason,
+        "review_state": review_state,
+        "promoted_id": None,
+        "superseded_retired": [],
+        "raw_source_ids": [],
+        "policy_reasons": [],
+        "exception_reasons": reasons,
+        "confidence": None,
+    }
 
 
 async def _accessible_projects_for_source(
@@ -1144,6 +1304,7 @@ def _summary_log_fields(receipt: dict[str, Any]) -> dict[str, Any]:
             "archived",
             "superseded_retired",
             "exceptioned",
+            "unreviewable",
             "skipped",
             "failed",
             "latency_ms",
