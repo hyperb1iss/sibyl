@@ -9,8 +9,8 @@ apiVersion: v2
 name: sibyl
 description: Knowledge graph and task workflow for durable development memory
 type: application
-version: 1.5.2
-appVersion: "1.5.2"
+version: 1.5.3
+appVersion: "1.5.3"
 ```
 
 Release builds update `version` and `appVersion` from the repository `VERSION` file.
@@ -852,7 +852,7 @@ backend:
   replicaCount: 3
   image:
     repository: ghcr.io/hyperb1iss/sibyl-api
-    tag: "1.5.2"
+    tag: "1.5.3"
     pullPolicy: Always
   existingSecret: sibyl-secrets
   # Only the ingress controller pods' own range, so each user gets their own login
