@@ -164,7 +164,7 @@ def test_api_dockerfile_uses_repo_python_and_uv_versions() -> None:
     prototools = tomllib.loads((REPO_ROOT / ".prototools").read_text(encoding="utf-8"))
     dockerfile = (REPO_ROOT / "apps" / "api" / "Dockerfile").read_text(encoding="utf-8")
 
-    python_image = f"FROM python:{prototools['python']}-slim-bookworm"
+    python_image = f"FROM python:{prototools['python']}-slim-trixie"
     uv_image = f"COPY --from=ghcr.io/astral-sh/uv:{prototools['uv']} /uv /uvx /bin/"
     assert dockerfile.count(python_image) == EXPECTED_API_PYTHON_STAGES
     assert uv_image in dockerfile

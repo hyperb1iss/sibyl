@@ -3,6 +3,11 @@
 
 {
 	acme_dns cloudflare {env.CF_API_TOKEN}
+	# P-384 rather than Caddy's P-256 default: the NSA's December 2026
+	# post-quantum advisory flags elliptic curves smaller than P-384, and
+	# P-384 is its interim choice until certificates move to ML-DSA. Caddy
+	# applies this when it next issues or renews a certificate.
+	key_type p384
 }
 
 {$SIBYL_DOMAIN} {

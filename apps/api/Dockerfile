@@ -4,7 +4,10 @@
 # ============================================================================
 
 # Stage 1: Builder
-FROM python:3.13.15-slim-bookworm AS builder
+# Trixie's OpenSSL 3.5 offers the hybrid post-quantum key exchange
+# (X25519MLKEM768) by default, so the server's own outbound TLS to model,
+# embedding, storage and identity providers is not classical-only.
+FROM python:3.13.15-slim-trixie AS builder
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /uvx /bin/
@@ -27,7 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # Stage 2: Runtime
-FROM python:3.13.15-slim-bookworm AS runtime
+FROM python:3.13.15-slim-trixie AS runtime
 
 # Build provenance. Without these the running server cannot name itself:
 # _read_version() falls back to "0.0.0" and get_runtime_provenance()
@@ -72,9 +75,9 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/app/.playwright
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     libpcre2-8-0 \
-    libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-    libxkbcommon0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 \
-    libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 \
+    libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
+    libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 \
+    libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/* \
     && /app/.venv/bin/playwright install chromium \
     && chown -R sibyl:sibyl /app/.playwright
