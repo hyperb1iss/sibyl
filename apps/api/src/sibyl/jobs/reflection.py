@@ -693,6 +693,10 @@ async def _drain_dream_candidates(
                         **budget_failure_fields(exc),
                     }
                 )
+                if _org_budget_spent(exc):
+                    # Every remaining draft in the org would be refused the
+                    # same way, so the walk ends as it does at the run ceiling.
+                    return results
     return results
 
 
@@ -710,6 +714,15 @@ _DRAFT_REFUSALS = (
 
 def _draft_refusal(exc: BaseException) -> bool:
     return isinstance(exc, _DRAFT_REFUSALS) and not isinstance(exc, LLMRunBudgetExceededError)
+
+
+def _org_budget_spent(exc: BaseException) -> bool:
+    details = getattr(exc, "details", None) or {}
+    return (
+        isinstance(exc, LLMBudgetExceededError)
+        and not isinstance(exc, LLMRunBudgetExceededError)
+        and details.get("subject_type") == "org"
+    )
 
 
 def _run_reserved_tokens() -> int | None:

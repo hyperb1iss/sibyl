@@ -1090,3 +1090,21 @@ async def test_dream_drain_ends_when_the_reader_repeats_a_candidate() -> None:
     results = await _drain([candidate], _review, reader=AsyncMock(return_value=[candidate]))
 
     assert [result["candidate_id"] for result in results] == [candidate.id]
+
+
+async def test_a_spent_org_budget_ends_the_walk() -> None:
+    from sibyl_core.ai.errors import LLMBudgetExceededError
+
+    candidates = _pending_candidates(4)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        raise LLMBudgetExceededError(
+            "LLM org monthly budget exceeded", details={"subject_type": "org"}
+        )
+
+    results = await _drain(candidates, _review)
+
+    assert reviewed == [candidates[0].id]
+    assert results[0]["refused"] is True
