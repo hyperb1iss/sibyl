@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from sibyl.jobs.dream_refusals import log_source_error
 from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.persistence.auth_runtime import (
     resolve_accessible_project_graph_ids,
@@ -91,13 +92,17 @@ async def reflect_cohorts(org: str, sources: list[RawMemory], *, dry_run: bool):
                 )
         except Exception as exc:
             consumed.update(identifiers)
+            stage_kind = "ordinary_cohort_preparation"
             results.append(
                 {
                     "source_ids": identifiers,
                     "outcome": "error",
+                    "refused": log_source_error(
+                        exc, group_id=org, source_ids=identifiers, stage_kind=stage_kind
+                    ),
                     "reason": str(exc),
                     "provider_error": provider_error_detail(exc),
-                    "stage_kind": "ordinary_cohort_preparation",
+                    "stage_kind": stage_kind,
                     **budget_failure_fields(exc),
                 }
             )
@@ -160,6 +165,14 @@ async def reflect_cohorts(org: str, sources: list[RawMemory], *, dry_run: bool):
                 }
                 if execution_id := getattr(exc, "execution_id", None):
                     failure["operation_id"] = execution_id
+                failure["refused"] = log_source_error(
+                    exc,
+                    group_id=org,
+                    source_ids=identifiers,
+                    stage_kind=failure["stage_kind"],
+                    execution_state=failure["execution_state"],
+                    operation_id=failure.get("operation_id"),
+                )
                 results.append(failure)
     return results, consumed
 
@@ -183,6 +196,9 @@ async def _reflect_packet_source(org: str, principal: str, source_id: str):
         return {
             **result,
             "outcome": "error",
+            "refused": log_source_error(
+                exc, group_id=org, source_ids=[source_id], stage_kind=result["stage_kind"]
+            ),
             "reason": str(exc),
             "provider_error": provider_error_detail(exc),
         }
@@ -228,10 +244,24 @@ async def _reflect_packet_source(org: str, principal: str, source_id: str):
             )
             if execution_id := getattr(exc, "execution_id", None):
                 page["operation_id"] = execution_id
+            page["refused"] = log_source_error(
+                exc,
+                group_id=org,
+                source_ids=[source_id],
+                stage_kind=result["stage_kind"],
+                packet_index=page["packet_index"],
+                execution_state=state,
+                operation_id=page.get("operation_id"),
+            )
         result["pages"].append(page)
     result["candidate_count"] = len(result["candidate_ids"])
-    result["source_pass_complete"] = all(
-        page["outcome"] in {"returned", "abstained"} for page in result["pages"]
-    )
-    result["outcome"] = "reflected" if result["source_pass_complete"] else "error"
+    unfinished = [
+        page for page in result["pages"] if page["outcome"] not in {"returned", "abstained"}
+    ]
+    result["source_pass_complete"] = not unfinished
+    if unfinished:
+        result["outcome"] = "error"
+        result["refused"] = all(page["refused"] for page in unfinished)
+    else:
+        result["outcome"] = "reflected"
     return result

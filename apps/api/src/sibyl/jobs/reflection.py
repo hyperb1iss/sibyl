@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from pathlib import Path
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
 import structlog
 
+from sibyl.jobs.dream_refusals import is_refusal, log_source_error, raised_at
 from sibyl.persistence.auth_common import InvalidAuthClaimsError, UserNotFoundError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
@@ -200,7 +199,7 @@ async def run_reflection_dream_cycle(
         "exceptioned": sum(1 for item in candidate_results if item["outcome"] == "exception"),
         "skipped": sum(1 for item in all_results if item["outcome"] == "skip"),
         "failed": sum(1 for item in all_results if item["outcome"] == "error"),
-        "refused": sum(1 for item in candidate_results if item.get("refused") is True),
+        "refused": sum(1 for item in all_results if item.get("refused") is True),
         "budget_refused": _budget_refusals(all_results),
         "spend": spend.snapshot(),
         "stopped_reason": spend.stopped_reason,
@@ -301,16 +300,12 @@ async def _reflect_dream_sources(
                 )
             )
         except Exception as exc:
-            log.warning(
-                "reflection_dream_source_failed",
-                source_id=source.id,
-                error=str(exc),
-                exc_info=True,
-            )
+            refused = log_source_error(exc, group_id=group_id, source_ids=[source.id])
             results.append(
                 {
                     "source_id": source.id,
                     "outcome": "error",
+                    "refused": refused,
                     "reason": str(exc),
                     "provider_error": provider_error_detail(exc),
                     **budget_failure_fields(exc),
@@ -662,7 +657,7 @@ async def _drain_dream_candidates(
                 if result["outcome"] != "skip":
                     remaining -= 1
             except Exception as exc:
-                refused = _draft_refusal(exc) and not _spent_model_tokens(reserved_before)
+                refused = is_refusal(exc) and not _spent_model_tokens(reserved_before)
                 if refused:
                     # A verdict on this draft, reached before any model call,
                     # costs nothing; spending the limit on it let drafts that
@@ -671,15 +666,17 @@ async def _drain_dream_candidates(
                         "reflection_dream_candidate_refused",
                         candidate_id=candidate.id,
                         error=str(exc),
-                        raised_at=_raised_at(exc),
+                        raised_at=raised_at(exc),
                     )
                 else:
+                    # A failure spends the limit, so an outage stops the walk
+                    # instead of reading the whole backlog.
                     remaining -= 1
                     log.warning(
                         "reflection_dream_candidate_failed",
                         candidate_id=candidate.id,
                         error=str(exc),
-                        raised_at=_raised_at(exc),
+                        raised_at=raised_at(exc),
                         exc_info=True,
                     )
                 results.append(
@@ -700,22 +697,6 @@ async def _drain_dream_candidates(
     return results
 
 
-# Refusals that judge one draft: its evidence no longer verifies for its
-# author, the author is gone, or the author's monthly budget is spent. Any
-# other failure, such as a store or provider outage, still spends the limit,
-# so an outage stops the walk instead of reading the whole backlog.
-_DRAFT_REFUSALS = (
-    SourceUnavailableError,
-    UserNotFoundError,
-    InvalidAuthClaimsError,
-    LLMBudgetExceededError,
-)
-
-
-def _draft_refusal(exc: BaseException) -> bool:
-    return isinstance(exc, _DRAFT_REFUSALS) and not isinstance(exc, LLMRunBudgetExceededError)
-
-
 def _org_budget_spent(exc: BaseException) -> bool:
     details = getattr(exc, "details", None) or {}
     return (
@@ -734,15 +715,6 @@ def _spent_model_tokens(reserved_before: int | None) -> bool:
     """Whether the attempt reserved model tokens; without a ledger, assume it did."""
     reserved_now = _run_reserved_tokens()
     return reserved_before is None or reserved_now is None or reserved_now > reserved_before
-
-
-def _raised_at(exc: BaseException) -> str:
-    """Name the check that refused, since every evidence denial shares one message."""
-    frames = traceback.extract_tb(exc.__traceback__)
-    if not frames:
-        return type(exc).__name__
-    frame = frames[-1]
-    return f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
 
 
 async def _drain_dream_candidate(
@@ -1224,6 +1196,7 @@ def _summary_log_fields(receipt: dict[str, Any]) -> dict[str, Any]:
             "skipped",
             "failed",
             "refused",
+            "budget_refused",
             "latency_ms",
         )
     }

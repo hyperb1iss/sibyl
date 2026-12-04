@@ -1045,6 +1045,26 @@ async def test_a_refused_reservation_leaves_the_limit_for_a_cheaper_draft() -> N
     assert results[0]["budget"]["subject_type"] == "user"
 
 
+async def test_an_oversized_draft_waits_without_spending_the_limit() -> None:
+    """A draft larger than the review model's input budget is refused before any
+    model call. It stays pending for a larger budget instead of taking a slot."""
+    from sibyl_core.tasks.consolidation import ConsolidationInputBudgetExceeded
+
+    oversized, fits = _pending_candidates(2)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        if candidate.id == oversized.id:
+            raise ConsolidationInputBudgetExceeded(53_000, 40_000, model="claude-haiku-5-5")
+        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+    results = await _drain([oversized, fits], _review, limit=1)
+
+    assert reviewed == [oversized.id, fits.id]
+    assert results[0]["refused"] is True
+
+
 async def test_a_refusal_after_a_model_call_spends_the_limit() -> None:
     from sibyl_core.ai.llm.budget import get_llm_run_spend_ledger
     from sibyl_core.services.source_observations import SourceUnavailableError
