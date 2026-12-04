@@ -54,9 +54,34 @@ async def test_a_failed_cohort_preparation_logs_where_it_was_raised(monkeypatch)
     assert event["group_id"] == "org"
     assert event["source_ids"] == ["a", "b"]
     assert event["stage_kind"] == "ordinary_cohort_preparation"
-    assert event["error"] == "content store unreachable"
+    assert event["error_type"] == "ConnectionError"
     assert event["raised_at"].startswith("test_dream_refusals.py:")
     assert event["raised_at"].endswith(" partition")
+    assert event["trace"][-1] == event["raised_at"]
+    assert any(frame.endswith(" reflect_cohorts") for frame in event["trace"])
+
+
+@pytest.mark.parametrize("subject", ["source", "candidate"])
+async def test_a_failure_line_never_carries_the_exception_text(subject):
+    """A failure's message can echo what its raiser saw, such as a header."""
+    from sibyl.jobs.dream_refusals import log_dream_error
+
+    def send():
+        raise ConnectionError("Illegal header value b'Bearer SENTINEL-KEY\\n'")
+
+    with capture_logs() as logs:
+        try:
+            send()
+        except ConnectionError as exc:
+            refused = log_dream_error(exc, subject=subject, item="x")
+
+    assert refused is False
+    (event,) = logs
+    assert event["event"] == f"reflection_dream_{subject}_failed"
+    assert event["error_type"] == "ConnectionError"
+    assert event["raised_at"].endswith(" send")
+    assert "SENTINEL" not in repr(event)
+    assert "exc_info" not in event
 
 
 @pytest.mark.parametrize(

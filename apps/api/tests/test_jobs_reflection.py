@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from sibyl.jobs.reflection import _candidate_target_scope_key, run_reflection_dream_cycle
 from sibyl_core.auth import ProjectRole
@@ -195,6 +196,7 @@ async def test_reflection_dream_cycle_reports_actual_promotion(denial_reason) ->
             ),
         ) as promote,
         patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()) as audit,
+        capture_logs() as logs,
     ):
         receipt = await run_reflection_dream_cycle(
             {},
@@ -203,6 +205,10 @@ async def test_reflection_dream_cycle_reports_actual_promotion(denial_reason) ->
             candidate_limit=1,
         )
 
+    denied = [entry for entry in logs if entry["event"] == "reflection_dream_promotion_denied"]
+    assert [(entry["candidate_id"], entry["reason"]) for entry in denied] == (
+        [("candidate-1", denial_reason)] if denial_reason else []
+    )
     reflect.assert_awaited_once()
     reflect_kwargs = reflect.await_args.kwargs
     assert reflect_kwargs["existing_source_id"] == "source-1"

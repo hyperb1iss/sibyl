@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sibyl.jobs.dream_refusals import log_source_error
+from sibyl.jobs.dream_refusals import log_dream_error
 from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.persistence.auth_runtime import (
     resolve_accessible_project_graph_ids,
@@ -97,8 +97,12 @@ async def reflect_cohorts(org: str, sources: list[RawMemory], *, dry_run: bool):
                 {
                     "source_ids": identifiers,
                     "outcome": "error",
-                    "refused": log_source_error(
-                        exc, group_id=org, source_ids=identifiers, stage_kind=stage_kind
+                    "refused": log_dream_error(
+                        exc,
+                        subject="source",
+                        group_id=org,
+                        source_ids=identifiers,
+                        stage_kind=stage_kind,
                     ),
                     "reason": str(exc),
                     "provider_error": provider_error_detail(exc),
@@ -165,8 +169,9 @@ async def reflect_cohorts(org: str, sources: list[RawMemory], *, dry_run: bool):
                 }
                 if execution_id := getattr(exc, "execution_id", None):
                     failure["operation_id"] = execution_id
-                failure["refused"] = log_source_error(
+                failure["refused"] = log_dream_error(
                     exc,
+                    subject="source",
                     group_id=org,
                     source_ids=identifiers,
                     stage_kind=failure["stage_kind"],
@@ -196,8 +201,12 @@ async def _reflect_packet_source(org: str, principal: str, source_id: str):
         return {
             **result,
             "outcome": "error",
-            "refused": log_source_error(
-                exc, group_id=org, source_ids=[source_id], stage_kind=result["stage_kind"]
+            "refused": log_dream_error(
+                exc,
+                subject="source",
+                group_id=org,
+                source_ids=[source_id],
+                stage_kind=result["stage_kind"],
             ),
             "reason": str(exc),
             "provider_error": provider_error_detail(exc),
@@ -244,8 +253,9 @@ async def _reflect_packet_source(org: str, principal: str, source_id: str):
             )
             if execution_id := getattr(exc, "execution_id", None):
                 page["operation_id"] = execution_id
-            page["refused"] = log_source_error(
+            page["refused"] = log_dream_error(
                 exc,
+                subject="source",
                 group_id=org,
                 source_ids=[source_id],
                 stage_kind=result["stage_kind"],

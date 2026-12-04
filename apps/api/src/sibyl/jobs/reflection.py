@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import structlog
 
-from sibyl.jobs.dream_refusals import is_refusal, log_source_error, raised_at
+from sibyl.jobs.dream_refusals import is_refusal, log_dream_error
 from sibyl.persistence.auth_common import InvalidAuthClaimsError, UserNotFoundError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
@@ -300,7 +300,9 @@ async def _reflect_dream_sources(
                 )
             )
         except Exception as exc:
-            refused = log_source_error(exc, group_id=group_id, source_ids=[source.id])
+            refused = log_dream_error(
+                exc, subject="source", group_id=group_id, source_ids=[source.id]
+            )
             results.append(
                 {
                     "source_id": source.id,
@@ -657,28 +659,17 @@ async def _drain_dream_candidates(
                 if result["outcome"] != "skip":
                     remaining -= 1
             except Exception as exc:
+                # A verdict on this draft, reached before any model call, costs
+                # nothing; spending the limit on it let drafts that fail the
+                # same way every night hold every newer one back. A failure
+                # spends the limit, so an outage stops the walk instead of
+                # reading the whole backlog.
                 refused = is_refusal(exc) and not _spent_model_tokens(reserved_before)
-                if refused:
-                    # A verdict on this draft, reached before any model call,
-                    # costs nothing; spending the limit on it let drafts that
-                    # fail the same way every night hold every newer one back.
-                    log.info(
-                        "reflection_dream_candidate_refused",
-                        candidate_id=candidate.id,
-                        error=str(exc),
-                        raised_at=raised_at(exc),
-                    )
-                else:
-                    # A failure spends the limit, so an outage stops the walk
-                    # instead of reading the whole backlog.
+                if not refused:
                     remaining -= 1
-                    log.warning(
-                        "reflection_dream_candidate_failed",
-                        candidate_id=candidate.id,
-                        error=str(exc),
-                        raised_at=raised_at(exc),
-                        exc_info=True,
-                    )
+                log_dream_error(
+                    exc, subject="candidate", refused=refused, candidate_id=candidate.id
+                )
                 results.append(
                     {
                         "candidate_id": candidate.id,
@@ -895,6 +886,7 @@ async def _drain_dream_candidate(
     if promotion is not None and not promotion.success:
         outcome = "error"
         reason = promotion.reason
+        log.warning("reflection_dream_promotion_denied", candidate_id=candidate.id, reason=reason)
 
     await _log_dream_candidate_audit(
         candidate=candidate,
