@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from sibyl.jobs.reflection import _candidate_target_scope_key, run_reflection_dream_cycle
 from sibyl_core.auth import ProjectRole
@@ -195,6 +196,7 @@ async def test_reflection_dream_cycle_reports_actual_promotion(denial_reason) ->
             ),
         ) as promote,
         patch("sibyl.jobs.reflection.log_memory_audit_event", AsyncMock()) as audit,
+        capture_logs() as logs,
     ):
         receipt = await run_reflection_dream_cycle(
             {},
@@ -203,6 +205,10 @@ async def test_reflection_dream_cycle_reports_actual_promotion(denial_reason) ->
             candidate_limit=1,
         )
 
+    denied = [entry for entry in logs if entry["event"] == "reflection_dream_promotion_denied"]
+    assert [(entry["candidate_id"], entry["reason"]) for entry in denied] == (
+        [("candidate-1", denial_reason)] if denial_reason else []
+    )
     reflect.assert_awaited_once()
     reflect_kwargs = reflect.await_args.kwargs
     assert reflect_kwargs["existing_source_id"] == "source-1"
@@ -1043,6 +1049,26 @@ async def test_a_refused_reservation_leaves_the_limit_for_a_cheaper_draft() -> N
     assert reviewed == [expensive.id, cheaper.id]
     assert results[0]["refused"] is True
     assert results[0]["budget"]["subject_type"] == "user"
+
+
+async def test_an_oversized_draft_waits_without_spending_the_limit() -> None:
+    """A draft larger than the review model's input budget is refused before any
+    model call. It stays pending for a larger budget instead of taking a slot."""
+    from sibyl_core.tasks.consolidation import ConsolidationInputBudgetExceeded
+
+    oversized, fits = _pending_candidates(2)
+    reviewed: list[str] = []
+
+    async def _review(*, candidate, **_kwargs):
+        reviewed.append(candidate.id)
+        if candidate.id == oversized.id:
+            raise ConsolidationInputBudgetExceeded(53_000, 40_000, model="claude-haiku-5-5")
+        return {"candidate_id": candidate.id, "outcome": "auto_promote", "applied": True}
+
+    results = await _drain([oversized, fits], _review, limit=1)
+
+    assert reviewed == [oversized.id, fits.id]
+    assert results[0]["refused"] is True
 
 
 async def test_a_refusal_after_a_model_call_spends_the_limit() -> None:
