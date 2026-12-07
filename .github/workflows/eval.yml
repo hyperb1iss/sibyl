@@ -194,7 +194,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -369,7 +369,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -557,7 +557,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -740,7 +740,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -895,7 +895,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
