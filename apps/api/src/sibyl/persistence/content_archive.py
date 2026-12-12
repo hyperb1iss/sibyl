@@ -55,6 +55,7 @@ _DREAM_ARCHIVE_TABLES = frozenset({"dream_source_checkpoints", "dream_source_cur
 # kept forever, so an archive that predates them never wipes them either.
 _NET_ARCHIVE_TABLES = frozenset({"net_messages", "net_threads"})
 _PRE_NET_ARCHIVE_VERSIONS = frozenset({"1.0", "2.0", "2.1", "2.2", "2.3"})
+_ARTIFACT_AND_CONTINUITY_TABLES = ("artifact_revisions", "continuity_subjects")
 _NET_DATETIME_FIELDS = {
     "net_messages": ("created_at",),
     "net_threads": (
@@ -274,7 +275,11 @@ _CONTENT_ARCHIVE_TABLE_SPECS += tuple(
         delete_all_sql=f"DELETE {name};",
         create_sql=f"CREATE {name} CONTENT $record;",
     )
-    for name in ("memory_validation_executions", "memory_validation_attempts")
+    for name in (
+        "memory_validation_executions",
+        "memory_validation_attempts",
+        *_ARTIFACT_AND_CONTINUITY_TABLES,
+    )
 )
 
 # A thread lives at a record keyed by the hash of its organization, channel
@@ -339,8 +344,10 @@ CONTENT_ARCHIVE_TABLES = tuple(spec.name for spec in _CONTENT_ARCHIVE_TABLE_SPEC
 _CONTENT_ARCHIVE_TABLES_BY_NAME = {spec.name: spec for spec in _CONTENT_ARCHIVE_TABLE_SPECS}
 _BACKUP_ARCHIVE_TABLES = frozenset({"backup_settings", "backups"})
 _GLOBAL_CONTENT_ARCHIVE_TABLES = frozenset({"system_settings", "telemetry_rollups"})
+# Artifact retry receipts refer to immutable revisions. Retain both sides,
+# and refuse a conflicting archive rather than undo a visibility change.
 _RETAINED_OPERATION_TABLES = _VALIDATION_ARCHIVE_TABLES | frozenset(
-    {"eval_attempts", "eval_consolidations", "api_idempotency_records"}
+    {"eval_attempts", "eval_consolidations", "api_idempotency_records", "artifact_revisions"}
 )
 # Tables whose archived values are restored as they are: a message body or a
 # thread name that reads like a timestamp stays text. Their datetimes are
@@ -1069,6 +1076,16 @@ async def capture_content_archive(*, organization_id: str, workdir: Path) -> Con
     return capture
 
 
+def _uncaptured_tables(version: object, tables: Mapping[str, object]) -> frozenset[str]:
+    """A clean restore can only replace tables its archive captured."""
+    if version in _PRE_NET_ARCHIVE_VERSIONS:
+        return _NET_ARCHIVE_TABLES.union(_ARTIFACT_AND_CONTINUITY_TABLES)
+    # Early 2.4 archives predate both tables. A partial pair fails validation.
+    if not any(name in tables for name in _ARTIFACT_AND_CONTINUITY_TABLES):
+        return frozenset(_ARTIFACT_AND_CONTINUITY_TABLES)
+    return frozenset()
+
+
 def _prepare_content_source_integrity(payload, tables, organization_id):
     """Validate source scope and translate legacy content before cleanup starts."""
     from sibyl_core.memory_pipeline.observations import SourceKind
@@ -1080,8 +1097,7 @@ def _prepare_content_source_integrity(payload, tables, organization_id):
         required -= _DREAM_ARCHIVE_TABLES
     if version in {"2.0", "2.1"}:
         required -= _VALIDATION_ARCHIVE_TABLES
-    if version in _PRE_NET_ARCHIVE_VERSIONS:
-        required -= _NET_ARCHIVE_TABLES
+    required -= _uncaptured_tables(version, tables)
     if version in _INTEGRITY_ARCHIVE_VERSIONS and required - set(tables):
         raise ValueError("current content archive is missing required tables")
     if version not in {"2.1", "2.2", "2.3", CONTENT_ARCHIVE_VERSION} and any(
@@ -1096,6 +1112,10 @@ def _prepare_content_source_integrity(payload, tables, organization_id):
         tables.get(name) for name in _NET_ARCHIVE_TABLES
     ):
         raise ValueError("sibylnet history requires content archive 2.4")
+    if version in _PRE_NET_ARCHIVE_VERSIONS and any(
+        tables.get(name) for name in _ARTIFACT_AND_CONTINUITY_TABLES
+    ):
+        raise ValueError("artifacts and continuity require content archive 2.4")
     for table, rows in tables.items():
         if table not in CONTENT_ARCHIVE_TABLES or not isinstance(rows, list):
             raise ValueError("content archive has an unknown or malformed table")
@@ -1751,11 +1771,7 @@ async def restore_content_archive_payload(
                 organization_id=organization_id,
                 clean=clean,
                 global_scope=global_scope,
-                keep=(
-                    _NET_ARCHIVE_TABLES
-                    if payload.get("version", "1.0") in _PRE_NET_ARCHIVE_VERSIONS
-                    else frozenset()
-                ),
+                keep=_uncaptured_tables(payload.get("version", "1.0"), tables),
             )
         except Exception as exc:
             return ContentArchiveRestoreResult(

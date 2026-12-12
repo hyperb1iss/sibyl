@@ -1644,6 +1644,22 @@ async def test_content_bootstrap_applies_ingestion_migration_from_v7() -> None:
 
 
 @pytest.mark.asyncio
+async def test_content_bootstrap_adds_artifacts_and_continuity_from_v62() -> None:
+    client = _RecordingSchemaClient(schema_version=62)
+
+    await bootstrap_content_schema(client)  # type: ignore[arg-type]
+
+    assert client.schema_version == CONTENT_SCHEMA_CURRENT_VERSION
+    migration = next(m for m in _content_schema_migrations(url="") if m.version == 63)
+    for table in ("artifact_revisions", "continuity_subjects"):
+        assert table in CONTENT_TABLES
+        definition = f"DEFINE TABLE IF NOT EXISTS {table} SCHEMAFULL;"
+        assert definition in CONTENT_SCHEMA_DEFINITIONS
+        assert definition in migration.statements
+        assert any(definition in statement for statement in client.calls)
+
+
+@pytest.mark.asyncio
 async def test_content_bootstrap_does_not_repeat_migrations_after_recording_version() -> None:
     client = _RecordingSchemaClient()
 

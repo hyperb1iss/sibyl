@@ -94,6 +94,15 @@ async def auth_stores(url: str) -> AsyncIterator[list[SurrealAuthClient]]:
 def _content_rows(org: str) -> dict[str, dict[str, object]]:
     first, second, third = LOOKALIKES
     return {
+        "continuity_subjects": {
+            "project_id": "project-1",
+            "subject": first,
+            "version": 2,
+            "revision": second,
+            "prior_revisions": [third],
+            "sources": [first],
+            "reasons": [{"detail": {"source": third}}],
+        },
         "crawl_sources": {"name": first, "url": "https://docs.example.test"},
         "crawled_documents": {
             "source_id": "source-1",
@@ -145,6 +154,39 @@ async def test_content_text_that_reads_like_a_timestamp_restores_as_text(
     assert result.success, result.errors
     for table, row in rows.items():
         assert await _text_fields(destination, table, row, org) == [row], table
+
+
+async def test_clean_restore_preserves_subjects_when_backup_predates_them(
+    content_stores: list[SurrealContentClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, destination = content_stores
+    org = str(uuid4())
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: source)
+    current = await content_archive.export_content_archive_payload(org)
+    archive = json.loads(json.dumps(current))
+    row = _content_rows(org)["continuity_subjects"]
+    other = str(uuid4())
+    for owner in (org, other):
+        await destination.execute_query(
+            "CREATE continuity_subjects CONTENT $record;",
+            record={"uuid": str(uuid4()), "organization_id": owner, **row},
+        )
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: destination)
+    archive["tables"].pop("artifact_revisions")
+    archive["row_counts"].pop("artifact_revisions")
+    with pytest.raises(ValueError, match="missing required tables"):
+        await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    archive["tables"].pop("continuity_subjects")
+    archive["row_counts"].pop("continuity_subjects")
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+    assert result.success, result.errors
+    assert await _text_fields(destination, "continuity_subjects", row, org) == [row]
+
+    result = await content_archive.restore_content_archive_payload(current, clean=True)
+    assert result.success, result.errors
+    assert await _text_fields(destination, "continuity_subjects", row, org) == []
+    assert await _text_fields(destination, "continuity_subjects", row, other) == [row]
 
 
 @pytest.mark.parametrize("clean", [False, True], ids=["merge", "clean"])
