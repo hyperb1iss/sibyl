@@ -96,7 +96,7 @@ def test_view_literal_text_only(api: AsyncMock) -> None:
     api.return_value = {**SNAPSHOT, "content": "[bold]<script>hello</script>\x1b[2J\n"}
     result = CliRunner().invoke(app, ["artifact", "view", ID, "1"])
     assert result.exit_code == 0, result.output
-    api.assert_awaited_once_with("GET", f"/artifacts/{ID}/1", params=None)
+    api.assert_awaited_once_with("GET", f"/artifacts/{ID}/1", _replay_pending=False)
     assert result.stdout == "[bold]<script>hello</script>[2J\n"
 
 
@@ -135,6 +135,9 @@ def test_retries_reuse_receipts_after_revocation(
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal current
+        if request.method == "GET":
+            assert request.url.path == f"/api/artifacts/{ID}/1"
+            return httpx.Response(200, json=current)
         key = (request.method, request.url.path, request.headers["Idempotency-Key"])
         if key not in receipts:
             current = {**SNAPSHOT, "visibility": json.loads(request.content)["visibility"]}
@@ -165,7 +168,7 @@ def test_retries_reuse_receipts_after_revocation(
     assert shared["visibility"] == "org"
     assert invoke(*visibility, "private", "--idempotency-key", "revoke-1") == original
     assert invoke(*publish) == original
-    assert invoke(*share) == shared
+    assert invoke(*share) == {**shared, "visibility": "private", "receipt_visibility": "org"}
     assert list(receipts) == [
         ("POST", "/api/artifacts", "publish-1"),
         ("PATCH", f"/api/artifacts/{ID}/1", "share-1"),

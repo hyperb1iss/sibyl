@@ -161,6 +161,14 @@ def test_search_json_keeps_the_complete_pack(request_pack: AsyncMock) -> None:
     assert request_pack.await_args.kwargs["_replay_pending"] is False
 
 
+def test_compact_procedure_preserves_indentation_without_controls(request_pack: AsyncMock) -> None:
+    item = request_pack.return_value["sections"][2]["items"][0]
+    item["content"] = "When ready:\n    Check\x1b[2J\x07"
+    result = CliRunner().invoke(app, ["search", "keys", "-p", "project_keys"])
+    assert result.exit_code == 0, result.output
+    assert "When ready:\n    Check[2J" in result.stdout
+
+
 def test_budget_never_splits_provenance_or_procedures(request_pack: AsyncMock) -> None:
     pack = request_pack.return_value
     pack["sections"][0]["items"][0]["content"] = "issuer " * 500

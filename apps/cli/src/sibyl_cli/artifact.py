@@ -58,7 +58,7 @@ async def _artifact(
             if scheme != "https" and not (scheme == "http" and is_loopback(client.base_url)):
                 raise SibylClientError("Artifacts require HTTPS except on loopback addresses.")
             if method == "GET":
-                data = await client.get(path)
+                data = await client._request("GET", path, _replay_pending=False)
             else:
                 # Never spool private content or automatically replay a sharing decision.
                 data = await client._request(
@@ -68,6 +68,17 @@ async def _artifact(
                     _buffer_pending=False,
                     _idempotency_key=_write_key(idempotency_key),
                 )
+                if idempotency_key is not None:
+                    # A replay returns the original receipt even after revocation.
+                    revision_path = (
+                        f"/artifacts/{UUID(data['artifact_id'])}/{int(data['revision'])}"
+                    )
+                    current = await client._request("GET", revision_path, _replay_pending=False)
+                    data = {
+                        **data,
+                        "receipt_visibility": data["visibility"],
+                        "visibility": current["visibility"],
+                    }
             url = f"{web_base(client.base_url)}/a/{data['artifact_id']}/{data['revision']}"
     except SibylClientError as exc:
         handle_client_error(exc)

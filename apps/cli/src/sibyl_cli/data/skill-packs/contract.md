@@ -60,7 +60,7 @@ handoffs. To wait for a reply, pass the returned `message.cursor` to `sibyl net 
 
 To resume work, use `sibyl net subjects --source <https-url>` to find the subjects linked to
 a thread, then `sibyl net brief 'repo#42'` for the current revision, reasons and evidence.
-Project readers see these links. Use `sibyl publish report.md --json` for a private snapshot.
+Project readers see the links. Use `sibyl publish report.md -t Report --json` for a private snapshot.
 Verify the original source before settling a reason. See `sibyl net --help`.
 
 ## Small enums

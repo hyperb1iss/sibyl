@@ -12,7 +12,7 @@ from sibyl_cli import capture_support, memory_views
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import console, error, handle_client_error, print_json, run_async
 from sibyl_cli.config_store import resolve_effective_context, resolve_project_from_cwd
-from sibyl_cli.net import _one_line
+from sibyl_cli.net import _one_line, _strip_controls
 from sibyl_cli.project_scope import resolve_recall_project
 from sibyl_core.models.context import ContextIntent
 from sibyl_core.projection.outcome import outcome_context
@@ -102,7 +102,7 @@ def _compact_context(pack: dict[str, Any], budget: int) -> str:
         content = item["content"]
         if item["type"] == "procedure" and content.strip():
             # Preserve conditions and indentation together or omit the entire procedure.
-            line += f"\n{content}"
+            line += f"\n{_strip_controls(content)}"
         elif content.strip() and content.strip() != name:
             share = remaining // (len(selected) - index)
             width = min(240, max(60, share - len(line) - 4), remaining - len(line) - 4)
