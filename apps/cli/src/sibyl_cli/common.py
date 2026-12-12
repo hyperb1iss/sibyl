@@ -41,7 +41,6 @@ console = Console(width=160) if not sys.stdout.isatty() else Console()
 # Second console for notices that must never land in a --json pipe.
 err_console = Console(stderr=True, width=160) if not sys.stderr.isatty() else Console(stderr=True)
 DEFAULT_CONTENT_FILE_MAX_SIZE = 1_048_576
-CONTENT_FILE_BINARY_CHECK_BYTES = 8192
 
 
 def _strip_embeddings(obj: object) -> object:
@@ -154,7 +153,6 @@ def read_content_file(
             data = stream.read(max_size + 1)
         if len(data) > max_size:
             raise ValueError(f"Content file is too large: more than {max_size} bytes.")
-        data[:CONTENT_FILE_BINARY_CHECK_BYTES].decode("utf-8")
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("Content file appears to be binary or non-UTF-8.") from exc

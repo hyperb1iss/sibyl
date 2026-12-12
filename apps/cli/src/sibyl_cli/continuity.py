@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import shlex
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -92,15 +94,27 @@ async def _wait_for_change(
     deadline = monotonic() + timeout
     while True:
         remaining = max(0, deadline - monotonic())
-        change = await client._request(
-            "GET",
-            "/continuity/changes",
-            params={**params, "wait": min(20, remaining)},
-            _replay_pending=False,
-        )
-        if change["brief"] is not None or monotonic() >= deadline:
+        if timeout and not remaining:
+            break
+        budget = asyncio.timeout(remaining if timeout else None)
+        try:
+            async with budget:
+                change = await client._request(
+                    "GET",
+                    "/continuity/changes",
+                    params={**params, "wait": min(20, remaining)},
+                    _replay_pending=False,
+                )
+        except TimeoutError:
+            if not budget.expired():
+                raise
+            break
+        if timeout and monotonic() >= deadline:
+            break
+        if not timeout or change["brief"] is not None:
             return change
         params["after"] = str(change["version"])
+    return {"version": int(params["after"]), "brief": None}
 
 
 @run_async
@@ -150,7 +164,7 @@ async def _continuity(
             if json_output:
                 print_json(data)
             else:
-                print(f"No matching change through version {data['version']}")
+                print(f"No matching change received. Resume with --after {data['version']}")
             raise typer.Exit(3)
         if json_output:
             print_json(data)
@@ -165,7 +179,10 @@ async def _continuity(
         for brief in data["subjects"]:
             _print_brief(brief)
         if after := data.get("next_after"):
-            print(f"More subjects with --after {_one_line(after)}")
+            if _one_line(after) == after:
+                print(f"More subjects with --after {shlex.quote(after)}")
+            else:
+                print("Use next_after from --json as the exact value for --after.")
     else:
         _print_brief(data)
 
@@ -277,7 +294,7 @@ def wait(
     project: Project = None,
     json_output: JsonOption = False,
 ) -> None:
-    """Wait for a newer brief. Exit 3 on timeout, with the latest version."""
+    """Wait for a newer brief. Exit 3 on timeout with the last seen version."""
     _continuity(
         "GET",
         "changes",

@@ -78,12 +78,13 @@ def _compact_context(pack: dict[str, Any], budget: int) -> str:
     project = pack.get("project")
     header = f"project={_one_line(project)}\n" if project else "Scope: all accessible projects\n"
     items = [item for section in pack["sections"] for item in section["items"]]
-    # Fusion scores are relative to the query. Direct active-work lookups score zero.
-    floor = max((item["score"] for item in items), default=0) / 4
+    # A relative cutoff only makes sense for a positive peak. Reranker scores can be negative.
+    best_score = max((item["score"] for item in items), default=0)
     selected = [
         item
         for item in items
-        if item["score"] >= floor
+        if best_score <= 0
+        or item["score"] >= best_score / 4
         or item.get("facet") in {"active_work", "constraints"}
         or item["id"] in pack["goal"].split()
     ]

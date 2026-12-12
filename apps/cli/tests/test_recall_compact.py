@@ -149,6 +149,23 @@ def test_compact_sample_size_and_recall(request_pack: AsyncMock) -> None:
     assert "project_keys" in result.stdout
 
 
+@pytest.mark.parametrize("include_active_work", [False, True])
+def test_compact_keeps_negative_match_without_positive_scores(
+    request_pack: AsyncMock, include_active_work: bool
+) -> None:
+    pack = request_pack.return_value
+    active, decisions, _ = pack["sections"]
+    decision = decisions["items"][0]
+    decision["score"] = -1.0
+    decisions["items"] = [decision]
+    pack["sections"] = [active, decisions] if include_active_work else [decisions]
+
+    result = CliRunner().invoke(app, ["search", "keys", "-p", "project_keys"])
+    assert result.exit_code == 0, result.output
+    assert decision["id"] in result.stdout
+    assert decision["content"] in result.stdout
+
+
 def test_search_json_keeps_the_complete_pack(request_pack: AsyncMock) -> None:
     result = CliRunner().invoke(app, ["search", "keys", "--all", "--json", "--audit"])
     assert result.exit_code == 0, result.output

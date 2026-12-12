@@ -1,9 +1,12 @@
 """Exercise project-scoped Net commands through the CLI and client boundary."""
 
+import asyncio
 import json
+import shlex
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock
 
+import httpx
 import pytest
 from rich.text import Text
 from typer.testing import CliRunner
@@ -128,8 +131,36 @@ def test_subjects_resolves_explicit_project_and_filters(api: AsyncMock, source: 
     api.assert_awaited_with("GET", "/continuity/subjects", params=params, _replay_pending=False)
 
 
-def test_subjects_can_continue_past_first_page(api: AsyncMock) -> None:
-    api.return_value = {"subjects": [BRIEF], "next_after": "repo#42"}
+def test_brief_resolves_project_after_empty_window(api: AsyncMock) -> None:
+    api.side_effect = [
+        {"entities": [], "next_offset": 100},
+        {"entities": [{"name": "Target", "id": "project_demo"}], "next_offset": None},
+        BRIEF,
+    ]
+    result = CliRunner().invoke(app, ["net", "brief", "repo#42", "-p", "Target", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == BRIEF
+    first, second, brief = api.await_args_list
+    assert first.kwargs["json"]["offset"] == 0
+    assert second.kwargs["json"]["offset"] == 100
+    assert all(call.kwargs["_replay_pending"] is False for call in api.await_args_list)
+    assert brief.kwargs["params"]["project_id"] == "project_demo"
+
+
+def test_brief_rejects_ambiguous_name_across_pages(api: AsyncMock) -> None:
+    api.side_effect = [
+        {"entities": [{"name": "Target", "id": "project_one"}], "next_offset": 100},
+        {"entities": [{"name": "Target", "id": "project_two"}]},
+    ]
+    result = CliRunner().invoke(app, ["net", "brief", "repo#42", "-p", "Target"])
+    assert result.exit_code == 2, result.output
+    assert "Ambiguous project reference" in Text.from_ansi(result.output).plain
+    assert all(call.args == ("POST", "/search/explore") for call in api.await_args_list)
+
+
+@pytest.mark.parametrize("cursor", ["repo#42", "Release train", "Team's $(date)"])
+def test_subjects_can_continue_past_first_page(api: AsyncMock, cursor: str) -> None:
+    api.return_value = {"subjects": [BRIEF], "next_after": cursor}
     result = CliRunner().invoke(app, ["net", "subjects", "--after", "repo#41"])
     assert result.exit_code == 0, result.output
     api.assert_awaited_once_with(
@@ -139,7 +170,18 @@ def test_subjects_can_continue_past_first_page(api: AsyncMock) -> None:
         _replay_pending=False,
     )
     assert "repo#42 @ 002" in result.stdout
-    assert "--after repo#42" in result.stdout
+    hint = result.stdout.splitlines()[-1].removeprefix("More subjects with ")
+    assert shlex.split(hint) == ["--after", cursor]
+    assert hint == f"--after {shlex.quote(cursor)}"
+
+
+def test_subjects_points_to_json_for_lossy_cursor(api: AsyncMock) -> None:
+    api.return_value = {"subjects": [], "next_after": "Release\ntrain\x1b"}
+    result = CliRunner().invoke(app, ["net", "subjects"])
+    assert result.exit_code == 0, result.output
+    assert "next_after" in result.stdout
+    assert "--json" in result.stdout
+    assert "Release" not in result.stdout
 
 
 def test_brief_keeps_settlements_at_their_revision_and_escapes_text(api: AsyncMock) -> None:
@@ -244,6 +286,57 @@ def test_wait_advances_only_its_own_cursor(api: AsyncMock) -> None:
         }
 
 
+def test_wait_cancels_stalled_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SIBYL_QUIET", "1")
+    client = SibylClient(base_url="https://example.test/api", auth_token="test")
+    monkeypatch.setattr(continuity, "get_client", lambda: client)
+    refresh = AsyncMock(return_value=(True, None))
+    monkeypatch.setattr(client, "_refresh_token", refresh)
+    cancelled = False
+
+    async def request(**kwargs):
+        nonlocal cancelled
+        if send.await_count == 1:
+            return httpx.Response(401)
+        try:
+            await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        return httpx.Response(200, json={"version": 9, "brief": BRIEF})
+
+    send = AsyncMock(side_effect=request)
+    monkeypatch.setattr(httpx.AsyncClient, "request", send)
+    args = ["net", "wait", "repo#42", "--after", "7", "--timeout", "1", "--json"]
+    result = CliRunner().invoke(app, [*args, "-p", "project_demo"])
+    assert result.exit_code == 3, result.output
+    refresh.assert_awaited_once()
+    assert send.await_count == 2
+    assert cancelled
+    assert json.loads(result.stdout) == {"version": 7, "brief": None}
+
+
+def test_wait_discards_late_brief(api: AsyncMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 0.0
+    monkeypatch.setattr(continuity, "monotonic", lambda: now)
+
+    async def poll(*args, **kwargs):
+        nonlocal now
+        if kwargs["params"]["after"] == "7":
+            now = 0.75
+            return {"version": 8, "brief": None}
+        now = 1.1
+        return {"version": 9, "brief": BRIEF}
+
+    api.side_effect = poll
+    args = ["net", "wait", "repo#42", "--after", "7", "--timeout", "1", "--json"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 3, result.output
+    assert json.loads(result.stdout) == {"version": 8, "brief": None}
+    assert api.await_args.kwargs["params"]["wait"] == 0.25
+
+
 def test_wait_timeout_is_distinct_from_failure(api: AsyncMock) -> None:
     args = ["net", "wait", "repo#42", "--after", "7", "--timeout", "0", "--json"]
     api.return_value = {"version": 7, "brief": None}
@@ -251,6 +344,7 @@ def test_wait_timeout_is_distinct_from_failure(api: AsyncMock) -> None:
     assert expired.exit_code == 3
     assert json.loads(expired.stdout) == api.return_value
     assert api.await_args.kwargs["params"]["wait"] == 0
+    api.assert_awaited_once()
     api.side_effect = SibylClientError("version ahead", status_code=409)
     failed = CliRunner().invoke(app, args)
     assert failed.exit_code == 1

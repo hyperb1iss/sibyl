@@ -63,10 +63,19 @@ def project_matches_path_hint(project: dict[str, Any], path: str) -> bool:
 async def list_accessible_projects(
     client: Any, *, limit: int = 100, replay_pending: bool = True
 ) -> list[dict[str, Any]]:
-    options = {} if replay_pending else {"replay_pending": False}
-    response = await client.explore(mode="list", types=["project"], limit=limit, **options)
-    entities = response.get("entities", [])
-    return [entity for entity in entities if isinstance(entity, dict)]
+    options: dict[str, Any] = {} if replay_pending else {"replay_pending": False}
+    projects = []
+    while True:
+        response = await client.explore(mode="list", types=["project"], limit=limit, **options)
+        projects.extend(
+            entity for entity in response.get("entities", []) if isinstance(entity, dict)
+        )
+        next_offset = response.get("next_offset")
+        if next_offset is None:
+            return projects
+        if next_offset <= options.get("offset", 0):
+            raise ValueError("Project listing did not advance.")
+        options["offset"] = next_offset
 
 
 def matching_project_refs(projects: list[dict[str, Any]], reference: str) -> list[dict[str, Any]]:

@@ -16,6 +16,14 @@ LOCAL_API_PORT = 3334
 LOCAL_WEB_PORT = 3337
 
 
+def _local_port(name: str, default: int) -> int:
+    value = os.getenv(name, "").strip().lstrip("0")
+    if not value.isdecimal() or len(value) > 5:
+        return default
+    port = int(value)
+    return port if 0 < port <= 65535 else default
+
+
 def web_base(server_url: str) -> str:
     """The web app's base URL for a server or API URL."""
     parts = urlsplit(server_url.strip().rstrip("/"))
@@ -23,12 +31,11 @@ def web_base(server_url: str) -> str:
     if path.endswith("/api"):
         path = path[: -len("/api")]
     netloc = parts.netloc
-    local_api = os.getenv("SIBYL_SERVER_PORT") or str(LOCAL_API_PORT)
-    if parts.hostname in LOCAL_HOSTS and str(parts.port) == local_api:
+    local_api = _local_port("SIBYL_SERVER_PORT", LOCAL_API_PORT)
+    if parts.hostname in LOCAL_HOSTS and parts.port == local_api:
         host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
-        web_port = os.getenv("SIBYL_WEB_PORT", "")
-        port = int(web_port) if web_port.isdecimal() and len(web_port) <= 5 else LOCAL_WEB_PORT
-        netloc = f"{host}:{port if 0 < port <= 65535 else LOCAL_WEB_PORT}"
+        web_port = _local_port("SIBYL_WEB_PORT", LOCAL_WEB_PORT)
+        netloc = f"{host}:{web_port}"
     return urlunsplit((parts.scheme, netloc, path, "", ""))
 
 

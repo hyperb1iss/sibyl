@@ -11,7 +11,13 @@ from uuid import UUID, uuid4
 import typer
 
 from sibyl_cli.client import SibylClientError, get_client
-from sibyl_cli.common import handle_client_error, print_json, read_content_file, run_async
+from sibyl_cli.common import (
+    DEFAULT_CONTENT_FILE_MAX_SIZE,
+    handle_client_error,
+    print_json,
+    read_content_file,
+    run_async,
+)
 from sibyl_cli.connect import is_loopback
 from sibyl_cli.net import _one_line, _strip_controls
 from sibyl_cli.web_links import web_base
@@ -66,6 +72,7 @@ async def _artifact(
                     path,
                     json=payload,
                     _buffer_pending=False,
+                    _replay_pending=False,
                     _idempotency_key=_write_key(idempotency_key),
                 )
                 if idempotency_key is not None:
@@ -73,11 +80,20 @@ async def _artifact(
                     revision_path = (
                         f"/artifacts/{UUID(data['artifact_id'])}/{int(data['revision'])}"
                     )
-                    current = await client._request("GET", revision_path, _replay_pending=False)
+                    try:
+                        current = await client._request("GET", revision_path, _replay_pending=False)
+                    except SibylClientError:
+                        current = {}
+                    if current.get("visibility") is None:
+                        print(
+                            f"Receipt visibility was {_one_line(data['visibility'])}. "
+                            "Could not verify current visibility.",
+                            file=sys.stderr,
+                        )
                     data = {
                         **data,
                         "receipt_visibility": data["visibility"],
-                        "visibility": current["visibility"],
+                        "visibility": current.get("visibility"),
                     }
             url = f"{web_base(client.base_url)}/a/{data['artifact_id']}/{data['revision']}"
     except SibylClientError as exc:
@@ -88,7 +104,7 @@ async def _artifact(
     elif method == "GET":
         sys.stdout.write(_strip_controls(data["content"]))
     else:
-        print(f"{_one_line(data['visibility'])} {_one_line(url)}")
+        print(f"{_one_line(data['visibility'] or 'unknown')} {_one_line(url)}")
 
 
 def publish(
@@ -108,7 +124,12 @@ def publish(
         if file is None or file == "-":
             if file is None and sys.stdin.isatty():
                 raise typer.BadParameter("Pass a file or pipe UTF-8 text to stdin.")
-            content = sys.stdin.buffer.read().decode("utf-8")
+            raw = sys.stdin.buffer.read(DEFAULT_CONTENT_FILE_MAX_SIZE + 1)
+            if len(raw) > DEFAULT_CONTENT_FILE_MAX_SIZE:
+                raise typer.BadParameter(
+                    f"Stdin is too large: more than {DEFAULT_CONTENT_FILE_MAX_SIZE} bytes."
+                )
+            content = raw.decode("utf-8")
         else:
             content = read_content_file(file, follow_symlinks=follow_symlinks)
     except UnicodeDecodeError as exc:
