@@ -7,10 +7,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import typer
+from typer.testing import CliRunner
 
 import sibyl_cli.client as client_module
 import sibyl_cli.client_transport as client_transport_module
-from sibyl_cli import config_store, pending_writes
+from sibyl_cli import config_store, continuity, pending_writes
 from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.common import handle_client_error
 
@@ -192,6 +193,44 @@ async def test_a_client_that_does_not_buffer_writes_queues_nothing(
 
     await client.close()
     assert pending_writes.list_pending_writes() == []
+
+
+def test_worker_brief_cannot_replay_pending_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(client_transport_module, "AUTO_REPLAY_GRACE_SECONDS", 0.0)
+    requests = []
+    brief = {
+        "subject": "repo#42",
+        "project_id": "project_123456789abc",
+        "revision": "B",
+        "version": 2,
+        "sources": [],
+        "reasons": [],
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json=brief)
+
+    client = _client_with_transport(httpx.MockTransport(respond))
+    monkeypatch.setattr(continuity, "get_client", lambda: client)
+    pending_writes.create_pending_write(
+        method="POST",
+        path="/memory/raw",
+        base_url="http://testserver/api",
+        json_payload={"title": "Stay queued", "raw_content": "Body"},
+        params=None,
+        replay_scope=client._replay_scope,
+    )
+    before = pending_writes.list_pending_writes()
+    result = CliRunner().invoke(
+        continuity.app,
+        ["brief", "repo#42", "-p", brief["project_id"], "--for-revision", "C", "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    assert requests == [("GET", "/api/continuity/brief")]
+    assert len(before) == 1
+    assert pending_writes.list_pending_writes() == before
 
 
 @pytest.mark.asyncio

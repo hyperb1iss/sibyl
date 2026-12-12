@@ -8,6 +8,7 @@ on ``localhost:3334`` and the web app on ``localhost:3337``.
 
 from __future__ import annotations
 
+import os
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -22,9 +23,12 @@ def web_base(server_url: str) -> str:
     if path.endswith("/api"):
         path = path[: -len("/api")]
     netloc = parts.netloc
-    if parts.hostname in LOCAL_HOSTS and parts.port == LOCAL_API_PORT:
+    local_api = os.getenv("SIBYL_SERVER_PORT") or str(LOCAL_API_PORT)
+    if parts.hostname in LOCAL_HOSTS and str(parts.port) == local_api:
         host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
-        netloc = f"{host}:{LOCAL_WEB_PORT}"
+        web_port = os.getenv("SIBYL_WEB_PORT", "")
+        port = int(web_port) if web_port.isdecimal() and len(web_port) <= 5 else LOCAL_WEB_PORT
+        netloc = f"{host}:{port if 0 < port <= 65535 else LOCAL_WEB_PORT}"
     return urlunsplit((parts.scheme, netloc, path, "", ""))
 
 
