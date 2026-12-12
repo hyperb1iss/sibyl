@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import ANY, AsyncMock
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from sibyl_cli import continuity
@@ -191,7 +192,7 @@ def test_unlinked_writes_require_explicit_project(
     command = ["net", *args, "-r", "002", "--json"]
     refused = CliRunner().invoke(app, command)
     assert refused.exit_code == 2, refused.output
-    assert "--project" in refused.output
+    assert "--project" in Text.from_ansi(refused.output).plain
     api.assert_not_awaited()
 
     explicit = CliRunner().invoke(app, [*command, "-p", "project_other"])
