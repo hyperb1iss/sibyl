@@ -7,6 +7,7 @@ import { api } from './api';
 import * as hooks from './hooks';
 
 const API_KEYS = [
+  'artifacts',
   'entities',
   'rawCaptures',
   'memory',

@@ -18,8 +18,8 @@ Load the compact contract once per session unless the host already supplied it.
 sibyl skill get contract
 ```
 
-Run the command you came for. Use `--help` to check flags. Load `sibyl skill get core` for
-complex corrections, handoffs, troubleshooting or when your project requires it.
+Run the command you came for. Use `--help` to check flags. Load `sibyl skill get core` for complex
+corrections, handoffs, troubleshooting or when your project requires it.
 
 **Quick triggers (intent -> verb):**
 

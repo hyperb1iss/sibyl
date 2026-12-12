@@ -15,7 +15,7 @@ from sibyl_cli.config_store import resolve_effective_context, resolve_project_fr
 from sibyl_cli.net import _one_line, _strip_controls
 from sibyl_cli.project_scope import resolve_recall_project
 from sibyl_core.models.context import ContextIntent
-from sibyl_core.projection.outcome import outcome_context
+from sibyl_core.models.outcome import outcome_context
 
 COMPACT_TOKEN_BUDGET = 800
 CHARS_PER_TOKEN = 4
