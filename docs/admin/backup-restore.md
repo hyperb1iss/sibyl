@@ -210,10 +210,10 @@ For a one-off drill set `restoreDrill.source.run` to the exact directory name, f
 `sibyl-20261010023000`. A missing or incomplete run fails the drill. The age check still applies.
 Keep the scheduled drill's run empty so it continues to check fresh exports.
 
-The drill checks each organization listed without a graph against the preceding complete
-manifest's database inventory. It fails if that namespace and database previously existed.
-With no earlier manifest the drill logs that it skipped comparison. A loss that predates both
-exports can go undetected, particularly when exports run more frequently than drills.
+The drill checks each organization listed without a graph against the preceding complete manifest's
+database inventory. It fails if that namespace and database previously existed. With no earlier
+manifest the drill logs that it skipped comparison. A loss that predates both exports can go
+undetected, particularly when exports run more frequently than drills.
 
 The drill checks every plaintext file's size and sha256 against the manifest and imports every
 database into a scratch SurrealDB sidecar, the `databases` entries STRICT as the bootstrap Job
@@ -266,13 +266,13 @@ or mount the export destination there: set `restoreDrill.workspace.emptyDir: fal
 volume through `restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`.
 
 `restoreDrill.fetchCommand` runs once, in its own `sh -ec`, before the drill picks a run. It sees
-`$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`.
-Copy the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files
-first and the manifest last. When `$SIBYL_RESTORE_COMPARE` is `1`, copy the preceding complete
-manifest to `$SIBYL_RESTORE_SOURCE_PATH/previous.json` in a fresh staging directory. Keep its
-original encryption. `restoreDrill.decryption.command` mirrors the
-export hook: it runs once per file, manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and
-writes the plaintext to `$SIBYL_RESTORE_FILE`.
+`$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Copy
+the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files first and
+the manifest last. When `$SIBYL_RESTORE_COMPARE` is `1`, copy the preceding complete manifest to
+`$SIBYL_RESTORE_SOURCE_PATH/previous.json` in a fresh staging directory. Keep its original
+encryption. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file,
+manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to
+`$SIBYL_RESTORE_FILE`.
 
 The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
 (`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.
