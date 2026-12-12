@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 
 from sibyl.api import net_events
 from sibyl.api.routes import artifacts, continuity
-from sibyl.auth import authorization
+from sibyl.auth import authorization, dependencies
 from sibyl.auth.context import AuthContext
 from sibyl.persistence.surreal import content
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
@@ -71,6 +71,11 @@ async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClien
             raise HTTPException(status_code=403)
 
     monkeypatch.setattr(continuity, "verify_entity_project_access", authorize)
+    monkeypatch.setattr(
+        dependencies, "verify_access_token", Mock(return_value={"sub": author.user_id})
+    )
+    monkeypatch.setattr(dependencies, "validate_access_session", AsyncMock(return_value=True))
+    monkeypatch.setattr(dependencies, "resolve_auth_context", AsyncMock(return_value=author))
     monkeypatch.setattr(content_client, "surreal_content_client", session)
     monkeypatch.setattr(content, "get_shared_surreal_content_client", AsyncMock(return_value=store))
     app.include_router(continuity.router, prefix="/api")
@@ -78,7 +83,9 @@ async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClien
     try:
         await bootstrap_content_schema(store)
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="https://test/api/continuity/"
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://test/api/continuity/",
+            headers={"Authorization": "Bearer test-session"},
         ) as client:
             yield client
     finally:
@@ -200,9 +207,9 @@ async def test_wait_observes_writes_after_read(
     assert continuity._changes.waiting() == 0
 
 
-@pytest.mark.parametrize("cancel", [True, False])
+@pytest.mark.parametrize("event", ["cancel", "revoked", "demoted"])
 async def test_wait_unregisters_on_cancellation_or_lost_access(
-    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, cancel: bool
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
     await api.post("subjects", json=TRACK)
     waiting = asyncio.Event()
@@ -217,14 +224,22 @@ async def test_wait_unregisters_on_cancellation_or_lost_access(
         task = asyncio.create_task(api.get("changes", params=TARGET | {"after": 1}))
         await waiting.wait()
         assert continuity._changes.waiting() == 1
-        if cancel:
+        if event == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
         else:
             await api.post("reasons", json=REASON)
-            deny = AsyncMock(side_effect=HTTPException(status_code=403))
-            monkeypatch.setattr(continuity, "verify_entity_project_access", deny)
+            if event == "revoked":
+                monkeypatch.setattr(
+                    dependencies, "validate_access_session", AsyncMock(return_value=False)
+                )
+            else:
+                original = await dependencies.resolve_auth_context(claims={})
+                demoted = replace(original, org_role=None)
+                monkeypatch.setattr(
+                    dependencies, "resolve_auth_context", AsyncMock(return_value=demoted)
+                )
             resume.set()
-            assert (await task).status_code == 403
+            assert (await task).status_code == (401 if event == "revoked" else 403)
     assert continuity._changes.waiting() == 0

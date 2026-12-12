@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AfterValidator, AnyHttpUrl, BaseModel, ConfigDict, StringConstraints
 
 from sibyl.api.net_events import NetWakeups
@@ -166,6 +166,7 @@ async def brief(
 
 @router.get("/changes")
 async def changes(
+    request: Request,
     project_id: Identifier,
     subject: Identifier,
     org: Organization,
@@ -198,7 +199,17 @@ async def changes(
             if now >= end:
                 return Change(version=current.version, brief=None)
             await waiter.wait(waiter.recheck_in(now), end - now)
-            await _authorize(ctx, project_id)
+            # A long wait can outlive the session or a role grant. Revalidate the
+            # original credentials without the middleware's per-request caches.
+            fresh = await get_auth_context(Request({**request.scope, "state": {}}))
+            if (
+                fresh.user_id != ctx.user_id
+                or fresh.organization is None
+                or fresh.organization.id != org.id
+                or fresh.org_role not in contracts.READ_ROLES
+            ):
+                raise HTTPException(status_code=403, detail="continuity_access_changed")
+            await _authorize(fresh, project_id)
 
 
 @router.get("/subjects")
