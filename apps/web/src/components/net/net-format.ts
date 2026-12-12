@@ -361,3 +361,11 @@ export function listenerLabel(listener: Pick<NetWatcher, 'name' | 'user_id' | 'a
   const name = authorName({ name: listener.name, email: null, user_id: listener.user_id });
   return listener.agent ? `${name} (${listener.agent})` : name;
 }
+
+export function continuityHref(projectId?: string | null, source = '', subject = '') {
+  if (!projectId) return '/net/continuity';
+  const params = new URLSearchParams({ project_id: projectId });
+  if (subject) params.set('subject', subject);
+  if (source) params.set('source_url', source);
+  return `/net/continuity?${params}`;
+}

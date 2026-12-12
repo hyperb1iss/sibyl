@@ -48,6 +48,17 @@ def _source_rows(org: str) -> dict[str, Callable[[], dict]]:
             "request_hash": "hash",
             "response_status_code": 200,
         },
+        "artifact_revisions": lambda: {
+            "uuid": str(uuid4()),
+            "organization_id": org,
+            "artifact_id": "example",
+            "revision": 1,
+            "author_id": "owner",
+            "title": "Spec",
+            "content": "Draft",
+            "sha256": "a" * 64,
+            "visibility": "private",
+        },
         "backup_settings": lambda: {"uuid": str(uuid4()), "organization_id": org},
         "backups": lambda: {"uuid": str(uuid4()), "organization_id": org, "backup_id": "nightly"},
         "content_changefeed_cursors": lambda: {
@@ -56,6 +67,13 @@ def _source_rows(org: str) -> dict[str, Callable[[], dict]]:
             "table_name": "raw_captures",
             "consumer_name": "fixture",
             "versionstamp": 7,
+        },
+        "continuity_subjects": lambda: {
+            "uuid": str(uuid4()),
+            "organization_id": org,
+            "project_id": "project-1",
+            "subject": "release",
+            "revision": "current",
         },
         "crawl_sources": lambda: {
             "uuid": str(uuid4()),

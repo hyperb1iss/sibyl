@@ -244,7 +244,7 @@ def require_project_admin(project_id_param: str = "project_id", use_graph_id: bo
 # =============================================================================
 
 
-async def _path_graph_project_id(ctx: AuthContext, project_id: str | None) -> str | None:
+async def resolve_graph_project_id(ctx: AuthContext, project_id: str | None) -> str | None:
     """Graph id of a project a request names by graph id or by record UUID.
 
     A graph id is returned as given. A UUID resolves through the project record
@@ -284,7 +284,7 @@ async def verify_api_key_project_scope(ctx: AuthContext, project_id: str | None)
     allowed = ctx.api_key_project_ids
     if allowed is None:
         return
-    graph_project_id = await _path_graph_project_id(ctx, project_id)
+    graph_project_id = await resolve_graph_project_id(ctx, project_id)
     if graph_project_id is None or graph_project_id not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -301,7 +301,7 @@ async def verify_api_key_project_memory_grant(ctx: AuthContext, project_id: str 
     allowed = ctx.api_key_memory_scope_keys
     if allowed is None:
         return
-    graph_project_id = await _path_graph_project_id(ctx, project_id)
+    graph_project_id = await resolve_graph_project_id(ctx, project_id)
     if (
         graph_project_id is None
         or api_key_memory_scope_key(MemoryScope.PROJECT.value, graph_project_id) not in allowed

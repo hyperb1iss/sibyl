@@ -1,4 +1,4 @@
-"""Carry source-reported outcomes without turning agent claims into proof."""
+"""Source-reported outcomes shared by projection and lightweight clients."""
 
 from __future__ import annotations
 

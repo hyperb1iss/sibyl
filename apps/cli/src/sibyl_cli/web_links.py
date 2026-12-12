@@ -8,11 +8,20 @@ on ``localhost:3334`` and the web app on ``localhost:3337``.
 
 from __future__ import annotations
 
+import os
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 LOCAL_API_PORT = 3334
 LOCAL_WEB_PORT = 3337
+
+
+def _local_port(name: str, default: int) -> int:
+    value = os.getenv(name, "").strip().lstrip("0")
+    if not value.isdecimal() or len(value) > 5:
+        return default
+    port = int(value)
+    return port if 0 < port <= 65535 else default
 
 
 def web_base(server_url: str) -> str:
@@ -22,9 +31,11 @@ def web_base(server_url: str) -> str:
     if path.endswith("/api"):
         path = path[: -len("/api")]
     netloc = parts.netloc
-    if parts.hostname in LOCAL_HOSTS and parts.port == LOCAL_API_PORT:
+    local_api = _local_port("SIBYL_SERVER_PORT", LOCAL_API_PORT)
+    if parts.hostname in LOCAL_HOSTS and parts.port == local_api:
         host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
-        netloc = f"{host}:{LOCAL_WEB_PORT}"
+        web_port = _local_port("SIBYL_WEB_PORT", LOCAL_WEB_PORT)
+        netloc = f"{host}:{web_port}"
     return urlunsplit((parts.scheme, netloc, path, "", ""))
 
 

@@ -24,7 +24,7 @@ from sibyl_core.models.context import (
     ContextSection,
     RenderedContextPack,
 )
-from sibyl_core.projection.outcome import OUTCOME_METADATA_KEY, outcome_context
+from sibyl_core.models.outcome import OUTCOME_METADATA_KEY, outcome_context
 
 
 def _compact_metadata_value(value: Any, max_chars: int = 120) -> str | None:

@@ -7,10 +7,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import typer
+from typer.testing import CliRunner
 
 import sibyl_cli.client as client_module
 import sibyl_cli.client_transport as client_transport_module
-from sibyl_cli import config_store, pending_writes
+from sibyl_cli import config_store, continuity, pending_writes
 from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.common import handle_client_error
 
@@ -192,6 +193,70 @@ async def test_a_client_that_does_not_buffer_writes_queues_nothing(
 
     await client.close()
     assert pending_writes.list_pending_writes() == []
+
+
+@pytest.mark.parametrize(
+    ("args", "method", "endpoint"),
+    [
+        (["brief", "repo#42", "--for-revision", "C"], "GET", "brief"),
+        (["subjects"], "GET", "subjects"),
+        (["wait", "repo#42", "--after", "1", "--timeout", "0"], "GET", "changes"),
+        (["track", "repo#42", "-r", "B", "--source", "https://example.test"], "POST", "subjects"),
+    ],
+)
+@pytest.mark.parametrize("project", ["project_123456789abc", "Demo"])
+def test_continuity_cannot_replay_pending_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    method: str,
+    endpoint: str,
+    project: str,
+) -> None:
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(client_transport_module, "AUTO_REPLAY_GRACE_SECONDS", 0.0)
+    requests = []
+    brief = {
+        "subject": "repo#42",
+        "project_id": "project_123456789abc",
+        "revision": "B",
+        "version": 2,
+        "sources": [],
+        "reasons": [],
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        if request.url.path == "/api/search/explore":
+            projects = [{"name": "Demo", "id": brief["project_id"]}]
+            return httpx.Response(200, json={"entities": projects})
+        if request.url.path == "/api/continuity/changes":
+            return httpx.Response(200, json={"version": 2, "brief": brief})
+        if request.url.path == "/api/continuity/subjects" and request.method == "GET":
+            return httpx.Response(200, json={"subjects": [brief], "next_after": None})
+        return httpx.Response(200, json=brief)
+
+    client = _client_with_transport(httpx.MockTransport(respond))
+    monkeypatch.setattr(continuity, "get_client", lambda: client)
+    pending_writes.create_pending_write(
+        method="POST",
+        path="/memory/raw",
+        base_url="http://testserver/api",
+        json_payload={"title": "Stay queued", "raw_content": "Body"},
+        params=None,
+        replay_scope=client._replay_scope,
+    )
+    before = pending_writes.list_pending_writes()
+    result = CliRunner().invoke(continuity.app, [*args, "-p", project, "--json"])
+    assert result.exit_code == 0, result.output
+    lookup = [("POST", "/api/search/explore")] if project == "Demo" else []
+    assert requests == [*lookup, (method, f"/api/continuity/{endpoint}")]
+    if endpoint == "brief":
+        result_brief = json.loads(result.stdout)
+        assert result_brief["requested_revision"] == "C"
+        assert result_brief["head_matches"] is False
+    assert len(before) == 1
+    assert pending_writes.list_pending_writes() == before
 
 
 @pytest.mark.asyncio

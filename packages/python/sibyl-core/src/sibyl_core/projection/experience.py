@@ -19,7 +19,7 @@ from sibyl_core.models.experience import (
     OperationalExperienceWriteResult,
     OperationalObservation,
 )
-from sibyl_core.projection.outcome import (
+from sibyl_core.models.outcome import (
     OUTCOME_METADATA_KEY,
     outcome_context,
     outcome_provenance,

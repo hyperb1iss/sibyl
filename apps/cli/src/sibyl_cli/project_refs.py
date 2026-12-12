@@ -60,10 +60,22 @@ def project_matches_path_hint(project: dict[str, Any], path: str) -> bool:
     return any(target_slug in _project_slugs(value) for value in candidate_values if value)
 
 
-async def list_accessible_projects(client: Any, *, limit: int = 100) -> list[dict[str, Any]]:
-    response = await client.explore(mode="list", types=["project"], limit=limit)
-    entities = response.get("entities", [])
-    return [entity for entity in entities if isinstance(entity, dict)]
+async def list_accessible_projects(
+    client: Any, *, limit: int = 100, replay_pending: bool = True
+) -> list[dict[str, Any]]:
+    options: dict[str, Any] = {} if replay_pending else {"replay_pending": False}
+    projects = []
+    while True:
+        response = await client.explore(mode="list", types=["project"], limit=limit, **options)
+        projects.extend(
+            entity for entity in response.get("entities", []) if isinstance(entity, dict)
+        )
+        next_offset = response.get("next_offset")
+        if next_offset is None:
+            return projects
+        if next_offset <= options.get("offset", 0):
+            raise ValueError("Project listing did not advance.")
+        options["offset"] = next_offset
 
 
 def matching_project_refs(projects: list[dict[str, Any]], reference: str) -> list[dict[str, Any]]:
@@ -85,11 +97,13 @@ def matching_project_refs(projects: list[dict[str, Any]], reference: str) -> lis
     return matches
 
 
-async def resolve_project_reference(client: Any, reference: str) -> str:
+async def resolve_project_reference(
+    client: Any, reference: str, *, replay_pending: bool = True
+) -> str:
     if is_project_id(reference):
         return reference
 
-    projects = await list_accessible_projects(client)
+    projects = await list_accessible_projects(client, replay_pending=replay_pending)
     matches = matching_project_refs(projects, reference)
     if len(matches) == 1:
         return str(matches[0]["id"])

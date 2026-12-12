@@ -11,7 +11,8 @@ from tests.test_memory_eval_admission import eval_api as eval_api  # noqa: PLC04
 
 
 @pytest.mark.parametrize(
-    "table", ["eval_attempts", "eval_consolidations", "api_idempotency_records"]
+    "table",
+    ["eval_attempts", "eval_consolidations", "api_idempotency_records", "artifact_revisions"],
 )
 @pytest.mark.parametrize("clean", [False, True])
 @pytest.mark.parametrize("global_scope", [False, True])
@@ -23,6 +24,15 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
     monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: store)
     org, identity = str(uuid4()), str(uuid4())
     records = {
+        "artifact_revisions": {
+            "artifact_id": "draft",
+            "revision": 1,
+            "author_id": "owner",
+            "title": "Release notes",
+            "content": "2026-09-10T02:47:11.572211763Z",
+            "sha256": "a" * 64,
+            "visibility": "org",
+        },
         "eval_attempts": {
             "experiment_id": "experiment",
             "attempt_id": "attempt",
@@ -78,6 +88,7 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
 
         # An older collision must not replace a newer terminal or admission field.
         mutation = {
+            "artifact_revisions": "visibility = 'private'",
             "eval_attempts": "admitted_at = <datetime>'2026-09-10T02:49:11.572211763Z'",
             "eval_consolidations": "promoted_entity_id = 'retained-publication'",
             "api_idempotency_records": "response_body = {current: true}",

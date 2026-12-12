@@ -67,6 +67,7 @@ export type {
   UpdateSettingsResponse,
 } from './api/admin';
 export { isSetupAlreadyInitializedError } from './api/admin';
+export type { ArtifactRevision, ArtifactVisibility, CreateArtifactRequest } from './api/artifacts';
 export type {
   ApiKey,
   ApiKeyCreateRequest,

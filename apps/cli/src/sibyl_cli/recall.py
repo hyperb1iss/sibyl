@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from textwrap import shorten
 from typing import Annotated, Any
 
 import typer
@@ -11,9 +12,13 @@ from sibyl_cli import capture_support, memory_views
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import console, error, handle_client_error, print_json, run_async
 from sibyl_cli.config_store import resolve_effective_context, resolve_project_from_cwd
+from sibyl_cli.net import _one_line, _strip_controls
 from sibyl_cli.project_scope import resolve_recall_project
 from sibyl_core.models.context import ContextIntent
+from sibyl_core.models.outcome import outcome_context
 
+COMPACT_TOKEN_BUDGET = 800
+CHARS_PER_TOKEN = 4
 CONTEXT_INTENT_VALUES = [intent.value for intent in ContextIntent]
 ADVERTISED_CONTEXT_INTENT_VALUES = ("build", "plan", "review", "debug", "general")
 CONTEXT_INTENT_HELP = f"Agent intent: {', '.join(ADVERTISED_CONTEXT_INTENT_VALUES)}"
@@ -26,6 +31,92 @@ def normalize_context_intent(value: str) -> str:
         return normalized
     choices = ", ".join(CONTEXT_INTENT_VALUES)
     raise typer.BadParameter(f"{value!r} is not one of: {choices}")
+
+
+def _compact_reference(item: dict[str, Any], project: str | None) -> str:
+    """Keep identifiers and provenance indivisible, even on a tight budget."""
+    metadata = item.get("metadata") or {}
+    quality = item.get("quality") or {}
+    parts = [item["id"], item["type"]]
+    if status := metadata.get("status"):
+        parts.append(status)
+    sources = (
+        item.get("source"),
+        quality.get("source"),
+        metadata.get("source_id"),
+        metadata.get("raw_memory_id"),
+    )
+    for source in sources:
+        if source and source != item["id"] and f"src={source}" not in parts:
+            parts.append(f"src={source}")
+    if revision := item.get("source_revision"):
+        parts.append(f"rev={revision}")
+    if (origin := quality.get("origin")) and origin != "graph":
+        parts.append(origin)
+    if url := quality.get("url"):
+        parts.append(url)
+    if valid := quality.get("valid_at"):
+        parts.append(f"valid={valid}")
+    if updated := quality.get("updated_at") or quality.get("created_at"):
+        parts.append(f"as_of={updated}")
+    item_project = quality.get("project_id") or metadata.get("project_id")
+    if item_project and item_project != project:
+        parts.append(f"project={item_project}")
+    if scope := metadata.get("memory_scope"):
+        parts.append(f"scope={scope}")
+    if expires := metadata.get("expires_at"):
+        parts.append(f"expires={expires}")
+    for related in item.get("related", []):
+        parts.append(f"{related['relationship']}={related['id']}")
+    if outcome := outcome_context(metadata):
+        parts.append(outcome)
+    return " ".join(_one_line(part) for part in parts)
+
+
+def _compact_context(pack: dict[str, Any], budget: int) -> str:
+    """Budget the actual stdout, including the scope, separators and final newline."""
+    project = pack.get("project")
+    header = f"project={_one_line(project)}\n" if project else "Scope: all accessible projects\n"
+    items = [item for section in pack["sections"] for item in section["items"]]
+    # A relative cutoff only makes sense for a positive peak. Reranker scores can be negative.
+    best_score = max((item["score"] for item in items), default=0)
+    selected = [
+        item
+        for item in items
+        if best_score <= 0
+        or item["score"] >= best_score / 4
+        or item.get("facet") in {"active_work", "constraints"}
+        or item["id"] in pack["goal"].split()
+    ]
+    notice = "Raise --budget for omitted items.\n"
+    remaining = budget * CHARS_PER_TOKEN - len(header) - len(notice)
+    if remaining < 0:
+        return notice
+    lines = [header]
+    if not items:
+        return header + "No matching memories.\n"
+    omitted = False
+    for index, item in enumerate(selected):
+        reference = _compact_reference(item, project)
+        name = shorten(_one_line(item["name"]), width=100, placeholder="...")
+        line = f"{reference} | {name}"
+        content = item["content"]
+        if item["type"] == "procedure" and content.strip():
+            # Preserve conditions and indentation together or omit the entire procedure.
+            line += f"\n{_strip_controls(content)}"
+        elif content.strip() and content.strip() != name:
+            share = remaining // (len(selected) - index)
+            width = min(240, max(60, share - len(line) - 4), remaining - len(line) - 4)
+            if width >= 4:
+                line += " | " + shorten(_one_line(content), width=width, placeholder="...")
+        if len(line) + 1 > remaining:
+            omitted = True
+            continue
+        lines.append(line + "\n")
+        remaining -= len(line) + 1
+    if omitted:
+        lines.append(notice)
+    return "".join(lines)
 
 
 def brief_context(
@@ -100,12 +191,19 @@ def recall_context(
     agent: str | None = typer.Option(None, "--agent", help="Agent diary identity to include"),
     all_projects: bool = typer.Option(False, "--all", "-a", help="Use all accessible projects"),
     limit: int = typer.Option(12, "--limit", "-l", min=1, max=50, help="Maximum context items"),
-    related: bool = typer.Option(
-        True,
+    related: bool | None = typer.Option(
+        None,
         "--related/--no-related",
-        help="Include one-hop related graph context",
+        help="Include one-hop context (off by default for compact reads)",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output full JSON"),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        help="Read short agent previews with exact IDs and sources (about 800 tokens)",
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", "-j", help="Output full JSON, no preview cap"
+    ),
     audit: bool = typer.Option(
         False,
         "--audit",
@@ -116,7 +214,7 @@ def recall_context(
         "--budget",
         min=100,
         max=32_000,
-        help="Size rendered markdown to roughly this many tokens",
+        help="Size rendered text to roughly this many tokens (4 characters per token)",
     ),
     raw: bool = typer.Option(False, "--raw", help="Recall verbatim raw memories"),
     diary: bool = typer.Option(False, "--diary", help="Recall a private agent diary"),
@@ -153,6 +251,11 @@ def recall_context(
     ),
 ) -> None:
     """Recall a compact working context pack for an agent."""
+    if compact and (raw or diary):
+        raise typer.BadParameter(
+            'Compact output excludes raw and diary reads. Use sibyl context "<goal>" --raw '
+            'or sibyl context "<goal>" --diary --agent <id>.'
+        )
     effective_project = resolve_recall_project(
         project,
         all_projects,
@@ -200,22 +303,35 @@ def recall_context(
                     )
                     return
 
-                pack = await client.context_pack(
-                    goal=goal,
-                    intent=intent,
-                    layer=layer,
-                    domain=domain,
-                    project=effective_project,
-                    agent_id=agent,
-                    limit=limit,
-                    include_related=related,
-                    related_limit=3,
-                    audit=audit,
-                    markdown_token_budget=budget,
-                )
+                include_related = related if related is not None else not compact
+                options: dict[str, Any] = {
+                    "goal": goal,
+                    "intent": intent,
+                    "layer": layer,
+                    "domain": domain,
+                    "project": effective_project,
+                    "agent_id": agent,
+                    "limit": limit,
+                    "include_related": include_related,
+                    "related_limit": 0 if compact and not include_related else 3,
+                    "audit": audit,
+                    "markdown_token_budget": budget,
+                }
+                if compact:
+                    # context_pack() records exposure and replays buffered writes by default.
+                    options["record_exposure"] = False
+                    options["markdown_token_budget"] = budget or COMPACT_TOKEN_BUDGET
+                    pack = await client._request(
+                        "POST", "/context/pack", json=options, _replay_pending=False
+                    )
+                else:
+                    pack = await client.context_pack(**options)
 
             if json_output:
                 print_json(pack)
+                return
+            if compact:
+                sys.stdout.write(_compact_context(pack, budget or COMPACT_TOKEN_BUDGET))
                 return
             console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
         except SibylClientError as e:

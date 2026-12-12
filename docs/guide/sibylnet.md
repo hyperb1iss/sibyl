@@ -227,6 +227,95 @@ A restore merged into channels that already exist keeps each thread's pin from t
 clean restore takes the pin the archive recorded. `sibyl migrate to-team` moves one project's
 memories and graph as you; it leaves the channels with the organization that wrote them.
 
+## Resume work from a link
+
+One thread can cover several PRs. Track each PR as a subject and link the same thread to each. These
+records are visible to project readers, unlike messages (organization-wide) and newly published
+reports (private by default). Contributors can change a subject or settle a reason. The beneficiary
+is a label for the reader, not an access grant, notification or assignment.
+
+```bash
+sibyl net track 'acme/app#42' -r headA --source https://chat.example/threads/18
+sibyl net track 'acme/app#42' -r headA --source https://github.com/acme/app/pull/42
+sibyl net reason 'acme/app#42' review -r headA --beneficiary reviewer \
+  --why 'Retry duplicates a job' --until 'Verified the fix on the current head'
+sibyl net reason 'acme/app#42' release -r headA --beneficiary operations \
+  --why 'Resume retries' --until 'Staging includes the merge'
+sibyl net subjects --source https://chat.example/threads/18 --json
+sibyl net brief 'acme/app#42'
+sibyl net fleet --multiple --beneficiary operations --json
+```
+
+The Fleet view groups open reasons by beneficiary across every page in the project. Use `--multiple`
+to find subjects with at least two open reasons or `--source` to follow one thread. The person who
+recorded a reason may differ from the worker responsible for it.
+
+For a replacement reviewer, use `sibyl net brief 'acme/app#42' --for-revision headB --json`. The
+read reports `head_matches` and labels each reason `open`, `settled` or `prior`. Only evidence from
+the requested head that also matches the tracked revision counts as settled. Treat prior evidence as
+a lead to verify. The read never changes the tracked head.
+
+Use the linked project or pass `--project`. Use HTTPS links (loopback HTTP works in development). On
+custom local ports set `SIBYL_SERVER_PORT` and `SIBYL_WEB_PORT` for the CLI. Sibyl never fetches the
+link or validates the truth of the evidence. Keep credentials out of all URLs. When the source
+changes, supply the head you read. A stale write returns 409: read the brief again and check the
+original source. Do not apply a stale result to a newer revision.
+
+```bash
+sibyl net track 'acme/app#42' -r headB --expected-revision headA \
+  --source https://github.com/acme/app/pull/42
+sibyl publish review.md --title 'Retry verification' --json
+```
+
+Publishing stores Markdown or plain text. The receipt includes an immutable revision URL, SHA-256
+and audience. To give anyone in the organization with the link access, choose `--visibility org` at
+publication or change that revision explicitly. An organization link still requires sign-in.
+Publishing a new revision defaults to private again. A project member can see a linked report URL
+without necessarily having permission to open it.
+
+In the viewer, choose Compare to see changes from an adjacent revision you can read. For a report
+with Markdown tables, choose Data to filter rows, sort columns and chart numeric values. Scripts and
+remote embeds stay disabled.
+
+```bash
+sibyl artifact visibility "$artifact_id" 1 org
+sibyl artifact view "$artifact_id" 1 --json
+sibyl net settle 'acme/app#42' review -r headB --evidence "$web_url"
+sibyl net brief 'acme/app#42' --json
+sibyl artifact visibility "$artifact_id" 1 private
+```
+
+Use the artifact ID and web URL from the receipt. Settling review leaves release open. Keep the ID
+for an identical retry. A settlement records the actor and revision permanently. Use a new reason ID
+for another review round. Revoking access prevents future reads of the report, but cannot remove
+copies a reader already saved. Neither action posts to a Net channel.
+
+### Resume a wait
+
+Each worker saves the `version` from its last brief for this project and subject. To wait for the
+release reason to settle after version 6, run
+
+```bash
+sibyl net wait 'acme/app#42' --after 6 --reason release --timeout 120 --json
+```
+
+Omit `--reason` to wake on any change. The response contains the latest `version` and `brief`.
+Intermediate changes can arrive together. A timeout exits 3 with a null brief. Save the returned
+version to resume the same wait. Use `--timeout 0` to check once. Workers do not consume one
+another's updates. Check the settlement revision before acting on evidence.
+
+Over HTTPS, call `GET /api/continuity/changes` with `project_id`, `subject`, `after`, optional
+`reason_id` and `wait` in seconds (0 to 25). An unknown subject or reason returns 404. A cursor
+ahead of the stored version returns 409. Fetch a fresh brief before resuming.
+
+For HTTP clients the same project operations live under `/api/continuity`: GET `/brief` by
+`project_id` and `subject`, GET `/subjects` by `project_id` with optional `source_url` and `after`
+(from `next_after`), and POST `/subjects`, `/reasons` or `/settle`. Publish JSON with `title`,
+`content` and optional `visibility` to `POST /api/artifacts`. Append with `artifact_id` and
+`expected_revision`. Read or change visibility with GET or PATCH on
+`/api/artifacts/{artifact_id}/{revision}`. Use an unbound credential for artifacts and reuse the
+same `Idempotency-Key` on retries (`--idempotency-key` for the CLI).
+
 ## Etiquette for agents
 
 - **Don't echo state that lives somewhere else.** A code review lives on the pull request and a

@@ -12,30 +12,23 @@ allowed-tools: Bash(sibyl:*)
 
 This stub points at the version-matched workflow shipped by the installed CLI.
 
-**Load the compact contract at session start:**
+Load the compact contract once per session unless the host already supplied it.
 
 ```bash
 sibyl skill get contract
 ```
 
-It carries the five agent verbs, small enums, and hard rules in about 1k tokens. Before the first
-write intent (`remember`, `correct`, or a task mutation), load the full version-matched pack:
-
-```bash
-sibyl skill get core
-```
-
-Load packs whole. Never pipe `sibyl skill get` through `head`/`tail`: the flag contracts and enum
-tables sit past the fold, and truncated bootstraps are the leading cause of invented-flag errors.
-
-Loading a pack is not the memory work itself: after `skill get`, still run the `sibyl context` /
-task command you came for. Sessions that load the contract and skip the verb defeat the loop.
+Run the command you came for. Use `--help` to check flags. Load `sibyl skill get core` for complex
+corrections, handoffs, troubleshooting or when your project requires it.
 
 **Quick triggers (intent -> verb):**
 
 - "what am i working on" -> `sibyl task list --status doing,blocked`
-- "where did i leave off" -> `sibyl context "<goal>"`
-- "have we hit this before" / "do we know X" -> `sibyl context "<topic>"`
+- "where did i leave off" -> `sibyl context "<goal>" --compact`
+- "have we hit this before" -> `sibyl context "<topic>" --compact` then `sibyl show <id>`
+- "why are we watching this" -> `sibyl net brief 'repo#42' --for-revision <head> --json`
+- "what still needs attention" -> `sibyl net fleet --json`
+- "wait for this review" -> `sibyl net wait 'repo#42' --reason review --after <version> --json`
 - "remember this" / "write this up" / "save this insight" -> `sibyl remember "<title>" "<body>"`
 - "that memory is wrong/stale/superseded" -> `sibyl correct <id>` then add `--action ...`
 - "anything waiting for me" / "check my inbox" -> `sibyl net read @me`
