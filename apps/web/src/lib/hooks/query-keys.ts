@@ -6,6 +6,10 @@ import type { CodeExampleParams, RAGSearchParams, searchApi } from '../api/searc
 import type { EpicStatus, TaskStatus } from '../api/work-items';
 
 export const queryKeys = {
+  artifacts: {
+    revision: (id: string, revision: number, userId: string, orgId: string | null) =>
+      ['artifacts', id, revision, userId, orgId] as const,
+  },
   auth: {
     me: ['auth', 'me'] as const,
     providers: ['auth', 'providers'] as const,

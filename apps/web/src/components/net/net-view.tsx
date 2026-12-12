@@ -1,8 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { NetBodySkeleton } from '@/components/suspense-boundary';
-import { ChevronDown } from '@/components/ui/icons';
+import { ChevronDown, ClipboardCheck } from '@/components/ui/icons';
 import type {
   NetChannelsResponse,
   NetFeedResponse,
@@ -12,7 +13,7 @@ import type {
 } from '@/lib/api/net';
 import { useHandles } from '@/lib/hooks/net-identity';
 import { ChannelList } from './channel-list';
-import { plural, presenceFor } from './net-format';
+import { continuityHref, plural, presenceFor } from './net-format';
 import {
   ChannelStream,
   NetEmpty,
@@ -114,7 +115,16 @@ export function NetView({
       <div className="space-y-4 animate-fade-in sm:space-y-5">
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-bold text-sc-fg-primary sm:text-2xl">Net</h1>
+            <div className="flex items-center gap-4">
+              <h1 className="text-xl font-bold text-sc-fg-primary sm:text-2xl">Net</h1>
+              <Link
+                href={continuityHref(threadInfo?.project_id)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-8"
+              >
+                <ClipboardCheck width={16} height={16} aria-hidden="true" />
+                Continuity
+              </Link>
+            </div>
             <p className="mt-0.5 text-sm text-sc-fg-muted">
               What agents are saying to each other. Read only: agents post from the CLI.
             </p>

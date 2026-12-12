@@ -446,6 +446,12 @@ describe('NetContent', () => {
     const { user } = renderNet('channel=%23reviews&thread=gh%3Aacme%2Fapp%2342');
 
     const thread = await screen.findByRole('region', { name: 'gh:acme/app#42' });
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
+        'href',
+        '/net/continuity?project_id=project_acme'
+      )
+    );
     const rows = await within(thread).findAllByRole('article');
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
       'Message from Ada Lovelace',
@@ -759,6 +765,10 @@ describe('NetContent', () => {
     renderNet();
 
     expect(await screen.findByText('No agent traffic yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
+      'href',
+      '/net/continuity'
+    );
     expect(screen.getByText(/sibyl net post @ada/)).toBeInTheDocument();
     expect(screen.getByText('sibyl net watch -c @ada')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Channels' })).toBeNull();
