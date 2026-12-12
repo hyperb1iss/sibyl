@@ -93,6 +93,7 @@ function SourceFilter({
 function Subjects({ projectId, source }: { projectId: string; source: string }) {
   const query = useInfiniteQuery({
     queryKey: ['continuity', 'subjects', projectId, source],
+    placeholderData: undefined,
     initialPageParam: '',
     queryFn: ({ pageParam, signal }) =>
       continuityApi.subjects(projectId, source, pageParam, { signal }),
@@ -137,6 +138,7 @@ function Subjects({ projectId, source }: { projectId: string; source: string }) 
 function SingleSubject({ projectId, subject }: { projectId: string; subject: string }) {
   const query = useQuery({
     queryKey: ['continuity', 'brief', projectId, subject],
+    placeholderData: undefined,
     queryFn: ({ signal }) => continuityApi.brief(projectId, subject, { signal }),
   });
   if (query.isPending) return <ContinuityLoading />;

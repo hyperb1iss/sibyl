@@ -41,18 +41,14 @@ def _report(
     multiple: bool,
 ) -> dict[str, Any]:
     groups: dict[str, list[dict[str, Any]]] = {}
-    matched = multi = 0
+    references: dict[str, dict[str, Any]] = {}
+    multi = 0
     needle = query.strip().lower()
     for brief in subjects:
         reasons = brief["reasons"]
         pending = [reason for reason in reasons if not reason.get("settled_revision")]
         if not pending or (multiple and len(pending) < 2):
             continue
-        evidence = [
-            reason
-            for reason in reasons
-            if reason.get("settled_revision") and reason.get("evidence_url")
-        ]
         found = False
         for reason in pending:
             who = reason["beneficiary"]
@@ -73,20 +69,26 @@ def _report(
                 {
                     "subject": brief["subject"],
                     "revision": brief["revision"],
-                    "sources": brief["sources"],
                     "open_on_subject": len(pending),
                     "reason": reason,
-                    "subject_evidence": evidence,
                 }
             )
         if found:
-            matched += 1
+            references[brief["subject"]] = {
+                "sources": brief["sources"],
+                "subject_evidence": [
+                    reason
+                    for reason in reasons
+                    if reason.get("settled_revision") and reason.get("evidence_url")
+                ],
+            }
             multi += int(len(pending) > 1)
     return {
         "project_id": project_id,
-        "subject_count": matched,
+        "subject_count": len(references),
         "multiple_count": multi,
         "open_count": sum(map(len, groups.values())),
+        "subjects": references,
         "by_beneficiary": [
             {"beneficiary": who, "open_count": len(rows), "obligations": rows}
             for who, rows in sorted(groups.items())
@@ -112,13 +114,17 @@ def _print_report(report: dict[str, Any]) -> None:
             print(f"    until {_one_line(reason['until'])}")
             if actor := reason.get("created_by"):
                 print(f"    recorded by {_one_line(actor)}")
-            for url in row["sources"]:
-                print(f"    source {_one_line(url)}")
-            for item in row["subject_evidence"]:
-                print(
-                    f"    evidence for {_one_line(item['reason_id'])} "
-                    f"@ {_one_line(item['settled_revision'])} {_one_line(item['evidence_url'])}"
-                )
+    for subject, refs in report["subjects"].items():
+        if not refs["sources"] and not refs["subject_evidence"]:
+            continue
+        print(f"\nSources and evidence for {_one_line(subject)}")
+        for url in refs["sources"]:
+            print(f"  source {_one_line(url)}")
+        for item in refs["subject_evidence"]:
+            print(
+                f"  evidence for {_one_line(item['reason_id'])} "
+                f"@ {_one_line(item['settled_revision'])} {_one_line(item['evidence_url'])}"
+            )
 
 
 @run_async

@@ -75,8 +75,7 @@ def test_fleet_reads_every_page_without_replaying_writes(api: AsyncMock) -> None
     assert (release["beneficiary"], release["open_count"]) == ("Release", 2)
     row = release["obligations"][0]
     assert row["reason"] == STAGING
-    assert row["subject_evidence"] == [PRIOR]
-    assert row["sources"] == [SOURCE]
+    assert data["subjects"][row["subject"]] == {"subject_evidence": [PRIOR], "sources": [SOURCE]}
     assert row["open_on_subject"] == 1
 
 
@@ -90,6 +89,21 @@ def test_fleet_counts_all_open_on_subject_before_filtering(api: AsyncMock) -> No
     assert group["beneficiary"] == "Release"
     assert group["obligations"][0]["open_on_subject"] == 2
     assert group["obligations"][0]["subject"] == "org/app#11"
+    assert list(data["subjects"]) == ["org/app#11"]
+
+
+@pytest.mark.parametrize("output", [[], ["--json"]])
+def test_fleet_emits_subject_links_once_across_beneficiaries(
+    api: AsyncMock, output: list[str]
+) -> None:
+    other = {**REVIEW, "reason_id": "delivery"}
+    api.side_effect = [{"subjects": [{**BRIEF, "reasons": [PRIOR, other, STAGING]}]}]
+    result = CliRunner().invoke(app, ["net", "fleet", *output])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.count(SOURCE) == 1
+    assert result.stdout.count(PRIOR["evidence_url"]) == 1
+    assert "delivery" in result.stdout
+    assert "staging" in result.stdout
 
 
 def test_fleet_shows_recorder_and_prior_evidence_separately(api: AsyncMock) -> None:

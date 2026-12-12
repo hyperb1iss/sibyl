@@ -1,6 +1,7 @@
+import { keepPreviousData } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContinuityBrief } from '@/lib/api/continuity';
-import { render, screen, within } from '@/test/utils';
+import { createTestQueryClient, render, screen, within } from '@/test/utils';
 import { ContinuityContent } from './continuity-content';
 
 const navigation = vi.hoisted(() => ({ params: new URLSearchParams(), push: vi.fn() }));
@@ -37,7 +38,7 @@ const brief: ContinuityBrief = {
 };
 
 let projects: { id: string; name: string }[];
-let respond: (url: URL) => Response;
+let respond: (url: URL) => Response | Promise<Response>;
 let reads: URL[];
 const renderPage = (params: Record<string, string> = {}) => {
   navigation.params = new URLSearchParams(params);
@@ -94,6 +95,49 @@ describe('Continuity', () => {
     expect(within(review).getByRole('heading', { name: 'review' })).toBeInTheDocument();
     expect(review).toHaveTextContent('Settled at headB');
     expect(within(review).getByRole('link', { name: 'View evidence' })).toHaveAttribute(
+      'href',
+      evidence
+    );
+  });
+
+  it.each(['subjects', 'brief', 'fleet'])(
+    'hides the prior project while the next %s request is pending',
+    async view => {
+      projects.push({ id: 'other', name: 'Other' });
+      const queryClient = createTestQueryClient();
+      queryClient.setDefaultOptions({ queries: { placeholderData: keepPreviousData } });
+      navigation.params = new URLSearchParams({ project_id: 'relay', view });
+      if (view === 'brief') navigation.params.set('subject', brief.subject);
+      respond = () => Response.json(view === 'brief' ? brief : { subjects: [brief] });
+      const { rerender } = render(<ContinuityContent />, { queryClient });
+      await screen.findByText(brief.subject);
+
+      const pending = Promise.withResolvers<Response>();
+      respond = () => pending.promise;
+      navigation.params.set('project_id', 'other');
+      rerender(<ContinuityContent />);
+      expect(reads.at(-1)?.searchParams.get('project_id')).toBe('other');
+      expect(screen.queryByText(brief.subject)).toBeNull();
+      expect(screen.getByLabelText(/Loading (continuity|fleet)/)).toBeInTheDocument();
+      const next = { ...brief, project_id: 'other', revision: 'headD' };
+      pending.resolve(Response.json(view === 'brief' ? next : { subjects: [next] }));
+      await screen.findByText('headD');
+    }
+  );
+
+  it('shares sources and exact evidence across beneficiaries after filtering', async () => {
+    const extra = { ...brief.reasons[1], beneficiary: 'QA', reason_id: 'verify' };
+    respond = () => Response.json({ subjects: [{ ...brief, reasons: [...brief.reasons, extra] }] });
+    const { user } = renderPage({ view: 'fleet' });
+    const fleet = await screen.findByRole('region', { name: 'Fleet' });
+    expect(within(fleet).getByRole('status')).toHaveTextContent('2 open');
+    expect(within(fleet).getByText('Sources and evidence')).toBeInTheDocument();
+    expect(fleet.querySelectorAll(`a[href="${source}"]`)).toHaveLength(1);
+    expect(fleet.querySelectorAll(`a[href="${evidence}"]`)).toHaveLength(1);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Beneficiary' }), 'QA');
+    await user.click(within(fleet).getByText('Sources and evidence'));
+    expect(fleet).toHaveTextContent('review at headB');
+    expect(within(fleet).getByRole('link', { name: 'View evidence' })).toHaveAttribute(
       'href',
       evidence
     );

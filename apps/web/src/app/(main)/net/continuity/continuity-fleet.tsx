@@ -15,41 +15,41 @@ import { type ContinuityBrief, type ContinuityReason, continuityApi } from '@/li
 
 type Reason = ContinuityReason & { created_by?: string; settled_by?: string | null };
 type Evidence = Reason & { settled_revision: string; evidence_url: string };
-type Obligation = {
+type FleetSubject = {
   brief: ContinuityBrief;
-  reason: Reason;
-  openCount: number;
+  open: Reason[];
   evidence: Evidence[];
 };
+type Obligation = { subject: FleetSubject; reason: Reason; showReferences: boolean };
 
 export function fleetHref(projectId: string, source = '', subject = '') {
   return `${continuityHref(projectId, source, subject)}&view=fleet`;
 }
 
 async function readFleet(projectId: string, source: string, signal: AbortSignal) {
-  const rows: Obligation[] = [];
+  const subjects: FleetSubject[] = [];
   const seen = new Set<string>();
   let after = '';
   do {
     const page = await continuityApi.subjects(projectId, source, after, { signal });
     for (const brief of page.subjects) {
       const open = brief.reasons.filter(reason => !reason.settled_revision);
+      if (!open.length) continue;
       const evidence = brief.reasons.filter((reason): reason is Evidence =>
         Boolean(reason.settled_revision && reason.evidence_url)
       );
-      for (const reason of open) {
-        rows.push({ brief, reason, openCount: open.length, evidence });
-      }
+      subjects.push({ brief, open, evidence });
     }
     after = page.next_after || '';
     if (seen.has(after)) throw new Error('Continuity returned a repeated page cursor.');
     seen.add(after);
   } while (after);
-  return rows;
+  return subjects;
 }
 
 function FleetRow({ row, source }: { row: Obligation; source: string }) {
-  const { brief, reason, openCount, evidence } = row;
+  const { subject, reason, showReferences } = row;
+  const { brief, open } = subject;
   return (
     <li className="grid min-w-0 gap-x-4 py-3 text-sm [overflow-wrap:anywhere] lg:grid-cols-[1fr_2fr_1fr]">
       <div className="min-w-0">
@@ -63,7 +63,7 @@ function FleetRow({ row, source }: { row: Obligation; source: string }) {
           <code>
             <SafeText text={brief.revision} />
           </code>
-          {openCount > 1 && <span className="ml-2 text-sc-yellow">{openCount} open</span>}
+          {open.length > 1 && <span className="ml-2 text-sc-yellow">{open.length} open</span>}
         </p>
       </div>
       <div className="min-w-0">
@@ -76,37 +76,43 @@ function FleetRow({ row, source }: { row: Obligation; source: string }) {
         <p className="mt-1 text-sc-fg-secondary">
           Until <SafeText text={reason.until} />
         </p>
-      </div>
-      <details className="min-w-0 text-sc-fg-secondary">
-        <summary className="min-h-11 cursor-pointer rounded py-3 text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-6 sm:py-0.5">
-          Sources{evidence.length > 0 && ' and evidence'}
-        </summary>
         {reason.created_by && (
-          <p className="my-1 text-xs">
+          <p className="my-1 text-xs text-sc-fg-secondary">
             Recorded by <SafeText text={reason.created_by} />
           </p>
         )}
-        {brief.sources.map(url => (
-          <div key={url}>
-            <Reference url={url} />
-          </div>
-        ))}
-        {evidence.map(item => (
-          <div key={item.reason_id} className="mt-2 text-xs">
-            <p>
-              <SafeText text={item.reason_id} /> at <SafeText text={item.settled_revision} />
-              {item.settled_by && (
-                <>
-                  {' '}
-                  settled by <SafeText text={item.settled_by} />
-                </>
-              )}
-            </p>
-            <Reference url={item.evidence_url} evidence />
-          </div>
-        ))}
-      </details>
+      </div>
+      {showReferences && <SubjectReferences {...subject} />}
     </li>
+  );
+}
+
+function SubjectReferences({ brief, evidence }: FleetSubject) {
+  return (
+    <details className="min-w-0 text-sc-fg-secondary">
+      <summary className="min-h-11 cursor-pointer rounded py-3 text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-6 sm:py-0.5">
+        Sources{evidence.length > 0 && ' and evidence'}
+      </summary>
+      {brief.sources.map(url => (
+        <div key={url}>
+          <Reference url={url} />
+        </div>
+      ))}
+      {evidence.map(item => (
+        <div key={item.reason_id} className="mt-2 text-xs">
+          <p>
+            <SafeText text={item.reason_id} /> at <SafeText text={item.settled_revision} />
+            {item.settled_by && (
+              <>
+                {' '}
+                settled by <SafeText text={item.settled_by} />
+              </>
+            )}
+          </p>
+          <Reference url={item.evidence_url} evidence />
+        </div>
+      ))}
+    </details>
   );
 }
 
@@ -116,6 +122,7 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
   const [search, setSearch] = useState('');
   const query = useQuery({
     queryKey: ['continuity', 'fleet', projectId, source],
+    placeholderData: undefined,
     queryFn: ({ signal }) => readFleet(projectId, source, signal),
   });
   if (query.isPending) {
@@ -134,23 +141,36 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
 
   const names = new Set<string>();
   const groups = new Map<string, Obligation[]>();
-  const subjects = new Set<string>();
-  const multi = new Set<string>();
+  let subjects = 0;
+  let multi = 0;
   const needle = search.trim().toLowerCase();
   let count = 0;
-  for (const row of query.data) {
-    const { brief, reason, openCount } = row;
-    const who = reason.beneficiary;
-    names.add(who);
-    if ((beneficiary && beneficiary !== who) || (multiple && openCount < 2)) continue;
-    const fields = [brief.subject, brief.revision, who, reason.reason_id, reason.why, reason.until];
-    if (needle && !fields.some(field => field.toLowerCase().includes(needle))) continue;
-    const group = groups.get(who) ?? [];
-    group.push(row);
-    groups.set(who, group);
-    subjects.add(brief.subject);
-    if (openCount > 1) multi.add(brief.subject);
-    count++;
+  for (const subject of query.data) {
+    const { brief, open } = subject;
+    let matched = false;
+    for (const reason of open) {
+      const who = reason.beneficiary;
+      names.add(who);
+      if ((beneficiary && beneficiary !== who) || (multiple && open.length < 2)) continue;
+      const fields = [
+        brief.subject,
+        brief.revision,
+        who,
+        reason.reason_id,
+        reason.why,
+        reason.until,
+      ];
+      if (needle && !fields.some(field => field.toLowerCase().includes(needle))) continue;
+      const group = groups.get(who) ?? [];
+      group.push({ subject, reason, showReferences: !matched });
+      groups.set(who, group);
+      matched = true;
+      count++;
+    }
+    if (matched) {
+      subjects++;
+      if (open.length > 1) multi++;
+    }
   }
 
   return (
@@ -191,8 +211,8 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-sc-fg-secondary">
         <output className="flex flex-wrap gap-x-4 tabular-nums">
           <span className="text-sc-yellow">{count} open</span>
-          <span>{plural(subjects.size, 'subject')}</span>
-          <span>{multi.size} with multiple open</span>
+          <span>{plural(subjects, 'subject')}</span>
+          <span>{multi} with multiple open</span>
         </output>
         <span>Worker assignments unknown</span>
       </div>
@@ -228,7 +248,7 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
             <ul className="divide-y divide-sc-fg-subtle/15">
               {rows.map(row => (
                 <FleetRow
-                  key={JSON.stringify([row.brief.subject, row.reason.reason_id])}
+                  key={JSON.stringify([row.subject.brief.subject, row.reason.reason_id])}
                   row={row}
                   source={source}
                 />
