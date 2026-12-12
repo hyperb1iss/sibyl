@@ -181,6 +181,8 @@ async def test_only_one_append_wins_and_retries_keep_their_revision(api: httpx.A
     codes = [response.status_code for response in results]
     assert sorted(codes) == [201, 409]
     winner = codes.index(201)
+    retry = await api.post(BASE, json=append, headers=keys[1 - winner])
+    assert retry.status_code == 409, retry.text
     assert results[winner].json()["revision"] == 2
     assert (await api.post(BASE, json=append)).status_code == 409
     third = await api.post(BASE, json=append | {"expected_revision": 2})

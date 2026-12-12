@@ -88,7 +88,7 @@ RETURN {
             title = $title, content = $content, sha256 = $digest, visibility = $visibility
             RETURN AFTER)[0]
     };
-    IF $key != NONE AND $saved != NONE {
+    IF $key != NONE AND $saved.artifact_id != NONE AND $saved.revision != NONE {
         LET $ledger = type::record(string::concat('api_idempotency_records:',
             crypto::sha256(type::string([$organization_id, $principal_id, $method, $path, $key]))));
         CREATE $ledger SET uuid = $receipt_id, organization_id = $organization_id,
