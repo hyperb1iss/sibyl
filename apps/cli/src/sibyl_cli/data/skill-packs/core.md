@@ -1,11 +1,9 @@
 # Sibyl
 
-Sibyl gives you persistent memory across coding sessions. Search patterns, track tasks, and capture
-learnings, all stored in a knowledge graph.
+Use the compact contract for routine reads and writes. Consult this reference for advanced
+options, examples and recovery steps. Check a command's `--help` for individual flags.
 
 ## Agent Rules (READ FIRST)
-
-These rules exist because real agent sessions consistently fail without them.
 
 1. **NEVER redirect stderr OR hide errors behind a parser.** Do not append `2>/dev/null` to sibyl
    commands, and do not pipe `--json`/`-j` output straight into `jq`/`grep` without checking the
@@ -15,17 +13,12 @@ These rules exist because real agent sessions consistently fail without them.
    the exit code, then parse. Error messages contain diagnostic information you need; suppressing
    them causes silent failures and blind retry spirals.
 
-2. **Link your project BEFORE doing anything else. This is a blocking gate.** Run
-   `sibyl config context --quick` first. This is only a local link/auth status check, not a
-   replacement for agent context. If it shows `Project: none` or `Project: not linked`, resolve it
-   before any context or task command, in this order: (a) `sibyl project list` → if the project
-   exists, `sibyl project link <project_id>`; (b) if `sibyl project relink` finds no candidate,
-   `sibyl project create --name <dirname>` then link the new ID; (c) only if the user explicitly
-   declined linking, use `--all-projects` and say so, because it orphans memories from the project.
-   `--project` takes a `project_xxx` ID, never a directory name. Links are cwd-scoped: a git
-   worktree of a linked repo shows `Project: none`, so relink there too. Unscoped context returns
-   cross-project noise; never treat unrelated hits as context. Use `sibyl skill get core` when you
-   need to read this canonical skill contract instead of guessing a filesystem path.
+2. **Verify project scope.** Check the local link and auth state with
+   `sibyl config context --quick` when changing directories or worktrees. Recall uses an explicit
+   `--project <id>`, the directory link or a configured default (announced on stderr). Without
+   any of these, recall refuses. Use `sibyl project list` to get the ID, then
+   `sibyl project link <id>` or pass `--project <id>`. Reserve `--all` for deliberate reads
+   across accessible projects. Verify the destination before writing.
 
 3. **Always complete the retrieval pattern.** Context items contain concise previews. When you need
    details, follow up with `sibyl show <id>` using the returned ID. Working from truncated summaries
@@ -37,14 +30,13 @@ These rules exist because real agent sessions consistently fail without them.
 
 5. **Check health before retrying, and follow the auth ladder.** If a command fails with a
    connection error, run `sibyl health` once. If the server is down, don't retry the same command.
-   Report it and move on. On `authentication_required` or `token_refresh_failed`: check
-   `printenv SIBYL_AUTH_TOKEN`, run `sibyl auth status` once, and if it is not recoverable
-   non-interactively, STOP treating memory as available. State in your final output that memory was
+   Report it and move on. On `authentication_required` or `token_refresh_failed`, check whether
+   `SIBYL_AUTH_TOKEN` is set without printing it. Run `sibyl auth status` once. If you cannot
+   recover non-interactively, stop. State in your final output that memory was
    unavailable and list any learnings that could not be captured. The failure hint may say
    `Run 'sibyl auth login'`. Do NOT run `auth login` while `sibyl health` fails; a down server
-   produces the same message and login cannot fix it. Sibyl retries buffered writes automatically
-   after the next successful API request. Use `sibyl pending-writes list` to inspect anything still
-   queued. In a sandboxed environment,
+   produces the same message and login cannot fix it. Compact recall skips buffered write replay.
+   Use `sibyl pending-writes list` to inspect the queue. In a sandboxed environment,
    `sibyl config context --quick` succeeding from local state while context retrieval or health
    cannot connect means blocked network egress, not a server outage.
 
@@ -99,9 +91,8 @@ These rules exist because real agent sessions consistently fail without them.
 
 Sibyl is the agent's durable brain. Use it as a loop, not a lookup box:
 
-1. **Load context before acting.** Run `sibyl context "<goal>" --intent <mode>` to get compact
-   working memory: active work, decisions, plans, constraints, related graph context, and recent
-   lessons.
+1. **Load context before acting.** Run `sibyl context "<goal>" --intent <mode> --compact`
+   for a short selection of memories. Add `--related` for one-hop references.
 2. **Act with context in hand.** Use recalled IDs for follow-up retrieval with `sibyl show <id>`
    when a preview is not enough. If a context item materially informs your answer or action, record
    that with `sibyl cite <id...>` or a `--cited` flag on the write you are making. If it materially
@@ -297,15 +288,21 @@ sibyl show "guide:abe924cb-8cee-4cb5-9dd1-818201c1c946"
 ### Context Options
 
 ```bash
-# Get compact Markdown context before work
-sibyl context "ship the context graph" --intent build
+# Get short previews with exact IDs and provenance before work
+sibyl context "ship the context graph" --intent build --compact --budget 400
 
-# JSON for scripts and agent injectors
-sibyl context "plan the launch" --intent plan --json
+# Inspect all selected items as JSON, including weak matches
+sibyl context "plan the launch" --intent plan --compact --json
 
 # Cap the rendered markdown at roughly N tokens
 sibyl context "resume the migration" --budget 1200
 ```
+
+Compact reads skip exposure recording and buffered write replay. By default they also skip the
+one-hop walk. The text budget defaults to 800 estimated tokens (four characters each). Compact
+text skips weak matches and keeps procedure bodies intact. Use `sibyl show <id>` for full
+content. JSON returns the full pack regardless of the text budget. Use standard `sibyl context`
+for Markdown or for `--raw` and `--diary` reads.
 
 Valid `--intent` values are `build, plan, ideate, research, review, debug, decide, learn, general`.
 There is no `verify`, `audit`, or `explore` intent: verification work uses `review` and exploration
@@ -326,8 +323,7 @@ sibyl brief "fix the parser crash" --budget 1500
 ```
 
 **When to use:** When dispatching a worker or subagent. Run it as the parent and paste the output
-into the worker's prompt. Workers that only need this do not need the full core skill pack. Point
-them at `sibyl skill get quick` instead.
+into the worker's prompt. Workers can use `sibyl skill get contract` for routine commands.
 
 ---
 
@@ -457,6 +453,16 @@ sibyl net channels                        # every channel, most recent activity 
 sibyl net threads @ada                    # threads in a channel and whether they are distilled
 sibyl net open @me                        # open the web Net page, or print its link
 ```
+
+For work tied to a revision, use `sibyl net fleet` to see open reasons grouped by beneficiary
+across one project. Find a subject with `sibyl net subjects` and read its current revision,
+version and evidence with `sibyl net brief SUBJECT --json`.
+
+Use `sibyl net wait SUBJECT --after VERSION [--reason ID]` with the brief's version. Include
+`--reason ID` to wait for that reason to settle. A timeout returns the latest version and exits
+with code 3. Use `sibyl net track` to link a source and `sibyl net reason` to record what needs
+verification. Check evidence against the current revision before using `sibyl net settle`.
+Project readers can see these links.
 
 Quote `'#name'`: an unquoted `#` starts a shell comment. A body can come from stdin
 (`cat note.md | sibyl net post @ada -t <thread>`). Every post, read and watch line prints a link to
@@ -1120,7 +1126,8 @@ for those.
 
 ### Task list shows wrong project's tasks
 
-This happens when your directory is not linked to a project. All commands return global results.
+Check the directory link and any configured default. Select the intended project explicitly
+before continuing.
 
 ```bash
 sibyl config context --quick       # Check: does it show your project?
@@ -1149,8 +1156,8 @@ If it's already in `doing`, you don't need to start it. If locked, wait a few se
 
 ### Context returns results from other projects
 
-Your directory is not linked. Run `sibyl config context --quick`. If it shows `Project: none`, link
-it first.
+Check for `--all` and a default project notice on stderr. Verify the directory link with
+`sibyl config context --quick`. Team memories can span projects.
 
 ---
 
