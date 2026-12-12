@@ -346,9 +346,11 @@ _BACKUP_ARCHIVE_TABLES = frozenset({"backup_settings", "backups"})
 _GLOBAL_CONTENT_ARCHIVE_TABLES = frozenset({"system_settings", "telemetry_rollups"})
 # Artifact retry receipts refer to immutable revisions. Retain both sides,
 # and refuse a conflicting archive rather than undo a visibility change.
+_ARTIFACT_HISTORY = ("api_idempotency_records", "artifact_revisions")
 _RETAINED_OPERATION_TABLES = _VALIDATION_ARCHIVE_TABLES | frozenset(
-    {"eval_attempts", "eval_consolidations", "api_idempotency_records", "artifact_revisions"}
+    {"eval_attempts", "eval_consolidations", *_ARTIFACT_HISTORY}
 )
+_CHECKED_HISTORY_TABLES = _RETAINED_OPERATION_TABLES | {"continuity_subjects"}
 # Tables whose archived values are restored as they are: a message body or a
 # thread name that reads like a timestamp stays text. Their datetimes are
 # converted by name (see _exact_instants).
@@ -815,11 +817,16 @@ def _check_revoked_history_sources(
                 raise ValueError("Validation archive source was revoked")
 
 
-async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow]) -> None:
+async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow], *, clean: bool) -> None:
     """Refuse, before any write, an archive row that conflicts with retained history."""
     from sibyl_core.services.source_archive_store import restore_batches
 
-    for batch in restore_batches([row for row in rows if row.check is not None]):
+    checks = [
+        row
+        for row in rows
+        if row.check is not None and not (clean and row.table == "continuity_subjects")
+    ]
+    for batch in restore_batches(checks):
         parameters: dict[str, object] = {}
         for row in batch:
             parameters.update(row.parameters)
@@ -835,13 +842,14 @@ async def _export_surreal_content_archive_payload(
 
     try:
         org_id = str(organization_id) if organization_id is not None else None
+        history = await _read_artifact_history(client, org_id)
         for spec in _CONTENT_ARCHIVE_TABLE_SPECS:
             query = _content_archive_export_query(spec, org_id)
             if query is None:
                 tables[spec.name] = []
                 row_counts[spec.name] = 0
                 continue
-            rows = await _read_content_table(client, spec, query)
+            rows = await _read_content_table(client, spec, query, history)
             tables[spec.name] = rows
             row_counts[spec.name] = len(rows)
         from sibyl_core.memory_pipeline.observations import SourceKind
@@ -883,11 +891,39 @@ async def _export_surreal_content_archive_payload(
     }
 
 
+async def _read_artifact_history(
+    client: SurrealContentClient, organization_id: str | None
+) -> dict[str, list[dict[str, object]]]:
+    """Without a paged snapshot, read revisions and their retry receipts in one statement."""
+    fields = []
+    params = {}
+    for name in _ARTIFACT_HISTORY:
+        spec = _CONTENT_ARCHIVE_TABLES_BY_NAME[name]
+        query = _content_archive_export_query(spec, organization_id)
+        assert query is not None
+        statement, bindings = query
+        params.update(bindings)
+        fields.append(f"{name}: ({statement.removesuffix(';')})")
+    sql = "RETURN {" + ", ".join(fields) + "};"
+    result = _unwrap_return(await client.execute_query(sql, **params))
+    if not isinstance(result, dict) or not all(
+        isinstance(result.get(name), list) for name in _ARTIFACT_HISTORY
+    ):
+        raise ValueError("Invalid artifact history snapshot")
+    return {
+        name: _content_export_rows(_CONTENT_ARCHIVE_TABLES_BY_NAME[name], result[name])
+        for name in _ARTIFACT_HISTORY
+    }
+
+
 async def _read_content_table(
     client: SurrealContentClient,
     spec: ContentArchiveTableSpec,
     query: tuple[str, dict[str, object]],
+    history: dict[str, list[dict[str, object]]] | None = None,
 ) -> list[dict[str, object]]:
+    if history is not None and spec.name in history:
+        return history.pop(spec.name)
     statement, params = query
     result = await client.execute_query(statement, **params)
     error = _query_error(result)
@@ -1036,12 +1072,15 @@ async def capture_content_archive(*, organization_id: str, workdir: Path) -> Con
             reader = PageReader(execute) if execute is not None else None
             if reader is None:
                 capture.unpaged_scheme = client.url_scheme
+                history = await _read_artifact_history(client, organization_id)
             for spec in _CONTENT_ARCHIVE_TABLE_SPECS:
                 query = _content_archive_export_query(spec, organization_id)
                 if query is None or spec.name in {"raw_captures", "memory_validation_executions"}:
                     continue
                 if reader is None:
-                    capture.add_table_rows(spec, await _read_content_table(client, spec, query))
+                    capture.add_table_rows(
+                        spec, await _read_content_table(client, spec, query, history)
+                    )
                     continue
                 async for page in reader.pages(
                     spec.name,
@@ -1256,6 +1295,11 @@ def _retained_comparison(
     spec: ContentArchiveTableSpec, record: dict[str, object], *, legacy: bool
 ) -> tuple[str, str]:
     """The record conversion and the test that it differs from retained history."""
+    if spec.name == "continuity_subjects":
+        # The version and evidence carry identity. JSON round trips can truncate updated_at.
+        return "", (
+            "(SELECT * OMIT updated_at FROM $existing) != (SELECT * OMIT updated_at FROM [$record])"
+        )
     fields = ["created_at"] + (
         ["admitted_at"] if spec.name == "eval_attempts" and "admitted_at" in record else []
     )
@@ -1307,7 +1351,7 @@ def _auxiliary_restore_statement(
 
         return existing + ownership_guard + archive_dream_restore_statement(spec.name, record)
     conversion = ""
-    if spec.name in _RETAINED_OPERATION_TABLES:
+    if spec.name in _CHECKED_HISTORY_TABLES:
         conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
         write = (
             f"IF array::len($existing) = 0 {{ {spec.create_sql} }} ELSE {{ "
@@ -1340,7 +1384,7 @@ def _auxiliary_history_check(
             existing + "IF array::len($existing) > 0 AND $existing != [$record] { "
             "THROW 'Dream archive conflicts with retained stage'; };"
         )
-    if spec.name not in _RETAINED_OPERATION_TABLES:
+    if spec.name not in _CHECKED_HISTORY_TABLES:
         return None
     conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
     return (
@@ -1663,7 +1707,7 @@ async def _restore_content_sources_and_rows(
     )
     if organization_id is not None:
         await _check_auxiliary_ownership(client, auxiliary_restores, organization_id)
-    await _check_auxiliary_history(client, auxiliary_restores)
+    await _check_auxiliary_history(client, auxiliary_restores, clean=clean)
     _check_revoked_history_sources(plan.conflicts, auxiliary_restores)
     cleanup = await _plan_auxiliary_cleanup(client, organization_id, keep=keep) if clean else []
     # Each auxiliary row deletes and recreates, or creates beside, the rows
