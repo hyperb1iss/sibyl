@@ -196,6 +196,7 @@ spec:
                   # one is incomplete. The glob sorts by the UTC timestamp in
                   # the name; the last complete match wins.
                   manifest=""
+                  previous=""
                   for candidate in "$SIBYL_RESTORE_SOURCE_PATH/$SIBYL_EXPORT_FILE_PREFIX"-*; do
                     stamp="${candidate##*/}"
                     stamp="${stamp#"$SIBYL_EXPORT_FILE_PREFIX"-}"
@@ -204,11 +205,17 @@ spec:
                       *) continue ;;
                     esac
                     if [ -f "$candidate/manifest.json" ]; then
+                      previous="$manifest"
                       manifest="$candidate/manifest.json"
+                      if [ "${candidate##*/}" = "$SIBYL_RESTORE_RUN" ]; then break; fi
                     elif [ -d "$candidate" ]; then
                       echo "skipping incomplete run ${candidate##*/} (no manifest.json)"
                     fi
                   done
+                  if [ -n "$SIBYL_RESTORE_RUN" ] && [ "$manifest" != "$SIBYL_RESTORE_SOURCE_PATH/$SIBYL_RESTORE_RUN/manifest.json" ]; then
+                    echo "requested export $SIBYL_RESTORE_RUN missing or incomplete" >&2
+                    exit 1
+                  fi
                   if [ -z "$manifest" ]; then
                     echo "no complete export under $SIBYL_RESTORE_SOURCE_PATH (a run directory needs its manifest.json)" >&2
                     exit 1
@@ -226,6 +233,29 @@ spec:
                   if ! jq -e 'type == "object"' "$manifest_doc" >/dev/null 2>&1; then
                     echo "manifest $manifest is not JSON; encrypted exports need restoreDrill.decryption" >&2
                     exit 1
+                  fi
+                  # A remote hook can supply just the preceding manifest.
+                  if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ] && [ -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json" ]; then
+                    previous="$SIBYL_RESTORE_SOURCE_PATH/previous.json"
+                  fi
+                  if [ -z "$previous" ]; then
+                    echo "no previous manifest for graph comparison"
+                  elif jq -e '(.organizations.without_graph // []) | length > 0' "$manifest_doc" >/dev/null; then
+                    if [ "$decrypted" = true ]; then
+                      decrypt_restore_file "$previous" "$work/previous.json"
+                      previous="$work/previous.json"
+                    fi
+                    lost="$(jq -er --slurpfile prior "$previous" '
+                      if ($prior | length) != 1 or ($prior[0].databases | type != "array" or length == 0)
+                      then error("invalid previous inventory") end
+                      | ([$prior[0].databases[] | [.namespace, .database]] | sort) as $graphs
+                      | [.organizations.without_graph[]
+                         | select([.namespace, .database] as $key | ($graphs | bsearch($key)) >= 0)
+                         | .organization] | join(", ")' "$manifest_doc")"
+                    if [ -n "$lost" ]; then
+                      echo "previously exported graphs missing for organizations: $lost" >&2
+                      exit 1
+                    fi
                   fi
                   # Names reach HTTP headers and SurrealQL, and files reach
                   # paths: names must be header-safe and every file a plain,
@@ -256,7 +286,7 @@ spec:
                   age_seconds=$(( $(date -u +%s) - created_epoch ))
                   max_age_hours="$SIBYL_RESTORE_MAX_EXPORT_AGE_HOURS"
                   if [ "$max_age_hours" -gt 0 ] && [ "$age_seconds" -gt $((max_age_hours * 3600)) ]; then
-                    echo "newest complete export $manifest was created $created_at, $((age_seconds / 3600))h ago; restoreDrill.maxExportAgeHours is $max_age_hours" >&2
+                    echo "selected export $manifest was created $created_at, $((age_seconds / 3600))h ago; restoreDrill.maxExportAgeHours is $max_age_hours" >&2
                     exit 1
                   fi
                   echo "restoring $(jq '.databases | length' "$manifest_doc") databases from $manifest (created $created_at, $((age_seconds / 3600))h ago)"
@@ -443,6 +473,10 @@ spec:
                   value: /tmp
                 - name: SIBYL_RESTORE_SOURCE_PATH
                   value: {{ .Values.restoreDrill.source.path | quote }}
+                - name: SIBYL_RESTORE_RUN
+                  value: {{ .Values.restoreDrill.source.run | quote }}
+                - name: SIBYL_RESTORE_COMPARE
+                  value: "1"
                 - name: SIBYL_EXPORT_FILE_PREFIX
                   value: {{ .Values.export.filePrefix | quote }}
                 - name: SIBYL_EXPORT_DESTINATION_URI

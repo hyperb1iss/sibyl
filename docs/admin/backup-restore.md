@@ -137,10 +137,8 @@ restore drill runs its scratch SurrealDB as a native sidecar, on by default from
 instead of failing later on a schema error.
 
 The manifest's `organizations` entry lists organizations in the auth database that have no graph
-database at export time, by organization ID and the `org_<uuid>/graph` it would live in. It never
-fails the run, because a new organization has no graph until it first uses one. An organization that
-had a graph and lost it appears there too, so compare the list with the previous run's: an
-organization that newly appears, especially an active one, is worth a look. Only the expected
+database at export time, by organization ID and the `org_<uuid>/graph` it would live in. The export
+still succeeds because a new organization has no graph until it first uses one. Only the expected
 database counts, so an org namespace holding some other database is still listed. The job log names
 the first ten and the count; the manifest and the restore drill's receipt carry the full list. Set
 `export.organizationCheck` to match Sibyl's `SIBYL_SURREAL_NAMESPACE_PREFIX` and
@@ -208,6 +206,15 @@ turns the check off), so a stalled export pipeline pages instead of the drill pa
 run that completed. With `restoreDrill.decryption.enabled`, it decrypts the manifest and then each
 file into scratch space, one file at a time, and never modifies the files under `source.path`.
 
+For a one-off drill set `restoreDrill.source.run` to the exact directory name, for example
+`sibyl-20261010023000`. A missing or incomplete run fails the drill. The age check still applies.
+Keep the scheduled drill's run empty so it continues to check fresh exports.
+
+The drill checks each organization listed without a graph against the preceding complete manifest's
+database inventory. It fails if that namespace and database previously existed. With no earlier
+manifest the drill logs that it skipped comparison. A loss that predates both exports can go
+undetected, particularly when exports run more frequently than drills.
+
 The drill checks every plaintext file's size and sha256 against the manifest and imports every
 database into a scratch SurrealDB sidecar, the `databases` entries STRICT as the bootstrap Job
 defines them in production. It then counts the rows in every table and compares them with the counts
@@ -259,11 +266,13 @@ or mount the export destination there: set `restoreDrill.workspace.emptyDir: fal
 volume through `restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`.
 
 `restoreDrill.fetchCommand` runs once, in its own `sh -ec`, before the drill picks a run. It sees
-`$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Have
-it copy the newest run whose `manifest.json` exists, files first and manifest last, so an
-interrupted fetch leaves a run the drill ignores. `restoreDrill.decryption.command` mirrors the
-export hook: it runs once per file, manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and
-writes the plaintext to `$SIBYL_RESTORE_FILE`.
+`$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Copy
+the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files first and
+the manifest last. When `$SIBYL_RESTORE_COMPARE` is `1`, copy the preceding complete manifest to
+`$SIBYL_RESTORE_SOURCE_PATH/previous.json` in a fresh staging directory. Keep its original
+encryption. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file,
+manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to
+`$SIBYL_RESTORE_FILE`.
 
 The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
 (`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.
@@ -301,8 +310,8 @@ moon run enterprise-readiness-evidence -- \
 
 This setup exports daily to a versioned S3 bucket with age encryption, and runs a weekly drill that
 fetches the newest complete run, decrypts it, and pages on failure. Both jobs run under the chart's
-ServiceAccount, so one IAM role through IRSA covers them. These sync and fetch commands have been
-run end to end with the ops image's AWS CLI against an S3-compatible server.
+ServiceAccount, so one IAM role through IRSA covers them. Use a fresh staging directory for each
+fetch so a previous drill cannot supply a stale manifest.
 
 ```yaml
 serviceAccount:
@@ -333,17 +342,36 @@ restoreDrill:
   enabled: true
   maxExportAgeHours: 36
   fetchCommand: |
-    for run in $(aws s3 ls "$SIBYL_EXPORT_DESTINATION_URI/" \
+    selected=""
+    dest="${SIBYL_EXPORT_DESTINATION_URI%/}"
+    path="${dest#s3://}"
+    bucket="${path%%/*}"
+    prefix=""
+    if [ "$path" != "$bucket" ]; then prefix="${path#*/}/"; fi
+    test ! -e "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
+    listing="$(aws s3 ls "$SIBYL_EXPORT_DESTINATION_URI/")"
+    for run in $(printf '%s\n' "$listing" \
         | awk '$1 == "PRE" { sub("/$", "", $2); print $2 }' \
         | grep -E "^$SIBYL_EXPORT_FILE_PREFIX-[0-9]{14}$" | sort -r); do
-      if aws s3 ls "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json" >/dev/null; then
+      if [ -z "$selected" ] && [ -n "$SIBYL_RESTORE_RUN" ] && [ "$run" != "$SIBYL_RESTORE_RUN" ]; then
+        continue
+      fi
+      key="${prefix}${run}/manifest.json"
+      found="$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "$key" \
+        --max-keys 1 --query 'Contents[0].Key' --output text)"
+      if [ "$found" = "$key" ]; then
+        if [ -n "$selected" ]; then
+          aws s3 cp "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json" "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
+          exit 0
+        fi
         aws s3 cp --recursive --exclude manifest.json \
           "$SIBYL_EXPORT_DESTINATION_URI/$run" "$SIBYL_RESTORE_SOURCE_PATH/$run"
         aws s3 cp "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json" \
           "$SIBYL_RESTORE_SOURCE_PATH/$run/manifest.json"
-        exit 0
+        selected="$run"
       fi
     done
+    if [ -n "$selected" ]; then exit 0; fi
     echo "no complete export under $SIBYL_EXPORT_DESTINATION_URI" >&2
     exit 1
   decryption:
@@ -416,7 +444,7 @@ sql() {
   curl -fsS -u "root:$SURREAL_PASS" -H "Accept: application/json" --data-binary "$1" \
     "$SURREAL_URL/sql" | jq -e 'all(.[]; .status == "OK")' >/dev/null
 }
-(cd "$run" && jq -r '.databases[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum -c -)
+(cd "$run" && jq -r '.databases[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum --strict -c -)
 count="$(jq '.databases | length' "$run/manifest.json")"
 for i in $(seq 0 $((count - 1))); do
   entry="$(jq -c ".databases[$i]" "$run/manifest.json")"
