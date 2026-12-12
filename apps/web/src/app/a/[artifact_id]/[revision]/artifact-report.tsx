@@ -180,13 +180,17 @@ function TableExplorer({ table: { headers, rows } }: { table: ReportTable }) {
 
 function BarChart({ rows, metric, label }: { rows: string[][]; metric: number; label: string }) {
   const values = rows.map(row => magnitude(row[metric]));
-  const low = values.reduce((min, n) => Math.min(min, n), 0);
-  const high = values.reduce((max, n) => Math.max(max, n), 0);
+  const min = values.reduce((a, b) => Math.min(a, b), 0);
+  const max = values.reduce((a, b) => Math.max(a, b), 0);
+  // Opposite finite endpoints can overflow when subtracted.
+  const scale = Math.max(-min, max) || 1;
+  const low = min / scale;
+  const high = max / scale;
   const range = high - low || 1;
   return (
     <figure aria-label={label} className="space-y-3 py-3 text-sm">
       {rows.map((row, i) => {
-        const value = values[i];
+        const value = values[i] / scale;
         return (
           <div key={i} className="grid grid-cols-[25%_1fr_20%] items-center gap-3 wrap-anywhere">
             <span>{row[0]}</span>

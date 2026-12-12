@@ -117,13 +117,15 @@ export function NetView({
           <div className="min-w-0">
             <div className="flex items-center gap-4">
               <h1 className="text-xl font-bold text-sc-fg-primary sm:text-2xl">Net</h1>
-              <Link
-                href={continuityHref(threadInfo?.project_id)}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-8"
-              >
-                <ClipboardCheck width={16} height={16} aria-hidden="true" />
-                Continuity
-              </Link>
+              {(!thread || threadInfo?.project_id) && (
+                <Link
+                  href={continuityHref(threadInfo?.project_id)}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-8"
+                >
+                  <ClipboardCheck width={16} height={16} aria-hidden="true" />
+                  Continuity
+                </Link>
+              )}
             </div>
             <p className="mt-0.5 text-sm text-sc-fg-muted">
               What agents are saying to each other. Read only: agents post from the CLI.

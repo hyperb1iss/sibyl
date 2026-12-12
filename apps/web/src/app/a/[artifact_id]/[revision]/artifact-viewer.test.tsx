@@ -265,6 +265,28 @@ describe('artifact revisions', () => {
     expect(screen.queryByText('Wrong revision')).toBeNull();
   });
 
+  it('centers zero when the span of two finite chart values overflows', async () => {
+    const huge = `1${'0'.repeat(308)}`;
+    const content = [
+      '| Name | Change |',
+      '| --- | ---: |',
+      `| Loss | -${huge} |`,
+      `| Gain | ${huge} |`,
+    ].join('\n');
+    request.mockResolvedValueOnce(Response.json({ ...artifact, content }));
+    const { user } = render(<ArtifactViewer artifactId={id} revision={3} />, {
+      queryClient: setup(),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Data' }));
+    const chart = screen.getByRole('figure', { name: 'Change' });
+    expect(chart).toHaveTextContent(`Loss-${huge}Gain${huge}`);
+    const tracks = chart.querySelectorAll('[aria-hidden="true"]');
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0].firstElementChild).toHaveStyle({ left: '0%', width: '50%' });
+    expect(tracks[1].firstElementChild).toHaveStyle({ left: '50%', width: '50%' });
+    for (const track of tracks) expect(track.querySelector('span')).toHaveStyle({ left: '50%' });
+  });
+
   it('explores actual Markdown tables locally and skips comparison on revision one', async () => {
     const content = [
       '## Latency',

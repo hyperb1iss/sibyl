@@ -427,6 +427,10 @@ describe('NetContent', () => {
     renderNet('channel=%23reviews');
 
     const decision = await screen.findByRole('article', { name: 'Decision from Ada Lovelace' });
+    expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
+      'href',
+      '/net/continuity'
+    );
     expect(within(decision).getByText('Decision')).toBeInTheDocument();
     expect(within(decision).getByRole('link', { name: /Saved to memory/ })).toHaveAttribute(
       'href',
@@ -442,8 +446,16 @@ describe('NetContent', () => {
     ).toBeInTheDocument();
   });
 
+  it('omits Continuity when the selected thread is missing from the channel listing', async () => {
+    renderNet('channel=%40ada&thread=probe%3Arender');
+
+    await screen.findByRole('article', { name: /Message from Grace/ });
+    expect(screen.queryByRole('link', { name: 'Continuity' })).toBeNull();
+  });
+
   it('reads a thread oldest first with distillation behind a disclosure', async () => {
     const { user } = renderNet('channel=%23reviews&thread=gh%3Aacme%2Fapp%2342');
+    expect(screen.queryByRole('link', { name: 'Continuity' })).toBeNull();
 
     const thread = await screen.findByRole('region', { name: 'gh:acme/app#42' });
     await waitFor(() =>
