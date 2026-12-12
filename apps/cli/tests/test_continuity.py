@@ -41,6 +41,7 @@ def api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncMock:
     monkeypatch.setattr(client, "_request", request)
     monkeypatch.setattr(continuity, "get_client", lambda: client)
     monkeypatch.setattr(continuity, "get_effective_project", lambda: "project_demo")
+    monkeypatch.setattr(continuity, "resolve_project_from_cwd", lambda: "project_demo")
     return request
 
 
@@ -105,6 +106,7 @@ def test_mutations_return_brief_without_buffering(
         f"/continuity/{endpoint}",
         json={**HEAD, **fields},
         _buffer_pending=False,
+        _replay_pending=False,
         _idempotency_key=ANY,
     )
     assert api.await_args.kwargs["_idempotency_key"]
@@ -172,6 +174,29 @@ def test_no_project_never_widens_scope(api: AsyncMock, monkeypatch: pytest.Monke
     assert result.exit_code != 0
     assert "project" in result.output
     api.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["track", "repo#42", "--source", SOURCE],
+        ["reason", "repo#42", "ci", "--why", "test", "--until", "green", "--beneficiary", "team"],
+        ["settle", "repo#42", "ci", "--evidence", EVIDENCE],
+    ],
+)
+def test_unlinked_writes_require_explicit_project(
+    api: AsyncMock, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    monkeypatch.setattr(continuity, "resolve_project_from_cwd", lambda: None)
+    command = ["net", *args, "-r", "002", "--json"]
+    refused = CliRunner().invoke(app, command)
+    assert refused.exit_code == 2, refused.output
+    assert "--project" in refused.output
+    api.assert_not_awaited()
+
+    explicit = CliRunner().invoke(app, [*command, "-p", "project_other"])
+    assert explicit.exit_code == 0, explicit.output
+    assert api.await_args.kwargs["json"]["project_id"] == "project_other"
 
 
 @pytest.mark.parametrize(

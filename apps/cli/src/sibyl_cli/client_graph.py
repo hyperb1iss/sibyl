@@ -207,6 +207,8 @@ class ClientGraphMixin:
         tags: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        *,
+        replay_pending: bool = True,
     ) -> dict[str, Any]:
         """Explore and traverse the knowledge graph."""
         data: dict[str, Any] = {"mode": mode, "limit": limit, "offset": offset, "depth": depth}
@@ -237,7 +239,9 @@ class ClientGraphMixin:
         if tags:
             data["tags"] = tags
 
-        return await self._request("POST", "/search/explore", json=data)
+        return await self._request(
+            "POST", "/search/explore", json=data, _replay_pending=replay_pending
+        )
 
     async def temporal_query(
         self,

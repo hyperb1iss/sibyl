@@ -11,7 +11,7 @@ import typer
 
 from sibyl_cli.client import SibylClient, SibylClientError, get_client
 from sibyl_cli.common import handle_client_error, print_json, run_async
-from sibyl_cli.config_store import get_effective_project
+from sibyl_cli.config_store import get_effective_project, resolve_project_from_cwd
 from sibyl_cli.net import _one_line
 from sibyl_cli.project_refs import resolve_project_reference
 from sibyl_cli.web_links import LOCAL_HOSTS
@@ -113,13 +113,17 @@ async def _continuity(
     timeout: int | None = None,
     **fields: str | None,
 ) -> None:
-    reference = project or get_effective_project()
+    reference = project or (
+        resolve_project_from_cwd() if method == "POST" else get_effective_project()
+    )
     if not reference:
         raise typer.BadParameter("Pass --project or link this directory with sibyl project link.")
     try:
         async with get_client() as client:
             try:
-                project_id = await resolve_project_reference(client, reference)
+                project_id = await resolve_project_reference(
+                    client, reference, replay_pending=False
+                )
             except ValueError as exc:
                 raise typer.BadParameter(str(exc), param_hint="--project") from exc
             payload = {key: value for key, value in fields.items() if value is not None}
@@ -131,7 +135,12 @@ async def _continuity(
                 data = await client._request(method, path, params=payload, _replay_pending=False)
             else:
                 data = await client._request(
-                    method, path, json=payload, _buffer_pending=False, _idempotency_key=str(uuid4())
+                    method,
+                    path,
+                    json=payload,
+                    _buffer_pending=False,
+                    _replay_pending=False,
+                    _idempotency_key=str(uuid4()),
                 )
     except SibylClientError as exc:
         handle_client_error(exc)

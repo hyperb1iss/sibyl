@@ -60,8 +60,11 @@ def project_matches_path_hint(project: dict[str, Any], path: str) -> bool:
     return any(target_slug in _project_slugs(value) for value in candidate_values if value)
 
 
-async def list_accessible_projects(client: Any, *, limit: int = 100) -> list[dict[str, Any]]:
-    response = await client.explore(mode="list", types=["project"], limit=limit)
+async def list_accessible_projects(
+    client: Any, *, limit: int = 100, replay_pending: bool = True
+) -> list[dict[str, Any]]:
+    options = {} if replay_pending else {"replay_pending": False}
+    response = await client.explore(mode="list", types=["project"], limit=limit, **options)
     entities = response.get("entities", [])
     return [entity for entity in entities if isinstance(entity, dict)]
 
@@ -85,11 +88,13 @@ def matching_project_refs(projects: list[dict[str, Any]], reference: str) -> lis
     return matches
 
 
-async def resolve_project_reference(client: Any, reference: str) -> str:
+async def resolve_project_reference(
+    client: Any, reference: str, *, replay_pending: bool = True
+) -> str:
     if is_project_id(reference):
         return reference
 
-    projects = await list_accessible_projects(client)
+    projects = await list_accessible_projects(client, replay_pending=replay_pending)
     matches = matching_project_refs(projects, reference)
     if len(matches) == 1:
         return str(matches[0]["id"])

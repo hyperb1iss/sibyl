@@ -195,7 +195,24 @@ async def test_a_client_that_does_not_buffer_writes_queues_nothing(
     assert pending_writes.list_pending_writes() == []
 
 
-def test_worker_brief_cannot_replay_pending_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    ("args", "method", "endpoint"),
+    [
+        (["brief", "repo#42", "--for-revision", "C"], "GET", "brief"),
+        (["subjects"], "GET", "subjects"),
+        (["wait", "repo#42", "--after", "1", "--timeout", "0"], "GET", "changes"),
+        (["track", "repo#42", "-r", "B", "--source", "https://example.test"], "POST", "subjects"),
+    ],
+)
+@pytest.mark.parametrize("project", ["project_123456789abc", "Demo"])
+def test_continuity_cannot_replay_pending_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    method: str,
+    endpoint: str,
+    project: str,
+) -> None:
     monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(client_transport_module, "AUTO_REPLAY_GRACE_SECONDS", 0.0)
     requests = []
@@ -210,6 +227,13 @@ def test_worker_brief_cannot_replay_pending_writes(tmp_path: Path, monkeypatch: 
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append((request.method, request.url.path))
+        if request.url.path == "/api/search/explore":
+            projects = [{"name": "Demo", "id": brief["project_id"]}]
+            return httpx.Response(200, json={"entities": projects})
+        if request.url.path == "/api/continuity/changes":
+            return httpx.Response(200, json={"version": 2, "brief": brief})
+        if request.url.path == "/api/continuity/subjects" and request.method == "GET":
+            return httpx.Response(200, json={"subjects": [brief], "next_after": None})
         return httpx.Response(200, json=brief)
 
     client = _client_with_transport(httpx.MockTransport(respond))
@@ -223,12 +247,14 @@ def test_worker_brief_cannot_replay_pending_writes(tmp_path: Path, monkeypatch: 
         replay_scope=client._replay_scope,
     )
     before = pending_writes.list_pending_writes()
-    result = CliRunner().invoke(
-        continuity.app,
-        ["brief", "repo#42", "-p", brief["project_id"], "--for-revision", "C", "--json"],
-    )
+    result = CliRunner().invoke(continuity.app, [*args, "-p", project, "--json"])
     assert result.exit_code == 0, result.output
-    assert requests == [("GET", "/api/continuity/brief")]
+    lookup = [("POST", "/api/search/explore")] if project == "Demo" else []
+    assert requests == [*lookup, (method, f"/api/continuity/{endpoint}")]
+    if endpoint == "brief":
+        result_brief = json.loads(result.stdout)
+        assert result_brief["requested_revision"] == "C"
+        assert result_brief["head_matches"] is False
     assert len(before) == 1
     assert pending_writes.list_pending_writes() == before
 
