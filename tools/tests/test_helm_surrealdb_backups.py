@@ -700,6 +700,65 @@ exit 1
 """
 
 
+def test_helm_restore_drill_selects_only_the_requested_run(harness: OpsHarness) -> None:
+    run_dir = _export_then_reset(harness)
+    newer = harness.backups / "sibyl-99991231235959"
+    newer.mkdir()
+    (newer / "manifest.json").write_text("not the requested run")
+    incomplete = harness.backups / "sibyl-20000101000000"
+    incomplete.mkdir()
+
+    for name in (incomplete.name, "sibyl-20000101000001", f"../backups/{run_dir.name}"):
+        result = harness.run("restore-drill", "--set-string", f"restoreDrill.source.run={name}")
+        assert result.returncode != 0
+        assert f"requested export {name} missing or incomplete" in result.stderr
+        assert not harness.receipt_path.exists()
+
+    result = harness.run("restore-drill", "--set-string", f"restoreDrill.source.run={run_dir.name}")
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(harness.receipt_path.read_text())
+    assert receipt["manifest"]["path"] == str(run_dir / "manifest.json")
+
+
+@pytest.mark.parametrize("baseline", ["local", "fetched", "other_database"])
+def test_helm_restore_drill_detects_previously_exported_graphs(
+    harness: OpsHarness, baseline: str
+) -> None:
+    harness.serve(source=_source(), org_uuids=(ORPHAN_ORG,))
+    exported = harness.run("export")
+    assert exported.returncode == 0, exported.stderr
+    manifest = _manifest(harness)
+    missing = manifest["organizations"]["without_graph"][0]
+    prior = {
+        "namespace": missing["namespace"],
+        "database": "other" if baseline == "other_database" else "graph",
+    }
+    fetch = ""
+    if baseline == "fetched":
+        inventory = harness.root / "inventory.json"
+        fetch = (
+            'test "$SIBYL_RESTORE_COMPARE" = 1 && '
+            'cp inventory.json "$SIBYL_RESTORE_SOURCE_PATH/previous.json"'
+        )
+    else:
+        inventory = harness.backups / "sibyl-20000101000000" / "manifest.json"
+        inventory.parent.mkdir()
+    inventory.write_text(json.dumps({"databases": [*manifest["databases"], prior]}))
+
+    harness.serve()
+    result = harness.run(
+        "restore-drill", *harness.values({"restoreDrill": {"fetchCommand": fetch}})
+    )
+    if baseline == "other_database":
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert (
+            f"previously exported graphs missing for organizations: {ORPHAN_ORG}" in result.stderr
+        )
+        assert not harness.receipt_path.exists()
+
+
 def test_helm_restore_drill_fetches_the_newest_complete_run(harness: OpsHarness) -> None:
     run_dir = _export_then_reset(harness)
     remote = harness.root / "bucket"
