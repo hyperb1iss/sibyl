@@ -202,7 +202,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -431,7 +431,7 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: "◇ Setup moonrepo toolchain"
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -670,7 +670,7 @@ jobs:
       # binary exists. Installing the pinned version makes them run on every
       # cut instead of depending on what the runner image happens to ship.
       - name: "◇ Setup Helm"
-        uses: azure/setup-helm@v5.0.1
+        uses: azure/setup-helm@v5.1.0
         with:
           version: v3.20.2
 
