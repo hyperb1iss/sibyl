@@ -1,0 +1,268 @@
+"""A sandbox that mounts the home directory read-only can still recall memory.
+
+The server replaces a refresh token the moment it is used, so the rule under
+test is twofold: a valid login keeps working without a single local write, and
+a renewal that could not be saved is never sent.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from sibyl_cli import auth_store, net, pending_writes
+from sibyl_cli.client import SibylClient, SibylClientError, clear_client_cache
+from sibyl_cli.main import app
+
+SERVER = "http://sibyl.test"
+API_URL = f"{SERVER}/api"
+LINEAGE = "credential:lineage"
+IDENTITY = {
+    "version": 1,
+    "server_instance_id": "00000000-0000-0000-0000-000000000001",
+    "user_id": "00000000-0000-0000-0000-000000000002",
+    "organization_id": "00000000-0000-0000-0000-000000000003",
+    "credential": {
+        "kind": "session",
+        "api_key_id": None,
+        "scopes": [],
+        "project_ids": None,
+        "memory_space_ids": None,
+        "memory_scope_keys": None,
+    },
+}
+
+
+class Server:
+    """Answers every request and remembers which token each one carried."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        path = request.url.path.removeprefix("/api")
+        self.requests.append((path, token))
+        if path == "/auth/refresh":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "access-2",
+                    "refresh_token": "refresh-2",
+                    "expires_in": 3600,
+                },
+            )
+        if path == "/auth/replay-identity":
+            return httpx.Response(200, json=IDENTITY)
+        return httpx.Response(200, json={"markdown": "# Pack"})
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
+    handler = Server()
+    real_client = httpx.AsyncClient
+
+    def client_for_server(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(**{**kwargs, "transport": httpx.MockTransport(handler)})
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_for_server)
+    monkeypatch.setenv("SIBYL_API_URL", API_URL)
+    clear_client_cache()
+    yield handler
+    clear_client_cache()
+
+
+def _sign_in(*, expires_in: int, access_token: str = "access-1") -> Path:
+    path = auth_store.auth_path()
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    credentials = {
+        "access_token": access_token,
+        "refresh_token": "refresh-1",
+        "access_token_expires_at": int(time.time()) + expires_in,
+        "pending_replay_scope": LINEAGE,
+    }
+    path.write_text(json.dumps({"servers": {API_URL: credentials}}), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def make_read_only(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Refuse every write below a directory the way a sandboxed filesystem does.
+
+    Permission bits would not do: the CLI repairs those on a directory it owns.
+    """
+
+    def refuse(root: Path, code: int = errno.EROFS) -> None:
+        real_open = os.open
+
+        def guarded(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            writes = flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR)
+            if writes and str(path).startswith(str(root)):
+                raise OSError(code, os.strerror(code), str(path))
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", guarded)
+
+    return refuse
+
+
+@pytest.mark.parametrize("code", [errno.EROFS, errno.EPERM, errno.EACCES])
+def test_expired_login_in_a_read_only_home_fails_with_one_actionable_line(
+    server: Server, make_read_only: Callable[..., None], code: int
+) -> None:
+    store = _sign_in(expires_in=-10)
+    before = store.read_bytes()
+    make_read_only(store.parent, code)
+
+    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+
+    assert result.exit_code == 1
+    message = " ".join(result.stdout.split())
+    assert "token_refresh_failed" in message
+    assert "is read-only here" in message
+    assert "Run 'sibyl auth status' outside the sandbox, then retry." in message
+    assert "Errno" not in message
+    assert "auth login" not in message
+    assert server.requests == []
+    assert store.read_bytes() == before
+
+
+def _refuse_new_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+
+    monkeypatch.setattr(auth_store.tempfile, "mkstemp", refuse)
+
+
+def _refuse_rename_over_mounted_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
+
+    monkeypatch.setattr(auth_store.os, "rename", refuse)
+
+
+@pytest.mark.parametrize("obstacle", [_refuse_new_files, _refuse_rename_over_mounted_store])
+def test_refresh_token_is_not_spent_when_only_the_lock_is_writable(
+    server: Server,
+    monkeypatch: pytest.MonkeyPatch,
+    obstacle: Callable[[pytest.MonkeyPatch], None],
+) -> None:
+    store = _sign_in(expires_in=-10)
+    before = store.read_bytes()
+    obstacle(monkeypatch)
+
+    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+
+    assert result.exit_code == 1
+    assert "outside the sandbox" in " ".join(result.stdout.split())
+    assert server.requests == []
+    assert store.read_bytes() == before
+
+
+def test_writable_home_still_renews_and_saves_the_replacement(server: Server) -> None:
+    store = _sign_in(expires_in=-10)
+
+    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+
+    assert result.exit_code == 0
+    assert "# Pack" in result.stdout
+    assert server.requests == [("/auth/refresh", ""), ("/context/pack", "access-2")]
+    saved = json.loads(store.read_text())["servers"][API_URL]
+    assert (saved["access_token"], saved["refresh_token"]) == ("access-2", "refresh-2")
+    assert saved["pending_replay_scope"] == LINEAGE
+    assert store.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("expires_in", [3600, 30])
+def test_unexpired_login_recalls_from_a_read_only_home(
+    server: Server, make_read_only: Callable[..., None], expires_in: int
+) -> None:
+    store = _sign_in(expires_in=expires_in)
+    make_read_only(store.parent.parent)
+
+    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+
+    assert result.exit_code == 0
+    assert "# Pack" in result.stdout
+    assert server.requests == [("/context/pack", "access-1")]
+
+
+@pytest.mark.asyncio
+async def test_read_only_home_uses_a_login_renewed_outside(
+    server: Server, make_read_only: Callable[..., None]
+) -> None:
+    store = _sign_in(expires_in=-10)
+    client = SibylClient()
+    _sign_in(expires_in=3600, access_token="renewed-elsewhere")
+    make_read_only(store.parent)
+
+    assert await client._refresh_token() == (True, None)
+
+    assert client.auth_token == "renewed-elsewhere"
+    assert server.requests == []
+
+
+@pytest.mark.asyncio
+async def test_write_survives_a_store_that_cannot_cache_its_owner(
+    server: Server, make_read_only: Callable[..., None]
+) -> None:
+    store = _sign_in(expires_in=3600)
+    make_read_only(store.parent)
+
+    async with SibylClient() as client:
+        await client.post("/entities", json={"name": "Kept"})
+
+    assert server.requests == [("/auth/replay-identity", "access-1"), ("/entities", "access-1")]
+    assert pending_writes.list_pending_writes() == []
+
+
+@pytest.mark.asyncio
+async def test_write_that_cannot_be_queued_is_refused_before_it_is_sent(
+    server: Server, make_read_only: Callable[..., None]
+) -> None:
+    _sign_in(expires_in=3600)
+    make_read_only(pending_writes.pending_writes_dir().parent)
+
+    async with SibylClient() as client:
+        with pytest.raises(SibylClientError, match="Nothing was sent") as caught:
+            await client.post("/entities", json={"name": "Lost otherwise"})
+
+    assert "outside the sandbox" in str(caught.value)
+    assert [path for path, _token in server.requests] == ["/auth/replay-identity"]
+
+
+def test_queue_that_cannot_be_tidied_still_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    stranded = pending_writes.create_pending_write(
+        method="POST", path="/search", base_url=API_URL, json_payload={}, params=None
+    )
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(self))
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    assert [item["id"] for item in pending_writes.list_pending_writes()] == [stranded["id"]]
+
+
+def test_reading_messages_succeeds_when_the_place_cannot_be_saved(
+    make_read_only: Callable[..., None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    place = net.WatchCursor(context=None, server=SERVER, channels=["@me"], thread=None)
+    place.save("cursor-1")
+    make_read_only(place.path.parent)
+
+    place.save("cursor-2")
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Your place was not saved" in captured.err
+    assert place.load() == "cursor-1"

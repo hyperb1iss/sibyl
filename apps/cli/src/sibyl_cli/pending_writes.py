@@ -8,7 +8,7 @@ import re
 import stat
 import tempfile
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, get_args
@@ -419,10 +419,13 @@ def list_pending_writes() -> list[dict[str, Any]]:
     writes = []
     for path in sorted(root.glob("*.json")):
         item = _read_pending_path(path)
-        stranded = _refused_on_first_attempt(item) or is_buffered_read_like(item)
-        if stranded and delete_pending_write(str(item["id"])):
-            record_pending_metric("dropped")
-            continue
+        if _refused_on_first_attempt(item) or is_buffered_read_like(item):
+            # Tidying is a side effect of listing, so a queue this process may
+            # only read still lists.
+            with suppress(OSError):
+                if delete_pending_write(str(item["id"])):
+                    record_pending_metric("dropped")
+                    continue
         writes.append(item)
     return writes
 

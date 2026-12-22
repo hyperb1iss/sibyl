@@ -29,6 +29,10 @@ DEFAULT_SCOPE_PART = "default"
 PENDING_REPLAY_SCOPE_KEY = "pending_replay_scope"
 
 
+class AuthStoreNotWritableError(OSError):
+    """The credential store cannot be locked or replaced by this process."""
+
+
 def auth_path() -> Path:
     return Path.home() / ".sibyl" / "auth.json"
 
@@ -36,9 +40,12 @@ def auth_path() -> Path:
 @contextmanager
 def auth_file_lock(path: Path | None = None):
     p = path or auth_path()
-    _ensure_secure_dir(p.parent)
     lock_path = p.with_name(p.name + ".lock")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        _ensure_secure_dir(p.parent)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(p.parent)) from exc
     try:
         if os.name != "nt":
             import fcntl
@@ -103,9 +110,11 @@ def _secure_write(path: Path, content: str) -> None:
             )
             # Set permissions before writing content
             os.fchmod(fd, 0o600)
-            os.write(fd, content.encode("utf-8"))
-            os.close(fd)
-            fd = None
+            # A bare os.write may stop short on a full disk without raising, and
+            # the rename below would then install the truncated copy.
+            with os.fdopen(fd, "wb") as file:
+                fd = None
+                file.write(content.encode("utf-8"))
             # Atomic rename
             os.rename(tmp_path, path)
             tmp_path = None
@@ -133,6 +142,21 @@ def write_auth_data(data: dict[str, Any], path: Path | None = None) -> None:
     p = path or auth_path()
     content = json.dumps(data, indent=2, sort_keys=True) + "\n"
     _secure_write(p, content)
+
+
+def require_replaceable_auth_store(path: Path | None = None) -> None:
+    """Prove a credential update can be saved before something irreversible needs it.
+
+    Holding the lock is not proof: the lock file may already exist where nothing
+    new can be created, and a store mounted on its own cannot be renamed over.
+    So this replaces the store with its own bytes, the exact operation that has
+    to work next. Call it while holding the lock.
+    """
+    p = path or auth_path()
+    try:
+        _secure_write(p, p.read_text(encoding="utf-8") if p.exists() else "{}\n")
+    except OSError as exc:
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(p.parent)) from exc
 
 
 def normalize_api_url(api_url: str) -> str:
