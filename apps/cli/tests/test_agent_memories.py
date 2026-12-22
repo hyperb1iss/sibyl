@@ -155,7 +155,9 @@ class TestDiscovery:
 
 THREAD = "0199fd2c-6f1e-7a53-9b1d-0123456789ab"
 OLD_FILE = "2026-10-19T22-58-16-aB3d-fix_retry"
+LATER_OLD_FILE = "2026-10-19T22-58-16-aB3d-fix_retry_again"
 NEW_FILE = "2026-10-19T22-58-16-aB3d-retry_test_was_flaky"
+PROFILE_ID = "agent-memory:c6c289e49e9c:codex:176d94022feeec7d:unlinked"
 
 
 def _write_session(
@@ -202,39 +204,53 @@ class TestCodexFolders:
         assert found.memories[1].repo == Path(REPO)
         assert found.skipped == []
 
-    def test_files_in_the_old_folder_keep_the_ids_they_were_imported_under(
+    def test_the_old_folder_alone_keeps_the_ids_its_files_were_imported_under(
         self, home: Path
     ) -> None:
         # Literal values: a computed expectation would move with the code, and
         # a changed ID imports every existing memory a second time.
         _write_session(home, "memories", OLD_FILE)
+        _write_session(home, "memories", LATER_OLD_FILE, updated="2026-10-20T00:00:00+00:00")
         _write_profile(home, "memories", "## User Profile\n")
-        session_id = "agent-memory:c6c289e49e9c:codex:b7bb70c5298fda6e:unlinked"
-        profile_id = "agent-memory:c6c289e49e9c:codex:176d94022feeec7d:unlinked"
+        assert {m.source_id("user-1", None) for m in am.discover_codex(home).memories} == {
+            "agent-memory:c6c289e49e9c:codex:b7bb70c5298fda6e:unlinked",
+            "agent-memory:c6c289e49e9c:codex:4ca4b13de1b872b1:unlinked",
+            PROFILE_ID,
+        }
 
-        def ids() -> set[str]:
-            return {m.source_id("user-1", None) for m in am.discover_codex(home).memories}
+    def test_a_session_in_the_new_folder_has_one_id_whatever_the_old_one_holds(
+        self, home: Path
+    ) -> None:
+        _write_session(home, "memories_v2", NEW_FILE)
+        [alone] = self._sessions(home)
+        _write_session(home, "memories", OLD_FILE, updated="2026-12-01T00:00:00+00:00")
+        _write_session(home, "memories", LATER_OLD_FILE)
+        [merged] = self._sessions(home)
+        assert merged.source_id(OWNER, None) == alone.source_id(OWNER, None)
 
-        assert ids() == {session_id, profile_id}
-        _write_session(home, "memories_v2", NEW_FILE, updated="2026-12-01T00:00:00+00:00")
-        _write_profile(home, "memories_v2", "## User Profile\nnewer\n")
-        assert ids() == {session_id, profile_id}
-
-    def test_a_session_in_both_folders_is_one_memory_with_the_newer_text(self, home: Path) -> None:
-        old = _write_session(home, "memories", OLD_FILE, body="old text")
-        new = _write_session(
-            home, "memories_v2", NEW_FILE, body="new text", updated="2026-10-20T08:00:00.5+00:00"
-        )
+    @pytest.mark.parametrize(
+        ("old_time", "text"),
+        [
+            pytest.param("2026-10-19T00:00:00+00:00", "new", id="the new folder is ahead"),
+            pytest.param("2026-10-20T00:00:00+00:00", "new", id="a tie"),
+            pytest.param("2026-10-21T00:00:00.5+00:00", "old", id="the old folder is ahead"),
+            pytest.param("not a date", "new", id="an unreadable date"),
+        ],
+    )
+    def test_a_session_in_both_folders_is_one_memory_with_the_newer_text(
+        self, home: Path, old_time: str, text: str
+    ) -> None:
+        files = {
+            "old": _write_session(home, "memories", OLD_FILE, body="old", updated=old_time),
+            "new": _write_session(
+                home, "memories_v2", NEW_FILE, body="new", updated="2026-10-20T00:00:00+00:00"
+            ),
+        }
         found = am.discover_codex(home)
-        assert [(m.content, m.file) for m in found.memories] == [("new text", new)]
-        assert [(s.file, s.reason) for s in found.skipped] == [(old, am.DUPLICATE_CODEX_COPY)]
-
-    def test_a_second_folder_appearing_revises_nothing_already_imported(self, home: Path) -> None:
-        _write_session(home, "memories", OLD_FILE, body="old text")
-        new = _write_session(home, "memories_v2", NEW_FILE, body="other words, same session")
-        found = am.discover_codex(home)
-        assert [m.content for m in found.memories] == ["old text"]
-        assert [s.file for s in found.skipped] == [new]
+        assert [(m.content, m.file) for m in found.memories] == [(text, files.pop(text))]
+        assert [(s.file, s.reason) for s in found.skipped] == [
+            (file, am.DUPLICATE_CODEX_COPY) for file in files.values()
+        ]
 
     def test_different_sessions_in_the_two_folders_all_import(self, home: Path) -> None:
         _write_session(home, "memories", OLD_FILE, body="one")
@@ -249,17 +265,21 @@ class TestCodexFolders:
         _write_session(home, "memories_v2", NEW_FILE, updated="2026-10-22T00:00:00+00:00")
         assert self._sessions(home)[0].source_id(OWNER, None) == before
 
-    def test_the_profile_comes_from_the_folder_codex_still_maintains(self, home: Path) -> None:
-        _write_session(home, "memories", OLD_FILE)
+    def test_the_profile_is_the_new_folders_whenever_it_has_one(self, home: Path) -> None:
+        _write_session(home, "memories", OLD_FILE, updated="2026-12-01T00:00:00+00:00")
         old = _write_profile(home, "memories", "old profile")
-        new = _write_profile(home, "memories_v2", "new profile")
-        assert am.discover_codex(home).memories[0].file == old
-        _write_session(
-            home, "memories_v2", NEW_FILE, thread="later", updated="2026-12-01T00:00:00+00:00"
-        )
-        found = am.discover_codex(home)
-        assert [m.file for m in found.memories if m.personal] == [new]
-        assert [s.file for s in found.skipped] == [old]
+        new = _write_profile(home, "memories_v2", " \n")
+
+        def profile() -> tuple[Path, str]:
+            [memory] = [m for m in am.discover_codex(home).memories if m.personal]
+            return memory.file, memory.source_id("user-1", None)
+
+        assert profile() == (old, PROFILE_ID)
+        new.write_text("new profile")
+        assert profile() == (new, PROFILE_ID)
+        assert (old, am.DUPLICATE_CODEX_COPY) in [
+            (skip.file, skip.reason) for skip in am.discover_codex(home).skipped
+        ]
 
     def test_a_summary_without_a_heading_is_titled_by_its_slug(self, home: Path) -> None:
         _write_session(home, "memories_v2", NEW_FILE, body="The user asked for a fix.")
@@ -307,7 +327,7 @@ class TestPlan:
         assert item.project_id == "project_1"
         assert item.scope == "private"
         assert item.source_id == _memory().source_id(OWNER, "project_1")
-        assert item.replaces_source_id == _memory().source_id(OWNER, None)
+        assert item.replaces == (_memory().source_id(OWNER, None),)
 
     def test_share_makes_only_project_memories_visible(self) -> None:
         plan = _plan([_memory(), _memory(repo=None, title="Loose")], share=True)
@@ -332,7 +352,7 @@ class TestPlan:
     def test_a_project_the_server_does_not_know_attaches_nothing(self) -> None:
         item = _plan([_memory()], known_projects=set()).imports[0]
         assert item.project_id is None
-        assert item.replaces_source_id is None
+        assert item.replaces == ()
 
     def test_personal_memories_never_attach_or_share(self) -> None:
         item = _plan([_memory(memory_type="user")], share=True).imports[0]
@@ -386,6 +406,7 @@ class FakeServer:
         state: str = "active",
         scope: str = "private",
         replacement: str | None = None,
+        redacted: bool = False,
     ) -> None:
         lifecycle: dict[str, Any] = {"state": state}
         if replacement:
@@ -399,6 +420,7 @@ class FakeServer:
             "revision": 1,
             "memory_scope": scope,
             "lifecycle": lifecycle,
+            "redacted": redacted,
         }
 
     def find(self, reference: str) -> str | None:
@@ -421,10 +443,9 @@ class FakeServer:
             if found is None:
                 raise SibylClientError("memory_source_not_found", status_code=404)
             source = dict(self.sources[found])
-            if source["lifecycle"]["state"] == "deleted":
-                source.update(
-                    raw_content=None, lifecycle={}, visibility={"lifecycle_state": "deleted"}
-                )
+            state = source["lifecycle"]["state"]
+            if source.pop("redacted") or state == "deleted":
+                source.update(raw_content=None, lifecycle={}, visibility={"lifecycle_state": state})
             return {"source": source}
 
         async def remember_raw_memory(**kwargs: Any) -> dict[str, Any]:
@@ -499,7 +520,7 @@ def _item(
         project_id=project_id,
         scope=scope,
         source_id=memory.source_id(OWNER, project_id),
-        replaces_source_id=memory.source_id(OWNER, None) if project_id else None,
+        replaces=(memory.source_id(OWNER, None),) if project_id else (),
     )
 
 
@@ -576,6 +597,36 @@ class TestImportOne:
         assert result.outcome == "relinked"
         assert server.state(ATTACHED) == "active"
         assert server.state(UNATTACHED) == "superseded"
+
+    async def test_sharing_still_attaches_a_private_copy(self) -> None:
+        server = FakeServer()
+        server.add(UNATTACHED, "body")
+        result = await am.import_one(server.client(), _item(_memory(), scope="project"), apply=True)
+        assert result.outcome == "relinked"
+        assert server.sources[ATTACHED]["memory_scope"] == "project"
+        assert server.state(UNATTACHED) == "superseded"
+
+    @pytest.mark.parametrize("attached", [False, True], ids=["alone", "beside this import's copy"])
+    @pytest.mark.parametrize(
+        "earlier",
+        [
+            pytest.param({"scope": "project"}, id="shared with the project"),
+            pytest.param({"scope": "organization"}, id="shared with everyone"),
+            pytest.param({"state": "contested"}, id="contested"),
+            pytest.param({"state": "active", "redacted": True}, id="redacted"),
+        ],
+    )
+    async def test_an_earlier_copy_it_may_not_replace_is_left_as_it_is(
+        self, earlier: dict[str, Any], attached: bool
+    ) -> None:
+        server = FakeServer()
+        server.add(UNATTACHED, "body", **earlier)
+        if attached:
+            server.add(ATTACHED, "body")
+        before = json.dumps(server.sources)
+        result = await am.import_one(server.client(), _item(_memory()), apply=True)
+        assert result.outcome == ("unchanged" if attached else "kept")
+        assert json.dumps(server.sources) == before
 
     async def test_an_interrupted_relink_finishes_on_the_next_run(self) -> None:
         server = FakeServer()
@@ -796,82 +847,92 @@ class TestImportOne:
 
 
 class TestOneSessionInTwoFolders:
-    """The new folder can be read before Codex has written the old one."""
+    """A thread in the new folder replaces what the old folder's files imported."""
 
+    @staticmethod
     async def _import(
-        self, server: FakeServer, home: Path, project_id: str | None = None
-    ) -> dict[str, am.ImportResult]:
+        server: FakeServer, home: Path, project_id: str | None = None
+    ) -> dict[str, str]:
+        """Import this home, and return the outcome of each source ID."""
         plan = _plan(
             am.discover_codex(home).memories,
             project_for_path=lambda path: project_id,
             known_projects={project_id} if project_id else set(),
         )
         results = await am.run_imports(server.client(), plan.imports, apply=True)
-        return {result.item.source_id: result for result in results}
+        return {result.item.source_id: result.outcome for result in results}
 
-    def _live(self, server: FakeServer) -> list[str]:
+    @staticmethod
+    def _active(server: FakeServer) -> list[str]:
         return [key for key in server.sources if server.state(key) == "active"]
 
     @pytest.mark.parametrize("project_id", [None, "project_1"])
-    async def test_the_copy_imported_first_from_the_new_folder_is_replaced(
+    async def test_every_copy_from_the_old_folder_is_replaced_once(
         self, tmp_path: Path, project_id: str | None
     ) -> None:
         server = FakeServer()
-        _write_session(tmp_path, "memories_v2", NEW_FILE)
-        [first] = await self._import(server, tmp_path, project_id)
-        _write_session(tmp_path, "memories", OLD_FILE)
-        [second] = await self._import(server, tmp_path, project_id)
-        assert first != second
-        assert self._live(server) == [second]
+        _write_session(tmp_path, "memories", OLD_FILE, body="first")
+        _write_session(tmp_path, "memories", LATER_OLD_FILE, body="second")
+        # One was imported before its repository was linked, as on real servers.
+        assert len(await self._import(server, tmp_path)) == 2
+        new = _write_session(tmp_path, "memories_v2", NEW_FILE, body="third")
+        [(copy, outcome)] = (await self._import(server, tmp_path, project_id)).items()
+        assert outcome == "relinked"
+        assert self._active(server) == [copy]
+        assert server.sources[copy]["raw_content"] == "third"
 
-    async def test_a_copy_retired_under_its_other_name_is_not_brought_back(
+        assert await self._import(server, tmp_path, project_id) == {copy: "unchanged"}
+        new.write_text(new.read_text() + "\nmore\n")
+        assert await self._import(server, tmp_path, project_id) == {copy: "updated"}
+        assert self._active(server) == [copy]
+
+    async def test_a_session_outlives_the_old_folder(self, tmp_path: Path) -> None:
+        server = FakeServer()
+        new = _write_session(tmp_path, "memories_v2", NEW_FILE)
+        [copy] = await self._import(server, tmp_path)
+        old = _write_session(tmp_path, "memories", OLD_FILE)
+        assert await self._import(server, tmp_path) == {copy: "unchanged"}
+        old.unlink()
+        assert await self._import(server, tmp_path) == {copy: "unchanged"}
+        new.write_text(new.read_text() + "\nmore\n")
+        assert await self._import(server, tmp_path) == {copy: "updated"}
+        assert self._active(server) == [copy]
+
+    async def test_a_session_someone_retired_outlives_the_old_folder_too(
         self, tmp_path: Path
     ) -> None:
         server = FakeServer()
+        old = _write_session(tmp_path, "memories", OLD_FILE)
         _write_session(tmp_path, "memories_v2", NEW_FILE)
-        [first] = await self._import(server, tmp_path)
-        server.sources[first]["lifecycle"] = {"state": "deleted"}
+        [copy] = await self._import(server, tmp_path)
+        server.sources[copy]["lifecycle"] = {"state": "deleted"}
+        old.unlink()
+        assert await self._import(server, tmp_path) == {copy: "kept"}
+        assert self._active(server) == []
+
+    @pytest.mark.parametrize("project_id", [None, "project_1"])
+    async def test_a_copy_retired_before_the_new_folder_appeared_is_not_brought_back(
+        self, tmp_path: Path, project_id: str | None
+    ) -> None:
+        server = FakeServer()
         _write_session(tmp_path, "memories", OLD_FILE)
-        [result] = (await self._import(server, tmp_path)).values()
-        assert result.outcome == "kept"
-        assert self._live(server) == []
+        [retired] = await self._import(server, tmp_path)
+        server.sources[retired]["lifecycle"] = {"state": "deleted"}
+        _write_session(tmp_path, "memories_v2", NEW_FILE)
+        assert list((await self._import(server, tmp_path, project_id)).values()) == ["kept"]
+        assert list(server.sources) == [retired]
 
     async def test_linking_the_repository_later_still_attaches_it(self, tmp_path: Path) -> None:
-        # The replaced copy points at this file's other name, which has to read
+        # The replaced copy points at the session's own name, which has to read
         # as the import's own move rather than as someone retiring it.
         server = FakeServer()
-        _write_session(tmp_path, "memories_v2", NEW_FILE)
-        await self._import(server, tmp_path)
         _write_session(tmp_path, "memories", OLD_FILE)
+        await self._import(server, tmp_path)
+        _write_session(tmp_path, "memories_v2", NEW_FILE)
         await self._import(server, tmp_path)
         [attached] = await self._import(server, tmp_path, "project_1")
-        assert self._live(server) == [attached]
+        assert self._active(server) == [attached]
         assert attached.endswith(":project_1")
-
-    async def test_a_copy_linked_before_the_old_folder_appeared_is_replaced(
-        self, tmp_path: Path
-    ) -> None:
-        server = FakeServer()
-        _write_session(tmp_path, "memories_v2", NEW_FILE)
-        await self._import(server, tmp_path)
-        await self._import(server, tmp_path, "project_1")
-        _write_session(tmp_path, "memories", OLD_FILE)
-        [(moved, result)] = (await self._import(server, tmp_path, "project_1")).items()
-        assert result.outcome == "relinked"
-        assert self._live(server) == [moved]
-
-    async def test_the_old_folder_going_away_does_not_import_the_session_again(
-        self, tmp_path: Path
-    ) -> None:
-        server = FakeServer()
-        _write_session(tmp_path, "memories_v2", NEW_FILE)
-        await self._import(server, tmp_path)
-        old = _write_session(tmp_path, "memories", OLD_FILE)
-        [kept] = await self._import(server, tmp_path)
-        old.unlink()
-        [result] = (await self._import(server, tmp_path)).values()
-        assert result.outcome == "kept"
-        assert self._live(server) == [kept]
 
 
 TIMED_OUT = SibylClientError("Request timed out after 30s")
@@ -966,6 +1027,7 @@ class _FakeClientContext:
 
 
 SERVER = "https://sibyl.example.com|"
+READ_ONLY = OSError(errno.EROFS, "Read-only file system")
 
 
 class TestCommand:
@@ -1047,8 +1109,9 @@ class TestCommand:
         home = _codex_home(tmp_path)
         full, synced = FakeServer(), FakeServer()
         state_file = am.sync_state_path("team")
+        moving = {"thread": "moving", "body": "moved between folders"}
 
-        def check(step: str) -> dict[str, str]:
+        def check(step: str) -> list[str]:
             """Run both ways, and return the state of every copy of the session."""
             assert self._run(tmp_path, synced.client(), "--sync").exit_code == 0, step
             # The full run must not use or change what the sync recorded.
@@ -1056,36 +1119,46 @@ class TestCommand:
             state_file.unlink()
             assert self._run(tmp_path, full.client(), "--yes").exit_code == 0, step
             state_file.write_bytes(kept)
+            copies = [
+                {key: (server.state(key), source["raw_content"]) for key, source in found.items()}
+                for server, found in ((synced, synced.sources), (full, full.sources))
+            ]
+            assert copies[0] == copies[1], step
+            return sorted(
+                state for state, text in copies[0].values() if text.startswith(moving["body"])
+            )
 
-            def copies(server: FakeServer) -> dict[str, tuple[str, str]]:
-                return {
-                    key: (server.state(key), source["raw_content"])
-                    for key, source in server.sources.items()
-                }
+        def old(text: str = "") -> Path:
+            stem = "2026-10-20T08-00-00-mv01-moved"
+            return _write_session(
+                home, "memories", stem, **{**moving, "body": moving["body"] + text}
+            )
 
-            assert copies(synced) == copies(full), step
-            return {key: state for key, (state, text) in copies(synced).items() if text == body}
+        def new(text: str = "") -> Path:
+            stem = "2026-10-20T08-00-00-mv02-moving"
+            body = {**moving, "body": moving["body"] + text}
+            return _write_session(home, "memories_v2", stem, **body)
 
-        body = "moved between folders"
-        moving = {"thread": "moving", "body": body}
         config_store.update_context("team", sync_agent_memories=True)
-        new = _write_session(home, "memories_v2", "2026-10-20T08-00-00-mv01-moving", **moving)
-        [new_id] = check("only the new folder")
-        old = _write_session(home, "memories", "2026-10-20T08-00-00-mv02-moved", **moving)
-        states = check("the old folder appears")
-        assert states.pop(new_id) == "superseded"
-        [old_id] = states
-        assert states[old_id] == "active"
-        new.unlink()
-        check("the new copy is pruned")
+        old()
+        assert check("only the old folder") == ["active"]
+        new()
+        assert check("the new folder appears") == ["active", "superseded"]
+        old().unlink()
+        assert check("the old copy is pruned") == ["active", "superseded"]
+        old()
+        assert check("the old copy returns") == ["active", "superseded"]
+        old().unlink()
+        new(", then edited")
+        assert check("the session goes on in the new folder") == ["active", "superseded"]
 
-        # Another machine that holds only the new folder imported it again.
+        # Another machine with only the old folder imported its copy again.
         for server in (full, synced):
-            server.add(new_id, body)
-        _write_session(home, "memories_v2", new.stem, **moving)
-        assert check("the new copy returns") == {new_id: "superseded", old_id: "active"}
-        old.unlink()
-        check("the old copy is pruned")
+            for source in server.sources.values():
+                if source["raw_content"] == moving["body"]:
+                    source["lifecycle"] = {"state": "active"}
+        old()
+        assert check("the old copy is back on the server") == ["active", "superseded"]
 
     def test_the_import_never_buffers_writes_and_restores_the_client(self, tmp_path: Path) -> None:
         client = FakeServer().client()
@@ -1111,7 +1184,7 @@ class TestCommand:
     def test_a_dry_run_records_nothing_for_a_sync(self, tmp_path: Path) -> None:
         result = self._run(tmp_path, FakeServer().client(), "--dry-run")
         assert result.exit_code == 0, result.output
-        assert am.load_synced("team", "https://sibyl.example.com|").files == {}
+        assert am.load_synced("team", SERVER).files == {}
 
     def test_a_sync_does_nothing_until_the_context_keeps_memories_in_sync(
         self, tmp_path: Path
@@ -1267,13 +1340,10 @@ class TestCommand:
         assert "Imported agent memories" not in result.output
         assert "up to date" not in result.output
 
-    def test_a_sync_that_cannot_record_its_state_still_imports_quietly(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_home_that_cannot_hold_a_record_still_imports(self, tmp_path: Path) -> None:
         server = FakeServer()
         config_store.update_context("team", sync_agent_memories=True)
-        read_only = OSError(errno.EROFS, "Read-only file system")
-        with patch.object(am, "save_synced", side_effect=read_only):
+        with patch.object(am, "save_synced", side_effect=READ_ONLY):
             result = self._run(tmp_path, server.client(), "--sync", json_out=False)
             by_hand = self._run(tmp_path, server.client(), "--yes", json_out=False)
         assert (result.exit_code, result.stdout) == (0, "")
@@ -1283,8 +1353,7 @@ class TestCommand:
         assert "Could not save what was synced (Read-only file system)" in by_hand.output
 
     def test_keep_synced_in_a_read_only_home_says_so_in_one_line(self, tmp_path: Path) -> None:
-        read_only = OSError(errno.EROFS, "Read-only file system")
-        with patch.object(config_store, "update_context", side_effect=read_only):
+        with patch.object(config_store, "update_context", side_effect=READ_ONLY):
             result = self._run(tmp_path, FakeServer().client(), "--keep-synced", json_out=False)
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)

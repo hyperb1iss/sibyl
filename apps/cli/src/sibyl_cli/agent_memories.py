@@ -103,8 +103,8 @@ class AgentMemory:
     details: dict[str, str] = field(default_factory=dict)
     # What the source ID is built from when the path is not the right name.
     identity: str = ""
-    # Another identity this same memory may already have been imported under.
-    alias: str = ""
+    # Identities it had before, whose copies this one replaces.
+    earlier: tuple[str, ...] = ()
 
     @property
     def personal(self) -> bool:
@@ -146,10 +146,9 @@ class PlannedImport:
     project_id: str | None
     scope: str
     source_id: str
-    # The unattached copy a project-attached import replaces, when there is one.
-    replaces_source_id: str | None = None
-    # Copies of this memory imported under its other identity.
-    alias_source_ids: tuple[str, ...] = ()
+    # Source IDs the same memory may have been imported under before: without
+    # its project, or under an earlier identity.
+    replaces: tuple[str, ...] = ()
 
 
 @dataclass
@@ -362,76 +361,45 @@ def _updated_at(session: AgentMemory) -> datetime:
     return updated if updated.tzinfo else updated.replace(tzinfo=UTC)
 
 
-def _latest_by_thread(sessions: Iterable[AgentMemory]) -> dict[str, AgentMemory]:
-    latest: dict[str, AgentMemory] = {}
-    for session in sessions:
-        thread = session.details.get("thread_id")
-        if thread and (thread not in latest or _updated_at(session) > _updated_at(latest[thread])):
-            latest[thread] = session
-    return latest
-
-
 def _one_per_session(
     old: list[AgentMemory], new: list[AgentMemory], skipped: list[SkippedFile]
-) -> list[AgentMemory]:
+) -> Iterator[AgentMemory]:
     """Merge the two folders' summaries so each session is imported once.
 
-    The folders summarize one session under different file names, because the
-    model picks the slug, so only the thread ID says that two files are one
-    memory. A file in the old folder keeps the identity it was imported under;
-    whichever summary is newer supplies the text, and a tie keeps the old one
-    so that a second folder appearing revises nothing. A session found only in
-    the new folder is named by its thread, since a resumed session gets another
-    slug there.
+    The folders name one session's files differently, because the model picks
+    the slug, so only the thread ID says that files are one memory. A session
+    in the new folder is always named by its thread. It replaces the copies
+    imported from the old folder's files, which are named by their paths, and
+    never the other way around. A session only in the old folder keeps its path.
     """
-    old_by_thread = _latest_by_thread(old)
-    new_by_thread = _latest_by_thread(
-        replace(session, identity=f"{CODEX_V2_FOLDER}/rollout_summaries/{thread}")
-        if (thread := session.details.get("thread_id"))
-        else session
-        for session in new
-    )
-    merged: list[AgentMemory] = []
-    used: set[Path] = set()
-    for session in old:
-        thread = session.details.get("thread_id", "")
-        other = new_by_thread.get(thread)
-        if other is not None and old_by_thread[thread] is session:
-            current = other if _updated_at(other) > _updated_at(session) else session
-            session = replace(current, identity=session.relative, alias=other.identity)
-        merged.append(session)
-        used.add(session.file)
-    for session in new:
-        thread = session.details.get("thread_id", "")
-        if thread and thread in old_by_thread:
-            continue
-        kept = new_by_thread.get(thread, session)
-        if kept.file == session.file:
-            merged.append(kept)
-            used.add(session.file)
-    skipped.extend(
-        SkippedFile(session.file, DUPLICATE_CODEX_COPY)
-        for session in (*old, *new)
-        if session.file not in used
-    )
-    return merged
+    old_paths = {session.relative for session in old}
+    threads = {session.details.get("thread_id") for session in new} - {None, ""}
+    copies: dict[str, list[AgentMemory]] = {}
+    # The new folder comes first, so its text wins a tie.
+    for session in (*new, *old):
+        thread = session.details.get("thread_id")
+        by_thread = f"{CODEX_V2_FOLDER}/rollout_summaries/{thread}"
+        copies.setdefault(by_thread if thread in threads else session.relative, []).append(session)
+    for identity, sessions in copies.items():
+        latest = max(sessions, key=_updated_at)
+        replaced = {session.relative for session in sessions} & old_paths - {identity}
+        yield replace(latest, identity=identity, earlier=tuple(sorted(replaced)))
+        skipped.extend(
+            SkippedFile(session.file, DUPLICATE_CODEX_COPY)
+            for session in sessions
+            if session is not latest
+        )
 
 
 def discover_codex(codex_home: Path) -> Discovery:
     found = Discovery()
     old_dir, new_dir = codex_home / CODEX_FOLDER, codex_home / CODEX_V2_FOLDER
+    profiles = [
+        profile for folder in (new_dir, old_dir) if (profile := _codex_profile(folder, found))
+    ]
+    found.memories.extend(profiles[:1])
+    found.skipped.extend(SkippedFile(extra.file, DUPLICATE_CODEX_COPY) for extra in profiles[1:])
     old, new = _codex_sessions(old_dir, found), _codex_sessions(new_dir, found)
-    profile, other = _codex_profile(old_dir, found), _codex_profile(new_dir, found)
-    # A profile carries no date. The folder with the newest session is the one
-    # Codex still maintains.
-    newest_old = max(map(_updated_at, old), default=_NEVER)
-    newest_new = max(map(_updated_at, new), default=_NEVER)
-    if other is not None and (profile is None or newest_new > newest_old):
-        profile, other = other, profile
-    if profile is not None:
-        found.memories.append(profile)
-    if other is not None:
-        found.skipped.append(SkippedFile(other.file, DUPLICATE_CODEX_COPY))
     found.memories.extend(_one_per_session(old, new, found.skipped))
     return found
 
@@ -491,20 +459,17 @@ def build_plan(
             continue
         seen.add(source_id)
         scope = "project" if share and project_id else "private"
-        aliased = replace(memory, identity=memory.alias) if memory.alias else None
+        names = [memory, *(replace(memory, identity=name) for name in memory.earlier)]
+        copies = [
+            name.source_id(owner, project) for name in names for project in (None, project_id)
+        ]
         plan.imports.append(
             PlannedImport(
                 memory=memory,
                 project_id=project_id,
                 scope=scope,
                 source_id=source_id,
-                replaces_source_id=memory.source_id(owner, None) if project_id else None,
-                alias_source_ids=tuple(
-                    aliased.source_id(owner, project)
-                    for project in dict.fromkeys([None, project_id])
-                )
-                if aliased
-                else (),
+                replaces=tuple(copy for copy in dict.fromkeys(copies) if copy != source_id),
             )
         )
     return plan
@@ -543,12 +508,25 @@ def _replacement(source: dict[str, Any]) -> str | None:
 
 def _file_prefixes(item: PlannedImport) -> tuple[str, ...]:
     """Every source ID this file can have, whatever project it attached to."""
-    ids = (item.source_id, *item.alias_source_ids)
-    return tuple(source_id.rsplit(":", 1)[0] + ":" for source_id in ids)
+    return tuple(f"{copy.rsplit(':', 1)[0]}:" for copy in (item.source_id, *item.replaces))
 
 
 def _live(source: dict[str, Any]) -> bool:
     return _state(source) in _LIVE_STATES
+
+
+def _why_left_alone(source: dict[str, Any], states: Iterable[str], scopes: Iterable[str]) -> str:
+    """Why an import must not change this copy, or nothing when it may."""
+    scope = source.get("memory_scope")
+    if _state(source) not in states:
+        reason = _state(source)
+    elif source.get("raw_content") is None:
+        reason = "not readable"
+    elif scope and scope not in scopes:
+        reason = f"{scope} scope"
+    else:
+        return ""
+    return f"{reason} in Sibyl; left as it is"
 
 
 def _metadata(item: PlannedImport) -> dict[str, Any]:
@@ -703,28 +681,25 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
     """Create, revise, or leave one memory; with apply False, only report which.
 
     Whenever this import's own copy is in place and active, an earlier copy of
-    the same file that is still live (the unattached one, the copy for a
-    project the repository was linked to before, or one imported under the
-    file's other identity) is superseded, so an import interrupted between the
-    two writes finishes on the next run. A copy someone retired stays retired,
-    and an import never changes a memory whose visibility differs from this
-    run's.
+    the same file (the unattached one, the copy for a project the repository
+    was linked to before, or one under an earlier identity) is superseded, so
+    an import interrupted between the two writes finishes on the next run. An
+    earlier copy that someone retired, contested, or shared more widely than
+    this run would stays as it is, and no new copy is made beside it.
     """
     memory = item.memory
     try:
         existing = await _existing_source(client, item.source_id)
         earlier: list[str] = []
-        for start in (item.replaces_source_id, *item.alias_source_ids):
-            if start is None:
-                continue
+        for start in item.replaces:
             current_id, current = await _current_copy(client, item, start)
             if current is None or current_id in (item.source_id, *earlier):
                 continue
-            if _live(current):
+            reason = _why_left_alone(current, {"active"}, {"private", item.scope})
+            if not reason:
                 earlier.append(current_id)
             elif existing is None:
-                state = _state(current)
-                return ImportResult(item, "kept", f"{state} in Sibyl; left as it is")
+                return ImportResult(item, "kept", reason)
 
         if existing is None:
             if apply:
@@ -733,20 +708,11 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
                     await _supersede(client, source_id, item, _REPLACED_COPY)
             return ImportResult(item, "relinked" if earlier else "created")
 
-        if not _live(existing):
-            return ImportResult(item, "kept", f"{_state(existing)} in Sibyl; left as it is")
-        stored = existing.get("raw_content")
-        if stored is None:
-            return ImportResult(item, "kept", "content not readable; left as it is")
-        current_scope = existing.get("memory_scope")
-        if current_scope and current_scope != item.scope:
-            return ImportResult(
-                item,
-                "kept",
-                f"{current_scope} in Sibyl, this run imports {item.scope}; left as it is",
-            )
-        changed = str(stored).strip() != memory.content.strip()
-        relink = bool(earlier) and _state(existing) == "active"
+        if reason := _why_left_alone(existing, _LIVE_STATES, {item.scope}):
+            return ImportResult(item, "kept", reason)
+        changed = str(existing["raw_content"]).strip() != memory.content.strip()
+        if _state(existing) != "active" and earlier:
+            earlier = []
         if apply:
             if changed:
                 await _correct(
@@ -757,12 +723,10 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
                     revised_content=memory.content,
                     expected_revision=existing.get("revision"),
                 )
-            if relink:
-                for source_id in earlier:
-                    await _supersede(client, source_id, item, _REPLACED_COPY)
-        if relink:
-            return ImportResult(item, "relinked")
-        return ImportResult(item, "updated" if changed else "unchanged")
+            for source_id in earlier:
+                await _supersede(client, source_id, item, _REPLACED_COPY)
+        outcome: Outcome = "relinked" if earlier else "updated" if changed else "unchanged"
+        return ImportResult(item, outcome)
     except (SibylClientError, ValueError) as exc:
         unanswered = isinstance(exc, SibylClientError) and exc.status_code is None
         return ImportResult(item, "failed", str(exc), unanswered=unanswered)
@@ -830,13 +794,12 @@ def fingerprint(
     """Everything local that decides what an import of this file would write.
 
     The file's content plus where its repository routes: an edit, a new link,
-    a new context pin, or a change of visibility each change it. So does the
-    file gaining a second identity, whose earlier import then has to go.
+    a new context pin, or a change of visibility each change it. So does an
+    earlier identity turning up, whose copy then has to be replaced.
     """
     repo = memory.repo
     route = [context_for_path(repo), project_for_path(repo)] if repo else [None, None]
-    alias = [memory.alias] if memory.alias else []
-    payload = json.dumps([memory.content.strip(), share, *route, *alias])
+    payload = json.dumps([memory.content.strip(), share, *route, *memory.earlier])
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 
