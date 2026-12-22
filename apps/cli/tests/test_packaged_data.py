@@ -7,8 +7,7 @@ import pytest
 import typer
 import yaml
 
-from sibyl_cli.net import app as net_app
-from sibyl_cli.task import app as task_app
+from sibyl_cli.main import app
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STALE_AGENT_COMMAND = re.compile(
@@ -142,17 +141,22 @@ _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _FLAG = re.compile(r"(?<!\S)(--[a-z][a-z-]*|-[a-zA-Z])(?=[\s=]|$)")
 
 
-def _commands(app: typer.Typer) -> dict[str, set[str]]:
-    group = typer.main.get_command(app)
+def _commands(group: str) -> dict[str, set[str]]:
+    """Each command under `sibyl <group>` with its options.
+
+    main.py attaches some commands to their group, so a group module imported
+    by itself is missing them. The assembled CLI is what an agent runs.
+    """
+    root = typer.main.get_command(app)
     return {
         name: {opt for param in command.params for opt in (*param.opts, *param.secondary_opts)}
-        for name, command in group.commands.items()  # type: ignore[attr-defined]
+        for name, command in root.commands[group].commands.items()  # type: ignore[attr-defined]
     }
 
 
 def test_agent_guidance_only_teaches_net_and_handoff_commands_that_exist() -> None:
     """An agent runs what the packs print, so a flag that is not there is a failed command."""
-    surfaces = {"net": _commands(net_app), "task": _commands(task_app)}
+    surfaces = {group: _commands(group) for group in ("net", "task")}
     unknown = []
     for path in _AGENT_GUIDANCE:
         for group, name, rest in _TAUGHT_COMMAND.findall(path.read_text()):
@@ -175,7 +179,7 @@ def test_agent_guidance_only_teaches_net_and_handoff_commands_that_exist() -> No
 def test_core_pack_teaches_every_net_command() -> None:
     core = (REPO_ROOT / "apps/cli/src/sibyl_cli/data/skill-packs/core.md").read_text()
 
-    untaught = [name for name in _commands(net_app) if f"sibyl net {name}" not in core]
+    untaught = [name for name in _commands("net") if f"sibyl net {name}" not in core]
 
     assert untaught == []
 
