@@ -11,7 +11,6 @@ from sibyl_core.auth.memory_policy import MemoryPolicyDecision, authorize_memory
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECALL_EXCLUDED_METADATA_KEYS,
-    RECALL_EXCLUDED_REVIEW_STATES,
 )
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
@@ -106,13 +105,9 @@ _RETIREMENT_METADATA_KEYS = (
     "superseded_at",
     "wrong_at",
 )
-# Older rows carry the correction itself as their review state.
-_RETIRED_REVIEW_STATES = RECALL_EXCLUDED_REVIEW_STATES | {
-    "duplicate",
-    "sensitive",
-    "stale",
-    "wrong",
-}
+# The review states recall returns. Older rows can name a correction as their
+# review state, and the store no longer accepts one of those.
+_RECALLED_REVIEW_STATES = frozenset({"pending", "deferred", "promoted"})
 
 
 async def _load_correction_memory(
@@ -767,8 +762,9 @@ async def apply_memory_correction(
         _metadata_str(preview_metadata, "duplicate_of_source_id") or duplicate_of_source_id
     )
     review_state = memory.review_state
-    if preview.action == "restore" and review_state in _RETIRED_REVIEW_STATES:
-        review_state = _metadata_str(memory.metadata, "prior_review_state") or "pending"
+    if preview.action == "restore" and review_state not in _RECALLED_REVIEW_STATES:
+        prior = _metadata_str(memory.metadata, "prior_review_state")
+        review_state = prior if prior in _RECALLED_REVIEW_STATES else "pending"
     metadata = _correction_metadata(
         memory=memory,
         preview=preview,

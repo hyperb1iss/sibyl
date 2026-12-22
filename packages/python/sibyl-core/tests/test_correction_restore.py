@@ -160,3 +160,31 @@ async def test_restore_undoes_everything_recall_excludes_a_memory_for(
     # The metadata mirrors the review state, and graph rows are read from it.
     assert restored.metadata.get("review_state", restored.review_state) == restored.review_state
     assert restored.metadata.get(f"{value}_at") is None
+
+
+@pytest.mark.parametrize(
+    ("prior", "restored_as"),
+    [
+        ("promoted", "promoted"),
+        ("deferred", "deferred"),
+        ("pending", "pending"),
+        ("archived", "pending"),
+        ("hidden", "pending"),
+        ("stale", "pending"),
+        ("wrong", "pending"),
+    ],
+)
+async def test_an_older_rows_prior_state_never_keeps_it_out_of_recall(
+    prior: str, restored_as: str
+) -> None:
+    memory = await remember("first")
+    archived = out_of_recall(memory, "review state", "archived", memory)
+    archived.metadata["prior_review_state"] = prior
+    await save_raw_memory(archived, embedding_provider=None)
+
+    assert await correct(memory, "restore") == ""
+
+    restored = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+    assert restored is not None
+    assert restored.review_state == restored_as
+    assert raw_memory_recallable(restored)
