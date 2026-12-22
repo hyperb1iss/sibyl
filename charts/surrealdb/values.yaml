@@ -253,10 +253,13 @@ restoreDrill:
   activeDeadlineSeconds: 21600
   source:
     path: /backups
+    # Exact run directory for a one-off drill. Empty selects the newest complete run.
+    run: ""
   # Runs in its own `sh -ec` before the drill picks a run, with
   # $SIBYL_RESTORE_SOURCE_PATH, $SIBYL_EXPORT_DESTINATION_URI and
-  # $SIBYL_EXPORT_FILE_PREFIX set. Use it to download the newest run whose
-  # manifest.json exists into the source path, files before manifest.
+  # $SIBYL_EXPORT_FILE_PREFIX set. Fetch $SIBYL_RESTORE_RUN or the newest
+  # complete run when empty, files before manifest. Supply the preceding
+  # manifest as previous.json for graph comparison when available.
   fetchCommand: ""
   decryption:
     enabled: false
