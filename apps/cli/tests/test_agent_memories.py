@@ -1777,12 +1777,29 @@ class TestCommand:
 
         with patch("sibyl_cli.ingest.typer.confirm", side_effect=retarget_then_agree):
             result = machine.invoke("--keep-synced", answer="")
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 1
         assert len(machine.server.rows) == 3
         assert "points somewhere else now" in " ".join(result.output.split())
         assert not _syncs()
         assert machine.invoke("--sync").exit_code == 0
         assert machine.client.method_calls == []
+
+    def test_a_script_hears_that_the_sync_was_not_turned_on(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        client = machine.server.client()
+        listing = client.list_agent_memories.side_effect
+
+        async def retarget_meanwhile() -> dict[str, Any]:
+            config_store.update_context("team", org_slug="another")
+            return await listing()
+
+        client.list_agent_memories.side_effect = retarget_meanwhile
+        with patch.object(machine.server, "client", return_value=client):
+            result = machine.invoke("--keep-synced", "--json")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["applied"] is True
+        assert "points somewhere else now" in " ".join(result.stderr.split())
+        assert not _syncs()
 
     def test_a_context_deleted_during_the_import_is_reported(self, machine: Machine) -> None:
         def delete_then_agree(*_: Any, **__: Any) -> bool:

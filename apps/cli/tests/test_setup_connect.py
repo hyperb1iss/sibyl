@@ -811,7 +811,9 @@ def test_setup_import_memories_imports_into_the_new_context(
     result = _run(SERVER, "--yes", "--import-memories")
 
     assert result.exit_code == 0, result.output
-    assert [call["context_name"] for call in calls] == ["sibyl.example.com"]
+    [context] = [call["context"] for call in calls]
+    assert isinstance(context, config_store.Context)
+    assert (context.name, context.server_url) == ("sibyl.example.com", SERVER)
     assert calls[0]["share"] is False
     assert "1 imported, 0 already there" in _flat(result.output)
 
@@ -855,7 +857,7 @@ def test_setup_survives_a_context_that_changes_during_the_import(
     _with_agent_memory(home)
 
     async def change_meanwhile(**kwargs: Any) -> agent_memories.MemoryImport:
-        change(kwargs["context_name"])
+        change(kwargs["context"].name)
         return _imported_job()
 
     monkeypatch.setattr(connect.ingest, "run_memory_import", change_meanwhile)
@@ -867,6 +869,66 @@ def test_setup_survives_a_context_that_changes_during_the_import(
     assert "1 imported, 0 already there" in output
     assert said in output
     assert "kept in sync as" not in output
+
+
+@pytest.mark.parametrize(
+    "change", [{"server_url": "https://other.example.com"}, {"org_slug": "another"}]
+)
+def test_setup_imports_nothing_into_a_destination_it_did_not_ask_about(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch, change: dict[str, str]
+) -> None:
+    _with_agent_memory(home)
+    monkeypatch.setattr(connect, "interactive", lambda: True)
+    confirm = typer.confirm
+
+    def retarget_then_agree(question: str, **kwargs: Any) -> bool:
+        if "memories" not in question:
+            return confirm(question, **kwargs)
+        config_store.update_context("sibyl.example.com", **change)
+        return True
+
+    monkeypatch.setattr(connect.typer, "confirm", retarget_then_agree)
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(connect.ingest, "get_client", lambda _name: client)
+
+    result = _run(SERVER, input="\n")
+
+    assert result.exit_code == 0, result.output
+    assert "points somewhere else now; nothing was imported" in _flat(result.output)
+    assert [call for call in client.method_calls if call[0][:2] != "__"] == []
+    context = config_store.get_context("sibyl.example.com")
+    assert context is not None
+    assert not context.syncs_agent_memories
+
+
+def test_two_hook_refreshes_at_once_leave_a_whole_script(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = setup.get_package_data_dir()
+    assert data is not None
+    copy = setup.shutil.copy2
+    targets: list[Path] = []
+
+    def fail_during_another_run(source: Path, target: Path) -> None:
+        targets.append(Path(target))
+        copy(source, target)
+        if len(targets) == 1:
+            with pytest.raises(OSError, match="No space left"):
+                setup.install_hooks_copy(data)
+        else:
+            Path(target).write_text("# half a scr")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(setup.shutil, "copy2", fail_during_another_run)
+
+    assert setup.install_hooks_copy(data)
+
+    assert len(set(targets)) == 2
+    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
+    assert script.read_bytes() == (data / "hooks" / "session-start.py").read_bytes()
+    assert script.stat().st_mode & 0o777 == 0o755
+    assert [file.name for file in setup.CLAUDE_HOOKS_DIR.iterdir()] == ["session-start.py"]
 
 
 def test_a_failed_hook_refresh_keeps_the_working_hook(

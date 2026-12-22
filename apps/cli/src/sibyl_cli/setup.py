@@ -8,8 +8,10 @@ Installs the Sibyl skill and optional Claude hooks for assistant tooling:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import tempfile
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -369,7 +371,10 @@ def install_hooks_copy(data_dir: Path) -> bool:
             continue
 
         # Swap a finished copy in, so a failed one leaves the working hook.
-        fresh = target.with_name(f".{hook_file}.new")
+        # Each run copies to a file of its own, because two can run at once.
+        handle, name = tempfile.mkstemp(prefix=f".{hook_file}.", dir=CLAUDE_HOOKS_DIR)
+        os.close(handle)
+        fresh = Path(name)
         try:
             shutil.copy2(source, fresh)
             fresh.chmod(0o755)

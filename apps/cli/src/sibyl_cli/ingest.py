@@ -13,8 +13,10 @@ from rich.markup import escape
 from sibyl_cli import agent_memories, config_store, doctor
 from sibyl_cli.client import SibylClientError, get_client, resolve_client_context_name
 from sibyl_cli.common import (
+    ERROR_RED,
     console,
     create_table,
+    err_console,
     error,
     handle_client_error,
     info,
@@ -252,16 +254,23 @@ async def run_memory_import(
     codex_dir: Path | None,
     share: bool,
     confirm: Any,
-    context_name: str | None = None,
+    context: config_store.Context | None = None,
 ) -> agent_memories.MemoryImport | None:
     """Plan an import, ask ``confirm`` (a callable taking the plan), then apply.
 
-    Imports into ``context_name``, or the context this CLI talks to here.
-    Returns None when nothing was found. ``confirm`` returning False stops
-    after the plan.
+    Imports into ``context`` as the caller read it, or into what this CLI talks
+    to here. Agreement covers that destination only, so an import whose context
+    points somewhere else by now is refused. Returns None when nothing was
+    found. ``confirm`` returning False stops after the plan.
     """
     claude_home, claude_config, codex_home = agent_memory_paths(claude_dir, codex_dir)
-    async with get_client(context_name) as client:
+    async with get_client(context.name if context else None) as client:
+        if context:
+            # The client keeps the destination it was just built with.
+            now = config_store.get_context(context.name)
+            if now is None or now.destination != context.destination:
+                msg = f"context '{context.name}' points somewhere else now; nothing was imported"
+                raise ValueError(msg)
         # Clients are cached per context, so restore buffering for whatever
         # else this process sends.
         buffering = client.buffer_writes
@@ -273,7 +282,7 @@ async def run_memory_import(
                 claude_home=claude_home,
                 claude_config=claude_config,
                 codex_home=codex_home,
-                target_context=context_name or resolve_client_context_name(),
+                target_context=context.name if context else resolve_client_context_name(),
                 share=share,
             )
             if not job.discovery.memories:
@@ -418,7 +427,7 @@ def ingest_memories(
                 codex_dir=codex_dir,
                 share=share,
                 confirm=confirm,
-                context_name=context_name,
+                context=context,
             )
         except (SibylClientError, ValueError) as exc:
             if isinstance(exc, SibylClientError) and not quiet:
@@ -451,14 +460,15 @@ def ingest_memories(
         if keep_synced and context and not dry_run and not declined:
             # The destination these memories went to, whatever the context
             # points at by now.
-            kept = _save_sync_setting(context.name, context.destination)
-            if not json_out and not quiet:
-                if not kept:
-                    warn(
-                        f"Context '{escape(context.name)}' points somewhere else now, "
-                        "so its agent memories do not sync"
+            if not _save_sync_setting(context.name, context.destination):
+                if not quiet:
+                    err_console.print(
+                        f"[{ERROR_RED}]✗[/{ERROR_RED}] Context '{escape(context.name)}' points "
+                        "somewhere else now, so its agent memories do not sync"
                     )
-                elif doctor.session_hook_ready():
+                raise typer.Exit(1)
+            if not json_out and not quiet:
+                if doctor.session_hook_ready():
                     info("Claude Code sessions will keep these in sync as they start")
                 else:
                     warn("To keep these in sync, run sibyl setup: it installs the session hook")

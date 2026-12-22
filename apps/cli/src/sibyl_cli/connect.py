@@ -306,6 +306,9 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     """
     if choice is False:
         return None
+    # The answer below is about this destination. Sign-in may have chosen the
+    # organization, so the caller's copy can be out of date.
+    target = config_store.get_context(ctx.name)
     claude_home, claude_config, codex_home = ingest.agent_memory_paths(None, None)
     found = agent_memories.discover(
         agent_memories.AGENTS,
@@ -328,10 +331,8 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
         if not typer.confirm(question, default=True):
             return Step("Memories", True, f"skipped; {later}")
 
-    # Read again here: this is the destination the import below goes to.
-    target = config_store.get_context(ctx.name)
-    if target is None:
-        return Step("Memories", False, f"context {ctx.name} is gone; {later}")
+    if target is None or target.server_url != ctx.server_url:
+        return Step("Memories", False, f"context {ctx.name} changed during setup; {later}")
 
     @run_async
     async def run() -> agent_memories.MemoryImport | None:
@@ -341,7 +342,7 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
             codex_dir=None,
             share=False,
             confirm=lambda job: True,
-            context_name=ctx.name,
+            context=target,
         )
 
     try:
