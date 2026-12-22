@@ -157,7 +157,6 @@ async def test_dedup_lanes_read_the_whole_candidate_pool_on_the_embedded_engine(
         await dedup._find_hnsw_candidates_for_seeds(
             seeds[:1],
             group_id=client.group_id,
-            entity_types=["topic"],
             threshold=-1.0,
             seen_pairs=set(),
             execute_query=counting_query,
@@ -168,7 +167,6 @@ async def test_dedup_lanes_read_the_whole_candidate_pool_on_the_embedded_engine(
         await dedup._find_hnsw_candidates_for_seeds(
             seeds,
             group_id=client.group_id,
-            entity_types=["topic"],
             threshold=-1.0,
             seen_pairs=set(),
             execute_query=counting_query,

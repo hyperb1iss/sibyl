@@ -8,7 +8,6 @@ import pytest
 
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.retrieval.dedup import DuplicatePair
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
 
 
@@ -26,172 +25,6 @@ def _load_consolidation_module():
 
 
 consolidation_module = _load_consolidation_module()
-
-
-def _pair(
-    entity1_id: str,
-    entity2_id: str,
-    suggested_keep: str,
-) -> DuplicatePair:
-    return DuplicatePair(
-        entity1_id=entity1_id,
-        entity2_id=entity2_id,
-        similarity=0.97,
-        entity1_name=entity1_id,
-        entity2_name=entity2_id,
-        entity_type="pattern",
-        suggested_keep=suggested_keep,
-    )
-
-
-@pytest.mark.asyncio
-async def test_consolidate_org_wires_config_and_respects_merge_cap(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import sibyl_core.retrieval.dedup as dedup_module
-
-    client = MagicMock()
-    entity_manager = MagicMock()
-    graph_runtime = SimpleNamespace(client=client, entity_manager=entity_manager)
-    config = object()
-    deduplicator = MagicMock()
-    deduplicator.find_duplicates = AsyncMock(
-        return_value=[
-            _pair("keep-1", "remove-1", suggested_keep="keep-1"),
-            _pair("remove-2", "keep-2", suggested_keep="keep-2"),
-            _pair("keep-3", "remove-3", suggested_keep="keep-3"),
-        ]
-    )
-    deduplicator.merge_entities = AsyncMock(side_effect=[True, False])
-
-    get_graph_runtime = AsyncMock(return_value=graph_runtime)
-    dedup_config_cls = MagicMock(return_value=config)
-    deduplicator_cls = MagicMock(return_value=deduplicator)
-
-    monkeypatch.setattr(consolidation_module, "_get_graph_runtime", get_graph_runtime)
-    monkeypatch.setattr(dedup_module, "DedupConfig", dedup_config_cls)
-    monkeypatch.setattr(dedup_module, "EntityDeduplicator", deduplicator_cls)
-
-    result = await consolidation_module.consolidate_org(
-        {},
-        group_id="org-123",
-        similarity_threshold=0.91,
-        max_merges_per_run=2,
-    )
-
-    assert result == {
-        "group_id": "org-123",
-        "duplicates_found": 3,
-        "merges_completed": 1,
-        "merges_failed": 1,
-        "merges_skipped": 1,
-    }
-    get_graph_runtime.assert_awaited_once_with("org-123")
-    dedup_config_cls.assert_called_once_with(
-        similarity_threshold=0.91,
-        same_type_only=True,
-        min_name_overlap=0.3,
-    )
-    deduplicator_cls.assert_called_once_with(
-        client=client,
-        entity_manager=entity_manager,
-        config=config,
-    )
-    deduplicator.find_duplicates.assert_awaited_once_with(
-        entity_types=[
-            entity_type.value for entity_type in consolidation_module._CONSOLIDATION_ENTITY_TYPES
-        ]
-    )
-    assert deduplicator.merge_entities.await_args_list == [
-        call(keep_id="keep-1", remove_id="remove-1", merge_metadata=True),
-        call(keep_id="keep-2", remove_id="remove-2", merge_metadata=True),
-    ]
-
-
-@pytest.mark.asyncio
-async def test_consolidate_org_returns_zeroes_when_no_duplicates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import sibyl_core.retrieval.dedup as dedup_module
-
-    deduplicator = MagicMock()
-    deduplicator.find_duplicates = AsyncMock(return_value=[])
-    deduplicator.merge_entities = AsyncMock()
-
-    monkeypatch.setattr(
-        consolidation_module,
-        "_get_graph_runtime",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                client=MagicMock(),
-                entity_manager=MagicMock(),
-            )
-        ),
-    )
-    monkeypatch.setattr(dedup_module, "DedupConfig", MagicMock(return_value=object()))
-    monkeypatch.setattr(dedup_module, "EntityDeduplicator", MagicMock(return_value=deduplicator))
-
-    result = await consolidation_module.consolidate_org({}, group_id="org-123")
-
-    assert result == {
-        "group_id": "org-123",
-        "duplicates_found": 0,
-        "merges_completed": 0,
-        "merges_failed": 0,
-        "merges_skipped": 0,
-    }
-    deduplicator.find_duplicates.assert_awaited_once_with(
-        entity_types=[
-            entity_type.value for entity_type in consolidation_module._CONSOLIDATION_ENTITY_TYPES
-        ]
-    )
-    deduplicator.merge_entities.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_consolidate_org_counts_merge_exceptions_as_failures(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import sibyl_core.retrieval.dedup as dedup_module
-
-    deduplicator = MagicMock()
-    deduplicator.find_duplicates = AsyncMock(
-        return_value=[_pair("keep-1", "remove-1", suggested_keep="keep-1")]
-    )
-    deduplicator.merge_entities = AsyncMock(side_effect=RuntimeError("boom"))
-
-    monkeypatch.setattr(
-        consolidation_module,
-        "_get_graph_runtime",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                client=MagicMock(),
-                entity_manager=MagicMock(),
-            )
-        ),
-    )
-    monkeypatch.setattr(dedup_module, "DedupConfig", MagicMock(return_value=object()))
-    monkeypatch.setattr(dedup_module, "EntityDeduplicator", MagicMock(return_value=deduplicator))
-
-    result = await consolidation_module.consolidate_org({}, group_id="org-123")
-
-    assert result == {
-        "group_id": "org-123",
-        "duplicates_found": 1,
-        "merges_completed": 0,
-        "merges_failed": 1,
-        "merges_skipped": 0,
-    }
-    deduplicator.find_duplicates.assert_awaited_once_with(
-        entity_types=[
-            entity_type.value for entity_type in consolidation_module._CONSOLIDATION_ENTITY_TYPES
-        ]
-    )
-    deduplicator.merge_entities.assert_awaited_once_with(
-        keep_id="keep-1",
-        remove_id="remove-1",
-        merge_metadata=True,
-    )
 
 
 @pytest.mark.asyncio
@@ -864,22 +697,6 @@ async def test_nightly_job_archives_by_decay_and_never_deletes_an_entity(
     ] == ["episode-stale"]
 
 
-def test_passages_are_never_consolidated() -> None:
-    """Merging near-duplicate spans would corrupt the substrate that produces them.
-
-    Adjacent spans of one body share vocabulary and breadcrumb, so they are
-    precisely what a near-duplicate merge collapses. They are also regenerated
-    from their parent, so a merge is undone by the next re-projection, and
-    retrieval only lets spans stand in for their parent while it holds indices
-    exactly range(total) -- merging one away silently drops readers back to fat
-    parents.
-    """
-    consolidation_module = _load_consolidation_module()
-
-    assert EntityType.PASSAGE not in consolidation_module._CONSOLIDATION_ENTITY_TYPES
-    assert EntityType.SESSION not in consolidation_module._CONSOLIDATION_ENTITY_TYPES
-
-
 def test_passages_do_not_decay_on_their_own_schedule() -> None:
     """A derived span is not earned through usage, so usage decay is the wrong lever.
 
@@ -888,13 +705,3 @@ def test_passages_do_not_decay_on_their_own_schedule() -> None:
     consolidation_module = _load_consolidation_module()
 
     assert EntityType.PASSAGE not in consolidation_module._PRIORITY_DECAY_ENTITY_TYPES
-
-
-def test_every_other_entity_type_still_consolidates() -> None:
-    """The exclusion is two named types, not a creeping allowlist."""
-    consolidation_module = _load_consolidation_module()
-
-    covered = set(consolidation_module._CONSOLIDATION_ENTITY_TYPES)
-    excluded = set(EntityType) - covered
-
-    assert excluded == {EntityType.SESSION, EntityType.PASSAGE}

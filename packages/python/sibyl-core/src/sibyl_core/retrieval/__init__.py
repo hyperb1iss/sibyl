@@ -4,7 +4,7 @@ This module provides advanced retrieval strategies:
 - temporal: Time-decay boosting for recency
 - fusion: Reciprocal Rank Fusion for merging results
 - hybrid: Combined vector + graph traversal
-- dedup: Entity deduplication via embeddings
+- dedup: Existing-entity lookup for incoming entities via embeddings
 - reranking: Feature-weighted and cross-encoder reranking
 
 Lexical search is served natively by SurrealDB FULLTEXT indexes, not by an
@@ -27,8 +27,6 @@ from sibyl_core.retrieval.dedup import (
     DuplicatePair,
     EntityDeduplicator,
     cosine_similarity,
-    find_duplicates,
-    get_deduplicator,
 )
 from sibyl_core.retrieval.fusion import (
     FusionConfig,
@@ -120,10 +118,8 @@ __all__ = [
     "context_search",
     "cosine_similarity",
     "cross_encoder_rerank",
-    "find_duplicates",
     "fit_feature_weighted_reranker",
     "fuse_naive_candidates",
-    "get_deduplicator",
     "get_entity_decay_timestamp",
     "hybrid_search",
     "merge_candidate_signals",

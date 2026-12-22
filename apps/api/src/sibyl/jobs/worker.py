@@ -28,7 +28,7 @@ from sibyl.config import settings
 
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
-from sibyl.jobs.consolidation import consolidate_org, priority_decay, priority_decay_all_orgs
+from sibyl.jobs.consolidation import priority_decay, priority_decay_all_orgs
 from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
@@ -423,9 +423,8 @@ class WorkerSettings:
         promote_raw_captures,
         poll_raw_capture_changefeed,
         poll_all_raw_capture_changefeeds,
-        # Consolidation jobs
+        # Forgetting and lifecycle jobs
         repair_lifecycle_all_orgs,
-        consolidate_org,
         priority_decay,
         priority_decay_all_orgs,
         purge_due_deleted_personal_memories,

@@ -13,7 +13,6 @@ import pytest
 
 from sibyl_core.retrieval.dedup import (
     DedupConfig,
-    DuplicatePair,
     cosine_similarity,
     jaccard_similarity,
 )
@@ -140,40 +139,6 @@ class TestDedupConfig:
         assert config.batch_size == 50
         assert config.same_type_only is False
         assert config.min_name_overlap == 0.5
-
-
-class TestDuplicatePair:
-    """Test DuplicatePair dataclass."""
-
-    def test_duplicate_pair_creation(self) -> None:
-        """DuplicatePair can be created with all fields."""
-        pair = DuplicatePair(
-            entity1_id="id1",
-            entity2_id="id2",
-            similarity=0.98,
-            entity1_name="Entity One",
-            entity2_name="Entity Two",
-            entity_type="concept",
-            suggested_keep="id1",
-        )
-        assert pair.entity1_id == "id1"
-        assert pair.similarity == 0.98
-
-    def test_duplicate_pair_to_dict(self) -> None:
-        """to_dict serializes correctly."""
-        pair = DuplicatePair(
-            entity1_id="id1",
-            entity2_id="id2",
-            similarity=0.987654,
-            entity1_name="Name 1",
-            entity2_name="Name 2",
-            entity_type="pattern",
-            suggested_keep="id2",
-        )
-        d = pair.to_dict()
-        assert d["entity1_id"] == "id1"
-        assert d["similarity"] == 0.9877  # Rounded to 4 decimals
-        assert d["suggested_keep"] == "id2"
 
 
 # =============================================================================
