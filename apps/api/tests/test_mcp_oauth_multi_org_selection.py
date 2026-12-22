@@ -146,6 +146,7 @@ async def test_mcp_oauth_org_selection_issues_code(
     org2 = SimpleNamespace(id=uuid4(), name="Org Two", slug="org-two", is_personal=True)
 
     await _pending(store, "req123", authed_user=user.id)
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
 
     monkeypatch.setattr(
         provider,
@@ -190,6 +191,7 @@ async def test_mcp_oauth_org_page_escapes_org_name(
     )
 
     await _pending(store, "req123", authed_user=user.id)
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
 
     monkeypatch.setattr(
         provider,
@@ -582,3 +584,104 @@ async def test_mcp_oauth_break_glass_password_needs_an_incident_reason(
     assert allowed.headers["location"] == "/_oauth/login?req=req123"
     assert "sibyl_access_token=access-jwt" in allowed.headers["set-cookie"]
     assert login.await_args.kwargs["break_glass_reason"] == "INC-42"
+
+
+_FROM_OTHER_ORIGINS = ["cross-site", "same-site"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _FROM_OTHER_ORIGINS)
+@pytest.mark.parametrize("path", ["/_oauth/login", "/_oauth/org"])
+async def test_mcp_oauth_forms_posted_from_another_origin_authorize_nothing(
+    monkeypatch, store: SurrealOAuthAuthorizationStore, path: str, site: str
+) -> None:
+    """The session cookie reaches a sibling site's form too, so it proves no click."""
+    provider = SibylMcpOAuthProvider(authorization_store=store)
+    user = SimpleNamespace(id=uuid4(), name="Test User")
+    org = SimpleNamespace(id=uuid4(), name="Org One", slug="org-one", is_personal=False)
+    await _pending(store, "req123", authed_user=user.id)
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[org]))
+
+    submit = provider.ui_login_post if path == "/_oauth/login" else provider.ui_org_post
+    resp = await submit(
+        _make_form_post_request(
+            path=path,
+            data={"req": "req123", "action": "approve", "org_id": str(org.id)},
+            headers={"Sec-Fetch-Site": site},
+        )
+    )
+
+    assert resp.status_code == 403
+    assert await store.load_request("req123") is not None
+
+
+@pytest.mark.asyncio
+async def test_mcp_oauth_approve_from_its_own_page_issues_a_code(
+    monkeypatch, store: SurrealOAuthAuthorizationStore
+) -> None:
+    provider = SibylMcpOAuthProvider(authorization_store=store)
+    user = SimpleNamespace(id=uuid4(), name="Test User")
+    org = SimpleNamespace(id=uuid4(), name="Org One", slug="org-one", is_personal=False)
+    await _pending(store, "req123")
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[org]))
+
+    resp = await provider.ui_login_post(
+        _make_form_post_request(
+            path="/_oauth/login",
+            data={"req": "req123", "action": "approve"},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+    )
+
+    assert resp.status_code == 302
+    assert "code=" in resp.headers["location"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signed_in_as", ["nobody", "someone else"])
+async def test_mcp_oauth_org_picker_belongs_to_the_session_that_approved(
+    monkeypatch, store: SurrealOAuthAuthorizationStore, signed_in_as: str
+) -> None:
+    provider = SibylMcpOAuthProvider(authorization_store=store)
+    approver = SimpleNamespace(id=uuid4(), name="Approver")
+    org = SimpleNamespace(id=uuid4(), name="Private Org", slug="private", is_personal=False)
+    await _pending(store, "req123", authed_user=approver.id)
+    other = None if signed_in_as == "nobody" else SimpleNamespace(id=uuid4(), name="Other")
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=other))
+    monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[org]))
+
+    page = await provider.ui_org_get(_make_get_request(path="/_oauth/org", query={"req": "req123"}))
+    choice = await provider.ui_org_post(
+        _make_form_post_request(path="/_oauth/org", data={"req": "req123", "org_id": str(org.id)})
+    )
+
+    for resp in (page, choice):
+        assert resp.status_code == 302
+        assert resp.headers["location"] == "/_oauth/login?req=req123"
+    assert await store.load_request("req123") is not None
+
+
+@pytest.mark.asyncio
+async def test_mcp_oauth_pages_refuse_to_be_framed(
+    monkeypatch, store: SurrealOAuthAuthorizationStore
+) -> None:
+    provider = SibylMcpOAuthProvider(authorization_store=store)
+    user = SimpleNamespace(id=uuid4(), name="Test User", email="a@b.c")
+    org = SimpleNamespace(id=uuid4(), name="Org One", slug="org-one", is_personal=False)
+    await _pending(store, "req123", authed_user=user.id)
+    monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[org]))
+
+    consent = await provider.ui_login_get(
+        _make_get_request(path="/_oauth/login", query={"req": "req123"})
+    )
+    picker = await provider.ui_org_get(
+        _make_get_request(path="/_oauth/org", query={"req": "req123"})
+    )
+
+    for resp in (consent, picker):
+        assert resp.status_code == 200
+        assert "frame-ancestors 'none'" in resp.headers["content-security-policy"]
+        assert resp.headers["x-frame-options"] == "DENY"

@@ -72,6 +72,9 @@ AUTHORIZATION_REQUEST_TTL = timedelta(minutes=10)
 AUTHENTICATED_LOGIN_TTL = timedelta(minutes=5)
 AUTHORIZATION_CODE_TTL = timedelta(minutes=10)
 _INVALID_LOGIN_REQUEST_HTML = "<h1>OAuth Login</h1><p>Invalid or expired login request.</p>"
+_POSTED_FROM_ELSEWHERE_HTML = (
+    "<h1>OAuth Login</h1><p>Submit this form from the Sibyl sign-in page.</p>"
+)
 _LOGIN_ERROR_MESSAGES = {
     "invalid_credentials": "Incorrect email or password.",
     "local_auth_disabled": "Password sign-in is disabled on this server. Use single sign-on.",
@@ -108,6 +111,28 @@ def _login_page(title: str, body: str) -> str:
 </body>
 </html>
 """
+
+
+def _page_response(html: str) -> HTMLResponse:
+    """A page whose buttons grant access, so no other site may frame it."""
+    return HTMLResponse(
+        html,
+        status_code=200,
+        headers={
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
+def _posted_from_elsewhere(request: Request) -> bool:
+    """Whether the browser says a form came from another origin.
+
+    SameSite=Lax keeps the session cookie from other sites, but a sibling
+    subdomain is the same site and its form carries the cookie. A client that
+    sends no such header is not a browser and holds no one's cookie.
+    """
+    return request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
 
 
 def _login_error_html(code: str | None) -> str:
@@ -713,8 +738,8 @@ class SibylMcpOAuthProvider(
     <h1>Authorize {client_name}</h1>
     <div class="sub">Signed in as <strong>{identity}</strong>.</div>
     {error_html}
-    <p><strong>{client_name}</strong> wants to use your Sibyl MCP tools. Approving sends an
-    authorization code to <code>{redirect_host}</code>.</p>
+    <p><strong>{client_name}</strong> wants to sign in to Sibyl as you and use its MCP tools.
+    Approving sends an authorization code to <code>{redirect_host}</code>.</p>
     <form method="post" action="/_oauth/login">
       <input type="hidden" name="req" value="{req_attr}" />
       <input type="hidden" name="action" value="approve" />
@@ -726,7 +751,7 @@ class SibylMcpOAuthProvider(
       <button class="secondary" type="submit">Deny</button>
     </form>
 """
-            return HTMLResponse(_login_page("Authorize MCP Client", body), status_code=200)
+            return _page_response(_login_page("Authorize MCP Client", body))
 
         back_to_login = _add_query_params("/_oauth/login", {"req": request_id})
         sections: list[str] = []
@@ -769,9 +794,11 @@ class SibylMcpOAuthProvider(
     {error_html}
     {'<div class="divider">or</div>'.join(sections)}
 """
-        return HTMLResponse(_login_page("Sibyl Login", body), status_code=200)
+        return _page_response(_login_page("Sibyl Login", body))
 
     async def ui_login_post(self, request: Request) -> Response:
+        if _posted_from_elsewhere(request):
+            return HTMLResponse(_POSTED_FROM_ELSEWHERE_HTML, status_code=403)
         form = await request.form()
         request_id = str(form.get("req", "")).strip()
         action = str(form.get("action", "")).strip()
@@ -864,13 +891,24 @@ class SibylMcpOAuthProvider(
             url=_add_query_params("/_oauth/org", {"req": request_id}), status_code=302
         )
 
+    async def _approving_user(
+        self, request: Request, pending: OAuthAuthorizationRecord
+    ) -> UUID | None:
+        """The user who approved this request, if this browser is still signed in as them.
+
+        The request id travels in URLs, so alone it must not open the picker.
+        """
+        approved_by = pending.authenticated_user(now=_utcnow())
+        user = await self._session_user(request) if approved_by is not None else None
+        return approved_by if user is not None and user.id == approved_by else None
+
     async def ui_org_get(self, request: Request) -> Response:
         request_id = (request.query_params.get("req") or "").strip()
         pending = await self._get_pending(request_id)
         if pending is None:
             return HTMLResponse(_INVALID_LOGIN_REQUEST_HTML, status_code=400)
 
-        authed_user_id = pending.authenticated_user(now=_utcnow())
+        authed_user_id = await self._approving_user(request, pending)
         if authed_user_id is None:
             return RedirectResponse(
                 url=_add_query_params("/_oauth/login", {"req": request_id}), status_code=302
@@ -929,9 +967,11 @@ class SibylMcpOAuthProvider(
 </body>
 </html>
 """
-        return HTMLResponse(html, status_code=200)
+        return _page_response(html)
 
     async def ui_org_post(self, request: Request) -> Response:
+        if _posted_from_elsewhere(request):
+            return HTMLResponse(_POSTED_FROM_ELSEWHERE_HTML, status_code=403)
         form = await request.form()
         request_id = str(form.get("req", "")).strip()
         selected_org_id = str(form.get("org_id", "")).strip()
@@ -941,7 +981,7 @@ class SibylMcpOAuthProvider(
         if pending is None:
             return HTMLResponse(_INVALID_LOGIN_REQUEST_HTML, status_code=400)
 
-        authed_user_id = pending.authenticated_user(now=_utcnow())
+        authed_user_id = await self._approving_user(request, pending)
         if authed_user_id is None:
             return RedirectResponse(
                 url=_add_query_params("/_oauth/login", {"req": request_id}), status_code=302
