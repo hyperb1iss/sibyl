@@ -175,6 +175,8 @@ spec:
                   }
                   if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ]; then
                     mkdir -p "$SIBYL_RESTORE_SOURCE_PATH"
+                    # Reused staging may still hold an earlier drill's copy.
+                    rm -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
                     echo "fetching exports from ${SIBYL_EXPORT_DESTINATION_URI:-(no destination URI)}"
                     sh -ec "$SIBYL_RESTORE_FETCH_COMMAND"
                   fi
@@ -196,6 +198,7 @@ spec:
                   # one is incomplete. The glob sorts by the UTC timestamp in
                   # the name; the last complete match wins.
                   manifest=""
+                  previous=""
                   for candidate in "$SIBYL_RESTORE_SOURCE_PATH/$SIBYL_EXPORT_FILE_PREFIX"-*; do
                     stamp="${candidate##*/}"
                     stamp="${stamp#"$SIBYL_EXPORT_FILE_PREFIX"-}"
@@ -204,11 +207,17 @@ spec:
                       *) continue ;;
                     esac
                     if [ -f "$candidate/manifest.json" ]; then
+                      previous="$manifest"
                       manifest="$candidate/manifest.json"
+                      if [ "${candidate##*/}" = "$SIBYL_RESTORE_RUN" ]; then break; fi
                     elif [ -d "$candidate" ]; then
                       echo "skipping incomplete run ${candidate##*/} (no manifest.json)"
                     fi
                   done
+                  if [ -n "$SIBYL_RESTORE_RUN" ] && [ "$manifest" != "$SIBYL_RESTORE_SOURCE_PATH/$SIBYL_RESTORE_RUN/manifest.json" ]; then
+                    echo "requested export $SIBYL_RESTORE_RUN missing or incomplete" >&2
+                    exit 1
+                  fi
                   if [ -z "$manifest" ]; then
                     echo "no complete export under $SIBYL_RESTORE_SOURCE_PATH (a run directory needs its manifest.json)" >&2
                     exit 1
@@ -226,6 +235,67 @@ spec:
                   if ! jq -e 'type == "object"' "$manifest_doc" >/dev/null 2>&1; then
                     echo "manifest $manifest is not JSON; encrypted exports need restoreDrill.decryption" >&2
                     exit 1
+                  fi
+                  # A remote hook can supply just the preceding manifest.
+                  if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ] && [ -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json" ]; then
+                    previous="$SIBYL_RESTORE_SOURCE_PATH/previous.json"
+                  fi
+                  # Older exports have no organization data and most newer
+                  # ones miss no graph: nothing to compare. An export whose
+                  # organization query failed recorded an error instead.
+                  org_check="$(jq -r '.organizations
+                    | if . == null then "none" elif has("error") then "failed"
+                      elif .without_graph == [] then "none" else "listed" end' "$manifest_doc")"
+                  if [ -z "$previous" ]; then
+                    echo "no previous manifest for graph comparison"
+                  elif [ "$org_check" != none ]; then
+                    # Encryption may have been turned on between the two
+                    # runs. The format field marks a plaintext manifest;
+                    # some ciphers write JSON of their own.
+                    previous_doc="$previous"
+                    if [ "$decrypted" = true ] \
+                      && ! jq -e '.format == "sibyl-surrealdb-export"' "$previous" >/dev/null 2>&1; then
+                      previous_doc="$work/previous.json"
+                      decrypt_restore_file "$previous" "$previous_doc"
+                    fi
+                    # A JSON list, so a match without a name still counts.
+                    # Sorted lists and bsearch keep it near linear, as in
+                    # the export. Without the list of organizations, every
+                    # organization graph this export dropped is suspect.
+                    if ! lost="$(jq -c --slurpfile prior "$previous_doc" \
+                      --arg prefix "$SIBYL_ORG_CHECK_GRAPH_NAMESPACE_PREFIX" \
+                      --arg database "$SIBYL_ORG_CHECK_GRAPH_DATABASE" '
+                      def entries($what; fields):
+                        if type == "array" and length > 0 and all(.[]; [fields] | all(type == "string"))
+                        then map([fields])
+                        else error("the \($what) list is empty or damaged") end;
+                      (if ($prior | length) == 1 then $prior[0].databases else null end
+                        | entries("previous database"; .namespace, .database) | sort) as $before
+                      | if .organizations | has("error") then
+                          (.databases | entries("selected database"; .namespace, .database) | sort) as $now
+                          | $before
+                          | map(select((.[0] | startswith($prefix)) and .[1] == $database))
+                          | map(select(. as $graph | $now | bsearch($graph) < 0) | join("/"))
+                        else
+                          .organizations.without_graph
+                          | entries("organization"; .namespace, .database, .organization)
+                          | map(select(.[:2] as $graph | $before | bsearch($graph) >= 0) | .[2])
+                        end' "$manifest_doc")"; then
+                      echo "cannot compare graphs with the previous manifest $previous (error above; an encrypted one needs restoreDrill.decryption)" >&2
+                      exit 1
+                    fi
+                    if [ "$lost" != "[]" ]; then
+                      names="$(printf '%s\n' "$lost" | jq -r 'join(", ")')"
+                      if [ "$org_check" = failed ]; then
+                        echo "previously exported organization graphs are missing: $names; the organization check could not run at export, so a deletion cannot be told from a loss" >&2
+                      else
+                        echo "previously exported graphs missing for organizations: $names" >&2
+                      fi
+                      exit 1
+                    fi
+                    if [ "$org_check" = failed ]; then
+                      echo "organization check could not run at export, but no previously exported organization graph is missing"
+                    fi
                   fi
                   # Names reach HTTP headers and SurrealQL, and files reach
                   # paths: names must be header-safe and every file a plain,
@@ -256,7 +326,7 @@ spec:
                   age_seconds=$(( $(date -u +%s) - created_epoch ))
                   max_age_hours="$SIBYL_RESTORE_MAX_EXPORT_AGE_HOURS"
                   if [ "$max_age_hours" -gt 0 ] && [ "$age_seconds" -gt $((max_age_hours * 3600)) ]; then
-                    echo "newest complete export $manifest was created $created_at, $((age_seconds / 3600))h ago; restoreDrill.maxExportAgeHours is $max_age_hours" >&2
+                    echo "selected export $manifest was created $created_at, $((age_seconds / 3600))h ago; restoreDrill.maxExportAgeHours is $max_age_hours" >&2
                     exit 1
                   fi
                   echo "restoring $(jq '.databases | length' "$manifest_doc") databases from $manifest (created $created_at, $((age_seconds / 3600))h ago)"
@@ -443,6 +513,8 @@ spec:
                   value: /tmp
                 - name: SIBYL_RESTORE_SOURCE_PATH
                   value: {{ .Values.restoreDrill.source.path | quote }}
+                - name: SIBYL_RESTORE_RUN
+                  value: {{ .Values.restoreDrill.source.run | quote }}
                 - name: SIBYL_EXPORT_FILE_PREFIX
                   value: {{ .Values.export.filePrefix | quote }}
                 - name: SIBYL_EXPORT_DESTINATION_URI
@@ -453,6 +525,10 @@ spec:
                 - name: SIBYL_RESTORE_DECRYPTION_COMMAND
                   value: {{ include "sibyl-surrealdb.hookEnvValue" .Values.restoreDrill.decryption.command }}
                 {{- end }}
+                - name: SIBYL_ORG_CHECK_GRAPH_NAMESPACE_PREFIX
+                  value: {{ .Values.export.organizationCheck.graphNamespacePrefix | quote }}
+                - name: SIBYL_ORG_CHECK_GRAPH_DATABASE
+                  value: {{ .Values.export.organizationCheck.graphDatabase | quote }}
                 - name: SIBYL_RESTORE_REQUIRED_DATABASES
                   value: {{ .Values.databases | toJson | quote }}
                 - name: SIBYL_RESTORE_ROW_DRIFT_ROWS
