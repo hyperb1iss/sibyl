@@ -13,6 +13,7 @@ Security:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -27,18 +28,45 @@ from uuid import uuid4
 SCOPES_KEY = "scopes"
 DEFAULT_SCOPE_PART = "default"
 PENDING_REPLAY_SCOPE_KEY = "pending_replay_scope"
+_READ_ONLY_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+
+
+class AuthStoreNotWritableError(OSError):
+    """The credential store cannot be locked or replaced by this process."""
 
 
 def auth_path() -> Path:
     return Path.home() / ".sibyl" / "auth.json"
 
 
+def _store_file(path: Path) -> Path:
+    """The file a store path names, through any symlink.
+
+    A login can be shared by linking auth.json to one file. A lock beside the
+    link would let two homes renew at once, and a rename over the link would
+    leave this home a private copy and everyone else a spent refresh token.
+    Reads resolve it too, or an update could start from an empty store and
+    overwrite the full one.
+    """
+    return Path(os.path.realpath(path))
+
+
+def unwritable_store_problem(exc: OSError) -> str:
+    """Name the directory that refused a login update, and how."""
+    problem = "read-only" if exc.errno in _READ_ONLY_ERRNOS else f"not writable ({exc.strerror})"
+    return f"{_store_file(auth_path()).parent} is {problem} here"
+
+
 @contextmanager
 def auth_file_lock(path: Path | None = None):
     p = path or auth_path()
-    _ensure_secure_dir(p.parent)
-    lock_path = p.with_name(p.name + ".lock")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    store = _store_file(p)
+    lock_path = store.with_name(store.name + ".lock")
+    try:
+        _ensure_secure_dir(p.parent)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(store.parent)) from exc
     try:
         if os.name != "nt":
             import fcntl
@@ -88,7 +116,10 @@ def _secure_write(path: Path, content: str) -> None:
     Uses atomic write pattern: write to temp file, then rename.
     This prevents partial writes and race conditions.
     """
+    # Only the store's own directory has its mode repaired. A symlink can lead
+    # anywhere, a home directory included, and that mode is not ours to change.
     _ensure_secure_dir(path.parent)
+    store = _store_file(path)
 
     if os.name != "nt":
         # Unix: use atomic write with secure permissions
@@ -97,17 +128,19 @@ def _secure_write(path: Path, content: str) -> None:
         try:
             # Create temp file in same directory (for atomic rename)
             fd, tmp_path = tempfile.mkstemp(
-                dir=path.parent,
+                dir=store.parent,
                 prefix=".auth_",
                 suffix=".tmp",
             )
             # Set permissions before writing content
             os.fchmod(fd, 0o600)
-            os.write(fd, content.encode("utf-8"))
-            os.close(fd)
-            fd = None
+            # A bare os.write may stop short on a full disk without raising, and
+            # the rename below would then install the truncated copy.
+            with os.fdopen(fd, "wb") as file:
+                fd = None
+                file.write(content.encode("utf-8"))
             # Atomic rename
-            os.rename(tmp_path, path)
+            os.rename(tmp_path, store)
             tmp_path = None
         finally:
             if fd is not None:
@@ -116,11 +149,11 @@ def _secure_write(path: Path, content: str) -> None:
                 os.unlink(tmp_path)
     else:
         # Windows: best-effort (no atomic rename guarantee)
-        path.write_text(content, encoding="utf-8")
+        store.write_text(content, encoding="utf-8")
 
 
 def read_auth_data(path: Path | None = None) -> dict[str, Any]:
-    p = path or auth_path()
+    p = _store_file(path or auth_path())
     if not p.exists():
         return {}
     try:
@@ -133,6 +166,22 @@ def write_auth_data(data: dict[str, Any], path: Path | None = None) -> None:
     p = path or auth_path()
     content = json.dumps(data, indent=2, sort_keys=True) + "\n"
     _secure_write(p, content)
+
+
+def require_replaceable_auth_store(path: Path | None = None) -> None:
+    """Prove a credential update can be saved before something irreversible needs it.
+
+    Holding the lock is not proof: the lock file may already exist where nothing
+    new can be created, and a store mounted on its own cannot be renamed over.
+    So this replaces the store with its own bytes, the exact operation that has
+    to work next. Call it while holding the lock.
+    """
+    p = path or auth_path()
+    store = _store_file(p)
+    try:
+        _secure_write(p, store.read_text(encoding="utf-8") if store.exists() else "{}\n")
+    except OSError as exc:
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(store.parent)) from exc
 
 
 def normalize_api_url(api_url: str) -> str:
@@ -324,6 +373,24 @@ def is_access_token_expired(
     if expires_at is None:
         return False  # Assume not expired if no expiry stored
     return time.time() >= (expires_at - buffer_seconds)
+
+
+def is_stored_token_usable(
+    api_url: str,
+    access_token: str,
+    *,
+    credential_scope: str | None = None,
+) -> bool:
+    """Whether the store still holds this token and it has not expired.
+
+    Both answers come from one read. Another process can replace the login
+    between two, and its expiry would then vouch for this token.
+    """
+    creds = read_server_credentials(api_url, credential_scope=credential_scope)
+    if creds.get("access_token") != access_token:
+        return False
+    expires_at = creds.get("access_token_expires_at")
+    return expires_at is None or time.time() < int(expires_at)
 
 
 def set_tokens(

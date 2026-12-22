@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from sibyl.persistence.surreal.content import (
     check_relational_backend_health,
+    clear_pending_purge_receipt,
     complete_api_idempotency_record,
     count_remaining_unlinked_chunks,
     create_crawl_source_record,
@@ -30,6 +31,7 @@ from sibyl.persistence.surreal.content import (
     list_crawl_sources_for_org,
     list_crawled_documents_for_org,
     list_document_chunks,
+    list_pending_purge_receipts,
     list_rag_source_documents_page,
     list_raw_captures,
     list_raw_memories_created_between,
@@ -62,6 +64,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "check_relational_backend_health",
+    "clear_pending_purge_receipt",
     "complete_api_idempotency_record",
     "count_remaining_unlinked_chunks",
     "create_crawl_source_record",
@@ -87,6 +90,7 @@ __all__ = [
     "list_crawl_sources_for_org",
     "list_crawled_documents_for_org",
     "list_document_chunks",
+    "list_pending_purge_receipts",
     "list_rag_source_documents_page",
     "list_raw_captures",
     "list_raw_memories_created_between",

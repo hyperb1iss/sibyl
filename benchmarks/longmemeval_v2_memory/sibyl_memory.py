@@ -39,8 +39,8 @@ from sibyl_core.evals.longmemeval_v2 import (  # noqa: E402
     LongMemEvalV2Trajectory,
 )
 from sibyl_core.models import EntityType, OperationalExperience  # noqa: E402
+from sibyl_core.models.outcome import outcome_context  # noqa: E402
 from sibyl_core.projection import project_operational_experience  # noqa: E402
-from sibyl_core.projection.outcome import outcome_context  # noqa: E402
 from sibyl_core.retrieval.operational_evidence import (  # noqa: E402
     TYPED_NOTE_RESERVATION_ITEMS,
 )

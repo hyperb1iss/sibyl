@@ -227,6 +227,35 @@ def test_personal_archive_staging_rejects_unsupported_logical_contract(tmp_path,
         parse_personal_archive(path, budget)
 
 
+def test_personal_archive_staging_counts_artifacts_and_continuity(tmp_path, budget):
+    org = str(uuid4())
+    content = {
+        "version": "2.4",
+        "organization_id": org,
+        "source_integrity": build_integrity_archive(
+            kind=SourceKind.RAW_CAPTURE,
+            organizations=[org],
+            source_rows=[],
+            source_states=[],
+            derivations=[],
+        ),
+        "validation_receipts": {"version": "1.0", "executions": []},
+        "tables": {
+            "raw_captures": [],
+            "memory_validation_executions": [],
+            "artifact_revisions": [{"uuid": str(uuid4()), "organization_id": org}],
+            "continuity_subjects": [{"uuid": str(uuid4()), "organization_id": org}],
+        },
+        "row_counts": {"artifact_revisions": 1, "continuity_subjects": 1},
+        "total_rows": 2,
+    }
+    path = _archive(tmp_path, {"content.json": json.dumps(content).encode()}, org)
+    parsed = parse_personal_archive(path, replace(budget, parsed_rows=2))
+    assert json.loads(parsed.measured_sizes_json)["parsed_rows"] == 2
+    with pytest.raises(ArchiveIntakeCapacityError, match="parsed-row"):
+        parse_personal_archive(path, replace(budget, parsed_rows=1))
+
+
 def test_personal_archive_staging_counts_foreign_ledgers_and_preserves_protection(tmp_path, budget):
     org = str(uuid4())
     source_id = str(uuid4())

@@ -13,7 +13,11 @@ from sibyl_core.memory_pipeline.lifecycle import (
 )
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate.graph_companions import relationship_from_archive
-from sibyl_core.migrate.personal_archive_intake import ArchiveIntakeError, ParsedPersonalArchive
+from sibyl_core.migrate.personal_archive_intake import (
+    BACKUP_ONLY_CONTENT_TABLES,
+    ArchiveIntakeError,
+    ParsedPersonalArchive,
+)
 from sibyl_core.migrate.personal_archive_plan import (
     ArchiveAudience,
     ArchiveDisposition,
@@ -268,7 +272,7 @@ def _source_collection(
     if section is None:
         return [], {}, set()
     if payload.get("version") not in (
-        {"3.0"} if kind is SourceKind.GRAPH_ENTITY else {"2.0", "2.1", "2.2", "2.3"}
+        {"3.0"} if kind is SourceKind.GRAPH_ENTITY else {"2.0", "2.1", "2.2", "2.3", "2.4"}
     ):
         raise ArchiveIntakeError("legacy archive cannot claim current source lineage")
     rows, states, associations = validate_integrity_archive(
@@ -446,7 +450,7 @@ def normalize_archive_candidates(
         rows.append(candidate)
 
     for table, collection in tables.items():
-        if table == "raw_captures":
+        if table == "raw_captures" or table in BACKUP_ONLY_CONTENT_TABLES:
             continue
         for record in collection:
             _foreign_scope(record, origin)

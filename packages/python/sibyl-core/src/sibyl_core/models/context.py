@@ -18,6 +18,40 @@ class ContextIntent(StrEnum):
     LEARN = "learn"
     GENERAL = "general"
 
+    @classmethod
+    def _missing_(cls, value: object) -> ContextIntent | None:
+        """Read any word as an intent, so a guess at the name never costs the recall.
+
+        An intent only tilts which sections a pack favors. Agents reach for a
+        near synonym often enough that refusing one loses the whole answer over
+        a hint, so synonyms map to their intent and any other word is general.
+        The pack names the intent it used.
+        """
+
+        if not isinstance(value, str):
+            return None
+        return _INTENT_SYNONYMS.get(value.strip().lower(), cls.GENERAL)
+
+
+_INTENT_SYNONYMS = {
+    **{intent.value: intent for intent in ContextIntent},
+    "implement": ContextIntent.BUILD,
+    "implementation": ContextIntent.BUILD,
+    "code": ContextIntent.BUILD,
+    "fix": ContextIntent.DEBUG,
+    "diagnose": ContextIntent.DEBUG,
+    "investigate": ContextIntent.DEBUG,
+    "troubleshoot": ContextIntent.DEBUG,
+    "planning": ContextIntent.PLAN,
+    "design": ContextIntent.PLAN,
+    "brainstorm": ContextIntent.IDEATE,
+    "explore": ContextIntent.RESEARCH,
+    "scout": ContextIntent.RESEARCH,
+    "audit": ContextIntent.REVIEW,
+    "verify": ContextIntent.REVIEW,
+    "decision": ContextIntent.DECIDE,
+}
+
 
 class ContextLayer(StrEnum):
     WAKE = "wake"

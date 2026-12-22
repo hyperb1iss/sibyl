@@ -129,6 +129,16 @@ _TOKEN_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
 # lets BM25 IDF downweight the generic ones; the cap only bounds operator
 # count (fields x terms match operators per statement).
 DEFAULT_MAX_FULLTEXT_TERMS = 6
+MAX_FULLTEXT_TERM_LENGTH = 32
+
+
+def fulltext_tokens(*texts: str) -> set[str]:
+    """Every token of the given texts, cut the way `build_fulltext_terms` cuts a query."""
+    return {
+        token[:MAX_FULLTEXT_TERM_LENGTH]
+        for text in texts
+        for token in _TOKEN_PATTERN.findall(text.lower())
+    }
 
 
 def build_fulltext_query(query: str, max_query_length: int = 128) -> str:
@@ -144,7 +154,7 @@ def build_fulltext_terms(
     query: str,
     *,
     max_terms: int = DEFAULT_MAX_FULLTEXT_TERMS,
-    max_term_length: int = 32,
+    max_term_length: int = MAX_FULLTEXT_TERM_LENGTH,
 ) -> list[str]:
     """Reduce a natural-language query to salient search terms.
 

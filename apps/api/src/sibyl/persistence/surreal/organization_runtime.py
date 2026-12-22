@@ -45,6 +45,11 @@ from sibyl.persistence.surreal.auth_runtime._common import (
 )
 from sibyl.persistence.surreal.auth_runtime.projects import verify_entity_project_access
 from sibyl.persistence.surreal.auth_runtime.sessions import resolve_auth_context
+from sibyl.persistence.surreal.member_handles import (
+    create_membership,
+    first_member_handle,
+    retire_member_handles,
+)
 from sibyl_core.auth import AuthUser, OrganizationRole, ProjectRole, ProjectVisibility
 from sibyl_core.backends.surreal.records import (
     coerce_datetime as _coerce_datetime,
@@ -697,6 +702,48 @@ async def list_org_ids() -> list[str]:
         return [str(record["uuid"]) for record in organizations if record.get("uuid") is not None]
 
 
+async def list_org_ids_with_active_members() -> list[str]:
+    """Organizations at least one person can still use, oldest first.
+
+    Only a person whose account deletion is not pending counts. A bot never
+    does, since it outlives its sponsor's deletion request, so an organization
+    left with no such person, usually the personal organization of someone
+    leaving, drops out. Jobs that copy an organization's data use this so
+    they stop copying memories already queued for purge.
+    """
+    async with _auth_client_scope() as client:
+        payload = _record_payload(
+            await client.execute_query(
+                """
+                    RETURN {
+                        organizations: (
+                            SELECT uuid, created_at FROM organizations
+                            ORDER BY created_at ASC LIMIT $limit
+                        ),
+                        memberships: (SELECT organization_id, user_id FROM organization_members),
+                        live_users: (SELECT uuid, kind FROM users WHERE deleted_at = NONE),
+                    };
+                """,
+                limit=100_000,
+            )
+        )
+    live_person_ids = {
+        str(user.get("uuid"))
+        for user in _normalize_records(payload.get("live_users"))
+        if not is_service_record(user)
+    }
+    active_org_ids = {
+        str(membership.get("organization_id"))
+        for membership in _normalize_records(payload.get("memberships"))
+        if str(membership.get("user_id")) in live_person_ids
+    }
+    return [
+        str(record["uuid"])
+        for record in _normalize_records(payload.get("organizations"))
+        if str(record.get("uuid")) in active_org_ids
+    ]
+
+
 async def create_org(
     *,
     request: Request,
@@ -723,6 +770,7 @@ async def create_org(
             "organization_id": str(organization_id),
             "user_id": str(user_id),
             "role": OrganizationRole.OWNER.value,
+            "handle": await first_member_handle(client, str(user_id)),
             "created_at": now,
             "updated_at": now,
         }
@@ -1045,6 +1093,10 @@ async def delete_org(*, request: Request, slug: str, user_id: UUID) -> None:
                     DELETE FROM raw_captures WHERE organization_id = $organization_id;
                     DELETE FROM backups WHERE organization_id = $organization_id;
                     DELETE FROM backup_settings WHERE organization_id = $organization_id;
+                    DELETE FROM net_messages WHERE organization_id = $organization_id;
+                    DELETE FROM net_threads WHERE organization_id = $organization_id;
+                    DELETE FROM artifact_revisions WHERE organization_id = $organization_id;
+                    DELETE FROM continuity_subjects WHERE organization_id = $organization_id;
                     COMMIT TRANSACTION;
                 """,
                 organization_id=str(organization_id),
@@ -1061,6 +1113,7 @@ async def delete_org(*, request: Request, slug: str, user_id: UUID) -> None:
                 DELETE FROM projects WHERE organization_id = $organization_id;
                 DELETE FROM organization_invitations WHERE organization_id = $organization_id;
                 DELETE FROM organization_members WHERE organization_id = $organization_id;
+                DELETE FROM retired_member_handles WHERE organization_id = $organization_id;
                 DELETE FROM teams WHERE organization_id = $organization_id;
                 DELETE FROM api_keys WHERE organization_id = $organization_id;
                 DELETE FROM user_sessions WHERE organization_id = $organization_id;
@@ -1104,6 +1157,7 @@ async def list_org_members(*, slug: str, actor_id: UUID) -> list[dict[str, objec
                 {
                     "user": _member_user_payload(user, include_github_id=True),
                     "role": str(membership.get("role") or OrganizationRole.MEMBER.value),
+                    "handle": membership.get("handle"),
                     "created_at": _coerce_datetime(membership.get("created_at")),
                 }
             )
@@ -1185,9 +1239,9 @@ async def add_org_member(
                 updated_at=now,
             )
         else:
-            write_result = await client.execute_query(
-                "CREATE organization_members CONTENT $record;",
-                record={
+            write_result = await create_membership(
+                client,
+                {
                     "uuid": str(uuid4()),
                     "organization_id": str(organization_id),
                     "user_id": str(target_user_id),
@@ -1352,6 +1406,9 @@ async def remove_org_member(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Cannot remove the last organization owner",
                 )
+            await retire_member_handles(
+                client, user_id=str(target_user_id), organization_id=str(organization_id)
+            )
             delete_result = await client.execute_query(
                 "DELETE FROM organization_members WHERE uuid = $uuid;",
                 uuid=str(_coerce_uuid(target_membership.get("uuid"), field_name="membership.uuid")),
@@ -1542,9 +1599,9 @@ async def accept_org_invitation(
             )
         now = _utcnow()
         if membership is None:
-            member_write_result = await client.execute_query(
-                "CREATE organization_members CONTENT $record;",
-                record={
+            member_write_result = await create_membership(
+                client,
+                {
                     "uuid": str(uuid4()),
                     "organization_id": str(organization_id),
                     "user_id": str(user.id),

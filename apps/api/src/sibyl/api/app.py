@@ -33,10 +33,12 @@ from sibyl.api.routes import (
     admin_router,
     ai_settings_router,
     archive_imports_router,
+    artifacts_router,
     auth_router,
     backups_router,
     bots_router,
     context_router,
+    continuity_router,
     crawler_router,
     entities_router,
     epics_router,
@@ -48,6 +50,7 @@ from sibyl.api.routes import (
     logs_router,
     memory_router,
     metrics_router,
+    net_router,
     org_invitations_router,
     org_members_router,
     orgs_router,
@@ -323,6 +326,9 @@ def create_api_app() -> FastAPI:  # noqa: PLR0915
     app.include_router(memory_router)
     app.include_router(metrics_router)
     app.include_router(activity_router)
+    app.include_router(artifacts_router)
+    app.include_router(continuity_router)
+    app.include_router(net_router)
     app.include_router(settings_router)
     app.include_router(synthesis_router)
     app.include_router(teams_router)

@@ -24,6 +24,7 @@ from sibyl.auth.dependencies import (
     get_auth_context,
     require_org_admin,
     require_person,
+    require_unbound_credential,
     resolve_claims,
 )
 from sibyl.auth.http import select_access_token
@@ -47,6 +48,7 @@ from sibyl.persistence.auth_runtime import (
     deny_device_authorization,
     exchange_device_code,
     get_device_request_by_user_code,
+    get_member_handle,
     get_server_instance_id,
     get_user_by_id,
     list_api_keys_for_user,
@@ -106,9 +108,23 @@ BREAK_GLASS_IP_DENIED_DETAIL = {
 }
 
 
+async def _session_claims(request: Request) -> dict[str, object] | None:
+    """Claims of the signed-in session on this request, when there is one.
+
+    An API key authenticates a request but is not a session. The pages that
+    ask this approve a sign-in for someone else to collect, so a key that
+    passed here would trade its scopes and project limits for a full session
+    that outlives the key.
+    """
+    claims = await resolve_claims(request)
+    if not claims or claims.get("typ") == "api_key":
+        return None
+    return claims
+
+
 async def _optional_request_user(request: Request) -> AuthUser | None:
     """Resolve an active request session to a user when one is present."""
-    claims = await resolve_claims(request)
+    claims = await _session_claims(request)
     if not claims:
         return None
     try:
@@ -1515,7 +1531,7 @@ async def device_verify_post(request: Request) -> Response:
         )
         return response
 
-    claims = await resolve_claims(request)
+    claims = await _session_claims(request)
     if not claims:
         return RedirectResponse(url=verify_url + "&error=not_authenticated", status_code=302)
 
@@ -1725,7 +1741,12 @@ async def list_api_keys(
     }
 
 
-@router.post("/api-keys", dependencies=[Depends(require_person)])
+# A narrowed key that could mint or revoke keys could trade itself for an
+# unrestricted one, so key management needs a session or an unrestricted key.
+_UNBOUND_KEYS = Depends(require_unbound_credential("API key management"))
+
+
+@router.post("/api-keys", dependencies=[Depends(require_person), _UNBOUND_KEYS])
 async def create_api_key(
     request: Request,
     body: ApiKeyCreateRequest,
@@ -1763,7 +1784,7 @@ async def create_api_key(
     }
 
 
-@router.post("/api-keys/{api_key_id}/revoke", dependencies=[Depends(require_person)])
+@router.post("/api-keys/{api_key_id}/revoke", dependencies=[Depends(require_person), _UNBOUND_KEYS])
 async def revoke_api_key(
     request: Request,
     api_key_id: UUID,
@@ -1816,6 +1837,11 @@ async def replay_identity(ctx: AuthContext = Depends(get_auth_context)):
 async def me(
     ctx: AuthContext = Depends(get_auth_context),
 ):
+    handle = (
+        await get_member_handle(organization_id=str(ctx.organization.id), user_id=str(ctx.user.id))
+        if ctx.organization
+        else None
+    )
     return {
         "user": {
             "id": str(ctx.user.id),
@@ -1837,10 +1863,14 @@ async def me(
             else None
         ),
         "org_role": ctx.org_role.value if ctx.org_role else None,
+        "handle": handle,
+        "inbox": f"@{handle}" if handle else None,
     }
 
 
-@router.patch("/me")
+# The account email changes without re-authentication and password resets go
+# to it, so a narrowed key that changed it could reset its way into a session.
+@router.patch("/me", dependencies=[Depends(require_unbound_credential("Changing your account"))])
 async def update_me(
     request: Request,
     body: MeUpdateRequest,

@@ -18,8 +18,18 @@ tasks:
     preset: server
   lint:
     command: npx prettier --check '**/*.md' '**/*.yml'
+    deps:
+      - ~:frontmatter
     inputs:
       - "@group(sources)"
+  # Prettier passes invalid frontmatter, and CI runs only this project's lint
+  # when a change stays inside skills/.
+  frontmatter:
+    command: uv run pytest ../apps/cli/tests/test_packaged_data.py -k skill_frontmatter
+    inputs:
+      - "@group(sources)"
+      - /apps/cli/src/sibyl_cli/data/skills/**/SKILL.md
+      - /apps/cli/tests/test_packaged_data.py
   fix:
     command: npx prettier --write '**/*.md' '**/*.yml'
     inputs:

@@ -10,12 +10,12 @@ from sibyl_core.models.experience import (
     OperationalExperience,
     OperationalObservation,
 )
-from sibyl_core.projection.experience import project_operational_experience
-from sibyl_core.projection.outcome import (
+from sibyl_core.models.outcome import (
     OUTCOME_METADATA_KEY,
     outcome_context,
     outcome_provenance,
 )
+from sibyl_core.projection.experience import project_operational_experience
 
 
 def failed_search(*, outcome: str | None = "failure") -> OperationalExperience:

@@ -14,6 +14,8 @@ from sibyl.persistence.surreal import organization_runtime as surreal_organizati
 from sibyl_core.auth import OrganizationRole, ProjectRole
 from sibyl_core.backends.surreal.records import SurrealQueryError
 
+pytestmark = pytest.mark.usefixtures("scripted_membership_writes")
+
 
 def _request(*, authorization: str | None = "Bearer current-token") -> SimpleNamespace:
     headers: dict[str, str] = {}
@@ -192,6 +194,16 @@ async def test_surreal_delete_org_batches_authorization_and_deletes_directly(
     assert "DELETE FROM oauth_authorization_requests" in auth_sweep_query
     assert "DELETE FROM organizations WHERE uuid = $organization_id;" in auth_sweep_query
     assert auth_sweep_params == {"organization_id": str(org_id)}
+    content_sweep, content_params = fake_content_client.calls[1]
+    assert content_sweep.strip().startswith("BEGIN TRANSACTION;")
+    assert content_sweep.strip().endswith("COMMIT TRANSACTION;")
+    assert "DELETE FROM artifact_revisions WHERE organization_id = $organization_id;" in (
+        content_sweep
+    )
+    assert "DELETE FROM continuity_subjects WHERE organization_id = $organization_id;" in (
+        content_sweep
+    )
+    assert content_params == {"organization_id": str(org_id)}
     delete_auth_children.assert_awaited_once_with(fake_client, organization_id=org_id)
     delete_crawl_source.assert_awaited_once_with(
         None,

@@ -14,6 +14,7 @@ from sibyl_cli.auth_store import (
     credential_scope,
     get_access_token,
     is_access_token_expired,
+    is_stored_token_usable,
     normalize_api_url,
     read_server_credentials,
 )
@@ -43,6 +44,10 @@ from sibyl_cli.pending_writes import (
 # Default server port (matches sibyl-server default)
 DEFAULT_SERVER_PORT = 3334
 BUFFERED_WRITE_METHODS = {"POST", "PATCH", "DELETE"}
+# Finding and reaching the server is quick when there is a network at all, so
+# this only has to outlast one lost DNS or SYN packet. Reads keep the client's
+# full timeout, since the server may spend seconds compiling a context pack.
+CONNECT_TIMEOUT_SECONDS = 8.0
 AUTO_REPLAY_LIMIT = 8
 AUTO_REPLAY_GRACE_SECONDS = 30.0
 AUTO_REPLAY_BACKOFF_BASE_SECONDS = 2.0
@@ -51,6 +56,7 @@ PENDING_WRITE_REMEDIATION = (
     "Sign in to the same server, user, and organization, then run 'sibyl pending-writes flush'. "
     "Use 'sibyl pending-writes list' to inspect writes needing attention or legacy ownership."
 )
+RENEW_OUTSIDE_SANDBOX = "Run 'sibyl auth status' outside the sandbox, then retry."
 INIT_REMEDIATION = "Run 'sibyl init' for local mode or 'sibyl init --remote <url>'."
 
 
@@ -364,9 +370,13 @@ def _refresh_failure_status_code(message: str | None) -> int | None:
     return None
 
 
-def _refresh_failure_remediation(*, pending_write_id: str | None) -> str:
+def _refresh_failure_remediation(
+    message: str | None, *, pending_write_id: str | None
+) -> str | None:
     if pending_write_id:
         return PENDING_WRITE_REMEDIATION
+    if message and RENEW_OUTSIDE_SANDBOX in message:
+        return None
     return (
         "Retry once Sibyl is healthy, or run 'sibyl auth login' if the refresh token was revoked."
     )
@@ -428,12 +438,15 @@ class ClientTransportMixin:
                 ),
             ) from exc
 
+    def _http_timeout(self) -> httpx.Timeout:
+        return httpx.Timeout(self.timeout, connect=min(self.timeout, CONNECT_TIMEOUT_SECONDS))
+
     async def _get_client(self) -> httpx.AsyncClient:
         """Get or create async HTTP client."""
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
-                timeout=self.timeout,
+                timeout=self._http_timeout(),
                 headers=self._default_headers(),
                 verify=not self.insecure,
             )
@@ -469,12 +482,15 @@ class ClientTransportMixin:
             self._pending_identity = identity
             self._owner_identity = identity
             if self._uses_stored_auth:
-                cache_pending_replay_identity(
-                    self.base_url,
-                    self.auth_token,
-                    identity,
-                    credential_scope=self.credential_scope,
-                )
+                # The cache only helps a later offline write name its owner, so
+                # a store this process cannot write must not stop this one.
+                with suppress(OSError):
+                    cache_pending_replay_identity(
+                        self.base_url,
+                        self.auth_token,
+                        identity,
+                        credential_scope=self.credential_scope,
+                    )
         self._identity_checked = True
         self._identity_token = self.auth_token
         return self._pending_identity
@@ -671,16 +687,23 @@ class ClientTransportMixin:
             except SibylClientError as exc:
                 identity_failure = exc
             owner, ownership_reason = self._buffered_write_owner()
-            pending = create_pending_write(
-                method=method,
-                path=path,
-                base_url=self.base_url,
-                json_payload=json,
-                params=params,
-                replay_scope=self._replay_scope,
-                replay_identity=owner,
-                ownership_reason=ownership_reason,
-            )
+            try:
+                pending = create_pending_write(
+                    method=method,
+                    path=path,
+                    base_url=self.base_url,
+                    json_payload=json,
+                    params=params,
+                    replay_scope=self._replay_scope,
+                    replay_identity=owner,
+                    ownership_reason=ownership_reason,
+                )
+            except OSError as exc:
+                raise SibylClientError(
+                    "Nothing was sent: the local queue that protects this write cannot be "
+                    f"written here ({exc.strerror}). Run the command outside the sandbox.",
+                    error_code="pending_queue_unwritable",
+                ) from exc
             pending_write_id = str(pending["id"])
             pending_write_created = True
             idempotency_key = str(pending["idempotency_key"])
@@ -748,13 +771,22 @@ class ClientTransportMixin:
             )
         ):
             refreshed, refresh_failure = await self._refresh_token()
-            if not refreshed:
+            # Renewal starts early, so a token inside that margin still works
+            # when the renewal could not happen.
+            if not refreshed and not is_stored_token_usable(
+                self.base_url,
+                self.auth_token,
+                credential_scope=self.credential_scope,
+            ):
                 exc = SibylClientError(
-                    "Stored access token is expired and automatic token refresh failed.",
+                    "Stored access token is expired and automatic token refresh failed: "
+                    f"{refresh_failure}",
                     status_code=_refresh_failure_status_code(refresh_failure),
                     detail=refresh_failure,
                     error_code="token_refresh_failed",
-                    remediation=_refresh_failure_remediation(pending_write_id=pending_write_id),
+                    remediation=_refresh_failure_remediation(
+                        refresh_failure, pending_write_id=pending_write_id
+                    ),
                 )
                 self._record_pending_failure(pending_write_id, exc)
                 raise exc
@@ -809,9 +841,8 @@ class ClientTransportMixin:
                             if pending_write_id
                             else ("Auth required. Run 'sibyl auth login' or set SIBYL_AUTH_TOKEN.")
                         )
-                elif response.status_code == 403:
-                    if not payload.remediation:
-                        payload.remediation = "Access denied. Check org and project permissions."
+                elif response.status_code == 403 and not payload.remediation:
+                    payload.remediation = "Access denied. Check org and project permissions."
 
                 exc = SibylClientError(
                     f"API error: {payload.error or detail}: {detail}",
@@ -881,6 +912,14 @@ class ClientTransportMixin:
         except httpx.ConnectError as e:
             exc = SibylClientError(
                 f"Cannot connect to Sibyl API at {self.base_url}. Is the server running?",
+                detail=str(e),
+            )
+            self._record_pending_failure(pending_write_id, exc)
+            raise exc from e
+        except httpx.ConnectTimeout as e:
+            exc = SibylClientError(
+                f"Cannot connect to Sibyl API at {self.base_url}: no answer within "
+                f"{self._http_timeout().connect:g}s. Is the network reachable from here?",
                 detail=str(e),
             )
             self._record_pending_failure(pending_write_id, exc)

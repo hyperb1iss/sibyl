@@ -9,7 +9,8 @@ import secrets
 import threading
 import time
 import webbrowser
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -18,11 +19,13 @@ import typer
 from rich.markup import escape
 
 from sibyl_cli.auth_store import (
+    auth_file_lock,
     clear_tokens,
     credential_scope,
     normalize_api_url,
     read_server_credentials,
     set_tokens,
+    unwritable_store_problem,
 )
 from sibyl_cli.client import (
     SibylClient,
@@ -31,6 +34,7 @@ from sibyl_cli.client import (
     get_client,
     resolve_api_base_url,
 )
+from sibyl_cli.client_transport import _environment_auth_token
 from sibyl_cli.common import (
     console,
     create_table,
@@ -279,6 +283,19 @@ def _exchange_oauth_code(
     return token_resp.json()
 
 
+@contextmanager
+def _saving_login() -> Generator[None]:
+    """End the command plainly when the store refuses a finished login."""
+    try:
+        yield
+    except OSError as exc:
+        error(
+            f"The login could not be saved: {escape(unwritable_store_problem(exc))}. "
+            "Run the login again from a shell that can write there."
+        )
+        raise typer.Exit(1) from exc
+
+
 def _persist_tokens(
     *,
     api_url: str,
@@ -290,13 +307,14 @@ def _persist_tokens(
     """Persist access token and optionally refresh token for the server."""
     from sibyl_cli.pending_identity import warm_pending_replay_identity
 
-    set_tokens(
-        api_url,
-        access_token,
-        refresh_token=refresh_token,
-        expires_in=expires_in,
-        credential_scope=credential_scope_name,
-    )
+    with _saving_login():
+        set_tokens(
+            api_url,
+            access_token,
+            refresh_token=refresh_token,
+            expires_in=expires_in,
+            credential_scope=credential_scope_name,
+        )
     warm_pending_replay_identity(
         api_url,
         access_token,
@@ -488,15 +506,16 @@ def _oauth_pkce_login(
     # the login method returns so one successful login creates one lineage.
     from sibyl_cli.auth_store import write_server_credentials
 
-    write_server_credentials(
-        api_url,
-        {
-            "oauth_client_id": client_id,
-            "oauth_client_secret": client_secret,
-            "issuer_url": issuer_url,
-        },
-        credential_scope=credential_scope_name,
-    )
+    with _saving_login(), auth_file_lock():
+        write_server_credentials(
+            api_url,
+            {
+                "oauth_client_id": client_id,
+                "oauth_client_secret": client_secret,
+                "issuer_url": issuer_url,
+            },
+            credential_scope=credential_scope_name,
+        )
     return access_token, refresh_token, issuer_url, expires_in_int
 
 
@@ -688,6 +707,10 @@ def _login_auto(
         if e.payload is not None:
             print_json(e.payload)
         raise typer.Exit(1) from e
+    except typer.Exit:
+        # The login succeeded but could not be saved; another method would only
+        # end the same way.
+        raise
     except Exception as e:
         # Best-effort fall-through to OAuth when device flow isn't available.
         info(f"Device login unavailable ({type(e).__name__}); trying OAuth login.")
@@ -727,6 +750,8 @@ def _login_auto(
             info("OAuth not available; falling back to local login if credentials provided.")
         else:
             info("OAuth not available; falling back to local login if credentials provided.")
+    except typer.Exit:
+        raise
     except Exception as e:
         info(
             f"OAuth login unavailable ({type(e).__name__}); falling back to local login if credentials provided."
@@ -854,7 +879,14 @@ def _warn_if_env_token_overrides_login() -> None:
 
 
 @app.command("status")
-def status_cmd() -> None:
+def status_cmd(
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Print the signed-in user and organization as JSON instead of status lines",
+    ),
+) -> None:
     """Show auth status for the current context."""
     from sibyl_cli import config_store
 
@@ -866,22 +898,28 @@ def status_cmd() -> None:
     refresh = str(creds.get("refresh_token") or "").strip()
     expires_at = creds.get("access_token_expires_at")
 
-    if not token:
+    # Requests prefer a SIBYL_AUTH_TOKEN bound to this server over a stored
+    # login, so the status answers for whichever credential they would send.
+    env_token = _environment_auth_token(api_url)
+    if not token and not env_token:
         error("No auth token found (set one with: sibyl auth set-token <token>)")
         raise typer.Exit(1)
 
-    if expires_at is not None and time.time() >= int(expires_at):
-        info(f"Stored access token is expired (server: {escape(api_url)})")
-    elif expires_at is not None:
-        remaining = max(0, int(int(expires_at) - time.time()))
-        info(f"Stored access token expires in {remaining}s (server: {escape(api_url)})")
-    else:
-        info(f"Stored access token has no saved expiry (server: {escape(api_url)})")
+    if not json_output and env_token:
+        info(f"Using SIBYL_AUTH_TOKEN (server: {escape(api_url)})")
+    elif not json_output:
+        if expires_at is not None and time.time() >= int(expires_at):
+            info(f"Stored access token is expired (server: {escape(api_url)})")
+        elif expires_at is not None:
+            remaining = max(0, int(int(expires_at) - time.time()))
+            info(f"Stored access token expires in {remaining}s (server: {escape(api_url)})")
+        else:
+            info(f"Stored access token has no saved expiry (server: {escape(api_url)})")
 
-    if refresh:
-        info("Refresh token found")
-    else:
-        info("No refresh token saved; automatic renewal is unavailable")
+        if refresh:
+            info("Refresh token found")
+        else:
+            info("No refresh token saved; automatic renewal is unavailable")
 
     client = SibylClient(base_url=api_url, context_name=ctx.name if ctx else None)
 
@@ -893,11 +931,14 @@ def status_cmd() -> None:
             await client.close()
 
     try:
-        _run()
+        me = _run()
     except SibylClientError as e:
         error(escape(str(e)))
         raise typer.Exit(1) from e
 
+    if json_output:
+        print_json(me)
+        return
     success(f"Auth is valid (server: {escape(api_url)})")
 
 
@@ -912,12 +953,12 @@ def set_token_cmd(
     ),
 ) -> None:
     """Set an auth token for a server."""
-    from sibyl_cli.pending_identity import warm_pending_replay_identity
-
     api_url = _compute_api_url(server)
-    scope_name = _current_credential_scope()
-    set_tokens(api_url, token.strip(), credential_scope=scope_name)
-    warm_pending_replay_identity(api_url, token.strip(), credential_scope=scope_name)
+    _persist_tokens(
+        api_url=api_url,
+        access_token=token.strip(),
+        credential_scope_name=_current_credential_scope(),
+    )
     success(f"Auth token saved for {escape(api_url)}; refresh credentials cleared")
 
 

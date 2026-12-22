@@ -1,7 +1,7 @@
 'use client';
 
 import { type ComponentPropsWithoutRef, useEffect, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { codeToHtml } from 'shiki';
 import { silkCircuitTheme } from '@/lib/shiki-theme';
@@ -9,7 +9,32 @@ import { silkCircuitTheme } from '@/lib/shiki-theme';
 interface MarkdownProps {
   content: string;
   className?: string;
+  restricted?: boolean;
 }
+
+// Shared documents must not load remote resources or send code through an HTML renderer.
+const restrictedComponents: Components = {
+  img: ({ alt }) => <span>{alt}</span>,
+  a: ({ href, children }) =>
+    href && /^https?:\/\//i.test(href) ? (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        className="text-sc-cyan underline underline-offset-2 hover:text-sc-purple"
+      >
+        {children}
+      </a>
+    ) : (
+      children
+    ),
+  code: ({ children }) => <code className="font-mono text-sm text-sc-coral">{children}</code>,
+  pre: ({ children }) => (
+    <pre className="my-4 rounded-lg border border-sc-fg-subtle/30 bg-sc-bg-elevated p-4 leading-relaxed whitespace-pre-wrap wrap-anywhere [&_code]:text-sc-fg-primary">
+      {children}
+    </pre>
+  ),
+};
 
 // Extended props from react-markdown
 interface CodeBlockProps extends ComponentPropsWithoutRef<'code'> {
@@ -85,7 +110,7 @@ function CodeBlock({ className, children, inline, ...props }: CodeBlockProps) {
   );
 }
 
-export function Markdown({ content, className = '' }: MarkdownProps) {
+export function Markdown({ content, className = '', restricted = false }: MarkdownProps) {
   if (!content) return null;
 
   return (
@@ -212,6 +237,7 @@ export function Markdown({ content, className = '' }: MarkdownProps) {
               className="mr-2 accent-sc-purple rounded"
             />
           ),
+          ...(restricted && restrictedComponents),
         }}
       >
         {content}

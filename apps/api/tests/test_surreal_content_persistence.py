@@ -32,7 +32,7 @@ from sibyl.persistence.surreal.backups import (
     get_backup_retention,
     get_backup_settings,
     list_backups,
-    list_enabled_backup_settings,
+    list_scheduled_backup_settings,
     update_backup_record,
     update_backup_settings,
 )
@@ -659,12 +659,15 @@ async def test_purge_due_deleted_raw_captures_deletes_due_rows(
 
     purged = await purge_due_deleted_raw_captures(now=now)
 
-    assert len(purged) == 2
-    assert purged[0]["uuid"]
+    assert purged == 2
     query, params = client.calls[0]
+    # One statement deletes the due captures and parks a receipt for each.
+    assert "INSERT INTO pending_purge_receipts" in query
     assert "DELETE FROM raw_captures" in query
     assert "deleted_at != NONE" in query
     assert "purge_after <= $now" in query
+    assert "RETURN $before.uuid AS uuid" in query
+    assert "rand::uuid() AS receipt_id" in query
     assert params["now"] == now
 
 
@@ -2480,7 +2483,7 @@ async def test_surreal_backup_helpers_round_trip(
             include_database_dump=False,
             include_graph=True,
         )
-        enabled = await list_enabled_backup_settings()
+        enabled = await list_scheduled_backup_settings([org_id])
         created = await create_backup_record(
             org_id=org_id,
             backup_id="backup_fixed",

@@ -46,10 +46,11 @@ from sibyl.persistence.backups_runtime import (
     find_backup_record,
     forget_backup_record,
     list_backups as list_backup_records,
-    list_enabled_backup_settings,
+    list_scheduled_backup_settings,
     update_backup_record,
 )
 from sibyl.persistence.content_archive import ContentArchiveCapture, capture_content_archive
+from sibyl.persistence.organization_runtime import list_org_ids_with_active_members
 from sibyl_core.backends.archive_store import (
     ArchiveConflict,
     ArchiveStore,
@@ -819,11 +820,12 @@ async def cleanup_old_backups(
 async def run_scheduled_backups(
     ctx: dict[str, Any],  # noqa: ARG001
 ) -> dict[str, Any]:
-    """Run scheduled backups for all organizations with backups enabled.
+    """Run scheduled backups for every organization that has not turned them off.
 
-    This job is triggered by the cron scheduler and queries all organizations
-    that have backups enabled in their settings, then enqueues individual
-    backup jobs for each.
+    The cron scheduler triggers this only while SIBYL_BACKUP_ENABLED is set,
+    on SIBYL_BACKUP_SCHEDULE. It walks the organizations in the auth store,
+    so one whose admin never opened its backup settings is covered by the
+    defaults, and enqueues a backup job for each.
 
     Args:
         ctx: arq context (contains redis pool)
@@ -838,10 +840,10 @@ async def run_scheduled_backups(
     errors = []
 
     try:
-        enabled_settings = await list_enabled_backup_settings()
-        log.info("scheduled_backups_found_orgs", count=len(enabled_settings))
+        scheduled = await list_scheduled_backup_settings(await list_org_ids_with_active_members())
+        log.info("scheduled_backups_found_orgs", count=len(scheduled))
 
-        for org_settings in enabled_settings:
+        for org_settings in scheduled:
             org_id = str(org_settings.organization_id)
             backup_id = generate_backup_id(org_id)
             backup = None

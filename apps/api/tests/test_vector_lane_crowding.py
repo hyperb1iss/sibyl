@@ -136,21 +136,8 @@ async def test_graph_vector_lanes_reach_new_rows_behind_nearer_old_ones(engine) 
             }
             for index in range(3)
         ]
-        # A new-model entity exactly where the old ones sit: its duplicates in
-        # its own space lie farther away than 64 old-model rows.
-        rows.append(
-            {
-                "uuid": "new-seed",
-                "group_id": client.group_id,
-                "name": "New seed",
-                "entity_type": "topic",
-                "name_embedding": list(nearest),
-                "attributes": {"embedding_metadata": new_stamp},
-                "created_at": datetime.now(UTC),
-            }
-        )
         await client.execute_query("INSERT INTO entity $rows;", rows=rows)
-        from sibyl_core.models.entities import Relationship
+        from sibyl_core.models.entities import Entity, Relationship
         from sibyl_core.services.graph import RelationshipManager
 
         await RelationshipManager(client, group_id=client.group_id).create_direct_bulk(
@@ -215,24 +202,31 @@ async def test_graph_vector_lanes_reach_new_rows_behind_nearer_old_ones(engine) 
         )
         from sibyl_core.retrieval.dedup import DedupConfig, EntityDeduplicator
 
-        pairs = await EntityDeduplicator(
+        # An incoming new-model entity exactly where the old ones sit: its
+        # match in its own space lies farther away than 64 old-model rows.
+        matches = await EntityDeduplicator(
             client=client,
             entity_manager=EntityManager(client, group_id=client.group_id),
             config=DedupConfig(similarity_threshold=0.9, batch_size=4, min_name_overlap=0.0),
-        ).find_duplicates(threshold=0.9)
+        ).resolve_existing_entities(
+            [
+                Entity(
+                    id="incoming",
+                    name="Incoming",
+                    entity_type=EntityType.TOPIC,
+                    embedding=list(nearest),
+                    metadata={"embedding_metadata": new_stamp},
+                )
+            ]
+        )
 
-    seed_pairs = [
-        {pair.entity1_id, pair.entity2_id}
-        for pair in pairs
-        if "new-seed" in (pair.entity1_id, pair.entity2_id)
-    ]
     lanes = {
         "entity": [entity.id for entity, _score in entity_hits],
         "typed entity": [entity.id for entity, _score in typed_hits],
         "node": [hit.id for hit in node_hits],
         "typed node": [hit.id for hit in typed_node_hits],
         "edge": [hit.id for hit in edge_hits],
-        "dedup": sorted(uuid for pair in seed_pairs for uuid in pair),
+        "dedup": [pair.entity2_id for pair in matches.values()],
     }
     starved = {
         name: ids

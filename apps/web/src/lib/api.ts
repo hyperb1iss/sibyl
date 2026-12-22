@@ -67,6 +67,7 @@ export type {
   UpdateSettingsResponse,
 } from './api/admin';
 export { isSetupAlreadyInitializedError } from './api/admin';
+export type { ArtifactRevision, ArtifactVisibility, CreateArtifactRequest } from './api/artifacts';
 export type {
   ApiKey,
   ApiKeyCreateRequest,
@@ -159,6 +160,22 @@ export type {
   SynthesisVerificationStatus,
 } from './api/memory';
 export type { EntityMetadataMap } from './api/metadata';
+export type {
+  NetAuthor,
+  NetChannel,
+  NetChannelsResponse,
+  NetDirectoryResponse,
+  NetFeedParams,
+  NetFeedResponse,
+  NetMember,
+  NetMessage,
+  NetMessageKind,
+  NetPresenceResponse,
+  NetRecentPoster,
+  NetThread,
+  NetThreadsResponse,
+  NetWatcher,
+} from './api/net';
 export type {
   CodeExampleParams,
   CodeExampleResponse,

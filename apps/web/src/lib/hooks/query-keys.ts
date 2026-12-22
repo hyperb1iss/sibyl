@@ -6,6 +6,10 @@ import type { CodeExampleParams, RAGSearchParams, searchApi } from '../api/searc
 import type { EpicStatus, TaskStatus } from '../api/work-items';
 
 export const queryKeys = {
+  artifacts: {
+    revision: (id: string, revision: number, userId: string, orgId: string | null) =>
+      ['artifacts', id, revision, userId, orgId] as const,
+  },
   auth: {
     me: ['auth', 'me'] as const,
     providers: ['auth', 'providers'] as const,
@@ -149,6 +153,16 @@ export const queryKeys = {
   activity: {
     all: ['activity'] as const,
     team: (params: TeamActivityParams) => ['activity', 'team', params] as const,
+  },
+  net: {
+    all: ['net'] as const,
+    channels: ['net', 'channels'] as const,
+    /** A null channel is the whole organization; a null thread, the whole channel. */
+    feed: (channel: string | null, thread: string | null) =>
+      ['net', 'feed', channel, thread] as const,
+    threads: (channel: string) => ['net', 'threads', channel] as const,
+    presence: ['net', 'presence'] as const,
+    directory: ['net', 'directory'] as const,
   },
   jobs: {
     all: ['jobs'] as const,

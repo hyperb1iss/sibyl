@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Literal
 from uuid import UUID
@@ -59,44 +60,19 @@ class OperationalWriteAuthority(BaseModel):
         )
 
     async def current(self, *, creator_id: str) -> AuthContext:
-        from sibyl.api.routes.memory_auth import api_key_memory_scope_allowed
-
-        claims: dict[str, object] = {"sub": self.actor_id, "org": self.organization_id}
-        if self.api_key_id is not None:
-            key = await resolve_api_key_authority(
-                api_key_id=UUID(self.api_key_id),
-                organization_id=UUID(self.organization_id),
-                user_id=UUID(self.actor_id),
-            )
-            if key is None:
-                raise SourceUnavailableError
-            scopes = sorted(set(key.scopes).intersection(self.scopes))
-            if not _api_key_allows_rest(scopes=scopes, method="POST"):
-                raise SourceUnavailableError
-            claims = _api_key_claims(key, scopes=scopes)
-        try:
-            context = await resolve_auth_context(claims=claims)
-        except (InvalidAuthClaimsError, UserNotFoundError) as exc:
-            raise SourceUnavailableError from exc
-        if (
-            context.user_id != self.actor_id
-            or context.organization_id != self.organization_id
-            or context.org_role
-            not in (OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER)
-        ):
-            raise SourceUnavailableError
-        context = replace(
-            context,
-            api_key_project_ids=_intersection(context.api_key_project_ids, self.project_ids),
-            api_key_memory_scope_keys=_intersection(
-                context.api_key_memory_scope_keys, self.memory_scope_keys
-            ),
+        context = await current_writer_context(
+            organization_id=self.organization_id,
+            actor_id=self.actor_id,
+            api_key_id=self.api_key_id,
+            memory_scope="project",
+            scope_key=self.project_id,
+            scopes=self.scopes,
+            project_ids=self.project_ids,
+            memory_scope_keys=self.memory_scope_keys,
         )
-        if (
+        if context is None or (
             context.api_key_project_ids is not None
             and self.project_id not in context.api_key_project_ids
-        ) or not api_key_memory_scope_allowed(
-            context, memory_scope="project", scope_key=self.project_id
         ):
             raise SourceUnavailableError
         try:
@@ -125,8 +101,67 @@ class OperationalWriteAuthority(BaseModel):
         )
 
 
+async def current_writer_context(
+    *,
+    organization_id: str,
+    actor_id: str,
+    api_key_id: str | None,
+    memory_scope: str,
+    scope_key: str | None,
+    scopes: Iterable[str] | None = None,
+    project_ids: Iterable[str] | None = None,
+    memory_scope_keys: Iterable[str] | None = None,
+) -> AuthContext | None:
+    """The actor's authority to write ``memory_scope`` now, under the credential it used.
+
+    Deferred work re-reads the credential it was accepted under: a key that was
+    revoked, expired, lost REST write scope, or no longer binds the target
+    memory space holds nothing, and a session falls back to the user's own
+    grants. Either way the actor must still resolve into the organization with
+    a writer role. The key's current scopes and grants are intersected with the
+    ceilings retained at intake; a ``None`` ceiling retains nothing narrower.
+    Returns None once that authority is gone.
+    """
+    from sibyl.api.routes.memory_auth import api_key_memory_scope_allowed
+
+    claims: dict[str, object] = {"sub": actor_id, "org": organization_id}
+    if api_key_id is not None:
+        key = await resolve_api_key_authority(
+            api_key_id=UUID(api_key_id),
+            organization_id=UUID(organization_id),
+            user_id=UUID(actor_id),
+        )
+        if key is None:
+            return None
+        key_scopes = sorted(_intersection(frozenset(key.scopes), scopes) or ())
+        if not _api_key_allows_rest(scopes=key_scopes, method="POST"):
+            return None
+        claims = _api_key_claims(key, scopes=key_scopes)
+    try:
+        context = await resolve_auth_context(claims=claims)
+    except (InvalidAuthClaimsError, UserNotFoundError):
+        return None
+    if (
+        context.user_id != actor_id
+        or context.organization_id != organization_id
+        or context.org_role
+        not in (OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER)
+    ):
+        return None
+    context = replace(
+        context,
+        api_key_project_ids=_intersection(context.api_key_project_ids, project_ids),
+        api_key_memory_scope_keys=_intersection(
+            context.api_key_memory_scope_keys, memory_scope_keys
+        ),
+    )
+    if not api_key_memory_scope_allowed(context, memory_scope=memory_scope, scope_key=scope_key):
+        return None
+    return context
+
+
 def _intersection(
-    current: frozenset[str] | None, ceiling: tuple[str, ...] | None
+    current: frozenset[str] | None, ceiling: Iterable[str] | None
 ) -> frozenset[str] | None:
     if ceiling is None:
         return current

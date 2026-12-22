@@ -11,6 +11,7 @@ import typer
 
 from sibyl_cli import command_support
 from sibyl_cli.client import SibylClientError
+from sibyl_cli.common import NEON_CYAN, err_console
 from sibyl_cli.project_refs import resolve_project_reference
 from sibyl_core.memory_pipeline.capture import MemoryCaptureRequest, MemoryCaptureService
 from sibyl_core.models.entities import EntityType
@@ -35,6 +36,16 @@ ADVERTISED_MEMORY_SCOPE_VALUES = ("private", "project", "team")
 UNAVAILABLE_MEMORY_SCOPE_VALUES = ("org", MemoryScope.ORGANIZATION.value)
 MEMORY_BASIS_VALUES = ("observed", "inferred", "told", "assumed")
 MEMORY_PROPOSAL_SCOPE_VALUES = ("team",)
+# Words that name exactly one kind. A learning is an episode because that is how
+# completed tasks store theirs, and the only kind past learnings are looked up
+# in. Anything less certain stays rejected, since a wrong kind is stored for good.
+MEMORY_KIND_SYNONYMS = {
+    "gotcha": "error_pattern",
+    "learning": "episode",
+    "learnings": "episode",
+    "insight": "episode",
+    "discovery": "episode",
+}
 ENTITY_TYPE_HELP = f"Memory kind: {', '.join(ADVERTISED_ENTITY_TYPE_VALUES)}"
 MEMORY_SCOPE_HELP = f"Memory scope: {', '.join(ADVERTISED_MEMORY_SCOPE_VALUES)}"
 
@@ -50,7 +61,11 @@ def normalize_entity_type(value: str) -> str:
 def normalize_memory_kind(value: str | None) -> str | None:
     if value is None:
         return None
-    return normalize_entity_type(value)
+    word = value.strip().lower().replace("-", "_")
+    if kind := MEMORY_KIND_SYNONYMS.get(word):
+        err_console.print(f"[{NEON_CYAN}]→[/{NEON_CYAN}] --kind {word} is stored as {kind}")
+        return kind
+    return normalize_entity_type(word)
 
 
 def normalize_memory_basis(value: str | None) -> str | None:

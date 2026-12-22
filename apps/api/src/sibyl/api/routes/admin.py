@@ -35,7 +35,12 @@ from sibyl.api.schemas import (
     RestoreResponse,
     StatsResponse,
 )
-from sibyl.auth.dependencies import get_current_organization, get_current_user, require_org_role
+from sibyl.auth.dependencies import (
+    get_current_organization,
+    get_current_user,
+    require_org_role,
+    require_unbound_credential,
+)
 from sibyl.config import settings
 from sibyl.coordination import get_coordination_health
 from sibyl.coordination.broker import live_crawl_job_id
@@ -76,6 +81,11 @@ router = APIRouter(
 # Role sets for different permission levels
 _READ_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER)
 _ADMIN_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN)
+
+# Backup, restore and the backfills act on every project in the organization at
+# once, so a key narrowed to some projects or memory spaces cannot run them.
+_UNBOUND_BACKUP = Depends(require_unbound_credential("Backup and restore"))
+_UNBOUND_BACKFILL = Depends(require_unbound_credential("An organization-wide backfill"))
 
 
 def _audit_details(row: dict[str, object]) -> dict[str, object]:
@@ -580,7 +590,7 @@ async def export_admin_audit(
 @router.post(
     "/backup",
     response_model=BackupResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_BACKUP],
 )
 @handle_workflow_errors("backup")
 async def create_backup(
@@ -627,7 +637,7 @@ async def create_backup(
 @router.post(
     "/restore",
     response_model=RestoreResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_BACKUP],
 )
 @handle_workflow_errors("restore")
 async def restore_backup_endpoint(
@@ -683,7 +693,7 @@ async def restore_backup_endpoint(
 @router.post(
     "/backfill/task-project-relationships",
     response_model=BackfillResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_BACKFILL],
 )
 @handle_workflow_errors("backfill")
 async def backfill_task_relationships(
@@ -755,7 +765,7 @@ async def _project_record_exists(*, organization_id: UUID, graph_project_id: str
 @router.post(
     "/backfill/project-records",
     response_model=ProjectRecordBackfillResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_BACKFILL],
 )
 async def backfill_project_records(
     backfill_request: ProjectRecordBackfillRequest,

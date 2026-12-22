@@ -20,6 +20,7 @@ from sibyl_core.backends.surreal.auth_schema import (
     AUTH_PERMISSION_MIGRATION_DEFINITIONS,
     AUTH_PROJECT_SLUG_MIGRATION_DEFINITIONS,
     AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS,
+    AUTH_RETIRED_MEMBER_HANDLE_DEFINITIONS,
     AUTH_SCHEMA_CURRENT_VERSION,
     AUTH_SCHEMA_DEFINITIONS,
     AUTH_SCHEMA_MIGRATIONS,
@@ -267,6 +268,7 @@ def test_runtime_schemafull_tables_pair_define_with_alter() -> None:
             AUTH_SCHEMA_DEFINITIONS,
             AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS,
             AUTH_OAUTH_AUTHORIZATION_MIGRATION_DEFINITIONS,
+            AUTH_RETIRED_MEMBER_HANDLE_DEFINITIONS,
             CONTENT_SCHEMA_DEFINITIONS,
             *(
                 statement + ";"
@@ -1189,11 +1191,12 @@ def test_graph_retrieval_key_columns_are_versioned_and_indexed() -> None:
         assert f"DEFINE FIELD IF NOT EXISTS {field} ON entity TYPE option<array<string>>" in (
             NODE_DEFINITIONS
         )
-    # The `.*` is the contract, not a detail. On SurrealDB 3.2.3 an index on the
-    # bare array field turns the arm's CONTAINSANY into a full table scan, and
-    # turns a bare equality into zero rows unless the WHERE clause happens to
-    # carry a second predicate. Dropping the suffix would leave every test green
-    # while the lane scanned the table.
+    # The `.*` is what lets a planner serve a key lookup from this index: on
+    # the bare array field a CONTAINSANY scans the table and a bare equality
+    # matches nothing. SurrealDB 4.0.1 adds a `= NONE` branch to that lookup
+    # that reads every row without keys, so the exact-key lane scans with
+    # ANYINSIDE until the planner drops the branch; the definition stays so the
+    # index read can come back without a migration.
     assert (
         "DEFINE INDEX OVERWRITE idx_entity_retrieval_keys "
         "ON entity FIELDS retrieval_keys_normalized.*" in migration_sql
@@ -1638,6 +1641,22 @@ async def test_content_bootstrap_applies_ingestion_migration_from_v7() -> None:
     )
     assert any("idx_raw_captures_org_dedupe" in statement for statement in client.calls)
     assert any("idx_raw_captures_embedding" in statement for statement in client.calls)
+
+
+@pytest.mark.asyncio
+async def test_content_bootstrap_adds_artifacts_and_continuity_from_v62() -> None:
+    client = _RecordingSchemaClient(schema_version=62)
+
+    await bootstrap_content_schema(client)  # type: ignore[arg-type]
+
+    assert client.schema_version == CONTENT_SCHEMA_CURRENT_VERSION
+    migration = next(m for m in _content_schema_migrations(url="") if m.version == 63)
+    for table in ("artifact_revisions", "continuity_subjects"):
+        assert table in CONTENT_TABLES
+        definition = f"DEFINE TABLE IF NOT EXISTS {table} SCHEMAFULL;"
+        assert definition in CONTENT_SCHEMA_DEFINITIONS
+        assert definition in migration.statements
+        assert any(definition in statement for statement in client.calls)
 
 
 @pytest.mark.asyncio

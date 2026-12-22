@@ -10,7 +10,7 @@ Four long-running containers plus a one-shot volume initializer (`surreal-init`)
 
 | Container   | Source                                              | Purpose                        |
 | ----------- | --------------------------------------------------- | ------------------------------ |
-| `surrealdb` | `surrealdb/surrealdb:v4.0.0`                        | Graph, content, and auth store |
+| `surrealdb` | `surrealdb/surrealdb:v4.0.1`                        | Graph, content, and auth store |
 | `backend`   | `ghcr.io/hyperb1iss/sibyl-api`                      | FastAPI + MCP server           |
 | `frontend`  | `ghcr.io/hyperb1iss/sibyl-web`                      | Next.js web UI                 |
 | `caddy`     | built from `caddy:2` with the Cloudflare DNS module | TLS + path routing             |
@@ -39,13 +39,13 @@ provisions a host end to end:
 | Variable                        | Default                      | Purpose                                                |
 | ------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | `sibyl_domain`                  | `sibyl.example.com`          | Hostname Caddy serves                                  |
-| `sibyl_version`                 | `1.4.13`                     | ghcr.io image tag                                      |
+| `sibyl_version`                 | `1.6.0`                      | ghcr.io image tag                                      |
 | `sibyl_dir`                     | `/opt/sibyl`                 | Deployment directory                                   |
 | `sibyl_proxy_interface`         | `tailscale0`                 | Interface HTTP/HTTPS is exposed on                     |
 | `sibyl_mcp_auth_mode`           | `auto`                       | MCP bearer-token enforcement                           |
 | `sibyl_network_prefix`          | `10.47.213`                  | First three octets of the compose network's /24        |
 | `sibyl_forwarded_allow_ips`     | `10.47.213.10/32` (Caddy)    | Proxies trusted to name the client                     |
-| `sibyl_surreal_image`           | `surrealdb/surrealdb:v4.0.0` | SurrealDB server image                                 |
+| `sibyl_surreal_image`           | `surrealdb/surrealdb:v4.0.1` | SurrealDB server image                                 |
 | `sibyl_surreal_path`            | `surrealkv:///data/sibyl.db` | Store path; `rocksdb:///data/sibyl.db` for a 3.x image |
 | `sibyl_surreal_upgrade_from_3x` | `false`                      | Set `true` for the one run that converts a 3.x store   |
 
@@ -118,7 +118,7 @@ Two things must be in place before the playbook runs end to end:
   collections:
     - name: https://github.com/hyperb1iss/sibyl.git#/infra/ansible
       type: git
-      version: v1.4.13
+      version: v1.6.0
   ```
 
   ```bash
@@ -179,8 +179,12 @@ curl -sf https://<sibyl_domain>/api/health
   `rocksdb:///data/sibyl.db`. The role refuses a path that does not match the image's major, and an
   image reference without a version tag, because a 3.x server opened with `surrealkv://` serves an
   empty database beside the data; the stack's `surreal-init` checks the same pairing on every start.
-- **Backups:** schedule `surreal export` against the running stack and copy the dump off-host. The
-  graph is your memory; back it up.
+- **Backups:** the backend writes a nightly archive of auth, content and graph at 02:00 UTC and
+  keeps 30 days of them in `/opt/sibyl/state/backups` on the host. That is the same disk as the
+  store, so copy the directory off the host on a timer (`rclone copy` to any remote works); the
+  graph is your memory. [Backup and restore](../admin/backup-restore.md) covers restoring an
+  archive. Releases before 1.5.2 kept this state inside the backend container; the first run of the
+  1.5.2 role copies it to `/opt/sibyl/state` before recreating the container.
 
 ## Reference
 

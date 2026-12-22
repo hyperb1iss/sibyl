@@ -35,6 +35,24 @@ also needs that project's memory space to change its settings or members; withou
 returns 403 `api_key_memory_space_denied`. Reading settings and listing members need only the
 project binding.
 
+Team project links follow the same rule, because a link hands every team member a role on the
+project and a share of its memory. A key bound to projects can link a team to, or unlink it from,
+only those projects, named by graph id or UUID; any other project returns 403
+`project_scope_denied`. A key bound to memory spaces also needs the project's memory space to change
+a link (403 `api_key_memory_space_denied`).
+
+Team members inherit every project the team is linked to and the team's memory space, so adding or
+removing a member, or deleting the team, changes who reaches all of them. A key bound to projects
+can do it only when every project the team is linked to is inside its binding. A key bound to memory
+spaces also needs each of those projects' memory spaces and the team's own.
+
+Anything that reaches past every binding at once needs a session or a key with no project or
+memory-space binding. That covers organization members, roles and invitations, accepting an
+invitation, creating, switching, renaming or deleting an organization, creating or revoking API
+keys, account updates through `PATCH /api/auth/me`, and backups, restore and organization-wide
+backfills. A bound key gets 403 `api_key_scope_denied` for these, the same refusal bot management
+gives.
+
 ### Deleted scope targets and upgrades
 
 Deleting a bound project or memory space removes that grant. The key keeps its restriction,

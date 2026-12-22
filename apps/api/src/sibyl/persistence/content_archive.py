@@ -21,8 +21,10 @@ from sibyl_core.backends.surreal.records import (
 )
 from sibyl_core.backends.surreal.schema_embedding_states import REOPEN_EMBEDDING_STATES
 from sibyl_core.backends.surreal.schema_invariants import (
+    convert_declared_fields,
     drop_undeclared_fields as _drop_undeclared_fields,
     fetch_declared_fields,
+    fetch_restore_fields,
 )
 from sibyl_core.embeddings.provenance import mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
@@ -43,12 +45,27 @@ from sibyl_core.migrate.archive_stream import (
 
 log = structlog.get_logger()
 
-CONTENT_ARCHIVE_VERSION = "2.3"
-_INTEGRITY_ARCHIVE_VERSIONS = {"2.0", "2.1", "2.2", CONTENT_ARCHIVE_VERSION}
+CONTENT_ARCHIVE_VERSION = "2.4"
+_INTEGRITY_ARCHIVE_VERSIONS = {"2.0", "2.1", "2.2", "2.3", CONTENT_ARCHIVE_VERSION}
 _VALIDATION_ARCHIVE_TABLES = frozenset(
     {"memory_validation_executions", "memory_validation_attempts"}
 )
 _DREAM_ARCHIVE_TABLES = frozenset({"dream_source_checkpoints", "dream_source_cursors"})
+# sibylnet channel history, carried from content archive 2.4 on. Messages are
+# kept forever, so an archive that predates them never wipes them either.
+_NET_ARCHIVE_TABLES = frozenset({"net_messages", "net_threads"})
+_PRE_NET_ARCHIVE_VERSIONS = frozenset({"1.0", "2.0", "2.1", "2.2", "2.3"})
+_ARTIFACT_AND_CONTINUITY_TABLES = ("artifact_revisions", "continuity_subjects")
+_NET_DATETIME_FIELDS = {
+    "net_messages": ("created_at",),
+    "net_threads": (
+        "first_message_at",
+        "last_message_at",
+        "reflected_through",
+        "reflection_claimed_at",
+        "updated_at",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -258,16 +275,86 @@ _CONTENT_ARCHIVE_TABLE_SPECS += tuple(
         delete_all_sql=f"DELETE {name};",
         create_sql=f"CREATE {name} CONTENT $record;",
     )
-    for name in ("memory_validation_executions", "memory_validation_attempts")
+    for name in (
+        "memory_validation_executions",
+        "memory_validation_attempts",
+        *_ARTIFACT_AND_CONTINUITY_TABLES,
+    )
+)
+
+# A thread lives at a record keyed by the hash of its organization, channel
+# and thread, the key every post upserts. A restore computes that key from
+# the row's own fields, never from an archived one, so the next post lands on
+# the restored row even when the archive predates the stored thread_key.
+_NET_THREAD_RECORD = (
+    "type::record(string::concat('net_threads:', crypto::sha256("
+    "type::string([$record.organization_id, $record.channel, $record.thread]))))"
+)
+# A thread already in the destination keeps its later watermark and its pin:
+# an older archive never rolls distillation back. Counts, first and last
+# times and the pending mark are recomputed from the messages present once
+# every row has landed (see _reconcile_restored_threads).
+_NET_THREAD_MERGE = f"""
+LET $thread = {_NET_THREAD_RECORD};
+LET $current = (SELECT * FROM $thread)[0];
+IF $current = NONE {{
+    CREATE $thread CONTENT $record;
+}} ELSE {{
+    LET $archived_ns = $record.reflected_through_ns ?? -1;
+    LET $current_ns = $current.reflected_through_ns ?? -1;
+    LET $archived_later = $archived_ns > $current_ns
+        OR ($archived_ns = $current_ns
+            AND ($record.reflected_through_uuid ?? '') > ($current.reflected_through_uuid ?? ''));
+    IF $archived_later {{
+        UPDATE $thread SET
+            reflected_through = $record.reflected_through,
+            reflected_through_ns = $record.reflected_through_ns,
+            reflected_through_uuid = $record.reflected_through_uuid,
+            reflection_source_id = $record.reflection_source_id,
+            reflection_skipped = $record.reflection_skipped ?? [],
+            project_id = project_id ?? $record.project_id
+        RETURN NONE;
+    }} ELSE {{
+        UPDATE $thread SET project_id = project_id ?? $record.project_id RETURN NONE;
+    }};
+}};
+"""  # noqa: S608
+_CONTENT_ARCHIVE_TABLE_SPECS += (
+    ContentArchiveTableSpec(
+        name="net_messages",
+        source_identity_field="id",
+        target_identity_field="uuid",
+        select_sql="SELECT * FROM net_messages ORDER BY id ASC;",
+        delete_by_identity_sql="DELETE net_messages WHERE uuid = $identity;",
+        delete_all_sql="DELETE net_messages;",
+        create_sql="CREATE net_messages CONTENT $record;",
+    ),
+    ContentArchiveTableSpec(
+        name="net_threads",
+        source_identity_field="thread_key",
+        target_identity_field="thread_key",
+        select_sql="SELECT * FROM net_threads ORDER BY id ASC;",
+        delete_by_identity_sql=f"DELETE {_NET_THREAD_RECORD};",
+        delete_all_sql="DELETE net_threads;",
+        create_sql=f"CREATE {_NET_THREAD_RECORD} CONTENT $record;",
+    ),
 )
 
 CONTENT_ARCHIVE_TABLES = tuple(spec.name for spec in _CONTENT_ARCHIVE_TABLE_SPECS)
 _CONTENT_ARCHIVE_TABLES_BY_NAME = {spec.name: spec for spec in _CONTENT_ARCHIVE_TABLE_SPECS}
 _BACKUP_ARCHIVE_TABLES = frozenset({"backup_settings", "backups"})
 _GLOBAL_CONTENT_ARCHIVE_TABLES = frozenset({"system_settings", "telemetry_rollups"})
+# Artifact retry receipts refer to immutable revisions. Retain both sides,
+# and refuse a conflicting archive rather than undo a visibility change.
+_ARTIFACT_HISTORY = ("api_idempotency_records", "artifact_revisions")
 _RETAINED_OPERATION_TABLES = _VALIDATION_ARCHIVE_TABLES | frozenset(
-    {"eval_attempts", "eval_consolidations", "api_idempotency_records"}
+    {"eval_attempts", "eval_consolidations", *_ARTIFACT_HISTORY}
 )
+_CHECKED_HISTORY_TABLES = _RETAINED_OPERATION_TABLES | {"continuity_subjects"}
+# Tables whose archived values are restored as they are: a message body or a
+# thread name that reads like a timestamp stays text. Their datetimes are
+# converted by name (see _exact_instants).
+_RAW_VALUE_TABLES = _RETAINED_OPERATION_TABLES | _NET_ARCHIVE_TABLES
 _CONTENT_RELATION_ARCHIVE_TABLES = frozenset(
     {"derived_from", "chunk_of", "supersedes", "extracted_into"}
 )
@@ -429,6 +516,66 @@ def _deserialize_value(value: object) -> object:
     return value
 
 
+def _restore_value_types(
+    spec: ContentArchiveTableSpec, row: Mapping[str, object], record: dict[str, object]
+) -> None:
+    """Give the values JSON cannot type their store types back."""
+    if spec.name == "document_chunks":
+        record["embedding"] = _deserialize_vector(record.get("embedding"))
+        # Archives from before chunk stamps carry vectors of unknown origin.
+        mark_unverified_vector(record, has_vector=bool(record.get("embedding")))
+    elif spec.name in _NET_ARCHIVE_TABLES:
+        # A missing thread is the threadless one, as the schema defaults it;
+        # the thread's record key is computed from it.
+        if not isinstance(record.get("thread"), str):
+            record["thread"] = ""
+        _exact_instants(spec, row, record)
+
+
+def _exact_instants(
+    spec: ContentArchiveTableSpec, row: Mapping[str, object], record: dict[str, object]
+) -> None:
+    """Put a sibylnet row's datetimes back to the nanosecond.
+
+    They travel as the server's own text (see ``_content_archive_projection``)
+    because a decoded datetime keeps microseconds, and the feed orders and
+    pages on created_ns, which the schema derives from created_at: rebuilt
+    from that text, every cursor issued before the backup still points
+    between the same two messages.
+    """
+    from surrealdb import Datetime
+
+    for name in _NET_DATETIME_FIELDS.get(spec.name, ()):
+        value = row.get(name)
+        if isinstance(value, str) and value:
+            record[name] = Datetime(value)
+        else:
+            record.pop(name, None)
+
+
+def _archived_record(
+    spec: ContentArchiveTableSpec, row: dict[str, object], datetimes: frozenset[str]
+) -> dict[str, object]:
+    """The row to write: archived values as they are, declared datetimes as instants.
+
+    Only fields the schema declares as datetimes are instants; text that
+    reads like one (a title, a chunk, a setting) stays text. Retained history
+    keeps every archived value and converts its own datetimes in SQL, and
+    sibylnet rows keep theirs for _exact_instants to convert by name.
+    """
+    record = {
+        key: value
+        for key, value in row.items()
+        if not (
+            spec.source_identity_field != spec.target_identity_field
+            and key == spec.source_identity_field
+        )
+    }
+    if spec.name in _RAW_VALUE_TABLES:
+        return record
+    return convert_declared_fields(record, datetimes, _deserialize_value)
+
+
 def _deserialize_vector(value: object) -> list[float] | object:
     if not isinstance(value, str):
         return value
@@ -516,6 +663,8 @@ def _normalize_content_archive_restore_row(
 
 def _content_archive_projection(spec: ContentArchiveTableSpec) -> str:
     projection = "*"
+    for name in _NET_DATETIME_FIELDS.get(spec.name, ()):
+        projection += f", IF {name} != NONE {{ type::string({name}) }} ELSE {{ NONE }} AS {name}"
     if spec.name in _RETAINED_OPERATION_TABLES:
         projection += ", type::string(created_at) AS created_at"
         if spec.name == "eval_attempts":
@@ -544,8 +693,14 @@ def _content_archive_export_query(
 _AUXILIARY_CHANGED = "archive auxiliary destination changed before restore"
 
 
-async def _plan_auxiliary_cleanup(client, organization_id: str | None) -> list:
-    """Page the auxiliary rows a clean restore wipes; relation tables go first."""
+async def _plan_auxiliary_cleanup(
+    client, organization_id: str | None, *, keep: frozenset[str] = frozenset()
+) -> list:
+    """Page the auxiliary rows a clean restore wipes; relation tables go first.
+
+    Tables in ``keep`` are left alone: the archive did not capture them, so
+    wiping them would lose rows it cannot put back.
+    """
     from sibyl_core.services.source_archive_store import plan_cleanup
 
     wipe_specs = sorted(
@@ -553,6 +708,7 @@ async def _plan_auxiliary_cleanup(client, organization_id: str | None) -> list:
             spec
             for spec in _CONTENT_ARCHIVE_TABLE_SPECS
             if spec.name != "raw_captures"
+            and spec.name not in keep
             and spec.name not in _RETAINED_OPERATION_TABLES
             and spec.name not in _DREAM_ARCHIVE_TABLES
             and (organization_id is None or spec.name not in _GLOBAL_CONTENT_ARCHIVE_TABLES)
@@ -560,8 +716,9 @@ async def _plan_auxiliary_cleanup(client, organization_id: str | None) -> list:
         key=lambda spec: spec.name not in _CONTENT_RELATION_ARCHIVE_TABLES,
     )
     pages = []
+    by_table: dict[str, list] = {}
     for spec in wipe_specs:
-        pages += await plan_cleanup(
+        by_table[spec.name] = await plan_cleanup(
             client.execute_query,
             spec.name,
             organization_field="organization_id",
@@ -569,7 +726,30 @@ async def _plan_auxiliary_cleanup(client, organization_id: str | None) -> list:
             keep=lambda _identity: False,
             **({} if organization_id is None else {"organization_id": organization_id}),
         )
+    for spec in wipe_specs:
+        if spec.name not in _NET_ARCHIVE_TABLES:
+            pages += by_table[spec.name]
+    # Channels are wiped last and threads first, in one page: a post or a
+    # distillation pass changes only thread rows (messages never change), so
+    # a clean restore racing one is refused before it deletes any message,
+    # and the channels stay exactly as they were.
+    threads = list(by_table.get("net_threads", []))
+    if threads:
+        pages.append(await _single_cleanup_page(client, threads))
+    pages += by_table.get("net_messages", [])
     return pages
+
+
+async def _single_cleanup_page(client, pages: list):
+    """One cleanup page, deleted in one transaction, holding every row of ``pages``."""
+    from sibyl_core.services.source_archive_store import CleanupPage, cleanup_digest
+
+    records = [record for page in pages for record in page.records]
+    return CleanupPage(
+        records=records,
+        digest=await cleanup_digest(client.execute_query, records),
+        keys=[key for page in pages for key in page.keys],
+    )
 
 
 @dataclass(frozen=True)
@@ -637,11 +817,16 @@ def _check_revoked_history_sources(
                 raise ValueError("Validation archive source was revoked")
 
 
-async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow]) -> None:
+async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow], *, clean: bool) -> None:
     """Refuse, before any write, an archive row that conflicts with retained history."""
     from sibyl_core.services.source_archive_store import restore_batches
 
-    for batch in restore_batches([row for row in rows if row.check is not None]):
+    checks = [
+        row
+        for row in rows
+        if row.check is not None and not (clean and row.table == "continuity_subjects")
+    ]
+    for batch in restore_batches(checks):
         parameters: dict[str, object] = {}
         for row in batch:
             parameters.update(row.parameters)
@@ -657,13 +842,14 @@ async def _export_surreal_content_archive_payload(
 
     try:
         org_id = str(organization_id) if organization_id is not None else None
+        history = await _read_artifact_history(client, org_id)
         for spec in _CONTENT_ARCHIVE_TABLE_SPECS:
             query = _content_archive_export_query(spec, org_id)
             if query is None:
                 tables[spec.name] = []
                 row_counts[spec.name] = 0
                 continue
-            rows = await _read_content_table(client, spec, query)
+            rows = await _read_content_table(client, spec, query, history)
             tables[spec.name] = rows
             row_counts[spec.name] = len(rows)
         from sibyl_core.memory_pipeline.observations import SourceKind
@@ -705,11 +891,39 @@ async def _export_surreal_content_archive_payload(
     }
 
 
+async def _read_artifact_history(
+    client: SurrealContentClient, organization_id: str | None
+) -> dict[str, list[dict[str, object]]]:
+    """Without a paged snapshot, read revisions and their retry receipts in one statement."""
+    fields = []
+    params = {}
+    for name in _ARTIFACT_HISTORY:
+        spec = _CONTENT_ARCHIVE_TABLES_BY_NAME[name]
+        query = _content_archive_export_query(spec, organization_id)
+        assert query is not None
+        statement, bindings = query
+        params.update(bindings)
+        fields.append(f"{name}: ({statement.removesuffix(';')})")
+    sql = "RETURN {" + ", ".join(fields) + "};"
+    result = _unwrap_return(await client.execute_query(sql, **params))
+    if not isinstance(result, dict) or not all(
+        isinstance(result.get(name), list) for name in _ARTIFACT_HISTORY
+    ):
+        raise ValueError("Invalid artifact history snapshot")
+    return {
+        name: _content_export_rows(_CONTENT_ARCHIVE_TABLES_BY_NAME[name], result[name])
+        for name in _ARTIFACT_HISTORY
+    }
+
+
 async def _read_content_table(
     client: SurrealContentClient,
     spec: ContentArchiveTableSpec,
     query: tuple[str, dict[str, object]],
+    history: dict[str, list[dict[str, object]]] | None = None,
 ) -> list[dict[str, object]]:
+    if history is not None and spec.name in history:
+        return history.pop(spec.name)
     statement, params = query
     result = await client.execute_query(statement, **params)
     error = _query_error(result)
@@ -858,12 +1072,15 @@ async def capture_content_archive(*, organization_id: str, workdir: Path) -> Con
             reader = PageReader(execute) if execute is not None else None
             if reader is None:
                 capture.unpaged_scheme = client.url_scheme
+                history = await _read_artifact_history(client, organization_id)
             for spec in _CONTENT_ARCHIVE_TABLE_SPECS:
                 query = _content_archive_export_query(spec, organization_id)
                 if query is None or spec.name in {"raw_captures", "memory_validation_executions"}:
                     continue
                 if reader is None:
-                    capture.add_table_rows(spec, await _read_content_table(client, spec, query))
+                    capture.add_table_rows(
+                        spec, await _read_content_table(client, spec, query, history)
+                    )
                     continue
                 async for page in reader.pages(
                     spec.name,
@@ -898,6 +1115,16 @@ async def capture_content_archive(*, organization_id: str, workdir: Path) -> Con
     return capture
 
 
+def _uncaptured_tables(version: object, tables: Mapping[str, object]) -> frozenset[str]:
+    """A clean restore can only replace tables its archive captured."""
+    if version in _PRE_NET_ARCHIVE_VERSIONS:
+        return _NET_ARCHIVE_TABLES.union(_ARTIFACT_AND_CONTINUITY_TABLES)
+    # Early 2.4 archives predate both tables. A partial pair fails validation.
+    if not any(name in tables for name in _ARTIFACT_AND_CONTINUITY_TABLES):
+        return frozenset(_ARTIFACT_AND_CONTINUITY_TABLES)
+    return frozenset()
+
+
 def _prepare_content_source_integrity(payload, tables, organization_id):
     """Validate source scope and translate legacy content before cleanup starts."""
     from sibyl_core.memory_pipeline.observations import SourceKind
@@ -909,16 +1136,25 @@ def _prepare_content_source_integrity(payload, tables, organization_id):
         required -= _DREAM_ARCHIVE_TABLES
     if version in {"2.0", "2.1"}:
         required -= _VALIDATION_ARCHIVE_TABLES
+    required -= _uncaptured_tables(version, tables)
     if version in _INTEGRITY_ARCHIVE_VERSIONS and required - set(tables):
         raise ValueError("current content archive is missing required tables")
-    if version not in {"2.1", "2.2", CONTENT_ARCHIVE_VERSION} and any(
+    if version not in {"2.1", "2.2", "2.3", CONTENT_ARCHIVE_VERSION} and any(
         tables.get(name) for name in _DREAM_ARCHIVE_TABLES
     ):
         raise ValueError("dream checkpoints require content archive 2.1")
-    if version not in {"2.2", CONTENT_ARCHIVE_VERSION} and any(
+    if version not in {"2.2", "2.3", CONTENT_ARCHIVE_VERSION} and any(
         tables.get(name) for name in _VALIDATION_ARCHIVE_TABLES
     ):
         raise ValueError("validation history requires content archive 2.2")
+    if version in _PRE_NET_ARCHIVE_VERSIONS and any(
+        tables.get(name) for name in _NET_ARCHIVE_TABLES
+    ):
+        raise ValueError("sibylnet history requires content archive 2.4")
+    if version in _PRE_NET_ARCHIVE_VERSIONS and any(
+        tables.get(name) for name in _ARTIFACT_AND_CONTINUITY_TABLES
+    ):
+        raise ValueError("artifacts and continuity require content archive 2.4")
     for table, rows in tables.items():
         if table not in CONTENT_ARCHIVE_TABLES or not isinstance(rows, list):
             raise ValueError("content archive has an unknown or malformed table")
@@ -1038,17 +1274,32 @@ async def _filter_legacy_source_fields(client, integrity, scope):
     ), dropped_fields
 
 
-def _existing_rows_sql(spec: ContentArchiveTableSpec) -> str:
+# Every identity filter in a row's statement names the row's own client
+# parameter. SurrealDB 4.0 plans a statement before it runs, and a DELETE
+# whose filter operand is bound inside the batch (a block LET or a FOR
+# variable) scans the whole table: 72.8 s for 200 deletes over 4,000 rows on
+# 4.0.1, against 0.65 s with a client parameter. With 6,000 document chunks
+# the content restore went quadratic, each batch slower by about 4 s.
+def _existing_rows_sql(spec: ContentArchiveTableSpec, identity: str) -> str:
     return (
         f"LET $existing = SELECT * OMIT id FROM {spec.name} "  # noqa: S608
-        f"WHERE {spec.target_identity_field} = $identity;\n"
+        f"WHERE {spec.target_identity_field} = {identity};\n"
     )
+
+
+def _delete_by_identity_sql(spec: ContentArchiveTableSpec, identity: str) -> str:
+    return spec.delete_by_identity_sql.replace("$identity", identity)
 
 
 def _retained_comparison(
     spec: ContentArchiveTableSpec, record: dict[str, object], *, legacy: bool
 ) -> tuple[str, str]:
     """The record conversion and the test that it differs from retained history."""
+    if spec.name == "continuity_subjects":
+        # The version and evidence carry identity. JSON round trips can truncate updated_at.
+        return "", (
+            "(SELECT * OMIT updated_at FROM $existing) != (SELECT * OMIT updated_at FROM [$record])"
+        )
     fields = ["created_at"] + (
         ["admitted_at"] if spec.name == "eval_attempts" and "admitted_at" in record else []
     )
@@ -1080,10 +1331,14 @@ def _auxiliary_restore_statement(
     organization_id: str | None,
     record: dict[str, object],
     *,
+    identity: str,
     legacy: bool = False,
 ) -> str:
-    """Preserve operation history and reject foreign identities in the same transaction."""
-    existing = _existing_rows_sql(spec)
+    """Preserve operation history and reject foreign identities in the same transaction.
+
+    ``identity`` names the client parameter holding the row's identity.
+    """
+    existing = _existing_rows_sql(spec, identity)
     ownership_guard = ""
     if organization_id is not None:
         ownership_guard = (
@@ -1096,15 +1351,17 @@ def _auxiliary_restore_statement(
 
         return existing + ownership_guard + archive_dream_restore_statement(spec.name, record)
     conversion = ""
-    if spec.name in _RETAINED_OPERATION_TABLES:
+    if spec.name in _CHECKED_HISTORY_TABLES:
         conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
         write = (
             f"IF array::len($existing) = 0 {{ {spec.create_sql} }} ELSE {{ "
             f"IF {comparison} {{ "
             "THROW 'archive conflicts with retained operation history'; }; };\n"
         )
+    elif spec.name == "net_threads":
+        write = _NET_THREAD_MERGE
     else:
-        write = f"{spec.delete_by_identity_sql}\n{spec.create_sql}\n"
+        write = f"{_delete_by_identity_sql(spec, identity)}\n{spec.create_sql}\n"
     if spec.name in _VALIDATION_ARCHIVE_TABLES:
         from sibyl_core.services.validation_execution import validation_archive_guard
 
@@ -1113,7 +1370,7 @@ def _auxiliary_restore_statement(
 
 
 def _auxiliary_history_check(
-    spec: ContentArchiveTableSpec, record: dict[str, object], *, legacy: bool
+    spec: ContentArchiveTableSpec, record: dict[str, object], *, identity: str, legacy: bool
 ) -> str | None:
     """Read-only form of the write's conflict with history the destination keeps.
 
@@ -1121,13 +1378,13 @@ def _auxiliary_history_check(
     write. The validation and dream source checks read restored captures and
     stay with the write.
     """
-    existing = _existing_rows_sql(spec)
+    existing = _existing_rows_sql(spec, identity)
     if spec.name == "dream_source_checkpoints":
         return (
             existing + "IF array::len($existing) > 0 AND $existing != [$record] { "
             "THROW 'Dream archive conflicts with retained stage'; };"
         )
-    if spec.name not in _RETAINED_OPERATION_TABLES:
+    if spec.name not in _CHECKED_HISTORY_TABLES:
         return None
     conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
     return (
@@ -1146,6 +1403,174 @@ def _ordered_validation_history(rows):
         normalize_legacy_dependencies(rows),
         key=lambda row: (len(row.get("dependency_ids", [])), row["uuid"]),
     )
+
+
+def _unwrap_return(result: object) -> object:
+    while isinstance(result, dict) and "result" in result and len(result) <= 3:
+        result = result["result"]
+    return result
+
+
+async def _net_thread_keys(client, rows: list[object]) -> list[str | None]:
+    """Each archived thread's record key, computed by the server from its own fields."""
+    keys: list[str | None] = [None] * len(rows)
+    named = [
+        (position, row)
+        for position, row in enumerate(rows)
+        if isinstance(row, dict)
+        and isinstance(row.get("organization_id"), str)
+        and isinstance(row.get("channel"), str)
+        and isinstance(row.get("thread") or "", str)
+    ]
+    for start in range(0, len(named), _THREAD_BATCH):
+        chunk = named[start : start + _THREAD_BATCH]
+        params: dict[str, object] = {}
+        for number, (_, row) in enumerate(chunk):
+            params.update(
+                {
+                    f"organization_{number}": row["organization_id"],
+                    f"channel_{number}": row["channel"],
+                    f"thread_{number}": row.get("thread") or "",
+                }
+            )
+        keys_sql = ", ".join(
+            f"crypto::sha256(type::string([$organization_{n}, $channel_{n}, $thread_{n}]))"
+            for n in range(len(chunk))
+        )
+        computed = _unwrap_return(await client.execute_query(f"RETURN [{keys_sql}];", **params))
+        if not isinstance(computed, list) or len(computed) != len(chunk):
+            raise TypeError("thread key computation returned an invalid shape")
+        for (position, _), key in zip(chunk, computed, strict=True):
+            keys[position] = str(key)
+    return keys
+
+
+_THREAD_BATCH = 50
+_TALLY_SCOPE = (
+    "FROM net_messages WITH INDEX net_message_org_channel_thread_ns "
+    "WHERE organization_id = $organization_{n} AND channel = $channel_{n} "
+    "AND thread = $thread_{n}"
+)
+_TALLY_THREAD = (
+    "type::record(string::concat('net_threads:', crypto::sha256("
+    "type::string([$organization_{n}, $channel_{n}, $thread_{n}]))))"
+)
+
+
+def _tally_sql(number: int) -> tuple[str, str]:
+    """One thread's state and message tally: a LET and the object it returns."""
+    scope = _TALLY_SCOPE.format(n=number)
+    state = f"$state_{number}"
+    mark_ns = f"({state}.reflected_through_ns ?? -1)"
+    mark_uuid = f"({state}.reflected_through_uuid ?? '')"
+    oldest = "ORDER BY created_ns ASC, uuid ASC LIMIT 1"
+    let = (
+        f"LET {state} = (SELECT message_count, reflected_through_ns, reflected_through_uuid "  # noqa: S608
+        f"FROM {_TALLY_THREAD.format(n=number)})[0];"
+    )
+    # Ordered fields stay in the projection: SurrealDB 3 refuses ORDER BY on
+    # a field the SELECT leaves out.
+    tally = (
+        f"{{ state: {state}, count: count((SELECT VALUE uuid {scope})), "
+        f"first: type::string((SELECT created_at, created_ns, uuid {scope} {oldest})[0].created_at), "
+        f"last: type::string((SELECT created_at, created_ns, uuid {scope} "
+        "ORDER BY created_ns DESC, uuid DESC LIMIT 1)[0].created_at), "
+        f"pin: (SELECT project_id, created_ns, uuid {scope} AND project_id != NONE "
+        f"{oldest})[0].project_id, "
+        f"later: count((SELECT VALUE uuid {scope} AND created_ns = {mark_ns} "
+        f"AND uuid > {mark_uuid})) + count((SELECT VALUE uuid {scope} "
+        f"AND created_ns > {mark_ns})) }}"
+    )
+    return let, tally
+
+
+# The recount commutes with posts: it adds the difference between the
+# messages the tally counted and the count the row showed in the same read,
+# so a post landing in between keeps its own increment, and a row that moved
+# since the tally stays pending. Assignments apply in order, so the ones that
+# read message_count come before the one that changes it. Only the row itself
+# is read inside the write.
+_RECOUNT_THREAD = (
+    f"UPSERT {_TALLY_THREAD.format(n='0')} SET "
+    "organization_id = $organization_0, channel = $channel_0, thread = $thread_0, "
+    "reflection_pending = $pending OR (message_count ?? 0) != $seen, "
+    "last_message_at = IF (message_count ?? 0) = $seen { $last } "
+    "ELSE { time::max([$last, last_message_at ?? $last]) }, "
+    "first_message_at = $first, "
+    "project_id = project_id ?? $pin, "
+    "message_count = (message_count ?? 0) + $delta "
+    "RETURN NONE;"
+)
+
+
+async def _reconcile_restored_threads(client, restores: list[_AuxiliaryRow]) -> None:
+    """Make every thread a restore touched agree with the messages it now holds.
+
+    A merge keeps messages newer than the archive and the later of two
+    watermarks, so the counts, first and last times and the pending mark are
+    recomputed here, after every row landed: a thread with any message past
+    its watermark is pending and offered to distillation again, one without
+    is not. A thread whose messages arrived without a thread row gets one.
+    Each thread is tallied in one read and written once with a recount that
+    commutes with posts (see _RECOUNT_THREAD), so a post racing the restore
+    never leaves a wrong count behind.
+    """
+    from surrealdb import Datetime
+
+    threads = sorted(
+        {
+            (
+                str(row.record.get("organization_id")),
+                str(row.record.get("channel")),
+                str(row.record.get("thread") or ""),
+            )
+            for row in restores
+            if row.table in _NET_ARCHIVE_TABLES
+        }
+    )
+    for start in range(0, len(threads), _THREAD_BATCH):
+        chunk = threads[start : start + _THREAD_BATCH]
+        params: dict[str, object] = {}
+        lets, tallies = [], []
+        for number, (organization, channel, thread) in enumerate(chunk):
+            params.update(
+                {
+                    f"organization_{number}": organization,
+                    f"channel_{number}": channel,
+                    f"thread_{number}": thread,
+                }
+            )
+            let, tally = _tally_sql(number)
+            lets.append(let)
+            tallies.append(tally)
+        result = _unwrap_return(
+            await client.execute_query(
+                f"RETURN {{ {' '.join(lets)} RETURN [{', '.join(tallies)}]; }};", **params
+            )
+        )
+        if not isinstance(result, list) or len(result) != len(chunk):
+            raise TypeError("thread tally returned an invalid shape")
+        for (organization, channel, thread), tally in zip(chunk, result, strict=True):
+            count = int(tally.get("count") or 0)
+            if count == 0:
+                continue
+            state = tally.get("state")
+            seen = int(state.get("message_count") or 0) if isinstance(state, dict) else 0
+            # A pin only applies to a named thread, and only to a row that has none.
+            pin = {"pin": tally["pin"]} if thread and tally.get("pin") else {}
+            await client.execute_query(
+                _RECOUNT_THREAD,
+                organization_0=organization,
+                channel_0=channel,
+                thread_0=thread,
+                first=Datetime(str(tally["first"])),
+                last=Datetime(str(tally["last"])),
+                # A thread row this restore had to create starts pending.
+                pending=int(tally.get("later") or 0) > 0 or not isinstance(state, dict),
+                seen=seen,
+                delta=count - seen,
+                **pin,
+            )
 
 
 async def _prepare_auxiliary_content_restore(client, tables, organization_id, *, legacy=False):
@@ -1172,9 +1597,10 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
             except ValueError as exc:
                 errors.append(f"{spec.name} invalid archive row ({type(exc).__name__})")
                 continue
-        declared = await fetch_declared_fields(client.execute_query, spec.name)
+        declared, datetimes = await fetch_restore_fields(client.execute_query, spec.name)
+        thread_keys = await _net_thread_keys(client, rows) if spec.name == "net_threads" else None
         tables_restored += 1
-        for row in rows:
+        for position, row in enumerate(rows):
             if not isinstance(row, dict):
                 errors.append(f"{spec.name} row payload must be an object")
                 continue
@@ -1183,7 +1609,8 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
                 {str(key): value for key, value in row.items()},
             )
             identity = str(
-                normalized_row.get(spec.source_identity_field)
+                (thread_keys[position] if thread_keys is not None else None)
+                or normalized_row.get(spec.source_identity_field)
                 or normalized_row.get(spec.target_identity_field)
                 or ""
             ).strip()
@@ -1191,24 +1618,12 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
                 errors.append(f"{spec.name} row is missing {spec.source_identity_field}")
                 continue
 
-            record = {
-                key: (
-                    value if spec.name in _RETAINED_OPERATION_TABLES else _deserialize_value(value)
-                )
-                for key, value in normalized_row.items()
-                if not (
-                    spec.source_identity_field != spec.target_identity_field
-                    and key == spec.source_identity_field
-                )
-            }
+            record = _archived_record(spec, normalized_row, datetimes)
             if legacy and spec.name == "eval_consolidations":
                 record.setdefault("admission_bindings", [])
             elif legacy and spec.name == "api_idempotency_records":
                 record.setdefault("response_body", {})
-            if spec.name == "document_chunks":
-                record["embedding"] = _deserialize_vector(record.get("embedding"))
-                # Archives from before chunk stamps carry vectors of unknown origin.
-                mark_unverified_vector(record, has_vector=bool(record.get("embedding")))
+            _restore_value_types(spec, normalized_row, record)
             record[spec.target_identity_field] = identity
             record, dropped = _drop_undeclared_fields(record, declared)
             if dropped:
@@ -1220,19 +1635,19 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
             if spec.name == "eval_attempts" and record.get("admitted_at") is None:
                 record.pop("admitted_at", None)
             index = rows_restored
+            identity_parameter = f"$archive_identity_{index}"
             try:
                 statement = _auxiliary_restore_statement(
-                    spec, organization_id, record, legacy=legacy
+                    spec, organization_id, record, identity=identity_parameter, legacy=legacy
                 )
             except ValueError as exc:
                 if len(errors) < 50:
                     errors.append(f"{spec.name} invalid archive row ({type(exc).__name__})")
                 continue
-            bind = (
-                f"FOR $archive_once IN [true] {{ LET $record = $archive_record_{index}; "
-                f"LET $identity = $archive_identity_{index}; "
+            bind = f"FOR $archive_once IN [true] {{ LET $record = $archive_record_{index}; "
+            check = _auxiliary_history_check(
+                spec, record, identity=identity_parameter, legacy=legacy
             )
-            check = _auxiliary_history_check(spec, record, legacy=legacy)
             restores.append(
                 _AuxiliaryRow(
                     table=spec.name,
@@ -1262,6 +1677,7 @@ async def _restore_content_sources_and_rows(
     organization_id: str | None,
     clean: bool,
     global_scope: bool,
+    keep: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Plan the content restore, then write it in bounded transactions.
 
@@ -1291,9 +1707,9 @@ async def _restore_content_sources_and_rows(
     )
     if organization_id is not None:
         await _check_auxiliary_ownership(client, auxiliary_restores, organization_id)
-    await _check_auxiliary_history(client, auxiliary_restores)
+    await _check_auxiliary_history(client, auxiliary_restores, clean=clean)
     _check_revoked_history_sources(plan.conflicts, auxiliary_restores)
-    cleanup = await _plan_auxiliary_cleanup(client, organization_id) if clean else []
+    cleanup = await _plan_auxiliary_cleanup(client, organization_id, keep=keep) if clean else []
     # Each auxiliary row deletes and recreates, or creates beside, the rows
     # sharing its identity; any other row on one of its unique keys collides.
     vacated = plan.vacated | {key for page in cleanup for key in page.keys}
@@ -1324,6 +1740,7 @@ async def _restore_content_sources_and_rows(
             await client.execute_query(
                 f"BEGIN TRANSACTION;\n{statements}\nCOMMIT TRANSACTION;", **parameters
             )
+        await _reconcile_restored_threads(client, auxiliary_restores)
     except Exception as exc:
         raise RuntimeError(interrupted_restore(exc)) from exc
     return plan.restored, plan.conflicts
@@ -1398,6 +1815,7 @@ async def restore_content_archive_payload(
                 organization_id=organization_id,
                 clean=clean,
                 global_scope=global_scope,
+                keep=_uncaptured_tables(payload.get("version", "1.0"), tables),
             )
         except Exception as exc:
             return ContentArchiveRestoreResult(

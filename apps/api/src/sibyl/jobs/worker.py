@@ -10,6 +10,7 @@ This is the worker entrypoint. Job implementations are in:
 - source_imports.py: import_source_archive, drain_source_import
 - raw_promotion.py: promote_raw_captures
 - raw_changefeed.py: poll_raw_capture_changefeed, poll_all_raw_capture_changefeeds
+- net.py: distill_idle_net_threads
 """
 
 import time
@@ -22,11 +23,12 @@ from arq.connections import RedisSettings
 from arq.cron import cron
 from arq.jobs import Job
 
+from sibyl.backup_archives import SHARED_ARCHIVE_STORE_REMEDIATION, backup_archives_shared
 from sibyl.config import settings
 
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
-from sibyl.jobs.consolidation import consolidate_all_orgs, consolidate_org, priority_decay
+from sibyl.jobs.consolidation import priority_decay, priority_decay_all_orgs
 from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
@@ -40,6 +42,7 @@ from sibyl.jobs.entities import (
 from sibyl.jobs.expiry import expire_time_boxed_captures
 from sibyl.jobs.lifecycle_repair import repair_lifecycle_all_orgs
 from sibyl.jobs.memory_extraction import extract_memory_entities
+from sibyl.jobs.net import distill_idle_net_threads
 from sibyl.jobs.operational_distillation import distill_operational_experience_notes
 from sibyl.jobs.privacy import purge_due_deleted_personal_memories
 from sibyl.jobs.probes import replay_memory_probes, replay_memory_probes_all_orgs
@@ -269,7 +272,16 @@ def get_schedule_specs() -> list[ScheduleSpec]:
     """Build the schedule definitions shared by Redis and local runtimes."""
     schedule_specs: list[ScheduleSpec] = []
 
-    if settings.backup_enabled:
+    if settings.backup_enabled and not backup_archives_shared():
+        log.warning(
+            "scheduled_backups_off_without_shared_archive_store",
+            message=(
+                "Scheduled backups are off: with Redis coordination every API and worker "
+                f"process must share one archive store. {SHARED_ARCHIVE_STORE_REMEDIATION} "
+                "Set SIBYL_BACKUP_ENABLED=false if backups are handled outside Sibyl."
+            ),
+        )
+    elif settings.backup_enabled:
         try:
             schedule_kwargs = _parse_cron_schedule(settings.backup_schedule)
             schedule_specs.append(
@@ -316,8 +328,16 @@ def get_schedule_specs() -> list[ScheduleSpec]:
     )
     schedule_specs.append(
         ScheduleSpec(
-            name="consolidate_all_orgs",
-            function=consolidate_all_orgs,
+            name="distill_idle_net_threads",
+            function=distill_idle_net_threads,
+            schedule_label="*/5 * * * *",
+            minute=set(range(0, 60, 5)),
+        )
+    )
+    schedule_specs.append(
+        ScheduleSpec(
+            name="priority_decay_all_orgs",
+            function=priority_decay_all_orgs,
             schedule_label="0 3 * * *",
             hour=3,
             minute=0,
@@ -345,9 +365,10 @@ def get_schedule_specs() -> list[ScheduleSpec]:
         ScheduleSpec(
             name="purge_due_deleted_personal_memories",
             function=purge_due_deleted_personal_memories,
-            schedule_label="0 4 * * *",
-            hour=4,
-            minute=0,
+            # Hourly, so a receipt left pending by a failed audit write is
+            # retried well before the next nightly backup reads the stores.
+            schedule_label="15 * * * *",
+            minute=15,
         )
     )
     if settings.raw_capture_changefeed_poll_enabled:
@@ -402,15 +423,15 @@ class WorkerSettings:
         promote_raw_captures,
         poll_raw_capture_changefeed,
         poll_all_raw_capture_changefeeds,
-        # Consolidation jobs
+        # Forgetting and lifecycle jobs
         repair_lifecycle_all_orgs,
-        consolidate_org,
-        consolidate_all_orgs,
         priority_decay,
+        priority_decay_all_orgs,
         purge_due_deleted_personal_memories,
         expire_time_boxed_captures,
         run_reflection_dream_cycle,
         run_reflection_dream_cycle_all_orgs,
+        distill_idle_net_threads,
         # Probe replay
         replay_memory_probes,
         replay_memory_probes_all_orgs,

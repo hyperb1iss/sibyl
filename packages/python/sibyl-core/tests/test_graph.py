@@ -43,7 +43,6 @@ from sibyl_core.embeddings.providers import (
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Procedure, Relationship, RelationshipType
 from sibyl_core.models.tasks import EpicStatus, TaskPriority
-from sibyl_core.retrieval.dedup import EntityDeduplicator
 from sibyl_core.services.graph import (
     CLEAR_MEMORY_SCOPE,
     SurrealGraphClient,
@@ -3817,10 +3816,18 @@ async def test_native_relationship_bulk_writes_in_one_surreal_query() -> None:
     assert "$uuids.map" in lookup_query
 
     write_query, write_params = write_calls[0]
-    # The endpoint-move cleanup iterates the batch through the unique index
-    # instead of scanning the table with an IN-list DELETE.
-    assert "$edges.map" in write_query
-    assert "WHERE uuid=$edge.uuid LIMIT 1" in write_query
+    # Stored edges are read through client-parameter IN lists, which SurrealDB
+    # 4.0 serves from the uuid index in every statement shape. A lookup inside
+    # a closure scanned relates_to once per edge.
+    assert "FROM relates_to WHERE uuid IN $edge_uuids_0" in write_query
+    assert write_params["edge_uuids_0"] == [relationship.id for relationship in relationships]
+    assert "$edges.map" not in write_query
+    assert "uuid=$edge.uuid" not in write_query
+    # The protected-edge guard reads the rows the lookup already holds.
+    assert "$entry.stored.source_bound = true" in write_query
+    assert "relationship_ids" not in write_params
+    # The endpoint-move cleanup addresses stored rows by record id instead of
+    # scanning the table with an IN-list DELETE.
     assert (
         "$entry.stored.in = $entry.edge.src AND $entry.stored.out = $entry.edge.tgt" in write_query
     )
@@ -3961,6 +3968,66 @@ async def test_native_relationship_bulk_replaces_changed_endpoints() -> None:
             "out_uuid": "beta",
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_native_relationship_bulk_upserts_past_one_lookup_clump() -> None:
+    """A batch past 32 edges reads its stored rows in two clumps and still upserts by uuid."""
+    client = SurrealGraphClient(group_id="org-native-bulk-rel-clumps", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        entity_manager = EntityManager(client, group_id=client.group_id)
+        relationship_manager = RelationshipManager(client, group_id=client.group_id)
+        entity_ids = ("alpha", "beta", "gamma")
+        for entity_id in entity_ids:
+            await entity_manager.create_direct(
+                Entity(
+                    id=entity_id,
+                    entity_type=EntityType.TOPIC,
+                    name=entity_id.title(),
+                    organization_id=client.group_id,
+                )
+            )
+
+        def batch(target_shift: int, relationship_type: RelationshipType) -> list[Relationship]:
+            return [
+                Relationship(
+                    id=f"rel_clump_{index:02d}",
+                    source_id=entity_ids[index % 3],
+                    target_id=entity_ids[(index + target_shift) % 3],
+                    relationship_type=relationship_type,
+                )
+                for index in range(40)
+            ]
+
+        first = await relationship_manager.create_direct_bulk(batch(1, RelationshipType.RELATED_TO))
+        # The same uuids again: every edge is found, and its endpoint moves.
+        second = await relationship_manager.create_direct_bulk(batch(2, RelationshipType.BLOCKS))
+        rows = normalize_records(
+            await client.execute_query(
+                "SELECT uuid, name, target_id, out.uuid AS out_uuid FROM relates_to ORDER BY uuid;"
+            )
+        )
+
+        await client.execute_query(
+            "UPDATE relates_to SET operational_derivation_required = true"
+            " WHERE uuid = 'rel_clump_35';"
+        )
+        with pytest.raises(Exception, match="protected operational relationship"):
+            await relationship_manager.create_direct_bulk(batch(1, RelationshipType.RELATED_TO))
+        after_refusal = normalize_records(
+            await client.execute_query("SELECT uuid, name FROM relates_to ORDER BY uuid;")
+        )
+    finally:
+        await client.close()
+
+    assert first == second == [f"rel_clump_{index:02d}" for index in range(40)]
+    assert [row["uuid"] for row in rows] == first
+    assert {row["name"] for row in rows} == {"BLOCKS"}
+    assert all(row["out_uuid"] == row["target_id"] for row in rows)
+    assert [row["target_id"] for row in rows[:3]] == ["gamma", "alpha", "beta"]
+    # The refused batch wrote nothing.
+    assert [row["name"] for row in after_refusal] == ["BLOCKS"] * 40
 
 
 @pytest.mark.asyncio
@@ -4600,67 +4667,6 @@ async def test_graph_writes_entities_and_relationships() -> None:
         assert "decision_native" in visible_ids
         assert "task_native_archived" not in visible_ids
         assert "task_native_archived_epic" not in visible_ids
-
-        embedding = [0.2] * EMBEDDING_DIM
-        await entity_manager.create_direct(
-            Entity(
-                id="dedup_keep",
-                entity_type=EntityType.PATTERN,
-                name="Native duplicate pattern",
-                description="Kept native dedup entity",
-                organization_id="org-native-graph",
-                metadata={"source": "keep"},
-                embedding=embedding,
-            )
-        )
-        await entity_manager.create_direct(
-            Entity(
-                id="dedup_remove",
-                entity_type=EntityType.PATTERN,
-                name="Native duplicate pattern",
-                description="Removed native dedup entity",
-                organization_id="org-native-graph",
-                metadata={"source": "remove", "merged": True},
-                embedding=embedding,
-            )
-        )
-        await entity_manager.create_direct(
-            Entity(
-                id="dedup_neighbor",
-                entity_type=EntityType.DECISION,
-                name="Native dedup neighbor",
-                description="Relationship target for merge redirect",
-                organization_id="org-native-graph",
-            )
-        )
-        await relationship_manager.create(
-            Relationship(
-                id="rel_dedup_remove_neighbor",
-                source_id="dedup_remove",
-                target_id="dedup_neighbor",
-                relationship_type=RelationshipType.RELATED_TO,
-            )
-        )
-
-        deduplicator = EntityDeduplicator(
-            client=client,
-            entity_manager=entity_manager,
-        )
-        assert await deduplicator.merge_entities(
-            keep_id="dedup_keep",
-            remove_id="dedup_remove",
-        )
-
-        with pytest.raises(KeyError):
-            await entity_manager.get("dedup_remove")
-
-        redirected = await relationship_manager.get_for_entity(
-            "dedup_keep",
-            relationship_types=[RelationshipType.RELATED_TO],
-            direction="outgoing",
-        )
-        assert [rel.target_id for rel in redirected] == ["dedup_neighbor"]
-        assert await relationship_manager.get_for_entity("dedup_remove", direction="both") == []
     finally:
         await client.close()
 

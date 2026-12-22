@@ -6,7 +6,9 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from sibyl import backup_archives
 from sibyl.api.routes import backups as backup_routes
+from sibyl.config import Settings
 from sibyl.coordination.broker import JobInfo, JobStatus
 from sibyl.persistence.backups_common import BackupListResult
 from sibyl_core.backends.archive_store import ArchiveStoreUnavailable
@@ -149,6 +151,95 @@ async def test_create_backup_uses_runtime_record_helpers(monkeypatch: pytest.Mon
         include_graph=True,
         backup_id="backup_fixed",
     )
+
+
+_STORE_ENV = (
+    "SIBYL_BACKUP_DIR",
+    "SIBYL_BACKUP_ARCHIVE_URL",
+    "SIBYL_COORDINATION_BACKEND",
+    "SIBYL_REDIS_HOST",
+    "SIBYL_REDIS_PORT",
+    "SIBYL_REDIS_PASSWORD",
+    "SIBYL_REDIS_JOBS_DB",
+)
+
+
+def _deployment(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> dict[str, AsyncMock]:
+    """Settings read from these env vars, and the runtime a created backup would reach."""
+    for name in _STORE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(backup_archives, "settings", Settings(_env_file=None, store="surreal"))
+    runtime = {
+        "create_backup_record": AsyncMock(
+            return_value=SimpleNamespace(id=uuid4(), status="pending")
+        ),
+        "attach_backup_job_record": AsyncMock(
+            return_value=SimpleNamespace(id=uuid4(), status="pending")
+        ),
+    }
+    for name, mock in runtime.items():
+        monkeypatch.setattr(backup_routes, name, mock)
+    runtime["enqueue_backup"] = AsyncMock(return_value="job-123")
+    monkeypatch.setattr("sibyl.jobs.queue.enqueue_backup", runtime["enqueue_backup"])
+    return runtime
+
+
+async def _create(org: SimpleNamespace) -> object:
+    return await backup_routes.create_backup(
+        request=backup_routes.CreateBackupRequest(),
+        org=org,
+        user=_user(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_backup_refuses_redis_without_a_shared_archive_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = _deployment(monkeypatch, {"SIBYL_COORDINATION_BACKEND": "redis"})
+
+    with pytest.raises(HTTPException) as refused:
+        await _create(_org())
+
+    assert refused.value.status_code == 409
+    detail = refused.value.detail
+    assert detail["error"] == "backup_archive_store_not_shared"
+    for setting in ("SIBYL_BACKUP_ARCHIVE_URL", "SIBYL_BACKUP_DIR", "backend.backupArchives"):
+        assert setting in detail["remediation"]
+    for name, mock in runtime.items():
+        assert not mock.await_count, f"{name} ran for a refused backup"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "env",
+    [
+        pytest.param(
+            {
+                "SIBYL_COORDINATION_BACKEND": "redis",
+                "SIBYL_BACKUP_ARCHIVE_URL": "s3://sibyl-backups/archives",
+            },
+            id="redis-s3-url",
+        ),
+        pytest.param(
+            {"SIBYL_COORDINATION_BACKEND": "redis", "SIBYL_BACKUP_DIR": "/var/lib/sibyl-backups"},
+            id="redis-shared-dir",
+        ),
+        pytest.param({}, id="local-default-dir"),
+    ],
+)
+async def test_create_backup_runs_with_a_shared_store_or_one_process(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    runtime = _deployment(monkeypatch, env)
+
+    response = await _create(_org())
+
+    assert response.job_id == "job-123"
+    runtime["create_backup_record"].assert_awaited_once()
+    runtime["enqueue_backup"].assert_awaited_once()
 
 
 @pytest.mark.asyncio

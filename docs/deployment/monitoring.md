@@ -18,7 +18,7 @@ authentication required.
 ```json
 {
   "status": "healthy",
-  "version": "1.4.13"
+  "version": "1.6.0"
 }
 ```
 

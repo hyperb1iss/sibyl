@@ -252,30 +252,6 @@ async def get_jobs_status(
         ) from exc
 
 
-@router.post("/consolidation")
-async def trigger_consolidation(
-    org: AuthOrganization = Depends(get_current_organization),
-) -> dict[str, Any]:
-    """Trigger an org-scoped consolidation run."""
-    from sibyl.jobs.queue import enqueue_consolidation
-
-    try:
-        job_id = await enqueue_consolidation(str(org.id))
-    except Exception as e:
-        log.warning("Failed to enqueue consolidation job", org_id=str(org.id), error=str(e))
-        raise HTTPException(
-            status_code=503,
-            detail="Failed to enqueue consolidation job",
-        ) from e
-
-    return {
-        "job_id": job_id,
-        "function": "consolidate_org",
-        "status": "queued",
-        "message": "Consolidation run queued",
-    }
-
-
 @router.post("/forgetting")
 async def trigger_priority_decay(
     org: AuthOrganization = Depends(get_current_organization),

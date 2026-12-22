@@ -30,7 +30,7 @@ from tools.trust.enterprise_readiness_evidence import SIBYL_HELM_RENDER_ARGS
 
 from sibyl.config import parse_forwarded_allow_ips
 
-EXPECTED_ROUTER_COUNT = 35
+EXPECTED_ROUTER_COUNT = 38
 EXPECTED_HTTP_ROUTE_COUNT = 3
 EXPECTED_WEBSOCKET_ROUTE_COUNT = 1
 EXPECTED_MCP_TOOL_COUNT = 13
@@ -231,6 +231,43 @@ def test_helm_production_render_succeeds_with_an_existing_secret() -> None:
     assert result.returncode == 0, result.stderr
     assert "key: SIBYL_JWT_SECRET" in result.stdout
     assert "key: SIBYL_SETTINGS_KEY" in result.stdout
+
+
+def _rendered_container_env(rendered: str, deployment: str) -> dict[str, str]:
+    for document in yaml.safe_load_all(rendered):
+        if (
+            document
+            and document["kind"] == "Deployment"
+            and document["metadata"]["name"] == deployment
+        ):
+            (container,) = document["spec"]["template"]["spec"]["containers"]
+            names = [entry["name"] for entry in container["env"]]
+            assert len(names) == len(set(names)), f"{deployment} repeats an env name"
+            return {entry["name"]: entry.get("value", "") for entry in container["env"]}
+    raise AssertionError(f"{deployment} was not rendered")
+
+
+@requires_helm
+def test_helm_web_bind_address_defaults_to_ipv4_and_follows_frontend_env() -> None:
+    """An IPv6-only cluster probes and routes to the pod's IPv6 address, where
+    a 0.0.0.0 listener refuses every connection, so the web server's bind
+    address has to be a value and not a literal in the template."""
+    default = _helm_template("--set", "backend.existingSecret=sibyl-secrets")
+    assert default.returncode == 0, default.stderr
+    default_env = _rendered_container_env(default.stdout, "sibyl-frontend")
+    assert default_env["HOSTNAME"] == "0.0.0.0"  # noqa: S104
+
+    ipv6 = _helm_template(
+        "--set",
+        "backend.existingSecret=sibyl-secrets",
+        "--set-string",
+        "frontend.env.HOSTNAME=::",
+        "--set-string",
+        "backend.env.SIBYL_SERVER_HOST=::",
+    )
+    assert ipv6.returncode == 0, ipv6.stderr
+    assert _rendered_container_env(ipv6.stdout, "sibyl-frontend")["HOSTNAME"] == "::"
+    assert 'SIBYL_SERVER_HOST: "::"' in ipv6.stdout
 
 
 @requires_helm
@@ -745,6 +782,8 @@ def test_runtime_surface_finds_known_contracts() -> None:
     assert len(surface.mcp_resources) == EXPECTED_MCP_RESOURCE_COUNT
 
     assert "archive_imports_router" in surface.rest_routers
+    assert "artifacts_router" in surface.rest_routers
+    assert "continuity_router" in surface.rest_routers
     assert "search_router" in surface.rest_routers
     assert "synthesis_router" in surface.rest_routers
     assert "ai_settings_router" in surface.rest_routers
@@ -1405,9 +1444,11 @@ def test_production_compose_validation_receipts_share_durable_state() -> None:
     for owner in ("backend", "worker"):
         service = compose["services"][owner]
         assert "validation_receipts:/home/sibyl/.sibyl" in service["volumes"]
-        # Backup archives default to ~/.sibyl/backups, on this same shared
-        # volume, so a worker's archive downloads through the backend.
-        assert "SIBYL_BACKUP_DIR" not in service["environment"]
+        # Backup archives live in ~/.sibyl/backups, on this same shared
+        # volume, so a worker's archive downloads through the backend. The
+        # directory is named explicitly because a Redis-coordinated process
+        # only schedules backups into a store it was told is shared.
+        assert service["environment"]["SIBYL_BACKUP_DIR"] == "/home/sibyl/.sibyl/backups"
         assert (
             service["depends_on"]["receipts-init"]["condition"] == "service_completed_successfully"
         )

@@ -65,6 +65,109 @@ RAW_VECTOR_COVERAGE_UNKNOWN = "embedding_coverage_unknown"
 
 _RAW_MEMORY_RECALL_FIELDS = ", ".join(("id AS record_id", *RAW_LEXICAL_READ_FIELDS))
 
+# The capture HNSW index is shared by every organization and scope in the
+# content namespace. A scope filter inside the bracket makes the walk visit
+# captures until enough of them pass, and each visit reads a full row, so the
+# walk costs more the smaller the scope is. Measured on SurrealDB 4.0.1 with
+# 9,800 captures: 1.8 s for a range of 112 captures, 0.9 s for 419, 0.37 s for
+# 621, and 2.1 s to return nothing from an empty project scope. The exact read
+# of the same ranges took 0.22 ms per capture (27, 89 and 133 ms; 7 ms for the
+# empty one) and returned the same rows in the same order. The two cross near
+# 1,000 captures there, and later as the index grows, so a scope whose index
+# range holds at most this many captures is scored exactly over its own rows
+# and anything larger keeps the walk.
+RAW_CAPTURE_EXACT_SCAN_MAX_ROWS = 800
+
+
+@dataclass(frozen=True, slots=True)
+class _RawIndexRange:
+    """An index and the equality prefix of it that every row of a recall scope matches."""
+
+    index: str
+    fields: tuple[str, ...]
+
+
+_AGENT_INDEX_RANGE = _RawIndexRange("idx_raw_captures_agent", ("organization_id", "agent_id"))
+
+
+def _raw_scope_index_ranges(params: Mapping[str, object]) -> list[_RawIndexRange]:
+    """The index ranges that bound a recall scope, read off its scope parameters.
+
+    ``_memory_scope_where`` binds each of these parameters to an equality on
+    the field of the same name, so a range counted here is an upper bound on
+    the rows the scope's exact read fetches through that index. An agent's
+    diary comes first: it holds a handful of its owner's private captures, so
+    the wider ranges need no count once it fits.
+    """
+    if "principal_id" in params:
+        scope = _RawIndexRange(
+            "idx_raw_captures_private_recent", ("organization_id", "memory_scope", "principal_id")
+        )
+    elif "scope_key" in params:
+        scope = _RawIndexRange(
+            "idx_raw_captures_scope", ("organization_id", "memory_scope", "scope_key")
+        )
+    else:
+        scope = _RawIndexRange("idx_raw_captures_scope", ("organization_id", "memory_scope"))
+    ranges = [_AGENT_INDEX_RANGE, scope] if "agent_id" in params else [scope]
+    if "project_id" in params:
+        ranges.append(_RawIndexRange("idx_raw_captures_project", ("organization_id", "project_id")))
+    return ranges
+
+
+def _raw_index_hint(index: str) -> str:
+    # The embedded engine plans these small reads on its own; the hint is for
+    # the server planner, which it holds to the range that was counted.
+    if is_embedded_surreal_url(settings.resolved_surreal_url):
+        return ""
+    return f" WITH INDEX {index}"
+
+
+async def _raw_index_range_count(
+    client: SurrealContentClient, index_range: _RawIndexRange, params: Mapping[str, object]
+) -> int | None:
+    """How many captures the range holds, counted from the index alone; None when unreadable."""
+    predicate = " AND ".join(f"{field} = ${field}" for field in index_range.fields)
+    rows = await content_client.select_many(
+        client,
+        f"SELECT count() AS total FROM raw_captures{_raw_index_hint(index_range.index)} "
+        f"WHERE {predicate} GROUP ALL;",
+        **{field: params[field] for field in index_range.fields},
+    )
+    total = rows[0].get("total") if rows else 0
+    if isinstance(total, bool) or not isinstance(total, int):
+        return None
+    return total
+
+
+async def _agent_diary_rows(
+    client: SurrealContentClient, params: Mapping[str, object]
+) -> int | None:
+    """How many captures the agent named in the scope wrote; None when unreadable."""
+    try:
+        return await _raw_index_range_count(client, _AGENT_INDEX_RANGE, params)
+    except Exception as exc:
+        log.warning("raw_memory_diary_count_failed", error_type=type(exc).__name__)
+        return None
+
+
+async def _raw_vector_exact_index(
+    client: SurrealContentClient, params: Mapping[str, object]
+) -> str | None:
+    """The index to score a small scope exactly through, or None to walk the HNSW index.
+
+    Choosing is an optimization: a count that cannot be read leaves the lane
+    on the walk it has always taken.
+    """
+    try:
+        for index_range in _raw_scope_index_ranges(params):
+            total = await _raw_index_range_count(client, index_range, params)
+            if total is not None and total <= RAW_CAPTURE_EXACT_SCAN_MAX_ROWS:
+                return index_range.index
+    except Exception as exc:
+        log.warning("raw_memory_scope_count_failed", error_type=type(exc).__name__)
+    return None
+
 
 @dataclass(frozen=True, slots=True)
 class RawQueryEmbedding:
@@ -317,6 +420,7 @@ async def _recall_raw_memory_lexical(
     filters: _RawMemoryRecallFilters | None = None,
     as_of: datetime | None = None,
     limit: int,
+    index: str | None = None,
 ) -> list[RawMemory]:
     where_clause, params = _raw_memory_recall_where(
         organization_id=organization_id,
@@ -329,10 +433,12 @@ async def _recall_raw_memory_lexical(
     )
     # The order is the tail of the scope's recent-first index, so the scan
     # streams newest first and stops at the limit instead of sorting the
-    # whole scope in memory.
+    # whole scope in memory. A named index is a range small enough to sort,
+    # inside a scope too large to stream past the rows it does not want.
     rows = await content_client.select_many(
         client,
-        f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures "
+        f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures"
+        f"{_raw_index_hint(index) if index else ''} "
         f"WHERE {where_clause} ORDER BY captured_at DESC, uuid DESC LIMIT $limit;",
         **params,
         limit=max(limit * 4, limit),
@@ -425,23 +531,18 @@ async def _recall_raw_memory_vector(
 
     There is no score floor. Once every scored vector shares the query's
     model the cosine is meaningful, and fusion ranks by position, not score.
+
+    A scope small enough to read whole is scored exactly instead of walked
+    (``RAW_CAPTURE_EXACT_SCAN_MAX_ROWS``): the same filters, the same order,
+    and the true nearest rows where the walk returns approximate ones.
     """
     candidate_limit = max(limit * content_client.LIFECYCLE_FILTER_OVERFETCH_FACTOR, limit)
-    knn_effort = knn_search_effort(candidate_limit, content_client.CONTENT_KNN_EF_FLOOR)
     rows = await with_timeout(
-        content_client.select_many_raw(
+        _raw_vector_rows(
             client,
-            "SELECT * FROM ("
-            f"SELECT {_RAW_MEMORY_RECALL_FIELDS}, "
-            "(1 - vector::distance::knn()) AS score "
-            "FROM raw_captures WITH INDEX idx_raw_captures_embedding "
-            f"WHERE {where_clause} "
-            f"AND {_raw_vector_space_match(query_embedding.space)} "
-            f"AND embedding <|{candidate_limit}, {knn_effort}|> $query_embedding"
-            ") ORDER BY score DESC, captured_at DESC LIMIT $candidate_limit;",
-            **params,
-            **_raw_vector_space_params(query_embedding.space),
-            query_embedding=query_embedding.vector,
+            where_clause=where_clause,
+            params=params,
+            query_embedding=query_embedding,
             candidate_limit=candidate_limit,
         ),
         timeout_seconds=content_client.DIRECT_SEARCH_QUERY_TIMEOUT_SECONDS,
@@ -452,6 +553,54 @@ async def _recall_raw_memory_vector(
         limit=limit,
         as_of=as_of,
     )
+
+
+async def _raw_vector_rows(
+    client: SurrealContentClient,
+    *,
+    where_clause: str,
+    params: Mapping[str, object],
+    query_embedding: RawQueryEmbedding,
+    candidate_limit: int,
+) -> list[models.SurrealRecord]:
+    """Pick the read for the scope and run it; the caller's deadline covers both."""
+    exact_index = await _raw_vector_exact_index(client, params)
+    statement_params: dict[str, object] = {
+        **params,
+        **_raw_vector_space_params(query_embedding.space),
+        "query_embedding": query_embedding.vector,
+        "candidate_limit": candidate_limit,
+    }
+    if exact_index is not None:
+        # Exact cosine over the scope's own rows, reached through the index
+        # range just counted. The same filters and order as the walk, so the
+        # rows are its neighbours without the approximation. The length guard
+        # keeps one capture holding a vector of another size from failing the
+        # whole statement.
+        statement = (
+            "SELECT * FROM ("
+            f"SELECT {_RAW_MEMORY_RECALL_FIELDS}, "
+            "vector::similarity::cosine(embedding, $query_embedding) AS score "
+            f"FROM raw_captures{_raw_index_hint(exact_index)} "
+            f"WHERE {where_clause} "
+            f"AND {_raw_vector_space_match(query_embedding.space)} "
+            "AND embedding != NONE AND array::len(embedding) = $query_embedding_length"
+            ") ORDER BY score DESC, captured_at DESC LIMIT $candidate_limit;"
+        )
+        statement_params["query_embedding_length"] = len(query_embedding.vector)
+    else:
+        knn_effort = knn_search_effort(candidate_limit, content_client.CONTENT_KNN_EF_FLOOR)
+        statement = (
+            "SELECT * FROM ("
+            f"SELECT {_RAW_MEMORY_RECALL_FIELDS}, "
+            "(1 - vector::distance::knn()) AS score "
+            "FROM raw_captures WITH INDEX idx_raw_captures_embedding "
+            f"WHERE {where_clause} "
+            f"AND {_raw_vector_space_match(query_embedding.space)} "
+            f"AND embedding <|{candidate_limit}, {knn_effort}|> $query_embedding"
+            ") ORDER BY score DESC, captured_at DESC LIMIT $candidate_limit;"
+        )
+    return await content_client.select_many_raw(client, statement, **statement_params)
 
 
 # Rows the coverage probe will read per side before it stops judging. A scope
@@ -468,6 +617,7 @@ async def _eligible_rows_present(
     as_of: datetime | None,
     extra_clause: str,
     page_size: int,
+    index: str | None = None,
 ) -> bool | None:
     """Walk one side of the scope, newest first, until an eligible row appears.
 
@@ -482,11 +632,13 @@ async def _eligible_rows_present(
         # page streams from the index; a uuid cursor made the planner walk
         # the whole organization through the uuid index instead. The offset
         # re-reads at most the capped rows already seen, so the walk stays
-        # bounded by the cap rather than by the organization.
+        # bounded by the cap rather than by the organization. A named index is
+        # a range already counted as small, read whole and sorted instead.
         rows = await with_timeout(
             content_client.select_many_raw(
                 client,
-                f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures "
+                f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures"
+                f"{_raw_index_hint(index) if index else ''} "
                 f"WHERE {where_clause}{extra_clause} "
                 "ORDER BY captured_at DESC, uuid DESC "
                 "LIMIT $coverage_limit START $coverage_offset;",
@@ -518,6 +670,7 @@ async def _raw_memory_scope_lacks_embeddings(
     as_of: datetime | None,
     limit: int,
     organization_id: str,
+    index: str | None = None,
 ) -> bool | None:
     """Tell whether the scope has recall-eligible captures and none carries a usable vector.
 
@@ -547,6 +700,7 @@ async def _raw_memory_scope_lacks_embeddings(
             as_of=as_of,
             extra_clause=extra_clause,
             page_size=page_size,
+            index=index,
         )
 
     try:
@@ -830,6 +984,26 @@ async def _recall_raw_memory_result(
     except Exception as exc:
         source_results.append(CandidateSourceResult.failed("raw_vector", type(exc).__name__))
     async with content_client.surreal_content_client() as client:
+        skipped = (
+            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
+            if query_embedding is not None
+            else None
+        )
+        diary_index: str | None = None
+        if "agent_id" in params:
+            # A diary is a sliver of its owner's private captures. Every read
+            # below would otherwise pass over all of them to find it, and to
+            # find nothing for an agent that has written none.
+            diary_rows = await _agent_diary_rows(client, params)
+            if diary_rows == 0:
+                # Health is reported as it is for any other scope. The count
+                # spans principals, so an empty diary that looked healthier
+                # than an unreadable one would say whether another has rows.
+                if skipped is not None:
+                    source_results.append(CandidateSourceResult.failed("raw_vector", skipped))
+                return RawMemoryRecallResult((), tuple(source_results))
+            if diary_rows is not None and diary_rows <= RAW_CAPTURE_EXACT_SCAN_MAX_ROWS:
+                diary_index = _AGENT_INDEX_RANGE.index
         fulltext_memories: list[RawMemory] = []
         vector_memories: list[RawMemory] = []
         try:
@@ -853,11 +1027,6 @@ async def _recall_raw_memory_result(
             source_results.append(CandidateSourceResult.failed("raw_fulltext", type(exc).__name__))
         else:
             source_results.append(CandidateSourceResult.success("raw_fulltext", fulltext_memories))
-        skipped = (
-            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
-            if query_embedding is not None
-            else None
-        )
         if skipped is not None:
             # Almost no capture holds a vector in the query's model yet; the
             # fulltext lane carries the query until the repair converts enough.
@@ -894,6 +1063,7 @@ async def _recall_raw_memory_result(
                         as_of=effective_as_of,
                         limit=limit,
                         organization_id=organization_id,
+                        index=diary_index,
                     )
                     if not vector_memories
                     else False
@@ -974,6 +1144,7 @@ async def _recall_raw_memory_result(
                 filters=filters,
                 as_of=effective_as_of,
                 limit=limit,
+                index=diary_index,
             )
         except (RuntimeError, TimeoutError) as exc:
             source_results.append(CandidateSourceResult.failed("raw_lexical", type(exc).__name__))

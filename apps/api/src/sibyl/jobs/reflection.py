@@ -11,16 +11,22 @@ from uuid import uuid4
 
 import structlog
 
+from sibyl.jobs.dream_refusals import is_refusal, log_dream_error
 from sibyl.persistence.auth_common import InvalidAuthClaimsError, UserNotFoundError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
     resolve_accessible_project_graph_ids,
     resolve_accessible_team_scope_keys,
 )
-from sibyl_core.ai.errors import provider_error_detail
+from sibyl_core.ai.errors import (
+    LLMBudgetExceededError,
+    LLMRunBudgetExceededError,
+    provider_error_detail,
+)
 from sibyl_core.ai.llm.budget import (
     RUN_TOKEN_CEILING,
     budget_failure_fields,
+    get_llm_run_spend_ledger,
     llm_budget_context,
     llm_run_spend_ledger,
     run_ceiling_reached,
@@ -193,6 +199,7 @@ async def run_reflection_dream_cycle(
         "exceptioned": sum(1 for item in candidate_results if item["outcome"] == "exception"),
         "skipped": sum(1 for item in all_results if item["outcome"] == "skip"),
         "failed": sum(1 for item in all_results if item["outcome"] == "error"),
+        "refused": sum(1 for item in all_results if item.get("refused") is True),
         "budget_refused": _budget_refusals(all_results),
         "spend": spend.snapshot(),
         "stopped_reason": spend.stopped_reason,
@@ -293,16 +300,14 @@ async def _reflect_dream_sources(
                 )
             )
         except Exception as exc:
-            log.warning(
-                "reflection_dream_source_failed",
-                source_id=source.id,
-                error=str(exc),
-                exc_info=True,
+            refused = log_dream_error(
+                exc, subject="source", group_id=group_id, source_ids=[source.id]
             )
             results.append(
                 {
                     "source_id": source.id,
                     "outcome": "error",
+                    "refused": refused,
                     "reason": str(exc),
                     "provider_error": provider_error_detail(exc),
                     **budget_failure_fields(exc),
@@ -603,15 +608,18 @@ async def _drain_dream_candidates(
         return []
     results: list[dict[str, Any]] = []
     handled_frontiers: set[str] = set()
+    visited: set[str] = set()
     remaining = limit
     cursor = None
     while remaining > 0:
         # The walk does not read page length as an end signal. The reader filters
         # rows of its own after the query limit, so coupling the drain to how
         # many rows came back makes a reader change able to strand candidates
-        # silently. Only an empty page ends the walk; the keyset cursor advances
-        # per candidate, so the cost is one extra query and every pending
-        # candidate is still visited exactly once.
+        # silently. Only a page with nothing this walk has not seen ends it; the
+        # keyset cursor advances per candidate, so the cost is one extra query
+        # and every pending candidate is still visited exactly once. A refusal
+        # before any model call does not spend the limit, so the visited set,
+        # not the limit, is what bounds the walk.
         page_size = remaining
         candidates = await list_reflection_candidate_reviews(
             organization_id=group_id,
@@ -619,9 +627,11 @@ async def _drain_dream_candidates(
             limit=page_size,
             after=cursor,
         )
-        if not candidates:
+        fresh = [candidate for candidate in candidates if candidate.id not in visited]
+        if not fresh:
             break
-        for candidate in candidates:
+        for candidate in fresh:
+            visited.add(candidate.id)
             cursor = (candidate.captured_at or candidate.created_at, candidate.id)
             if candidate.id in handled_frontiers:
                 continue
@@ -632,6 +642,7 @@ async def _drain_dream_candidates(
                     {"candidate_id": candidate.id, "outcome": "skip", "reason": RUN_TOKEN_CEILING}
                 )
                 return results
+            reserved_before = _run_reserved_tokens()
             try:
                 with llm_budget_context(
                     user_id=candidate.principal_id or None, organization_id=group_id
@@ -648,24 +659,53 @@ async def _drain_dream_candidates(
                 if result["outcome"] != "skip":
                     remaining -= 1
             except Exception as exc:
-                remaining -= 1
-                log.warning(
-                    "reflection_dream_candidate_failed",
-                    candidate_id=candidate.id,
-                    error=str(exc),
-                    exc_info=True,
+                # A verdict on this draft, reached before any model call, costs
+                # nothing; spending the limit on it let drafts that fail the
+                # same way every night hold every newer one back. A failure
+                # spends the limit, so an outage stops the walk instead of
+                # reading the whole backlog.
+                refused = is_refusal(exc) and not _spent_model_tokens(reserved_before)
+                if not refused:
+                    remaining -= 1
+                log_dream_error(
+                    exc, subject="candidate", refused=refused, candidate_id=candidate.id
                 )
                 results.append(
                     {
                         "candidate_id": candidate.id,
                         "outcome": "error",
                         "reason": str(exc),
+                        "refused": refused,
                         "provider_error": provider_error_detail(exc),
                         "dry_run": dry_run,
                         **budget_failure_fields(exc),
                     }
                 )
+                if _org_budget_spent(exc):
+                    # Every remaining draft in the org would be refused the
+                    # same way, so the walk ends as it does at the run ceiling.
+                    return results
     return results
+
+
+def _org_budget_spent(exc: BaseException) -> bool:
+    details = getattr(exc, "details", None) or {}
+    return (
+        isinstance(exc, LLMBudgetExceededError)
+        and not isinstance(exc, LLMRunBudgetExceededError)
+        and details.get("subject_type") == "org"
+    )
+
+
+def _run_reserved_tokens() -> int | None:
+    ledger = get_llm_run_spend_ledger()
+    return None if ledger is None else ledger.reserved_tokens
+
+
+def _spent_model_tokens(reserved_before: int | None) -> bool:
+    """Whether the attempt reserved model tokens; without a ledger, assume it did."""
+    reserved_now = _run_reserved_tokens()
+    return reserved_before is None or reserved_now is None or reserved_now > reserved_before
 
 
 async def _drain_dream_candidate(
@@ -846,6 +886,7 @@ async def _drain_dream_candidate(
     if promotion is not None and not promotion.success:
         outcome = "error"
         reason = promotion.reason
+        log.warning("reflection_dream_promotion_denied", candidate_id=candidate.id, reason=reason)
 
     await _log_dream_candidate_audit(
         candidate=candidate,
@@ -1146,6 +1187,8 @@ def _summary_log_fields(receipt: dict[str, Any]) -> dict[str, Any]:
             "exceptioned",
             "skipped",
             "failed",
+            "refused",
+            "budget_refused",
             "latency_ms",
         )
     }

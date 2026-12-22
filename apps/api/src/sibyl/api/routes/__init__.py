@@ -4,10 +4,12 @@ from sibyl.ai.llm.routes import router as ai_settings_router
 from sibyl.api.routes.activity import router as activity_router
 from sibyl.api.routes.admin import router as admin_router
 from sibyl.api.routes.archive_imports import router as archive_imports_router
+from sibyl.api.routes.artifacts import router as artifacts_router
 from sibyl.api.routes.auth import router as auth_router
 from sibyl.api.routes.backups import router as backups_router
 from sibyl.api.routes.bots import router as bots_router
 from sibyl.api.routes.context import router as context_router
+from sibyl.api.routes.continuity import router as continuity_router
 from sibyl.api.routes.crawler import router as crawler_router
 from sibyl.api.routes.entities import router as entities_router
 from sibyl.api.routes.epics import router as epics_router
@@ -18,6 +20,7 @@ from sibyl.api.routes.jobs import router as jobs_router
 from sibyl.api.routes.logs import router as logs_router
 from sibyl.api.routes.memory import router as memory_router
 from sibyl.api.routes.metrics import router as metrics_router
+from sibyl.api.routes.net import router as net_router
 from sibyl.api.routes.org_invitations import invitations_router, router as org_invitations_router
 from sibyl.api.routes.org_members import router as org_members_router
 from sibyl.api.routes.orgs import router as orgs_router
@@ -40,10 +43,12 @@ __all__ = [
     "admin_router",
     "ai_settings_router",
     "archive_imports_router",
+    "artifacts_router",
     "auth_router",
     "backups_router",
     "bots_router",
     "context_router",
+    "continuity_router",
     "crawler_router",
     "entities_router",
     "epics_router",
@@ -55,6 +60,7 @@ __all__ = [
     "memory_router",
     "invitations_router",
     "metrics_router",
+    "net_router",
     "org_invitations_router",
     "org_members_router",
     "orgs_router",

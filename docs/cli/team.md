@@ -107,6 +107,10 @@ sibyl team add-member platform 1f08c55c-b67a-475b-b52b-922c675ff748
 
 Running `add-member` again for the same user updates their team role.
 
+A member reaches every project the team is linked to, so an API key bound to projects can add or
+remove members only when all of those projects are inside its binding. A key bound to memory spaces
+also needs their memory spaces and the team's own.
+
 ---
 
 ## team remove-member
@@ -169,6 +173,9 @@ sibyl team link-project <team_id> <project_id> [options]
 ```bash
 sibyl team link-project platform proj_abc123
 ```
+
+An API key bound to projects can link a team only to those projects. A key bound to memory spaces
+also needs the project's memory space. `unlink-project` follows the same rule.
 
 ---
 

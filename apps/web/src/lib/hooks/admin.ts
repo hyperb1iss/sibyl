@@ -249,8 +249,7 @@ export function useRunMaintenanceJob() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ action }: { action: 'consolidate' | 'forget' | 'reflect' }) => {
-      if (action === 'consolidate') return jobsApi.runConsolidation();
+    mutationFn: ({ action }: { action: 'forget' | 'reflect' }) => {
       if (action === 'reflect') return jobsApi.runReflectionDream({ dry_run: true });
       return jobsApi.runPriorityDecay();
     },

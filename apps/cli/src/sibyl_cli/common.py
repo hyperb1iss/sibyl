@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Mapping
+from concurrent.futures import Future
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich import box
@@ -41,7 +44,6 @@ console = Console(width=160) if not sys.stdout.isatty() else Console()
 # Second console for notices that must never land in a --json pipe.
 err_console = Console(stderr=True, width=160) if not sys.stderr.isatty() else Console(stderr=True)
 DEFAULT_CONTENT_FILE_MAX_SIZE = 1_048_576
-CONTENT_FILE_BINARY_CHECK_BYTES = 8192
 
 
 def _strip_embeddings(obj: object) -> object:
@@ -154,7 +156,6 @@ def read_content_file(
             data = stream.read(max_size + 1)
         if len(data) > max_size:
             raise ValueError(f"Content file is too large: more than {max_size} bytes.")
-        data[:CONTENT_FILE_BINARY_CHECK_BYTES].decode("utf-8")
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("Content file appears to be binary or non-UTF-8.") from exc
@@ -431,6 +432,43 @@ def spinner(_description: str = "") -> Progress:
     )
 
 
+class _CommandEventLoop(asyncio.EventLoop):
+    """An event loop whose name lookups cannot outlive the command.
+
+    The stock loop resolves names on its default executor. A lookup that never
+    answers cannot be cancelled, so after the request has timed out and the
+    error is printed, asyncio.run still joins that thread for up to five
+    minutes, and the interpreter joins it again on exit. Neither waits for a
+    daemon thread, and nobody needs the answer to an abandoned lookup.
+    """
+
+    async def getaddrinfo(
+        self,
+        host: Any,
+        port: Any,
+        *,
+        family: int = 0,
+        type: int = 0,
+        proto: int = 0,
+        flags: int = 0,
+    ) -> list[Any]:
+        lookup: Future[list[Any]] = Future()
+        # Marked running so cancelling the awaiter cannot also cancel the
+        # future the thread is still going to resolve.
+        lookup.set_running_or_notify_cancel()
+
+        def resolve() -> None:
+            try:
+                addresses = socket.getaddrinfo(host, port, family, type, proto, flags)
+            except Exception as exc:
+                lookup.set_exception(exc)
+            else:
+                lookup.set_result(addresses)
+
+        threading.Thread(target=resolve, name="sibyl-resolver", daemon=True).start()
+        return await asyncio.wrap_future(lookup, loop=self)
+
+
 def run_async[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, R]:
     """Decorator to run async functions in sync context (for Typer commands)."""
 
@@ -439,7 +477,7 @@ def run_async[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, R]:
         async def coro() -> R:
             return await func(*args, **kwargs)
 
-        return asyncio.run(coro())
+        return asyncio.run(coro(), loop_factory=_CommandEventLoop)
 
     return wrapper
 

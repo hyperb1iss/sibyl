@@ -69,6 +69,11 @@ def _raw_vector_lane_runs(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(content_raw_recall, "_raw_vector_lane_skip", run_lane)
+    # The counts that size a scope and a diary are queries of their own, tested
+    # in test_raw_recall_exact_scan; without them each lane reads as it would
+    # for a scope too large to read whole.
+    monkeypatch.setattr(content_raw_recall, "_raw_vector_exact_index", run_lane)
+    monkeypatch.setattr(content_raw_recall, "_agent_diary_rows", run_lane)
 
 
 def _query_embedding(vector: list[float]) -> content_raw_recall.RawQueryEmbedding:
