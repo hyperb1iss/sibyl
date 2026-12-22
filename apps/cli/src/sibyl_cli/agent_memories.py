@@ -179,6 +179,9 @@ class Stored:
     owner: str
     copies: tuple[StoredCopy, ...] = ()
 
+    def of(self, memory: AgentMemory) -> tuple[StoredCopy, ...]:
+        return tuple(copy for copy in self.copies if copy.came_from(memory))
+
 
 @dataclass(frozen=True)
 class PlannedImport:
@@ -190,9 +193,14 @@ class PlannedImport:
     source_id: str
     outcome: Outcome = "created"
     detail: str = ""
-    # The copy already where this file belongs, and the ones elsewhere to retire.
+    # Every copy of the file, and the one of them that is where the file belongs.
+    copies: tuple[StoredCopy, ...] = ()
     current: StoredCopy | None = None
-    others: tuple[StoredCopy, ...] = ()
+
+    @property
+    def others(self) -> tuple[StoredCopy, ...]:
+        """The copies this import takes out of recall."""
+        return tuple(copy for copy in self.copies if not copy.retired and copy is not self.current)
 
 
 @dataclass
@@ -437,7 +445,7 @@ def discover(
     return found
 
 
-def _why_left_alone(copies: list[StoredCopy], scope: str) -> str:
+def _why_left_alone(copies: tuple[StoredCopy, ...], scope: str) -> str:
     """Why an import must not touch a file with these copies, or nothing when it may.
 
     A copy that an import moved on from is superseded by another copy of the
@@ -446,44 +454,44 @@ def _why_left_alone(copies: list[StoredCopy], scope: str) -> str:
     """
     own = {copy.id for copy in copies}
     for copy in copies:
-        moved_on = copy.retired == "superseded" and copy.superseded_by in own
-        if copy.retired and not moved_on:
+        if copy.retired == "superseded" and copy.superseded_by in own:
+            continue
+        if copy.retired:
             return copy.retired
         if copy.scope not in {"private", scope}:
             return f"{copy.scope} scope"
-        if copy.content_hash is None and not moved_on:
+        if copy.content_hash is None:
             return "not readable"
     return ""
 
 
-def _plan_file(item: PlannedImport, copies: list[StoredCopy]) -> PlannedImport:
-    """Decide what one file needs, given every copy of it the server holds."""
-    if reason := _why_left_alone(copies, item.scope):
-        return replace(item, outcome="kept", detail=f"{reason} in Sibyl; left as it is")
-    here = [copy for copy in copies if copy.project_id == item.project_id]
+def _plan_file(item: PlannedImport) -> PlannedImport:
+    """Decide what one file needs, given every copy of it the server holds.
+
+    Two imports can run at once and find the file under different names, so
+    the choice between equal copies rests only on what the server lists. If
+    they chose differently, each would retire the copy the other one keeps.
+    """
+    reason = _why_left_alone(item.copies, item.scope)
     current = min(
-        here,
-        key=lambda copy: (
-            copy.scope != item.scope,
-            copy.retired is not None,
-            copy.source_id != item.source_id,
-            copy.id,
-        ),
+        (copy for copy in item.copies if copy.project_id == item.project_id),
+        key=lambda copy: (copy.retired is not None, copy.scope != item.scope, copy.id),
         default=None,
     )
-    if current and current.scope != item.scope:
-        return replace(
-            item, outcome="kept", detail=f"{current.scope} scope in Sibyl; left as it is"
-        )
-    others = tuple(copy for copy in copies if not copy.retired and copy is not current)
+    if not reason and current and current.scope not in {"private", item.scope}:
+        reason = f"{current.scope} scope"
+    if reason:
+        return replace(item, outcome="kept", detail=f"{reason} in Sibyl; left as it is")
+    # Sharing is for a memory's first import. A stored copy keeps its scope.
+    item = replace(item, current=current)
     outcome: Outcome = "unchanged"
-    if others or (current and current.retired):
+    if item.others or (current and current.retired):
         outcome = "relinked"
     elif current is None:
         outcome = "created"
     elif current.content_hash != _digest(item.memory.content):
         outcome = "updated"
-    return replace(item, outcome=outcome, current=current, others=others)
+    return replace(item, outcome=outcome)
 
 
 def build_plan(
@@ -523,8 +531,7 @@ def build_plan(
         scope = "project" if share and project_id else "private"
         plan.imports.append(
             _plan_file(
-                PlannedImport(memory, project_id, scope, source_id),
-                [copy for copy in stored.copies if copy.came_from(memory)],
+                PlannedImport(memory, project_id, scope, source_id, copies=stored.of(memory))
             )
         )
     return plan
