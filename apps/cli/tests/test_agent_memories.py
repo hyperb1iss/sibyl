@@ -356,6 +356,8 @@ class FakeServer:
         self.failing: dict[str, SibylClientError] = {}
         self.lands = False
         self.writes: list[str] = []
+        # Changes this machine could not send earlier, each a function to call.
+        self.waiting: list[Callable[[], object]] = []
 
     def add(self, source_id: str, text: str = "body", **values: Any) -> Row:
         project = source_id.rsplit(":", 1)[-1]
@@ -469,6 +471,9 @@ class FakeServer:
             return {"applied": True, "mutation_receipt": {"revision": row.revision}}
 
         async def explore(**_: Any) -> dict[str, Any]:
+            # Any request but the listing first sends the writes that wait here.
+            while self.waiting:
+                self.waiting.pop(0)()
             return {"entities": [{"id": project} for project in self.projects]}
 
         client.list_agent_memories = AsyncMock(side_effect=list_agent_memories)
@@ -1147,6 +1152,43 @@ class TestWrites:
         assert sorted(item.outcome for item in items) == ["failed", "updated"]
         assert [row.revision for row in server.rows.values()] == [2]
 
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    @pytest.mark.parametrize("back", [False, True], ids=["new project", "moving back"])
+    def test_a_memory_retired_while_the_question_was_open_stays_retired(
+        self, machine: Machine, how: str, back: bool
+    ) -> None:
+        machine.note()
+        machine.run()
+        if back:
+            machine.links[REPO] = "project_1"
+            machine.run()
+            del machine.links[REPO]
+        else:
+            machine.links[REPO] = "project_1"
+        [current] = machine.server.active()
+
+        def retire_then_agree(*_: Any, **__: Any) -> bool:
+            _retire(machine.server, current, how)
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=retire_then_agree):
+            result = machine.invoke(answer="")
+        assert result.exit_code == 1
+        assert "changed in Sibyl since; run the import again" in " ".join(result.output.split())
+        assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
+        assert machine.run() == {"kept": 1}
+
+    def test_changes_waiting_on_this_machine_land_before_the_import_plans(
+        self, machine: Machine
+    ) -> None:
+        machine.note()
+        machine.run()
+        [row] = machine.server.rows.values()
+        machine.links[REPO] = "project_1"
+        machine.server.waiting.append(lambda: _retire(machine.server, row, "hidden"))
+        assert machine.run() == {"kept": 1}
+        assert len(machine.server.rows) == 1
+
     def test_a_create_whose_reply_was_lost_is_not_repeated(self, machine: Machine) -> None:
         machine.note()
         machine.server.failing["Note"] = TIMED_OUT
@@ -1358,6 +1400,27 @@ class History:
         chosen = self.random.sample(titles, k=self.random.randint(0, min(3, len(titles))))
         server.failing = dict.fromkeys(chosen, TIMED_OUT)
 
+    def interrupt(self) -> None:
+        """Import, while someone retires or restores a copy before it is agreed to."""
+        server = self.machine.server
+        agreed: dict[str, Row] = {}
+
+        def change_then_agree(_job: am.MemoryImport) -> bool:
+            self.random.choice([self._retire, self._retire, self._restore])()
+            agreed.update(server.snapshot())
+            return True
+
+        if not _import_directly(self.machine, change_then_agree) or not agreed:
+            return
+        for file, rows in _files(server).items():
+            if _retired([agreed[row.id] for row in rows if row.id in agreed]):
+                back = [
+                    row.id
+                    for row in rows
+                    if row.recallable and (row.id not in agreed or not agreed[row.id].recallable)
+                ]
+                assert back == [], (file, self.steps)
+
 
 def _files(server: FakeServer) -> dict[str, list[Row]]:
     files: dict[str, list[Row]] = {}
@@ -1400,6 +1463,9 @@ def test_any_history_ends_with_one_current_copy_of_each_file(machine: Machine, s
             history.lose_replies()
             _import_directly(machine)
             server.failing = {}
+        if history.random.random() < 0.3:
+            history.steps.append("interrupt")
+            history.interrupt()
         before = server.snapshot()
         history.steps.append("run")
         job = _import_directly(machine)

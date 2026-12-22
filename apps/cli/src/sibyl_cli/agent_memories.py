@@ -677,9 +677,17 @@ async def _write(client: Any, item: PlannedImport) -> None:
     """Put one file's memory in place, then retire its copies elsewhere.
 
     The copies go last, so a run that stops in between leaves the memory in
-    recall, and the next run retires what is left.
+    recall, and the next run retires what is left. That order must not bring
+    back what someone retired since the plan was made, which can be minutes
+    ago when a person was asked first, so the copies are read again before
+    one of them returns to recall or a new one joins them.
     """
     current, memory = item.current, item.memory
+    if item.copies and (current is None or current.retired):
+        stored = await read_stored(client)
+        if stored.of(memory) != item.copies:
+            msg = "changed in Sibyl since; run the import again"
+            raise ValueError(msg)
     if current is None:
         current_id = await _capture(client, item)
     else:
@@ -777,8 +785,10 @@ async def plan_memory_import(
     )
     if not found.memories:
         return MemoryImport(discovery=found, plan=ImportPlan())
-    stored = await read_stored(client)
+    # This request also sends the changes that wait on this machine for a
+    # connection, so it comes before the listing they would make outdated.
     projects = await list_accessible_projects(client, limit=500)
+    stored = await read_stored(client)
     plan = build_plan(
         found.memories,
         stored=stored,
