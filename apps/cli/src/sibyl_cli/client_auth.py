@@ -45,7 +45,7 @@ class ClientAuthMixin:
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url,
-                timeout=self.timeout,
+                timeout=self._http_timeout(),
                 verify=not self.insecure,
             ) as client:
                 response = await client.post(
@@ -150,7 +150,7 @@ class ClientAuthMixin:
                 require_replaceable_auth_store()
                 async with httpx.AsyncClient(
                     base_url=self.base_url,
-                    timeout=self.timeout,
+                    timeout=self._http_timeout(),
                     verify=not self.insecure,
                 ) as client:
                     response = await client.post(
@@ -207,7 +207,8 @@ class ClientAuthMixin:
             creds = read_server_credentials(self.base_url, credential_scope=self.credential_scope)
             return await self._adopt_renewed_token(creds) or (False, _unsaved_renewal_message(exc))
         except Exception as exc:
-            return False, f"Refresh request failed: {exc}"
+            # httpx leaves the message of a timeout empty.
+            return False, f"Refresh request failed: {str(exc) or type(exc).__name__}"
 
     async def list_api_keys(self) -> dict[str, Any]:
         return await self._request("GET", "/auth/api-keys")

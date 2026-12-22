@@ -43,6 +43,10 @@ from sibyl_cli.pending_writes import (
 # Default server port (matches sibyl-server default)
 DEFAULT_SERVER_PORT = 3334
 BUFFERED_WRITE_METHODS = {"POST", "PATCH", "DELETE"}
+# Finding and reaching the server is quick when there is a network at all, so
+# this only has to outlast one lost DNS or SYN packet. Reads keep the client's
+# full timeout, since the server may spend seconds compiling a context pack.
+CONNECT_TIMEOUT_SECONDS = 8.0
 AUTO_REPLAY_LIMIT = 8
 AUTO_REPLAY_GRACE_SECONDS = 30.0
 AUTO_REPLAY_BACKOFF_BASE_SECONDS = 2.0
@@ -433,12 +437,15 @@ class ClientTransportMixin:
                 ),
             ) from exc
 
+    def _http_timeout(self) -> httpx.Timeout:
+        return httpx.Timeout(self.timeout, connect=min(self.timeout, CONNECT_TIMEOUT_SECONDS))
+
     async def _get_client(self) -> httpx.AsyncClient:
         """Get or create async HTTP client."""
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
-                timeout=self.timeout,
+                timeout=self._http_timeout(),
                 headers=self._default_headers(),
                 verify=not self.insecure,
             )
@@ -903,6 +910,14 @@ class ClientTransportMixin:
         except httpx.ConnectError as e:
             exc = SibylClientError(
                 f"Cannot connect to Sibyl API at {self.base_url}. Is the server running?",
+                detail=str(e),
+            )
+            self._record_pending_failure(pending_write_id, exc)
+            raise exc from e
+        except httpx.ConnectTimeout as e:
+            exc = SibylClientError(
+                f"Cannot connect to Sibyl API at {self.base_url}: no answer within "
+                f"{self._http_timeout().connect:g}s. Is the network reachable from here?",
                 detail=str(e),
             )
             self._record_pending_failure(pending_write_id, exc)
