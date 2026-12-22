@@ -249,15 +249,20 @@ spec:
                   if [ -z "$previous" ]; then
                     echo "no previous manifest for graph comparison"
                   elif [ "$org_check" != none ]; then
-                    if [ "$decrypted" = true ]; then
-                      decrypt_restore_file "$previous" "$work/previous.json"
-                      previous="$work/previous.json"
+                    # Encryption may have been turned on between the two
+                    # runs. The format field marks a plaintext manifest;
+                    # some ciphers write JSON of their own.
+                    previous_doc="$previous"
+                    if [ "$decrypted" = true ] \
+                      && ! jq -e '.format == "sibyl-surrealdb-export"' "$previous" >/dev/null 2>&1; then
+                      previous_doc="$work/previous.json"
+                      decrypt_restore_file "$previous" "$previous_doc"
                     fi
                     # A JSON list, so a match without a name still counts.
                     # Sorted lists and bsearch keep it near linear, as in
                     # the export. Without the list of organizations, every
                     # organization graph this export dropped is suspect.
-                    lost="$(jq -c --slurpfile prior "$previous" \
+                    if ! lost="$(jq -c --slurpfile prior "$previous_doc" \
                       --arg prefix "$SIBYL_ORG_CHECK_GRAPH_NAMESPACE_PREFIX" \
                       --arg database "$SIBYL_ORG_CHECK_GRAPH_DATABASE" '
                       def entries($what; fields):
@@ -275,7 +280,10 @@ spec:
                           .organizations.without_graph
                           | entries("organization"; .namespace, .database, .organization)
                           | map(select(.[:2] as $graph | $before | bsearch($graph) >= 0) | .[2])
-                        end' "$manifest_doc")"
+                        end' "$manifest_doc")"; then
+                      echo "cannot compare graphs with the previous manifest $previous (error above; an encrypted one needs restoreDrill.decryption)" >&2
+                      exit 1
+                    fi
                     if [ "$lost" != "[]" ]; then
                       names="$(printf '%s\n' "$lost" | jq -r 'join(", ")')"
                       if [ "$org_check" = failed ]; then

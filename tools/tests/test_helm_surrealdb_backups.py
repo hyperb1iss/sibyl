@@ -334,7 +334,9 @@ ENCRYPT = (
     f'( echo {CIPHER_HEADER}; tr "A-Za-z" "N-ZA-Mn-za-m" < "$SIBYL_EXPORT_FILE" )'
     ' > "$SIBYL_EXPORT_ENCRYPTED_FILE"'
 )
+# Like age, it refuses a file that was never encrypted.
 DECRYPT = (
+    f'head -n 1 "$SIBYL_RESTORE_ENCRYPTED_FILE" | grep -qx {CIPHER_HEADER}\n'
     'tail -n +2 "$SIBYL_RESTORE_ENCRYPTED_FILE" | tr "A-Za-z" "N-ZA-Mn-za-m"'
     ' > "$SIBYL_RESTORE_FILE"'
 )
@@ -959,6 +961,75 @@ def test_helm_restore_drill_refuses_a_damaged_graph_inventory(
 
     assert result.returncode != 0
     assert message in result.stderr
+    assert not harness.receipt_path.exists()
+
+
+# A cipher whose output is itself a JSON object, as `aws kms encrypt` writes.
+JSON_ENCRYPT = (
+    'base64 < "$SIBYL_EXPORT_FILE" | jq -Rs "{ciphertext: .}" > "$SIBYL_EXPORT_ENCRYPTED_FILE"'
+)
+JSON_DECRYPT = (
+    'jq -er .ciphertext "$SIBYL_RESTORE_ENCRYPTED_FILE" | base64 -d > "$SIBYL_RESTORE_FILE"'
+)
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["new-organization", "lost-graph"])
+@pytest.mark.parametrize(
+    ("before_encrypt", "encrypt", "decrypt"),
+    [
+        (None, ENCRYPT, DECRYPT),
+        (ENCRYPT, ENCRYPT, DECRYPT),
+        (JSON_ENCRYPT, JSON_ENCRYPT, JSON_DECRYPT),
+    ],
+    ids=["plaintext-then-encrypted", "both-encrypted", "both-encrypted-as-json"],
+)
+def test_helm_restore_drill_reads_a_previous_manifest_in_either_encryption_mode(
+    harness: OpsHarness,
+    before_encrypt: str | None,
+    encrypt: str,
+    decrypt: str,
+    *,
+    lost: bool,
+) -> None:
+    def encryption(command: str | None) -> dict[str, Any]:
+        return {"export": {"encryption": {"enabled": True, "command": command}}} if command else {}
+
+    _export_pair(
+        harness,
+        _source() if lost else _without(_source(), ORG_B),
+        _without(_source(), ORG_B),
+        before_values=encryption(before_encrypt),
+        after_values=encryption(encrypt),
+        org_uuids=(_org_uuid(ORG_B),),
+    )
+    result = harness.run("restore-drill", *harness.values(_decrypting_drill_values(decrypt)))
+
+    if lost:
+        assert result.returncode != 0
+        assert "previously exported graphs missing for organizations" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
+def test_helm_restore_drill_names_a_previous_manifest_it_cannot_decrypt(
+    harness: OpsHarness,
+) -> None:
+    """Turning encryption off leaves a ciphertext predecessor that this
+    drill's settings cannot read, so it says which file stopped it."""
+    previous, _ = _export_pair(
+        harness,
+        _source(),
+        _without(_source(), ORG_B),
+        before_values=_encrypted_export_values(),
+        org_uuids=(_org_uuid(ORG_B),),
+    )
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert (
+        f"cannot compare graphs with the previous manifest {previous}/manifest.json"
+        in result.stderr
+    )
     assert not harness.receipt_path.exists()
 
 
