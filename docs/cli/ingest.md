@@ -42,10 +42,13 @@ sibyl ingest memories [OPTIONS]
 | Codex       | `~/.codex/memories/memory_summary.md`      | Your Codex user profile, as a private note                                         |
 
 Newer Codex profiles keep the same files in `~/.codex/memories_v2`, and the import reads both
-folders. A session summarized in both is imported once, with the text of whichever summary is newer.
-Files already imported from `memories` keep the source IDs they have. Leave that folder in place
-after Codex moves to the new one: once it is gone, a session imported from it looks new and imports
-again.
+folders. A session summarized in both is imported once, with the text of whichever summary is newer,
+and replaces the copies imported from `memories` before. The profile comes from `memories_v2` when
+it has one.
+
+The import has to see a session in both folders to connect the two. If its file in `memories` is
+gone before that, or disappears after you retired its copy in Sibyl, the session imports once more.
+Going back from `memories_v2` to `memories` leaves the newer copy in place.
 
 Index files (Claude Code's `MEMORY.md`, Codex's `MEMORY.md` and `raw_memories.md`) only point at
 these and are skipped, as are symlinks, empty files, and files over 256 KiB.
@@ -70,7 +73,8 @@ Each file keeps a stable source ID, so running the import again is safe:
   history.
 - After you link a repository, its memories import again attached to the project, and the unattached
   copies are marked superseded.
-- A memory you retired in Sibyl (deleted, superseded, archived) is left alone.
+- A memory you retired in Sibyl (deleted, superseded, archived) is left alone. So is an earlier copy
+  that is contested or shared more widely than this import, and no new copy is made beside it.
 
 ### Keeping it in sync
 
@@ -79,12 +83,13 @@ context: every Claude Code session start runs `sibyl ingest memories --sync` in 
 which imports new and changed files from both agents. Each sync records a fingerprint of every file
 it settled (its content and where its repository routes) in `~/.sibyl/agent-memories/`, and only
 asks the server about files whose fingerprint changed, so a sync with nothing new sends no requests.
-`--no-keep-synced` turns it off without importing anything.
+With an API key it asks one thing first: whose key it is. `--no-keep-synced` turns the sync off
+without importing anything.
 
-A sync that gets no answer from the server, or whose sign-in is no longer accepted, stops there
-instead of trying every file, and the next session start picks up what is left. Where the home
-directory is read-only, memories still import, but nothing is recorded, so each sync asks about
-every file.
+A sync stops once four files in a row get no answer from the server, and the next session start
+picks up what is left. In a home directory that is read-only, a sync that already has a record there
+does not write new or changed files, because the record could not follow. Without a record,
+everything imports, and each sync asks about every file.
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
 context that does not keep memories in sync never syncs.
