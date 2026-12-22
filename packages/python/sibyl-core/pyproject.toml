@@ -30,7 +30,7 @@ classifiers = [
 dependencies = [
     # Data & Validation
     "pydantic>=2.12",
-    "pydantic-settings>=2.0",
+    "pydantic-settings>=2.16.4",
     # Auth primitives (JWT, password hashing)
     "pyjwt>=2.10",
     "cryptography>=50.0.0",
@@ -77,7 +77,7 @@ llm = [
     # Pinned to one minor. Each release can reshape the requests Sibyl
     # records in receipts and extractor revisions (output modes, strict
     # schema transforms, model profiles), so a bump lands with its tests.
-    "pydantic-ai-slim[anthropic,google,openai]>=2.60.0,<2.61",
+    "pydantic-ai-slim[anthropic,google,openai]>=2.68.0,<2.69",
 ]
 reranking = [
     "sentence-transformers>=5.6.1",
@@ -100,7 +100,7 @@ dev = [
     # The heavy reranking extra (sentence-transformers) is left out on purpose
     # so CI stays fast; its tests mock the cross-encoder instead.
     "surrealdb>=2.0.0,<3.0",
-    "pydantic-ai-slim[anthropic,google,openai]>=2.60.0,<2.61",
+    "pydantic-ai-slim[anthropic,google,openai]>=2.68.0,<2.69",
     "ty>=0.0.91",
     "cbor2>=6.1.5,<7",
     "boto3>=1.35.2,<2",

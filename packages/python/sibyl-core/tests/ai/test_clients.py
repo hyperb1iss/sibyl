@@ -122,7 +122,12 @@ def test_build_model_resolves_registry_alias_and_settings() -> None:
 
     assert model.model_name == "claude-haiku-4-5-20251001"
     assert model.system == "anthropic"
-    assert model.settings == {"temperature": 0.2, "timeout": 3, "max_tokens": 42}
+    assert model.settings == {
+        "temperature": 0.2,
+        "timeout": 3,
+        "framing_announcement": "when_needed",
+        "max_tokens": 42,
+    }
 
 
 def test_build_model_uses_google_env_fallback_for_gemini(

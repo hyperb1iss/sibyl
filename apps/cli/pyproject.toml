@@ -37,7 +37,7 @@ dependencies = [
     # Auth
     # Config
     "packaging>=26.0",
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.5",
     "tomli-w>=1.2.0",
     # WebSocket (logs --follow)
     "websockets>=17.4",
