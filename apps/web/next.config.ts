@@ -65,6 +65,10 @@ const nextConfig: NextConfig = {
   },
 
   experimental: {
+    // Dependabot proposes upgrades here. By default Next adds instructions to
+    // AGENTS.md that have coding agents follow its own upgrade reminders.
+    agentUpgrade: false,
+
     // Keep client-side route segments cached between navigations so flipping
     // between pages feels SPA-like instead of re-streaming the loading.tsx
     // fallback every time. React Query handles data freshness; the shell
