@@ -759,6 +759,78 @@ def test_helm_restore_drill_detects_previously_exported_graphs(
         assert not harness.receipt_path.exists()
 
 
+PREVIOUS_RUN = "sibyl-20000101000000"
+type Source = dict[str, dict[str, dict[str, int]]]
+
+
+def _without(source: Source, *namespaces: str) -> Source:
+    return {name: databases for name, databases in source.items() if name not in namespaces}
+
+
+def _export_pair(
+    harness: OpsHarness,
+    before: Source,
+    after: Source,
+    *,
+    before_values: dict[str, Any] | None = None,
+    after_values: dict[str, Any] | None = None,
+    org_uuids: tuple[str, ...] = (),
+    org_check_error: bool = False,
+) -> tuple[Path, Path]:
+    """Export ``before`` as an old run and ``after`` as the newest one, then
+    give the drill an empty restore server. Returns both run directories."""
+    harness.serve(source=before)
+    exported = harness.run("export", *harness.values(before_values or {}))
+    assert exported.returncode == 0, exported.stderr
+    (first,) = _run_dirs(harness)
+    previous = first.rename(harness.backups / PREVIOUS_RUN)
+    harness.serve(source=after, org_uuids=org_uuids, org_check_error=org_check_error)
+    exported = harness.run("export", *harness.values(after_values or {}))
+    assert exported.returncode == 0, exported.stderr
+    harness.serve()
+    return previous, _run_dirs(harness)[-1]
+
+
+@pytest.mark.parametrize("stale_has_graph", [False, True], ids=["hides-loss", "invents-loss"])
+def test_helm_restore_drill_ignores_a_previous_manifest_left_in_staging(
+    harness: OpsHarness, *, stale_has_graph: bool
+) -> None:
+    """In reused staging only the current fetch may supply previous.json."""
+    with_graph, without_graph = _source(), _without(_source(), ORG_B)
+    before = without_graph if stale_has_graph else with_graph
+    _export_pair(harness, before, without_graph, org_uuids=(_org_uuid(ORG_B),))
+    stale = harness.backups / "previous.json"
+    databases = with_graph if stale_has_graph else without_graph
+    inventory = [{"namespace": ns, "database": db} for ns, dbs in databases.items() for db in dbs]
+    stale.write_text(json.dumps({"format": "sibyl-surrealdb-export", "databases": inventory}))
+
+    result = harness.run(
+        "restore-drill", *harness.values({"restoreDrill": {"fetchCommand": "true"}})
+    )
+
+    if stale_has_graph:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert "previously exported graphs missing for organizations" in result.stderr
+    assert not stale.exists()
+
+
+def test_helm_restore_drill_reads_a_read_only_source(harness: OpsHarness) -> None:
+    """A mounted backup store needs no fetch command and is never written."""
+    _export_then_reset(harness)
+    unrelated = harness.backups / "previous.json"
+    unrelated.write_text("not ours")
+    harness.backups.chmod(0o555)
+    try:
+        result = harness.run("restore-drill")
+    finally:
+        harness.backups.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    assert unrelated.read_text() == "not ours"
+
+
 def test_helm_restore_drill_fetches_the_newest_complete_run(harness: OpsHarness) -> None:
     run_dir = _export_then_reset(harness)
     remote = harness.root / "bucket"

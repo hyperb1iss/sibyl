@@ -269,10 +269,10 @@ volume through `restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`.
 `$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Copy
 the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files first and
 the manifest last. When `$SIBYL_RESTORE_COMPARE` is `1`, copy the preceding complete manifest to
-`$SIBYL_RESTORE_SOURCE_PATH/previous.json` in a fresh staging directory. Keep its original
-encryption. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file,
-manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to
-`$SIBYL_RESTORE_FILE`.
+`$SIBYL_RESTORE_SOURCE_PATH/previous.json`. Keep its original encryption. The drill deletes any
+`previous.json` already there before it runs the command, so reused staging cannot supply a stale
+one. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file, manifest
+first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to `$SIBYL_RESTORE_FILE`.
 
 The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
 (`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.
@@ -310,8 +310,7 @@ moon run enterprise-readiness-evidence -- \
 
 This setup exports daily to a versioned S3 bucket with age encryption, and runs a weekly drill that
 fetches the newest complete run, decrypts it, and pages on failure. Both jobs run under the chart's
-ServiceAccount, so one IAM role through IRSA covers them. Use a fresh staging directory for each
-fetch so a previous drill cannot supply a stale manifest.
+ServiceAccount, so one IAM role through IRSA covers them.
 
 ```yaml
 serviceAccount:
@@ -348,7 +347,6 @@ restoreDrill:
     bucket="${path%%/*}"
     prefix=""
     if [ "$path" != "$bucket" ]; then prefix="${path#*/}/"; fi
-    test ! -e "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
     listing="$(aws s3 ls "$SIBYL_EXPORT_DESTINATION_URI/")"
     for run in $(printf '%s\n' "$listing" \
         | awk '$1 == "PRE" { sub("/$", "", $2); print $2 }' \

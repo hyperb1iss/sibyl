@@ -175,6 +175,8 @@ spec:
                   }
                   if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ]; then
                     mkdir -p "$SIBYL_RESTORE_SOURCE_PATH"
+                    # Reused staging may still hold an earlier drill's copy.
+                    rm -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
                     echo "fetching exports from ${SIBYL_EXPORT_DESTINATION_URI:-(no destination URI)}"
                     sh -ec "$SIBYL_RESTORE_FETCH_COMMAND"
                   fi
