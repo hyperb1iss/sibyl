@@ -219,6 +219,44 @@ def test_setup_will_not_repoint_a_context_named_for_another_server(
     assert ctx.server_url == "https://elsewhere.example.com"
 
 
+def test_setup_refreshes_a_hook_script_from_an_earlier_version(
+    home: Path, server: FakeServer
+) -> None:
+    _with_claude_code(home)
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = home / ".claude" / "hooks" / "sibyl" / "session-start.py"
+    settings = home / ".claude" / "settings.json"
+    shipped, registered = script.read_text(), settings.read_text()
+    assert "--sync" in shipped
+    script.write_text("# an earlier version, which does not sync")
+
+    result = _run(SERVER, "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert "updated to this version" in _flat(result.output)
+    assert script.read_text() == shipped
+    assert settings.read_text() == registered
+    assert "already registered" in _flat(_run(SERVER, "--yes").output)
+
+
+def test_setup_leaves_a_hook_linked_to_a_checkout_alone(
+    home: Path, server: FakeServer, tmp_path: Path
+) -> None:
+    _with_claude_code(home)
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = home / ".claude" / "hooks" / "sibyl" / "session-start.py"
+    checkout = tmp_path / "session-start.py"
+    checkout.write_text("# work in progress")
+    script.unlink()
+    script.symlink_to(checkout)
+
+    result = _run(SERVER, "--yes")
+
+    assert "already registered" in _flat(result.output)
+    assert script.is_symlink()
+    assert checkout.read_text() == "# work in progress"
+
+
 def test_setup_without_claude_code_skips_the_hook(home: Path, server: FakeServer) -> None:
     first = _run(SERVER, "--yes")
     # The skill install creates ~/.claude, which must not read as Claude Code.

@@ -276,16 +276,17 @@ def ensure_hook() -> Step:
     """Register the Claude Code SessionStart hook; other agents have no hook."""
     if not claude_code_present():
         return Step("Hook", True, "skipped: Claude Code not found, other agents need none")
-    check = doctor._check_session_hook()
-    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
-    if check.status == "pass" and script.exists():
+    if doctor.session_hook_ready():
         return Step("Hook", True, "already registered")
+    check = doctor._check_session_hook()
     unreadable = f"{setup.CLAUDE_SETTINGS_FILE} is not valid Claude settings; left unchanged"
     if check.status == "fail":
         return Step("Hook", False, unreadable)
     data_dir = setup.get_package_data_dir()
     if data_dir is None or not setup.install_hooks_copy(data_dir):
         return Step("Hook", False, "hook script missing from this CLI package")
+    if check.status == "pass":
+        return Step("Hook", True, "updated to this version")
     if not setup.configure_claude_hooks():
         return Step("Hook", False, unreadable)
     return Step("Hook", True, "Claude Code SessionStart")

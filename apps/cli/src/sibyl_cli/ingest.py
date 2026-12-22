@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import typer
 from rich.markup import escape
 
-from sibyl_cli import agent_memories, config_store
+from sibyl_cli import agent_memories, config_store, doctor
 from sibyl_cli.client import SibylClientError, get_client, resolve_client_context_name
 from sibyl_cli.common import (
     console,
@@ -441,7 +441,10 @@ def ingest_memories(
         if keep_synced and context_name and not dry_run and not declined:
             _save_sync_setting(context_name, enabled=True)
             if not json_out and not quiet:
-                info("Claude Code sessions will keep these in sync as they start")
+                if doctor.session_hook_ready():
+                    info("Claude Code sessions will keep these in sync as they start")
+                else:
+                    warn("To keep these in sync, run sibyl setup: it installs the session hook")
         if failed:
             raise typer.Exit(1)
 

@@ -377,6 +377,24 @@ def install_hooks_copy(data_dir: Path) -> bool:
     return True
 
 
+def session_hook_script_current() -> bool:
+    """Whether the installed SessionStart script is the one this package ships.
+
+    A development install links the script to its checkout, which then decides
+    what runs, so a link that leads somewhere counts as current.
+    """
+    installed = CLAUDE_HOOKS_DIR / "session-start.py"
+    if installed.is_symlink():
+        return installed.exists()
+    data_dir = get_package_data_dir()
+    if data_dir is None:
+        return False
+    try:
+        return installed.read_bytes() == (data_dir / "hooks" / "session-start.py").read_bytes()
+    except OSError:
+        return False
+
+
 def _prune_legacy_hook_files() -> None:
     """Remove hook scripts that previous Sibyl versions installed but no longer ship."""
     for legacy in ("user-prompt-submit.py",):

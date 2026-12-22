@@ -78,8 +78,11 @@ them with the files on this machine, and sends only what differs. Running it aga
   left alone; restore the memory in Sibyl to have the import follow its file again.
 
 The import needs a server that can list these memories. An older one gets a single line saying to
-update it, and nothing is written. If four writes get no answer, or the server rejects your sign-in,
-the run stops, and the next one picks up what is left.
+update it, and nothing is written. If four writes get no answer, or your sign-in is rejected or
+cannot be renewed, the run stops, and the next one picks up what is left.
+
+If a memory's copies change in Sibyl between the preview and your answer, its file fails with
+"changed in Sibyl since" instead of being stored again. Run the import again to plan it afresh.
 
 A file is recognized by its path, so two machines where you keep a repository at the same path share
 one memory for it.
@@ -95,6 +98,9 @@ memories in sync. `--no-keep-synced` turns the sync off without importing anythi
 The sync follows the context each session's directory resolves to, so a repository pinned to a
 context that does not keep memories in sync never syncs. Pointing a context at another server or
 organization turns its sync off, because you agreed to the first one.
+
+The session hook comes from [`sibyl setup`](./setup.md). When it is missing or from an older
+version, `--keep-synced` says so; run setup again to install the current one.
 
 Using Codex without Claude Code? Add this command to a Codex `SessionStart` hook in
 `~/.codex/hooks.json` (macOS and Linux). Codex waits for a hook to finish before it starts the
@@ -118,8 +124,9 @@ sibyl ingest memories --sync >/dev/null 2>&1 &
 | `--codex-dir`   |       | `~/.codex`  | Codex home                                                           |
 | `--json`        | `-j`  | `false`     | JSON summary for scripting                                           |
 
-`--share` applies when a memory is first imported; share or promote an existing memory with the
-memory sharing commands.
+`--share` applies when a memory is first imported. A copy that is already in the project keeps the
+scope it has, and the import updates it there; share or promote an existing memory with the memory
+sharing commands.
 
 ### Examples
 

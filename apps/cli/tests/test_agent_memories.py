@@ -19,7 +19,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sibyl_cli import agent_memories as am
-from sibyl_cli import config_store, ingest
+from sibyl_cli import config_store, ingest, setup
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
 
@@ -1704,7 +1704,23 @@ class TestCommand:
         context = config_store.get_context("team")
         assert context is not None
         assert context.sync_agent_memories is kept_in_sync
-        assert ("will keep these in sync" in result.output) is kept_in_sync
+        assert ("keep these in sync" in result.output) is kept_in_sync
+
+    @pytest.mark.parametrize("installed", ["none", "outdated", "current"])
+    def test_keep_synced_points_to_setup_when_the_hook_cannot_sync(
+        self, machine: Machine, installed: str
+    ) -> None:
+        if installed != "none":
+            data = setup.get_package_data_dir()
+            assert data is not None
+            assert setup.install_hooks_copy(data)
+            assert setup.configure_claude_hooks()
+        if installed == "outdated":
+            (setup.CLAUDE_HOOKS_DIR / "session-start.py").write_text("# does not sync")
+        output = " ".join(machine.invoke("--keep-synced", "--yes").output.split())
+        ready = installed == "current"
+        assert ("sessions will keep these in sync as they start" in output) is ready
+        assert ("run sibyl setup" in output) is not ready
 
     def test_a_dry_run_leaves_the_sync_setting_alone(self, machine: Machine) -> None:
         config_store.update_context("team", sync_agent_memories=False)
@@ -1713,7 +1729,7 @@ class TestCommand:
         context = config_store.get_context("team")
         assert context is not None
         assert context.sync_agent_memories is False
-        assert "will keep these in sync" not in result.output
+        assert "keep these in sync" not in result.output
 
     def test_memories_pinned_elsewhere_are_counted_and_left(self, machine: Machine) -> None:
         machine.pins[REPO] = "other"

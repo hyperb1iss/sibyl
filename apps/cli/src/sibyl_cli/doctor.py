@@ -28,7 +28,11 @@ from sibyl_cli.common import (
     print_json,
     run_async,
 )
-from sibyl_cli.setup import entry_has_managed_hook, valid_hooks_shape
+from sibyl_cli.setup import (
+    entry_has_managed_hook,
+    session_hook_script_current,
+    valid_hooks_shape,
+)
 from sibyl_cli.skill import canonical_skill_markdown, default_skill_roots
 from sibyl_core.integration import AGENT_PROMPT_SNIPPET
 
@@ -440,6 +444,11 @@ def _check_session_hook() -> DoctorCheck:
         "SessionStart hook is not registered in Claude settings.",
         "Run 'sibyl setup' to install the wake-up bundle hook.",
     )
+
+
+def session_hook_ready() -> bool:
+    """Whether Claude Code runs the session hook as this version ships it."""
+    return _check_session_hook().status == "pass" and session_hook_script_current()
 
 
 def _check_no_legacy_hook() -> DoctorCheck:
