@@ -41,6 +41,12 @@ sibyl ingest memories [OPTIONS]
 | Codex       | `~/.codex/memories/rollout_summaries/*.md` | One session per summary, attached to the repository it ran in                      |
 | Codex       | `~/.codex/memories/memory_summary.md`      | Your Codex user profile, as a private note                                         |
 
+Newer Codex profiles keep the same files in `~/.codex/memories_v2`, and the import reads both
+folders. A session summarized in both is imported once, with the text of whichever summary is newer.
+Files already imported from `memories` keep the source IDs they have. Leave that folder in place
+after Codex moves to the new one: once it is gone, a session imported from it looks new and imports
+again.
+
 Index files (Claude Code's `MEMORY.md`, Codex's `MEMORY.md` and `raw_memories.md`) only point at
 these and are skipped, as are symlinks, empty files, and files over 256 KiB.
 

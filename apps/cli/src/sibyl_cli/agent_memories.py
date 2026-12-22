@@ -2,13 +2,14 @@
 
 Claude Code writes typed memory files under ``~/.claude/projects/<slug>/memory``,
 and Codex writes one summary per session plus a user profile under
-``~/.codex/memories``. Both are already distilled by the agent, so each file
-lands whole as one raw memory carrying its kind, where recall finds it at once
-and reflection can promote it, rather than as transcript turns. Raw memories
-have their own identity: a graph entity is identified by its type and name, so
-importing one per file would overwrite any entity that shares a title, and a
-revision would leave the entity's text behind. Files are read here, on the
-machine that has them, so the import works against any server.
+``~/.codex/memories`` or, on newer profiles, ``~/.codex/memories_v2``. Both are
+already distilled by the agent, so each file lands whole as one raw memory
+carrying its kind, where recall finds it at once and reflection can promote it,
+rather than as transcript turns. Raw memories have their own identity: a graph
+entity is identified by its type and name, so importing one per file would
+overwrite any entity that shares a title, and a revision would leave the
+entity's text behind. Files are read here, on the machine that has them, so the
+import works against any server.
 
 Each file keeps a stable source ID that names the agent, the file, and the
 project it attached to. A re-run therefore skips an unchanged file, revises
@@ -32,7 +33,8 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -62,6 +64,13 @@ CLAUDE_KINDS = {
 PERSONAL_TYPES = frozenset({"user", "profile"})
 # Index files that only point at the memories themselves.
 CLAUDE_INDEX_FILES = frozenset({"MEMORY.md"})
+# Codex keeps each version of its memories in its own folder, with the same
+# layout. A profile can hold both: the old folder stays behind after a switch,
+# and Codex can also be set to write the two side by side.
+CODEX_FOLDER = "memories"
+CODEX_V2_FOLDER = "memories_v2"
+CODEX_PROFILE_FILE = "memory_summary.md"
+DUPLICATE_CODEX_COPY = "another copy of a Codex memory"
 
 Outcome = Literal["created", "updated", "unchanged", "relinked", "kept", "failed"]
 OUTCOMES: tuple[Outcome, ...] = (
@@ -92,6 +101,10 @@ class AgentMemory:
     title: str
     content: str
     details: dict[str, str] = field(default_factory=dict)
+    # What the source ID is built from when the path is not the right name.
+    identity: str = ""
+    # Another identity this same memory may already have been imported under.
+    alias: str = ""
 
     @property
     def personal(self) -> bool:
@@ -99,7 +112,7 @@ class AgentMemory:
 
     @property
     def file_key(self) -> str:
-        identity = f"{self.agent}:{self.relative}".encode()
+        identity = f"{self.agent}:{self.identity or self.relative}".encode()
         return hashlib.sha256(identity).hexdigest()[:16]
 
     def source_id(self, owner: str, project_id: str | None) -> str:
@@ -135,6 +148,8 @@ class PlannedImport:
     source_id: str
     # The unattached copy a project-attached import replaces, when there is one.
     replaces_source_id: str | None = None
+    # Copies of this memory imported under its other identity.
+    alias_source_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -276,30 +291,16 @@ def _codex_header(text: str) -> tuple[dict[str, str], str]:
     return header, "\n".join(lines[index:]).strip("\n")
 
 
-def discover_codex(codex_home: Path) -> Discovery:
-    found = Discovery()
-    memories_dir = codex_home / "memories"
-    if not memories_dir.is_dir():
-        return found
-    profile = memories_dir / "memory_summary.md"
-    if profile.is_file():
-        text = _read_text(profile, found.skipped)
-        if text is not None and text.strip():
-            found.memories.append(
-                AgentMemory(
-                    agent=CODEX,
-                    file=profile,
-                    relative=profile.relative_to(codex_home).as_posix(),
-                    repo=None,
-                    memory_type="profile",
-                    kind="note",
-                    title="Codex user profile",
-                    content=text.strip(),
-                )
-            )
+# Codex names a summary by its session's start time, a short hash, and a slug.
+_ROLLOUT_PREFIX = re.compile(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-[0-9A-Za-z]{4}-(?=.)")
+_NEVER = datetime.min.replace(tzinfo=UTC)
+
+
+def _codex_sessions(memories_dir: Path, found: Discovery) -> list[AgentMemory]:
+    sessions: list[AgentMemory] = []
     summaries = memories_dir / "rollout_summaries"
     if not summaries.is_dir():
-        return found
+        return sessions
     for file in sorted(summaries.glob("*.md")):
         text = _read_text(file, found.skipped)
         if text is None:
@@ -316,19 +317,120 @@ def discover_codex(codex_home: Path) -> Discovery:
         details = {
             key: header[key] for key in ("thread_id", "updated_at", "git_branch") if key in header
         }
-        found.memories.append(
+        sessions.append(
             AgentMemory(
                 agent=CODEX,
                 file=file,
-                relative=file.relative_to(codex_home).as_posix(),
+                relative=file.relative_to(memories_dir.parent).as_posix(),
                 repo=Path(cwd) if cwd else None,
                 memory_type="session",
                 kind="session",
-                title=heading or _humanize(file.stem),
+                title=heading or _humanize(_ROLLOUT_PREFIX.sub("", file.stem)),
                 content=body.strip(),
                 details=details,
             )
         )
+    return sessions
+
+
+def _codex_profile(memories_dir: Path, found: Discovery) -> AgentMemory | None:
+    file = memories_dir / CODEX_PROFILE_FILE
+    text = _read_text(file, found.skipped) if file.is_file() else None
+    if text is None or not text.strip():
+        return None
+    return AgentMemory(
+        agent=CODEX,
+        file=file,
+        relative=file.relative_to(memories_dir.parent).as_posix(),
+        repo=None,
+        memory_type="profile",
+        kind="note",
+        title="Codex user profile",
+        content=text.strip(),
+        # There is one profile per person, whichever folder it was read from.
+        identity=f"{CODEX_FOLDER}/{CODEX_PROFILE_FILE}",
+    )
+
+
+def _updated_at(session: AgentMemory) -> datetime:
+    try:
+        updated = datetime.fromisoformat(session.details.get("updated_at", ""))
+    except ValueError:
+        return _NEVER
+    return updated if updated.tzinfo else updated.replace(tzinfo=UTC)
+
+
+def _latest_by_thread(sessions: Iterable[AgentMemory]) -> dict[str, AgentMemory]:
+    latest: dict[str, AgentMemory] = {}
+    for session in sessions:
+        thread = session.details.get("thread_id")
+        if thread and (thread not in latest or _updated_at(session) > _updated_at(latest[thread])):
+            latest[thread] = session
+    return latest
+
+
+def _one_per_session(
+    old: list[AgentMemory], new: list[AgentMemory], skipped: list[SkippedFile]
+) -> list[AgentMemory]:
+    """Merge the two folders' summaries so each session is imported once.
+
+    The folders summarize one session under different file names, because the
+    model picks the slug, so only the thread ID says that two files are one
+    memory. A file in the old folder keeps the identity it was imported under;
+    whichever summary is newer supplies the text, and a tie keeps the old one
+    so that a second folder appearing revises nothing. A session found only in
+    the new folder is named by its thread, since a resumed session gets another
+    slug there.
+    """
+    old_by_thread = _latest_by_thread(old)
+    new_by_thread = _latest_by_thread(
+        replace(session, identity=f"{CODEX_V2_FOLDER}/rollout_summaries/{thread}")
+        if (thread := session.details.get("thread_id"))
+        else session
+        for session in new
+    )
+    merged: list[AgentMemory] = []
+    used: set[Path] = set()
+    for session in old:
+        thread = session.details.get("thread_id", "")
+        other = new_by_thread.get(thread)
+        if other is not None and old_by_thread[thread] is session:
+            current = other if _updated_at(other) > _updated_at(session) else session
+            session = replace(current, identity=session.relative, alias=other.identity)
+        merged.append(session)
+        used.add(session.file)
+    for session in new:
+        thread = session.details.get("thread_id", "")
+        if thread and thread in old_by_thread:
+            continue
+        kept = new_by_thread.get(thread, session)
+        if kept.file == session.file:
+            merged.append(kept)
+            used.add(session.file)
+    skipped.extend(
+        SkippedFile(session.file, DUPLICATE_CODEX_COPY)
+        for session in (*old, *new)
+        if session.file not in used
+    )
+    return merged
+
+
+def discover_codex(codex_home: Path) -> Discovery:
+    found = Discovery()
+    old_dir, new_dir = codex_home / CODEX_FOLDER, codex_home / CODEX_V2_FOLDER
+    old, new = _codex_sessions(old_dir, found), _codex_sessions(new_dir, found)
+    profile, other = _codex_profile(old_dir, found), _codex_profile(new_dir, found)
+    # A profile carries no date. The folder with the newest session is the one
+    # Codex still maintains.
+    newest_old = max(map(_updated_at, old), default=_NEVER)
+    newest_new = max(map(_updated_at, new), default=_NEVER)
+    if other is not None and (profile is None or newest_new > newest_old):
+        profile, other = other, profile
+    if profile is not None:
+        found.memories.append(profile)
+    if other is not None:
+        found.skipped.append(SkippedFile(other.file, DUPLICATE_CODEX_COPY))
+    found.memories.extend(_one_per_session(old, new, found.skipped))
     return found
 
 
@@ -387,6 +489,7 @@ def build_plan(
             continue
         seen.add(source_id)
         scope = "project" if share and project_id else "private"
+        aliased = replace(memory, identity=memory.alias) if memory.alias else None
         plan.imports.append(
             PlannedImport(
                 memory=memory,
@@ -394,6 +497,12 @@ def build_plan(
                 scope=scope,
                 source_id=source_id,
                 replaces_source_id=memory.source_id(owner, None) if project_id else None,
+                alias_source_ids=tuple(
+                    aliased.source_id(owner, project)
+                    for project in dict.fromkeys([None, project_id])
+                )
+                if aliased
+                else (),
             )
         )
     return plan
@@ -430,9 +539,10 @@ def _replacement(source: dict[str, Any]) -> str | None:
     return str(value) if value else None
 
 
-def _file_prefix(item: PlannedImport) -> str:
+def _file_prefixes(item: PlannedImport) -> tuple[str, ...]:
     """Every source ID this file can have, whatever project it attached to."""
-    return item.source_id.rsplit(":", 1)[0] + ":"
+    ids = (item.source_id, *item.alias_source_ids)
+    return tuple(source_id.rsplit(":", 1)[0] + ":" for source_id in ids)
 
 
 def _live(source: dict[str, Any]) -> bool:
@@ -552,23 +662,23 @@ async def _supersede(client: Any, source_id: str, item: PlannedImport, reason: s
     )
 
 
+_REPLACED_COPY = "a newer import of the same agent memory replaced this copy"
+
 # Moves between projects chain one copy to the next; this bounds the walk.
 _MAX_CHAIN = 32
 
 
-async def _current_copy(client: Any, item: PlannedImport) -> tuple[str, dict[str, Any] | None]:
-    """The newest earlier copy of this file, following its own moves.
+async def _current_copy(
+    client: Any, item: PlannedImport, current_id: str
+) -> tuple[str, dict[str, Any] | None]:
+    """The newest copy of this file reached from ``current_id``, following its own moves.
 
-    Starts at the unattached copy and follows each supersession whose
-    replacement is another import of the same file (the server records a
-    replacement by its raw memory ID, so each hop is read back). It stops at
-    a copy that is not superseded, or that something other than this file's
-    import superseded; that copy's state then says whether a person retired
-    it.
+    Follows each supersession whose replacement is another import of the same
+    file (the server records a replacement by its raw memory ID, so each hop
+    is read back). It stops at a copy that is not superseded, or that something
+    other than this file's import superseded; that copy's state then says
+    whether a person retired it.
     """
-    if item.replaces_source_id is None:
-        return item.source_id, None
-    current_id = item.replaces_source_id
     current = await _existing_source(client, current_id)
     for _ in range(_MAX_CHAIN):
         if current is None or _state(current) != "superseded":
@@ -578,7 +688,7 @@ async def _current_copy(client: Any, item: PlannedImport) -> tuple[str, dict[str
             break
         following = await _existing_source(client, replacement)
         following_id = str(following.get("source_id") or "") if following else ""
-        if following is None or not following_id.startswith(_file_prefix(item)):
+        if following is None or not following_id.startswith(_file_prefixes(item)):
             break
         current_id, current = following_id, following
     return current_id, current
@@ -587,31 +697,35 @@ async def _current_copy(client: Any, item: PlannedImport) -> tuple[str, dict[str
 async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> ImportResult:
     """Create, revise, or leave one memory; with apply False, only report which.
 
-    Whenever the project-attached copy is in place and active, an earlier copy
-    of the same file that is still live (the unattached one, or the copy for a
-    project the repository was linked to before) is superseded, so an import
-    interrupted between the two writes finishes on the next run. A copy
-    someone retired stays retired, and an import never changes a memory whose
-    visibility differs from this run's.
+    Whenever this import's own copy is in place and active, an earlier copy of
+    the same file that is still live (the unattached one, the copy for a
+    project the repository was linked to before, or one imported under the
+    file's other identity) is superseded, so an import interrupted between the
+    two writes finishes on the next run. A copy someone retired stays retired,
+    and an import never changes a memory whose visibility differs from this
+    run's.
     """
     memory = item.memory
     try:
         existing = await _existing_source(client, item.source_id)
         earlier: list[str] = []
-        if item.replaces_source_id is not None:
-            current_id, current = await _current_copy(client, item)
-            if current is not None and current_id != item.source_id:
-                if _live(current):
-                    earlier.append(current_id)
-                elif existing is None:
-                    state = _state(current)
-                    return ImportResult(item, "kept", f"{state} in Sibyl; left as it is")
+        for start in (item.replaces_source_id, *item.alias_source_ids):
+            if start is None:
+                continue
+            current_id, current = await _current_copy(client, item, start)
+            if current is None or current_id in (item.source_id, *earlier):
+                continue
+            if _live(current):
+                earlier.append(current_id)
+            elif existing is None:
+                state = _state(current)
+                return ImportResult(item, "kept", f"{state} in Sibyl; left as it is")
 
         if existing is None:
             if apply:
                 await _capture(client, item)
                 for source_id in earlier:
-                    await _supersede(client, source_id, item, "imported again attached elsewhere")
+                    await _supersede(client, source_id, item, _REPLACED_COPY)
             return ImportResult(item, "relinked" if earlier else "created")
 
         if not _live(existing):
@@ -640,7 +754,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
                 )
             if relink:
                 for source_id in earlier:
-                    await _supersede(client, source_id, item, "imported again attached elsewhere")
+                    await _supersede(client, source_id, item, _REPLACED_COPY)
         if relink:
             return ImportResult(item, "relinked")
         return ImportResult(item, "updated" if changed else "unchanged")
@@ -681,11 +795,13 @@ def fingerprint(
     """Everything local that decides what an import of this file would write.
 
     The file's content plus where its repository routes: an edit, a new link,
-    a new context pin, or a change of visibility each change it.
+    a new context pin, or a change of visibility each change it. So does the
+    file gaining a second identity, whose earlier import then has to go.
     """
     repo = memory.repo
     route = [context_for_path(repo), project_for_path(repo)] if repo else [None, None]
-    payload = json.dumps([memory.content.strip(), share, *route])
+    alias = [memory.alias] if memory.alias else []
+    payload = json.dumps([memory.content.strip(), share, *route, *alias])
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 

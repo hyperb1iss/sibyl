@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -242,8 +243,9 @@ def _print_memory_summary(job: agent_memories.MemoryImport, *, title: str) -> No
             f"{count} memories come from repositories pinned to context '{escape(context)}': "
             f"sibyl -C {escape(context)} ingest memories"
         )
-    if summary["skipped_files"]:
-        info(f"{len(summary['skipped_files'])} files skipped (symlinks, empty, or too large)")
+    if reasons := Counter(skip["reason"] for skip in summary["skipped_files"]):
+        detail = ", ".join(f"{count} {reason}" for reason, count in reasons.most_common())
+        info(f"{reasons.total()} files skipped: {escape(detail)}")
     for failure in summary["failures"][:10]:
         warn(f"{escape(str(failure['file']))}: {escape(str(failure['error']))}")
 
