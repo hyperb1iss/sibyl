@@ -11,7 +11,8 @@ import errno
 import json
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import auth_store, net, pending_writes
+from sibyl_cli import auth_store, client_auth, net, pending_writes
 from sibyl_cli.client import SibylClient, SibylClientError, clear_client_cache
 from sibyl_cli.main import app
 
@@ -81,14 +82,14 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
     clear_client_cache()
 
 
-def _sign_in(*, expires_in: int, access_token: str = "access-1") -> Path:
+def _sign_in(*, expires_in: int, access_token: str = "access-1", lineage: str = LINEAGE) -> Path:
     path = auth_store.auth_path()
     path.parent.mkdir(mode=0o700, exist_ok=True)
     credentials = {
         "access_token": access_token,
         "refresh_token": "refresh-1",
         "access_token_expires_at": int(time.time()) + expires_in,
-        "pending_replay_scope": LINEAGE,
+        "pending_replay_scope": lineage,
     }
     path.write_text(json.dumps({"servers": {API_URL: credentials}}), encoding="utf-8")
     return path
@@ -194,6 +195,29 @@ def test_unexpired_login_recalls_from_a_read_only_home(
     assert result.exit_code == 0
     assert "# Pack" in result.stdout
     assert server.requests == [("/context/pack", "access-1")]
+
+
+@pytest.mark.asyncio
+async def test_early_renewal_refused_by_an_account_change_stops_the_command(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sign_in(expires_in=30)
+    real_lock = auth_store.auth_file_lock
+
+    @contextmanager
+    def lock_won_after_another_login() -> Generator[None]:
+        _sign_in(expires_in=3600, access_token="someone-else", lineage="credential:other")
+        with real_lock():
+            yield
+
+    monkeypatch.setattr(client_auth, "auth_file_lock", lock_won_after_another_login)
+
+    async with SibylClient() as client:
+        with pytest.raises(SibylClientError) as caught:
+            await client.post("/entities", json={"name": "Written as the previous account"})
+
+    assert "Stored credentials changed" in str(caught.value.detail)
+    assert server.requests == []
 
 
 @pytest.mark.asyncio

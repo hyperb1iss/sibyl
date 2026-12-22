@@ -771,11 +771,16 @@ class ClientTransportMixin:
         ):
             refreshed, refresh_failure = await self._refresh_token()
             # Renewal starts early, so a token inside that margin still works
-            # when the renewal could not happen.
-            if not refreshed and is_access_token_expired(
-                self.base_url,
-                buffer_seconds=0,
-                credential_scope=self.credential_scope,
+            # when the renewal could not happen. The stored expiry only speaks
+            # for this client's token while the store still holds that token.
+            if not refreshed and (
+                get_access_token(self.base_url, credential_scope=self.credential_scope)
+                != self.auth_token
+                or is_access_token_expired(
+                    self.base_url,
+                    buffer_seconds=0,
+                    credential_scope=self.credential_scope,
+                )
             ):
                 exc = SibylClientError(
                     "Stored access token is expired and automatic token refresh failed.",
