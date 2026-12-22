@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import time
 from collections.abc import Coroutine, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -151,3 +153,36 @@ def test_a_write_can_save_its_owner_while_another_request_renews(server: Server)
     stored = auth_store.read_server_credentials(server.url)
     assert stored["pending_replay_identity"] == IDENTITY
     assert (stored["access_token"], stored["refresh_token"]) == ("access-2", "refresh-2")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows takes no lock")
+@pytest.mark.parametrize("from_async", [True, False])
+def test_a_forked_process_does_not_keep_the_lock(
+    monkeypatch: pytest.MonkeyPatch, from_async: bool
+) -> None:
+    open_lock_file = auth_store._open_lock_file
+    opened: list[int] = []
+
+    def open_and_fork(path: Path | None) -> int:
+        fd = open_lock_file(path)
+        # A fork shares the open file with its parent, exactly as a duplicate does.
+        opened.append(os.dup(fd))
+        return fd
+
+    async def hold() -> None:
+        async with auth_store.async_auth_file_lock():
+            pass
+
+    monkeypatch.setattr(auth_store, "_open_lock_file", open_and_fork)
+    if from_async:
+        asyncio.run(hold())
+    else:
+        with auth_store.auth_file_lock():
+            pass
+
+    opened.append(open_lock_file(None))
+    try:
+        assert auth_store._lock(opened[-1], wait=False)
+    finally:
+        for fd in opened:
+            os.close(fd)

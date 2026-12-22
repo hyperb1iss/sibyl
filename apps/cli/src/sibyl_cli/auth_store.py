@@ -82,16 +82,24 @@ def _lock(fd: int, *, wait: bool) -> bool:
     return True
 
 
+def _unlock(fd: int) -> None:
+    """Release the lock, even if a forked process still has the file open."""
+    if os.name != "nt":
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+
+
 @contextmanager
 def auth_file_lock(path: Path | None = None) -> Generator[None]:
     """Hold the store for a change that ends before anything else can run."""
-    # Closing the file is what releases the lock.
     fd = _open_lock_file(path)
     try:
         _lock(fd, wait=True)
         yield
     finally:
-        os.close(fd)
+        _unlock(fd)
 
 
 @asynccontextmanager
@@ -108,7 +116,7 @@ async def async_auth_file_lock(path: Path | None = None) -> AsyncGenerator[None]
             await asyncio.sleep(_LOCK_RETRY_SECONDS)
         yield
     finally:
-        os.close(fd)
+        _unlock(fd)
 
 
 def _ensure_secure_dir(path: Path) -> None:
