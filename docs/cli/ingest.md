@@ -86,11 +86,11 @@ one memory for it.
 
 ### Keeping it in sync
 
-Agents keep writing memories after the first import. `--keep-synced` turns on a sync for the
-context once you agree to the import: every Claude Code session start then runs
+Agents keep writing memories after the first import. `--keep-synced` turns on a sync for the context
+once you agree to the import: every Claude Code session start then runs
 `sibyl ingest memories --sync` in the background, which imports new and changed files from both
-agents. It is the same import, without output and only for contexts that keep memories in sync, and
-it always imports privately. `--no-keep-synced` turns the sync off without importing anything.
+agents. It is the same import, private to you, without output, and only for contexts that keep
+memories in sync. `--no-keep-synced` turns the sync off without importing anything.
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
 context that does not keep memories in sync never syncs.
@@ -105,17 +105,17 @@ sibyl ingest memories --sync >/dev/null 2>&1 &
 
 ### Options
 
-| Option          | Short | Default     | Description                                                           |
-| --------------- | ----- | ----------- | --------------------------------------------------------------------- |
-| `--from`        |       | both        | Agent to import from: `claude-code` or `codex` (repeatable)           |
-| `--share`       |       | `false`     | Make memories from linked repositories visible to their project       |
-| `--dry-run`     |       | `false`     | Show what would change without writing                                |
-| `--yes`         | `-y`  | `false`     | Don't ask before writing                                              |
-| `--keep-synced` |       |             | Keep this context in sync at session start; `--no-keep-synced` stops  |
-| `--sync`        |       | `false`     | What the hook runs: no output, and only in contexts kept in sync      |
-| `--claude-dir`  |       | `~/.claude` | Claude Code home                                                      |
-| `--codex-dir`   |       | `~/.codex`  | Codex home                                                            |
-| `--json`        | `-j`  | `false`     | JSON summary for scripting                                            |
+| Option          | Short | Default     | Description                                                          |
+| --------------- | ----- | ----------- | -------------------------------------------------------------------- |
+| `--from`        |       | both        | Agent to import from: `claude-code` or `codex` (repeatable)          |
+| `--share`       |       | `false`     | Make memories from linked repositories visible to their project      |
+| `--dry-run`     |       | `false`     | Show what would change without writing                               |
+| `--yes`         | `-y`  | `false`     | Don't ask before writing                                             |
+| `--keep-synced` |       |             | Keep this context in sync at session start; `--no-keep-synced` stops |
+| `--sync`        |       | `false`     | What the hook runs: no output, and only in contexts kept in sync     |
+| `--claude-dir`  |       | `~/.claude` | Claude Code home                                                     |
+| `--codex-dir`   |       | `~/.codex`  | Codex home                                                           |
+| `--json`        | `-j`  | `false`     | JSON summary for scripting                                           |
 
 `--share` applies when a memory is first imported; share or promote an existing memory with the
 memory sharing commands.
