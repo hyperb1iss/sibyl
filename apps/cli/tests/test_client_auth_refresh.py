@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import time
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -13,8 +14,8 @@ from sibyl_cli import client_transport as client_transport_module
 from sibyl_cli.client import SibylClient
 
 
-@contextmanager
-def _noop_lock():
+@asynccontextmanager
+async def _noop_lock() -> AsyncGenerator[None]:
     yield
 
 
@@ -55,9 +56,7 @@ def test_replay_scope_falls_back_to_loaded_token_when_credential_slot_changes(
         "original-access",
     )
 
-    assert replay_scope == client_transport_module._auth_replay_scope(
-        None, "original-access"
-    )
+    assert replay_scope == client_transport_module._auth_replay_scope(None, "original-access")
 
 
 @pytest.mark.asyncio
@@ -202,7 +201,7 @@ async def test_refresh_uses_newer_token_written_by_another_process(
     monkeypatch.setattr(
         client_module, "_load_default_auth_token", lambda _api_url, _scope=None: "old-access"
     )
-    monkeypatch.setattr(client_auth_module, "auth_file_lock", lambda: _noop_lock())
+    monkeypatch.setattr(client_auth_module, "async_auth_file_lock", lambda: _noop_lock())
     replay_scope = client_transport_module._auth_replay_scope(None, "old-access")
     monkeypatch.setattr(
         client_auth_module,
@@ -243,7 +242,7 @@ async def test_refresh_refuses_token_from_replaced_credential_lineage(
     monkeypatch.setattr(
         client_module, "_load_default_auth_token", lambda _api_url, _scope=None: "old-access"
     )
-    monkeypatch.setattr(client_auth_module, "auth_file_lock", lambda: _noop_lock())
+    monkeypatch.setattr(client_auth_module, "async_auth_file_lock", lambda: _noop_lock())
     monkeypatch.setattr(
         client_auth_module,
         "read_server_credentials",
@@ -281,7 +280,7 @@ async def test_refresh_refuses_expired_token_from_replaced_credential_lineage(
     monkeypatch.setattr(
         client_module, "_load_default_auth_token", lambda _api_url, _scope=None: "old-access"
     )
-    monkeypatch.setattr(client_auth_module, "auth_file_lock", lambda: _noop_lock())
+    monkeypatch.setattr(client_auth_module, "async_auth_file_lock", lambda: _noop_lock())
     monkeypatch.setattr(
         client_auth_module,
         "read_server_credentials",
@@ -319,7 +318,7 @@ async def test_refresh_rotates_and_writes_tokens_under_lock(
     monkeypatch.setattr(
         client_module, "_load_default_auth_token", lambda _api_url, _scope=None: "old-access"
     )
-    monkeypatch.setattr(client_auth_module, "auth_file_lock", lambda: _noop_lock())
+    monkeypatch.setattr(client_auth_module, "async_auth_file_lock", lambda: _noop_lock())
     monkeypatch.setattr(
         client_auth_module,
         "read_server_credentials",
@@ -363,6 +362,7 @@ async def test_refresh_rotates_and_writes_tokens_under_lock(
         )
 
     monkeypatch.setattr(client_auth_module, "set_tokens", fake_set_tokens)
+
     class FakeResponse:
         status_code = 200
         text = ""
@@ -397,9 +397,7 @@ async def test_refresh_rotates_and_writes_tokens_under_lock(
     assert refreshed is True
     assert failure is None
     assert client.auth_token == "new-access"
-    assert client._replay_scope == client_transport_module._auth_replay_scope(
-        None, "old-access"
-    )
+    assert client._replay_scope == client_transport_module._auth_replay_scope(None, "old-access")
     assert writes == [
         {
             "api_url": "http://example.test/api",
@@ -408,8 +406,6 @@ async def test_refresh_rotates_and_writes_tokens_under_lock(
             "expires_in": 3600,
             "lock": False,
             "credential_scope": None,
-            "pending_replay_scope": client_transport_module._auth_replay_scope(
-                None, "old-access"
-            ),
+            "pending_replay_scope": client_transport_module._auth_replay_scope(None, "old-access"),
         }
     ]

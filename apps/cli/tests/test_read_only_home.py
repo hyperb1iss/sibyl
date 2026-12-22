@@ -11,8 +11,8 @@ import errno
 import json
 import os
 import time
-from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -267,15 +267,15 @@ async def test_early_renewal_refused_by_an_account_change_stops_the_command(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _sign_in(expires_in=30)
-    real_lock = auth_store.auth_file_lock
+    real_lock = auth_store.async_auth_file_lock
 
-    @contextmanager
-    def lock_won_after_another_login() -> Generator[None]:
+    @asynccontextmanager
+    async def lock_won_after_another_login() -> AsyncGenerator[None]:
         _sign_in(expires_in=3600, access_token="someone-else", lineage="credential:other")
-        with real_lock():
+        async with real_lock():
             yield
 
-    monkeypatch.setattr(client_auth, "auth_file_lock", lock_won_after_another_login)
+    monkeypatch.setattr(client_auth, "async_auth_file_lock", lock_won_after_another_login)
 
     async with SibylClient() as client:
         with pytest.raises(SibylClientError) as caught:
