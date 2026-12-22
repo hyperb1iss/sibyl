@@ -283,6 +283,58 @@ async def test_write_that_cannot_be_queued_is_refused_before_it_is_sent(
     assert [path for path, _token in server.requests] == ["/auth/replay-identity"]
 
 
+def _metrics_path_is_a_directory(metrics: Path) -> None:
+    metrics.mkdir(parents=True)
+
+
+def _metrics_file_is_malformed(metrics: Path) -> None:
+    metrics.parent.mkdir(parents=True, exist_ok=True)
+    metrics.write_text("[]", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "break_metrics", [_metrics_path_is_a_directory, _metrics_file_is_malformed]
+)
+@pytest.mark.asyncio
+async def test_write_is_sent_once_when_its_metrics_cannot_be_saved(
+    server: Server, break_metrics: Callable[[Path], None]
+) -> None:
+    _sign_in(expires_in=3600)
+    break_metrics(pending_writes.pending_metrics_path())
+
+    async with SibylClient() as client:
+        await client.post("/entities", json={"name": "Kept"})
+
+    assert [path for path, _token in server.requests].count("/entities") == 1
+    assert pending_writes.list_pending_writes() == []
+
+
+@pytest.mark.parametrize("command", ["flush", "discard"])
+@pytest.mark.parametrize(
+    "break_metrics", [_metrics_path_is_a_directory, _metrics_file_is_malformed]
+)
+def test_queued_write_leaves_the_queue_when_its_metrics_cannot_be_saved(
+    server: Server, command: str, break_metrics: Callable[[Path], None]
+) -> None:
+    _sign_in(expires_in=3600)
+    queued = pending_writes.create_pending_write(
+        method="POST",
+        path="/entities",
+        base_url=API_URL,
+        json_payload={"name": "Kept"},
+        params=None,
+        replay_scope=LINEAGE,
+    )
+    pending_writes.pending_metrics_path().unlink()
+    break_metrics(pending_writes.pending_metrics_path())
+
+    result = CliRunner().invoke(app, ["pending-writes", command, str(queued["id"])])
+
+    assert result.exit_code == 0, result.output
+    assert ("Flushed" if command == "flush" else "Discarded 1") in result.output
+    assert pending_writes.list_pending_writes() == []
+
+
 def test_queue_that_cannot_be_tidied_still_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     stranded = pending_writes.create_pending_write(
         method="POST", path="/search", base_url=API_URL, json_payload={}, params=None
