@@ -345,7 +345,10 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     detail = f"{imported} imported, {counts['unchanged']} already there"
     if counts["failed"]:
         return Step("Memories", False, f"{detail}, {counts['failed']} failed; {later}")
-    config_store.update_context(ctx.name, sync_agent_memories=True)
+    try:
+        config_store.update_context(ctx.name, sync_agent_memories=True)
+    except OSError as exc:
+        return Step("Memories", False, f"{detail}; cannot keep them in sync: {exc.strerror or exc}")
     return Step("Memories", True, f"{detail}; kept in sync as Claude Code sessions start")
 
 

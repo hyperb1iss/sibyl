@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import http.server
 import json
 import os
 import threading
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -810,6 +813,30 @@ def test_setup_import_memories_imports_into_the_new_context(
     assert [call["context_name"] for call in calls] == ["sibyl.example.com"]
     assert calls[0]["share"] is False
     assert "1 imported, 0 already there" in _flat(result.output)
+
+
+def test_setup_reports_a_sync_setting_it_cannot_save_and_still_succeeds(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_agent_memory(home)
+    monkeypatch.setattr(
+        connect.ingest, "run_memory_import", AsyncMock(return_value=_imported_job())
+    )
+    update = config_store.update_context
+
+    def refuse_the_setting(name: str, **values: Any) -> config_store.Context:
+        if "sync_agent_memories" in values:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return update(name, **values)
+
+    monkeypatch.setattr(config_store, "update_context", refuse_the_setting)
+
+    result = _run(SERVER, "--yes", "--import-memories")
+
+    assert result.exit_code == 0, result.output
+    output = _flat(result.output)
+    assert "1 imported, 0 already there; cannot keep them in sync: Permission denied" in output
+    assert "kept in sync as" not in output
 
 
 def test_setup_no_import_memories_never_looks(
