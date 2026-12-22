@@ -97,7 +97,8 @@ memories in sync. `--no-keep-synced` turns the sync off without importing anythi
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
 context that does not keep memories in sync never syncs. You agree to one server and organization:
-while a context points at another one, nothing syncs until you run `--keep-synced` there.
+while a context points at another one, nothing syncs until you run `--keep-synced` there. A token in
+`SIBYL_AUTH_TOKEN` can belong to another account, so it needs its own `--keep-synced` too.
 
 The session hook comes from [`sibyl setup`](./setup.md). When it is missing or from an older
 version, `--keep-synced` says so; run setup again to install the current one.

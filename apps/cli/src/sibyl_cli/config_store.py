@@ -9,6 +9,7 @@ organization, and default project settings.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -63,9 +64,17 @@ class Context:
 
     @property
     def destination(self) -> str:
-        """The server and organization that commands in this context reach."""
+        """The server, organization and account that commands here reach.
+
+        A token in the environment decides the account and the organization by
+        itself, so each one is a destination of its own.
+        """
         server = self.server_url.rstrip("/")
-        return f"{self.org_slug} at {server}" if self.org_slug else server
+        place = f"{self.org_slug} at {server}" if self.org_slug else server
+        token = os.environ.get("SIBYL_AUTH_TOKEN", "").strip()
+        if not token:
+            return place
+        return f"{place} with token {hashlib.sha256(token.encode()).hexdigest()[:12]}"
 
     @property
     def syncs_agent_memories(self) -> bool:

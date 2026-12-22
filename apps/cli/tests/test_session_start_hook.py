@@ -139,6 +139,7 @@ def _record_commands(
 ) -> list[str]:
     """Run nothing, and note the order in which the hook would have."""
     order: list[str] = []
+    imports: list[dict[str, object]] = []
 
     def run(args: list[str], **_: object) -> SimpleNamespace:
         order.append(args[1])
@@ -152,8 +153,7 @@ def _record_commands(
     def start(args: list[str], **options: object) -> Started:
         order.append(args[1])
         if args[1] == "ingest":
-            assert options["start_new_session"] is True
-            assert options["stdout"] == options["stderr"] == subprocess.DEVNULL
+            imports.append(options)
         return Started(page(0, hours_ago=1))
 
     monkeypatch.setattr(hook.subprocess, "run", run)
@@ -161,6 +161,10 @@ def _record_commands(
     with pytest.raises(SystemExit) as exited:
         hook.main()
     assert exited.value.code == 0
+    # Checked out here, because the hook swallows whatever its start raises.
+    for options in imports:
+        assert options["start_new_session"] is True
+        assert options["stdout"] == options["stderr"] == subprocess.DEVNULL
     return order
 
 

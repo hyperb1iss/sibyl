@@ -353,6 +353,19 @@ class TestSyncConsent:
         config_store.set_value(f"contexts.home.{key}", value)
         assert not self.syncs()
 
+    def test_it_covers_one_account(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SIBYL_AUTH_TOKEN", "sk_live_of_a_bot")
+        assert not self.syncs()
+        context = config_store.get_context("home")
+        assert context is not None
+        assert "sk_live_of_a_bot" not in context.destination
+        assert config_store.set_agent_memory_sync("home", context.destination)
+        assert self.syncs()
+        monkeypatch.setenv("SIBYL_AUTH_TOKEN", "sk_live_of_another")
+        assert not self.syncs()
+        monkeypatch.delenv("SIBYL_AUTH_TOKEN")
+        assert not self.syncs()
+
     def test_it_is_not_recorded_once_the_context_points_elsewhere(self) -> None:
         config_store.set_agent_memory_sync("home", None)
         config_store.update_context("home", server_url="https://other.example.com")

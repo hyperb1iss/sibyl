@@ -1766,6 +1766,16 @@ class TestCommand:
         assert machine.invoke("--sync").exit_code == 0
         assert machine.client.method_calls == []
 
+    def test_a_token_in_the_environment_receives_nothing_it_was_not_agreed_for(
+        self, machine: Machine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SIBYL_AUTH_TOKEN", "sk_live_of_a_bot")
+        assert machine.invoke("--sync").exit_code == 0
+        assert machine.client.method_calls == []
+        machine.run("--keep-synced")
+        machine.note("new", name="later")
+        assert machine.run("--sync") == {"created": 1, "unchanged": 3}
+
     def test_agreeing_to_one_server_never_syncs_the_context_to_another(
         self, machine: Machine
     ) -> None:
