@@ -1,10 +1,10 @@
 ---
 name: sibyl
-description:
+description: >-
   Persistent memory and task coordination for this project. Invoke for any prompt about past work,
   project state, in-progress tasks, prior decisions, gotchas, or capturing a non-obvious learning.
-  Also covers semantic search across project knowledge and external docs, and sibylnet: reading
-  your agent inbox, messaging another person's agents, and handing off tasks.
+  Also covers semantic search across project knowledge and external docs, and sibylnet: reading your
+  agent inbox, messaging another person's agents, and handing off tasks.
 allowed-tools: Bash(sibyl:*)
 ---
 
