@@ -76,14 +76,8 @@ class IntersectionObserverStub {
 global.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 global.IntersectionObserver = IntersectionObserverStub as unknown as typeof IntersectionObserver;
 
-// jsdom lacks the pointer-capture / scroll APIs that Radix Select (and other
-// Radix primitives) rely on; stub them so they can open in tests.
-if (!window.HTMLElement.prototype.hasPointerCapture) {
-  window.HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
-}
-if (!window.HTMLElement.prototype.releasePointerCapture) {
-  window.HTMLElement.prototype.releasePointerCapture = vi.fn();
-}
+// jsdom has no layout, so it lacks the scrollIntoView that Radix Select calls
+// when it opens; stub it so selects can open in tests.
 if (!window.HTMLElement.prototype.scrollIntoView) {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
 }

@@ -31,13 +31,7 @@ export interface RawCaptureListResponse {
 export type RawCaptureReviewState = 'pending' | 'deferred' | 'archived';
 
 export type MemoryScope =
-  | 'private'
-  | 'delegated'
-  | 'project'
-  | 'team'
-  | 'organization'
-  | 'shared'
-  | 'public';
+  'private' | 'delegated' | 'project' | 'team' | 'organization' | 'shared' | 'public';
 
 export interface MemoryAuditEvent {
   id: string;
@@ -193,12 +187,7 @@ export interface SourceImportProgress {
 }
 
 export type SourceImportStatus =
-  | 'pending'
-  | 'running'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'canceled';
+  'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'canceled';
 
 export interface SourceImportStatusResponse {
   import_id: string;

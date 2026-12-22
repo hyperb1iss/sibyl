@@ -9,13 +9,7 @@ export type TeamActivityRole = 'owner' | 'admin' | 'member' | 'viewer';
 export type TeamActivityPrincipalKind = 'user' | 'service';
 
 export type TeamActivityKind =
-  | 'capture'
-  | 'task_created'
-  | 'task_completed'
-  | 'decision'
-  | 'note'
-  | 'procedure'
-  | 'entity';
+  'capture' | 'task_created' | 'task_completed' | 'decision' | 'note' | 'procedure' | 'entity';
 
 /** Per-person totals inside the window. `other` counts `entity` items. */
 export interface TeamActivityCounts {

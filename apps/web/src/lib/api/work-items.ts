@@ -129,10 +129,7 @@ export interface OrgMetricsResponse {
 }
 
 export type ProjectRole =
-  | 'project_owner'
-  | 'project_maintainer'
-  | 'project_contributor'
-  | 'project_viewer';
+  'project_owner' | 'project_maintainer' | 'project_contributor' | 'project_viewer';
 
 export interface ProjectMember {
   user: {

@@ -20,10 +20,7 @@ import { useMe } from './hooks/auth';
 
 export type OrgRole = 'owner' | 'admin' | 'member' | 'viewer';
 export type ProjectRole =
-  | 'project_owner'
-  | 'project_maintainer'
-  | 'project_contributor'
-  | 'project_viewer';
+  'project_owner' | 'project_maintainer' | 'project_contributor' | 'project_viewer';
 
 // Role hierarchy (higher = more permissions)
 const ORG_ROLE_LEVELS: Record<OrgRole, number> = {
@@ -42,11 +39,7 @@ const PROJECT_ROLE_LEVELS: Record<ProjectRole, number> = {
 
 // Actions and their required roles
 export type OrgAction =
-  | 'org:view'
-  | 'org:invite'
-  | 'org:manage_members'
-  | 'org:manage_settings'
-  | 'org:delete';
+  'org:view' | 'org:invite' | 'org:manage_members' | 'org:manage_settings' | 'org:delete';
 
 export type ProjectAction =
   | 'project:view'

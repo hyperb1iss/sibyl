@@ -3,13 +3,7 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
 type CardVariant =
-  | 'default'
-  | 'elevated'
-  | 'interactive'
-  | 'bordered'
-  | 'error'
-  | 'warning'
-  | 'success';
+  'default' | 'elevated' | 'interactive' | 'bordered' | 'error' | 'warning' | 'success';
 
 interface CardProps extends HTMLAttributes<HTMLDivElement> {
   variant?: CardVariant;
