@@ -84,6 +84,26 @@ _CORRECTION_RECALL_EXCLUDED_FLAGS = frozenset(flag.value for flag in MemoryLifec
 _CORRECTION_IRREVERSIBLE_ACTIONS = frozenset({"delete", "redact"})
 
 
+# What a retirement writes into a memory's metadata, and restoring it takes out.
+_RETIREMENT_METADATA_KEYS = (
+    "deleted_at",
+    "duplicate_at",
+    "duplicate_of_source_id",
+    "hidden_at",
+    "lifecycle_action",
+    "lifecycle_reason",
+    "lifecycle_state",
+    "lifecycle_flags",
+    "prior_review_state",
+    "redacted_at",
+    "sensitive_at",
+    "stale_at",
+    "superseded_at",
+    "superseded_by_source_id",
+    "wrong_at",
+)
+
+
 async def _load_correction_memory(
     *,
     organization_id: str,
@@ -588,23 +608,7 @@ def _correction_metadata(
         )
         metadata["content_revisions"] = revisions
     if preview.action == "restore":
-        for key in (
-            "deleted_at",
-            "duplicate_at",
-            "duplicate_of_source_id",
-            "hidden_at",
-            "lifecycle_action",
-            "lifecycle_reason",
-            "lifecycle_state",
-            "lifecycle_flags",
-            "prior_review_state",
-            "redacted_at",
-            "sensitive_at",
-            "stale_at",
-            "superseded_at",
-            "superseded_by_source_id",
-            "wrong_at",
-        ):
+        for key in _RETIREMENT_METADATA_KEYS:
             metadata.pop(key, None)
         metadata["restored_at"] = now
         lifecycle = MemoryLifecycle(
@@ -780,6 +784,8 @@ async def apply_memory_correction(
     save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
     if preview.action == "supersede" and canonical_replacement_source_id is not None:
         save_kwargs["superseded_by_memory_id"] = canonical_replacement_source_id
+    if preview.action == "restore":
+        save_kwargs["cleared_metadata_keys"] = _RETIREMENT_METADATA_KEYS
     saved = await save_raw_memory(updated, **save_kwargs)
     (
         affected_entity_ids,

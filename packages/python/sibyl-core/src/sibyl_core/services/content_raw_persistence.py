@@ -1081,6 +1081,7 @@ async def save_raw_memory(
     embedding_provider: EmbeddingProvider | object | None = _RAW_MEMORY_EMBEDDING_AUTO,
     expected_revision: int | None = None,
     superseded_by_memory_id: str | None = None,
+    cleared_metadata_keys: Sequence[str] = (),
     source_observations: Sequence[RawMemory] = (),
     publication_operation_id: str | None = None,
     validation_promotion: ValidatedPromotion | None = None,
@@ -1140,6 +1141,12 @@ async def save_raw_memory(
             memory = _with_projection_stamp(memory, existing_record)
             update_record = models.raw_memory_record(memory)
             update_record.pop("revision", None)
+            # The save merges into the stored metadata, so a key the caller only
+            # left out would stay; an explicit none is what removes it.
+            update_record["metadata"] = {
+                **dict.fromkeys(cleared_metadata_keys),
+                **models.coerce_dict(update_record["metadata"]),
+            }
             supersession = None
             if superseded_by_memory_id is not None:
                 edge_uuid = lineage.lineage_edge_id(
