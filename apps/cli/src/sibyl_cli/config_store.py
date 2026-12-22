@@ -10,6 +10,7 @@ organization, and default project settings.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Generator
@@ -1061,7 +1062,10 @@ def update_context(
         ValueError: If context doesn't exist.
     """
 
+    sync_ended = False
+
     def mutation(config: dict[str, Any]) -> Context:
+        nonlocal sync_ended
         contexts = config.setdefault("contexts", {})
         if name not in contexts:
             raise ValueError(f"Context '{name}' not found")
@@ -1078,10 +1082,17 @@ def update_context(
         if sync_agent_memories is not None:
             ctx_data["sync_agent_memories"] = sync_agent_memories
         elif _destination(Context.from_dict(name, ctx_data)) != destination:
+            sync_ended = bool(ctx_data.get("sync_agent_memories"))
             ctx_data["sync_agent_memories"] = False
         return Context.from_dict(name, ctx_data)
 
-    return update_config(mutation)
+    updated = update_config(mutation)
+    if sync_ended:
+        sys.stderr.write(
+            f"Context '{name}' points somewhere else now, so it stops syncing agent memories. "
+            f"To sync them there: sibyl -C {name} ingest memories --keep-synced\n"
+        )
+    return updated
 
 
 def delete_context(name: str) -> bool:

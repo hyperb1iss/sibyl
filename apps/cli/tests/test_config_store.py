@@ -331,17 +331,22 @@ class TestSyncConsent:
         ],
     )
     def test_it_ends_when_the_context_points_somewhere_else(
-        self, change: dict[str, Any], kept: bool
+        self, change: dict[str, Any], kept: bool, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert config_store.update_context("home", **change).sync_agent_memories is kept
+        output = capsys.readouterr()
+        assert ("stops syncing agent memories" in output.err) is not kept
+        assert output.out == ""
         stored = config_store.get_context("home")
         assert stored is not None
         assert stored.sync_agent_memories is kept
 
-    def test_pointing_back_does_not_renew_it(self) -> None:
+    def test_pointing_back_does_not_renew_it(self, capsys: pytest.CaptureFixture[str]) -> None:
         config_store.update_context("home", server_url="https://other.example.com")
+        capsys.readouterr()
         back = config_store.update_context("home", server_url="https://sibyl.example.com")
         assert back.sync_agent_memories is False
+        assert capsys.readouterr().err == ""
 
 
 class TestPathMappings:
