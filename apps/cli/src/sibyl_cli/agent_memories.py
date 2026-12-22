@@ -730,7 +730,7 @@ async def run_imports(
             except (SibylClientError, ValueError) as exc:
                 if isinstance(exc, SibylClientError):
                     unanswered += exc.status_code is None
-                    signed_out = signed_out or exc.status_code == 401
+                    signed_out |= exc.status_code == 401 or exc.error_code == "token_refresh_failed"
                 return replace(item, outcome="failed", detail=str(exc))
         return item
 

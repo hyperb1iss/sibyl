@@ -329,6 +329,9 @@ class Row:
 TIMED_OUT = SibylClientError("Request timed out after 30s")
 DROPPED = SibylClientError("Connection interrupted", error_code="response_unconfirmed")
 SIGNED_OUT = SibylClientError("Not authenticated", status_code=401)
+NOT_RENEWED = SibylClientError(
+    "Login could not be renewed", status_code=503, error_code="token_refresh_failed"
+)
 
 
 class FakeServer:
@@ -1308,9 +1311,12 @@ class TestRunStops:
                 break
         assert len(machine.server.rows) == 16
 
-    def test_a_rejected_sign_in_stops_the_writes(self, machine: Machine) -> None:
+    @pytest.mark.parametrize("failure", [SIGNED_OUT, NOT_RENEWED], ids=["rejected", "not renewed"])
+    def test_a_rejected_sign_in_stops_the_writes(
+        self, machine: Machine, failure: SibylClientError
+    ) -> None:
         self._files(machine)
-        machine.server.failing = {f"Note {number:02}": SIGNED_OUT for number in range(40)}
+        machine.server.failing = {f"Note {number:02}": failure for number in range(40)}
         assert machine.run("--sync") == {"failed": 40}
         assert len(machine.server.writes) <= 4
 
