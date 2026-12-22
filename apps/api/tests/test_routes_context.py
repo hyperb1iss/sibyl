@@ -172,6 +172,11 @@ def _search_response(
     )
 
 
+def test_context_pack_request_reads_a_synonym_as_its_intent() -> None:
+    assert ContextPackRequest(goal="ship it", intent="implement").intent is ContextIntent.BUILD
+    assert ContextPackRequest(goal="ship it", intent="vibes").intent is ContextIntent.GENERAL
+
+
 class TestContextPackRoute:
     @pytest.mark.asyncio
     async def test_context_pack_scopes_to_accessible_projects(self) -> None:

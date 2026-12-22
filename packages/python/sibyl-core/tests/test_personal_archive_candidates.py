@@ -383,6 +383,47 @@ def test_personal_archive_candidates_map_existing_anchors_without_creating_forei
     )
 
 
+def test_personal_archive_project_mapping_excludes_organization_history(tmp_path):
+    org, owner, actor, other = (str(uuid4()) for _ in range(4))
+    mappings = ArchiveMappings(
+        source_private_owner_id=owner,
+        projects={"source-project": "shared-project"},
+        quarantine=ArchiveAudience(memory_scope="private", scope_key=actor),
+    )
+    content = _content(org, _raw(org, owner))
+    content["version"] = "2.4"
+    content["tables"]["memory_validation_executions"] = []
+    content["validation_receipts"] = {"version": "1.0", "executions": []}
+    baseline = _parsed(tmp_path, org, content=content)
+    expected = normalize_archive_candidates(baseline, mappings, actor_id=actor)
+    assert any(row.kind == ArchiveKind.RAW_CAPTURE for row in expected)
+
+    content["tables"]["artifact_revisions"] = [
+        {
+            "uuid": str(uuid4()),
+            "organization_id": org,
+            "author_id": author,
+            "visibility": visibility,
+            "content": "Organization backup only",
+        }
+        for author in (owner, other)
+        for visibility in ("private", "org")
+    ]
+    content["tables"]["continuity_subjects"] = [
+        {
+            "uuid": str(uuid4()),
+            "organization_id": org,
+            "project_id": "source-project",
+            "subject": "Private discussion",
+            "reasons": [{"why": "Internal notes"}],
+        }
+    ]
+    content["row_counts"] = {name: len(rows) for name, rows in content["tables"].items()}
+    content["total_rows"] = sum(content["row_counts"].values())
+    parsed = _parsed(tmp_path, org, content=content)
+    assert normalize_archive_candidates(parsed, mappings, actor_id=actor) == expected
+
+
 def test_personal_archive_candidates_treat_unmatched_reference_and_runtime_history_as_inert(
     tmp_path,
 ):

@@ -1409,6 +1409,123 @@ async def test_compile_context_direct_active_lookup_leads_active_work(
     assert active.items[0].metadata.get("active_lookup") is True
 
 
+@pytest.mark.parametrize(
+    ("word", "intent"),
+    [
+        ("build", ContextIntent.BUILD),
+        (" Review ", ContextIntent.REVIEW),
+        ("implement", ContextIntent.BUILD),
+        ("planning", ContextIntent.PLAN),
+        ("investigate", ContextIntent.DEBUG),
+        ("explore", ContextIntent.RESEARCH),
+        ("operate", ContextIntent.GENERAL),
+        ("", ContextIntent.GENERAL),
+    ],
+)
+def test_any_word_reads_as_an_intent(word: str, intent: ContextIntent) -> None:
+    assert ContextIntent(word) is intent
+
+
+def test_an_intent_is_still_text() -> None:
+    with pytest.raises(ValueError, match="is not a valid ContextIntent"):
+        ContextIntent(None)
+
+
+def _in_flight_task(task_id: str, name: str, content: str = "") -> ContextItem:
+    return ContextItem(
+        id=task_id,
+        type="task",
+        name=name,
+        content=content,
+        score=0.0,
+        facet=ContextFacet.ACTIVE_WORK,
+        reason="task is currently in progress for this project",
+        source=task_id,
+        metadata={"active_lookup": True, "status": "doing", "source_id": task_id},
+    )
+
+
+@pytest.mark.parametrize(
+    ("goal", "layer", "ranked", "expected"),
+    [
+        pytest.param(
+            "Remote protocol v2 streaming waves",
+            "recall",
+            True,
+            ["task-remote"],
+            id="keeps-only-the-task-the-goal-is-about",
+        ),
+        pytest.param(
+            "watermarks",
+            "recall",
+            True,
+            ["task-remote"],
+            id="a-one-word-goal-needs-its-one-word",
+        ),
+        pytest.param(
+            "修复 raw_captures",
+            "recall",
+            True,
+            ["task-fans"],
+            id="goal-and-task-are-cut-into-the-same-words",
+        ),
+        pytest.param(
+            "what now",
+            "recall",
+            True,
+            ["task-fans", "task-remote"],
+            id="a-goal-with-no-words-asks-what-is-in-flight",
+        ),
+        pytest.param(
+            "Remote protocol v2 streaming waves",
+            "recall",
+            False,
+            ["task-fans", "task-remote"],
+            id="a-pack-with-nothing-else-says-what-is-in-flight",
+        ),
+        pytest.param(
+            "Remote protocol v2 streaming waves",
+            "wake",
+            True,
+            ["task-fans", "task-remote"],
+            id="wake-lists-everything-in-flight",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_compile_context_serves_in_flight_tasks_the_goal_is_about(
+    monkeypatch: pytest.MonkeyPatch,
+    goal: str,
+    layer: str,
+    ranked: bool,
+    expected: list[str],
+) -> None:
+    responses = (
+        {ContextFacet.DECISIONS: [_result("decision-1", "decision", "Ordered watermark")]}
+        if ranked
+        else {}
+    )
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+
+    async def in_flight(**_kwargs: Any) -> list[ContextItem]:
+        return [
+            _in_flight_task("task-fans", "Diagnose fan 修复 fallback", "Remote raw_captures rows"),
+            _in_flight_task("task-remote", "Remote handlers", "Retire streaming watermarks"),
+        ]
+
+    pack = await compile_context(
+        goal,
+        intent="build",
+        layer=layer,
+        project="project-1",
+        organization_id="org-123",
+        active_work_fn=in_flight,
+    )
+
+    served = [i.id for s in pack.sections if s.facet == ContextFacet.ACTIVE_WORK for i in s.items]
+    assert served == expected
+
+
 @pytest.mark.asyncio
 async def test_compile_context_direct_active_lookup_respects_api_key_project_scope(
     monkeypatch: pytest.MonkeyPatch,

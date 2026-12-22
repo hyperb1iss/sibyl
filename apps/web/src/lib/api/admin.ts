@@ -417,7 +417,7 @@ export interface BackgroundJobListResponse {
 
 export interface MaintenanceJobResponse {
   job_id: string;
-  function: 'consolidate_org' | 'priority_decay' | 'run_reflection_dream_cycle';
+  function: 'priority_decay' | 'run_reflection_dream_cycle';
   status: 'queued';
   message: string;
 }
@@ -487,10 +487,6 @@ export const jobsApi = {
       signal: options?.signal,
     });
   },
-  runConsolidation: () =>
-    fetchApi<MaintenanceJobResponse>('/jobs/consolidation', {
-      method: 'POST',
-    }),
   runPriorityDecay: () =>
     fetchApi<MaintenanceJobResponse>('/jobs/forgetting', {
       method: 'POST',

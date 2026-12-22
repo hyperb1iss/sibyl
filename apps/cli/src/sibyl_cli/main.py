@@ -17,6 +17,8 @@ from typer.core import TyperGroup
 
 from sibyl_cli import config_store, memory_admin, root_commands, state
 from sibyl_cli.archive import app as archive_app
+from sibyl_cli.artifact import app as artifact_app
+from sibyl_cli.artifact import publish
 from sibyl_cli.auth import app as auth_app
 from sibyl_cli.auth import clear_token_cmd as logout_cmd
 from sibyl_cli.auth import login_cmd
@@ -44,6 +46,7 @@ from sibyl_cli.common import (
 from sibyl_cli.config_cmd import app as config_app
 from sibyl_cli.connect import setup_cmd
 from sibyl_cli.context import app as context_app
+from sibyl_cli.continuity import app as continuity_app
 from sibyl_cli.crawl import app as crawl_app
 from sibyl_cli.debug import app as debug_app
 from sibyl_cli.docker import app as docker_app
@@ -54,6 +57,7 @@ from sibyl_cli.entity import print_entity_details
 from sibyl_cli.epic import app as epic_app
 from sibyl_cli.explore import app as explore_app
 from sibyl_cli.export import app as export_app
+from sibyl_cli.fleet import fleet
 from sibyl_cli.host import serve as serve_cmd
 from sibyl_cli.host import service_app
 from sibyl_cli.host import start as start_cmd
@@ -176,7 +180,11 @@ memory_admin.register_root_commands(app)
 app.add_typer(synthesis_app, name="synthesis")
 app.add_typer(team_app, name="team")
 app.add_typer(bot_app, name="bot")
-app.add_typer(net_app, name="net")
+net_app.add_typer(continuity_app)
+net_app.command("fleet")(fleet)
+app.add_typer(net_app, name="net", help="Agent channels, tracked subjects and reasons")
+app.add_typer(artifact_app, name="artifact")
+app.command("publish")(publish)
 app.command("setup")(setup_cmd)
 app.command("doctor")(doctor_cmd)
 app.command("login")(login_cmd)

@@ -40,6 +40,14 @@ describe('proxy auth refresh', () => {
     expect(next.searchParams.get('thread')).toBe('gh:acme/app#42');
   });
 
+  it('keeps the exact artifact revision through sign-in', () => {
+    const path = '/a/2f9bda0a-dd71-4137-a6a4-47b689bf42fc/3';
+    const response = proxy(new NextRequest(`http://web.test${path}`));
+    const location = new URL(response.headers.get('location') ?? '');
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('next')).toBe(path);
+  });
+
   it('does not refresh public login traffic', () => {
     const request = new NextRequest('http://web.test/login', {
       headers: { cookie: 'sibyl_refresh_token=refresh' },

@@ -135,13 +135,16 @@ class NetWakeups:
                 if not waiters:
                     del self._waiters[organization_id]
 
-    def notify(self, organization_id: str, channel: str, thread: str) -> int:
+    def notify(
+        self, organization_id: str, channel: str, thread: str, *, committed: bool = False
+    ) -> int:
         """Wake the matching waiters; returns how many were woken."""
         now = asyncio.get_running_loop().time()
-        wake_at = now + WAKE_AFTER_SECONDS
-        recent = self._recent.setdefault(organization_id, deque())
-        recent.append(_Recent(channel=channel, thread=thread, wake_at=wake_at))
-        self._live_recent(organization_id, now)
+        wake_at = now if committed else now + WAKE_AFTER_SECONDS
+        if not committed:
+            recent = self._recent.setdefault(organization_id, deque())
+            recent.append(_Recent(channel=channel, thread=thread, wake_at=wake_at))
+            self._live_recent(organization_id, now)
         woken = 0
         for waiter in self._waiters.get(organization_id, ()):
             if waiter.matches(channel, thread):

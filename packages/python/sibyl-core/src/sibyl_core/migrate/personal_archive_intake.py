@@ -173,6 +173,11 @@ def decode_personal_archive_json(encoded: bytes, budget: ArchiveIntakeBudget) ->
 
 
 _LOGICAL_MEMBERS = frozenset({"manifest.json", "metadata.json", "graph.json", "content.json"})
+# Count these rows at intake. Only an organization restore can carry them
+# forward, regardless of the author or a personal import's project mappings.
+BACKUP_ONLY_CONTENT_TABLES = frozenset(
+    {"net_messages", "net_threads", "artifact_revisions", "continuity_subjects"}
+)
 _CONTENT_TABLES = frozenset(
     {
         "crawl_sources",
@@ -197,8 +202,7 @@ _CONTENT_TABLES = frozenset(
         "dream_source_cursors",
         "memory_validation_executions",
         "memory_validation_attempts",
-        "net_messages",
-        "net_threads",
+        *BACKUP_ONLY_CONTENT_TABLES,
     }
 )
 

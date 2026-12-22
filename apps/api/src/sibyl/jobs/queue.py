@@ -26,7 +26,6 @@ __all__ = [
     "close_pool",
     "enqueue_backup",
     "enqueue_backup_cleanup",
-    "enqueue_consolidation",
     "enqueue_crawl",
     "enqueue_create_entity",
     "enqueue_entity_embedding_backfill",
@@ -341,20 +340,6 @@ async def enqueue_backup_cleanup(
     """Enqueue a backup cleanup job, for one organization or the whole store."""
     return await get_queue().enqueue_backup_cleanup(
         retention_days=retention_days, organization_id=organization_id
-    )
-
-
-async def enqueue_consolidation(
-    group_id: str,
-    *,
-    similarity_threshold: float = 0.90,
-    max_merges_per_run: int = 50,
-) -> str:
-    """Enqueue an org-scoped consolidation job."""
-    return await get_queue().enqueue_consolidation(
-        group_id,
-        similarity_threshold=similarity_threshold,
-        max_merges_per_run=max_merges_per_run,
     )
 
 

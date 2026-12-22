@@ -216,7 +216,9 @@ async def test_arm_reads_the_indexed_column_with_one_set_membership_query() -> N
     index with an extra `= NONE` branch that fetches every row without keys in
     full, so each of those forms reads the whole table the slow way. ANYINSIDE
     runs as one scan that tests the keys before decoding a row. The operator is
-    pinned here so a tidy-up back to CONTAINSANY cannot bring the branch back.
+    pinned here so a tidy-up back to CONTAINSANY cannot bring the branch back,
+    and NOINDEX so the outer type filter cannot turn the scan into one index
+    range per type.
     """
 
     client = _RecordingClient()
@@ -233,6 +235,7 @@ async def test_arm_reads_the_indexed_column_with_one_set_membership_query() -> N
     assert len(client.queries) == 1
     query, params = client.queries[0]
     assert "retrieval_keys_normalized ANYINSIDE $probe_keys" in query
+    assert "FROM entity WITH NOINDEX" in query
     assert "CONTAINS" not in query
     assert "retrieval_keys_normalized =" not in query
     assert "retrieval_keys_normalized IN" not in query

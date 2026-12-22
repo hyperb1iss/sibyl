@@ -49,15 +49,6 @@ describe('SystemStatusPage', () => {
       data: {
         jobs: [
           {
-            job_id: 'consolidate:org-123',
-            function: 'consolidate_org',
-            status: 'complete',
-            enqueue_time: '2026-04-14T16:00:00Z',
-            start_time: '2026-04-14T16:00:02Z',
-            finish_time: '2026-04-14T16:00:04Z',
-            error: null,
-          },
-          {
             job_id: 'priority_decay:org-123',
             function: 'priority_decay',
             status: 'queued',
@@ -76,16 +67,16 @@ describe('SystemStatusPage', () => {
             error: null,
           },
         ],
-        total: 3,
+        total: 2,
       },
       isLoading: false,
     });
     hooks.useRunMaintenanceJob.mockReturnValue({
       mutateAsync: vi.fn().mockResolvedValue({
-        job_id: 'consolidate:org-123',
-        function: 'consolidate_org',
+        job_id: 'priority_decay:org-123',
+        function: 'priority_decay',
         status: 'queued',
-        message: 'Consolidation run queued',
+        message: 'Forgetting sweep queued',
       }),
       isPending: false,
     });
@@ -95,23 +86,21 @@ describe('SystemStatusPage', () => {
     render(<SystemStatusPage />);
 
     expect(screen.getByText('Memory Maintenance')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /run consolidation/i })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /queue reflection dream \(dry-run\)/i })
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /run forgetting sweep/i })).toBeInTheDocument();
     expect(screen.getByText('Recent Activity')).toBeInTheDocument();
-    expect(screen.getAllByText('Consolidation').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Reflection Dream').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Forgetting Sweep').length).toBeGreaterThan(0);
   });
 
-  it('queues a consolidation run from the admin panel', async () => {
+  it('queues a forgetting sweep from the admin panel', async () => {
     const mutateAsync = vi.fn().mockResolvedValue({
-      job_id: 'consolidate:org-123',
-      function: 'consolidate_org',
+      job_id: 'priority_decay:org-123',
+      function: 'priority_decay',
       status: 'queued',
-      message: 'Consolidation run queued',
+      message: 'Forgetting sweep queued',
     });
     hooks.useRunMaintenanceJob.mockReturnValue({
       mutateAsync,
@@ -120,10 +109,10 @@ describe('SystemStatusPage', () => {
 
     const { user } = render(<SystemStatusPage />);
 
-    await user.click(screen.getByRole('button', { name: /run consolidation/i }));
+    await user.click(screen.getByRole('button', { name: /run forgetting sweep/i }));
 
-    expect(mutateAsync).toHaveBeenCalledWith({ action: 'consolidate' });
-    expect(toast.success).toHaveBeenCalledWith('Consolidation run queued');
+    expect(mutateAsync).toHaveBeenCalledWith({ action: 'forget' });
+    expect(toast.success).toHaveBeenCalledWith('Forgetting sweep queued');
   });
 
   it('queues a reflection dream dry-run from the admin panel', async () => {

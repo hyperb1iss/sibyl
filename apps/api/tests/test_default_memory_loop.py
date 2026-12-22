@@ -332,13 +332,6 @@ async def main():
         )
         assert doc_links == 1
 
-        consolidation = await consolidation_module.consolidate_org(
-            {},
-            group_id=group_id,
-            max_merges_per_run=1,
-        )
-        assert consolidation["duplicates_found"] == 0
-
         decay = await consolidation_module.priority_decay(
             {},
             group_id=group_id,

@@ -1,0 +1,15 @@
+DEFINE TABLE IF NOT EXISTS continuity_subjects SCHEMAFULL;
+ALTER TABLE IF EXISTS continuity_subjects SCHEMAFULL;
+ALTER TABLE IF EXISTS continuity_subjects PERMISSIONS NONE;
+DEFINE FIELD IF NOT EXISTS uuid ON continuity_subjects TYPE string;
+DEFINE FIELD IF NOT EXISTS organization_id ON continuity_subjects TYPE string;
+DEFINE FIELD IF NOT EXISTS project_id ON continuity_subjects TYPE string;
+DEFINE FIELD IF NOT EXISTS subject ON continuity_subjects TYPE string;
+DEFINE FIELD IF NOT EXISTS revision ON continuity_subjects TYPE string;
+DEFINE FIELD IF NOT EXISTS prior_revisions ON continuity_subjects TYPE array<string> DEFAULT [];
+DEFINE FIELD IF NOT EXISTS sources ON continuity_subjects TYPE array<string> DEFAULT [];
+DEFINE FIELD IF NOT EXISTS reasons ON continuity_subjects TYPE array<object> FLEXIBLE DEFAULT [];
+DEFINE FIELD IF NOT EXISTS version ON continuity_subjects TYPE int DEFAULT 1;
+DEFINE FIELD IF NOT EXISTS updated_at ON continuity_subjects TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS continuity_uuid ON continuity_subjects FIELDS uuid UNIQUE;
+DEFINE INDEX IF NOT EXISTS continuity_subject ON continuity_subjects FIELDS organization_id, project_id, subject UNIQUE;

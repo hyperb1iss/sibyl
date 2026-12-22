@@ -127,6 +127,9 @@ def test_session_bundle_json_packages_context_tasks_and_memories(
         }
     ]
 
+    mock_client.get_entity.assert_awaited_once_with(
+        "project_123", include_summary=False, related_limit=0
+    )
     mock_client.search.assert_awaited_once_with(
         "Fix session bundle | Audit raw capture",
         project="project_123",

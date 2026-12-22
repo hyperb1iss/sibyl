@@ -25,7 +25,6 @@ _JOB_ORG_ARGUMENT_INDEX = {
     "project_memory_batch": 1,
     "extract_memory_entities": 1,
     "distill_operational_experience_notes": 1,
-    "consolidate_org": 0,
     "priority_decay": 0,
     "run_reflection_dream_cycle": 0,
     "run_backup": 0,
@@ -384,14 +383,6 @@ class QueueBroker(Protocol):
         *,
         retention_days: int | None = None,
         organization_id: str | None = None,
-    ) -> str: ...
-
-    async def enqueue_consolidation(
-        self,
-        group_id: str,
-        *,
-        similarity_threshold: float = 0.90,
-        max_merges_per_run: int = 50,
     ) -> str: ...
 
     async def enqueue_priority_decay(

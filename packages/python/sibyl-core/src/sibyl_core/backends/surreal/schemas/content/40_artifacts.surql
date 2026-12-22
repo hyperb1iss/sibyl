@@ -1,0 +1,15 @@
+DEFINE TABLE IF NOT EXISTS artifact_revisions SCHEMAFULL;
+ALTER TABLE IF EXISTS artifact_revisions SCHEMAFULL;
+ALTER TABLE IF EXISTS artifact_revisions PERMISSIONS NONE;
+DEFINE FIELD IF NOT EXISTS uuid ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS organization_id ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS artifact_id ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS revision ON artifact_revisions TYPE int ASSERT $value > 0;
+DEFINE FIELD IF NOT EXISTS author_id ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS title ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS content ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS sha256 ON artifact_revisions TYPE string;
+DEFINE FIELD IF NOT EXISTS visibility ON artifact_revisions TYPE string ASSERT $value IN ['private', 'org'];
+DEFINE FIELD IF NOT EXISTS created_at ON artifact_revisions TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS artifact_revision_uuid ON artifact_revisions FIELDS uuid UNIQUE;
+DEFINE INDEX IF NOT EXISTS artifact_revision_key ON artifact_revisions FIELDS organization_id, artifact_id, revision UNIQUE;

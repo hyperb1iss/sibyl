@@ -1095,6 +1095,8 @@ async def delete_org(*, request: Request, slug: str, user_id: UUID) -> None:
                     DELETE FROM backup_settings WHERE organization_id = $organization_id;
                     DELETE FROM net_messages WHERE organization_id = $organization_id;
                     DELETE FROM net_threads WHERE organization_id = $organization_id;
+                    DELETE FROM artifact_revisions WHERE organization_id = $organization_id;
+                    DELETE FROM continuity_subjects WHERE organization_id = $organization_id;
                     COMMIT TRANSACTION;
                 """,
                 organization_id=str(organization_id),

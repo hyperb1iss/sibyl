@@ -87,12 +87,17 @@ class _RawIndexRange:
     fields: tuple[str, ...]
 
 
+_AGENT_INDEX_RANGE = _RawIndexRange("idx_raw_captures_agent", ("organization_id", "agent_id"))
+
+
 def _raw_scope_index_ranges(params: Mapping[str, object]) -> list[_RawIndexRange]:
     """The index ranges that bound a recall scope, read off its scope parameters.
 
     ``_memory_scope_where`` binds each of these parameters to an equality on
     the field of the same name, so a range counted here is an upper bound on
-    the rows the scope's exact read fetches through that index.
+    the rows the scope's exact read fetches through that index. An agent's
+    diary comes first: it holds a handful of its owner's private captures, so
+    the wider ranges need no count once it fits.
     """
     if "principal_id" in params:
         scope = _RawIndexRange(
@@ -104,7 +109,7 @@ def _raw_scope_index_ranges(params: Mapping[str, object]) -> list[_RawIndexRange
         )
     else:
         scope = _RawIndexRange("idx_raw_captures_scope", ("organization_id", "memory_scope"))
-    ranges = [scope]
+    ranges = [_AGENT_INDEX_RANGE, scope] if "agent_id" in params else [scope]
     if "project_id" in params:
         ranges.append(_RawIndexRange("idx_raw_captures_project", ("organization_id", "project_id")))
     return ranges
@@ -133,6 +138,17 @@ async def _raw_index_range_count(
     if isinstance(total, bool) or not isinstance(total, int):
         return None
     return total
+
+
+async def _agent_diary_rows(
+    client: SurrealContentClient, params: Mapping[str, object]
+) -> int | None:
+    """How many captures the agent named in the scope wrote; None when unreadable."""
+    try:
+        return await _raw_index_range_count(client, _AGENT_INDEX_RANGE, params)
+    except Exception as exc:
+        log.warning("raw_memory_diary_count_failed", error_type=type(exc).__name__)
+        return None
 
 
 async def _raw_vector_exact_index(
@@ -404,6 +420,7 @@ async def _recall_raw_memory_lexical(
     filters: _RawMemoryRecallFilters | None = None,
     as_of: datetime | None = None,
     limit: int,
+    index: str | None = None,
 ) -> list[RawMemory]:
     where_clause, params = _raw_memory_recall_where(
         organization_id=organization_id,
@@ -416,10 +433,12 @@ async def _recall_raw_memory_lexical(
     )
     # The order is the tail of the scope's recent-first index, so the scan
     # streams newest first and stops at the limit instead of sorting the
-    # whole scope in memory.
+    # whole scope in memory. A named index is a range small enough to sort,
+    # inside a scope too large to stream past the rows it does not want.
     rows = await content_client.select_many(
         client,
-        f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures "
+        f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures"
+        f"{_raw_index_hint(index) if index else ''} "
         f"WHERE {where_clause} ORDER BY captured_at DESC, uuid DESC LIMIT $limit;",
         **params,
         limit=max(limit * 4, limit),
@@ -598,6 +617,7 @@ async def _eligible_rows_present(
     as_of: datetime | None,
     extra_clause: str,
     page_size: int,
+    index: str | None = None,
 ) -> bool | None:
     """Walk one side of the scope, newest first, until an eligible row appears.
 
@@ -612,11 +632,13 @@ async def _eligible_rows_present(
         # page streams from the index; a uuid cursor made the planner walk
         # the whole organization through the uuid index instead. The offset
         # re-reads at most the capped rows already seen, so the walk stays
-        # bounded by the cap rather than by the organization.
+        # bounded by the cap rather than by the organization. A named index is
+        # a range already counted as small, read whole and sorted instead.
         rows = await with_timeout(
             content_client.select_many_raw(
                 client,
-                f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures "
+                f"SELECT {_RAW_MEMORY_RECALL_FIELDS} FROM raw_captures"
+                f"{_raw_index_hint(index) if index else ''} "
                 f"WHERE {where_clause}{extra_clause} "
                 "ORDER BY captured_at DESC, uuid DESC "
                 "LIMIT $coverage_limit START $coverage_offset;",
@@ -648,6 +670,7 @@ async def _raw_memory_scope_lacks_embeddings(
     as_of: datetime | None,
     limit: int,
     organization_id: str,
+    index: str | None = None,
 ) -> bool | None:
     """Tell whether the scope has recall-eligible captures and none carries a usable vector.
 
@@ -677,6 +700,7 @@ async def _raw_memory_scope_lacks_embeddings(
             as_of=as_of,
             extra_clause=extra_clause,
             page_size=page_size,
+            index=index,
         )
 
     try:
@@ -960,6 +984,26 @@ async def _recall_raw_memory_result(
     except Exception as exc:
         source_results.append(CandidateSourceResult.failed("raw_vector", type(exc).__name__))
     async with content_client.surreal_content_client() as client:
+        skipped = (
+            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
+            if query_embedding is not None
+            else None
+        )
+        diary_index: str | None = None
+        if "agent_id" in params:
+            # A diary is a sliver of its owner's private captures. Every read
+            # below would otherwise pass over all of them to find it, and to
+            # find nothing for an agent that has written none.
+            diary_rows = await _agent_diary_rows(client, params)
+            if diary_rows == 0:
+                # Health is reported as it is for any other scope. The count
+                # spans principals, so an empty diary that looked healthier
+                # than an unreadable one would say whether another has rows.
+                if skipped is not None:
+                    source_results.append(CandidateSourceResult.failed("raw_vector", skipped))
+                return RawMemoryRecallResult((), tuple(source_results))
+            if diary_rows is not None and diary_rows <= RAW_CAPTURE_EXACT_SCAN_MAX_ROWS:
+                diary_index = _AGENT_INDEX_RANGE.index
         fulltext_memories: list[RawMemory] = []
         vector_memories: list[RawMemory] = []
         try:
@@ -983,11 +1027,6 @@ async def _recall_raw_memory_result(
             source_results.append(CandidateSourceResult.failed("raw_fulltext", type(exc).__name__))
         else:
             source_results.append(CandidateSourceResult.success("raw_fulltext", fulltext_memories))
-        skipped = (
-            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
-            if query_embedding is not None
-            else None
-        )
         if skipped is not None:
             # Almost no capture holds a vector in the query's model yet; the
             # fulltext lane carries the query until the repair converts enough.
@@ -1024,6 +1063,7 @@ async def _recall_raw_memory_result(
                         as_of=effective_as_of,
                         limit=limit,
                         organization_id=organization_id,
+                        index=diary_index,
                     )
                     if not vector_memories
                     else False
@@ -1104,6 +1144,7 @@ async def _recall_raw_memory_result(
                 filters=filters,
                 as_of=effective_as_of,
                 limit=limit,
+                index=diary_index,
             )
         except (RuntimeError, TimeoutError) as exc:
             source_results.append(CandidateSourceResult.failed("raw_lexical", type(exc).__name__))
