@@ -10,6 +10,7 @@ from typing import Any, Self, cast
 import httpx
 
 from sibyl_cli.auth_store import (
+    async_auth_file_lock,
     cache_pending_replay_identity,
     credential_scope,
     get_access_token,
@@ -452,6 +453,15 @@ class ClientTransportMixin:
             )
         return self._client
 
+    def _use_token(self, token: str) -> None:
+        """Send a renewed login from now on, over the connection already open.
+
+        Other requests may still be waiting on it, and closing it would fail them.
+        """
+        self.auth_token = token
+        if self._client is not None:
+            self._client.headers["Authorization"] = f"Bearer {token}"
+
     async def close(self) -> None:
         """Close the HTTP client."""
         if self._client and not self._client.is_closed:
@@ -485,12 +495,14 @@ class ClientTransportMixin:
                 # The cache only helps a later offline write name its owner, so
                 # a store this process cannot write must not stop this one.
                 with suppress(OSError):
-                    cache_pending_replay_identity(
-                        self.base_url,
-                        self.auth_token,
-                        identity,
-                        credential_scope=self.credential_scope,
-                    )
+                    async with async_auth_file_lock():
+                        cache_pending_replay_identity(
+                            self.base_url,
+                            self.auth_token,
+                            identity,
+                            credential_scope=self.credential_scope,
+                            lock=False,
+                        )
         self._identity_checked = True
         self._identity_token = self.auth_token
         return self._pending_identity
@@ -792,6 +804,7 @@ class ClientTransportMixin:
                 raise exc
 
         client = await self._get_client()
+        sent_token = self.auth_token
 
         try:
             headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
@@ -806,9 +819,12 @@ class ClientTransportMixin:
             )
             self._check_version_drift(response)
 
-            # Handle 401 - try to refresh token and retry once
+            # Handle 401 - try to refresh token and retry once, unless another
+            # request renewed the login while this one was on its way.
             if response.status_code == 401 and _retry_on_401:
-                refreshed, refresh_failure = await self._refresh_token()
+                refreshed = self.auth_token != sent_token
+                if not refreshed:
+                    refreshed, refresh_failure = await self._refresh_token()
                 if refreshed:
                     return await self._request(
                         method,

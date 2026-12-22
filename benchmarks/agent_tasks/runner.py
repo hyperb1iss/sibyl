@@ -14,7 +14,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -131,13 +130,6 @@ def _read_snapshot(root: Path) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
     return entries, contents
 
 
-def _kill_group(pid: int) -> None:
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-
-
 def _group_quiescent(group_id: int, timeout: float = 5.0) -> bool:
     """Zombies cannot mutate files; any other owned-group member blocks snapshots."""
     deadline = time.monotonic() + timeout
@@ -160,6 +152,19 @@ def _group_quiescent(group_id: int, timeout: float = 5.0) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.01)
+
+
+def _signal_group(group_id: int, signum: int) -> None:
+    """Signal the owned group, or do nothing when no live member is left."""
+    try:
+        os.killpg(group_id, signum)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        # macOS answers this way, not with ProcessLookupError, once every member
+        # has exited and is waiting to be reaped. Any live member is a real refusal.
+        if not _group_quiescent(group_id, timeout=0):
+            raise
 
 
 def _execute(
@@ -211,8 +216,7 @@ def _execute(
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGINT)
+            _signal_group(process.pid, signal.SIGINT)
             try:
                 process.wait(timeout=TERMINATION_GRACE_SECONDS)
                 graceful_exit = True
@@ -221,7 +225,7 @@ def _execute(
         finally:
             # The parent may exit before its children. Stop the owned group
             # before taking the artifact snapshot on either success or failure.
-            _kill_group(process.pid)
+            _signal_group(process.pid, signal.SIGKILL)
             process.wait()
     return {
         "process_group_quiescent": _group_quiescent(process.pid),

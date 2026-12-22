@@ -17,16 +17,19 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FAKE_CURL = Path(__file__).resolve().parent / "fixtures" / "fake_surreal_curl.py"
+FAKE_AWS = Path(__file__).resolve().parent / "fixtures" / "fake_aws.py"
 
 _HELM = shutil.which("helm")
 pytestmark = pytest.mark.skipif(
@@ -334,7 +337,9 @@ ENCRYPT = (
     f'( echo {CIPHER_HEADER}; tr "A-Za-z" "N-ZA-Mn-za-m" < "$SIBYL_EXPORT_FILE" )'
     ' > "$SIBYL_EXPORT_ENCRYPTED_FILE"'
 )
+# Like age, it refuses a file that was never encrypted.
 DECRYPT = (
+    f'head -n 1 "$SIBYL_RESTORE_ENCRYPTED_FILE" | grep -qx {CIPHER_HEADER}\n'
     'tail -n +2 "$SIBYL_RESTORE_ENCRYPTED_FILE" | tr "A-Za-z" "N-ZA-Mn-za-m"'
     ' > "$SIBYL_RESTORE_FILE"'
 )
@@ -698,6 +703,434 @@ done
 echo "no complete run under $remote" >&2
 exit 1
 """
+
+
+def test_helm_restore_drill_selects_only_the_requested_run(harness: OpsHarness) -> None:
+    run_dir = _export_then_reset(harness)
+    newer = harness.backups / "sibyl-99991231235959"
+    newer.mkdir()
+    (newer / "manifest.json").write_text("not the requested run")
+    incomplete = harness.backups / "sibyl-20000101000000"
+    incomplete.mkdir()
+
+    for name in (incomplete.name, "sibyl-20000101000001", f"../backups/{run_dir.name}"):
+        result = harness.run("restore-drill", "--set-string", f"restoreDrill.source.run={name}")
+        assert result.returncode != 0
+        assert f"requested export {name} missing or incomplete" in result.stderr
+        assert not harness.receipt_path.exists()
+
+    result = harness.run("restore-drill", "--set-string", f"restoreDrill.source.run={run_dir.name}")
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(harness.receipt_path.read_text())
+    assert receipt["manifest"]["path"] == str(run_dir / "manifest.json")
+
+
+@pytest.mark.parametrize("baseline", ["local", "fetched", "other_database"])
+def test_helm_restore_drill_detects_previously_exported_graphs(
+    harness: OpsHarness, baseline: str
+) -> None:
+    harness.serve(source=_source(), org_uuids=(ORPHAN_ORG,))
+    exported = harness.run("export")
+    assert exported.returncode == 0, exported.stderr
+    manifest = _manifest(harness)
+    missing = manifest["organizations"]["without_graph"][0]
+    prior = {
+        "namespace": missing["namespace"],
+        "database": "other" if baseline == "other_database" else "graph",
+    }
+    fetch = ""
+    if baseline == "fetched":
+        inventory = harness.root / "inventory.json"
+        fetch = 'cp inventory.json "$SIBYL_RESTORE_SOURCE_PATH/previous.json"'
+    else:
+        inventory = harness.backups / "sibyl-20000101000000" / "manifest.json"
+        inventory.parent.mkdir()
+    inventory.write_text(json.dumps({"databases": [*manifest["databases"], prior]}))
+
+    harness.serve()
+    result = harness.run(
+        "restore-drill", *harness.values({"restoreDrill": {"fetchCommand": fetch}})
+    )
+    if baseline == "other_database":
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert (
+            f"previously exported graphs missing for organizations: {ORPHAN_ORG}" in result.stderr
+        )
+        assert not harness.receipt_path.exists()
+
+
+PREVIOUS_RUN = "sibyl-20000101000000"
+type Source = dict[str, dict[str, dict[str, int]]]
+
+
+def _without(source: Source, *namespaces: str) -> Source:
+    return {name: databases for name, databases in source.items() if name not in namespaces}
+
+
+def _export_pair(
+    harness: OpsHarness,
+    before: Source,
+    after: Source,
+    *,
+    before_values: dict[str, Any] | None = None,
+    after_values: dict[str, Any] | None = None,
+    org_uuids: tuple[str, ...] = (),
+    org_check_error: bool = False,
+) -> tuple[Path, Path]:
+    """Export ``before`` as an old run and ``after`` as the newest one, then
+    give the drill an empty restore server. Returns both run directories."""
+    harness.serve(source=before)
+    exported = harness.run("export", *harness.values(before_values or {}))
+    assert exported.returncode == 0, exported.stderr
+    (first,) = _run_dirs(harness)
+    previous = first.rename(harness.backups / PREVIOUS_RUN)
+    harness.serve(source=after, org_uuids=org_uuids, org_check_error=org_check_error)
+    exported = harness.run("export", *harness.values(after_values or {}))
+    assert exported.returncode == 0, exported.stderr
+    harness.serve()
+    return previous, _run_dirs(harness)[-1]
+
+
+def _edit_manifest(run_dir: Path, edit: Callable[[dict[str, Any]], object]) -> None:
+    path = run_dir / "manifest.json"
+    manifest = json.loads(path.read_text())
+    edit(manifest)
+    path.write_text(json.dumps(manifest))
+
+
+def test_helm_restore_drill_fails_on_a_lost_graph_when_the_organization_query_failed(
+    harness: OpsHarness,
+) -> None:
+    _export_pair(harness, _source(), _without(_source(), ORG_B), org_check_error=True)
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert f"previously exported organization graphs are missing: {ORG_B}/graph" in result.stderr
+    assert "organization check could not run" in result.stderr
+    assert "a deletion cannot be told from a loss" in result.stderr
+    assert not harness.receipt_path.exists()
+
+
+def test_helm_restore_drill_passes_a_failed_organization_query_with_every_graph(
+    harness: OpsHarness,
+) -> None:
+    """Only organization graphs count: an operator may drop anything else."""
+    before = {**_source(), "other_app": {"graph": {"t": 1}}}
+    before[ORG_A] = {**before[ORG_A], "scratch": {"t": 1}}
+    _export_pair(harness, before, _source(), org_check_error=True)
+    result = harness.run("restore-drill")
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        "organization check could not run at export, but no previously exported"
+        " organization graph is missing" in result.stdout
+    )
+    assert json.loads(harness.receipt_path.read_text())["status"] == "PASS"
+
+
+def test_helm_restore_drill_skips_the_graph_check_for_older_manifests(
+    harness: OpsHarness,
+) -> None:
+    """A manifest from before the organization check has nothing to compare."""
+    _, run_dir = _export_pair(harness, _source(), _without(_source(), ORG_B))
+    _edit_manifest(run_dir, lambda manifest: manifest.pop("organizations"))
+    result = harness.run("restore-drill")
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("stale_has_graph", [False, True], ids=["hides-loss", "invents-loss"])
+def test_helm_restore_drill_ignores_a_previous_manifest_left_in_staging(
+    harness: OpsHarness, *, stale_has_graph: bool
+) -> None:
+    """In reused staging only the current fetch may supply previous.json."""
+    with_graph, without_graph = _source(), _without(_source(), ORG_B)
+    before = without_graph if stale_has_graph else with_graph
+    _export_pair(harness, before, without_graph, org_uuids=(_org_uuid(ORG_B),))
+    stale = harness.backups / "previous.json"
+    databases = with_graph if stale_has_graph else without_graph
+    inventory = [{"namespace": ns, "database": db} for ns, dbs in databases.items() for db in dbs]
+    stale.write_text(json.dumps({"format": "sibyl-surrealdb-export", "databases": inventory}))
+
+    result = harness.run(
+        "restore-drill", *harness.values({"restoreDrill": {"fetchCommand": "true"}})
+    )
+
+    if stale_has_graph:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert "previously exported graphs missing for organizations" in result.stderr
+    assert not stale.exists()
+
+
+def test_helm_restore_drill_reads_a_read_only_source(harness: OpsHarness) -> None:
+    """A mounted backup store needs no fetch command and is never written."""
+    _export_then_reset(harness)
+    unrelated = harness.backups / "previous.json"
+    unrelated.write_text("not ours")
+    harness.backups.chmod(0o555)
+    try:
+        result = harness.run("restore-drill")
+    finally:
+        harness.backups.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    assert unrelated.read_text() == "not ours"
+
+
+def _drop_from_last(field: str) -> Callable[[dict[str, Any]], object]:
+    def edit(manifest: dict[str, Any]) -> None:
+        entry = next(item for item in manifest["databases"] if item["namespace"] == ORG_B)
+        del entry[field]
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("damaged", "edit", "message"),
+    [
+        (
+            "previous",
+            lambda manifest: manifest.update(databases=[{}]),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            lambda manifest: manifest.update(databases=[]),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            _drop_from_last("namespace"),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            _drop_from_last("database"),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("namespace"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("database"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("organization"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"].pop("without_graph"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].update(organization=""),
+            "previously exported graphs missing for organizations",
+        ),
+    ],
+    ids=[
+        "previous-empty-entry",
+        "previous-no-entries",
+        "previous-without-namespace",
+        "previous-without-database",
+        "selected-without-namespace",
+        "selected-without-database",
+        "selected-without-organization",
+        "selected-without-list",
+        "selected-unnamed-organization",
+    ],
+)
+def test_helm_restore_drill_refuses_a_damaged_graph_inventory(
+    harness: OpsHarness, damaged: str, edit: Callable[[dict[str, Any]], object], message: str
+) -> None:
+    previous, run_dir = _export_pair(
+        harness, _source(), _without(_source(), ORG_B), org_uuids=(_org_uuid(ORG_B),)
+    )
+    _edit_manifest(previous if damaged == "previous" else run_dir, edit)
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert not harness.receipt_path.exists()
+
+
+# A cipher whose output is itself a JSON object, as `aws kms encrypt` writes.
+JSON_ENCRYPT = (
+    'base64 < "$SIBYL_EXPORT_FILE" | jq -Rs "{ciphertext: .}" > "$SIBYL_EXPORT_ENCRYPTED_FILE"'
+)
+JSON_DECRYPT = (
+    'jq -er .ciphertext "$SIBYL_RESTORE_ENCRYPTED_FILE" | base64 -d > "$SIBYL_RESTORE_FILE"'
+)
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["new-organization", "lost-graph"])
+@pytest.mark.parametrize(
+    ("before_encrypt", "encrypt", "decrypt"),
+    [
+        (None, ENCRYPT, DECRYPT),
+        (ENCRYPT, ENCRYPT, DECRYPT),
+        (JSON_ENCRYPT, JSON_ENCRYPT, JSON_DECRYPT),
+    ],
+    ids=["plaintext-then-encrypted", "both-encrypted", "both-encrypted-as-json"],
+)
+def test_helm_restore_drill_reads_a_previous_manifest_in_either_encryption_mode(
+    harness: OpsHarness,
+    before_encrypt: str | None,
+    encrypt: str,
+    decrypt: str,
+    *,
+    lost: bool,
+) -> None:
+    def encryption(command: str | None) -> dict[str, Any]:
+        return {"export": {"encryption": {"enabled": True, "command": command}}} if command else {}
+
+    _export_pair(
+        harness,
+        _source() if lost else _without(_source(), ORG_B),
+        _without(_source(), ORG_B),
+        before_values=encryption(before_encrypt),
+        after_values=encryption(encrypt),
+        org_uuids=(_org_uuid(ORG_B),),
+    )
+    result = harness.run("restore-drill", *harness.values(_decrypting_drill_values(decrypt)))
+
+    if lost:
+        assert result.returncode != 0
+        assert "previously exported graphs missing for organizations" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
+def test_helm_restore_drill_names_a_previous_manifest_it_cannot_decrypt(
+    harness: OpsHarness,
+) -> None:
+    """Turning encryption off leaves a ciphertext predecessor that this
+    drill's settings cannot read, so it says which file stopped it."""
+    previous, _ = _export_pair(
+        harness,
+        _source(),
+        _without(_source(), ORG_B),
+        before_values=_encrypted_export_values(),
+        org_uuids=(_org_uuid(ORG_B),),
+    )
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert (
+        f"cannot compare graphs with the previous manifest {previous}/manifest.json"
+        in result.stderr
+    )
+    assert not harness.receipt_path.exists()
+
+
+S3_BUCKET = "drill-bucket"
+S3_SERVICE_ERROR = 254
+
+
+def _documented_s3_values() -> dict[str, Any]:
+    guide = (REPO_ROOT / "docs/admin/backup-restore.md").read_text()
+    section = guide.split("## S3 Example With IRSA\n", 1)[1]
+    return yaml.safe_load(section.split("```yaml\n", 1)[1].split("```\n", 1)[0])
+
+
+def _fake_s3(harness: OpsHarness) -> Path:
+    """Put the fake aws on PATH and return its bucket's directory."""
+    bucket = harness.root / "s3" / S3_BUCKET
+    bucket.mkdir(parents=True)
+    shim = harness.bin / "aws"
+    shim.write_text(
+        f'#!/bin/sh\nFAKE_S3_ROOT="{bucket.parent}" exec "{sys.executable}" "{FAKE_AWS}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    return bucket
+
+
+def _empty_staging(harness: OpsHarness) -> None:
+    """Every pod starts with an empty emptyDir."""
+    shutil.rmtree(harness.backups)
+    harness.backups.mkdir()
+
+
+@pytest.mark.parametrize(
+    ("uri", "prefix"),
+    [
+        (f"s3://{S3_BUCKET}/prod", "prod/"),
+        (f"s3://{S3_BUCKET}/prod/", "prod/"),
+        (f"s3://{S3_BUCKET}", ""),
+        (f"s3://{S3_BUCKET}/", ""),
+    ],
+    ids=["prefix", "prefix-slash", "bucket", "bucket-slash"],
+)
+def test_helm_documented_s3_hooks_round_trip(harness: OpsHarness, uri: str, prefix: str) -> None:
+    """Run the guide's own upload and fetch hooks, with only the bucket, the
+    cipher and the pager replaced."""
+    bucket = _fake_s3(harness)
+    values = [
+        *harness.values(_documented_s3_values()),
+        *harness.values(_encrypted_export_values()),
+        *harness.values(_decrypting_drill_values()),
+        "--set-string",
+        f"export.destination.uri={uri}",
+    ]
+    runs: list[str] = []
+    for source in (_source(), _without(_source(), ORG_B)):
+        harness.serve(source=source, org_uuids=(_org_uuid(ORG_B),))
+        while runs and datetime.now(UTC).strftime("sibyl-%Y%m%d%H%M%S") <= runs[-1]:
+            time.sleep(0.05)
+        exported = harness.run("export", *values)
+        assert exported.returncode == 0, exported.stderr
+        (run_dir,) = _run_dirs(harness)
+        runs.append(run_dir.name)
+        _empty_staging(harness)
+    older, newer = runs
+    keys = {unquote(path.name) for path in bucket.iterdir()}
+    assert f"{prefix}{newer}/manifest.json" in keys
+    assert all(key.startswith((f"{prefix}{older}/", f"{prefix}{newer}/")) for key in keys)
+
+    harness.serve()
+    result = harness.run("restore-drill", *values)
+    assert result.returncode != 0
+    assert (
+        f"previously exported graphs missing for organizations: {_org_uuid(ORG_B)}" in result.stderr
+    )
+    assert [path.name for path in _run_dirs(harness)] == [newer]
+    stored = bucket / quote(f"{prefix}{older}/manifest.json", safe="")
+    assert (harness.backups / "previous.json").read_bytes() == stored.read_bytes()
+
+    _empty_staging(harness)
+    harness.serve()
+    pinned = harness.run(
+        "restore-drill", *values, "--set-string", f"restoreDrill.source.run={older}"
+    )
+    assert pinned.returncode == 0, pinned.stderr
+    assert "no previous manifest for graph comparison" in pinned.stdout
+    assert [path.name for path in _run_dirs(harness)] == [older]
+
+
+def test_helm_documented_s3_fetch_stops_on_a_refused_listing(harness: OpsHarness) -> None:
+    _fake_s3(harness)
+    harness.serve()
+    result = harness.run(
+        "restore-drill",
+        *harness.values(_documented_s3_values()),
+        *harness.values(_decrypting_drill_values()),
+        "--set-string",
+        "export.destination.uri=s3://another-bucket/prod",
+    )
+
+    assert result.returncode == S3_SERVICE_ERROR
+    assert "NoSuchBucket" in result.stderr
+    assert (harness.root / "notified.log").read_text() == "notified\n"
 
 
 def test_helm_restore_drill_fetches_the_newest_complete_run(harness: OpsHarness) -> None:

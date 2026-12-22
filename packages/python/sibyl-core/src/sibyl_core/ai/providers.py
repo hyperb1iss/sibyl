@@ -341,6 +341,12 @@ def _settings(config: LLMConfig) -> dict[str, float | int | str]:
     settings: dict[str, float | int | str] = {
         "temperature": config.temperature,
         "timeout": config.timeout_seconds,
+        # On some models, Claude Sonnet 4.6 among them, pydantic-ai opens every
+        # system prompt with about 185 words on the ``<system>`` blocks it can
+        # write into a conversation. Sibyl's receipts and input budgets cover
+        # the prompt Sibyl wrote, so that text goes out only with a request
+        # that has such a block to explain, as it does on every other model.
+        "framing_announcement": "when_needed",
     }
     if config.max_tokens is not None:
         settings["max_tokens"] = config.max_tokens

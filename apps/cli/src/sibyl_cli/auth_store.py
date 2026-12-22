@@ -13,13 +13,15 @@ Security:
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import json
 import os
 import stat
 import tempfile
 import time
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -28,6 +30,7 @@ from uuid import uuid4
 SCOPES_KEY = "scopes"
 DEFAULT_SCOPE_PART = "default"
 PENDING_REPLAY_SCOPE_KEY = "pending_replay_scope"
+_LOCK_RETRY_SECONDS = 0.02
 _READ_ONLY_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
 
 
@@ -57,28 +60,63 @@ def unwritable_store_problem(exc: OSError) -> str:
     return f"{_store_file(auth_path()).parent} is {problem} here"
 
 
-@contextmanager
-def auth_file_lock(path: Path | None = None):
+def _open_lock_file(path: Path | None) -> int:
     p = path or auth_path()
     store = _store_file(p)
-    lock_path = store.with_name(store.name + ".lock")
     try:
         _ensure_secure_dir(p.parent)
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        return os.open(store.with_name(store.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     except OSError as exc:
         raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(store.parent)) from exc
-    try:
-        if os.name != "nt":
-            import fcntl
 
-            fcntl.flock(fd, fcntl.LOCK_EX)
+
+def _lock(fd: int, *, wait: bool) -> bool:
+    """Take the lock, or say that someone else holds it. Windows has none to take."""
+    if os.name != "nt":
+        import fcntl
+
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    """Release the lock, even if a forked process still has the file open."""
+    if os.name != "nt":
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+
+
+@contextmanager
+def auth_file_lock(path: Path | None = None) -> Generator[None]:
+    """Hold the store for a change that ends before anything else can run."""
+    fd = _open_lock_file(path)
+    try:
+        _lock(fd, wait=True)
         yield
     finally:
-        if os.name != "nt":
-            import fcntl
+        _unlock(fd)
 
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+
+@asynccontextmanager
+async def async_auth_file_lock(path: Path | None = None) -> AsyncGenerator[None]:
+    """Hold the store from async code.
+
+    A renewal keeps the lock while it waits for the server. Another task of
+    the same process that blocked here would stop the event loop the renewal
+    needs to finish, and neither would ever end.
+    """
+    fd = _open_lock_file(path)
+    try:
+        while not _lock(fd, wait=False):
+            await asyncio.sleep(_LOCK_RETRY_SECONDS)
+        yield
+    finally:
+        _unlock(fd)
 
 
 def _ensure_secure_dir(path: Path) -> None:
@@ -452,9 +490,10 @@ def cache_pending_replay_identity(
     *,
     credential_scope: str | None = None,
     path: Path | None = None,
+    lock: bool = True,
 ) -> bool:
     """Cache a verified identity only if the authenticating token is still current."""
-    with auth_file_lock(path):
+    with auth_file_lock(path) if lock else nullcontext():
         creds = read_server_credentials(api_url, path, credential_scope=credential_scope)
         if creds.get("access_token") != access_token:
             return False

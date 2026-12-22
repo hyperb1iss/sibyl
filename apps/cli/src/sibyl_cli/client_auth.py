@@ -7,7 +7,7 @@ import httpx
 
 from sibyl_cli.auth_store import (
     AuthStoreNotWritableError,
-    auth_file_lock,
+    async_auth_file_lock,
     get_refresh_token,
     is_access_token_expired,
     read_server_credentials,
@@ -84,10 +84,7 @@ class ClientAuthMixin:
             credential_scope=self.credential_scope,
             pending_replay_scope=self._replay_scope,
         )
-        self.auth_token = new_access_token
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-        self._client = None
+        self._use_token(new_access_token)
         return True, None
 
     async def _adopt_renewed_token(self, creds: dict[str, Any]) -> tuple[bool, str | None] | None:
@@ -108,10 +105,7 @@ class ClientAuthMixin:
             )
         if is_access_token_expired(self.base_url, credential_scope=self.credential_scope):
             return None
-        self.auth_token = stored_access_token
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-        self._client = None
+        self._use_token(stored_access_token)
         return True, None
 
     async def _refresh_token(self) -> tuple[bool, str | None]:
@@ -128,8 +122,12 @@ class ClientAuthMixin:
         if not self._uses_stored_auth:
             return False, "Automatic renewal is only available for stored CLI login tokens."
 
+        rejected_token = self.auth_token
         try:
-            with auth_file_lock():
+            async with async_auth_file_lock():
+                if self.auth_token != rejected_token:
+                    # Another request of this client renewed it during the wait.
+                    return True, None
                 creds = read_server_credentials(
                     self.base_url,
                     credential_scope=self.credential_scope,
@@ -191,11 +189,7 @@ class ClientAuthMixin:
                         pending_replay_scope=self._replay_scope,
                     )
 
-                    self.auth_token = new_access_token
-
-                    if self._client and not self._client.is_closed:
-                        await self._client.aclose()
-                    self._client = None
+                    self._use_token(new_access_token)
 
                     return True, None
 
