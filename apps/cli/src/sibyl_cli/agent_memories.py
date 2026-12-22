@@ -41,7 +41,6 @@ from typing import Any, Literal
 import yaml
 
 from sibyl_cli.client import SibylClientError
-from sibyl_cli.recalled_text import split_recalled
 
 CLAUDE_CODE = "claude-code"
 CODEX = "codex"
@@ -72,7 +71,6 @@ CODEX_FOLDER = "memories"
 CODEX_V2_FOLDER = "memories_v2"
 CODEX_PROFILE_FILE = "memory_summary.md"
 DUPLICATE_CODEX_COPY = "another copy of a Codex memory"
-RECALLED = "recalled from Sibyl"
 
 Outcome = Literal["created", "updated", "unchanged", "relinked", "kept", "failed"]
 OUTCOMES: tuple[Outcome, ...] = (
@@ -107,8 +105,6 @@ class AgentMemory:
     identity: str = ""
     # Another identity this same memory may already have been imported under.
     alias: str = ""
-    # Memories Sibyl had returned, taken out of ``content``.
-    recalled: int = 0
 
     @property
     def personal(self) -> bool:
@@ -193,20 +189,6 @@ def _read_text(path: Path, skipped: list[SkippedFile]) -> str | None:
         return None
 
 
-def _own_text(path: Path, text: str, skipped: list[SkippedFile]) -> tuple[str, int] | None:
-    """A file's text without what Sibyl had returned, and how much was taken out.
-
-    What is taken out here never reaches a fingerprint, so a file whose text
-    this rule comes to treat differently is checked by the next sync, exactly
-    as a full run would.
-    """
-    own, recalled = split_recalled(text)
-    if not own.strip():
-        skipped.append(SkippedFile(path, RECALLED if text.strip() else "empty"))
-        return None
-    return own.strip(), recalled
-
-
 def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """Split a ``---`` YAML frontmatter block from a markdown body."""
     if not text.startswith("---\n"):
@@ -276,12 +258,10 @@ def discover_claude_code(claude_home: Path, config_file: Path) -> Discovery:
                 or "project"
             ).lower()
             description = str(meta.get("description") or "").strip()
-            own = _own_text(
-                file, f"{description}\n\n{body}" if description else body, found.skipped
-            )
-            if own is None:
+            content = f"{description}\n\n{body}".strip() if description else body.strip()
+            if not content:
+                found.skipped.append(SkippedFile(file, "empty"))
                 continue
-            content, recalled = own
             name = str(meta.get("name") or file.stem)
             found.memories.append(
                 AgentMemory(
@@ -294,7 +274,6 @@ def discover_claude_code(claude_home: Path, config_file: Path) -> Discovery:
                     title=_humanize(name),
                     content=content,
                     details={"memory_name": name},
-                    recalled=recalled,
                 )
             )
     return found
@@ -329,10 +308,9 @@ def _codex_sessions(memories_dir: Path, found: Discovery) -> list[AgentMemory]:
         if text is None:
             continue
         header, body = _codex_header(text)
-        own = _own_text(file, body, found.skipped)
-        if own is None:
+        if not body.strip():
+            found.skipped.append(SkippedFile(file, "empty"))
             continue
-        body, recalled = own
         heading = next(
             (line[2:].strip() for line in body.split("\n") if line.startswith("# ")),
             "",
@@ -350,9 +328,8 @@ def _codex_sessions(memories_dir: Path, found: Discovery) -> list[AgentMemory]:
                 memory_type="session",
                 kind="session",
                 title=heading or _humanize(_ROLLOUT_PREFIX.sub("", file.stem)),
-                content=body,
+                content=body.strip(),
                 details=details,
-                recalled=recalled,
             )
         )
     return sessions
@@ -361,10 +338,8 @@ def _codex_sessions(memories_dir: Path, found: Discovery) -> list[AgentMemory]:
 def _codex_profile(memories_dir: Path, found: Discovery) -> AgentMemory | None:
     file = memories_dir / CODEX_PROFILE_FILE
     text = _read_text(file, found.skipped) if file.is_file() else None
-    own = _own_text(file, text, found.skipped) if text is not None else None
-    if own is None:
+    if text is None or not text.strip():
         return None
-    content, recalled = own
     return AgentMemory(
         agent=CODEX,
         file=file,
@@ -373,10 +348,9 @@ def _codex_profile(memories_dir: Path, found: Discovery) -> AgentMemory | None:
         memory_type="profile",
         kind="note",
         title="Codex user profile",
-        content=content,
+        content=text.strip(),
         # There is one profile per person, whichever folder it was read from.
         identity=f"{CODEX_FOLDER}/{CODEX_PROFILE_FILE}",
-        recalled=recalled,
     )
 
 

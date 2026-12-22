@@ -50,12 +50,6 @@ again.
 Index files (Claude Code's `MEMORY.md`, Codex's `MEMORY.md` and `raw_memories.md`) only point at
 these and are skipped, as are symlinks, empty files, and files over 256 KiB.
 
-Agents copy what Sibyl told them into their own notes, and the import leaves that out. A memory that
-[`sibyl context`](./context.md) printed, with its ID and text, is removed from the file that quotes
-it, and a file holding nothing else is skipped. The summary counts both (`recalled` in the JSON
-output). A file that mentions Sibyl or cites a memory's ID imports whole, and so does recalled text
-the agent reworded or read with `sibyl show`, because nothing in it proves where it came from.
-
 ### Where memories go
 
 Memories import into the server this CLI talks to (pass `-C <context>` to pick another), private to
