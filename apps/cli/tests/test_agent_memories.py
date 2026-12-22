@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -904,6 +905,53 @@ class _FakeClientContext:
         return None
 
 
+RECALLED_ENTRY = (
+    "- **Never edit balances by hand** (decision) `decision_663a6ca003a1` _updated=2026-12-04_\n"
+    "  - Memory: Money moves through the ledger."
+)
+ECHOING = f"# Fixed refunds\n\nPrior decision:\n\n{RECALLED_ENTRY}\n\nRefunds now post two rows."
+ECHO_REMOVED = "# Fixed refunds\n\nPrior decision:\n\nRefunds now post two rows."
+
+
+class TestRecalledText:
+    def test_a_session_that_quotes_sibyl_keeps_only_its_own_words(self, tmp_path: Path) -> None:
+        _write_session(tmp_path, "memories_v2", NEW_FILE, body=ECHOING)
+        [memory] = am.discover_codex(tmp_path).memories
+        assert memory.content == ECHO_REMOVED
+        assert memory.recalled == 1
+
+    def test_a_file_that_only_repeats_sibyl_is_skipped_and_says_so(self, tmp_path: Path) -> None:
+        repeated = _write_session(tmp_path, "memories", OLD_FILE, body=RECALLED_ENTRY)
+        profile = _write_profile(tmp_path, "memories", RECALLED_ENTRY)
+        found = am.discover_codex(tmp_path)
+        assert found.memories == []
+        assert {(s.file, s.reason) for s in found.skipped} == {
+            (repeated, am.RECALLED),
+            (profile, am.RECALLED),
+        }
+
+    def test_a_copy_that_only_repeats_sibyl_does_not_hide_the_other_folders(
+        self, tmp_path: Path
+    ) -> None:
+        _write_session(tmp_path, "memories", OLD_FILE, body="what happened")
+        _write_session(
+            tmp_path,
+            "memories_v2",
+            NEW_FILE,
+            body=RECALLED_ENTRY,
+            updated="2026-12-01T00:00:00+00:00",
+        )
+        assert [m.content for m in am.discover_codex(tmp_path).memories] == ["what happened"]
+
+    def test_a_claude_code_memory_that_quotes_sibyl_keeps_only_its_own_words(
+        self, tmp_path: Path
+    ) -> None:
+        home, config = _claude_home(tmp_path, feedback=f"{CLAUDE_FEEDBACK}\n{RECALLED_ENTRY}\n")
+        [memory] = am.discover_claude_code(home, config).memories
+        assert memory.content.endswith("**Why:** shared machine.")
+        assert memory.recalled == 1
+
+
 class TestCommand:
     @pytest.fixture(autouse=True)
     def _config(self, tmp_path: Path) -> Iterator[None]:
@@ -976,6 +1024,57 @@ class TestCommand:
         assert "3 files skipped: " in result.output
         for reason in ("1 empty", "1 symlink", f"1 {am.DUPLICATE_CODEX_COPY}"):
             assert reason in result.output
+
+    def test_the_summary_counts_what_was_left_out_as_recalled(self, tmp_path: Path) -> None:
+        home = _codex_home(tmp_path)
+        _write_session(home, "memories", OLD_FILE, body=ECHOING)
+        _write_session(home, "memories", "all-recalled", body=RECALLED_ENTRY, thread="other")
+        result = self._run(tmp_path, FakeServer().client(), "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert _payload(result.output)["recalled"] == {"files_skipped": 1, "passages_removed": 1}
+        printed = self._run(tmp_path, FakeServer().client(), "--dry-run", json_out=False).output
+        assert "1 recalled from Sibyl" in printed
+        assert "1 memories recalled from Sibyl left out" in printed
+
+    def test_finding_only_recalled_files_is_not_finding_nothing(self, tmp_path: Path) -> None:
+        with patch("sibyl_cli.agent_memories.split_recalled", return_value=("", 1)):
+            result = self._run(tmp_path, FakeServer().client(), "--yes")
+        assert result.exit_code == 0, result.output
+        payload = _payload(result.output)
+        assert payload["found"] == 0
+        assert payload["recalled"]["files_skipped"] == 3
+
+    @pytest.mark.parametrize("starts_with_rule", [False, True], ids=["added", "withdrawn"])
+    def test_a_changed_recall_rule_leaves_a_sync_where_a_full_run_would_end(
+        self, tmp_path: Path, starts_with_rule: bool
+    ) -> None:
+        """A sync recorded under one version of the rule must not outlive it."""
+        home = _codex_home(tmp_path)
+        _write_session(home, "memories", OLD_FILE, body=ECHOING)
+        _write_session(home, "memories", "all-recalled", body=RECALLED_ENTRY, thread="other")
+
+        def run(server: FakeServer, *args: str, rule: bool) -> dict[str, Any]:
+            without = patch("sibyl_cli.agent_memories.split_recalled", lambda text: (text, 0))
+            with contextlib.nullcontext() if rule else without:
+                result = self._run(tmp_path, server.client(), *args)
+            assert result.exit_code == 0, result.output
+            return _payload(result.output)["outcomes"]
+
+        full, synced = FakeServer(), FakeServer()
+        run(full, "--yes", rule=starts_with_rule)
+        run(full, "--yes", rule=not starts_with_rule)
+        # One context stands in for two servers here, so its record starts over.
+        am.sync_state_path("team").unlink()
+        run(synced, "--yes", "--keep-synced", rule=starts_with_rule)
+        outcomes = run(synced, "--sync", rule=not starts_with_rule)
+
+        def stored(server: FakeServer) -> dict[str, str]:
+            return {key: source["raw_content"] for key, source in server.sources.items()}
+
+        assert stored(synced) == stored(full)
+        assert outcomes["updated"] == 1
+        assert (ECHO_REMOVED in stored(synced).values()) is not starts_with_rule
+        assert outcomes["created"] == (1 if starts_with_rule else 0)
 
     def test_the_import_never_buffers_writes_and_restores_the_client(self, tmp_path: Path) -> None:
         client = FakeServer().client()

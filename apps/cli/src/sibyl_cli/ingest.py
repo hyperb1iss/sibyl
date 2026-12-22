@@ -226,6 +226,12 @@ def _memory_summary(job: agent_memories.MemoryImport) -> dict[str, Any]:
             if result.outcome == "failed"
         ],
         "attached_to_projects": sum(1 for result in outcomes if result.item.project_id),
+        "recalled": {
+            "files_skipped": sum(
+                skip.reason == agent_memories.RECALLED for skip in job.discovery.skipped
+            ),
+            "passages_removed": sum(memory.recalled for memory in job.discovery.memories),
+        },
     }
 
 
@@ -246,6 +252,8 @@ def _print_memory_summary(job: agent_memories.MemoryImport, *, title: str) -> No
     if reasons := Counter(skip["reason"] for skip in summary["skipped_files"]):
         detail = ", ".join(f"{count} {reason}" for reason, count in reasons.most_common())
         info(f"{reasons.total()} files skipped: {escape(detail)}")
+    if removed := summary["recalled"]["passages_removed"]:
+        info(f"{removed} memories recalled from Sibyl left out of the files that quote them")
     for failure in summary["failures"][:10]:
         warn(f"{escape(str(failure['file']))}: {escape(str(failure['error']))}")
 
@@ -292,7 +300,11 @@ async def run_memory_import(
                 else None,
             )
             if not job.discovery.memories:
-                return None
+                # Files that only repeat Sibyl's answers were found all the same.
+                recalled = any(
+                    skip.reason == agent_memories.RECALLED for skip in job.discovery.skipped
+                )
+                return job if recalled else None
             if job.pending and confirm(job):
                 await agent_memories.apply_memory_import(client, job)
             if record and context:
