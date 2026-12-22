@@ -270,12 +270,12 @@ volume through `restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`.
 `restoreDrill.fetchCommand` runs once, in its own `sh -ec`, before the drill picks a run. It sees
 `$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Copy
 the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files first and
-the manifest last. When `$SIBYL_RESTORE_COMPARE` is `1`, copy the preceding complete manifest to
-`$SIBYL_RESTORE_SOURCE_PATH/previous.json`. Leave it as stored: the drill decrypts it only when it
-is not already plaintext. The drill deletes any `previous.json` already there before it runs the
-command, so reused staging cannot supply a stale one. `restoreDrill.decryption.command` mirrors the
-export hook: it runs once per file, manifest first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and
-writes the plaintext to `$SIBYL_RESTORE_FILE`.
+the manifest last. Copy the preceding complete manifest to
+`$SIBYL_RESTORE_SOURCE_PATH/previous.json` as well, so the drill can compare the two. Leave it as
+stored: the drill decrypts it only when it is not already plaintext. The drill deletes any
+`previous.json` already there before it runs the command, so reused staging cannot supply a stale
+one. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file, manifest
+first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to `$SIBYL_RESTORE_FILE`.
 
 The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
 (`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.

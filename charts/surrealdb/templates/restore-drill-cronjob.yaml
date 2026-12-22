@@ -515,8 +515,6 @@ spec:
                   value: {{ .Values.restoreDrill.source.path | quote }}
                 - name: SIBYL_RESTORE_RUN
                   value: {{ .Values.restoreDrill.source.run | quote }}
-                - name: SIBYL_RESTORE_COMPARE
-                  value: "1"
                 - name: SIBYL_EXPORT_FILE_PREFIX
                   value: {{ .Values.export.filePrefix | quote }}
                 - name: SIBYL_EXPORT_DESTINATION_URI

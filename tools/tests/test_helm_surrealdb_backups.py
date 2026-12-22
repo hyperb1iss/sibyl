@@ -741,10 +741,7 @@ def test_helm_restore_drill_detects_previously_exported_graphs(
     fetch = ""
     if baseline == "fetched":
         inventory = harness.root / "inventory.json"
-        fetch = (
-            'test "$SIBYL_RESTORE_COMPARE" = 1 && '
-            'cp inventory.json "$SIBYL_RESTORE_SOURCE_PATH/previous.json"'
-        )
+        fetch = 'cp inventory.json "$SIBYL_RESTORE_SOURCE_PATH/previous.json"'
     else:
         inventory = harness.backups / "sibyl-20000101000000" / "manifest.json"
         inventory.parent.mkdir()
