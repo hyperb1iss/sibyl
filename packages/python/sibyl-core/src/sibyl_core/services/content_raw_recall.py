@@ -984,6 +984,11 @@ async def _recall_raw_memory_result(
     except Exception as exc:
         source_results.append(CandidateSourceResult.failed("raw_vector", type(exc).__name__))
     async with content_client.surreal_content_client() as client:
+        skipped = (
+            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
+            if query_embedding is not None
+            else None
+        )
         diary_index: str | None = None
         if "agent_id" in params:
             # A diary is a sliver of its owner's private captures. Every read
@@ -991,6 +996,11 @@ async def _recall_raw_memory_result(
             # find nothing for an agent that has written none.
             diary_rows = await _agent_diary_rows(client, params)
             if diary_rows == 0:
+                # Health is reported as it is for any other scope. The count
+                # spans principals, so an empty diary that looked healthier
+                # than an unreadable one would say whether another has rows.
+                if skipped is not None:
+                    source_results.append(CandidateSourceResult.failed("raw_vector", skipped))
                 return RawMemoryRecallResult((), tuple(source_results))
             if diary_rows is not None and diary_rows <= RAW_CAPTURE_EXACT_SCAN_MAX_ROWS:
                 diary_index = _AGENT_INDEX_RANGE.index
@@ -1017,11 +1027,6 @@ async def _recall_raw_memory_result(
             source_results.append(CandidateSourceResult.failed("raw_fulltext", type(exc).__name__))
         else:
             source_results.append(CandidateSourceResult.success("raw_fulltext", fulltext_memories))
-        skipped = (
-            await _raw_vector_lane_skip(client, organization_id, query_embedding.space)
-            if query_embedding is not None
-            else None
-        )
         if skipped is not None:
             # Almost no capture holds a vector in the query's model yet; the
             # fulltext lane carries the query until the repair converts enough.

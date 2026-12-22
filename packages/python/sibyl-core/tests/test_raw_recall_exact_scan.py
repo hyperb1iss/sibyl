@@ -184,8 +184,10 @@ async def test_a_diary_in_a_large_private_scope_reads_the_agent_index_after_one_
     assert len(client.counts()) == 1
 
 
-async def _recall_diary(monkeypatch: pytest.MonkeyPatch, client: _CountingClient) -> list[str]:
-    """Recall the diary with nothing matching, so every lane runs; returns the reads."""
+async def _recall_diary(
+    monkeypatch: pytest.MonkeyPatch, client: _CountingClient, *, lane_skip: str | None = None
+) -> tuple[content_models.RawMemoryRecallResult, list[str]]:
+    """Recall the diary with nothing matching, so every lane runs; returns the reads too."""
 
     @asynccontextmanager
     async def session():
@@ -194,8 +196,8 @@ async def _recall_diary(monkeypatch: pytest.MonkeyPatch, client: _CountingClient
     async def embedding(_query: str) -> content_raw_recall.RawQueryEmbedding:
         return _query_embedding()
 
-    async def lane_ready(*_args: object) -> None:
-        return None
+    async def lane_ready(*_args: object) -> str | None:
+        return lane_skip
 
     monkeypatch.setattr(content_client, "surreal_content_client", session)
     monkeypatch.setattr(content_raw_recall, "raw_memory_query_embedding", embedding)
@@ -207,8 +209,7 @@ async def _recall_diary(monkeypatch: pytest.MonkeyPatch, client: _CountingClient
     )
 
     assert result.memories == ()
-    assert not result.failures
-    return [query for query, _ in client.calls if "count() AS total" not in query]
+    return result, [query for query, _ in client.calls if "count() AS total" not in query]
 
 
 @pytest.mark.asyncio
@@ -217,8 +218,26 @@ async def test_an_agent_that_wrote_nothing_costs_one_count(
 ) -> None:
     client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=0)
 
-    assert await _recall_diary(monkeypatch, client) == []
+    result, reads = await _recall_diary(monkeypatch, client)
+
+    assert reads == []
+    assert not result.failures
     assert len(client.counts()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [0, 18])
+async def test_diary_health_does_not_tell_whether_someone_else_wrote_one(
+    monkeypatch: pytest.MonkeyPatch, rows: int
+) -> None:
+    """The count spans principals, so both cases have to report the same failure."""
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=rows)
+
+    result, _reads = await _recall_diary(monkeypatch, client, lane_skip="vector_lane_converting")
+
+    assert [(f.source, f.error_type) for f in result.failures] == [
+        ("raw_vector", "vector_lane_converting")
+    ]
 
 
 @pytest.mark.asyncio
@@ -227,11 +246,14 @@ async def test_every_capture_read_of_a_small_diary_goes_through_the_agent_index(
 ) -> None:
     client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=18)
 
+    result, every_read = await _recall_diary(monkeypatch, client)
     reads = [
         query
-        for query in await _recall_diary(monkeypatch, client)
+        for query in every_read
         if "FROM raw_captures" in query and "agent_id = $agent_id" in query
     ]
+
+    assert not result.failures
 
     # The vector read, both sides of the coverage probe, and the lexical fallback.
     assert len(reads) == 4
@@ -245,7 +267,7 @@ async def test_a_large_or_uncounted_diary_reads_as_any_other_scope(
 ) -> None:
     client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=rows)
 
-    reads = await _recall_diary(monkeypatch, client)
+    _result, reads = await _recall_diary(monkeypatch, client)
 
     assert reads
     assert not any("idx_raw_captures_agent" in read for read in reads)
