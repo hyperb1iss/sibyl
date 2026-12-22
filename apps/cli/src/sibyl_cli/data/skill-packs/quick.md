@@ -14,21 +14,21 @@ session.
 4. On connection errors run `sibyl health` once. If the server is down, report it and move on
    instead of retrying the same command. Do not run `auth login` while health fails.
 5. Never invent subcommands, flags, or enum values. Unsure? `sibyl <group> --help`. `remember`
-   title/body are positional (no `--title`/`--body`); `insight` and `discovery` are not kinds, so
-   use `episode`, `error_pattern`, or `note`.
+   title/body are positional (no `--title`/`--body`); a learning is an `episode` and a gotcha an
+   `error_pattern`.
 
 ## Verbs
 
-| Intent                           | Command                                                 |
-| -------------------------------- | ------------------------------------------------------- |
-| Working context before acting    | `sibyl context "<goal>" --intent build`                 |
-| Lean brief for a subagent prompt | `sibyl brief "<goal>" --budget 1500`                    |
-| Find knowledge by meaning        | `sibyl context "<topic>" --intent general`              |
-| Full content by ID               | `sibyl show <id>`                                       |
-| Save a durable memory            | `sibyl remember "Title" "Body" --kind decision`         |
-| Quick learning capture           | `sibyl remember "Title" "What you learned" --kind note` |
-| Current work                     | `sibyl task list --status doing,blocked`                |
-| Finish with learnings            | `sibyl task complete <id> --learnings "..."`            |
+| Intent                           | Command                                                    |
+| -------------------------------- | ---------------------------------------------------------- |
+| Working context before acting    | `sibyl context "<goal>" --intent build`                    |
+| Lean brief for a subagent prompt | `sibyl brief "<goal>" --budget 1500`                       |
+| Find knowledge by meaning        | `sibyl context "<topic>" --intent general`                 |
+| Full content by ID               | `sibyl show <id>`                                          |
+| Save a durable memory            | `sibyl remember "Title" "Body" --kind decision`            |
+| Quick learning capture           | `sibyl remember "Title" "What you learned" --kind episode` |
+| Current work                     | `sibyl task list --status doing,blocked`                   |
+| Finish with learnings            | `sibyl task complete <id> --learnings "..."`               |
 
 ## Pattern
 

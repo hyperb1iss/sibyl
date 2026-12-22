@@ -386,8 +386,8 @@ reword the body, drop `--kind`, or mutate content that had nothing to do with th
 canonical long-body write is: single-quoted heredoc → scratch file → `--content-file ./scratch.md`.
 If a flag is rejected (exit 2), switch to the positional form instead of retrying flag variants.
 `--kind` values are snake_case. Stick to the eleven kinds `sibyl remember --help` advertises; a
-wider legacy enum is accepted but not preferred. The natural words agents reach for are NOT kinds.
-Map them: `insight`/`discovery` → `episode`, `gotcha` → `error_pattern`, `learning` → `note`. If
+wider legacy enum is accepted but not preferred. Four natural words are translated, with a notice:
+`learning`, `insight` and `discovery` are stored as `episode`, `gotcha` as `error_pattern`. If
 `--kind` is rejected, pick from the advertised list; never invent one. Use `--pin` only when
 ordinary decay would be harmful. `--basis` records whether the memory was observed, inferred, told,
 or assumed. `--propose-scope team` nominates the capture for the audited promotion pipeline, and
@@ -1175,7 +1175,6 @@ Check for `--all` and a default project notice on stderr. Verify the directory l
 | `sibyl context ... \|\| true`       | `sibyl context ...` (let errors surface)          |
 | `sibyl config`                      | `sibyl config show`                               |
 | `sibyl auth token`                  | Not a real command: use `sibyl auth status`       |
-| `--kind insight` / `discovery`      | Not kinds: use `episode` (or `note`)              |
 | `remember --title` / `--body`       | Title and body are positional arguments           |
 | `--intent explore` / `verify`       | Use `research` / `review`                         |
 | `--priority soon` / `later`         | Use `someday` (or `low`)                          |

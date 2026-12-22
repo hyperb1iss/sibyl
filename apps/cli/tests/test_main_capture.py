@@ -1,5 +1,6 @@
 """Tests for the root-level capture command."""
 
+import json
 import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -816,6 +817,41 @@ def test_remember_command_rejects_invalid_kind_before_api(
     mock_client.remember_raw_memory.assert_not_awaited()
     mock_client.create_entity.assert_not_awaited()
     mock_resolve_project_from_cwd.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("word", "stored", "notice"),
+    [
+        ("gotcha", "error_pattern", "--kind gotcha is stored as error_pattern"),
+        ("Learning", "episode", "--kind learning is stored as episode"),
+        ("learnings", "episode", "--kind learnings is stored as episode"),
+        ("insight", "episode", "--kind insight is stored as episode"),
+        ("discovery", "episode", "--kind discovery is stored as episode"),
+        ("error-pattern", "error_pattern", None),
+        ("note", "note", None),
+    ],
+)
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value=None)
+@patch("sibyl_cli.memory.get_client")
+def test_remember_command_translates_words_that_name_one_kind(
+    mock_get_client: MagicMock,
+    mock_resolve_project_from_cwd: MagicMock,
+    word: str,
+    stored: str,
+    notice: str | None,
+) -> None:
+    mock_client = _mock_capture_client()
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    result = CliRunner().invoke(app, ["remember", "Title", "Body", "--kind", word, "--json"])
+
+    assert result.exit_code == 0
+    json.loads(result.stdout)
+    sent = mock_client.remember_raw_memory.await_args.kwargs
+    assert sent["metadata"]["remember_kind"] == stored
+    assert sent["provenance"]["remember_kind"] == stored
+    stderr = _strip_ansi(result.stderr)
+    assert (notice in stderr) if notice else ("is stored as" not in stderr)
 
 
 @patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
