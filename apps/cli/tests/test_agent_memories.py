@@ -874,75 +874,64 @@ class TestOneSessionInTwoFolders:
         assert self._live(server) == [kept]
 
 
+TIMED_OUT = SibylClientError("Request timed out after 30s")
+DROPPED = SibylClientError("Connection interrupted", error_code="response_unconfirmed")
+
+
 class TestRunStops:
     """A background sync must not outlive the server it is talking to."""
 
     @staticmethod
-    def _plan_of(count: int) -> list[am.PlannedImport]:
-        return [_item(_memory(title=f"Note {n}"), project_id=None) for n in range(count)]
-
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            pytest.param(SibylClientError("Request timed out after 30s"), id="no answer"),
-            pytest.param(SibylClientError("Unauthorized", status_code=401), id="signed out"),
-            pytest.param(
-                SibylClientError("expired", status_code=503, error_code="token_refresh_failed"),
-                id="login not renewed",
-            ),
-        ],
-    )
-    async def test_a_server_that_stops_answering_is_not_asked_about_every_file(
-        self, failure: SibylClientError
-    ) -> None:
-        client = FakeServer().client()
-        client.memory_blame = AsyncMock(side_effect=failure)
-        results = await am.run_imports(client, self._plan_of(60), apply=False, concurrency=4)
-        assert client.memory_blame.await_count <= 4
-        assert {result.outcome for result in results} == {"failed"}
-        assert "run the import again" in results[-1].detail
-
-    async def test_a_cut_off_preview_leaves_what_it_found_to_the_next_run(self) -> None:
-        unanswered, new = plan = self._plan_of(2)
-        job = am.MemoryImport(
-            discovery=am.Discovery(),
-            plan=am.ImportPlan(imports=plan),
-            preview=[
-                am.ImportResult(unanswered, "failed", "timed out", ends_run=True),
-                am.ImportResult(new, "created"),
-            ],
-        )
-        client = FakeServer().client()
-        await am.apply_memory_import(client, job)
-        client.memory_blame.assert_not_awaited()
-        # Found new, but not written: counting it as created would be a lie.
-        assert [result.outcome for result in job.outcomes()] == ["failed", "failed"]
-
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            pytest.param(SibylClientError("boom", status_code=500), id="server error"),
-            pytest.param(
-                SibylClientError("interrupted", error_code="response_unconfirmed"),
-                id="dropped connection",
-            ),
-        ],
-    )
-    async def test_a_failure_of_one_file_does_not_stop_the_others(
-        self, failure: SibylClientError
-    ) -> None:
+    async def _run(
+        failing: set[int], failure: SibylClientError, *, apply: bool = True
+    ) -> tuple[dict[str, int], MagicMock]:
+        """Import 40 files, of which the numbered ones fail."""
+        plan = [_item(_memory(title=f"Note {n}"), project_id=None) for n in range(40)]
         client = FakeServer().client()
         answer = client.memory_blame.side_effect
-        first, *_ = plan = self._plan_of(20)
+        broken = {plan[number].source_id for number in failing}
 
-        async def fail_once(source_id: str) -> dict[str, Any]:
-            if source_id == first.source_id:
+        async def blame(source_id: str) -> dict[str, Any]:
+            # A dropped connection fails before others are answered, and timeouts
+            # of requests sent together still end one after another.
+            if source_id in broken and failure is TIMED_OUT:
+                await asyncio.sleep(0.1 + 0.005 * (client.memory_blame.await_count % 4))
+            if source_id in broken:
                 raise failure
+            await asyncio.sleep(0.001)
             return await answer(source_id)
 
-        client.memory_blame = AsyncMock(side_effect=fail_once)
-        counts = am.tally(await am.run_imports(client, plan, apply=True))
-        assert (counts["failed"], counts["created"]) == (1, 19)
+        client.memory_blame = AsyncMock(side_effect=blame)
+        async with asyncio.timeout(5):
+            results = await am.run_imports(client, plan, apply=apply)
+        return am.tally(results), client
+
+    @pytest.mark.parametrize("failure", [TIMED_OUT, DROPPED], ids=["timed out", "dropped"])
+    async def test_a_server_that_stopped_answering_is_not_asked_about_every_file(
+        self, failure: SibylClientError
+    ) -> None:
+        counts, client = await self._run(set(range(40)), failure)
+        assert client.memory_blame.await_count == 4
+        assert counts["failed"] == 40
+
+    @pytest.mark.parametrize("failure", [TIMED_OUT, DROPPED], ids=["timed out", "dropped"])
+    @pytest.mark.parametrize("failing", [{0}, {3}, {0, 1, 2}, set(range(0, 40, 4))], ids=str)
+    async def test_files_that_get_no_answer_do_not_hold_up_the_others(
+        self, failing: set[int], failure: SibylClientError
+    ) -> None:
+        counts, _ = await self._run(failing, failure)
+        assert counts["failed"] == len(failing)
+        assert counts["created"] == 40 - len(failing)
+
+    async def test_errors_the_server_answers_with_never_stop_the_run(self) -> None:
+        counts, client = await self._run(set(range(39)), SibylClientError("boom", status_code=500))
+        assert client.memory_blame.await_count >= 40
+        assert (counts["failed"], counts["created"]) == (39, 1)
+
+    async def test_a_preview_cut_off_leaves_what_it_found_to_the_next_run(self) -> None:
+        # Found new but never written: counting it as created would be a lie.
+        counts, _ = await self._run(set(range(20, 40)), TIMED_OUT, apply=False)
+        assert counts["failed"] == 40
 
 
 class TestPathResolution:
@@ -974,6 +963,9 @@ class _FakeClientContext:
 
     async def __aexit__(self, *exc: object) -> None:
         return None
+
+
+SERVER = "https://sibyl.example.com|"
 
 
 class TestCommand:
@@ -1243,8 +1235,7 @@ class TestCommand:
     ) -> None:
         server = FakeServer()
         assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
-        url = "https://sibyl.example.com|"
-        recorded = am.load_synced("team", url).files
+        recorded = am.load_synced("team", SERVER).files
         home = _codex_home(tmp_path)
         for number in range(12):
             _write_session(home, "memories", f"new-{number}", thread=f"thread-{number}")
@@ -1252,18 +1243,16 @@ class TestCommand:
         client = server.client()
         answer = client.memory_blame.side_effect
 
-        answers = 15  # enough to find some of the new files missing on the server
-
         async def answers_for_a_while(source_id: str) -> dict[str, Any]:
-            if client.memory_blame.await_count > answers:
-                raise SibylClientError("Request timed out after 30s")
+            if client.memory_blame.await_count > 15:
+                raise TIMED_OUT
             return await answer(source_id)
 
         client.memory_blame = AsyncMock(side_effect=answers_for_a_while)
         result = self._run(tmp_path, client, "--sync")
         assert result.exit_code == 1, result.output
         client.remember_raw_memory.assert_not_awaited()
-        assert am.load_synced("team", url).files == recorded
+        assert am.load_synced("team", SERVER).files == recorded
         assert _payload(result.output)["outcomes"]["failed"] == 12
 
         again = self._run(tmp_path, server.client(), "--sync")

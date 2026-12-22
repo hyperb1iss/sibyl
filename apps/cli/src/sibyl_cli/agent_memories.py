@@ -165,8 +165,8 @@ class ImportResult:
     item: PlannedImport
     outcome: Outcome
     detail: str = ""
-    # Every later file would fail the same way, so the run stops here.
-    ends_run: bool = False
+    # The server never answered, as opposed to answering with an error.
+    unanswered: bool = False
 
 
 def _humanize(name: str) -> str:
@@ -696,16 +696,7 @@ async def _current_copy(
     return current_id, current
 
 
-_STOPPED_MESSAGE = "not tried after the failure above; run the import again"
-
-
-def _ends_run(exc: Exception) -> bool:
-    """Whether the server gave no answer at all, or no longer accepts the login."""
-    if not isinstance(exc, SibylClientError):
-        return False
-    if exc.status_code == 401 or exc.error_code == "token_refresh_failed":
-        return True
-    return exc.status_code is None and exc.error_code is None
+_STOPPED_MESSAGE = "not tried after the failures above; run the import again"
 
 
 async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> ImportResult:
@@ -773,34 +764,53 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
             return ImportResult(item, "relinked")
         return ImportResult(item, "updated" if changed else "unchanged")
     except (SibylClientError, ValueError) as exc:
-        return ImportResult(item, "failed", str(exc), ends_run=_ends_run(exc))
+        unanswered = isinstance(exc, SibylClientError) and exc.status_code is None
+        return ImportResult(item, "failed", str(exc), unanswered=unanswered)
 
 
 async def run_imports(
-    client: Any,
-    items: Iterable[PlannedImport],
-    *,
-    apply: bool,
-    concurrency: int = 4,
-    stopped: bool = False,
+    client: Any, items: Iterable[PlannedImport], *, apply: bool, concurrency: int = 4
 ) -> list[ImportResult]:
-    """Run each import, giving up on the rest once the server stops answering.
+    """Run each import, until as many files in a row as run at once get no answer.
 
-    Waiting out a timeout per file would keep a background sync of a few
-    hundred files alive for an hour against a server that is gone.
+    A row counts files in the order they were sent, so slow files among others
+    that succeed cost only themselves, while a server that is gone costs one
+    timeout rather than one for every file.
     """
-    gate = asyncio.Semaphore(concurrency)
+    slots = asyncio.Semaphore(concurrency)
+    # The files that got no answer since the last one sent that did. They keep
+    # their slots, so a server that is gone is not asked again meanwhile.
+    silent: set[int] = set()
+    answered = -1
 
-    async def guarded(item: PlannedImport) -> ImportResult:
-        nonlocal stopped
-        async with gate:
-            if stopped:
-                return ImportResult(item, "failed", _STOPPED_MESSAGE, ends_run=True)
-            result = await import_one(client, item, apply=apply)
-            stopped = stopped or result.ends_run
-            return result
+    async def guarded(order: int, item: PlannedImport) -> ImportResult:
+        nonlocal answered
+        await slots.acquire()
+        if len(silent) == concurrency:
+            slots.release()
+            return ImportResult(item, "failed", _STOPPED_MESSAGE)
+        result = await import_one(client, item, apply=apply)
+        held = len(silent) + 1
+        if result.unanswered:
+            silent.add(order)
+        else:
+            answered = max(answered, order)
+        silent.difference_update([number for number in silent if number < answered])
+        # The file that ends the run gives its slot back to let the rest find out.
+        for _ in range(held - len(silent) or len(silent) // concurrency):
+            slots.release()
+        return result
 
-    return list(await asyncio.gather(*(guarded(item) for item in items)))
+    results = await asyncio.gather(*(guarded(*numbered) for numbered in enumerate(items)))
+    if len(silent) == concurrency and not apply:
+        # What this preview found will not be written, so it is not done either.
+        return [
+            ImportResult(result.item, "failed", _STOPPED_MESSAGE)
+            if result.outcome in WRITE_OUTCOMES
+            else result
+            for result in results
+        ]
+    return results
 
 
 def tally(results: Iterable[ImportResult]) -> dict[str, int]:
@@ -866,11 +876,6 @@ class MemoryImport:
     unresolved_links: set[str] = field(default_factory=set)
     # Why the sync state could not be saved, when it could not.
     unrecorded: str = ""
-
-    @property
-    def stopped(self) -> bool:
-        """Whether the server stopped answering before every file was checked."""
-        return any(result.ends_run for result in self.preview)
 
     @property
     def pending(self) -> list[PlannedImport]:
@@ -999,7 +1004,7 @@ async def plan_memory_import(
 
 async def apply_memory_import(client: Any, job: MemoryImport) -> MemoryImport:
     """Write what the preview found new or changed."""
-    job.results = await run_imports(client, job.pending, apply=True, stopped=job.stopped)
+    job.results = await run_imports(client, job.pending, apply=True)
     return job
 
 

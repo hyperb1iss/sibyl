@@ -410,7 +410,7 @@ def ingest_memories(
             return False
         if sync:
             return True
-        if yes or json_out or job.stopped or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        if yes or json_out or not (sys.stdin.isatty() and sys.stdout.isatty()):
             return True
         _print_memory_summary(job, title="Agent Memories (preview)")
         counts = agent_memories.tally(job.preview)
