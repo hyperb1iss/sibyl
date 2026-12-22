@@ -485,3 +485,17 @@ class TestTokenExpiry:
             )
             is False
         )
+
+
+def test_a_store_is_read_from_the_file_it_is_written_to(tmp_path: Path) -> None:
+    """The kernel cannot follow missing/.., but the resolved path skips over it."""
+    shared = tmp_path / "shared.json"
+    auth_store.write_auth_data({"servers": {"https://other.example/api": {}}}, shared)
+    link = tmp_path / "home" / "auth.json"
+    link.parent.mkdir(mode=0o700)
+    link.symlink_to(Path("..") / "missing" / ".." / "shared.json")
+
+    auth_store.set_tokens("https://sibyl.example/api", "access-1", path=link)
+
+    servers = auth_store.read_auth_data(shared)["servers"]
+    assert set(servers) == {"https://other.example/api", "https://sibyl.example/api"}

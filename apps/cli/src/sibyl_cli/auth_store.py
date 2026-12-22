@@ -45,6 +45,8 @@ def _store_file(path: Path) -> Path:
     A login can be shared by linking auth.json to one file. A lock beside the
     link would let two homes renew at once, and a rename over the link would
     leave this home a private copy and everyone else a spent refresh token.
+    Reads resolve it too, or an update could start from an empty store and
+    overwrite the full one.
     """
     return Path(os.path.realpath(path))
 
@@ -151,7 +153,7 @@ def _secure_write(path: Path, content: str) -> None:
 
 
 def read_auth_data(path: Path | None = None) -> dict[str, Any]:
-    p = path or auth_path()
+    p = _store_file(path or auth_path())
     if not p.exists():
         return {}
     try:
@@ -175,12 +177,11 @@ def require_replaceable_auth_store(path: Path | None = None) -> None:
     to work next. Call it while holding the lock.
     """
     p = path or auth_path()
+    store = _store_file(p)
     try:
-        _secure_write(p, p.read_text(encoding="utf-8") if p.exists() else "{}\n")
+        _secure_write(p, store.read_text(encoding="utf-8") if store.exists() else "{}\n")
     except OSError as exc:
-        raise AuthStoreNotWritableError(
-            exc.errno, exc.strerror, str(_store_file(p).parent)
-        ) from exc
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(store.parent)) from exc
 
 
 def normalize_api_url(api_url: str) -> str:
@@ -372,6 +373,24 @@ def is_access_token_expired(
     if expires_at is None:
         return False  # Assume not expired if no expiry stored
     return time.time() >= (expires_at - buffer_seconds)
+
+
+def is_stored_token_usable(
+    api_url: str,
+    access_token: str,
+    *,
+    credential_scope: str | None = None,
+) -> bool:
+    """Whether the store still holds this token and it has not expired.
+
+    Both answers come from one read. Another process can replace the login
+    between two, and its expiry would then vouch for this token.
+    """
+    creds = read_server_credentials(api_url, credential_scope=credential_scope)
+    if creds.get("access_token") != access_token:
+        return False
+    expires_at = creds.get("access_token_expires_at")
+    return expires_at is None or time.time() < int(expires_at)
 
 
 def set_tokens(

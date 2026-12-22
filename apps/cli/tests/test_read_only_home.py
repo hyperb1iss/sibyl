@@ -285,6 +285,37 @@ async def test_early_renewal_refused_by_an_account_change_stops_the_command(
     assert server.requests == []
 
 
+@pytest.mark.asyncio
+async def test_token_and_expiry_are_judged_from_one_read(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another login landing between two reads would lend this token its expiry."""
+    _sign_in(expires_in=30)
+    client = SibylClient()
+    real_read = auth_store.read_server_credentials
+    refused = False
+
+    async def refuse() -> tuple[bool, str | None]:
+        nonlocal refused
+        _sign_in(expires_in=-1)
+        refused = True
+        return False, "Renewal refused"
+
+    def another_login_lands_after_a_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        creds = real_read(*args, **kwargs)
+        if refused:
+            _sign_in(expires_in=3600, access_token="someone-else", lineage="credential:other")
+        return creds
+
+    monkeypatch.setattr(client, "_refresh_token", refuse)
+    monkeypatch.setattr(auth_store, "read_server_credentials", another_login_lands_after_a_read)
+
+    with pytest.raises(SibylClientError, match="Renewal refused"):
+        await client.post("/entities", json={"name": "Written as the previous account"})
+
+    assert server.requests == []
+
+
 def test_failed_renewal_leaves_a_symlinked_store_shared(server: Server, tmp_path: Path) -> None:
     link = _sign_in(expires_in=-10)
     shared = tmp_path / "auth.json"
