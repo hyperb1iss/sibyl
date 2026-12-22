@@ -179,9 +179,6 @@ class Stored:
     owner: str
     copies: tuple[StoredCopy, ...] = ()
 
-    def of(self, memory: AgentMemory) -> tuple[StoredCopy, ...]:
-        return tuple(copy for copy in self.copies if copy.came_from(memory))
-
 
 @dataclass(frozen=True)
 class PlannedImport:
@@ -193,14 +190,9 @@ class PlannedImport:
     source_id: str
     outcome: Outcome = "created"
     detail: str = ""
-    # Every copy of the file, and the one of them that is where the file belongs.
-    copies: tuple[StoredCopy, ...] = ()
+    # The copy already where this file belongs, and the ones elsewhere to retire.
     current: StoredCopy | None = None
-
-    @property
-    def others(self) -> tuple[StoredCopy, ...]:
-        """The copies this import takes out of recall."""
-        return tuple(copy for copy in self.copies if not copy.retired and copy is not self.current)
+    others: tuple[StoredCopy, ...] = ()
 
 
 @dataclass
@@ -445,7 +437,7 @@ def discover(
     return found
 
 
-def _why_left_alone(copies: tuple[StoredCopy, ...], scope: str) -> str:
+def _why_left_alone(copies: list[StoredCopy], scope: str) -> str:
     """Why an import must not touch a file with these copies, or nothing when it may.
 
     A copy that an import moved on from is superseded by another copy of the
@@ -454,44 +446,44 @@ def _why_left_alone(copies: tuple[StoredCopy, ...], scope: str) -> str:
     """
     own = {copy.id for copy in copies}
     for copy in copies:
-        if copy.retired == "superseded" and copy.superseded_by in own:
-            continue
-        if copy.retired:
+        moved_on = copy.retired == "superseded" and copy.superseded_by in own
+        if copy.retired and not moved_on:
             return copy.retired
         if copy.scope not in {"private", scope}:
             return f"{copy.scope} scope"
-        if copy.content_hash is None:
+        if copy.content_hash is None and not moved_on:
             return "not readable"
     return ""
 
 
-def _plan_file(item: PlannedImport) -> PlannedImport:
-    """Decide what one file needs, given every copy of it the server holds.
-
-    Two imports can run at once and find the file under different names, so
-    the choice between equal copies rests only on what the server lists. If
-    they chose differently, each would retire the copy the other one keeps.
-    """
-    reason = _why_left_alone(item.copies, item.scope)
+def _plan_file(item: PlannedImport, copies: list[StoredCopy]) -> PlannedImport:
+    """Decide what one file needs, given every copy of it the server holds."""
+    if reason := _why_left_alone(copies, item.scope):
+        return replace(item, outcome="kept", detail=f"{reason} in Sibyl; left as it is")
+    here = [copy for copy in copies if copy.project_id == item.project_id]
     current = min(
-        (copy for copy in item.copies if copy.project_id == item.project_id),
-        key=lambda copy: (copy.retired is not None, copy.scope != item.scope, copy.id),
+        here,
+        key=lambda copy: (
+            copy.scope != item.scope,
+            copy.retired is not None,
+            copy.source_id != item.source_id,
+            copy.id,
+        ),
         default=None,
     )
-    if not reason and current and current.scope not in {"private", item.scope}:
-        reason = f"{current.scope} scope"
-    if reason:
-        return replace(item, outcome="kept", detail=f"{reason} in Sibyl; left as it is")
-    # Sharing is for a memory's first import. A stored copy keeps its scope.
-    item = replace(item, current=current)
+    if current and current.scope != item.scope:
+        return replace(
+            item, outcome="kept", detail=f"{current.scope} scope in Sibyl; left as it is"
+        )
+    others = tuple(copy for copy in copies if not copy.retired and copy is not current)
     outcome: Outcome = "unchanged"
-    if item.others or (current and current.retired):
+    if others or (current and current.retired):
         outcome = "relinked"
     elif current is None:
         outcome = "created"
     elif current.content_hash != _digest(item.memory.content):
         outcome = "updated"
-    return replace(item, outcome=outcome)
+    return replace(item, outcome=outcome, current=current, others=others)
 
 
 def build_plan(
@@ -531,7 +523,8 @@ def build_plan(
         scope = "project" if share and project_id else "private"
         plan.imports.append(
             _plan_file(
-                PlannedImport(memory, project_id, scope, source_id, copies=stored.of(memory))
+                PlannedImport(memory, project_id, scope, source_id),
+                [copy for copy in stored.copies if copy.came_from(memory)],
             )
         )
     return plan
@@ -677,17 +670,9 @@ async def _write(client: Any, item: PlannedImport) -> None:
     """Put one file's memory in place, then retire its copies elsewhere.
 
     The copies go last, so a run that stops in between leaves the memory in
-    recall, and the next run retires what is left. That order must not bring
-    back what someone retired since the plan was made, which can be minutes
-    ago when a person was asked first, so the copies are read again before
-    one of them returns to recall or a new one joins them.
+    recall, and the next run retires what is left.
     """
     current, memory = item.current, item.memory
-    if item.copies and (current is None or current.retired):
-        stored = await read_stored(client)
-        if stored.of(memory) != item.copies:
-            msg = "changed in Sibyl since; run the import again"
-            raise ValueError(msg)
     if current is None:
         current_id = await _capture(client, item)
     else:
@@ -730,7 +715,7 @@ async def run_imports(
             except (SibylClientError, ValueError) as exc:
                 if isinstance(exc, SibylClientError):
                     unanswered += exc.status_code is None
-                    signed_out |= exc.status_code == 401 or exc.error_code == "token_refresh_failed"
+                    signed_out = signed_out or exc.status_code == 401
                 return replace(item, outcome="failed", detail=str(exc))
         return item
 
@@ -785,10 +770,8 @@ async def plan_memory_import(
     )
     if not found.memories:
         return MemoryImport(discovery=found, plan=ImportPlan())
-    # This request also sends the changes that wait on this machine for a
-    # connection, so it comes before the listing they would make outdated.
-    projects = await list_accessible_projects(client, limit=500)
     stored = await read_stored(client)
+    projects = await list_accessible_projects(client, limit=500)
     plan = build_plan(
         found.memories,
         stored=stored,
