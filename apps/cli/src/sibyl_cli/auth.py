@@ -18,6 +18,7 @@ import typer
 from rich.markup import escape
 
 from sibyl_cli.auth_store import (
+    auth_file_lock,
     clear_tokens,
     credential_scope,
     normalize_api_url,
@@ -489,15 +490,16 @@ def _oauth_pkce_login(
     # the login method returns so one successful login creates one lineage.
     from sibyl_cli.auth_store import write_server_credentials
 
-    write_server_credentials(
-        api_url,
-        {
-            "oauth_client_id": client_id,
-            "oauth_client_secret": client_secret,
-            "issuer_url": issuer_url,
-        },
-        credential_scope=credential_scope_name,
-    )
+    with auth_file_lock():
+        write_server_credentials(
+            api_url,
+            {
+                "oauth_client_id": client_id,
+                "oauth_client_secret": client_secret,
+                "issuer_url": issuer_url,
+            },
+            credential_scope=credential_scope_name,
+        )
     return access_token, refresh_token, issuer_url, expires_in_int
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -247,9 +248,7 @@ def test_login_auto_oauth_preserves_access_token_expiry(
     ]
 
 
-def test_oauth_pkce_returns_tokens_without_persisting_them_twice(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _approve_oauth_login(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeServer:
         def shutdown(self) -> None:
             return None
@@ -259,7 +258,6 @@ def test_oauth_pkce_returns_tokens_without_persisting_them_twice(
             assert timeout == 30
             return True
 
-    metadata_writes: list[dict[str, object]] = []
     monkeypatch.setattr(
         auth,
         "_load_oauth_metadata",
@@ -291,6 +289,13 @@ def test_oauth_pkce_returns_tokens_without_persisting_them_twice(
             "expires_in": 3600,
         },
     )
+
+
+def test_oauth_pkce_returns_tokens_without_persisting_them_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metadata_writes: list[dict[str, object]] = []
+    _approve_oauth_login(monkeypatch)
     monkeypatch.setattr(
         auth,
         "set_tokens",
@@ -310,6 +315,33 @@ def test_oauth_pkce_returns_tokens_without_persisting_them_twice(
 
     assert result == ("access-token", "refresh-token", "http://testserver", 3600)
     assert len(metadata_writes) == 1
+
+
+def test_oauth_login_keeps_a_login_another_process_renews_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    renewed_url = "http://elsewhere/api"
+    auth_store.set_tokens(renewed_url, "access-1", "refresh-1")
+    _approve_oauth_login(monkeypatch)
+    renewal = threading.Thread(
+        target=auth_store.set_tokens, args=(renewed_url, "access-2", "refresh-2"), daemon=True
+    )
+    real_write = auth_store.write_auth_data
+
+    def renew_between_read_and_write(data: dict[str, object], path: Path | None = None) -> None:
+        if renewal.ident is None:
+            renewal.start()
+            renewal.join(timeout=0.3)
+        real_write(data, path)
+
+    monkeypatch.setattr(auth_store, "write_auth_data", renew_between_read_and_write)
+
+    auth._oauth_pkce_login(api_url="http://testserver/api", no_browser=False, timeout_seconds=30)
+    renewal.join(timeout=10)
+
+    assert auth_store.get_refresh_token(renewed_url) == "refresh-2"
+    saved = auth_store.read_server_credentials("http://testserver/api")
+    assert saved["oauth_client_id"] == "client"
 
 
 def test_login_auto_passes_break_glass_reason_to_local_login(
@@ -607,7 +639,9 @@ def test_a_login_with_no_explicit_url_still_uses_the_selected_context(
     monkeypatch.setattr(config_store.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(state, "_context_override", None)
     monkeypatch.setattr(state, "_ignore_selection", False)
-    config_store.create_context("prod", "https://prod.example.com", org_slug="acme", set_active=True)
+    config_store.create_context(
+        "prod", "https://prod.example.com", org_slug="acme", set_active=True
+    )
     monkeypatch.setattr(auth, "_login_auto", lambda **kwargs: calls.append(kwargs))
 
     result = CliRunner().invoke(app, ["auth", "login"])
