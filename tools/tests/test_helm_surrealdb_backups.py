@@ -17,16 +17,19 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FAKE_CURL = Path(__file__).resolve().parent / "fixtures" / "fake_surreal_curl.py"
+FAKE_AWS = Path(__file__).resolve().parent / "fixtures" / "fake_aws.py"
 
 _HELM = shutil.which("helm")
 pytestmark = pytest.mark.skipif(
@@ -1031,6 +1034,106 @@ def test_helm_restore_drill_names_a_previous_manifest_it_cannot_decrypt(
         in result.stderr
     )
     assert not harness.receipt_path.exists()
+
+
+S3_BUCKET = "drill-bucket"
+S3_SERVICE_ERROR = 254
+
+
+def _documented_s3_values() -> dict[str, Any]:
+    guide = (REPO_ROOT / "docs/admin/backup-restore.md").read_text()
+    section = guide.split("## S3 Example With IRSA\n", 1)[1]
+    return yaml.safe_load(section.split("```yaml\n", 1)[1].split("```\n", 1)[0])
+
+
+def _fake_s3(harness: OpsHarness) -> Path:
+    """Put the fake aws on PATH and return its bucket's directory."""
+    bucket = harness.root / "s3" / S3_BUCKET
+    bucket.mkdir(parents=True)
+    shim = harness.bin / "aws"
+    shim.write_text(
+        f'#!/bin/sh\nFAKE_S3_ROOT="{bucket.parent}" exec "{sys.executable}" "{FAKE_AWS}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    return bucket
+
+
+def _empty_staging(harness: OpsHarness) -> None:
+    """Every pod starts with an empty emptyDir."""
+    shutil.rmtree(harness.backups)
+    harness.backups.mkdir()
+
+
+@pytest.mark.parametrize(
+    ("uri", "prefix"),
+    [
+        (f"s3://{S3_BUCKET}/prod", "prod/"),
+        (f"s3://{S3_BUCKET}/prod/", "prod/"),
+        (f"s3://{S3_BUCKET}", ""),
+        (f"s3://{S3_BUCKET}/", ""),
+    ],
+    ids=["prefix", "prefix-slash", "bucket", "bucket-slash"],
+)
+def test_helm_documented_s3_hooks_round_trip(harness: OpsHarness, uri: str, prefix: str) -> None:
+    """Run the guide's own upload and fetch hooks, with only the bucket, the
+    cipher and the pager replaced."""
+    bucket = _fake_s3(harness)
+    values = [
+        *harness.values(_documented_s3_values()),
+        *harness.values(_encrypted_export_values()),
+        *harness.values(_decrypting_drill_values()),
+        "--set-string",
+        f"export.destination.uri={uri}",
+    ]
+    runs: list[str] = []
+    for source in (_source(), _without(_source(), ORG_B)):
+        harness.serve(source=source, org_uuids=(_org_uuid(ORG_B),))
+        while runs and datetime.now(UTC).strftime("sibyl-%Y%m%d%H%M%S") <= runs[-1]:
+            time.sleep(0.05)
+        exported = harness.run("export", *values)
+        assert exported.returncode == 0, exported.stderr
+        (run_dir,) = _run_dirs(harness)
+        runs.append(run_dir.name)
+        _empty_staging(harness)
+    older, newer = runs
+    keys = {unquote(path.name) for path in bucket.iterdir()}
+    assert f"{prefix}{newer}/manifest.json" in keys
+    assert all(key.startswith((f"{prefix}{older}/", f"{prefix}{newer}/")) for key in keys)
+
+    harness.serve()
+    result = harness.run("restore-drill", *values)
+    assert result.returncode != 0
+    assert (
+        f"previously exported graphs missing for organizations: {_org_uuid(ORG_B)}" in result.stderr
+    )
+    assert [path.name for path in _run_dirs(harness)] == [newer]
+    stored = bucket / quote(f"{prefix}{older}/manifest.json", safe="")
+    assert (harness.backups / "previous.json").read_bytes() == stored.read_bytes()
+
+    _empty_staging(harness)
+    harness.serve()
+    pinned = harness.run(
+        "restore-drill", *values, "--set-string", f"restoreDrill.source.run={older}"
+    )
+    assert pinned.returncode == 0, pinned.stderr
+    assert "no previous manifest for graph comparison" in pinned.stdout
+    assert [path.name for path in _run_dirs(harness)] == [older]
+
+
+def test_helm_documented_s3_fetch_stops_on_a_refused_listing(harness: OpsHarness) -> None:
+    _fake_s3(harness)
+    harness.serve()
+    result = harness.run(
+        "restore-drill",
+        *harness.values(_documented_s3_values()),
+        *harness.values(_decrypting_drill_values()),
+        "--set-string",
+        "export.destination.uri=s3://another-bucket/prod",
+    )
+
+    assert result.returncode == S3_SERVICE_ERROR
+    assert "NoSuchBucket" in result.stderr
+    assert (harness.root / "notified.log").read_text() == "notified\n"
 
 
 def test_helm_restore_drill_fetches_the_newest_complete_run(harness: OpsHarness) -> None:

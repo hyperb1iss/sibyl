@@ -313,7 +313,8 @@ moon run enterprise-readiness-evidence -- \
 
 This setup exports daily to a versioned S3 bucket with age encryption, and runs a weekly drill that
 fetches the newest complete run, decrypts it, and pages on failure. Both jobs run under the chart's
-ServiceAccount, so one IAM role through IRSA covers them.
+ServiceAccount, so one IAM role through IRSA covers them. S3 keeps `prod//run` and `prod/run` apart,
+so both hooks drop a trailing slash from the destination before they build a key.
 
 ```yaml
 serviceAccount:
@@ -333,9 +334,10 @@ export:
     enabled: true
     command: age -r "$AGE_RECIPIENT" -o "$SIBYL_EXPORT_ENCRYPTED_FILE" "$SIBYL_EXPORT_FILE"
   syncCommand: |
+    dest="${SIBYL_EXPORT_DESTINATION_URI%/}"
     run="$(basename "$SIBYL_EXPORT_RUN_DIR")"
-    aws s3 cp --recursive --exclude manifest.json "$SIBYL_EXPORT_RUN_DIR" "$SIBYL_EXPORT_DESTINATION_URI/$run"
-    aws s3 cp "$SIBYL_EXPORT_RUN_DIR/manifest.json" "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json"
+    aws s3 cp --recursive --exclude manifest.json "$SIBYL_EXPORT_RUN_DIR" "$dest/$run"
+    aws s3 cp "$SIBYL_EXPORT_RUN_DIR/manifest.json" "$dest/$run/manifest.json"
   extraEnv:
     - name: AGE_RECIPIENT
       value: age1examplepublickey
@@ -350,7 +352,7 @@ restoreDrill:
     bucket="${path%%/*}"
     prefix=""
     if [ "$path" != "$bucket" ]; then prefix="${path#*/}/"; fi
-    listing="$(aws s3 ls "$SIBYL_EXPORT_DESTINATION_URI/")"
+    listing="$(aws s3 ls "$dest/")"
     for run in $(printf '%s\n' "$listing" \
         | awk '$1 == "PRE" { sub("/$", "", $2); print $2 }' \
         | grep -E "^$SIBYL_EXPORT_FILE_PREFIX-[0-9]{14}$" | sort -r); do
@@ -362,13 +364,11 @@ restoreDrill:
         --max-keys 1 --query 'Contents[0].Key' --output text)"
       if [ "$found" = "$key" ]; then
         if [ -n "$selected" ]; then
-          aws s3 cp "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json" "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
+          aws s3 cp "$dest/$run/manifest.json" "$SIBYL_RESTORE_SOURCE_PATH/previous.json"
           exit 0
         fi
-        aws s3 cp --recursive --exclude manifest.json \
-          "$SIBYL_EXPORT_DESTINATION_URI/$run" "$SIBYL_RESTORE_SOURCE_PATH/$run"
-        aws s3 cp "$SIBYL_EXPORT_DESTINATION_URI/$run/manifest.json" \
-          "$SIBYL_RESTORE_SOURCE_PATH/$run/manifest.json"
+        aws s3 cp --recursive --exclude manifest.json "$dest/$run" "$SIBYL_RESTORE_SOURCE_PATH/$run"
+        aws s3 cp "$dest/$run/manifest.json" "$SIBYL_RESTORE_SOURCE_PATH/$run/manifest.json"
         selected="$run"
       fi
     done
