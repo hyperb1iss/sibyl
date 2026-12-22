@@ -20,7 +20,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import auth_store, client_auth, net, pending_writes
+from sibyl_cli import auth, auth_store, client_auth, net, pending_writes
 from sibyl_cli.client import SibylClient, SibylClientError, clear_client_cache
 from sibyl_cli.main import app
 
@@ -169,6 +169,68 @@ def test_refresh_token_is_not_spent_when_only_the_lock_is_writable(
     assert result.exit_code == 1
     assert "outside the sandbox" in " ".join(result.stdout.split())
     assert server.requests == []
+    assert store.read_bytes() == before
+
+
+def test_auth_status_explains_a_login_that_cannot_be_renewed_here(
+    server: Server, make_read_only: Callable[..., None]
+) -> None:
+    store = _sign_in(expires_in=-10)
+    make_read_only(store.parent)
+
+    result = CliRunner().invoke(app, ["auth", "status"])
+
+    assert result.exit_code == 1
+    message = " ".join(result.stdout.split())
+    assert "is read-only here" in message
+    assert "outside the sandbox" in message
+    assert server.requests == []
+
+
+def _refuse_everything(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+
+    monkeypatch.setattr(auth_store.os, "open", refuse)
+
+
+@pytest.mark.parametrize("obstacle", [_refuse_everything, _refuse_new_files])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["auth", "login"],
+        ["auth", "login", "--email", "a@example.com", "--password", "pw"],
+        ["auth", "set-token", "issued"],
+    ],
+    ids=["device", "password", "set-token"],
+)
+def test_login_that_cannot_be_saved_says_so_and_stops(
+    monkeypatch: pytest.MonkeyPatch,
+    server: Server,
+    command: list[str],
+    obstacle: Callable[[pytest.MonkeyPatch], None],
+) -> None:
+    store = _sign_in(expires_in=3600)
+    before = store.read_bytes()
+    issued = {"access_token": "issued", "refresh_token": "issued-refresh", "expires_in": 3600}
+    monkeypatch.setattr(auth, "_login_via_device_flow", lambda **_kwargs: issued)
+    monkeypatch.setattr(auth, "_login_via_local_password", lambda **_kwargs: issued)
+    monkeypatch.setattr(
+        auth,
+        "_login_via_oauth",
+        lambda **_kwargs: pytest.fail("a finished login must not start another one"),
+    )
+    obstacle(monkeypatch)
+
+    result = CliRunner().invoke(app, command)
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    message = " ".join(result.stdout.split())
+    assert "The login could not be saved" in message
+    assert "is read-only here" in message
+    assert "unavailable" not in message
+    assert "issued" not in message
     assert store.read_bytes() == before
 
 

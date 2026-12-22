@@ -1,6 +1,5 @@
 """Authentication, organization, team, and access-control client operations."""
 
-import errno
 from typing import Any
 from urllib.parse import quote
 
@@ -14,15 +13,13 @@ from sibyl_cli.auth_store import (
     read_server_credentials,
     require_replaceable_auth_store,
     set_tokens,
+    unwritable_store_problem,
 )
 from sibyl_cli.client_transport import RENEW_OUTSIDE_SANDBOX, _is_refresh_revoked
 
-_READ_ONLY_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
-
 
 def _unsaved_renewal_message(exc: AuthStoreNotWritableError) -> str:
-    problem = "read-only" if exc.errno in _READ_ONLY_ERRNOS else f"not writable ({exc.strerror})"
-    return f"Login needs renewal but {exc.filename} is {problem} here. {RENEW_OUTSIDE_SANDBOX}"
+    return f"Login needs renewal but {unwritable_store_problem(exc)}. {RENEW_OUTSIDE_SANDBOX}"
 
 
 class ClientAuthMixin:

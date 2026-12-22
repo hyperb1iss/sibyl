@@ -783,7 +783,8 @@ class ClientTransportMixin:
                 )
             ):
                 exc = SibylClientError(
-                    "Stored access token is expired and automatic token refresh failed.",
+                    "Stored access token is expired and automatic token refresh failed: "
+                    f"{refresh_failure}",
                     status_code=_refresh_failure_status_code(refresh_failure),
                     detail=refresh_failure,
                     error_code="token_refresh_failed",

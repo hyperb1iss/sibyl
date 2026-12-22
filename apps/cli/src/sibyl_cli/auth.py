@@ -9,7 +9,8 @@ import secrets
 import threading
 import time
 import webbrowser
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -24,6 +25,7 @@ from sibyl_cli.auth_store import (
     normalize_api_url,
     read_server_credentials,
     set_tokens,
+    unwritable_store_problem,
 )
 from sibyl_cli.client import (
     SibylClient,
@@ -281,6 +283,19 @@ def _exchange_oauth_code(
     return token_resp.json()
 
 
+@contextmanager
+def _saving_login() -> Generator[None]:
+    """End the command plainly when the store refuses a finished login."""
+    try:
+        yield
+    except OSError as exc:
+        error(
+            f"The login could not be saved: {escape(unwritable_store_problem(exc))}. "
+            "Run the login again from a shell that can write there."
+        )
+        raise typer.Exit(1) from exc
+
+
 def _persist_tokens(
     *,
     api_url: str,
@@ -292,13 +307,14 @@ def _persist_tokens(
     """Persist access token and optionally refresh token for the server."""
     from sibyl_cli.pending_identity import warm_pending_replay_identity
 
-    set_tokens(
-        api_url,
-        access_token,
-        refresh_token=refresh_token,
-        expires_in=expires_in,
-        credential_scope=credential_scope_name,
-    )
+    with _saving_login():
+        set_tokens(
+            api_url,
+            access_token,
+            refresh_token=refresh_token,
+            expires_in=expires_in,
+            credential_scope=credential_scope_name,
+        )
     warm_pending_replay_identity(
         api_url,
         access_token,
@@ -490,7 +506,7 @@ def _oauth_pkce_login(
     # the login method returns so one successful login creates one lineage.
     from sibyl_cli.auth_store import write_server_credentials
 
-    with auth_file_lock():
+    with _saving_login(), auth_file_lock():
         write_server_credentials(
             api_url,
             {
@@ -691,6 +707,10 @@ def _login_auto(
         if e.payload is not None:
             print_json(e.payload)
         raise typer.Exit(1) from e
+    except typer.Exit:
+        # The login succeeded but could not be saved; another method would only
+        # end the same way.
+        raise
     except Exception as e:
         # Best-effort fall-through to OAuth when device flow isn't available.
         info(f"Device login unavailable ({type(e).__name__}); trying OAuth login.")
@@ -730,6 +750,8 @@ def _login_auto(
             info("OAuth not available; falling back to local login if credentials provided.")
         else:
             info("OAuth not available; falling back to local login if credentials provided.")
+    except typer.Exit:
+        raise
     except Exception as e:
         info(
             f"OAuth login unavailable ({type(e).__name__}); falling back to local login if credentials provided."
@@ -931,12 +953,12 @@ def set_token_cmd(
     ),
 ) -> None:
     """Set an auth token for a server."""
-    from sibyl_cli.pending_identity import warm_pending_replay_identity
-
     api_url = _compute_api_url(server)
-    scope_name = _current_credential_scope()
-    set_tokens(api_url, token.strip(), credential_scope=scope_name)
-    warm_pending_replay_identity(api_url, token.strip(), credential_scope=scope_name)
+    _persist_tokens(
+        api_url=api_url,
+        access_token=token.strip(),
+        credential_scope_name=_current_credential_scope(),
+    )
     success(f"Auth token saved for {escape(api_url)}; refresh credentials cleared")
 
 

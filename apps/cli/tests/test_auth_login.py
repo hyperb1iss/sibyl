@@ -344,6 +344,35 @@ def test_oauth_login_keeps_a_login_another_process_renews_meanwhile(
     assert saved["oauth_client_id"] == "client"
 
 
+def test_oauth_login_that_cannot_be_saved_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def device_unavailable(**_kwargs: object) -> dict:
+        raise RuntimeError("no device endpoint")
+
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(1, "Operation not permitted")
+
+    _approve_oauth_login(monkeypatch)
+    monkeypatch.setattr(auth, "_login_via_device_flow", device_unavailable)
+    monkeypatch.setattr(auth_store.os, "open", refuse)
+
+    with pytest.raises(typer.Exit) as exc:
+        auth._login_auto(
+            api_url="http://testserver/api",
+            no_browser=False,
+            timeout_seconds=30,
+            email=None,
+            password=None,
+        )
+
+    assert exc.value.exit_code == 1
+    output = " ".join(_plain(capsys.readouterr().out).split())
+    assert "The login could not be saved" in output
+    assert "OAuth login unavailable" not in output
+    assert "No supported login methods" not in output
+
+
 def test_login_auto_passes_break_glass_reason_to_local_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

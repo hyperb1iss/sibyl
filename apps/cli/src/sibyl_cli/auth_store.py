@@ -13,6 +13,7 @@ Security:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -27,6 +28,7 @@ from uuid import uuid4
 SCOPES_KEY = "scopes"
 DEFAULT_SCOPE_PART = "default"
 PENDING_REPLAY_SCOPE_KEY = "pending_replay_scope"
+_READ_ONLY_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
 
 
 class AuthStoreNotWritableError(OSError):
@@ -45,6 +47,12 @@ def _store_file(path: Path) -> Path:
     leave this home a private copy and everyone else a spent refresh token.
     """
     return Path(os.path.realpath(path))
+
+
+def unwritable_store_problem(exc: OSError) -> str:
+    """Name the directory that refused a login update, and how."""
+    problem = "read-only" if exc.errno in _READ_ONLY_ERRNOS else f"not writable ({exc.strerror})"
+    return f"{_store_file(auth_path()).parent} is {problem} here"
 
 
 @contextmanager
