@@ -9,9 +9,11 @@ rows in the same order.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 
-from sibyl_core.services import content_models, content_raw_recall
+from sibyl_core.services import content_client, content_models, content_raw_recall
 from sibyl_core.services.content_raw_recall import (
     RAW_CAPTURE_EXACT_SCAN_MAX_ROWS,
     _raw_scope_index_ranges,
@@ -21,18 +23,24 @@ from sibyl_core.services.content_raw_recall import (
 
 PRIVATE = {"organization_id": "org", "memory_scope": "private", "principal_id": "owner"}
 PROJECT = {"organization_id": "org", "memory_scope": "project", "scope_key": "p1"}
+DIARY = {**PRIVATE, "agent_id": "nova"}
 
 
 class _CountingClient:
     """Answers scope counts by the range they name and records every statement."""
 
-    def __init__(self, *, scope: object, project: object = None) -> None:
-        self.totals = {"scope": scope, "project": project}
+    def __init__(self, *, scope: object, project: object = None, agent: object = None) -> None:
+        self.totals = {"scope": scope, "project": project, "agent": agent}
         self.calls: list[tuple[str, dict[str, object]]] = []
 
     async def execute_query(self, query: str, **params: object) -> object:
         self.calls.append((query, params))
-        total = self.totals["project" if "project_id" in params else "scope"]
+        if "count() AS total" not in query:
+            return [{"status": "OK", "result": []}]
+        if "agent_id" in params:
+            total = self.totals["agent"]
+        else:
+            total = self.totals["project" if "project_id" in params else "scope"]
         if isinstance(total, BaseException):
             raise total
         return [{"status": "OK", "result": [{"total": total}]}]
@@ -67,6 +75,10 @@ def test_scope_ranges_follow_the_scope_parameters() -> None:
     assert [(r.index, r.fields) for r in narrowed] == [
         ("idx_raw_captures_private_recent", ("organization_id", "memory_scope", "principal_id")),
         ("idx_raw_captures_project", ("organization_id", "project_id")),
+    ]
+    assert [(r.index, r.fields) for r in _raw_scope_index_ranges(DIARY)] == [
+        ("idx_raw_captures_agent", ("organization_id", "agent_id")),
+        ("idx_raw_captures_private_recent", ("organization_id", "memory_scope", "principal_id")),
     ]
 
 
@@ -161,3 +173,101 @@ async def test_a_large_scope_keeps_the_filtered_hnsw_read() -> None:
     assert "embedding <|8, 40|> $query_embedding" in statement
     assert "vector::similarity::cosine" not in statement
     assert "query_embedding_length" not in params
+
+
+@pytest.mark.asyncio
+async def test_a_diary_in_a_large_private_scope_reads_the_agent_index_after_one_count() -> None:
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=18)
+
+    assert await _raw_vector_exact_index(client, DIARY) == "idx_raw_captures_agent"
+    assert client.calls[0][1] == {"organization_id": "org", "agent_id": "nova"}
+    assert len(client.counts()) == 1
+
+
+async def _recall_diary(
+    monkeypatch: pytest.MonkeyPatch, client: _CountingClient, *, lane_skip: str | None = None
+) -> tuple[content_models.RawMemoryRecallResult, list[str]]:
+    """Recall the diary with nothing matching, so every lane runs; returns the reads too."""
+
+    @asynccontextmanager
+    async def session():
+        yield client
+
+    async def embedding(_query: str) -> content_raw_recall.RawQueryEmbedding:
+        return _query_embedding()
+
+    async def lane_ready(*_args: object) -> str | None:
+        return lane_skip
+
+    monkeypatch.setattr(content_client, "surreal_content_client", session)
+    monkeypatch.setattr(content_raw_recall, "raw_memory_query_embedding", embedding)
+    monkeypatch.setattr(content_raw_recall, "_raw_vector_lane_skip", lane_ready)
+    monkeypatch.setattr(content_raw_recall, "_raw_index_hint", lambda index: f" WITH INDEX {index}")
+
+    result = await content_raw_recall.recall_raw_memory_with_sources(
+        organization_id="org", principal_id="owner", query="handoff notes", agent_id="nova"
+    )
+
+    assert result.memories == ()
+    return result, [query for query, _ in client.calls if "count() AS total" not in query]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_wrote_nothing_costs_one_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=0)
+
+    result, reads = await _recall_diary(monkeypatch, client)
+
+    assert reads == []
+    assert not result.failures
+    assert len(client.counts()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [0, 18])
+async def test_diary_health_does_not_tell_whether_someone_else_wrote_one(
+    monkeypatch: pytest.MonkeyPatch, rows: int
+) -> None:
+    """The count spans principals, so both cases have to report the same failure."""
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=rows)
+
+    result, _reads = await _recall_diary(monkeypatch, client, lane_skip="vector_lane_converting")
+
+    assert [(f.source, f.error_type) for f in result.failures] == [
+        ("raw_vector", "vector_lane_converting")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_every_capture_read_of_a_small_diary_goes_through_the_agent_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=18)
+
+    result, every_read = await _recall_diary(monkeypatch, client)
+    reads = [
+        query
+        for query in every_read
+        if "FROM raw_captures" in query and "agent_id = $agent_id" in query
+    ]
+
+    assert not result.failures
+
+    # The vector read, both sides of the coverage probe, and the lexical fallback.
+    assert len(reads) == 4
+    assert all("FROM raw_captures WITH INDEX idx_raw_captures_agent " in read for read in reads)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, RuntimeError("no count")])
+async def test_a_large_or_uncounted_diary_reads_as_any_other_scope(
+    monkeypatch: pytest.MonkeyPatch, rows: object
+) -> None:
+    client = _CountingClient(scope=RAW_CAPTURE_EXACT_SCAN_MAX_ROWS + 1, agent=rows)
+
+    _result, reads = await _recall_diary(monkeypatch, client)
+
+    assert reads
+    assert not any("idx_raw_captures_agent" in read for read in reads)

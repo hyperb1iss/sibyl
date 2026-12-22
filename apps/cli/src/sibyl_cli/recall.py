@@ -25,12 +25,8 @@ CONTEXT_INTENT_HELP = f"Agent intent: {', '.join(ADVERTISED_CONTEXT_INTENT_VALUE
 
 
 def normalize_context_intent(value: str) -> str:
-    """Normalize a context intent for Typer option callbacks."""
-    normalized = value.strip().lower()
-    if normalized in CONTEXT_INTENT_VALUES:
-        return normalized
-    choices = ", ".join(CONTEXT_INTENT_VALUES)
-    raise typer.BadParameter(f"{value!r} is not one of: {choices}")
+    """Resolve an intent, or a word close to one, for Typer option callbacks."""
+    return ContextIntent(value).value
 
 
 def _compact_reference(item: dict[str, Any], project: str | None) -> str:

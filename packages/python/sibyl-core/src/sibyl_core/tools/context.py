@@ -17,6 +17,7 @@ from sibyl_core.auth.memory_policy import (
     memory_scope_policy_key,
     private_scope_granted_for,
 )
+from sibyl_core.backends.surreal.fulltext import build_fulltext_terms, fulltext_tokens
 from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.memory_pipeline.lifecycle import (
     GRAPH_RECALL_EXCLUSION_KEYS,
@@ -257,15 +258,6 @@ def _facet_for_result(result: SearchResult, facets: list[ContextFacet]) -> Conte
         if status in _PRIOR_WORK_STATUSES:
             return ContextFacet.PRIOR_ART if ContextFacet.PRIOR_ART in facets else None
     return _facet_for_type(normalized_type, facets)
-
-
-def _coerce_intent(intent: str | ContextIntent) -> ContextIntent:
-    if isinstance(intent, ContextIntent):
-        return intent
-    try:
-        return ContextIntent(intent.lower())
-    except ValueError:
-        return ContextIntent.GENERAL
 
 
 def _coerce_layer(layer: str | ContextLayer) -> ContextLayer:
@@ -1283,6 +1275,10 @@ _LIFECYCLE_ADMISSION_KEYS = (
 )
 _ACTIVE_WORK_LOOKUP_STATUSES = "doing,blocked,review"
 _ACTIVE_WORK_LOOKUP_LIMIT = 5
+# Goal words an in-flight task must share to take a slot in a pack it was not
+# ranked into. One shared word is usually the project's own vocabulary.
+_ACTIVE_WORK_MIN_SHARED_TERMS = 2
+_ACTIVE_WORK_GOAL_TERMS = 12
 
 
 def _enum_value(value: Any) -> str:
@@ -1400,6 +1396,35 @@ async def _default_active_work(
             ),
             row_project_id=memory_row_project_id(getattr(entity, "metadata", None)),
         )
+    ]
+
+
+def _active_work_for_goal(
+    query: str,
+    active_items: list[ContextItem],
+    sections: Sequence[ContextSection],
+) -> list[ContextItem]:
+    """Keep the in-flight tasks the goal is about.
+
+    The lookup lists a project's newest in-flight tasks without reading the
+    goal, so every pack in a project would otherwise spend slots on the same
+    few tasks whatever was asked. A task stays when search ranked it too, or
+    when its name and description share enough of the goal's words. A pack with
+    nothing else in it keeps them all: what is in flight beats an empty answer.
+    So does a goal with no words of its own ("what now", "where are we"), since
+    what is in flight is what it asks for.
+    """
+
+    ranked_ids = {item.id for section in sections for item in section.items}
+    if not ranked_ids:
+        return active_items
+    terms = set(build_fulltext_terms(query, max_terms=_ACTIVE_WORK_GOAL_TERMS))
+    required = min(_ACTIVE_WORK_MIN_SHARED_TERMS, len(terms))
+    return [
+        item
+        for item in active_items
+        if item.id in ranked_ids
+        or len(terms & fulltext_tokens(item.name, item.content)) >= required
     ]
 
 
@@ -1542,7 +1567,7 @@ async def compile_context(
         msg = "organization_id is required"
         raise ValueError(msg)
 
-    normalized_intent = _coerce_intent(intent)
+    normalized_intent = ContextIntent(intent)
     normalized_layer = _coerce_layer(layer)
     query = _query_for(retrieval_query.strip() if retrieval_query else goal, domain)
     limit = max(1, min(limit, LAYER_LIMITS[normalized_layer]))
@@ -1633,6 +1658,9 @@ async def compile_context(
                 "context_active_work_lookup_failed",
                 error_type=type(exc).__name__,
             )
+        # Wake is the session-start view: it answers "what is in flight", not a goal.
+        if normalized_layer is not ContextLayer.WAKE:
+            active_items = _active_work_for_goal(query, active_items, sections)
         sections = _merge_active_work(sections, active_items, facets)
 
     sections = _dedupe_lineage(

@@ -256,11 +256,13 @@ async def unavailable_raw_derivation_ids(
             # The capture lookup is served by the uuid index alone: an
             # organization equality beside `uuid IN` plans as a whole-org
             # scan on 3.x. Rows of another organization are dropped below.
+            # The vector stays behind: no check below reads it, and it is most of
+            # what each row weighs.
             rows = content_client.normalize_records(
                 await execute_query(
                     """RETURN {
                     RETURN {
-                        targets: (SELECT * FROM raw_captures WHERE uuid IN $ids),
+                        targets: (SELECT * OMIT embedding FROM raw_captures WHERE uuid IN $ids),
                         associations: (SELECT * FROM memory_derivations WHERE organization_id=$org
                             AND target_kind='raw_capture' AND target_id IN $ids)
                     };

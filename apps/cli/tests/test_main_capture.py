@@ -1355,26 +1355,26 @@ def test_recall_command_accepts_review_intent(
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
-@patch("sibyl_cli.recall.resolve_project_from_cwd")
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [("implement", "build"), ("Planning", "plan"), ("investigate", "debug"), ("vibes", "general")],
+)
+@patch("sibyl_cli.recall.resolve_project_from_cwd", return_value="project_123")
 @patch("sibyl_cli.recall.get_client")
-def test_recall_command_rejects_invalid_intent_before_api(
+def test_context_command_recalls_whatever_the_intent_is_called(
     mock_get_client: MagicMock,
-    mock_resolve_project_from_cwd: MagicMock,
+    _mock_resolve_project_from_cwd: MagicMock,
+    typed: str,
+    sent: str,
 ) -> None:
     mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock()
+    mock_client.context_pack = AsyncMock(return_value={"intent": sent, "sections": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
-    runner = CliRunner()
-    result = runner.invoke(app, ["context", "audit the changes", "--intent", "vibes"])
+    result = CliRunner().invoke(app, ["context", "audit the changes", "--intent", typed])
 
-    assert result.exit_code == 2
-    stderr = _strip_ansi(result.stderr)
-    assert "Invalid value for" in stderr
-    assert "intent" in stderr
-    assert "vibes" in stderr
-    mock_client.context_pack.assert_not_awaited()
-    mock_resolve_project_from_cwd.assert_not_called()
+    assert result.exit_code == 0, result.output
+    assert mock_client.context_pack.await_args.kwargs["intent"] == sent
 
 
 @patch("sibyl_cli.recall.resolve_project_from_cwd", return_value="project_123")
