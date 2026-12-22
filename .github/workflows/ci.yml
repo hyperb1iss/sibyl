@@ -695,11 +695,22 @@ jobs:
         run: moon run bench-gate-test --force
 
   live-ingestion:
-    name: Live SurrealDB Ingestion
+    name: Live SurrealDB Ingestion (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # One test seeds 21,000 captures and takes as long as all the others
+        # together, so it runs beside them. When a part outgrows the budget,
+        # split it again rather than raising timeout-minutes.
+        include:
+          - part: scale
+            select: raw_repair_writes_stay_flat
+          - part: runtime
+            select: not raw_repair_writes_stay_flat
     env:
       SIBYL_ENVIRONMENT: production
       SIBYL_JWT_SECRET: not-a-real-secret-not-a-real-secret
@@ -763,11 +774,13 @@ jobs:
 
       - name: Run live ingestion primitives
         env:
+          PYTEST_ADDOPTS: -k "${{ matrix.select }}"
           SIBYL_LIVE_REDIS_HOST: 127.0.0.1
           SIBYL_LIVE_REDIS_PORT: "6381"
         run: moon run api:test-live
 
       - name: Run local embedding dimension backfill
+        if: matrix.part == 'runtime'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x

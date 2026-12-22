@@ -308,6 +308,15 @@ def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:
     )
 
 
+def test_live_parts_together_run_every_live_test() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
+    job = workflow["jobs"]["live-ingestion"]
+    selected = {entry["part"]: entry["select"] for entry in job["strategy"]["matrix"]["include"]}
+    assert selected == {"scale": selected["scale"], "runtime": f"not {selected['scale']}"}
+    live_tests = (REPO_ROOT / "apps/api/tests/test_surreal_live_runtime.py").read_text()
+    assert f"def test_live_{selected['scale']}" in live_tests
+
+
 def test_core_diagnostics_preserve_test_policy_and_other_suites() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["test-suites"]
