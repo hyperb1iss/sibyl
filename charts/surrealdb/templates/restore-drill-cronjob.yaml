@@ -240,22 +240,34 @@ spec:
                   if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ] && [ -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json" ]; then
                     previous="$SIBYL_RESTORE_SOURCE_PATH/previous.json"
                   fi
+                  # Exports from before the organization check carry no
+                  # organizations, and most have no graph missing.
+                  org_check="$(jq -r '.organizations
+                    | if . == null or has("error") or .without_graph == [] then "none" else "listed" end' \
+                    "$manifest_doc")"
                   if [ -z "$previous" ]; then
                     echo "no previous manifest for graph comparison"
-                  elif jq -e '(.organizations.without_graph // []) | length > 0' "$manifest_doc" >/dev/null; then
+                  elif [ "$org_check" != none ]; then
                     if [ "$decrypted" = true ]; then
                       decrypt_restore_file "$previous" "$work/previous.json"
                       previous="$work/previous.json"
                     fi
-                    lost="$(jq -er --slurpfile prior "$previous" '
-                      if ($prior | length) != 1 or ($prior[0].databases | type != "array" or length == 0)
-                      then error("invalid previous inventory") end
-                      | ([$prior[0].databases[] | [.namespace, .database]] | sort) as $graphs
-                      | [.organizations.without_graph[]
-                         | select([.namespace, .database] as $key | ($graphs | bsearch($key)) >= 0)
-                         | .organization] | join(", ")' "$manifest_doc")"
-                    if [ -n "$lost" ]; then
-                      echo "previously exported graphs missing for organizations: $lost" >&2
+                    # A JSON list, so a match without a name still counts.
+                    # Sorted lists and bsearch keep it near linear, as in
+                    # the export.
+                    lost="$(jq -c --slurpfile prior "$previous" '
+                      def entries($what; fields):
+                        if type == "array" and length > 0 and all(.[]; [fields] | all(type == "string"))
+                        then map([fields])
+                        else error("the \($what) list is empty or damaged") end;
+                      (if ($prior | length) == 1 then $prior[0].databases else null end
+                        | entries("previous database"; .namespace, .database) | sort) as $before
+                      | .organizations.without_graph
+                      | entries("organization"; .namespace, .database, .organization)
+                      | map(select(.[:2] as $graph | $before | bsearch($graph) >= 0) | .[2])' \
+                      "$manifest_doc")"
+                    if [ "$lost" != "[]" ]; then
+                      echo "previously exported graphs missing for organizations: $(printf '%s\n' "$lost" | jq -r 'join(", ")')" >&2
                       exit 1
                     fi
                   fi

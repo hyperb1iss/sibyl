@@ -791,6 +791,13 @@ def _export_pair(
     return previous, _run_dirs(harness)[-1]
 
 
+def _edit_manifest(run_dir: Path, edit: Callable[[dict[str, Any]], object]) -> None:
+    path = run_dir / "manifest.json"
+    manifest = json.loads(path.read_text())
+    edit(manifest)
+    path.write_text(json.dumps(manifest))
+
+
 @pytest.mark.parametrize("stale_has_graph", [False, True], ids=["hides-loss", "invents-loss"])
 def test_helm_restore_drill_ignores_a_previous_manifest_left_in_staging(
     harness: OpsHarness, *, stale_has_graph: bool
@@ -829,6 +836,89 @@ def test_helm_restore_drill_reads_a_read_only_source(harness: OpsHarness) -> Non
 
     assert result.returncode == 0, result.stderr
     assert unrelated.read_text() == "not ours"
+
+
+def _drop_from_last(field: str) -> Callable[[dict[str, Any]], object]:
+    def edit(manifest: dict[str, Any]) -> None:
+        entry = next(item for item in manifest["databases"] if item["namespace"] == ORG_B)
+        del entry[field]
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("damaged", "edit", "message"),
+    [
+        (
+            "previous",
+            lambda manifest: manifest.update(databases=[{}]),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            lambda manifest: manifest.update(databases=[]),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            _drop_from_last("namespace"),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "previous",
+            _drop_from_last("database"),
+            "the previous database list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("namespace"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("database"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].pop("organization"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"].pop("without_graph"),
+            "the organization list is empty or damaged",
+        ),
+        (
+            "selected",
+            lambda manifest: manifest["organizations"]["without_graph"][0].update(organization=""),
+            "previously exported graphs missing for organizations",
+        ),
+    ],
+    ids=[
+        "previous-empty-entry",
+        "previous-no-entries",
+        "previous-without-namespace",
+        "previous-without-database",
+        "selected-without-namespace",
+        "selected-without-database",
+        "selected-without-organization",
+        "selected-without-list",
+        "selected-unnamed-organization",
+    ],
+)
+def test_helm_restore_drill_refuses_a_damaged_graph_inventory(
+    harness: OpsHarness, damaged: str, edit: Callable[[dict[str, Any]], object], message: str
+) -> None:
+    previous, run_dir = _export_pair(
+        harness, _source(), _without(_source(), ORG_B), org_uuids=(_org_uuid(ORG_B),)
+    )
+    _edit_manifest(previous if damaged == "previous" else run_dir, edit)
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert not harness.receipt_path.exists()
 
 
 def test_helm_restore_drill_fetches_the_newest_complete_run(harness: OpsHarness) -> None:
