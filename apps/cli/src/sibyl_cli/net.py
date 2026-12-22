@@ -164,6 +164,21 @@ class WatchCursor:
         return cursor if isinstance(cursor, str) and cursor else None
 
     def save(self, cursor: str) -> None:
+        """Keep the place, or say it was not kept.
+
+        The messages are already printed by the time this runs, so a home that
+        cannot be written must not turn a successful read into a failure.
+        """
+        try:
+            self._write(cursor)
+        except OSError as exc:
+            err_console.print(
+                f"[{ELECTRIC_YELLOW}]![/{ELECTRIC_YELLOW}] Your place was not saved "
+                f"({exc.strerror}), so these messages will show again.",
+                soft_wrap=True,
+            )
+
+    def _write(self, cursor: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({**self.key, "cursor": cursor}, indent=2, sort_keys=True) + "\n"
         fd, tmp_name = tempfile.mkstemp(dir=self.path.parent, prefix=".cursor_", suffix=".tmp")

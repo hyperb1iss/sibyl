@@ -3,11 +3,14 @@
 import json
 import os
 import stat
+import threading
 from pathlib import Path
 
 import pytest
 
 from sibyl_cli import auth_store
+
+API_URL = "http://localhost:3334/api"
 
 
 class TestNormalizeApiUrl:
@@ -124,6 +127,51 @@ class TestSecureFileWrite:
         auth_store._secure_write(test_file, '{"new": true}')
 
         assert json.loads(test_file.read_text()) == {"new": True}
+
+
+class TestSymlinkedStore:
+    """A login shared by symlinking auth.json stays one login."""
+
+    def test_saving_updates_the_shared_file_and_keeps_the_link(self, tmp_path: Path) -> None:
+        shared = tmp_path / "shared" / "auth.json"
+        shared.parent.mkdir(mode=0o755)
+        shared.write_text("{}")
+        link = tmp_path / "home" / "auth.json"
+        link.parent.mkdir(mode=0o755)
+        link.symlink_to(shared)
+
+        auth_store.set_tokens(API_URL, "access", path=link)
+
+        assert link.is_symlink()
+        assert auth_store.get_access_token(API_URL, shared) == "access"
+        if os.name != "nt":
+            assert stat.S_IMODE(shared.stat().st_mode) == 0o600
+            assert stat.S_IMODE(link.parent.stat().st_mode) == 0o700
+            # Not the CLI's directory: it could be a home or a mounted share.
+            assert stat.S_IMODE(shared.parent.stat().st_mode) == 0o755
+
+    @pytest.mark.skipif(os.name == "nt", reason="the store is only locked on Unix")
+    def test_two_links_to_one_file_share_its_lock(self, tmp_path: Path) -> None:
+        shared = tmp_path / "auth.json"
+        shared.write_text("{}")
+        links = [tmp_path / name / "auth.json" for name in ("home-a", "home-b")]
+        for link in links:
+            link.parent.mkdir(mode=0o700)
+            link.symlink_to(shared)
+        other = threading.Thread(
+            target=auth_store.set_tokens,
+            args=(API_URL, "access-b"),
+            kwargs={"path": links[1]},
+            daemon=True,
+        )
+
+        with auth_store.auth_file_lock(links[0]):
+            other.start()
+            other.join(timeout=0.3)
+            assert other.is_alive()
+        other.join(timeout=10)
+
+        assert auth_store.get_access_token(API_URL, shared) == "access-b"
 
 
 class TestAuthDataReadWrite:
@@ -275,19 +323,13 @@ class TestTokenOperations:
         result = auth_store.get_refresh_token("http://localhost:3334", test_file)
         assert result == "refresh123"
 
-    def test_explicit_token_write_starts_a_new_pending_replay_lineage(
-        self, tmp_path: Path
-    ) -> None:
+    def test_explicit_token_write_starts_a_new_pending_replay_lineage(self, tmp_path: Path) -> None:
         test_file = tmp_path / "auth.json"
         auth_store.set_tokens("http://localhost:3334", "first", path=test_file)
-        first_scope = auth_store.get_pending_replay_scope(
-            "http://localhost:3334", test_file
-        )
+        first_scope = auth_store.get_pending_replay_scope("http://localhost:3334", test_file)
 
         auth_store.set_tokens("http://localhost:3334", "second", path=test_file)
-        second_scope = auth_store.get_pending_replay_scope(
-            "http://localhost:3334", test_file
-        )
+        second_scope = auth_store.get_pending_replay_scope("http://localhost:3334", test_file)
 
         assert first_scope is not None
         assert second_scope is not None
@@ -306,8 +348,7 @@ class TestTokenOperations:
         )
 
         assert (
-            auth_store.get_pending_replay_scope("http://localhost:3334", test_file)
-            == replay_scope
+            auth_store.get_pending_replay_scope("http://localhost:3334", test_file) == replay_scope
         )
 
     def test_set_tokens_replaces_stale_refresh_credentials(self, tmp_path: Path) -> None:
@@ -444,3 +485,17 @@ class TestTokenExpiry:
             )
             is False
         )
+
+
+def test_a_store_is_read_from_the_file_it_is_written_to(tmp_path: Path) -> None:
+    """The kernel cannot follow missing/.., but the resolved path skips over it."""
+    shared = tmp_path / "shared.json"
+    auth_store.write_auth_data({"servers": {"https://other.example/api": {}}}, shared)
+    link = tmp_path / "home" / "auth.json"
+    link.parent.mkdir(mode=0o700)
+    link.symlink_to(Path("..") / "missing" / ".." / "shared.json")
+
+    auth_store.set_tokens("https://sibyl.example/api", "access-1", path=link)
+
+    servers = auth_store.read_auth_data(shared)["servers"]
+    assert set(servers) == {"https://other.example/api", "https://sibyl.example/api"}

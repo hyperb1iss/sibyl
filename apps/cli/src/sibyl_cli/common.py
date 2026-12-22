@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Mapping
+from concurrent.futures import Future
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich import box
@@ -429,6 +432,43 @@ def spinner(_description: str = "") -> Progress:
     )
 
 
+class _CommandEventLoop(asyncio.EventLoop):
+    """An event loop whose name lookups cannot outlive the command.
+
+    The stock loop resolves names on its default executor. A lookup that never
+    answers cannot be cancelled, so after the request has timed out and the
+    error is printed, asyncio.run still joins that thread for up to five
+    minutes, and the interpreter joins it again on exit. Neither waits for a
+    daemon thread, and nobody needs the answer to an abandoned lookup.
+    """
+
+    async def getaddrinfo(
+        self,
+        host: Any,
+        port: Any,
+        *,
+        family: int = 0,
+        type: int = 0,
+        proto: int = 0,
+        flags: int = 0,
+    ) -> list[Any]:
+        lookup: Future[list[Any]] = Future()
+        # Marked running so cancelling the awaiter cannot also cancel the
+        # future the thread is still going to resolve.
+        lookup.set_running_or_notify_cancel()
+
+        def resolve() -> None:
+            try:
+                addresses = socket.getaddrinfo(host, port, family, type, proto, flags)
+            except Exception as exc:
+                lookup.set_exception(exc)
+            else:
+                lookup.set_result(addresses)
+
+        threading.Thread(target=resolve, name="sibyl-resolver", daemon=True).start()
+        return await asyncio.wrap_future(lookup, loop=self)
+
+
 def run_async[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, R]:
     """Decorator to run async functions in sync context (for Typer commands)."""
 
@@ -437,7 +477,7 @@ def run_async[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, R]:
         async def coro() -> R:
             return await func(*args, **kwargs)
 
-        return asyncio.run(coro())
+        return asyncio.run(coro(), loop_factory=_CommandEventLoop)
 
     return wrapper
 

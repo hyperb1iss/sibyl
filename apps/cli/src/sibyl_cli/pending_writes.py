@@ -8,7 +8,7 @@ import re
 import stat
 import tempfile
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, get_args
@@ -419,10 +419,13 @@ def list_pending_writes() -> list[dict[str, Any]]:
     writes = []
     for path in sorted(root.glob("*.json")):
         item = _read_pending_path(path)
-        stranded = _refused_on_first_attempt(item) or is_buffered_read_like(item)
-        if stranded and delete_pending_write(str(item["id"])):
-            record_pending_metric("dropped")
-            continue
+        if _refused_on_first_attempt(item) or is_buffered_read_like(item):
+            # Tidying is a side effect of listing, so a queue this process may
+            # only read still lists.
+            with suppress(OSError):
+                if delete_pending_write(str(item["id"])):
+                    record_pending_metric("dropped")
+                    continue
         writes.append(item)
     return writes
 
@@ -720,27 +723,30 @@ def claim_pending_write_replay_scope(
 
 
 def read_pending_metrics() -> dict[str, int]:
-    path = pending_metrics_path()
     defaults: dict[str, int] = dict.fromkeys(PENDING_METRIC_NAMES, 0)
-    if not path.exists():
-        return defaults
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(pending_metrics_path().read_text(encoding="utf-8"))
+        metrics = {key: int(data.get(key) or 0) for key in defaults}
+        # `expired` was retired in favour of the outcome names above. Folding its
+        # historical count into `discarded` keeps the sum invariant true across the
+        # upgrade; projecting it away would leave `attempted` describing writes with
+        # no recorded outcome.
+        metrics["discarded"] += int(data.get("expired") or 0)
     except Exception:
         return defaults
-    metrics = {key: int(data.get(key) or 0) for key in defaults}
-    # `expired` was retired in favour of the outcome names above. Folding its
-    # historical count into `discarded` keeps the sum invariant true across the
-    # upgrade; projecting it away would leave `attempted` describing writes with
-    # no recorded outcome.
-    metrics["discarded"] += int(data.get("expired") or 0)
     return metrics
 
 
 def record_pending_metric(name: PendingMetric, count: int = 1) -> dict[str, int]:
+    """Count an outcome without ever failing the write it describes.
+
+    The queue entry is what protects a write. Reporting an unsaved count as a
+    failure would invite the caller to send the same write again.
+    """
     metrics = read_pending_metrics()
     metrics[name] = int(metrics.get(name) or 0) + count
-    _secure_write_json(pending_metrics_path(), metrics)
+    with suppress(OSError):
+        _secure_write_json(pending_metrics_path(), metrics)
     return metrics
 
 

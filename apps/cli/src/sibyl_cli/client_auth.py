@@ -6,13 +6,20 @@ from urllib.parse import quote
 import httpx
 
 from sibyl_cli.auth_store import (
+    AuthStoreNotWritableError,
     auth_file_lock,
     get_refresh_token,
     is_access_token_expired,
     read_server_credentials,
+    require_replaceable_auth_store,
     set_tokens,
+    unwritable_store_problem,
 )
-from sibyl_cli.client_transport import _is_refresh_revoked
+from sibyl_cli.client_transport import RENEW_OUTSIDE_SANDBOX, _is_refresh_revoked
+
+
+def _unsaved_renewal_message(exc: AuthStoreNotWritableError) -> str:
+    return f"Login needs renewal but {unwritable_store_problem(exc)}. {RENEW_OUTSIDE_SANDBOX}"
 
 
 class ClientAuthMixin:
@@ -35,7 +42,7 @@ class ClientAuthMixin:
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url,
-                timeout=self.timeout,
+                timeout=self._http_timeout(),
                 verify=not self.insecure,
             ) as client:
                 response = await client.post(
@@ -83,8 +90,37 @@ class ClientAuthMixin:
         self._client = None
         return True, None
 
+    async def _adopt_renewed_token(self, creds: dict[str, Any]) -> tuple[bool, str | None] | None:
+        """Switch to a token another process already renewed.
+
+        Returns None when the store holds nothing newer that is still valid, so
+        the caller has to renew the login itself.
+        """
+        stored_access_token = str(creds.get("access_token") or "").strip()
+        if not stored_access_token or stored_access_token == self.auth_token:
+            return None
+        stored_replay_scope = str(creds.get("pending_replay_scope") or "").strip()
+        if not stored_replay_scope or stored_replay_scope != self._replay_scope:
+            return (
+                False,
+                "Stored credentials changed since this command started; retry the "
+                "command with the current login.",
+            )
+        if is_access_token_expired(self.base_url, credential_scope=self.credential_scope):
+            return None
+        self.auth_token = stored_access_token
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
+        return True, None
+
     async def _refresh_token(self) -> tuple[bool, str | None]:
         """Attempt to refresh the access token using stored refresh token.
+
+        The server replaces a refresh token the moment it is used, so a renewal
+        that cannot be saved would sign out every other process sharing this
+        store. Nothing is sent until the store has proved it can take the
+        replacement.
 
         Returns:
             Tuple of (success, failure_reason)
@@ -98,27 +134,8 @@ class ClientAuthMixin:
                     self.base_url,
                     credential_scope=self.credential_scope,
                 )
-                stored_access_token = str(creds.get("access_token") or "").strip()
-                stored_replay_scope = str(creds.get("pending_replay_scope") or "").strip()
-                stored_token_changed = bool(
-                    stored_access_token and stored_access_token != self.auth_token
-                )
-                if stored_token_changed:
-                    if not stored_replay_scope or stored_replay_scope != self._replay_scope:
-                        return (
-                            False,
-                            "Stored credentials changed since this command started; retry the "
-                            "command with the current login.",
-                        )
-                    if not is_access_token_expired(
-                        self.base_url,
-                        credential_scope=self.credential_scope,
-                    ):
-                        self.auth_token = stored_access_token
-                        if self._client and not self._client.is_closed:
-                            await self._client.aclose()
-                        self._client = None
-                        return True, None
+                if (adopted := await self._adopt_renewed_token(creds)) is not None:
+                    return adopted
 
                 refresh_token = get_refresh_token(
                     self.base_url,
@@ -127,9 +144,10 @@ class ClientAuthMixin:
                 if not refresh_token:
                     return False, "No refresh token is available for automatic renewal."
 
+                require_replaceable_auth_store()
                 async with httpx.AsyncClient(
                     base_url=self.base_url,
-                    timeout=self.timeout,
+                    timeout=self._http_timeout(),
                     verify=not self.insecure,
                 ) as client:
                     response = await client.post(
@@ -181,8 +199,13 @@ class ClientAuthMixin:
 
                     return True, None
 
+        except AuthStoreNotWritableError as exc:
+            # The store is only ever replaced whole, so reading it needs no lock.
+            creds = read_server_credentials(self.base_url, credential_scope=self.credential_scope)
+            return await self._adopt_renewed_token(creds) or (False, _unsaved_renewal_message(exc))
         except Exception as exc:
-            return False, f"Refresh request failed: {exc}"
+            # httpx leaves the message of a timeout empty.
+            return False, f"Refresh request failed: {str(exc) or type(exc).__name__}"
 
     async def list_api_keys(self) -> dict[str, Any]:
         return await self._request("GET", "/auth/api-keys")

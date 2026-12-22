@@ -132,7 +132,11 @@ async def _build_session_bundle(
         project_data: dict[str, Any] | None = None
         if effective_project:
             try:
-                project_data = await client.get_entity(effective_project)
+                # Only the name and description are used, so skip the summary and
+                # neighbours, which are slow to gather for a busy project.
+                project_data = await client.get_entity(
+                    effective_project, include_summary=False, related_limit=0
+                )
             except SibylClientError as exc:
                 if exc.status_code != 404:
                     raise
