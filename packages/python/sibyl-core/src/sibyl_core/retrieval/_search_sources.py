@@ -391,13 +391,17 @@ async def _exact_key_candidates(
     # one table scan that tests the keys before a row is decoded (about 100 ms
     # on the same table) and returns the same rows. The scan grows with the
     # table, so an index read comes back once the planner drops the branch.
+    # NOINDEX keeps it that scan: the planner otherwise pushes the outer
+    # `entity_type IN` down here and unions one index range per type, which
+    # decodes every row of those types before testing a key. On 19,533
+    # entities and 21 types that took five times as long for the same rows.
     rows = await _execute_query_records(
         client,
         f"""
         SELECT * FROM (
             SELECT {NODE_LANE_PROJECTION}
             {NODE_LANE_OMIT}
-            FROM entity
+            FROM entity WITH NOINDEX
             WHERE retrieval_keys_normalized ANYINSIDE $probe_keys
         )
         WHERE """
