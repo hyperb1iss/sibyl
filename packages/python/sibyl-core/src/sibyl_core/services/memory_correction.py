@@ -9,6 +9,10 @@ from typing import Any
 
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision, authorize_memory_correction
 from sibyl_core.errors import RevisionConflictError
+from sibyl_core.memory_pipeline.lifecycle import (
+    RECALL_EXCLUDED_METADATA_KEYS,
+    RECALL_EXCLUDED_REVIEW_STATES,
+)
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleFlag,
@@ -86,9 +90,10 @@ _CORRECTION_IRREVERSIBLE_ACTIONS = frozenset({"delete", "redact"})
 
 # What a retirement writes into a memory's metadata, and restoring it takes out.
 _RETIREMENT_METADATA_KEYS = (
+    *RECALL_EXCLUDED_METADATA_KEYS,
+    "archived_at",
     "deleted_at",
     "duplicate_at",
-    "duplicate_of_source_id",
     "hidden_at",
     "lifecycle_action",
     "lifecycle_reason",
@@ -99,9 +104,15 @@ _RETIREMENT_METADATA_KEYS = (
     "sensitive_at",
     "stale_at",
     "superseded_at",
-    "superseded_by_source_id",
     "wrong_at",
 )
+# Older rows carry the correction itself as their review state.
+_RETIRED_REVIEW_STATES = RECALL_EXCLUDED_REVIEW_STATES | {
+    "duplicate",
+    "sensitive",
+    "stale",
+    "wrong",
+}
 
 
 async def _load_correction_memory(
@@ -756,30 +767,25 @@ async def apply_memory_correction(
         _metadata_str(preview_metadata, "duplicate_of_source_id") or duplicate_of_source_id
     )
     review_state = memory.review_state
-    if preview.action == "restore" and review_state in {
-        "deleted",
-        "duplicate",
-        "hidden",
-        "redacted",
-        "sensitive",
-        "stale",
-        "superseded",
-        "wrong",
-    }:
+    if preview.action == "restore" and review_state in _RETIRED_REVIEW_STATES:
         review_state = _metadata_str(memory.metadata, "prior_review_state") or "pending"
+    metadata = _correction_metadata(
+        memory=memory,
+        preview=preview,
+        reason=reason,
+        replacement_source_id=canonical_replacement_source_id,
+        duplicate_of_source_id=canonical_duplicate_of_source_id,
+        revised_content=revised_content,
+        principal_id=principal_id,
+    )
+    if preview.action == "restore" and "review_state" in metadata:
+        # A review keeps a copy of its verdict here, and graph rows read it.
+        metadata["review_state"] = review_state
     updated = replace(
         memory,
         raw_content=revised_content if preview.action == "revise" else memory.raw_content,
         review_state=review_state,
-        metadata=_correction_metadata(
-            memory=memory,
-            preview=preview,
-            reason=reason,
-            replacement_source_id=canonical_replacement_source_id,
-            duplicate_of_source_id=canonical_duplicate_of_source_id,
-            revised_content=revised_content,
-            principal_id=principal_id,
-        ),
+        metadata=metadata,
     )
     save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
     if preview.action == "supersede" and canonical_replacement_source_id is not None:

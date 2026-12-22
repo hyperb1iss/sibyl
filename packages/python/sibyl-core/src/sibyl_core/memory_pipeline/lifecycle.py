@@ -34,6 +34,12 @@ RECALL_EXCLUDED_LIFECYCLE_STATES = frozenset(
     }
 )
 RECALL_EXCLUDED_LIFECYCLE_FLAGS = frozenset({"hidden", "redacted", "sensitive"})
+# Naming another memory under any of these takes a raw memory out of recall.
+RECALL_EXCLUDED_METADATA_KEYS = (
+    "duplicate_of_source_id",
+    "superseded_by_raw_memory_id",
+    "superseded_by_source_id",
+)
 
 
 class MemoryLifecycleView(Protocol):
@@ -99,11 +105,7 @@ def raw_memory_lifecycle_recallable(
         return False
     if lifecycle.duplicate_of_source_id:
         return False
-    if metadata.get("superseded_by_raw_memory_id"):
-        return False
-    if metadata.get("superseded_by_source_id"):
-        return False
-    return not metadata.get("duplicate_of_source_id")
+    return not any(metadata.get(key) for key in RECALL_EXCLUDED_METADATA_KEYS)
 
 
 def graph_lifecycle_stamp(memory: MemoryLifecycleView) -> dict[str, object]:

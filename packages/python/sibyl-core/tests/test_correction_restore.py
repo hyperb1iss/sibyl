@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient
-from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
+from sibyl_core.backends.surreal.content_schema import (
+    _CONTENT_REVIEW_STATE_VALUES,
+    bootstrap_content_schema,
+)
+from sibyl_core.memory_pipeline.lifecycle import (
+    RECALL_EXCLUDED_LIFECYCLE_FLAGS,
+    RECALL_EXCLUDED_LIFECYCLE_STATES,
+    RECALL_EXCLUDED_METADATA_KEYS,
+    RECALL_EXCLUDED_REVIEW_STATES,
+)
+from sibyl_core.models.reflection import MemoryLifecycle, with_memory_lifecycle_metadata
 from sibyl_core.services import content_client, memory_lifecycle
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.surreal_content import (
@@ -17,6 +28,7 @@ from sibyl_core.services.surreal_content import (
     get_raw_memory,
     raw_memory_recallable,
     remember_raw_memory,
+    save_raw_memory,
 )
 
 ORG = str(uuid4())
@@ -84,3 +96,67 @@ async def test_a_restored_memory_is_recalled_and_can_replace_another(
         "restore",
     ]
     assert await correct(other, "supersede", replacement_source_id=memory.id) == ""
+
+
+def out_of_recall(memory: RawMemory, by: str, value: str, other: RawMemory) -> RawMemory:
+    """The memory as it is stored once this one mark excludes it from recall."""
+    metadata = dict(memory.metadata)
+    if by == "review state":
+        # The column and its mirror in the metadata, as a review writes them.
+        return replace(
+            memory,
+            review_state=value,
+            metadata={**metadata, "review_state": value, f"{value}_at": "now"},
+        )
+    if by == "metadata key":
+        return replace(memory, metadata={**metadata, value: other.id})
+    lifecycle = MemoryLifecycle(
+        state=value if by == "lifecycle state" else "active",
+        source_id=memory.id,
+        action="retire",
+        reason="",
+        flags=[value] if by == "lifecycle flag" else [],
+    )
+    return replace(memory, metadata=with_memory_lifecycle_metadata(metadata, lifecycle))
+
+
+@pytest.mark.parametrize("revised", [False, True], ids=["as written", "after a revision"])
+@pytest.mark.parametrize(
+    ("by", "value"),
+    [
+        (by, value)
+        for by, values in (
+            # The database refuses the others in this column.
+            (
+                "review state",
+                RECALL_EXCLUDED_REVIEW_STATES.intersection(_CONTENT_REVIEW_STATE_VALUES),
+            ),
+            ("lifecycle state", RECALL_EXCLUDED_LIFECYCLE_STATES),
+            ("lifecycle flag", RECALL_EXCLUDED_LIFECYCLE_FLAGS),
+            ("metadata key", RECALL_EXCLUDED_METADATA_KEYS),
+        )
+        for value in sorted(values)
+    ],
+)
+async def test_restore_undoes_everything_recall_excludes_a_memory_for(
+    by: str, value: str, revised: bool
+) -> None:
+    memory, other = await remember("first"), await remember("second")
+    if revised:
+        # A correction leaves an active snapshot, which outlives a later review.
+        assert await correct(memory, "revise", revised_content="edited") == ""
+    stored = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+    assert stored is not None
+    await save_raw_memory(out_of_recall(stored, by, value, other), embedding_provider=None)
+    retired = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+    assert retired is not None
+    assert not raw_memory_recallable(retired)
+
+    assert await correct(memory, "restore") == ""
+
+    restored = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+    assert restored is not None
+    assert raw_memory_recallable(restored)
+    # The metadata mirrors the review state, and graph rows are read from it.
+    assert restored.metadata.get("review_state", restored.review_state) == restored.review_state
+    assert restored.metadata.get(f"{value}_at") is None
