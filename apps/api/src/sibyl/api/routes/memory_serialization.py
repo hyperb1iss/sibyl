@@ -10,6 +10,8 @@ import structlog
 from fastapi import HTTPException
 
 from sibyl.api.schemas import (
+    AgentMemoryCopy,
+    AgentMemoryOrigin,
     MemoryAuditEventResponse,
     MemoryCorrectionResponse,
     MemoryDerivedRecordResponse,
@@ -39,6 +41,7 @@ from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
 )
+from sibyl_core.memory_pipeline.lifecycle import raw_memory_retirement
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.models.reflection import (
     claim_records_from_metadata,
@@ -59,6 +62,7 @@ from sibyl_core.services.memory_autonomy import (
 )
 from sibyl_core.services.surreal_content import (
     RawMemory,
+    RawMemoryDigest,
 )
 
 log = structlog.get_logger()
@@ -531,12 +535,15 @@ def audit_event_response(row: dict[str, object]) -> MemoryAuditEventResponse:
     )
 
 
-def _memory_metadata_str(memory: RawMemory, key: str) -> str | None:
-    value = memory.metadata.get(key)
+def _optional_text(value: object) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _memory_metadata_str(memory: RawMemory, key: str) -> str | None:
+    return _optional_text(memory.metadata.get(key))
 
 
 def memory_project_id(memory: RawMemory) -> str | None:
@@ -560,6 +567,42 @@ def _memory_lifecycle_redacts_content(memory: RawMemory) -> bool:
         review_state=memory.review_state,
     )
     return str(lifecycle.state).lower() == "deleted" or "redacted" in lifecycle.flags
+
+
+def agent_memory_copy(
+    digest: RawMemoryDigest, *, readable: bool, listed_ids: set[str]
+) -> AgentMemoryCopy:
+    """Describe one of the caller's own imports without its text.
+
+    What names the content (its hash, its file) is withheld exactly where the
+    source itself is served redacted.
+    """
+    memory = digest.memory
+    lifecycle = memory_lifecycle_from_metadata(
+        memory.metadata,
+        source_id=memory.id,
+        review_state=memory.review_state,
+    )
+    withheld = not readable or _memory_lifecycle_redacts_content(memory)
+    value = memory.metadata.get("agent_memory")
+    origin = value if isinstance(value, dict) else {}
+    replacement = lifecycle.replacement_source_id
+    return AgentMemoryCopy(
+        id=memory.id,
+        source_id=memory.source_id,
+        revision=memory.revision,
+        memory_scope=memory.memory_scope.value,
+        scope_key=memory.scope_key,
+        project_id=memory_project_id(memory),
+        retired=raw_memory_retirement(memory),
+        content_hash=None if withheld else digest.content_sha256,
+        superseded_by=replacement if replacement in listed_ids else None,
+        agent_memory=AgentMemoryOrigin(
+            agent=_optional_text(origin.get("agent")),
+            file=None if withheld else _optional_text(origin.get("file")),
+            thread_id=_optional_text(origin.get("thread_id")),
+        ),
+    )
 
 
 def _dedupe_audit_rows(rows: list[dict[str, object]], *, limit: int) -> list[dict[str, object]]:

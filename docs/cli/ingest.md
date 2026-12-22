@@ -41,6 +41,12 @@ sibyl ingest memories [OPTIONS]
 | Codex       | `~/.codex/memories/rollout_summaries/*.md` | One session per summary, attached to the repository it ran in                      |
 | Codex       | `~/.codex/memories/memory_summary.md`      | Your Codex user profile, as a private note                                         |
 
+Newer Codex profiles keep the same files in `~/.codex/memories_v2`, and the import reads both
+folders. A session is one memory however many summaries Codex wrote for it: the import takes the
+newest text, and `memories_v2` when they are equally new. The profile comes from `memories_v2` when
+it has one. A session imported from one folder is revised in place when its summary moves to the
+other.
+
 Index files (Claude Code's `MEMORY.md`, Codex's `MEMORY.md` and `raw_memories.md`) only point at
 these and are skipped, as are symlinks, empty files, and files over 256 KiB.
 
@@ -57,29 +63,72 @@ you by default. Each one routes the way commands run in its repository would:
 
 ### Re-running
 
-Each file keeps a stable source ID, so running the import again is safe:
+Every run asks the server once for the memories it already holds from your earlier imports, compares
+them with the files on this machine, and sends only what differs. Running it again is safe:
 
 - An unchanged file is skipped.
 - A changed file revises its memory in place; Sibyl keeps the earlier content in its revision
   history.
-- After you link a repository, its memories import again attached to the project, and the unattached
-  copies are marked superseded.
-- A memory you retired in Sibyl (deleted, superseded, archived) is left alone.
+- When you link a repository, link it to another project, or unlink it, its memories follow: each
+  one becomes current where the file now belongs, and the copy it leaves behind is marked
+  superseded.
+- A memory you took out of recall in Sibyl (deleted, archived, contested, superseded by something
+  else, hidden, sensitive or redacted) is left as it is, and so is one shared more widely than this
+  import. Nothing new is created beside it, even when the file changes. The summary counts these as
+  left alone. Restore a retired memory in Sibyl to have the import follow its file again. Restoring
+  does not change who can see a memory, so one shared more widely stays left alone.
+
+The import needs a server that can list these memories. An older one gets a single line saying to
+update it, and nothing is written. If four writes get no answer, or your sign-in is rejected or
+cannot be renewed, the run stops, and the next one picks up what is left.
+
+If a memory's copies change in Sibyl between the preview and your answer, its file fails with
+"changed in Sibyl since" instead of being stored again. Run the import again to plan it afresh.
+
+A file is recognized by its path, so two machines where you keep a repository at the same path share
+one memory for it.
+
+### Keeping it in sync
+
+Agents keep writing memories after the first import. `--keep-synced` turns on a sync for the context
+once you agree to the import: every Claude Code session start then runs
+`sibyl ingest memories --sync` in the background, which imports new and changed files from both
+agents. It is the same import, private to you, without output, and only for contexts that keep
+memories in sync. `--no-keep-synced` turns the sync off without importing anything.
+
+The sync follows the context each session's directory resolves to, so a repository pinned to a
+context that does not keep memories in sync never syncs. You agree to one server, organization and
+account. When a context reaches another one, through a new address, another login or a token in
+`SIBYL_AUTH_TOKEN`, nothing syncs until you run `--keep-synced` there.
+
+The session hook comes from [`sibyl setup`](./setup.md). When it is missing or from an older
+version, `--keep-synced` says so; run setup again to install the current one.
+
+Using Codex without Claude Code? Add this command to a Codex `SessionStart` hook in
+`~/.codex/hooks.json` (macOS and Linux). Codex waits for a hook to finish before it starts the
+session, so the trailing `&` matters:
+
+```bash
+sibyl ingest memories --sync >/dev/null 2>&1 &
+```
 
 ### Options
 
-| Option         | Short | Default     | Description                                                     |
-| -------------- | ----- | ----------- | --------------------------------------------------------------- |
-| `--from`       |       | both        | Agent to import from: `claude-code` or `codex` (repeatable)     |
-| `--share`      |       | `false`     | Make memories from linked repositories visible to their project |
-| `--dry-run`    |       | `false`     | Show what would change without writing                          |
-| `--yes`        | `-y`  | `false`     | Don't ask before writing                                        |
-| `--claude-dir` |       | `~/.claude` | Claude Code home                                                |
-| `--codex-dir`  |       | `~/.codex`  | Codex home                                                      |
-| `--json`       | `-j`  | `false`     | JSON summary for scripting                                      |
+| Option          | Short | Default     | Description                                                          |
+| --------------- | ----- | ----------- | -------------------------------------------------------------------- |
+| `--from`        |       | both        | Agent to import from: `claude-code` or `codex` (repeatable)          |
+| `--share`       |       | `false`     | Make memories from linked repositories visible to their project      |
+| `--dry-run`     |       | `false`     | Show what would change without writing                               |
+| `--yes`         | `-y`  | `false`     | Don't ask before writing                                             |
+| `--keep-synced` |       |             | Keep this context in sync at session start; `--no-keep-synced` stops |
+| `--sync`        |       | `false`     | What the hook runs: no output, and only in contexts kept in sync     |
+| `--claude-dir`  |       | `~/.claude` | Claude Code home                                                     |
+| `--codex-dir`   |       | `~/.codex`  | Codex home                                                           |
+| `--json`        | `-j`  | `false`     | JSON summary for scripting                                           |
 
-`--share` applies when a memory is first imported; share or promote an existing memory with the
-memory sharing commands.
+`--share` applies when a memory is first imported. A copy that is already in the project keeps the
+scope it has, and the import updates it there; share or promote an existing memory with the memory
+sharing commands.
 
 ### Examples
 
@@ -94,7 +143,8 @@ sibyl ingest memories --from claude-code
 sibyl -C team ingest memories --share
 ```
 
-[`sibyl setup`](./setup.md) offers this import once a machine is connected.
+[`sibyl setup`](./setup.md) offers this import once a machine is connected, and keeps it in sync
+when you accept.
 
 ---
 

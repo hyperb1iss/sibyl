@@ -8,8 +8,10 @@ Installs the Sibyl skill and optional Claude hooks for assistant tooling:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import tempfile
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -368,13 +370,37 @@ def install_hooks_copy(data_dir: Path) -> bool:
         if not source.exists():
             continue
 
-        if target.exists():
-            target.unlink()
-
-        shutil.copy2(source, target)
-        target.chmod(0o755)
+        # Swap a finished copy in, so a failed one leaves the working hook.
+        # Each run copies to a file of its own, because two can run at once.
+        handle, name = tempfile.mkstemp(prefix=f".{hook_file}.", dir=CLAUDE_HOOKS_DIR)
+        os.close(handle)
+        fresh = Path(name)
+        try:
+            shutil.copy2(source, fresh)
+            fresh.chmod(0o755)
+            fresh.replace(target)
+        finally:
+            fresh.unlink(missing_ok=True)
 
     return True
+
+
+def session_hook_script_current() -> bool:
+    """Whether the installed SessionStart script is the one this package ships.
+
+    A development install links the script to its checkout, which then decides
+    what runs, so a link that leads somewhere counts as current.
+    """
+    installed = CLAUDE_HOOKS_DIR / "session-start.py"
+    if installed.is_symlink():
+        return installed.exists()
+    data_dir = get_package_data_dir()
+    if data_dir is None:
+        return False
+    try:
+        return installed.read_bytes() == (data_dir / "hooks" / "session-start.py").read_bytes()
+    except OSError:
+        return False
 
 
 def _prune_legacy_hook_files() -> None:

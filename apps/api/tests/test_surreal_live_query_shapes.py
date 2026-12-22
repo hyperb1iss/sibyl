@@ -4,13 +4,17 @@ SurrealDB refuses an ORDER BY on a field missing from a non-star projection
 at parse time ("Missing order idiom"), on 3.2 servers and on the embedded
 engine alike, so each read here projects every field it orders by. The
 cleanup tests pin deletes whose IN list lands on a field of a UNIQUE index
-key other than its last. Every test runs on the embedded engine and, when
+key other than its last. The agent memory test pins a range read that a planner
+could answer by walking the whole organization. Every test runs on the embedded engine and, when
 SIBYL_LIVE_SURREAL_TESTS=1 names a server, on that server too.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -22,12 +26,19 @@ import pytest
 from sibyl.persistence import auth_archive
 from sibyl.persistence.surreal import organization_runtime
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common, projects
-from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
+from sibyl_core.backends.surreal import (
+    SurrealAuthClient,
+    SurrealContentClient,
+    bootstrap_auth_schema,
+)
+from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from sibyl_core.config import settings
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import graph_community_clusters
+from sibyl_core.services import content_client, graph_community_clusters
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, normalize_records
 from sibyl_core.services.graph_client import prepare_graph_schema
+from sibyl_core.services.surreal_content import list_principal_raw_memory_digests
 from sibyl_core.tools import admin
 
 CREDENTIALS = {
@@ -87,6 +98,28 @@ async def graph(request) -> AsyncIterator[SimpleNamespace]:
             client=client,
             manager=EntityManager(client, group_id=group_id),
         )
+    finally:
+        if request.param == "live":
+            with suppress(Exception):
+                await client.execute_query(f"REMOVE NAMESPACE IF EXISTS {client.namespace};")
+        await client.close()
+
+
+@pytest.fixture(params=["embedded", "live"])
+async def content(request, monkeypatch) -> AsyncIterator[SurrealContentClient]:
+    client = SurrealContentClient(
+        url=engine_url(request.param),
+        namespace=f"verify_query_shapes_{uuid4().hex}",
+        **CREDENTIALS,
+    )
+    await bootstrap_content_schema(client)
+
+    async def shared_client() -> SurrealContentClient:
+        return client
+
+    monkeypatch.setattr(content_client, "get_shared_surreal_content_client", shared_client)
+    try:
+        yield client
     finally:
         if request.param == "live":
             with suppress(Exception):
@@ -330,3 +363,96 @@ async def test_team_delete_removes_its_memory_space_members(auth) -> None:
     assert len(await members()) == 3
     assert await projects.delete_team_record(organization_id=organization_id, team_ref=str(team.id))
     assert await members() == []
+
+
+def _plan_steps(plan: object) -> list[dict[str, object]]:
+    """Every step of a plan, which a server nests and the embedded engine lists."""
+    if isinstance(plan, list):
+        return [step for item in plan for step in _plan_steps(item)]
+    if not isinstance(plan, dict):
+        return []
+    return [plan, *_plan_steps(plan.get("children"))]
+
+
+async def test_agent_memory_listing_ranges_the_source_index_without_vectors(
+    content, monkeypatch
+) -> None:
+    organization_id, principal_id = str(uuid4()), str(uuid4())
+
+    def capture(source_id: str, **overrides: object) -> dict[str, object]:
+        return {
+            "uuid": str(uuid4()),
+            "organization_id": organization_id,
+            "principal_id": principal_id,
+            "source_id": source_id,
+            "title": source_id,
+            "raw_content": f" text of {source_id}\n",
+            "memory_scope": "private",
+            "embedding": [0.5] * settings.embedding_dimensions,
+            "metadata": {
+                "agent_memory": {"agent": "codex"},
+                "content_revisions": [{"revision": 1}],
+                "correction_history": [{"action": "revise"}],
+            },
+            **overrides,
+        }
+
+    await content.execute_query(
+        "INSERT INTO raw_captures $rows RETURN NONE;",
+        rows=[
+            capture("agent-memory:mine:codex:1:unlinked"),
+            capture("agent-memory:mine:codex:2:unlinked"),
+            capture("agent-memory:theirs:codex:1:unlinked", principal_id=str(uuid4())),
+            capture("agent-memory:mine:codex:1:unlinked", organization_id=str(uuid4())),
+            capture("agent-memoir:1"),
+            capture("cli:manual"),
+        ],
+    )
+    sent: list[tuple[str, dict[str, object], object]] = []
+    execute = content.execute_query
+
+    async def record(query: str, **params: object) -> object:
+        rows = await execute(query, **params)
+        sent.append((query, params, rows))
+        return rows
+
+    monkeypatch.setattr(content, "execute_query", record)
+    digests = await list_principal_raw_memory_digests(
+        organization_id=organization_id,
+        principal_id=principal_id,
+        source_prefix="agent-memory:",
+    )
+
+    assert [digest.memory.source_id for digest in digests] == [
+        "agent-memory:mine:codex:1:unlinked",
+        "agent-memory:mine:codex:2:unlinked",
+    ]
+    assert [digest.memory.metadata for digest in digests] == [
+        {"agent_memory": {"agent": "codex"}}
+    ] * 2
+    assert all(digest.memory.raw_content == "" for digest in digests)
+    assert [digest.content_sha256 for digest in digests] == [
+        hashlib.sha256(f"text of {digest.memory.source_id}".encode()).hexdigest()
+        for digest in digests
+    ]
+
+    [(statement, params, rows)] = sent
+    assert not {"embedding", "raw_content"}.intersection(*[set(row) for row in rows])
+    plan = await execute(f"{statement.rstrip().rstrip(';')} EXPLAIN;", **params)
+    steps = _plan_steps(plan)
+    text = json.dumps(plan, default=str)
+    scans = [
+        step
+        for step in steps
+        if step.get("operator") == "IndexScan" or step.get("operation") == "Iterate Index"
+    ]
+    assert len(scans) == 1, text
+    scan = json.dumps(scans[0], default=str)
+    assert "idx_raw_captures_source_lookup" in scan, text
+    # The range itself, however the engine spells its bounds.
+    assert re.search(r"agent-memory:|\$prefix|MoreThanEqual", scan), text
+    assert not any(
+        step.get("operator") == "TableScan"
+        or str(step.get("operation", "")).startswith("Iterate Table")
+        for step in steps
+    ), text

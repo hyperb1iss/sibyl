@@ -9,6 +9,9 @@ from typing import Any
 
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision, authorize_memory_correction
 from sibyl_core.errors import RevisionConflictError
+from sibyl_core.memory_pipeline.lifecycle import (
+    RECALL_EXCLUDED_METADATA_KEYS,
+)
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleFlag,
@@ -82,6 +85,29 @@ _CORRECTION_RECALL_EXCLUDED_FLAGS = frozenset(flag.value for flag in MemoryLifec
 
 
 _CORRECTION_IRREVERSIBLE_ACTIONS = frozenset({"delete", "redact"})
+
+
+# What a retirement writes into a memory's metadata, and restoring it takes out.
+_RETIREMENT_METADATA_KEYS = (
+    *RECALL_EXCLUDED_METADATA_KEYS,
+    "archived_at",
+    "deleted_at",
+    "duplicate_at",
+    "hidden_at",
+    "lifecycle_action",
+    "lifecycle_reason",
+    "lifecycle_state",
+    "lifecycle_flags",
+    "prior_review_state",
+    "redacted_at",
+    "sensitive_at",
+    "stale_at",
+    "superseded_at",
+    "wrong_at",
+)
+# The review states recall returns. Older rows can name a correction as their
+# review state, and the store no longer accepts one of those.
+_RECALLED_REVIEW_STATES = frozenset({"pending", "deferred", "promoted"})
 
 
 async def _load_correction_memory(
@@ -588,23 +614,7 @@ def _correction_metadata(
         )
         metadata["content_revisions"] = revisions
     if preview.action == "restore":
-        for key in (
-            "deleted_at",
-            "duplicate_at",
-            "duplicate_of_source_id",
-            "hidden_at",
-            "lifecycle_action",
-            "lifecycle_reason",
-            "lifecycle_state",
-            "lifecycle_flags",
-            "prior_review_state",
-            "redacted_at",
-            "sensitive_at",
-            "stale_at",
-            "superseded_at",
-            "superseded_by_source_id",
-            "wrong_at",
-        ):
+        for key in _RETIREMENT_METADATA_KEYS:
             metadata.pop(key, None)
         metadata["restored_at"] = now
         lifecycle = MemoryLifecycle(
@@ -752,34 +762,32 @@ async def apply_memory_correction(
         _metadata_str(preview_metadata, "duplicate_of_source_id") or duplicate_of_source_id
     )
     review_state = memory.review_state
-    if preview.action == "restore" and review_state in {
-        "deleted",
-        "duplicate",
-        "hidden",
-        "redacted",
-        "sensitive",
-        "stale",
-        "superseded",
-        "wrong",
-    }:
-        review_state = _metadata_str(memory.metadata, "prior_review_state") or "pending"
+    if preview.action == "restore" and review_state not in _RECALLED_REVIEW_STATES:
+        prior = _metadata_str(memory.metadata, "prior_review_state")
+        review_state = prior if prior in _RECALLED_REVIEW_STATES else "pending"
+    metadata = _correction_metadata(
+        memory=memory,
+        preview=preview,
+        reason=reason,
+        replacement_source_id=canonical_replacement_source_id,
+        duplicate_of_source_id=canonical_duplicate_of_source_id,
+        revised_content=revised_content,
+        principal_id=principal_id,
+    )
+    if preview.action == "restore" and "review_state" in metadata:
+        # A review keeps a copy of its verdict here, and graph rows read it.
+        metadata["review_state"] = review_state
     updated = replace(
         memory,
         raw_content=revised_content if preview.action == "revise" else memory.raw_content,
         review_state=review_state,
-        metadata=_correction_metadata(
-            memory=memory,
-            preview=preview,
-            reason=reason,
-            replacement_source_id=canonical_replacement_source_id,
-            duplicate_of_source_id=canonical_duplicate_of_source_id,
-            revised_content=revised_content,
-            principal_id=principal_id,
-        ),
+        metadata=metadata,
     )
     save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
     if preview.action == "supersede" and canonical_replacement_source_id is not None:
         save_kwargs["superseded_by_memory_id"] = canonical_replacement_source_id
+    if preview.action == "restore":
+        save_kwargs["cleared_metadata_keys"] = _RETIREMENT_METADATA_KEYS
     saved = await save_raw_memory(updated, **save_kwargs)
     (
         affected_entity_ids,

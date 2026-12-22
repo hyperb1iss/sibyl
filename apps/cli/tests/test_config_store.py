@@ -3,7 +3,9 @@
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -84,7 +86,7 @@ class TestConfigStore:
         tmp_path: Path,
     ) -> None:
         config_path = tmp_path / "config.toml"
-        corrupt = b"[server]\nurl = \"\xff\"\n"
+        corrupt = b'[server]\nurl = "\xff"\n'
         config_path.write_bytes(corrupt)
 
         with (
@@ -304,6 +306,71 @@ class TestContext:
         assert ctx.org_slug is None
         assert ctx.default_project is None
         assert ctx.insecure is False
+
+
+class TestSyncConsent:
+    """Agreeing to sync memories is agreeing to where they go."""
+
+    HOME = "acme at https://sibyl.example.com"
+
+    @pytest.fixture(autouse=True)
+    def opted_in(self, tmp_path: Path) -> Iterator[None]:
+        with patch.object(config_store, "config_dir", return_value=tmp_path):
+            config_store.create_context("home", "https://sibyl.example.com", "acme")
+            assert config_store.set_agent_memory_sync("home", self.HOME, "ada in org-1")
+            yield
+
+    @staticmethod
+    def syncs() -> bool:
+        stored = config_store.get_context("home")
+        assert stored is not None
+        return stored.syncs_agent_memories
+
+    @pytest.mark.parametrize(
+        ("change", "kept"),
+        [
+            ({"server_url": "https://other.example.com"}, False),
+            ({"org_slug": "another"}, False),
+            ({"org_slug": None}, False),
+            ({"server_url": "https://sibyl.example.com", "org_slug": "acme"}, True),
+            ({"server_url": "https://sibyl.example.com/"}, True),
+            ({"default_project": "project_1", "insecure": True}, True),
+        ],
+    )
+    def test_it_covers_one_server_and_organization(
+        self, change: dict[str, Any], kept: bool, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert config_store.update_context("home", **change).syncs_agent_memories is kept
+        output = capsys.readouterr()
+        assert ("stops syncing agent memories" in output.err) is not kept
+        assert output.out == ""
+        assert self.syncs() is kept
+
+    @pytest.mark.parametrize(
+        ("key", "value"), [("server_url", "https://other.example.com"), ("org_slug", "another")]
+    )
+    def test_it_does_not_follow_a_setting_changed_by_hand(self, key: str, value: str) -> None:
+        config_store.set_value(f"contexts.home.{key}", value)
+        assert not self.syncs()
+
+    def test_it_covers_one_account(self) -> None:
+        context = config_store.get_context("home")
+        assert context is not None
+        assert context.syncs_agent_memories_as("ada in org-1")
+        assert not context.syncs_agent_memories_as("a-bot in org-1")
+        assert not context.syncs_agent_memories_as("ada in org-2")
+
+    def test_it_is_not_recorded_once_the_context_points_elsewhere(self) -> None:
+        config_store.set_agent_memory_sync("home", None)
+        config_store.update_context("home", server_url="https://other.example.com")
+        assert not config_store.set_agent_memory_sync("home", self.HOME, "ada in org-1")
+        assert not self.syncs()
+
+    def test_stopping_works_wherever_the_context_points(self) -> None:
+        config_store.update_context("home", server_url="https://other.example.com")
+        config_store.set_agent_memory_sync("home", None)
+        config_store.update_context("home", server_url="https://sibyl.example.com")
+        assert not self.syncs()
 
 
 class TestPathMappings:

@@ -1,4 +1,4 @@
-"""Memory source inspection, blame, and correction routes."""
+"""Memory source inspection, blame, import listing, and correction routes."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from sibyl.api.idempotency import (
 )
 from sibyl.api.routes import memory_auth, memory_serialization as serialization
 from sibyl.api.schemas import (
+    AgentMemoryListResponse,
     MemoryCorrectionRequest,
     MemoryCorrectionResponse,
     MemorySourceBlameResponse,
@@ -37,8 +38,10 @@ from sibyl_core.services.memory import (
     apply_memory_correction,
     preview_memory_correction,
 )
+from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     get_raw_memory_lineage,
+    list_principal_raw_memory_digests,
 )
 
 log = structlog.get_logger()
@@ -61,6 +64,9 @@ _ARCHIVEABLE_REFLECTION_EXCEPTION_REASONS = frozenset(
         "stale_candidate",
     }
 )
+
+# How `sibyl ingest memories` starts the source ID of every memory it stores.
+_AGENT_MEMORY_SOURCE_PREFIX = "agent-memory:"
 
 
 router = APIRouter(prefix="/memory", tags=["memory"])
@@ -143,6 +149,63 @@ async def inspect_memory_source(
         },
     )
     return response
+
+
+@router.get(
+    "/agent-memories",
+    response_model=AgentMemoryListResponse,
+    dependencies=[Depends(require_org_role(*_READ_ROLES))],
+)
+@handle_workflow_errors("list_agent_memories")
+async def list_agent_memories(
+    http_request: Request = memory_auth.REQUEST_AUTO_INJECT_SENTINEL,
+    org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
+) -> AgentMemoryListResponse:
+    """List the caller's own imports of coding agents' memory files.
+
+    Every lifecycle state is included, so an importer can tell what was retired
+    from what was never stored. No text is returned, only a hash to compare.
+    """
+    principal_id = ctx.user_id
+    if not principal_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    digests = await list_principal_raw_memory_digests(
+        organization_id=str(org.id),
+        principal_id=principal_id,
+        source_prefix=_AGENT_MEMORY_SOURCE_PREFIX,
+    )
+    accessible_projects, accessible_teams = await asyncio.gather(
+        memory_auth.list_accessible_project_graph_ids(ctx),
+        memory_auth.list_accessible_team_scope_keys(ctx),
+    )
+    listed_ids = {digest.memory.id for digest in digests}
+    copies = [
+        serialization.agent_memory_copy(
+            digest,
+            readable=_authorize_share_source_read(
+                memory=digest.memory,
+                principal_id=principal_id,
+                accessible_projects=accessible_projects,
+                accessible_teams=accessible_teams,
+                allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
+            ).allowed,
+            listed_ids=listed_ids,
+        )
+        for digest in digests
+    ]
+    await memory_auth.log_memory_audit(
+        action="memory.agent_memories",
+        ctx=ctx,
+        request=http_request,
+        memory_scope=None,
+        scope_key=None,
+        source_surface="memory_agent_memories",
+        policy_allowed=True,
+        policy_reason="own_imports",
+        details={"result_count": len(copies)},
+    )
+    return AgentMemoryListResponse(user_id=principal_id, organization_id=str(org.id), copies=copies)
 
 
 @router.get(

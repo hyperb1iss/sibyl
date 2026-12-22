@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import http.server
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -217,6 +221,44 @@ def test_setup_will_not_repoint_a_context_named_for_another_server(
     ctx = config_store.get_context("sibyl.example.com")
     assert ctx is not None
     assert ctx.server_url == "https://elsewhere.example.com"
+
+
+def test_setup_refreshes_a_hook_script_from_an_earlier_version(
+    home: Path, server: FakeServer
+) -> None:
+    _with_claude_code(home)
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = home / ".claude" / "hooks" / "sibyl" / "session-start.py"
+    settings = home / ".claude" / "settings.json"
+    shipped, registered = script.read_text(), settings.read_text()
+    assert "--sync" in shipped
+    script.write_text("# an earlier version, which does not sync")
+
+    result = _run(SERVER, "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert "updated to this version" in _flat(result.output)
+    assert script.read_text() == shipped
+    assert settings.read_text() == registered
+    assert "already registered" in _flat(_run(SERVER, "--yes").output)
+
+
+def test_setup_leaves_a_hook_linked_to_a_checkout_alone(
+    home: Path, server: FakeServer, tmp_path: Path
+) -> None:
+    _with_claude_code(home)
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = home / ".claude" / "hooks" / "sibyl" / "session-start.py"
+    checkout = tmp_path / "session-start.py"
+    checkout.write_text("# work in progress")
+    script.unlink()
+    script.symlink_to(checkout)
+
+    result = _run(SERVER, "--yes")
+
+    assert "already registered" in _flat(result.output)
+    assert script.is_symlink()
+    assert checkout.read_text() == "# work in progress"
 
 
 def test_setup_without_claude_code_skips_the_hook(home: Path, server: FakeServer) -> None:
@@ -725,12 +767,16 @@ def _imported_job() -> agent_memories.MemoryImport:
         content="body",
     )
     item = agent_memories.PlannedImport(
-        memory=memory, project_id=None, scope="private", source_id=memory.source_id("user-1", None)
+        memory=memory,
+        project_id=None,
+        scope="private",
+        source_id=memory.source_id("user-1", None),
+        outcome="created",
     )
     return agent_memories.MemoryImport(
         discovery=agent_memories.Discovery(memories=[memory]),
         plan=agent_memories.ImportPlan(imports=[item]),
-        preview=[agent_memories.ImportResult(item, "created")],
+        account="ada in org-1",
     )
 
 
@@ -766,9 +812,149 @@ def test_setup_import_memories_imports_into_the_new_context(
     result = _run(SERVER, "--yes", "--import-memories")
 
     assert result.exit_code == 0, result.output
-    assert [call["context_name"] for call in calls] == ["sibyl.example.com"]
+    [context] = [call["context"] for call in calls]
+    assert isinstance(context, config_store.Context)
+    assert (context.name, context.server_url) == ("sibyl.example.com", SERVER)
+    stored = config_store.get_context("sibyl.example.com")
+    assert stored is not None
+    assert stored.syncs_agent_memories_as("ada in org-1")
     assert calls[0]["share"] is False
     assert "1 imported, 0 already there" in _flat(result.output)
+
+
+def test_setup_reports_a_sync_setting_it_cannot_save_and_still_succeeds(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_agent_memory(home)
+    monkeypatch.setattr(
+        connect.ingest, "run_memory_import", AsyncMock(return_value=_imported_job())
+    )
+    refuse = Mock(side_effect=PermissionError(errno.EACCES, "Permission denied"))
+    monkeypatch.setattr(config_store, "set_agent_memory_sync", refuse)
+
+    result = _run(SERVER, "--yes", "--import-memories")
+
+    assert result.exit_code == 0, result.output
+    output = _flat(result.output)
+    assert "1 imported, 0 already there; cannot keep them in sync: Permission denied" in output
+    assert "kept in sync as" not in output
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (config_store.delete_context, "cannot keep them in sync"),
+        (
+            lambda name: config_store.update_context(name, server_url="https://other.example.com"),
+            "not kept in sync: sibyl.example.com points elsewhere now",
+        ),
+    ],
+    ids=["deleted", "retargeted"],
+)
+def test_setup_survives_a_context_that_changes_during_the_import(
+    home: Path,
+    server: FakeServer,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[str], object],
+    said: str,
+) -> None:
+    _with_agent_memory(home)
+
+    async def change_meanwhile(**kwargs: Any) -> agent_memories.MemoryImport:
+        change(kwargs["context"].name)
+        return _imported_job()
+
+    monkeypatch.setattr(connect.ingest, "run_memory_import", change_meanwhile)
+
+    result = _run(SERVER, "--yes", "--import-memories")
+
+    assert result.exit_code == 0, result.output
+    output = _flat(result.output)
+    assert "1 imported, 0 already there" in output
+    assert said in output
+    assert "kept in sync as" not in output
+
+
+@pytest.mark.parametrize(
+    "change", [{"server_url": "https://other.example.com"}, {"org_slug": "another"}]
+)
+def test_setup_imports_nothing_into_a_destination_it_did_not_ask_about(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch, change: dict[str, str]
+) -> None:
+    _with_agent_memory(home)
+    monkeypatch.setattr(connect, "interactive", lambda: True)
+    confirm = typer.confirm
+
+    def retarget_then_agree(question: str, **kwargs: Any) -> bool:
+        if "memories" not in question:
+            return confirm(question, **kwargs)
+        config_store.update_context("sibyl.example.com", **change)
+        return True
+
+    monkeypatch.setattr(connect.typer, "confirm", retarget_then_agree)
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(connect.ingest, "get_client", lambda _name: client)
+
+    result = _run(SERVER, input="\n")
+
+    assert result.exit_code == 0, result.output
+    assert "points somewhere else now; nothing was imported" in _flat(result.output)
+    assert [call for call in client.method_calls if call[0][:2] != "__"] == []
+    context = config_store.get_context("sibyl.example.com")
+    assert context is not None
+    assert not context.syncs_agent_memories
+
+
+def test_two_hook_refreshes_at_once_leave_a_whole_script(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = setup.get_package_data_dir()
+    assert data is not None
+    copy = setup.shutil.copy2
+    targets: list[Path] = []
+
+    def fail_during_another_run(source: Path, target: Path) -> None:
+        targets.append(Path(target))
+        copy(source, target)
+        if len(targets) == 1:
+            with pytest.raises(OSError, match="No space left"):
+                setup.install_hooks_copy(data)
+        else:
+            Path(target).write_text("# half a scr")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(setup.shutil, "copy2", fail_during_another_run)
+
+    assert setup.install_hooks_copy(data)
+
+    assert len(set(targets)) == 2
+    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
+    assert script.read_bytes() == (data / "hooks" / "session-start.py").read_bytes()
+    assert script.stat().st_mode & 0o777 == 0o755
+    assert [file.name for file in setup.CLAUDE_HOOKS_DIR.iterdir()] == ["session-start.py"]
+
+
+def test_a_failed_hook_refresh_keeps_the_working_hook(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home / ".claude.json").write_text("{}")
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
+    script.write_text("# an older version that works")
+
+    def disk_full(_source: Path, target: Path) -> None:
+        Path(target).write_text("# half a scr")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(setup.shutil, "copy2", disk_full)
+
+    result = _run(SERVER, "--yes")
+
+    assert isinstance(result.exception, SystemExit)
+    assert "No space left on device" in _flat(result.output)
+    assert script.read_text() == "# an older version that works"
+    assert [file.name for file in setup.CLAUDE_HOOKS_DIR.iterdir()] == ["session-start.py"]
 
 
 def test_setup_no_import_memories_never_looks(

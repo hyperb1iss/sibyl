@@ -162,6 +162,10 @@ class ClientMemoryMixin:
         encoded_source_id = quote(source_id, safe="")
         return await self._request("GET", f"/memory/inspect/{encoded_source_id}")
 
+    async def list_agent_memories(self) -> dict[str, Any]:
+        """List your own imports of agents' memory files, retired ones included."""
+        return await self._request("GET", "/memory/agent-memories", _replay_pending=False)
+
     async def memory_blame(self, source_id: str) -> dict[str, Any]:
         """Inspect revisions, corrections, audits, and lineage for a raw memory."""
         encoded_source_id = quote(source_id, safe="")

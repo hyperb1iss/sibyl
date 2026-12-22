@@ -146,6 +146,15 @@ class RawMemory:
 
 
 @dataclass(frozen=True, slots=True)
+class RawMemoryDigest:
+    """A capture read without its text, vector, or edit history."""
+
+    memory: RawMemory
+    # Lowercase hex, over the stored text without its surrounding whitespace.
+    content_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class RawMemoryRecallResult:
     memories: tuple[RawMemory, ...]
     sources: tuple[CandidateSourceResult[RawMemory], ...] = ()

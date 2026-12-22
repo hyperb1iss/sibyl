@@ -132,3 +132,56 @@ def test_the_whole_hook_fits_its_budget_when_the_server_is_slow(
     assert exited.value.code == 0
     assert time.monotonic() - hook.STARTED < 1.5 + 0.3
     assert "Cite material memory" in capsys.readouterr().out
+
+
+def _record_commands(
+    monkeypatch: pytest.MonkeyPatch, hook: ModuleType, *, healthy: bool
+) -> list[str]:
+    """Run nothing, and note the order in which the hook would have."""
+    order: list[str] = []
+    imports: list[dict[str, object]] = []
+
+    def run(args: list[str], **_: object) -> SimpleNamespace:
+        order.append(args[1])
+        return SimpleNamespace(returncode=0 if healthy else 1, stdout="ok" if healthy else "")
+
+    class Started(FakeCheck):
+        def communicate(self, timeout: float) -> tuple[str, None]:
+            order.append("inbox read")
+            return super().communicate(timeout)
+
+    def start(args: list[str], **options: object) -> Started:
+        order.append(args[1])
+        if args[1] == "ingest":
+            imports.append(options)
+        return Started(page(0, hours_ago=1))
+
+    monkeypatch.setattr(hook.subprocess, "run", run)
+    monkeypatch.setattr(hook.subprocess, "Popen", start)
+    with pytest.raises(SystemExit) as exited:
+        hook.main()
+    assert exited.value.code == 0
+    # Checked out here, because the hook swallows whatever its start raises.
+    for options in imports:
+        assert options["start_new_session"] is True
+        assert options["stdout"] == options["stderr"] == subprocess.DEVNULL
+    return order
+
+
+def test_the_memory_sync_starts_only_after_the_session_has_its_context(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Started earlier, it would compete with the session's calls for the same login renewal."""
+    hook = load_hook()
+    order = _record_commands(monkeypatch, hook, healthy=True)
+    assert order[0] == "health"
+    assert "inbox read" in order
+    assert order.index("ingest") == len(order) - 1
+    assert "Cite material memory" in capsys.readouterr().out
+
+
+def test_the_memory_sync_never_starts_when_the_server_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hook = load_hook()
+    assert _record_commands(monkeypatch, hook, healthy=False) == ["health"]

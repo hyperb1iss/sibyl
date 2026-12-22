@@ -92,6 +92,7 @@ PUBLIC_METHOD_OWNERS = {
         "memory_audit",
         "cite_memory",
         "memory_inspect",
+        "list_agent_memories",
         "memory_blame",
         "correct_memory",
         "preview_reflection_promotion",
@@ -150,7 +151,7 @@ def test_public_methods_resolve_directly_to_one_canonical_owner() -> None:
         if not name.startswith("_")
     }
 
-    assert len(expected) == 107
+    assert len(expected) == 108
     assert actual == expected
     assert {
         name

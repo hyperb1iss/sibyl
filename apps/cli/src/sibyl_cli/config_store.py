@@ -10,6 +10,7 @@ organization, and default project settings.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Generator
@@ -55,15 +56,41 @@ class Context:
     org_slug: str | None = None  # None = auto-pick first/only org
     default_project: str | None = None
     insecure: bool = False  # Skip SSL verification (for self-signed certs)
+    # Where session-start hooks may send new and changed agent memory files: a
+    # destination, and the account the server named there. Agreeing to one says
+    # nothing about the next one this context reaches.
+    sync_agent_memories_to: str | None = None
+
+    @property
+    def destination(self) -> str:
+        """The server and organization this context names."""
+        server = self.server_url.rstrip("/")
+        return f"{self.org_slug} at {server}" if self.org_slug else server
+
+    @property
+    def syncs_agent_memories(self) -> bool:
+        """Whether a sync was agreed to for this destination, by some account."""
+        return (self.sync_agent_memories_to or "").startswith(f"{self.destination} as ")
+
+    def syncs_agent_memories_as(self, account: str) -> bool:
+        """Whether it was agreed to for this account, which only the server knows.
+
+        A stored login can be replaced and SIBYL_AUTH_TOKEN overrides it, and
+        neither shows in the context.
+        """
+        return self.sync_agent_memories_to == f"{self.destination} as {account}"
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict for TOML storage."""
-        return {
+        data: dict[str, Any] = {
             "server_url": self.server_url,
             "org_slug": self.org_slug or "",
             "default_project": self.default_project or "",
             "insecure": self.insecure,
         }
+        if self.sync_agent_memories_to:
+            data["sync_agent_memories_to"] = self.sync_agent_memories_to
+        return data
 
     @classmethod
     def from_dict(cls, name: str, data: dict[str, Any]) -> Context:
@@ -74,6 +101,7 @@ class Context:
             org_slug=data.get("org_slug") or None,
             default_project=data.get("default_project") or None,
             insecure=bool(data.get("insecure", False)),
+            sync_agent_memories_to=data.get("sync_agent_memories_to") or None,
         )
 
 
@@ -227,7 +255,7 @@ def _validate_config_schema(config: dict[str, Any], path: Path) -> None:
                 "a non-empty string",
                 context_url,
             )
-        for field in ("org_slug", "default_project"):
+        for field in ("org_slug", "default_project", "sync_agent_memories_to"):
             value = context.get(field)
             if value is not None and not isinstance(value, str):
                 _schema_failure(path, f"contexts.{name}.{field}", "a string", value)
@@ -1044,11 +1072,15 @@ def update_context(
         ValueError: If context doesn't exist.
     """
 
+    synced = False
+
     def mutation(config: dict[str, Any]) -> Context:
+        nonlocal synced
         contexts = config.setdefault("contexts", {})
         if name not in contexts:
             raise ValueError(f"Context '{name}' not found")
         ctx_data = contexts[name]
+        synced = Context.from_dict(name, ctx_data).syncs_agent_memories
         if server_url is not None:
             ctx_data["server_url"] = server_url
         if not isinstance(org_slug, _Unset):
@@ -1058,6 +1090,38 @@ def update_context(
         if insecure is not None:
             ctx_data["insecure"] = insecure
         return Context.from_dict(name, ctx_data)
+
+    updated = update_config(mutation)
+    if synced and not updated.syncs_agent_memories:
+        sys.stderr.write(
+            f"Context '{name}' points somewhere else now, so it stops syncing agent memories. "
+            f"To sync them there: sibyl -C {name} ingest memories --keep-synced\n"
+        )
+    return updated
+
+
+def set_agent_memory_sync(name: str, destination: str | None, account: str = "") -> bool:
+    """Keep agent memories in sync with ``destination``, or stop with None.
+
+    The destination and the account are the ones the person agreed to. Returns
+    False, and leaves the setting alone, when the context points somewhere else
+    by now.
+
+    Raises:
+        ValueError: If context doesn't exist.
+    """
+
+    def mutation(config: dict[str, Any]) -> bool:
+        contexts = config.setdefault("contexts", {})
+        if name not in contexts:
+            raise ValueError(f"Context '{name}' not found")
+        if destination and Context.from_dict(name, contexts[name]).destination != destination:
+            return False
+        if destination:
+            contexts[name]["sync_agent_memories_to"] = f"{destination} as {account}"
+        else:
+            contexts[name].pop("sync_agent_memories_to", None)
+        return True
 
     return update_config(mutation)
 

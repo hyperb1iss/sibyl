@@ -34,6 +34,12 @@ RECALL_EXCLUDED_LIFECYCLE_STATES = frozenset(
     }
 )
 RECALL_EXCLUDED_LIFECYCLE_FLAGS = frozenset({"hidden", "redacted", "sensitive"})
+# Naming another memory under any of these takes a raw memory out of recall.
+RECALL_EXCLUDED_METADATA_KEYS = (
+    "duplicate_of_source_id",
+    "superseded_by_raw_memory_id",
+    "superseded_by_source_id",
+)
 
 
 class MemoryLifecycleView(Protocol):
@@ -99,11 +105,33 @@ def raw_memory_lifecycle_recallable(
         return False
     if lifecycle.duplicate_of_source_id:
         return False
-    if metadata.get("superseded_by_raw_memory_id"):
-        return False
-    if metadata.get("superseded_by_source_id"):
-        return False
-    return not metadata.get("duplicate_of_source_id")
+    return not any(metadata.get(key) for key in RECALL_EXCLUDED_METADATA_KEYS)
+
+
+def raw_memory_retirement(memory: MemoryLifecycleView) -> str | None:
+    """What keeps a raw memory out of recall, or None while recall returns it.
+
+    A superseded memory can be hidden or archived as well. That is named
+    first, because it still holds if the replacement is undone.
+    """
+    if raw_memory_lifecycle_recallable(memory):
+        return None
+    lifecycle = memory_lifecycle_from_metadata(
+        dict(memory.metadata),
+        source_id=memory.source_id or memory.id,
+        review_state=memory.review_state,
+    )
+    excluded = (
+        RECALL_EXCLUDED_LIFECYCLE_FLAGS
+        | RECALL_EXCLUDED_REVIEW_STATES
+        | RECALL_EXCLUDED_LIFECYCLE_STATES
+    )
+    marks = map(_normalized_state, (*lifecycle.flags, memory.review_state, lifecycle.state))
+    return min(
+        (mark for mark in marks if mark in excluded),
+        key=lambda mark: mark == MemoryLifecycleState.SUPERSEDED.value,
+        default="excluded",
+    )
 
 
 def graph_lifecycle_stamp(memory: MemoryLifecycleView) -> dict[str, object]:

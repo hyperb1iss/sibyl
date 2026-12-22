@@ -276,16 +276,22 @@ def ensure_hook() -> Step:
     """Register the Claude Code SessionStart hook; other agents have no hook."""
     if not claude_code_present():
         return Step("Hook", True, "skipped: Claude Code not found, other agents need none")
-    check = doctor._check_session_hook()
-    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
-    if check.status == "pass" and script.exists():
+    if doctor.session_hook_ready():
         return Step("Hook", True, "already registered")
+    check = doctor._check_session_hook()
     unreadable = f"{setup.CLAUDE_SETTINGS_FILE} is not valid Claude settings; left unchanged"
     if check.status == "fail":
         return Step("Hook", False, unreadable)
     data_dir = setup.get_package_data_dir()
-    if data_dir is None or not setup.install_hooks_copy(data_dir):
+    try:
+        installed = data_dir is not None and setup.install_hooks_copy(data_dir)
+    except OSError as exc:
+        reason = exc.strerror or exc
+        return Step("Hook", False, f"cannot write to {setup.CLAUDE_HOOKS_DIR}: {reason}")
+    if not installed:
         return Step("Hook", False, "hook script missing from this CLI package")
+    if check.status == "pass":
+        return Step("Hook", True, "updated to this version")
     if not setup.configure_claude_hooks():
         return Step("Hook", False, unreadable)
     return Step("Hook", True, "Claude Code SessionStart")
@@ -300,6 +306,9 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     """
     if choice is False:
         return None
+    # The answer below is about this destination. Sign-in may have chosen the
+    # organization, so the caller's copy can be out of date.
+    target = config_store.get_context(ctx.name)
     claude_home, claude_config, codex_home = ingest.agent_memory_paths(None, None)
     found = agent_memories.discover(
         agent_memories.AGENTS,
@@ -317,10 +326,13 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
         console.print()
         question = (
             f"  Import {count} memories your coding agents keep on this machine "
-            "(Claude Code, Codex) into your private Sibyl memory?"
+            "(Claude Code, Codex) into your private Sibyl memory, and keep them in sync?"
         )
         if not typer.confirm(question, default=True):
             return Step("Memories", True, f"skipped; {later}")
+
+    if target is None or target.server_url != ctx.server_url:
+        return Step("Memories", False, f"context {ctx.name} changed during setup; {later}")
 
     @run_async
     async def run() -> agent_memories.MemoryImport | None:
@@ -330,7 +342,7 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
             codex_dir=None,
             share=False,
             confirm=lambda job: True,
-            context_name=ctx.name,
+            context=target,
         )
 
     try:
@@ -344,7 +356,16 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     detail = f"{imported} imported, {counts['unchanged']} already there"
     if counts["failed"]:
         return Step("Memories", False, f"{detail}, {counts['failed']} failed; {later}")
-    return Step("Memories", True, detail)
+    try:
+        kept = config_store.set_agent_memory_sync(target.name, target.destination, job.account)
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or exc
+        return Step("Memories", False, f"{detail}; cannot keep them in sync: {reason}")
+    if not kept:
+        return Step(
+            "Memories", False, f"{detail}; not kept in sync: {target.name} points elsewhere now"
+        )
+    return Step("Memories", True, f"{detail}; kept in sync as Claude Code sessions start")
 
 
 def setup_cmd(
@@ -366,7 +387,10 @@ def setup_cmd(
         bool | None,
         typer.Option(
             "--import-memories/--no-import-memories",
-            help="Import the memories Claude Code and Codex keep on this machine (asks by default)",
+            help=(
+                "Import the memories Claude Code and Codex keep on this machine and keep "
+                "them in sync (asks by default)"
+            ),
         ),
     ] = None,
     insecure: Annotated[

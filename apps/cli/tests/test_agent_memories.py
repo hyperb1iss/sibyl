@@ -1,15 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import hashlib
 import json
+import random
+import shutil
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl_cli import agent_memories as am
-from sibyl_cli import config_store
+from sibyl_cli import config_store, ingest, setup
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
 
@@ -38,11 +48,13 @@ Outcome: success
 """
 
 
-def _claude_home(tmp_path: Path, *, repo: str = REPO) -> tuple[Path, Path]:
+def _claude_home(
+    tmp_path: Path, *, repo: str = REPO, feedback: str = CLAUDE_FEEDBACK
+) -> tuple[Path, Path]:
     home = tmp_path / ".claude"
     memory = home / "projects" / am.claude_slug(repo) / "memory"
     memory.mkdir(parents=True, exist_ok=True)
-    (memory / "devbox.md").write_text(CLAUDE_FEEDBACK)
+    (memory / "devbox.md").write_text(feedback)
     (memory / "MEMORY.md").write_text("- [Devbox](devbox.md) — index line\n")
     (memory / "blank.md").write_text("---\nname: blank\n---\n\n")
     if not (memory / "linked.md").is_symlink():
@@ -148,6 +160,130 @@ class TestDiscovery:
         assert first.source_id("u", None).startswith("agent-memory:")
 
 
+THREAD = "0199fd2c-6f1e-7a53-9b1d-0123456789ab"
+OLD_FILE = "2026-10-19T22-58-16-aB3d-fix_retry"
+LATER_OLD_FILE = "2026-10-19T22-58-16-aB3d-fix_retry_again"
+NEW_FILE = "2026-10-19T22-58-16-aB3d-retry_test_was_flaky"
+PROFILE_ID = "agent-memory:c6c289e49e9c:codex:176d94022feeec7d:unlinked"
+
+
+def _write_session(
+    home: Path,
+    folder: str,
+    stem: str,
+    *,
+    thread: str = THREAD,
+    updated: str = "2026-10-19T22:58:16+00:00",
+    body: str = "# Fixed the flaky retry test\n\nOutcome: success",
+) -> Path:
+    file = home / folder / "rollout_summaries" / f"{stem}.md"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(
+        f"thread_id: {thread}\nupdated_at: {updated}\n"
+        f"rollout_path: /sessions/{thread}.jsonl\ncwd: {REPO}\n\n{body}\n"
+    )
+    return file
+
+
+def _write_profile(home: Path, folder: str, text: str) -> Path:
+    file = home / folder / "memory_summary.md"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
+    return file
+
+
+class TestCodexFolders:
+    """Codex keeps v1 memories in ``memories`` and v2 in ``memories_v2``."""
+
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        return tmp_path / ".codex"
+
+    def _sessions(self, home: Path) -> list[am.AgentMemory]:
+        return [m for m in am.discover_codex(home).memories if m.memory_type == "session"]
+
+    def test_a_fresh_profile_is_found_in_the_new_folder(self, home: Path) -> None:
+        _write_session(home, "memories_v2", NEW_FILE)
+        _write_profile(home, "memories_v2", "v1\n\n## User Profile\nShips fast.\n")
+        found = am.discover_codex(home)
+        assert [memory.memory_type for memory in found.memories] == ["profile", "session"]
+        assert found.memories[1].title == "Fixed the flaky retry test"
+        assert found.memories[1].repo == Path(REPO)
+        assert found.skipped == []
+
+    def test_files_in_the_old_folder_keep_the_ids_they_were_imported_under(
+        self, home: Path
+    ) -> None:
+        # Literal values: a computed expectation would move with the code, and
+        # a changed ID would no longer match the memories already stored.
+        _write_session(home, "memories", OLD_FILE)
+        _write_session(home, "memories", LATER_OLD_FILE, thread="another-thread")
+        _write_profile(home, "memories", "## User Profile\n")
+        assert {m.source_id("user-1", None) for m in am.discover_codex(home).memories} == {
+            "agent-memory:c6c289e49e9c:codex:b7bb70c5298fda6e:unlinked",
+            "agent-memory:c6c289e49e9c:codex:4ca4b13de1b872b1:unlinked",
+            PROFILE_ID,
+        }
+
+    def test_the_newest_of_several_summaries_in_one_folder_is_the_session(self, home: Path) -> None:
+        _write_session(home, "memories", OLD_FILE, body="later", updated="2026-10-20T00:00:00Z")
+        _write_session(home, "memories", LATER_OLD_FILE, body="earlier")
+        assert [memory.content for memory in self._sessions(home)] == ["later"]
+
+    @pytest.mark.parametrize(
+        ("old_time", "text"),
+        [
+            pytest.param("2026-10-19T00:00:00+00:00", "new", id="the new folder is ahead"),
+            pytest.param("2026-10-20T00:00:00+00:00", "new", id="a tie"),
+            pytest.param("2026-10-21T00:00:00.5+00:00", "old", id="the old folder is ahead"),
+            pytest.param("not a date", "new", id="an unreadable date"),
+        ],
+    )
+    def test_a_session_in_both_folders_is_one_memory_with_the_newer_text(
+        self, home: Path, old_time: str, text: str
+    ) -> None:
+        files = {
+            "old": _write_session(home, "memories", OLD_FILE, body="old", updated=old_time),
+            "new": _write_session(
+                home, "memories_v2", NEW_FILE, body="new", updated="2026-10-20T00:00:00+00:00"
+            ),
+        }
+        found = am.discover_codex(home)
+        assert [(m.content, m.file) for m in found.memories] == [(text, files.pop(text))]
+        assert [(s.file, s.reason) for s in found.skipped] == [
+            (file, am.DUPLICATE_CODEX_COPY) for file in files.values()
+        ]
+
+    def test_different_sessions_in_the_two_folders_all_import(self, home: Path) -> None:
+        _write_session(home, "memories", OLD_FILE, body="one")
+        _write_session(home, "memories_v2", NEW_FILE, body="two", thread="another-thread")
+        _write_session(home, "memories_v2", "2026-10-21T01-02-03-zZ9y", body="three", thread="")
+        assert sorted(m.content for m in self._sessions(home)) == ["one", "three", "two"]
+
+    def test_the_profile_is_the_new_folders_whenever_it_has_one(self, home: Path) -> None:
+        _write_session(home, "memories", OLD_FILE, updated="2026-12-01T00:00:00+00:00")
+        old = _write_profile(home, "memories", "old profile")
+        new = _write_profile(home, "memories_v2", " \n")
+
+        def profile() -> tuple[Path, str]:
+            [memory] = [m for m in am.discover_codex(home).memories if m.personal]
+            return memory.file, memory.source_id("user-1", None)
+
+        assert profile() == (old, PROFILE_ID)
+        new.write_text("new profile")
+        assert profile() == (new, PROFILE_ID)
+        assert (old, am.DUPLICATE_CODEX_COPY) in [
+            (skip.file, skip.reason) for skip in am.discover_codex(home).skipped
+        ]
+
+    def test_a_summary_without_a_heading_is_titled_by_its_slug(self, home: Path) -> None:
+        _write_session(home, "memories_v2", NEW_FILE, body="The user asked for a fix.")
+        assert self._sessions(home)[0].title == "Retry test was flaky"
+
+
+OWNER = "user-1"
+
+
 def _memory(
     *,
     repo: str | None = REPO,
@@ -167,151 +303,125 @@ def _memory(
     )
 
 
-OWNER = "user-1"
+@dataclass
+class Row:
+    """One raw memory as the server stores it."""
+
+    id: str
+    source_id: str
+    text: str
+    user: str = OWNER
+    scope: str = "private"
+    project: str | None = None
+    state: str = "active"
+    flags: tuple[str, ...] = ()
+    superseded_by: str | None = None
+    revision: int = 1
+    # Lost project access, or an API key limited to other memory spaces.
+    readable: bool = True
+    origin: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def recallable(self) -> bool:
+        return self.state == "active" and not self.flags
 
 
-def _plan(memories: list[am.AgentMemory], **kwargs: Any) -> am.ImportPlan:
-    defaults: dict[str, Any] = {
-        "owner": OWNER,
-        "target_context": "team",
-        "known_projects": {"project_1"},
-        "share": False,
-        "project_for_path": lambda path: "project_1",
-        "context_for_path": lambda path: None,
-    }
-    defaults.update(kwargs)
-    return am.build_plan(memories, **defaults)
-
-
-class TestPlan:
-    def test_a_linked_repo_attaches_its_project_privately(self) -> None:
-        item = _plan([_memory()]).imports[0]
-        assert item.project_id == "project_1"
-        assert item.scope == "private"
-        assert item.source_id == _memory().source_id(OWNER, "project_1")
-        assert item.replaces_source_id == _memory().source_id(OWNER, None)
-
-    def test_share_makes_only_project_memories_visible(self) -> None:
-        plan = _plan([_memory(), _memory(repo=None, title="Loose")], share=True)
-        scopes = {item.memory.title: item.scope for item in plan.imports}
-        assert scopes == {"Note": "project", "Loose": "private"}
-
-    def test_a_repo_pinned_to_another_context_is_left_for_that_server(self) -> None:
-        plan = _plan([_memory()], context_for_path=lambda path: "personal")
-        assert plan.imports == []
-        assert plan.elsewhere == {"personal": 1}
-
-    def test_a_personal_memory_still_follows_its_repository_pin(self) -> None:
-        # Review finding: private on another server is still a copy there.
-        plan = _plan([_memory(memory_type="user")], context_for_path=lambda path: "personal")
-        assert plan.imports == []
-        assert plan.elsewhere == {"personal": 1}
-
-    def test_a_repo_pinned_to_the_target_context_imports(self) -> None:
-        plan = _plan([_memory()], context_for_path=lambda path: "team")
-        assert len(plan.imports) == 1
-
-    def test_a_project_the_server_does_not_know_attaches_nothing(self) -> None:
-        item = _plan([_memory()], known_projects=set()).imports[0]
-        assert item.project_id is None
-        assert item.replaces_source_id is None
-
-    def test_personal_memories_never_attach_or_share(self) -> None:
-        item = _plan([_memory(memory_type="user")], share=True).imports[0]
-        assert item.project_id is None
-        assert item.scope == "private"
-
-    def test_the_same_file_twice_plans_one_import(self) -> None:
-        assert len(_plan([_memory(), _memory()]).imports) == 1
-
-    def test_two_people_never_share_a_source_id(self) -> None:
-        # Review finding: every Codex profile sits at the same relative path.
-        memory = _memory(repo=None)
-        assert memory.source_id("alice", None) != memory.source_id("bob", None)
-
-    def test_asking_for_an_agent_twice_discovers_it_once(self, tmp_path: Path) -> None:
-        found = am.discover(
-            [am.CODEX, am.CODEX],
-            claude_home=tmp_path / "none",
-            claude_config=tmp_path / "none.json",
-            codex_home=_codex_home(tmp_path),
-        )
-        assert len(found.memories) == 2
+TIMED_OUT = SibylClientError("Request timed out after 30s")
+DROPPED = SibylClientError("Connection interrupted", error_code="response_unconfirmed")
+SIGNED_OUT = SibylClientError("Not authenticated", status_code=401)
+NOT_RENEWED = SibylClientError(
+    "Login could not be renewed", status_code=503, error_code="token_refresh_failed"
+)
 
 
 class FakeServer:
-    """Raw memory sources as the API serves them, with its correction rules.
+    """Raw memories as the API stores and lists them, with its correction rules.
 
-    Stateful so a test reads back what persisted rather than which calls were
-    made. It answers the way the real serializer does (a deleted source comes
-    back redacted, its state under ``visibility``; a superseded one names its
-    replacement), refuses a correction the way the API does (200 with
-    ``applied`` false), and keys creates the way the idempotency layer does:
-    the same key replays for the same body and conflicts for another.
+    Stateful, so a test reads back what persisted rather than which calls were
+    made. The listing withholds what the real one withholds, a refused
+    correction answers 200 with ``applied`` false, every correction bumps the
+    revision it expects, and creates are keyed the way the idempotency layer
+    keys them: the same key replays its receipt for the same body, whatever
+    happened to the memory since, and conflicts for another body.
     """
 
     def __init__(self) -> None:
-        self.sources: dict[str, dict[str, Any]] = {}
-        self.records = 0
-        self.keys: dict[str, tuple[str, str]] = {}
+        self.user = OWNER
+        self.organization = "org-1"
+        self.rows: dict[str, Row] = {}
+        self.projects = ["project_1", "project_2", "project_3"]
+        self.receipts: dict[tuple[str, str], tuple[str, str]] = {}
         self.refuse: set[str] = set()
-        self.interrupt: str | None = None  # "after" or "before" the store
         # Keys a reservation holds without a record, or another import holds now.
         self.burned: set[str] = set()
         self.in_progress: set[str] = set()
+        # What the server raises instead of answering a write, by title or raw
+        # memory ID, and whether the write lands first.
+        self.failing: dict[str, SibylClientError] = {}
+        self.lands = False
+        self.writes: list[str] = []
+        # Changes this machine could not send earlier, each a function to call.
+        self.waiting: list[Callable[[], object]] = []
 
-    def add(
-        self,
-        source_id: str,
-        content: str,
-        *,
-        state: str = "active",
-        scope: str = "private",
-        replacement: str | None = None,
-    ) -> None:
-        lifecycle: dict[str, Any] = {"state": state}
-        if replacement:
-            # The API records a replacement by its raw memory ID, not its source ID.
-            target = self.sources.get(replacement)
-            lifecycle["replacement_source_id"] = target["id"] if target else replacement
-        self.sources[source_id] = {
-            "id": f"raw:{len(self.sources) + 1}",
-            "source_id": source_id,
-            "raw_content": content,
-            "revision": 1,
-            "memory_scope": scope,
-            "lifecycle": lifecycle,
+    def add(self, source_id: str, text: str = "body", **values: Any) -> Row:
+        project = source_id.rsplit(":", 1)[-1]
+        values.setdefault("project", None if project == "unlinked" else project)
+        row = Row(f"raw-{len(self.rows) + 1}", source_id, text, **values)
+        self.rows[row.id] = row
+        return row
+
+    def at(self, source_id: str) -> Row:
+        [row] = [row for row in self.rows.values() if row.source_id == source_id]
+        return row
+
+    def active(self) -> list[Row]:
+        return [row for row in self.rows.values() if row.state == "active"]
+
+    def snapshot(self) -> dict[str, Row]:
+        return {key: replace(row) for key, row in self.rows.items()}
+
+    def _describe(self, row: Row) -> dict[str, Any]:
+        withheld = row.state == "deleted" or "redacted" in row.flags or not row.readable
+        replacement = self.rows.get(row.superseded_by or "")
+        return {
+            "id": row.id,
+            "source_id": row.source_id,
+            "revision": row.revision,
+            "memory_scope": row.scope,
+            "scope_key": row.project if row.scope == "project" else None,
+            "project_id": row.project,
+            "retired": row.flags[0] if row.flags else row.state if row.state != "active" else None,
+            "content_hash": None if withheld else _sha256(row.text.strip()),
+            "superseded_by": (
+                replacement.id if replacement and replacement.user == self.user else None
+            ),
+            "agent_memory": {
+                "agent": row.origin.get("agent"),
+                "file": None if withheld else row.origin.get("file"),
+                "thread_id": row.origin.get("thread_id"),
+            },
         }
-
-    def find(self, reference: str) -> str | None:
-        """Resolve a source ID or raw memory ID, the way blame does."""
-        if reference in self.sources:
-            return reference
-        return next(
-            (key for key, source in self.sources.items() if source["id"] == reference), None
-        )
-
-    def state(self, source_id: str) -> str:
-        return self.sources[source_id]["lifecycle"]["state"]
 
     def client(self) -> MagicMock:
         client = MagicMock()
+        user = self.user
 
-        async def memory_blame(source_id: str) -> dict[str, Any]:
+        async def list_agent_memories() -> dict[str, Any]:
             await asyncio.sleep(0)
-            found = self.find(source_id)
-            if found is None:
-                raise SibylClientError("memory_source_not_found", status_code=404)
-            source = dict(self.sources[found])
-            if source["lifecycle"]["state"] == "deleted":
-                source.update(
-                    raw_content=None, lifecycle={}, visibility={"lifecycle_state": "deleted"}
-                )
-            return {"source": source}
+            copies = [self._describe(row) for row in self.rows.values() if row.user == user]
+            return {
+                "user_id": user,
+                "organization_id": self.organization,
+                "copies": copies,
+            }
 
         async def remember_raw_memory(**kwargs: Any) -> dict[str, Any]:
-            key = kwargs["_idempotency_key"]
-            body = (kwargs["source_id"], kwargs["raw_content"])
+            await asyncio.sleep(0)
+            self.writes.append("remember")
+            key = kwargs.pop("_idempotency_key")
+            failure = self.failing.get(kwargs["title"])
+            if failure and not self.lands:
+                raise failure
             if key in self.in_progress:
                 raise SibylClientError(
                     "still in progress", status_code=409, error_code="idempotency_in_progress"
@@ -322,374 +432,90 @@ class FakeServer:
                     status_code=409,
                     error_code="idempotency_reconciliation_required",
                 )
-            if key in self.keys:
-                if self.keys[key] != body:
-                    raise SibylClientError(
-                        "Idempotency-Key was already used for a different request",
-                        status_code=409,
-                    )
-                return {"id": "replayed"}
-            self.keys[key] = body
-            if self.interrupt == "before":
+            body = json.dumps(kwargs, sort_keys=True)
+            earlier = self.receipts.get((user, key))
+            if earlier and earlier[0] != body:
                 raise SibylClientError(
-                    "write may have landed",
-                    status_code=409,
-                    error_code="idempotency_reconciliation_required",
+                    "Idempotency-Key was already used for a different request", status_code=409
                 )
-            self.records += 1
-            self.add(kwargs["source_id"], kwargs["raw_content"], scope=kwargs["memory_scope"])
-            if self.interrupt == "after":
-                raise SibylClientError(
-                    "write may have landed",
-                    status_code=409,
-                    error_code="idempotency_reconciliation_required",
+            if earlier is None:
+                row = self.add(
+                    kwargs["source_id"],
+                    kwargs["raw_content"],
+                    user=user,
+                    scope=kwargs["memory_scope"],
+                    project=kwargs["metadata"].get("project_id"),
+                    origin=kwargs["metadata"]["agent_memory"],
                 )
-            return {"id": f"raw-{self.records}"}
+                self.receipts[user, key] = (body, row.id)
+            if failure:
+                raise failure
+            return {
+                "id": self.receipts[user, key][1],
+                "mutation_receipt": {"applied": True, "replayed": earlier is not None},
+            }
 
         async def correct_memory(source_id: str, **kwargs: Any) -> dict[str, Any]:
-            action = kwargs["action"]
-            source = self.sources[source_id]
-            if action in self.refuse:
+            await asyncio.sleep(0)
+            self.writes.append(kwargs["action"])
+            row = self.rows.get(source_id) or self.at(source_id)
+            failure = self.failing.get(row.id)
+            if failure and not self.lands:
+                raise failure
+            if kwargs["action"] in self.refuse:
                 return {"applied": False, "reason": "refused"}
-            if action == "supersede":
-                target = self.find(kwargs["replacement_source_id"])
-                replacement = self.sources.get(target) if target else None
-                if replacement is None or replacement["lifecycle"]["state"] != "active":
-                    return {"applied": False, "reason": "replacement is not recallable"}
-                source["lifecycle"] = {
-                    "state": "superseded",
-                    "replacement_source_id": replacement["id"],
-                }
-            elif action == "revise":
-                if kwargs["expected_revision"] != source["revision"]:
-                    raise SibylClientError("revision conflict", status_code=409)
-                source["raw_content"] = kwargs["revised_content"]
-                source["revision"] += 1
-            return {"applied": True}
+            if reason := self._refusal(row, **kwargs):
+                return {"applied": False, "reason": reason}
+            # The server checks first and saves later. Only the revision guards
+            # what another request does in between.
+            await asyncio.sleep(0)
+            if kwargs.get("expected_revision") not in (None, row.revision):
+                raise SibylClientError(
+                    "revision conflict", status_code=409, error_code="revision_conflict"
+                )
+            self.correct(row, **kwargs)
+            if failure:
+                raise failure
+            return {"applied": True, "mutation_receipt": {"revision": row.revision}}
 
-        client.memory_blame = AsyncMock(side_effect=memory_blame)
+        async def explore(**_: Any) -> dict[str, Any]:
+            # Any request but the listing first sends the writes that wait here.
+            while self.waiting:
+                self.waiting.pop(0)()
+            return {"entities": [{"id": project} for project in self.projects]}
+
+        client.list_agent_memories = AsyncMock(side_effect=list_agent_memories)
         client.remember_raw_memory = AsyncMock(side_effect=remember_raw_memory)
         client.correct_memory = AsyncMock(side_effect=correct_memory)
+        client.explore = AsyncMock(side_effect=explore)
         return client
 
+    def _refusal(self, row: Row, action: str, **kwargs: Any) -> str:
+        """Why the server would not apply a correction, or nothing."""
+        if action == "supersede":
+            target = self.rows[kwargs["replacement_source_id"]]
+            if target.id == row.id or not target.recallable:
+                return "replacement_source_not_recallable"
+        if action == "revise" and kwargs["revised_content"] == row.text:
+            return "unchanged_revised_content"
+        return ""
 
-def _item(
-    memory: am.AgentMemory, project_id: str | None = "project_1", scope: str = "private"
-) -> am.PlannedImport:
-    return am.PlannedImport(
-        memory=memory,
-        project_id=project_id,
-        scope=scope,
-        source_id=memory.source_id(OWNER, project_id),
-        replaces_source_id=memory.source_id(OWNER, None) if project_id else None,
-    )
-
-
-ATTACHED = _memory().source_id(OWNER, "project_1")
-UNATTACHED = _memory().source_id(OWNER, None)
-
-
-class TestImportOne:
-    async def test_a_new_memory_is_stored_raw_with_its_source_and_kind(self) -> None:
-        server = FakeServer()
-        client = server.client()
-        item = _item(_memory(memory_type="feedback"))
-        result = await am.import_one(client, item, apply=True)
-        assert result.outcome == "created"
-        assert server.sources[item.source_id]["raw_content"] == "body"
-        kwargs = client.remember_raw_memory.await_args.kwargs
-        assert kwargs["memory_scope"] == "private"
-        assert kwargs["scope_key"] is None
-        assert kwargs["capture_surface"] == am.CAPTURE_SURFACE
-        assert kwargs["_idempotency_key"].startswith("agent-memory-import-")
-        metadata = kwargs["metadata"]
-        assert metadata["remember_kind"] == "rule"
-        assert metadata["project_id"] == "project_1"
-        assert metadata["capture_mode"] == "import"
-        assert metadata["agent_memory"]["type"] == "feedback"
-
-    async def test_a_shared_memory_is_scoped_to_its_project(self) -> None:
-        client = FakeServer().client()
-        await am.import_one(client, _item(_memory(), scope="project"), apply=True)
-        kwargs = client.remember_raw_memory.await_args.kwargs
-        assert kwargs["memory_scope"] == "project"
-        assert kwargs["scope_key"] == "project_1"
-
-    async def test_an_unchanged_memory_writes_nothing(self) -> None:
-        server = FakeServer()
-        server.add(ATTACHED, "body\n")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "unchanged"
-        assert server.records == 0
-        assert server.sources[ATTACHED]["revision"] == 1
-
-    async def test_a_changed_memory_is_revised_in_place(self) -> None:
-        server = FakeServer()
-        server.add(ATTACHED, "old body")
-        result = await am.import_one(
-            server.client(), _item(_memory(content="new body")), apply=True
-        )
-        assert result.outcome == "updated"
-        assert server.sources[ATTACHED]["raw_content"] == "new body"
-        assert server.sources[ATTACHED]["revision"] == 2
-        assert server.records == 0
-
-    async def test_a_private_run_never_revises_a_shared_memory(self) -> None:
-        # Review finding: the revision would publish new text to the project.
-        server = FakeServer()
-        server.add(ATTACHED, "old body", scope="project")
-        result = await am.import_one(
-            server.client(), _item(_memory(content="secret addition")), apply=True
-        )
-        assert result.outcome == "kept"
-        assert server.sources[ATTACHED]["raw_content"] == "old body"
-
-    async def test_a_memory_retired_in_sibyl_is_left_alone(self) -> None:
-        server = FakeServer()
-        server.add(ATTACHED, "old", state="deleted")
-        result = await am.import_one(server.client(), _item(_memory(content="new")), apply=True)
-        assert result.outcome == "kept"
-        assert server.sources[ATTACHED]["raw_content"] == "old"
-
-    async def test_attaching_a_project_supersedes_the_unattached_copy(self) -> None:
-        server = FakeServer()
-        server.add(UNATTACHED, "body")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "relinked"
-        assert server.state(ATTACHED) == "active"
-        assert server.state(UNATTACHED) == "superseded"
-
-    async def test_an_interrupted_relink_finishes_on_the_next_run(self) -> None:
-        server = FakeServer()
-        server.add(ATTACHED, "body")
-        server.add(UNATTACHED, "body")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "relinked"
-        assert server.state(UNATTACHED) == "superseded"
-        assert server.records == 0
-
-    async def test_a_contested_attached_copy_is_not_used_as_a_replacement(self) -> None:
-        # Review finding: the server refuses a non-recallable replacement.
-        server = FakeServer()
-        server.add(ATTACHED, "body", state="contested")
-        server.add(UNATTACHED, "body")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "unchanged"
-        assert server.state(UNATTACHED) == "active"
-
-    async def test_a_refused_correction_is_a_failure_not_a_success(self) -> None:
-        # Review finding: a refused correction still answers 200.
-        server = FakeServer()
-        server.add(ATTACHED, "old")
-        server.refuse.add("revise")
-        result = await am.import_one(server.client(), _item(_memory(content="new")), apply=True)
-        assert result.outcome == "failed"
-        assert "not applied" in result.detail
-        assert server.sources[ATTACHED]["raw_content"] == "old"
-
-    async def test_a_retired_unattached_copy_keeps_the_link_from_recreating_it(self) -> None:
-        # Review finding: linking the repository brought deleted memories back.
-        server = FakeServer()
-        server.add(UNATTACHED, "body", state="deleted")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "kept"
-        assert ATTACHED not in server.sources
-        assert server.records == 0
-
-    async def test_two_imports_racing_on_one_memory_land_one_record(self) -> None:
-        # Review finding: both saw it missing; the shared key collapses them.
-        server = FakeServer()
-        item = _item(_memory(), project_id=None)
-        results = await asyncio.gather(
-            am.import_one(server.client(), item, apply=True),
-            am.import_one(server.client(), item, apply=True),
-        )
-        assert server.records == 1
-        assert {result.outcome for result in results} <= {"created", "unchanged"}
-
-    async def test_racing_imports_of_two_versions_of_a_file_land_one_record(self) -> None:
-        # Review finding: the key used to carry the content, so each snapshot won.
-        server = FakeServer()
-        old = _item(_memory(content="old"), project_id=None)
-        new = _item(_memory(content="new"), project_id=None)
-        results = await asyncio.gather(
-            am.import_one(server.client(), old, apply=True),
-            am.import_one(server.client(), new, apply=True),
-        )
-        # Whichever lands first wins; the other either fails asking for a
-        # re-run or revises it in place. Never a second record.
-        assert server.records == 1
-        assert server.sources[old.source_id]["raw_content"] in {"old", "new"}
-        failed = [result for result in results if result.outcome == "failed"]
-        assert all("run the import again" in result.detail for result in failed)
-
-    async def test_an_interrupted_write_that_landed_counts_as_created(self) -> None:
-        server = FakeServer()
-        server.interrupt = "after"
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "created"
-        assert server.records == 1
-
-    async def test_an_interrupted_write_is_never_repeated_blindly(self) -> None:
-        # Review finding: taking over the reservation wrote a second record.
-        server = FakeServer()
-        server.interrupt = "before"
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "failed"
-        assert server.records == 0
-
-    async def test_a_purged_memory_can_be_imported_again(self) -> None:
-        # Review finding: the first key's receipt outlives the memory, and a
-        # replay of it stores nothing, so the content key writes instead.
-        server = FakeServer()
-        item = _item(_memory(), project_id=None)
-        assert (await am.import_one(server.client(), item, apply=True)).outcome == "created"
-        del server.sources[item.source_id]
-        result = await am.import_one(server.client(), item, apply=True)
-        assert result.outcome == "created"
-        assert server.records == 2
-        assert server.state(item.source_id) == "active"
-
-    async def test_a_reservation_that_never_wrote_does_not_strand_the_file(self) -> None:
-        # Review finding: every retry used to hit the same burned key.
-        server = FakeServer()
-        item = _item(_memory(), project_id=None)
-        server.burned.add(next(am._capture_keys(item)))
-        result = await am.import_one(server.client(), item, apply=True)
-        assert result.outcome == "created"
-        assert server.records == 1
-
-    async def test_racing_recoveries_of_two_versions_land_one_record(self) -> None:
-        # Review finding: content-keyed fallbacks took independent locks.
-        server = FakeServer()
-        old = _item(_memory(content="old"), project_id=None)
-        new = _item(_memory(content="new"), project_id=None)
-        server.burned.add(next(am._capture_keys(old)))
-        await asyncio.gather(
-            am.import_one(server.client(), old, apply=True),
-            am.import_one(server.client(), new, apply=True),
-        )
-        assert server.records == 1
-        assert list(am._capture_keys(old)) == list(am._capture_keys(new))
-
-    async def test_repeated_purges_never_strand_an_unchanged_file(self) -> None:
-        # Review finding: two fixed keys ran out after two purges.
-        server = FakeServer()
-        item = _item(_memory(), project_id=None)
-        for round_ in range(40):
-            result = await am.import_one(server.client(), item, apply=True)
-            assert result.outcome == "created", round_
-            del server.sources[item.source_id]
-        assert server.records == 40
-
-    async def test_a_write_still_in_progress_is_never_raced_with_another_key(self) -> None:
-        server = FakeServer()
-        item = _item(_memory(), project_id=None)
-        server.in_progress.add(next(am._capture_keys(item)))
-        result = await am.import_one(server.client(), item, apply=True)
-        assert result.outcome == "failed"
-        assert "run the import again" in result.detail
-        assert server.records == 0
-
-    async def test_a_deleted_unattached_copy_as_the_server_serves_it_blocks_the_link(
-        self,
-    ) -> None:
-        # Review finding: a redacted source carries its state under visibility.
-        server = FakeServer()
-        server.add(UNATTACHED, "body", state="deleted")
-        client = server.client()
-        blame = await client.memory_blame(UNATTACHED)
-        assert blame["source"]["lifecycle"] == {}
-        result = await am.import_one(client, _item(_memory()), apply=True)
-        assert result.outcome == "kept"
-        assert ATTACHED not in server.sources
-
-    async def test_moving_to_another_project_follows_the_earlier_import(self) -> None:
-        # Review finding: the importer's own supersession read as retirement.
-        server = FakeServer()
-        server.add(ATTACHED, "body")
-        server.add(UNATTACHED, "body", state="superseded", replacement=ATTACHED)
-        moved = _item(_memory(), project_id="project_2")
-        result = await am.import_one(server.client(), moved, apply=True)
-        assert result.outcome == "relinked"
-        assert server.state(moved.source_id) == "active"
-        assert server.state(ATTACHED) == "superseded"
-        replacement = server.sources[ATTACHED]["lifecycle"]["replacement_source_id"]
-        assert server.find(replacement) == moved.source_id
-
-    async def test_a_project_copy_someone_deleted_is_not_recreated_elsewhere(self) -> None:
-        # Review finding: following the move must still respect its retirement.
-        server = FakeServer()
-        server.add(ATTACHED, "body", state="deleted")
-        server.add(UNATTACHED, "body", state="superseded", replacement=ATTACHED)
-        moved = _item(_memory(), project_id="project_2")
-        result = await am.import_one(server.client(), moved, apply=True)
-        assert result.outcome == "kept"
-        assert moved.source_id not in server.sources
-
-    async def test_each_move_retires_the_copy_before_it(self) -> None:
-        # Review finding: the walk stopped after one hop and left two live copies.
-        server = FakeServer()
-        second = _item(_memory(), project_id="project_2")
-        server.add(second.source_id, "body")
-        server.add(ATTACHED, "body", state="superseded", replacement=second.source_id)
-        server.add(UNATTACHED, "body", state="superseded", replacement=ATTACHED)
-        third = _item(_memory(), project_id="project_3")
-        result = await am.import_one(server.client(), third, apply=True)
-        assert result.outcome == "relinked"
-        assert server.state(third.source_id) == "active"
-        assert server.state(second.source_id) == "superseded"
-
-    async def test_a_rerun_repairs_two_live_copies(self) -> None:
-        server = FakeServer()
-        second = _item(_memory(), project_id="project_2")
-        third = _item(_memory(), project_id="project_3")
-        server.add(second.source_id, "body")
-        server.add(third.source_id, "body")
-        server.add(ATTACHED, "body", state="superseded", replacement=second.source_id)
-        server.add(UNATTACHED, "body", state="superseded", replacement=ATTACHED)
-        result = await am.import_one(server.client(), third, apply=True)
-        assert result.outcome == "relinked"
-        assert server.state(second.source_id) == "superseded"
-        assert server.state(third.source_id) == "active"
-        assert server.records == 0
-
-    async def test_a_supersession_someone_else_chose_still_blocks_the_link(self) -> None:
-        server = FakeServer()
-        server.add(UNATTACHED, "body", state="superseded", replacement="note:hand-written")
-        result = await am.import_one(server.client(), _item(_memory()), apply=True)
-        assert result.outcome == "kept"
-        assert ATTACHED not in server.sources
-
-    async def test_a_preview_reports_without_writing(self) -> None:
-        server = FakeServer()
-        server.add(UNATTACHED, "body")
-        result = await am.import_one(server.client(), _item(_memory()), apply=False)
-        assert result.outcome == "relinked"
-        assert server.records == 0
-        assert server.state(UNATTACHED) == "active"
-
-    async def test_a_server_error_is_reported_as_a_failure(self) -> None:
-        client = FakeServer().client()
-        client.memory_blame = AsyncMock(side_effect=SibylClientError("boom", status_code=500))
-        result = await am.import_one(client, _item(_memory()), apply=True)
-        assert result.outcome == "failed"
-        assert "boom" in result.detail
+    def correct(self, row: Row, action: str, **kwargs: Any) -> None:
+        if action == "supersede":
+            row.state, row.superseded_by = "superseded", kwargs["replacement_source_id"]
+        elif action == "revise":
+            row.text = kwargs["revised_content"]
+        elif action == "restore":
+            row.state, row.flags, row.superseded_by = "active", (), None
+        elif action in {"hidden", "sensitive", "redacted"}:
+            row.flags = (*row.flags, action)
+        else:
+            row.state = action
+        row.revision += 1
 
 
-class TestPathResolution:
-    def test_project_and_context_resolve_for_any_path(self, tmp_path: Path) -> None:
-        repo = tmp_path / "repo"
-        (repo / "sub").mkdir(parents=True)
-        with (
-            patch.object(config_store, "get_path_mappings", return_value={str(repo): "proj"}),
-            patch.object(
-                config_store, "get_path_context_mappings", return_value={str(repo): "team"}
-            ),
-        ):
-            assert config_store.resolve_project_for_path(repo / "sub") == "proj"
-            assert config_store.resolve_context_for_path(repo / "sub") == "team"
-            assert config_store.resolve_project_for_path(tmp_path) is None
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _payload(output: str) -> dict[str, Any]:
@@ -708,56 +534,1121 @@ class _FakeClientContext:
         return None
 
 
-class TestCommand:
-    def _run(self, tmp_path: Path, client: MagicMock, *args: str) -> Any:
-        claude_home, _ = _claude_home(tmp_path)
-        codex_home = _codex_home(tmp_path)
-        client.explore = AsyncMock(return_value={"entities": [{"id": "project_1"}]})
-        client._request = AsyncMock(return_value={"user": {"id": OWNER}})
+class Machine:
+    """One person's memory files and links, imported through the real command."""
+
+    def __init__(self, home: Path) -> None:
+        self.server = FakeServer()
+        self.claude = home / ".claude"
+        self.claude_config = home / ".claude.json"
+        self.codex = home / ".codex"
+        self.links: dict[str, str] = {}
+        self.pins: dict[str, str] = {}
+        self.share = False
+        self.client = self.server.client()
+
+    def note(self, text: str = "body", *, name: str = "note", memory_type: str = "project") -> Path:
+        folder = self.claude / "projects" / am.claude_slug(REPO) / "memory"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.claude_config.write_text(json.dumps({"projects": {REPO: {}}}))
+        file = folder / f"{name}.md"
+        file.write_text(f"---\nname: {name}\nmetadata:\n  type: {memory_type}\n---\n\n{text}\n")
+        return file
+
+    def session(self, folder: str, stem: str, body: str = "body", **kwargs: Any) -> Path:
+        return _write_session(self.codex, folder, stem, body=body, **kwargs)
+
+    @contextmanager
+    def connected(self) -> Iterator[None]:
+        """Point the command at this machine's links and a fresh connection."""
+        self.client = self.server.client()
         with (
-            patch("sibyl_cli.ingest.get_client", return_value=_FakeClientContext(client)),
+            patch("sibyl_cli.ingest.get_client", return_value=_FakeClientContext(self.client)),
             patch("sibyl_cli.ingest.resolve_client_context_name", return_value="team"),
-            patch.object(config_store, "get_path_mappings", return_value={REPO: "project_1"}),
-            patch.object(config_store, "get_path_context_mappings", return_value={}),
+            patch.object(config_store, "get_path_mappings", return_value=self.links),
+            patch.object(config_store, "get_path_context_mappings", return_value=self.pins),
+        ):
+            yield
+
+    def invoke(self, *args: str, answer: str | None = None) -> Any:
+        """Run the command, at a terminal when there is a question to answer."""
+        homes = ["--claude-dir", str(self.claude), "--codex-dir", str(self.codex)]
+        share = ["--share"] if self.share else []
+        terminal = SimpleNamespace(isatty=lambda: answer is not None)
+        with (
+            self.connected(),
+            patch("sibyl_cli.ingest.sys", SimpleNamespace(stdin=terminal, stdout=terminal)),
         ):
             return CliRunner().invoke(
-                app,
-                [
-                    "ingest",
-                    "memories",
-                    "--claude-dir",
-                    str(claude_home),
-                    "--codex-dir",
-                    str(codex_home),
-                    "--json",
-                    *args,
-                ],
+                app, ["ingest", "memories", *homes, *share, *args], input=answer
             )
 
-    def test_a_dry_run_previews_every_memory_and_writes_nothing(self, tmp_path: Path) -> None:
-        client = FakeServer().client()
-        result = self._run(tmp_path, client, "--dry-run")
+    def run(self, *args: str) -> dict[str, int]:
+        """Import everything, and return the outcomes that happened."""
+        result = self.invoke("--yes", "--json", *args)
+        assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+        outcomes = _payload(result.output)["outcomes"]
+        return {outcome: count for outcome, count in outcomes.items() if count}
+
+
+@pytest.fixture
+def machine(tmp_path: Path) -> Iterator[Machine]:
+    with patch.object(config_store, "config_dir", return_value=tmp_path / ".sibyl"):
+        config_store.create_context("team", "https://sibyl.example.com")
+        account = f"{OWNER} in org-1"
+        assert config_store.set_agent_memory_sync("team", "https://sibyl.example.com", account)
+        yield Machine(tmp_path)
+
+
+def _syncs() -> bool:
+    context = config_store.get_context("team")
+    assert context is not None
+    return context.syncs_agent_memories
+
+
+RETIREMENTS = [
+    "deleted",
+    "archived",
+    "contested",
+    "superseded",
+    "hidden",
+    "sensitive",
+    "redacted",
+]
+
+
+def _retire(server: FakeServer, row: Row, how: str) -> None:
+    """Take a copy out of recall the way a person would."""
+    if how == "superseded":
+        note = server.add("cli:manual", "a better note")
+        server.correct(row, "supersede", replacement_source_id=note.id)
+    else:
+        server.correct(row, how)
+
+
+def _stored(server: FakeServer) -> am.Stored:
+    return asyncio.run(am.read_stored(server.client()))
+
+
+def _plan(
+    memories: list[am.AgentMemory], *, stored: am.Stored | None = None, **kwargs: Any
+) -> am.ImportPlan:
+    defaults: dict[str, Any] = {
+        "target_context": "team",
+        "known_projects": {"project_1"},
+        "share": False,
+        "project_for_path": lambda path: "project_1",
+        "context_for_path": lambda path: None,
+    }
+    defaults.update(kwargs)
+    return am.build_plan(memories, stored=stored or am.Stored(OWNER), **defaults)
+
+
+class TestPlan:
+    def test_a_linked_repo_attaches_its_project_privately(self) -> None:
+        item = _plan([_memory()]).imports[0]
+        assert item.project_id == "project_1"
+        assert item.scope == "private"
+        assert item.source_id == _memory().source_id(OWNER, "project_1")
+        assert item.outcome == "created"
+
+    def test_share_makes_only_project_memories_visible(self) -> None:
+        plan = _plan([_memory(), _memory(repo=None, title="Loose")], share=True)
+        scopes = {item.memory.title: item.scope for item in plan.imports}
+        assert scopes == {"Note": "project", "Loose": "private"}
+
+    def test_a_repo_pinned_to_another_context_is_left_for_that_server(self) -> None:
+        plan = _plan([_memory()], context_for_path=lambda path: "personal")
+        assert plan.imports == []
+        assert plan.elsewhere == {"personal": 1}
+
+    def test_a_personal_memory_still_follows_its_repository_pin(self) -> None:
+        # Private on another server is still a copy there.
+        plan = _plan([_memory(memory_type="user")], context_for_path=lambda path: "personal")
+        assert plan.imports == []
+        assert plan.elsewhere == {"personal": 1}
+
+    def test_a_repo_pinned_to_the_target_context_imports(self) -> None:
+        plan = _plan([_memory()], context_for_path=lambda path: "team")
+        assert len(plan.imports) == 1
+
+    def test_a_project_the_server_does_not_know_attaches_nothing(self) -> None:
+        assert _plan([_memory()], known_projects=set()).imports[0].project_id is None
+
+    def test_personal_memories_never_attach_or_share(self) -> None:
+        item = _plan([_memory(memory_type="user")], share=True).imports[0]
+        assert item.project_id is None
+        assert item.scope == "private"
+
+    def test_the_same_file_twice_plans_one_import(self) -> None:
+        assert len(_plan([_memory(), _memory()]).imports) == 1
+
+    def test_two_people_never_share_a_source_id(self) -> None:
+        # Every Codex profile sits at the same relative path.
+        memory = _memory(repo=None)
+        assert memory.source_id("alice", None) != memory.source_id("bob", None)
+
+    def test_asking_for_an_agent_twice_discovers_it_once(self, tmp_path: Path) -> None:
+        found = am.discover(
+            [am.CODEX, am.CODEX],
+            claude_home=tmp_path / "none",
+            claude_config=tmp_path / "none.json",
+            codex_home=_codex_home(tmp_path),
+        )
+        assert len(found.memories) == 2
+
+
+class TestOneCopyPerFile:
+    """Whatever the server holds for a file, a run leaves one current copy of it."""
+
+    def test_a_new_memory_is_stored_raw_with_its_source_and_kind(self, machine: Machine) -> None:
+        machine.note("Use the devbox.", memory_type="feedback")
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"created": 1}
+        kwargs = machine.client.remember_raw_memory.await_args.kwargs
+        assert kwargs["raw_content"] == "Use the devbox."
+        assert kwargs["memory_scope"] == "private"
+        assert kwargs["scope_key"] is None
+        assert kwargs["capture_surface"] == am.CAPTURE_SURFACE
+        metadata = kwargs["metadata"]
+        assert metadata["remember_kind"] == "rule"
+        assert metadata["project_id"] == "project_1"
+        assert metadata["capture_mode"] == "import"
+        assert metadata["agent_memory"]["type"] == "feedback"
+
+    def test_a_shared_memory_is_scoped_to_its_project(self, machine: Machine) -> None:
+        machine.note()
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        assert machine.run() == {"created": 1}
+        kwargs = machine.client.remember_raw_memory.await_args.kwargs
+        assert (kwargs["memory_scope"], kwargs["scope_key"]) == ("project", "project_1")
+
+    def test_a_changed_memory_is_revised_in_place(self, machine: Machine) -> None:
+        machine.note("old")
+        assert machine.run() == {"created": 1}
+        machine.note("new")
+        assert machine.run() == {"updated": 1}
+        [row] = machine.server.rows.values()
+        assert (row.text, row.revision) == ("new", 2)
+
+    def test_linking_a_repository_attaches_its_memory(self, machine: Machine) -> None:
+        machine.note()
+        machine.run()
+        [unattached] = machine.server.active()
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"relinked": 1}
+        [attached] = machine.server.active()
+        assert attached.project == "project_1"
+        assert unattached.superseded_by == attached.id
+
+    def test_a_repository_that_moves_to_another_project_keeps_one_copy(
+        self, machine: Machine
+    ) -> None:
+        machine.note()
+        for project in ("project_1", "project_2", "project_3"):
+            machine.links[REPO] = project
+            machine.run()
+            assert [row.project for row in machine.server.active()] == [project]
+
+    def test_moving_back_brings_back_the_copy_the_move_replaced(self, machine: Machine) -> None:
+        machine.note("first")
+        machine.links[REPO] = "project_1"
+        machine.run()
+        machine.links[REPO] = "project_2"
+        machine.run()
+        machine.note("edited since")
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"relinked": 1}
+        [row] = machine.server.active()
+        assert (row.project, row.text) == ("project_1", "edited since")
+        assert len(machine.server.rows) == 2
+
+    def test_unlinking_a_repository_detaches_its_memory(self, machine: Machine) -> None:
+        machine.note()
+        for links in ({}, {REPO: "project_1"}, {}):
+            machine.links = links
+            machine.run()
+        assert [row.project for row in machine.server.active()] == [None]
+        assert len(machine.server.rows) == 2
+
+    def test_a_memory_that_stops_being_personal_attaches(self, machine: Machine) -> None:
+        machine.links[REPO] = "project_1"
+        machine.note(memory_type="user")
+        machine.run()
+        assert [row.project for row in machine.server.active()] == [None]
+        machine.note(memory_type="project")
+        assert machine.run("--sync") == {"relinked": 1}
+        assert [row.project for row in machine.server.active()] == ["project_1"]
+
+    @pytest.mark.parametrize("linked", [False, True], ids=["in place", "after linking"])
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    def test_a_copy_someone_took_out_of_recall_is_left_as_it_is(
+        self, machine: Machine, how: str, linked: bool
+    ) -> None:
+        machine.note("old")
+        machine.run()
+        [row] = machine.server.rows.values()
+        _retire(machine.server, row, how)
+        before = machine.server.snapshot()
+        machine.note("new")
+        if linked:
+            machine.links[REPO] = "project_1"
+        [item] = _import_directly(machine).outcomes()
+        assert (item.outcome, item.detail) == ("kept", f"{how} in Sibyl; left as it is")
+        assert machine.server.rows == before
+
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    def test_a_retired_copy_beside_a_current_one_stops_the_import_too(
+        self, machine: Machine, how: str
+    ) -> None:
+        machine.note("old")
+        machine.run()
+        [unattached] = machine.server.active()
+        machine.links[REPO] = "project_1"
+        machine.run()
+        machine.server.correct(unattached, "restore")
+        _retire(machine.server, unattached, how)
+        before = machine.server.snapshot()
+        machine.note("new")
+        assert machine.run() == {"kept": 1}
+        assert machine.server.rows == before
+
+    @pytest.mark.parametrize("how", ["deleted", "contested"])
+    def test_an_earlier_copy_that_is_restored_later_is_replaced_then(
+        self, machine: Machine, how: str
+    ) -> None:
+        machine.note()
+        machine.run()
+        [unattached] = machine.server.active()
+        machine.links[REPO] = "project_1"
+        # The import stops between storing the attached copy and replacing this one.
+        machine.server.failing[unattached.id] = TIMED_OUT
+        assert machine.run() == {"failed": 1}
+        machine.server.failing.clear()
+        machine.server.correct(unattached, how)
+        assert machine.run("--sync") == {"kept": 1}
+        machine.server.correct(unattached, "restore")
+        assert machine.run("--sync") == {"relinked": 1}
+        assert [row.project for row in machine.server.active()] == ["project_1"]
+
+    def test_a_private_run_never_changes_a_shared_copy(self, machine: Machine) -> None:
+        machine.note("old")
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        machine.run()
+        before = machine.server.snapshot()
+        machine.share = False
+        machine.note("something private")
+        assert machine.run() == {"kept": 1}
+        machine.links[REPO] = "project_2"
+        assert machine.run() == {"kept": 1}
+        assert machine.server.rows == before
+
+    def test_sharing_attaches_a_private_copy_that_had_no_project(self, machine: Machine) -> None:
+        machine.note()
+        machine.run()
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        assert machine.run() == {"relinked": 1}
+        [row] = machine.server.active()
+        assert (row.scope, row.project) == ("project", "project_1")
+
+    def test_sharing_keeps_a_copy_already_in_the_project_private(self, machine: Machine) -> None:
+        machine.note("old")
+        machine.links[REPO] = "project_1"
+        machine.run()
+        machine.share = True
+        assert machine.run() == {"unchanged": 1}
+        machine.note("new")
+        assert machine.run() == {"updated": 1}
+        [row] = machine.server.rows.values()
+        assert (row.scope, row.text) == ("private", "new")
+
+    @pytest.mark.parametrize("share", [True, False], ids=["shared runs", "private runs"])
+    def test_moving_back_under_share_leaves_one_private_copy_every_run_can_update(
+        self, machine: Machine, share: bool
+    ) -> None:
+        machine.note("old")
+        machine.links[REPO] = "project_1"
+        machine.run()
+        machine.share = True
+        machine.links[REPO] = "project_2"
+        assert machine.run() == {"relinked": 1}
+        [moved] = machine.server.active()
+        assert (moved.scope, moved.project) == ("project", "project_2")
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"relinked": 1}
+        [back] = machine.server.active()
+        assert (back.scope, back.project) == ("private", "project_1")
+        machine.share = share
+        machine.note("new")
+        assert machine.run() == {"updated": 1}
+        assert machine.server.active() == [back]
+
+    def test_a_private_run_never_brings_back_a_shared_copy(self, machine: Machine) -> None:
+        machine.note()
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        machine.run()
+        [shared] = machine.server.rows.values()
+        private = machine.server.add(_source_id(machine, "project_2"), origin=shared.origin)
+        machine.server.correct(shared, "supersede", replacement_source_id=private.id)
+        machine.share = False
+        before = machine.server.snapshot()
+        assert machine.run() == {"kept": 1}
+        assert machine.server.rows == before
+
+    def test_a_copy_this_credential_cannot_read_is_left_as_it_is(self, machine: Machine) -> None:
+        machine.note("old")
+        machine.run()
+        [row] = machine.server.rows.values()
+        row.readable = False
+        machine.note("new")
+        assert machine.run() == {"kept": 1}
+        assert row.text == "old"
+
+    def test_losing_access_to_a_project_it_left_does_not_stop_a_file(
+        self, machine: Machine
+    ) -> None:
+        machine.note("old")
+        for project in ("project_1", "project_2"):
+            machine.links[REPO] = project
+            machine.run()
+        machine.server.at(_source_id(machine, "project_1")).readable = False
+        machine.note("new")
+        assert machine.run() == {"updated": 1}
+
+    def test_a_copy_migrated_from_another_server_is_recognized(self, machine: Machine) -> None:
+        # It arrives under the source ID the other server's user ID made, and
+        # attached to this server's project.
+        machine.note()
+        machine.run()
+        [elsewhere] = machine.server.rows.values()
+        machine.server = FakeServer()
+        source_id = elsewhere.source_id.replace(elsewhere.source_id.split(":")[1], "0123456789ab")
+        migrated = machine.server.add(
+            source_id, "old", scope="project", project="project_1", origin=elsewhere.origin
+        )
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"kept": 1}
+        machine.share = True
+        assert machine.run() == {"updated": 1}
+        assert machine.server.active() == [migrated]
+
+    def test_another_person_or_organization_starts_from_nothing(self, machine: Machine) -> None:
+        machine.note()
+        machine.run()
+        machine.server.user = "user-2"
+        assert machine.run() == {"created": 1}
+        assert [row.user for row in machine.server.active()] == [OWNER, "user-2"]
+        machine.server = FakeServer()
+        assert machine.run() == {"created": 1}
+
+
+def _source_id(machine: Machine, project: str | None) -> str:
+    """The ID this machine's one note has when attached to ``project``."""
+    [memory] = am.discover_claude_code(machine.claude, machine.claude_config).memories
+    return memory.source_id(machine.server.user, project)
+
+
+class TestCodexCopies:
+    """A session is one memory, whichever folder or file name it came from."""
+
+    def test_sessions_stored_from_the_old_folder_are_revised_from_the_new_one(
+        self, machine: Machine
+    ) -> None:
+        old = [
+            machine.session("memories", f"{OLD_FILE}-{n}", f"old {n}", thread=f"thread-{n}")
+            for n in range(18)
+        ]
+        assert machine.run() == {"created": 18}
+        stored = {row.id: row.source_id for row in machine.server.rows.values()}
+        # The person switched before any import saw a session in both folders.
+        for n, file in enumerate(old):
+            file.unlink()
+            machine.session("memories_v2", f"{NEW_FILE}-{n}", f"new {n}", thread=f"thread-{n}")
+        assert machine.run() == {"updated": 18}
+        assert {row.id: row.source_id for row in machine.server.active()} == stored
+        assert sorted(row.text for row in machine.server.active()) == sorted(
+            f"new {n}" for n in range(18)
+        )
+
+    def test_a_session_survives_its_file_moving_between_folders(self, machine: Machine) -> None:
+        old = machine.session("memories", OLD_FILE, "one")
+        machine.run("--sync")
+        new = machine.session("memories_v2", NEW_FILE, "two")
+        assert machine.run("--sync") == {"updated": 1}
+        old.unlink()
+        assert machine.run("--sync") == {"unchanged": 1}
+        machine.session("memories", OLD_FILE, "one")
+        assert machine.run("--sync") == {"unchanged": 1}
+        machine.session("memories", OLD_FILE, "one").unlink()
+        machine.session("memories_v2", NEW_FILE, "three")
+        assert machine.run("--sync") == {"updated": 1}
+        new.unlink()
+        later = "2026-10-30T00:00:00+00:00"
+        machine.session("memories_v2", "2026-10-19T22-58-16-aB3d-renamed", "four", updated=later)
+        assert machine.run("--sync") == {"updated": 1}
+        assert [row.text for row in machine.server.rows.values()] == ["four"]
+
+    @pytest.mark.parametrize("seen_together", [True, False])
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    def test_a_retired_session_stays_retired_in_the_new_folder(
+        self, machine: Machine, how: str, seen_together: bool
+    ) -> None:
+        old = machine.session("memories", OLD_FILE)
+        machine.run()
+        [row] = machine.server.rows.values()
+        _retire(machine.server, row, how)
+        before = machine.server.snapshot()
+        machine.session("memories_v2", NEW_FILE)
+        if seen_together:
+            assert machine.run() == {"kept": 1}
+        old.unlink()
+        assert machine.run() == {"kept": 1}
+        assert machine.server.rows == before
+
+    def test_a_shared_session_is_not_replaced_by_a_private_one(self, machine: Machine) -> None:
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        machine.session("memories_v2", NEW_FILE)
+        machine.run()
+        before = machine.server.snapshot()
+        machine.session("memories", OLD_FILE)
+        machine.share = False
+        assert machine.run() == {"kept": 1}
+        assert machine.server.rows == before
+
+    def test_summaries_that_were_stored_separately_become_one(self, machine: Machine) -> None:
+        # Earlier versions stored each of a thread's summaries on its own.
+        for number, stem in enumerate((OLD_FILE, LATER_OLD_FILE)):
+            memory = replace(
+                _memory(), agent=am.CODEX, relative=f"memories/rollout_summaries/{stem}.md"
+            )
+            machine.server.add(
+                memory.source_id(OWNER, None),
+                f"summary {number}",
+                origin={"agent": "codex", "thread_id": THREAD},
+            )
+        machine.session("memories", OLD_FILE, "summary 0")
+        machine.session(
+            "memories", LATER_OLD_FILE, "summary 1", updated="2026-10-20T00:00:00+00:00"
+        )
+        machine.session("memories_v2", NEW_FILE, "newest", updated="2026-10-21T00:00:00+00:00")
+        assert machine.run() == {"relinked": 1}
+        assert [row.text for row in machine.server.active()] == ["newest"]
+        assert len(machine.server.rows) == 2
+
+    @staticmethod
+    def _stored_twice(machine: Machine) -> None:
+        """One session under two file names, as earlier versions stored it."""
+        for name in ("one", "two"):
+            machine.session("memories", f"2026-01-01T00-00-00-aaaa-{name}", thread=f"thread-{name}")
+        machine.run()
+        for row in machine.server.rows.values():
+            row.origin["thread_id"] = "thread-a"
+        shutil.rmtree(machine.codex)
+
+    def test_sharing_reconciles_summaries_that_were_stored_privately(
+        self, machine: Machine
+    ) -> None:
+        machine.links["/work/acme"] = "project_1"
+        self._stored_twice(machine)
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", thread="thread-a")
+        machine.share = True
+        assert machine.run() == {"relinked": 1}
+        assert [row.scope for row in machine.server.active()] == ["private"]
+
+    def test_sharing_never_puts_a_shared_copy_back_over_a_private_one(
+        self, machine: Machine
+    ) -> None:
+        machine.links["/work/acme"] = "project_1"
+        self._stored_twice(machine)
+        shared, private = machine.server.rows.values()
+        shared.scope = "project"
+        machine.server.correct(shared, "supersede", replacement_source_id=private.id)
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", "new", thread="thread-a")
+        machine.share = True
+        assert machine.run() == {"updated": 1}
+        assert machine.server.active() == [private]
+
+    def test_two_imports_that_find_different_files_keep_the_same_copy(
+        self, machine: Machine, tmp_path: Path
+    ) -> None:
+        self._stored_twice(machine)
+        other = Machine(tmp_path / "other")
+        other.server = machine.server
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", thread="thread-a")
+        other.session("memories", "2026-01-01T00-00-00-aaaa-two", thread="thread-a")
+
+        async def both() -> None:
+            client = machine.server.client()
+            jobs = [
+                await am.plan_memory_import(
+                    client,
+                    agents=[am.CODEX],
+                    claude_home=each.claude,
+                    claude_config=each.claude_config,
+                    codex_home=each.codex,
+                    target_context="team",
+                    share=False,
+                )
+                for each in (machine, other)
+            ]
+            await asyncio.gather(*(am.apply_memory_import(client, job) for job in jobs))
+
+        with machine.connected():
+            asyncio.run(both())
+        assert len(machine.server.active()) == 1
+
+    def test_a_session_whose_repository_moves_keeps_one_copy(self, machine: Machine) -> None:
+        machine.session("memories_v2", NEW_FILE)
+        for project in ("project_1", "project_2"):
+            machine.links[REPO] = project
+            machine.run()
+        assert [row.project for row in machine.server.active()] == ["project_2"]
+
+    def test_the_profile_keeps_its_memory_when_the_new_folder_has_one(
+        self, machine: Machine
+    ) -> None:
+        _write_profile(machine.codex, "memories", "old profile")
+        machine.run()
+        new = _write_profile(machine.codex, "memories_v2", "new profile")
+        assert machine.run() == {"updated": 1}
+        new.unlink()
+        assert machine.run() == {"updated": 1}
+        [row] = machine.server.rows.values()
+        assert (row.source_id, row.text) == (PROFILE_ID, "old profile")
+
+
+class TestWrites:
+    """Two writers, or a write whose reply never came, still leave one record."""
+
+    @staticmethod
+    def _import(server: FakeServer, *contents: str) -> list[am.PlannedImport]:
+        """Plan each version of one file, then send them all at once."""
+        plans = [
+            _plan([_memory(content=content)], stored=_stored(server), known_projects=set())
+            for content in contents
+        ]
+
+        async def race() -> list[list[am.PlannedImport]]:
+            return await asyncio.gather(
+                *(am.run_imports(server.client(), plan.imports) for plan in plans)
+            )
+
+        return [item for items in asyncio.run(race()) for item in items]
+
+    @staticmethod
+    def _keys(content: str = "body") -> Iterator[str]:
+        return am._capture_keys(_plan([_memory(content=content)], known_projects=set()).imports[0])
+
+    def test_racing_imports_of_one_file_land_one_record(self) -> None:
+        server = FakeServer()
+        assert [item.outcome for item in self._import(server, "body", "body")] == ["created"] * 2
+        assert len(server.rows) == 1
+
+    @pytest.mark.parametrize("burned", [False, True])
+    def test_racing_imports_of_two_versions_land_one_record(self, burned: bool) -> None:
+        server = FakeServer()
+        if burned:
+            server.burned.add(next(self._keys()))
+        items = self._import(server, "old", "new")
+        assert sorted(item.outcome for item in items) == ["created", "failed"]
+        assert ["run the import again" in item.detail for item in items].count(True) == 1
+        assert len(server.rows) == 1
+        assert list(self._keys("old")) == list(self._keys("new"))
+
+    def test_two_revisions_of_one_copy_do_not_overwrite_each_other(self) -> None:
+        server = FakeServer()
+        self._import(server, "body")
+        items = self._import(server, "mine", "theirs")
+        assert sorted(item.outcome for item in items) == ["failed", "updated"]
+        assert [row.revision for row in server.rows.values()] == [2]
+
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    @pytest.mark.parametrize("back", [False, True], ids=["new project", "moving back"])
+    def test_a_memory_retired_while_the_question_was_open_stays_retired(
+        self, machine: Machine, how: str, back: bool
+    ) -> None:
+        machine.note()
+        machine.run()
+        if back:
+            machine.links[REPO] = "project_1"
+            machine.run()
+            del machine.links[REPO]
+        else:
+            machine.links[REPO] = "project_1"
+        [current] = machine.server.active()
+
+        def retire_then_agree(*_: Any, **__: Any) -> bool:
+            _retire(machine.server, current, how)
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=retire_then_agree):
+            result = machine.invoke(answer="")
+        assert result.exit_code == 1
+        assert "changed in Sibyl since; run the import again" in " ".join(result.output.split())
+        assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
+        assert machine.run() == {"kept": 1}
+
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    def test_a_first_import_brings_nothing_back_that_was_retired_meanwhile(
+        self, machine: Machine, how: str
+    ) -> None:
+        machine.session("memories", OLD_FILE)
+
+        def import_elsewhere_and_retire(*_: Any, **__: Any) -> bool:
+            # The same session, imported under the name Codex gave it later.
+            origin = {"agent": "codex", "file": NEW_FILE, "thread_id": THREAD}
+            source_id = f"agent-memory:{OWNER}:codex:{NEW_FILE}:unlinked"
+            _retire(machine.server, machine.server.add(source_id, origin=origin), how)
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=import_elsewhere_and_retire):
+            result = machine.invoke(answer="")
+        assert result.exit_code == 1
+        assert "changed in Sibyl since; run the import again" in " ".join(result.output.split())
+        assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
+
+    def test_changes_waiting_on_this_machine_land_before_the_import_plans(
+        self, machine: Machine
+    ) -> None:
+        machine.note()
+        machine.run()
+        [row] = machine.server.rows.values()
+        machine.links[REPO] = "project_1"
+        machine.server.waiting.append(lambda: _retire(machine.server, row, "hidden"))
+        assert machine.run() == {"kept": 1}
+        assert len(machine.server.rows) == 1
+
+    def test_a_create_whose_reply_was_lost_is_not_repeated(self, machine: Machine) -> None:
+        machine.note()
+        machine.server.failing["Note"] = TIMED_OUT
+        machine.server.lands = True
+        assert machine.run() == {"failed": 1}
+        machine.server.failing.clear()
+        assert machine.run() == {"unchanged": 1}
+        assert len(machine.server.rows) == 1
+
+    def test_an_edit_whose_reply_was_lost_can_be_taken_back(self, machine: Machine) -> None:
+        machine.note("first")
+        machine.run()
+        [row] = machine.server.rows.values()
+        machine.server.failing[row.id] = TIMED_OUT
+        machine.server.lands = True
+        machine.note("second")
+        assert machine.run("--sync") == {"failed": 1}
+        machine.server.failing.clear()
+        machine.note("first")
+        assert machine.run("--sync") == {"updated": 1}
+        assert row.text == "first"
+
+    def test_a_reservation_whose_write_landed_counts_as_created(self) -> None:
+        server = FakeServer()
+        plan = _plan([_memory()], stored=_stored(server), known_projects=set())
+        server.burned.add(next(self._keys()))
+        client = server.client()
+        answer = client.remember_raw_memory.side_effect
+
+        async def store_and_stop(**kwargs: Any) -> dict[str, Any]:
+            # The server stored it and stopped before it could save the receipt.
+            server.add(kwargs["source_id"])
+            return await answer(**kwargs)
+
+        client.remember_raw_memory.side_effect = store_and_stop
+        [item] = asyncio.run(am.run_imports(client, plan.imports))
+        assert item.outcome == "created"
+        assert len(server.rows) == 1
+
+    def test_a_reservation_that_never_wrote_does_not_strand_the_file(self) -> None:
+        server = FakeServer()
+        server.burned.add(next(self._keys()))
+        assert [item.outcome for item in self._import(server, "body")] == ["created"]
+        assert len(server.rows) == 1
+
+    def test_a_purged_memory_can_be_imported_again_and_again(self) -> None:
+        # The receipt outlives the memory, and replaying it stores nothing.
+        server = FakeServer()
+        for round_ in range(20):
+            assert [item.outcome for item in self._import(server, "body")] == ["created"], round_
+            assert len(server.rows) == 1
+            server.rows.clear()
+
+    def test_a_write_still_in_progress_is_never_raced_with_another_key(self) -> None:
+        server = FakeServer()
+        server.in_progress.add(next(self._keys()))
+        [item] = self._import(server, "body")
+        assert item.outcome == "failed"
+        assert "run the import again" in item.detail
+        assert server.rows == {}
+
+    @pytest.mark.parametrize("action", ["revise", "supersede", "restore"])
+    def test_a_refused_correction_is_a_failure_not_a_success(
+        self, machine: Machine, action: str
+    ) -> None:
+        machine.note("old")
+        for project in ("project_1", "project_2"):
+            machine.links[REPO] = project
+            machine.run()
+        machine.note("new")
+        if action != "revise":
+            machine.links[REPO] = "project_1"
+        machine.server.refuse.add(action)
+        result = machine.invoke("--yes", "--json")
+        assert result.exit_code == 1
+        [failure] = _payload(result.output)["failures"]
+        assert f"{action} on " in failure["error"]
+        assert "not applied: refused" in failure["error"]
+
+
+class TestRunStops:
+    """A background sync must not outlive the server it is talking to."""
+
+    @staticmethod
+    def _files(machine: Machine, count: int = 40) -> None:
+        for number in range(count):
+            machine.note(f"note {number}", name=f"note-{number:02}")
+
+    def test_no_answer_to_the_listing_ends_the_run(self, machine: Machine) -> None:
+        self._files(machine)
+        with patch.object(machine.server, "client", return_value=_dead_client()):
+            result = machine.invoke("--yes")
+        assert result.exit_code == 1
+        assert "timed out" in result.output
+        assert machine.server.writes == []
+
+    @pytest.mark.parametrize("failure", [TIMED_OUT, DROPPED], ids=["timed out", "dropped"])
+    def test_a_server_that_stops_answering_gets_four_writes(
+        self, machine: Machine, failure: SibylClientError
+    ) -> None:
+        self._files(machine)
+        machine.server.failing = {f"Note {number:02}": failure for number in range(40)}
+        assert machine.run("--sync") == {"failed": 40}
+        assert len(machine.server.writes) == 4
+        machine.server.failing.clear()
+        assert machine.run("--sync") == {"created": 40}
+
+    @pytest.mark.parametrize("failure", [TIMED_OUT, DROPPED], ids=["timed out", "dropped"])
+    def test_up_to_three_files_without_an_answer_cost_only_themselves(
+        self, machine: Machine, failure: SibylClientError
+    ) -> None:
+        self._files(machine)
+        machine.server.failing = {f"Note {number:02}": failure for number in (0, 1, 39)}
+        assert machine.run() == {"failed": 3, "created": 37}
+
+    def test_files_that_never_get_an_answer_do_not_starve_the_others(
+        self, machine: Machine
+    ) -> None:
+        self._files(machine, 20)
+        machine.server.failing = {f"Note {number:02}": TIMED_OUT for number in range(5, 9)}
+        for _ in range(60):
+            machine.run("--sync")
+            if len(machine.server.rows) == 16:
+                break
+        assert len(machine.server.rows) == 16
+
+    @pytest.mark.parametrize("failure", [SIGNED_OUT, NOT_RENEWED], ids=["rejected", "not renewed"])
+    def test_a_rejected_sign_in_stops_the_writes(
+        self, machine: Machine, failure: SibylClientError
+    ) -> None:
+        self._files(machine)
+        machine.server.failing = {f"Note {number:02}": failure for number in range(40)}
+        assert machine.run("--sync") == {"failed": 40}
+        assert len(machine.server.writes) <= 4
+
+    def test_errors_the_server_answers_with_never_stop_the_run(self, machine: Machine) -> None:
+        self._files(machine)
+        boom = SibylClientError("boom", status_code=500)
+        machine.server.failing = {f"Note {number:02}": boom for number in range(39)}
+        assert machine.run() == {"failed": 39, "created": 1}
+
+
+def _dead_client() -> MagicMock:
+    client = MagicMock()
+    client.list_agent_memories = AsyncMock(side_effect=TIMED_OUT)
+    client.explore = AsyncMock(side_effect=TIMED_OUT)
+    return client
+
+
+class History:
+    """Random days in one person's life with two agents, folders and projects."""
+
+    THREADS = ("thread-a", "thread-b")
+    PROJECTS = (None, "project_1", "project_2")
+
+    def __init__(self, machine: Machine, seed: int) -> None:
+        self.machine = machine
+        self.random = random.Random(seed)
+        self.clock = datetime(2026, 1, 1, tzinfo=UTC)
+        self.steps: list[str] = []
+        self.words = 0
+
+    def text(self) -> str:
+        self.words += 1
+        return f"words {self.words if self.random.random() < 0.7 else self.random.randrange(4)}"
+
+    def step(self) -> None:
+        name = self.random.choices(
+            ["note", "session", "profile", "prune", "link", "retire", "restore", "share"],
+            [4, 6, 2, 3, 5, 1, 2, 1],
+        )[0]
+        self.steps.append(name)
+        getattr(self, f"_{name}")()
+
+    def _note(self) -> None:
+        self.machine.note(self.text(), memory_type=self.random.choice(["project", "user"]))
+
+    def _session(self) -> None:
+        self.clock += timedelta(hours=self.random.choice([0, 1]))
+        thread = self.random.choice(self.THREADS)
+        self.machine.session(
+            self.random.choice(["memories", "memories_v2"]),
+            f"2026-01-01T00-00-00-{thread[-1] * 4}-{self.random.choice(['one', 'two'])}",
+            self.text(),
+            thread=thread,
+            updated=self.clock.isoformat(),
+        )
+
+    def _profile(self) -> None:
+        folder = self.random.choice(["memories", "memories_v2"])
+        _write_profile(self.machine.codex, folder, self.text())
+
+    def _prune(self) -> None:
+        folder = self.random.choice(["memories", "memories_v2"])
+        shutil.rmtree(self.machine.codex / folder, ignore_errors=True)
+
+    def _link(self) -> None:
+        project = self.random.choice(self.PROJECTS)
+        self.machine.links = {REPO: project} if project else {}
+
+    def _retire(self) -> None:
+        if rows := [row for row in self.machine.server.rows.values() if row.origin]:
+            _retire(self.machine.server, self.random.choice(rows), self.random.choice(RETIREMENTS))
+
+    def _restore(self) -> None:
+        # Someone undoes a retirement, or brings back a copy a move had replaced.
+        rows = [row for row in self.machine.server.rows.values() if not row.recallable]
+        if rows:
+            self.machine.server.correct(self.random.choice(rows), "restore")
+
+    def _share(self) -> None:
+        self.machine.share = not self.machine.share
+
+    def lose_replies(self) -> None:
+        """Let some of the next run's writes land, or not, without an answer."""
+        server = self.machine.server
+        server.lands = self.random.random() < 0.5
+        titles = ("Note", "Codex user profile", *(row for row in server.rows))
+        chosen = self.random.sample(titles, k=self.random.randint(0, min(3, len(titles))))
+        server.failing = dict.fromkeys(chosen, TIMED_OUT)
+
+    def interrupt(self) -> None:
+        """Import, while someone retires or restores a copy before it is agreed to."""
+        server = self.machine.server
+        agreed: dict[str, Row] = {}
+
+        def change_then_agree(_job: am.MemoryImport) -> bool:
+            self.random.choice([self._retire, self._retire, self._restore])()
+            agreed.update(server.snapshot())
+            return True
+
+        if not _import_directly(self.machine, change_then_agree) or not agreed:
+            return
+        for file, rows in _files(server).items():
+            if _retired([agreed[row.id] for row in rows if row.id in agreed]):
+                back = [
+                    row.id
+                    for row in rows
+                    if row.recallable and (row.id not in agreed or not agreed[row.id].recallable)
+                ]
+                assert back == [], (file, self.steps)
+
+
+def _files(server: FakeServer) -> dict[str, list[Row]]:
+    files: dict[str, list[Row]] = {}
+    for row in server.rows.values():
+        if row.origin:
+            files.setdefault(_file_of(row), []).append(row)
+    return files
+
+
+def _file_of(row: Row) -> str:
+    """Which file a stored copy came from, by what the import recorded about it."""
+    return row.origin.get("thread_id") or row.origin["file"].replace("memories_v2", "memories")
+
+
+def _retired(rows: list[Row]) -> list[Row]:
+    """The copies of one file that something other than its own import retired."""
+    own = {row.id for row in rows}
+    return [
+        row
+        for row in rows
+        if row.flags
+        or (row.state != "active" and not (row.state == "superseded" and row.superseded_by in own))
+    ]
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_any_history_ends_with_one_current_copy_of_each_file(machine: Machine, seed: int) -> None:
+    """After any run: one active copy per file, nothing revived, nothing left to do.
+
+    A file is left alone only for a copy someone retired, or one that is
+    shared when the run is private, and no copy ever changes its scope.
+    """
+    history = History(machine, seed)
+    server = machine.server
+    for _ in range(12):
+        for _ in range(history.random.randint(1, 3)):
+            history.step()
+        if history.random.random() < 0.3:
+            history.steps.append("lose replies")
+            history.lose_replies()
+            _import_directly(machine)
+            server.failing = {}
+        if history.random.random() < 0.3:
+            history.steps.append("interrupt")
+            history.interrupt()
+        before = server.snapshot()
+        history.steps.append("run")
+        job = _import_directly(machine)
+        items = {
+            item.memory.thread_id or item.memory.relative: item
+            for item in (job.outcomes() if job else [])
+        }
+        files = _files(server)
+        for file, item in items.items():
+            rows = files[file]
+            assert item.outcome != "failed", history.steps
+            old = [before[row.id] for row in rows if row.id in before]
+            shared = any(row.scope == "project" for row in old)
+            assert (item.outcome == "kept") >= bool(_retired(old)), history.steps
+            if item.outcome == "kept":
+                assert _retired(old) or (shared and item.scope == "private"), history.steps
+                assert rows == old, history.steps
+                continue
+            [live] = [row for row in rows if row.state == "active"]
+            assert live.project == item.project_id, history.steps
+            was = before.get(live.id)
+            assert live.scope == (was.scope if was else item.scope), history.steps
+            if not machine.share:
+                assert not any(row.recallable and row.scope == "project" for row in old)
+        [current] = [_plan_texts(machine)]
+        for file, text in current.items():
+            if items[file].outcome != "kept":
+                assert [r.text for r in files[file] if r.state == "active"] == [text]
+
+        server.writes.clear()
+        again = _import_directly(machine)
+        assert server.writes == [], history.steps
+        assert {item.outcome for item in (again.outcomes() if again else [])} <= {
+            "unchanged",
+            "kept",
+        }
+
+
+def _import_directly(
+    machine: Machine, confirm: Callable[[am.MemoryImport], bool] = lambda _job: True
+) -> am.MemoryImport | None:
+    with machine.connected():
+        return asyncio.run(
+            ingest.run_memory_import(
+                agents=list(am.AGENTS),
+                claude_dir=machine.claude,
+                codex_dir=machine.codex,
+                share=machine.share,
+                confirm=confirm,
+            )
+        )
+
+
+def _plan_texts(machine: Machine) -> dict[str, str]:
+    """The text each file should end up stored with."""
+    found = am.discover(
+        am.AGENTS,
+        claude_home=machine.claude,
+        claude_config=machine.claude_config,
+        codex_home=machine.codex,
+    )
+    return {memory.thread_id or memory.relative: memory.content for memory in found.memories}
+
+
+class TestPathResolution:
+    def test_project_and_context_resolve_for_any_path(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        (repo / "sub").mkdir(parents=True)
+        with (
+            patch.object(config_store, "get_path_mappings", return_value={str(repo): "proj"}),
+            patch.object(
+                config_store, "get_path_context_mappings", return_value={str(repo): "team"}
+            ),
+        ):
+            assert config_store.resolve_project_for_path(repo / "sub") == "proj"
+            assert config_store.resolve_context_for_path(repo / "sub") == "team"
+            assert config_store.resolve_project_for_path(tmp_path) is None
+
+
+class TestCommand:
+    @pytest.fixture(autouse=True)
+    def _files(self, machine: Machine, tmp_path: Path) -> None:
+        _claude_home(tmp_path)
+        _codex_home(tmp_path)
+        machine.links[REPO] = "project_1"
+
+    def test_a_dry_run_previews_every_memory_and_writes_nothing(self, machine: Machine) -> None:
+        result = machine.invoke("--dry-run", "--json")
         assert result.exit_code == 0, result.output
         payload = _payload(result.output)
         assert payload["found"] == 3
         assert payload["outcomes"]["created"] == 3
         assert payload["applied"] is False
         assert payload["attached_to_projects"] == 2
-        client.remember_raw_memory.assert_not_awaited()
+        assert machine.server.writes == []
 
-    def test_a_run_imports_new_memories_and_a_rerun_changes_nothing(self, tmp_path: Path) -> None:
-        server = FakeServer()
-        result = self._run(tmp_path, server.client(), "--yes")
+    def test_a_run_imports_new_memories_and_a_rerun_changes_nothing(self, machine: Machine) -> None:
+        result = machine.invoke("--yes", "--json")
         assert result.exit_code == 0, result.output
         assert _payload(result.output)["applied"] is True
-        assert server.records == 3
-        again = self._run(tmp_path, server.client(), "--yes")
+        assert len(machine.server.rows) == 3
+        again = machine.invoke("--yes", "--json")
         assert again.exit_code == 0, again.output
         assert _payload(again.output)["outcomes"]["unchanged"] == 3
-        assert server.records == 3
+        assert _payload(again.output)["applied"] is False
 
-    def test_the_import_never_buffers_writes_and_restores_the_client(self, tmp_path: Path) -> None:
-        client = FakeServer().client()
+    @pytest.mark.parametrize("mode", ["--yes", "--sync"])
+    def test_a_run_with_nothing_new_reads_twice_and_writes_nothing(
+        self, machine: Machine, mode: str
+    ) -> None:
+        for number in range(30):
+            machine.note(f"note {number}", name=f"note-{number}")
+        machine.run(mode)
+        machine.server.writes.clear()
+        assert machine.run(mode) == {"unchanged": 33}
+        requests = [name for name, _, _ in machine.client.method_calls]
+        assert sorted(requests) == ["explore", "list_agent_memories"]
+
+    def test_nothing_to_import_asks_the_server_nothing(self, machine: Machine) -> None:
+        shutil.rmtree(machine.claude)
+        shutil.rmtree(machine.codex)
+        result = machine.invoke("--yes")
+        assert result.exit_code == 0, result.output
+        assert "No Claude Code or Codex memory files" in result.output
+        assert machine.client.method_calls == []
+
+    def test_the_summary_says_why_files_were_skipped(self, machine: Machine) -> None:
+        machine.session("memories", OLD_FILE)
+        machine.session("memories_v2", NEW_FILE)
+        result = machine.invoke("--dry-run")
+        assert result.exit_code == 0, result.output
+        assert "3 files skipped: " in result.output
+        for reason in ("1 empty", "1 symlink", f"1 {am.DUPLICATE_CODEX_COPY}"):
+            assert reason in result.output
+
+    def test_the_import_never_buffers_writes_and_restores_the_client(
+        self, machine: Machine
+    ) -> None:
+        client = machine.server.client()
         client.buffer_writes = True
         seen: list[bool] = []
         store = client.remember_raw_memory.side_effect
@@ -767,12 +1658,234 @@ class TestCommand:
             return await store(**kwargs)
 
         client.remember_raw_memory = AsyncMock(side_effect=record)
-        result = self._run(tmp_path, client, "--yes")
-        assert result.exit_code == 0, result.output
+        with patch.object(machine.server, "client", return_value=client):
+            assert machine.run() == {"created": 3}
         assert seen == [False, False, False]
         assert client.buffer_writes is True
 
-    def test_an_unknown_agent_is_refused(self, tmp_path: Path) -> None:
+    def test_an_unknown_agent_is_refused(self) -> None:
         result = CliRunner().invoke(app, ["ingest", "memories", "--from", "cursor"])
         assert result.exit_code == 1
         assert "Unknown agent" in result.output
+
+    @pytest.mark.parametrize("mode", ["--yes", "--sync"])
+    def test_a_server_without_the_listing_says_it_needs_updating(
+        self, machine: Machine, mode: str
+    ) -> None:
+        client = machine.server.client()
+        client.list_agent_memories = AsyncMock(
+            side_effect=SibylClientError("Not found", status_code=404, detail="Not Found")
+        )
+        with patch.object(machine.server, "client", return_value=client):
+            result = machine.invoke(mode)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        said = " ".join(result.output.split())
+        assert said.count("update Sibyl on the server") == (mode == "--yes")
+        assert mode == "--yes" or result.stdout == ""
+        assert machine.server.writes == []
+
+    def test_another_404_is_not_taken_for_an_old_server(self, machine: Machine) -> None:
+        client = machine.server.client()
+        client.list_agent_memories = AsyncMock(
+            side_effect=SibylClientError("gone", status_code=404, detail="Organization not found")
+        )
+        with patch.object(machine.server, "client", return_value=client):
+            result = machine.invoke("--yes")
+        assert result.exit_code == 1
+        assert "Organization not found" in result.output
+
+    def test_a_sync_does_nothing_until_the_context_keeps_memories_in_sync(
+        self, machine: Machine
+    ) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        result = machine.invoke("--sync")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert machine.client.method_calls == []
+
+    def test_a_sync_imports_without_a_word(self, machine: Machine) -> None:
+        result = machine.invoke("--sync")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert len(machine.server.rows) == 3
+        machine.server.failing["Codex user profile"] = SibylClientError("boom", status_code=500)
+        _write_profile(machine.codex, "memories", "changed")
+        [profile] = [row for row in machine.server.rows.values() if row.source_id == PROFILE_ID]
+        machine.server.failing[profile.id] = SibylClientError("boom", status_code=500)
+        failed = machine.invoke("--sync")
+        assert (failed.exit_code, failed.stdout) == (1, "")
+
+    def test_keep_synced_turns_the_sync_on_and_off(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        assert machine.run("--keep-synced") == {"created": 3}
+        assert _syncs()
+        result = machine.invoke("--no-keep-synced", "--json")
+        assert result.exit_code == 0, result.output
+        assert not _syncs()
+        assert machine.client.method_calls == []
+
+    @pytest.mark.parametrize(
+        ("answer", "stored", "kept_in_sync"),
+        [("y\n", 3, True), ("n\n", 0, False), ("", 0, False)],
+        ids=["yes", "no", "interrupted"],
+    )
+    def test_keep_synced_takes_effect_only_once_the_import_is_agreed(
+        self, machine: Machine, answer: str, stored: int, kept_in_sync: bool
+    ) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        result = machine.invoke("--keep-synced", answer=answer)
+        assert "Import 3 new and update 0 memories" in result.output
+        assert len(machine.server.rows) == stored
+        assert _syncs() is kept_in_sync
+        assert ("keep these in sync" in result.output) is kept_in_sync
+
+    @pytest.mark.parametrize("installed", ["none", "outdated", "current"])
+    def test_keep_synced_points_to_setup_when_the_hook_cannot_sync(
+        self, machine: Machine, installed: str
+    ) -> None:
+        if installed != "none":
+            data = setup.get_package_data_dir()
+            assert data is not None
+            assert setup.install_hooks_copy(data)
+            assert setup.configure_claude_hooks()
+        if installed == "outdated":
+            (setup.CLAUDE_HOOKS_DIR / "session-start.py").write_text("# does not sync")
+        output = " ".join(machine.invoke("--keep-synced", "--yes").output.split())
+        ready = installed == "current"
+        assert ("sessions will keep these in sync as they start" in output) is ready
+        assert ("run sibyl setup" in output) is not ready
+
+    def test_a_dry_run_leaves_the_sync_setting_alone(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        result = machine.invoke("--keep-synced", "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert not _syncs()
+        assert "keep these in sync" not in result.output
+
+    @pytest.mark.parametrize(
+        ("key", "value"), [("server_url", "https://other.example.com"), ("org_slug", "another")]
+    )
+    def test_a_context_edited_by_hand_syncs_nothing_to_its_new_destination(
+        self, machine: Machine, key: str, value: str
+    ) -> None:
+        result = CliRunner().invoke(app, ["config", "set", f"contexts.team.{key}", value])
+        assert result.exit_code == 0, result.output
+        assert machine.invoke("--sync").exit_code == 0
+        assert machine.client.method_calls == []
+
+    @pytest.mark.parametrize(
+        ("signed_in_as", "value"), [("user", "a-bot"), ("organization", "org-2")]
+    )
+    def test_a_sync_writes_nothing_to_an_account_that_never_agreed(
+        self, machine: Machine, signed_in_as: str, value: str
+    ) -> None:
+        # Another login or token, which the context does not show.
+        setattr(machine.server, signed_in_as, value)
+        result = machine.invoke("--sync")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert machine.server.writes == []
+        machine.run("--keep-synced")
+        machine.note("new", name="later")
+        assert machine.invoke("--sync").exit_code == 0
+        assert len(machine.server.rows) == 4
+
+    def test_a_sync_needs_something_to_agree_to(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        shutil.rmtree(machine.claude)
+        shutil.rmtree(machine.codex)
+        result = machine.invoke("--keep-synced")
+        assert result.exit_code == 1
+        assert "The sync stays off until there is something to import" in result.stderr
+        assert not _syncs()
+
+    def test_agreeing_to_one_server_never_syncs_the_context_to_another(
+        self, machine: Machine
+    ) -> None:
+        config_store.set_agent_memory_sync("team", None)
+
+        def retarget_then_agree(*_: Any, **__: Any) -> bool:
+            config_store.update_context("team", server_url="https://other.example.com")
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=retarget_then_agree):
+            result = machine.invoke("--keep-synced", answer="")
+        assert result.exit_code == 1
+        assert len(machine.server.rows) == 3
+        assert "points somewhere else now" in " ".join(result.output.split())
+        assert not _syncs()
+        assert machine.invoke("--sync").exit_code == 0
+        assert machine.client.method_calls == []
+
+    def test_a_script_hears_that_the_sync_was_not_turned_on(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        client = machine.server.client()
+        listing = client.list_agent_memories.side_effect
+
+        async def retarget_meanwhile() -> dict[str, Any]:
+            config_store.update_context("team", org_slug="another")
+            return await listing()
+
+        client.list_agent_memories.side_effect = retarget_meanwhile
+        with patch.object(machine.server, "client", return_value=client):
+            result = machine.invoke("--keep-synced", "--json")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["applied"] is True
+        assert "points somewhere else now" in " ".join(result.stderr.split())
+        assert not _syncs()
+
+    def test_a_context_deleted_during_the_import_is_reported(self, machine: Machine) -> None:
+        def delete_then_agree(*_: Any, **__: Any) -> bool:
+            return config_store.delete_context("team")
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=delete_then_agree):
+            result = machine.invoke("--keep-synced", answer="")
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot save the sync setting" in result.output
+
+    def test_the_question_says_who_will_see_what(self, machine: Machine) -> None:
+        def asked(*args: str) -> str:
+            output = machine.invoke(*args, answer="n\n").output
+            return " ".join(output.split())
+
+        assert "3 new and update 0 memories, private to you?" in asked()
+        assert "2 visible to their linked projects and the rest private to you?" in asked("--share")
+        machine.run()
+        # Sharing keeps a stored copy's scope, so this edit stays private.
+        _write_profile(machine.codex, "memories", "changed")
+        machine.note("changed", name="only-shared")
+        shutil.rmtree(machine.codex)
+        assert "1 new and update 0 memories, visible to their linked projects?" in asked("--share")
+        machine.run()
+        machine.note("changed again", name="only-shared")
+        assert "0 new and update 1 memories, private to you?" in asked("--share")
+
+    def test_memories_pinned_elsewhere_are_counted_and_left(self, machine: Machine) -> None:
+        machine.pins[REPO] = "other"
+        result = machine.invoke("--sync", "--json")
+        assert result.exit_code == 0, result.output
+        payload = _payload(result.output)
+        assert payload["elsewhere"] == {"other": 2}
+        assert payload["outcomes"]["created"] == 1
+
+    def test_failures_are_not_reported_as_a_finished_import(self, machine: Machine) -> None:
+        titles = ("Run tests on the devbox", "Fixed the flaky retry test", "Codex user profile")
+        machine.server.failing = dict.fromkeys(titles, TIMED_OUT)
+        result = machine.invoke("--yes")
+        assert result.exit_code == 1
+        assert "3 memories failed; run the import again" in result.output
+        assert "Imported agent memories" not in result.output
+        assert "up to date" not in result.output
+
+    def test_keep_synced_in_a_read_only_home_says_so_in_one_line(self, machine: Machine) -> None:
+        read_only = OSError(errno.EROFS, "Read-only file system")
+        with patch.object(config_store, "set_agent_memory_sync", side_effect=read_only):
+            result = machine.invoke("--keep-synced")
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot save the sync setting" in result.output
+
+    def test_keep_synced_on_a_context_missing_from_the_config_is_an_error(self) -> None:
+        with patch("sibyl_cli.ingest.resolve_client_context_name", return_value="gone"):
+            result = CliRunner().invoke(app, ["ingest", "memories", "--keep-synced"])
+        assert result.exit_code == 1
+        assert "not found" in result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)

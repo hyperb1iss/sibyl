@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -48,6 +49,23 @@ def run_sibyl(*args: str, timeout: float = 5) -> str | None:
     except Exception:
         pass
     return None
+
+
+def sync_agent_memories() -> None:
+    """Import new and changed agent memory files in the background.
+
+    The CLI does nothing unless this directory's context keeps agent memories
+    in sync, and the hook never waits for it.
+    """
+    with contextlib.suppress(Exception):
+        subprocess.Popen(
+            ["sibyl", "ingest", "memories", "--sync"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=os.environ.get("CLAUDE_PROJECT_DIR", "."),
+            start_new_session=True,
+        )
 
 
 def get_active_tasks() -> list[dict]:
@@ -187,7 +205,10 @@ def main():
         lines.append("Cite material memory with 'sibyl cite <ids>' or --cited on reflect/complete.")
         if inbox := inbox_line(inbox_check):
             lines.insert(0, inbox)
-        print("\n".join(lines))
+        print("\n".join(lines), flush=True)
+        # Last, so the sweep never competes with this session's own calls for
+        # the server or for renewing the login they share.
+        sync_agent_memories()
         sys.exit(0)
 
     except Exception:
