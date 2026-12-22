@@ -6,7 +6,7 @@ import hashlib
 import json
 import random
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -329,6 +329,9 @@ class Row:
 TIMED_OUT = SibylClientError("Request timed out after 30s")
 DROPPED = SibylClientError("Connection interrupted", error_code="response_unconfirmed")
 SIGNED_OUT = SibylClientError("Not authenticated", status_code=401)
+NOT_RENEWED = SibylClientError(
+    "Login could not be renewed", status_code=503, error_code="token_refresh_failed"
+)
 
 
 class FakeServer:
@@ -356,6 +359,8 @@ class FakeServer:
         self.failing: dict[str, SibylClientError] = {}
         self.lands = False
         self.writes: list[str] = []
+        # Changes this machine could not send earlier, each a function to call.
+        self.waiting: list[Callable[[], object]] = []
 
     def add(self, source_id: str, text: str = "body", **values: Any) -> Row:
         project = source_id.rsplit(":", 1)[-1]
@@ -454,18 +459,24 @@ class FakeServer:
                 raise failure
             if kwargs["action"] in self.refuse:
                 return {"applied": False, "reason": "refused"}
+            if reason := self._refusal(row, **kwargs):
+                return {"applied": False, "reason": reason}
+            # The server checks first and saves later. Only the revision guards
+            # what another request does in between.
+            await asyncio.sleep(0)
             if kwargs.get("expected_revision") not in (None, row.revision):
                 raise SibylClientError(
                     "revision conflict", status_code=409, error_code="revision_conflict"
                 )
-            reason = self.correct(row, **kwargs)
-            if reason:
-                return {"applied": False, "reason": reason}
+            self.correct(row, **kwargs)
             if failure:
                 raise failure
             return {"applied": True, "mutation_receipt": {"revision": row.revision}}
 
         async def explore(**_: Any) -> dict[str, Any]:
+            # Any request but the listing first sends the writes that wait here.
+            while self.waiting:
+                self.waiting.pop(0)()
             return {"entities": [{"id": project} for project in self.projects]}
 
         client.list_agent_memories = AsyncMock(side_effect=list_agent_memories)
@@ -474,17 +485,20 @@ class FakeServer:
         client.explore = AsyncMock(side_effect=explore)
         return client
 
-    def correct(self, row: Row, action: str, **kwargs: Any) -> str:
-        """Apply a correction, or return why the server refuses it."""
+    def _refusal(self, row: Row, action: str, **kwargs: Any) -> str:
+        """Why the server would not apply a correction, or nothing."""
         if action == "supersede":
-            reference = kwargs["replacement_source_id"]
-            target = self.rows.get(reference) or self.at(reference)
+            target = self.rows[kwargs["replacement_source_id"]]
             if target.id == row.id or not target.recallable:
                 return "replacement_source_not_recallable"
-            row.state, row.superseded_by = "superseded", target.id
+        if action == "revise" and kwargs["revised_content"] == row.text:
+            return "unchanged_revised_content"
+        return ""
+
+    def correct(self, row: Row, action: str, **kwargs: Any) -> None:
+        if action == "supersede":
+            row.state, row.superseded_by = "superseded", kwargs["replacement_source_id"]
         elif action == "revise":
-            if kwargs["revised_content"] == row.text:
-                return "unchanged_revised_content"
             row.text = kwargs["revised_content"]
         elif action == "restore":
             row.state, row.flags, row.superseded_by = "active", (), None
@@ -493,7 +507,6 @@ class FakeServer:
         else:
             row.state = action
         row.revision += 1
-        return ""
 
 
 def _sha256(text: str) -> str:
@@ -829,13 +842,48 @@ class TestOneCopyPerFile:
         [row] = machine.server.active()
         assert (row.scope, row.project) == ("project", "project_1")
 
-    def test_sharing_leaves_a_private_copy_already_in_the_project(self, machine: Machine) -> None:
-        machine.note()
+    def test_sharing_keeps_a_copy_already_in_the_project_private(self, machine: Machine) -> None:
+        machine.note("old")
         machine.links[REPO] = "project_1"
         machine.run()
-        before = machine.server.snapshot()
         machine.share = True
+        assert machine.run() == {"unchanged": 1}
         machine.note("new")
+        assert machine.run() == {"updated": 1}
+        [row] = machine.server.rows.values()
+        assert (row.scope, row.text) == ("private", "new")
+
+    @pytest.mark.parametrize("share", [True, False], ids=["shared runs", "private runs"])
+    def test_moving_back_under_share_leaves_one_private_copy_every_run_can_update(
+        self, machine: Machine, share: bool
+    ) -> None:
+        machine.note("old")
+        machine.links[REPO] = "project_1"
+        machine.run()
+        machine.share = True
+        machine.links[REPO] = "project_2"
+        assert machine.run() == {"relinked": 1}
+        [moved] = machine.server.active()
+        assert (moved.scope, moved.project) == ("project", "project_2")
+        machine.links[REPO] = "project_1"
+        assert machine.run() == {"relinked": 1}
+        [back] = machine.server.active()
+        assert (back.scope, back.project) == ("private", "project_1")
+        machine.share = share
+        machine.note("new")
+        assert machine.run() == {"updated": 1}
+        assert machine.server.active() == [back]
+
+    def test_a_private_run_never_brings_back_a_shared_copy(self, machine: Machine) -> None:
+        machine.note()
+        machine.links[REPO] = "project_1"
+        machine.share = True
+        machine.run()
+        [shared] = machine.server.rows.values()
+        private = machine.server.add(_source_id(machine, "project_2"), origin=shared.origin)
+        machine.server.correct(shared, "supersede", replacement_source_id=private.id)
+        machine.share = False
+        before = machine.server.snapshot()
         assert machine.run() == {"kept": 1}
         assert machine.server.rows == before
 
@@ -980,6 +1028,68 @@ class TestCodexCopies:
         assert [row.text for row in machine.server.active()] == ["newest"]
         assert len(machine.server.rows) == 2
 
+    @staticmethod
+    def _stored_twice(machine: Machine) -> None:
+        """One session under two file names, as earlier versions stored it."""
+        for name in ("one", "two"):
+            machine.session("memories", f"2026-01-01T00-00-00-aaaa-{name}", thread=f"thread-{name}")
+        machine.run()
+        for row in machine.server.rows.values():
+            row.origin["thread_id"] = "thread-a"
+        shutil.rmtree(machine.codex)
+
+    def test_sharing_reconciles_summaries_that_were_stored_privately(
+        self, machine: Machine
+    ) -> None:
+        machine.links["/work/acme"] = "project_1"
+        self._stored_twice(machine)
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", thread="thread-a")
+        machine.share = True
+        assert machine.run() == {"relinked": 1}
+        assert [row.scope for row in machine.server.active()] == ["private"]
+
+    def test_sharing_never_puts_a_shared_copy_back_over_a_private_one(
+        self, machine: Machine
+    ) -> None:
+        machine.links["/work/acme"] = "project_1"
+        self._stored_twice(machine)
+        shared, private = machine.server.rows.values()
+        shared.scope = "project"
+        machine.server.correct(shared, "supersede", replacement_source_id=private.id)
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", "new", thread="thread-a")
+        machine.share = True
+        assert machine.run() == {"updated": 1}
+        assert machine.server.active() == [private]
+
+    def test_two_imports_that_find_different_files_keep_the_same_copy(
+        self, machine: Machine, tmp_path: Path
+    ) -> None:
+        self._stored_twice(machine)
+        other = Machine(tmp_path / "other")
+        other.server = machine.server
+        machine.session("memories", "2026-01-01T00-00-00-aaaa-one", thread="thread-a")
+        other.session("memories", "2026-01-01T00-00-00-aaaa-two", thread="thread-a")
+
+        async def both() -> None:
+            client = machine.server.client()
+            jobs = [
+                await am.plan_memory_import(
+                    client,
+                    agents=[am.CODEX],
+                    claude_home=each.claude,
+                    claude_config=each.claude_config,
+                    codex_home=each.codex,
+                    target_context="team",
+                    share=False,
+                )
+                for each in (machine, other)
+            ]
+            await asyncio.gather(*(am.apply_memory_import(client, job) for job in jobs))
+
+        with machine.connected():
+            asyncio.run(both())
+        assert len(machine.server.active()) == 1
+
     def test_a_session_whose_repository_moves_keeps_one_copy(self, machine: Machine) -> None:
         machine.session("memories_v2", NEW_FILE)
         for project in ("project_1", "project_2"):
@@ -1044,6 +1154,43 @@ class TestWrites:
         items = self._import(server, "mine", "theirs")
         assert sorted(item.outcome for item in items) == ["failed", "updated"]
         assert [row.revision for row in server.rows.values()] == [2]
+
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    @pytest.mark.parametrize("back", [False, True], ids=["new project", "moving back"])
+    def test_a_memory_retired_while_the_question_was_open_stays_retired(
+        self, machine: Machine, how: str, back: bool
+    ) -> None:
+        machine.note()
+        machine.run()
+        if back:
+            machine.links[REPO] = "project_1"
+            machine.run()
+            del machine.links[REPO]
+        else:
+            machine.links[REPO] = "project_1"
+        [current] = machine.server.active()
+
+        def retire_then_agree(*_: Any, **__: Any) -> bool:
+            _retire(machine.server, current, how)
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=retire_then_agree):
+            result = machine.invoke(answer="")
+        assert result.exit_code == 1
+        assert "changed in Sibyl since; run the import again" in " ".join(result.output.split())
+        assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
+        assert machine.run() == {"kept": 1}
+
+    def test_changes_waiting_on_this_machine_land_before_the_import_plans(
+        self, machine: Machine
+    ) -> None:
+        machine.note()
+        machine.run()
+        [row] = machine.server.rows.values()
+        machine.links[REPO] = "project_1"
+        machine.server.waiting.append(lambda: _retire(machine.server, row, "hidden"))
+        assert machine.run() == {"kept": 1}
+        assert len(machine.server.rows) == 1
 
     def test_a_create_whose_reply_was_lost_is_not_repeated(self, machine: Machine) -> None:
         machine.note()
@@ -1164,9 +1311,12 @@ class TestRunStops:
                 break
         assert len(machine.server.rows) == 16
 
-    def test_a_rejected_sign_in_stops_the_writes(self, machine: Machine) -> None:
+    @pytest.mark.parametrize("failure", [SIGNED_OUT, NOT_RENEWED], ids=["rejected", "not renewed"])
+    def test_a_rejected_sign_in_stops_the_writes(
+        self, machine: Machine, failure: SibylClientError
+    ) -> None:
         self._files(machine)
-        machine.server.failing = {f"Note {number:02}": SIGNED_OUT for number in range(40)}
+        machine.server.failing = {f"Note {number:02}": failure for number in range(40)}
         assert machine.run("--sync") == {"failed": 40}
         assert len(machine.server.writes) <= 4
 
@@ -1256,6 +1406,35 @@ class History:
         chosen = self.random.sample(titles, k=self.random.randint(0, min(3, len(titles))))
         server.failing = dict.fromkeys(chosen, TIMED_OUT)
 
+    def interrupt(self) -> None:
+        """Import, while someone retires or restores a copy before it is agreed to."""
+        server = self.machine.server
+        agreed: dict[str, Row] = {}
+
+        def change_then_agree(_job: am.MemoryImport) -> bool:
+            self.random.choice([self._retire, self._retire, self._restore])()
+            agreed.update(server.snapshot())
+            return True
+
+        if not _import_directly(self.machine, change_then_agree) or not agreed:
+            return
+        for file, rows in _files(server).items():
+            if _retired([agreed[row.id] for row in rows if row.id in agreed]):
+                back = [
+                    row.id
+                    for row in rows
+                    if row.recallable and (row.id not in agreed or not agreed[row.id].recallable)
+                ]
+                assert back == [], (file, self.steps)
+
+
+def _files(server: FakeServer) -> dict[str, list[Row]]:
+    files: dict[str, list[Row]] = {}
+    for row in server.rows.values():
+        if row.origin:
+            files.setdefault(_file_of(row), []).append(row)
+    return files
+
 
 def _file_of(row: Row) -> str:
     """Which file a stored copy came from, by what the import recorded about it."""
@@ -1275,7 +1454,11 @@ def _retired(rows: list[Row]) -> list[Row]:
 
 @pytest.mark.parametrize("seed", range(60))
 def test_any_history_ends_with_one_current_copy_of_each_file(machine: Machine, seed: int) -> None:
-    """After any run: one active copy per file, nothing revived, nothing left to do."""
+    """After any run: one active copy per file, nothing revived, nothing left to do.
+
+    A file is left alone only for a copy someone retired, or one that is
+    shared when the run is private, and no copy ever changes its scope.
+    """
     history = History(machine, seed)
     server = machine.server
     for _ in range(12):
@@ -1286,31 +1469,36 @@ def test_any_history_ends_with_one_current_copy_of_each_file(machine: Machine, s
             history.lose_replies()
             _import_directly(machine)
             server.failing = {}
+        if history.random.random() < 0.3:
+            history.steps.append("interrupt")
+            history.interrupt()
         before = server.snapshot()
         history.steps.append("run")
         job = _import_directly(machine)
-        outcomes = {
-            item.memory.thread_id or item.memory.relative: item.outcome
+        items = {
+            item.memory.thread_id or item.memory.relative: item
             for item in (job.outcomes() if job else [])
         }
-        files: dict[str, list[Row]] = {}
-        for row in server.rows.values():
-            if row.origin:
-                files.setdefault(_file_of(row), []).append(row)
-        for file, outcome in outcomes.items():
+        files = _files(server)
+        for file, item in items.items():
             rows = files[file]
-            assert outcome != "failed", history.steps
-            assert outcome == "kept" or len([r for r in rows if r.state == "active"]) == 1, (
-                history.steps
-            )
+            assert item.outcome != "failed", history.steps
             old = [before[row.id] for row in rows if row.id in before]
-            if _retired(old):
-                assert outcome == "kept", history.steps
-            if outcome == "kept":
+            shared = any(row.scope == "project" for row in old)
+            assert (item.outcome == "kept") >= bool(_retired(old)), history.steps
+            if item.outcome == "kept":
+                assert _retired(old) or (shared and item.scope == "private"), history.steps
                 assert rows == old, history.steps
+                continue
+            [live] = [row for row in rows if row.state == "active"]
+            assert live.project == item.project_id, history.steps
+            was = before.get(live.id)
+            assert live.scope == (was.scope if was else item.scope), history.steps
+            if not machine.share:
+                assert not any(row.recallable and row.scope == "project" for row in old)
         [current] = [_plan_texts(machine)]
         for file, text in current.items():
-            if outcomes[file] != "kept":
+            if items[file].outcome != "kept":
                 assert [r.text for r in files[file] if r.state == "active"] == [text]
 
         server.writes.clear()
@@ -1322,7 +1510,9 @@ def test_any_history_ends_with_one_current_copy_of_each_file(machine: Machine, s
         }
 
 
-def _import_directly(machine: Machine) -> am.MemoryImport | None:
+def _import_directly(
+    machine: Machine, confirm: Callable[[am.MemoryImport], bool] = lambda _job: True
+) -> am.MemoryImport | None:
     with machine.connected():
         return asyncio.run(
             ingest.run_memory_import(
@@ -1330,7 +1520,7 @@ def _import_directly(machine: Machine) -> am.MemoryImport | None:
                 claude_dir=machine.claude,
                 codex_dir=machine.codex,
                 share=machine.share,
-                confirm=lambda job: True,
+                confirm=confirm,
             )
         )
 
