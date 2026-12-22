@@ -37,15 +37,26 @@ def auth_path() -> Path:
     return Path.home() / ".sibyl" / "auth.json"
 
 
+def _store_file(path: Path) -> Path:
+    """The file a store path names, through any symlink.
+
+    A login can be shared by linking auth.json to one file. A lock beside the
+    link would let two homes renew at once, and a rename over the link would
+    leave this home a private copy and everyone else a spent refresh token.
+    """
+    return Path(os.path.realpath(path))
+
+
 @contextmanager
 def auth_file_lock(path: Path | None = None):
     p = path or auth_path()
-    lock_path = p.with_name(p.name + ".lock")
+    store = _store_file(p)
+    lock_path = store.with_name(store.name + ".lock")
     try:
         _ensure_secure_dir(p.parent)
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError as exc:
-        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(p.parent)) from exc
+        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(store.parent)) from exc
     try:
         if os.name != "nt":
             import fcntl
@@ -95,7 +106,10 @@ def _secure_write(path: Path, content: str) -> None:
     Uses atomic write pattern: write to temp file, then rename.
     This prevents partial writes and race conditions.
     """
+    # Only the store's own directory has its mode repaired. A symlink can lead
+    # anywhere, a home directory included, and that mode is not ours to change.
     _ensure_secure_dir(path.parent)
+    store = _store_file(path)
 
     if os.name != "nt":
         # Unix: use atomic write with secure permissions
@@ -104,7 +118,7 @@ def _secure_write(path: Path, content: str) -> None:
         try:
             # Create temp file in same directory (for atomic rename)
             fd, tmp_path = tempfile.mkstemp(
-                dir=path.parent,
+                dir=store.parent,
                 prefix=".auth_",
                 suffix=".tmp",
             )
@@ -116,7 +130,7 @@ def _secure_write(path: Path, content: str) -> None:
                 fd = None
                 file.write(content.encode("utf-8"))
             # Atomic rename
-            os.rename(tmp_path, path)
+            os.rename(tmp_path, store)
             tmp_path = None
         finally:
             if fd is not None:
@@ -125,7 +139,7 @@ def _secure_write(path: Path, content: str) -> None:
                 os.unlink(tmp_path)
     else:
         # Windows: best-effort (no atomic rename guarantee)
-        path.write_text(content, encoding="utf-8")
+        store.write_text(content, encoding="utf-8")
 
 
 def read_auth_data(path: Path | None = None) -> dict[str, Any]:
@@ -156,7 +170,9 @@ def require_replaceable_auth_store(path: Path | None = None) -> None:
     try:
         _secure_write(p, p.read_text(encoding="utf-8") if p.exists() else "{}\n")
     except OSError as exc:
-        raise AuthStoreNotWritableError(exc.errno, exc.strerror, str(p.parent)) from exc
+        raise AuthStoreNotWritableError(
+            exc.errno, exc.strerror, str(_store_file(p).parent)
+        ) from exc
 
 
 def normalize_api_url(api_url: str) -> str:

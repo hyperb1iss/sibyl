@@ -48,12 +48,15 @@ class Server:
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str]] = []
+        self.can_renew = True
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
         path = request.url.path.removeprefix("/api")
         self.requests.append((path, token))
         if path == "/auth/refresh":
+            if not self.can_renew:
+                return httpx.Response(503, json={"detail": "Try again later"})
             return httpx.Response(
                 200,
                 json={
@@ -218,6 +221,22 @@ async def test_early_renewal_refused_by_an_account_change_stops_the_command(
 
     assert "Stored credentials changed" in str(caught.value.detail)
     assert server.requests == []
+
+
+def test_failed_renewal_leaves_a_symlinked_store_shared(server: Server, tmp_path: Path) -> None:
+    link = _sign_in(expires_in=-10)
+    shared = tmp_path / "auth.json"
+    link.rename(shared)
+    link.symlink_to(shared)
+    before = shared.read_bytes()
+    server.can_renew = False
+
+    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+
+    assert result.exit_code == 1
+    assert server.requests == [("/auth/refresh", "")]
+    assert link.is_symlink()
+    assert shared.read_bytes() == before
 
 
 @pytest.mark.asyncio
