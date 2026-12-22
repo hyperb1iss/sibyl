@@ -3,7 +3,9 @@
 import re
 from pathlib import Path
 
+import pytest
 import typer
+import yaml
 
 from sibyl_cli.net import app as net_app
 from sibyl_cli.task import app as task_app
@@ -55,6 +57,25 @@ def test_packaged_skill_and_hook_assets_match_repo_sources() -> None:
     ]
 
     assert mismatches == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        *sorted(REPO_ROOT.glob("skills/*/SKILL.md")),
+        *sorted(REPO_ROOT.glob("apps/cli/src/sibyl_cli/data/skills/*/SKILL.md")),
+    ],
+    ids=lambda path: str(path.relative_to(REPO_ROOT)),
+)
+def test_skill_frontmatter_is_strict_yaml(path: Path) -> None:
+    """Agents that parse frontmatter strictly drop the whole skill when it is invalid."""
+    before, frontmatter, _ = path.read_text(encoding="utf-8").split("---\n", 2)
+    metadata = yaml.safe_load(frontmatter)
+
+    assert before == ""
+    assert metadata["name"] == path.parent.name
+    assert isinstance(metadata["description"], str)
+    assert 0 < len(metadata["description"]) <= 1024
 
 
 def test_cli_bundle_contains_versioned_skill_packs() -> None:
