@@ -590,8 +590,14 @@ class Machine:
 def machine(tmp_path: Path) -> Iterator[Machine]:
     with patch.object(config_store, "config_dir", return_value=tmp_path / ".sibyl"):
         config_store.create_context("team", "https://sibyl.example.com")
-        config_store.update_context("team", sync_agent_memories=True)
+        assert config_store.set_agent_memory_sync("team", "https://sibyl.example.com")
         yield Machine(tmp_path)
+
+
+def _syncs() -> bool:
+    context = config_store.get_context("team")
+    assert context is not None
+    return context.syncs_agent_memories
 
 
 RETIREMENTS = [
@@ -1181,6 +1187,25 @@ class TestWrites:
         assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
         assert machine.run() == {"kept": 1}
 
+    @pytest.mark.parametrize("how", RETIREMENTS)
+    def test_a_first_import_brings_nothing_back_that_was_retired_meanwhile(
+        self, machine: Machine, how: str
+    ) -> None:
+        machine.session("memories", OLD_FILE)
+
+        def import_elsewhere_and_retire(*_: Any, **__: Any) -> bool:
+            # The same session, imported under the name Codex gave it later.
+            origin = {"agent": "codex", "file": NEW_FILE, "thread_id": THREAD}
+            source_id = f"agent-memory:{OWNER}:codex:{NEW_FILE}:unlinked"
+            _retire(machine.server, machine.server.add(source_id, origin=origin), how)
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=import_elsewhere_and_retire):
+            result = machine.invoke(answer="")
+        assert result.exit_code == 1
+        assert "changed in Sibyl since; run the import again" in " ".join(result.output.split())
+        assert [row for row in machine.server.rows.values() if row.recallable and row.origin] == []
+
     def test_changes_waiting_on_this_machine_land_before_the_import_plans(
         self, machine: Machine
     ) -> None:
@@ -1217,10 +1242,17 @@ class TestWrites:
     def test_a_reservation_whose_write_landed_counts_as_created(self) -> None:
         server = FakeServer()
         plan = _plan([_memory()], stored=_stored(server), known_projects=set())
-        # The server stored it and stopped before it could save the receipt.
-        server.add(plan.imports[0].source_id)
         server.burned.add(next(self._keys()))
-        [item] = asyncio.run(am.run_imports(server.client(), plan.imports))
+        client = server.client()
+        answer = client.remember_raw_memory.side_effect
+
+        async def store_and_stop(**kwargs: Any) -> dict[str, Any]:
+            # The server stored it and stopped before it could save the receipt.
+            server.add(kwargs["source_id"])
+            return await answer(**kwargs)
+
+        client.remember_raw_memory.side_effect = store_and_stop
+        [item] = asyncio.run(am.run_imports(client, plan.imports))
         assert item.outcome == "created"
         assert len(server.rows) == 1
 
@@ -1660,7 +1692,7 @@ class TestCommand:
     def test_a_sync_does_nothing_until_the_context_keeps_memories_in_sync(
         self, machine: Machine
     ) -> None:
-        config_store.update_context("team", sync_agent_memories=False)
+        config_store.set_agent_memory_sync("team", None)
         result = machine.invoke("--sync")
         assert (result.exit_code, result.stdout) == (0, "")
         assert machine.client.method_calls == []
@@ -1677,16 +1709,12 @@ class TestCommand:
         assert (failed.exit_code, failed.stdout) == (1, "")
 
     def test_keep_synced_turns_the_sync_on_and_off(self, machine: Machine) -> None:
-        config_store.update_context("team", sync_agent_memories=False)
+        config_store.set_agent_memory_sync("team", None)
         assert machine.run("--keep-synced") == {"created": 3}
-        context = config_store.get_context("team")
-        assert context is not None
-        assert context.sync_agent_memories is True
+        assert _syncs()
         result = machine.invoke("--no-keep-synced", "--json")
         assert result.exit_code == 0, result.output
-        context = config_store.get_context("team")
-        assert context is not None
-        assert context.sync_agent_memories is False
+        assert not _syncs()
         assert machine.client.method_calls == []
 
     @pytest.mark.parametrize(
@@ -1697,13 +1725,11 @@ class TestCommand:
     def test_keep_synced_takes_effect_only_once_the_import_is_agreed(
         self, machine: Machine, answer: str, stored: int, kept_in_sync: bool
     ) -> None:
-        config_store.update_context("team", sync_agent_memories=False)
+        config_store.set_agent_memory_sync("team", None)
         result = machine.invoke("--keep-synced", answer=answer)
         assert "Import 3 new and update 0 memories" in result.output
         assert len(machine.server.rows) == stored
-        context = config_store.get_context("team")
-        assert context is not None
-        assert context.sync_agent_memories is kept_in_sync
+        assert _syncs() is kept_in_sync
         assert ("keep these in sync" in result.output) is kept_in_sync
 
     @pytest.mark.parametrize("installed", ["none", "outdated", "current"])
@@ -1723,13 +1749,66 @@ class TestCommand:
         assert ("run sibyl setup" in output) is not ready
 
     def test_a_dry_run_leaves_the_sync_setting_alone(self, machine: Machine) -> None:
-        config_store.update_context("team", sync_agent_memories=False)
+        config_store.set_agent_memory_sync("team", None)
         result = machine.invoke("--keep-synced", "--dry-run")
         assert result.exit_code == 0, result.output
-        context = config_store.get_context("team")
-        assert context is not None
-        assert context.sync_agent_memories is False
+        assert not _syncs()
         assert "keep these in sync" not in result.output
+
+    @pytest.mark.parametrize(
+        ("key", "value"), [("server_url", "https://other.example.com"), ("org_slug", "another")]
+    )
+    def test_a_context_edited_by_hand_syncs_nothing_to_its_new_destination(
+        self, machine: Machine, key: str, value: str
+    ) -> None:
+        result = CliRunner().invoke(app, ["config", "set", f"contexts.team.{key}", value])
+        assert result.exit_code == 0, result.output
+        assert machine.invoke("--sync").exit_code == 0
+        assert machine.client.method_calls == []
+
+    def test_agreeing_to_one_server_never_syncs_the_context_to_another(
+        self, machine: Machine
+    ) -> None:
+        config_store.set_agent_memory_sync("team", None)
+
+        def retarget_then_agree(*_: Any, **__: Any) -> bool:
+            config_store.update_context("team", server_url="https://other.example.com")
+            return True
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=retarget_then_agree):
+            result = machine.invoke("--keep-synced", answer="")
+        assert result.exit_code == 0, result.output
+        assert len(machine.server.rows) == 3
+        assert "points somewhere else now" in " ".join(result.output.split())
+        assert not _syncs()
+        assert machine.invoke("--sync").exit_code == 0
+        assert machine.client.method_calls == []
+
+    def test_a_context_deleted_during_the_import_is_reported(self, machine: Machine) -> None:
+        def delete_then_agree(*_: Any, **__: Any) -> bool:
+            return config_store.delete_context("team")
+
+        with patch("sibyl_cli.ingest.typer.confirm", side_effect=delete_then_agree):
+            result = machine.invoke("--keep-synced", answer="")
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot save the sync setting" in result.output
+
+    def test_the_question_says_who_will_see_what(self, machine: Machine) -> None:
+        def asked(*args: str) -> str:
+            output = machine.invoke(*args, answer="n\n").output
+            return " ".join(output.split())
+
+        assert "3 new and update 0 memories, private to you?" in asked()
+        assert "2 visible to their linked projects and the rest private to you?" in asked("--share")
+        machine.run()
+        # Sharing keeps a stored copy's scope, so this edit stays private.
+        _write_profile(machine.codex, "memories", "changed")
+        machine.note("changed", name="only-shared")
+        shutil.rmtree(machine.codex)
+        assert "1 new and update 0 memories, visible to their linked projects?" in asked("--share")
+        machine.run()
+        machine.note("changed again", name="only-shared")
+        assert "0 new and update 1 memories, private to you?" in asked("--share")
 
     def test_memories_pinned_elsewhere_are_counted_and_left(self, machine: Machine) -> None:
         machine.pins[REPO] = "other"
@@ -1750,7 +1829,7 @@ class TestCommand:
 
     def test_keep_synced_in_a_read_only_home_says_so_in_one_line(self, machine: Machine) -> None:
         read_only = OSError(errno.EROFS, "Read-only file system")
-        with patch.object(config_store, "update_context", side_effect=read_only):
+        with patch.object(config_store, "set_agent_memory_sync", side_effect=read_only):
             result = machine.invoke("--keep-synced")
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)

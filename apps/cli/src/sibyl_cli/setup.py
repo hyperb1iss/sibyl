@@ -368,11 +368,14 @@ def install_hooks_copy(data_dir: Path) -> bool:
         if not source.exists():
             continue
 
-        if target.exists():
-            target.unlink()
-
-        shutil.copy2(source, target)
-        target.chmod(0o755)
+        # Swap a finished copy in, so a failed one leaves the working hook.
+        fresh = target.with_name(f".{hook_file}.new")
+        try:
+            shutil.copy2(source, fresh)
+            fresh.chmod(0o755)
+            fresh.replace(target)
+        finally:
+            fresh.unlink(missing_ok=True)
 
     return True
 

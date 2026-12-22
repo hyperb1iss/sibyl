@@ -96,8 +96,8 @@ agents. It is the same import, private to you, without output, and only for cont
 memories in sync. `--no-keep-synced` turns the sync off without importing anything.
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
-context that does not keep memories in sync never syncs. Pointing a context at another server or
-organization turns its sync off, because you agreed to the first one.
+context that does not keep memories in sync never syncs. You agree to one server and organization:
+while a context points at another one, nothing syncs until you run `--keep-synced` there.
 
 The session hook comes from [`sibyl setup`](./setup.md). When it is missing or from an older
 version, `--keep-synced` says so; run setup again to install the current one.

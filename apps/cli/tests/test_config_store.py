@@ -311,12 +311,20 @@ class TestContext:
 class TestSyncConsent:
     """Agreeing to sync memories is agreeing to where they go."""
 
+    HOME = "acme at https://sibyl.example.com"
+
     @pytest.fixture(autouse=True)
     def opted_in(self, tmp_path: Path) -> Iterator[None]:
         with patch.object(config_store, "config_dir", return_value=tmp_path):
             config_store.create_context("home", "https://sibyl.example.com", "acme")
-            config_store.update_context("home", sync_agent_memories=True)
+            assert config_store.set_agent_memory_sync("home", self.HOME)
             yield
+
+    @staticmethod
+    def syncs() -> bool:
+        stored = config_store.get_context("home")
+        assert stored is not None
+        return stored.syncs_agent_memories
 
     @pytest.mark.parametrize(
         ("change", "kept"),
@@ -327,26 +335,35 @@ class TestSyncConsent:
             ({"server_url": "https://sibyl.example.com", "org_slug": "acme"}, True),
             ({"server_url": "https://sibyl.example.com/"}, True),
             ({"default_project": "project_1", "insecure": True}, True),
-            ({"server_url": "https://other.example.com", "sync_agent_memories": True}, True),
         ],
     )
-    def test_it_ends_when_the_context_points_somewhere_else(
+    def test_it_covers_one_server_and_organization(
         self, change: dict[str, Any], kept: bool, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        assert config_store.update_context("home", **change).sync_agent_memories is kept
+        assert config_store.update_context("home", **change).syncs_agent_memories is kept
         output = capsys.readouterr()
         assert ("stops syncing agent memories" in output.err) is not kept
         assert output.out == ""
-        stored = config_store.get_context("home")
-        assert stored is not None
-        assert stored.sync_agent_memories is kept
+        assert self.syncs() is kept
 
-    def test_pointing_back_does_not_renew_it(self, capsys: pytest.CaptureFixture[str]) -> None:
+    @pytest.mark.parametrize(
+        ("key", "value"), [("server_url", "https://other.example.com"), ("org_slug", "another")]
+    )
+    def test_it_does_not_follow_a_setting_changed_by_hand(self, key: str, value: str) -> None:
+        config_store.set_value(f"contexts.home.{key}", value)
+        assert not self.syncs()
+
+    def test_it_is_not_recorded_once_the_context_points_elsewhere(self) -> None:
+        config_store.set_agent_memory_sync("home", None)
         config_store.update_context("home", server_url="https://other.example.com")
-        capsys.readouterr()
-        back = config_store.update_context("home", server_url="https://sibyl.example.com")
-        assert back.sync_agent_memories is False
-        assert capsys.readouterr().err == ""
+        assert not config_store.set_agent_memory_sync("home", self.HOME)
+        assert not self.syncs()
+
+    def test_stopping_works_wherever_the_context_points(self) -> None:
+        config_store.update_context("home", server_url="https://other.example.com")
+        config_store.set_agent_memory_sync("home", None)
+        config_store.update_context("home", server_url="https://sibyl.example.com")
+        assert not self.syncs()
 
 
 class TestPathMappings:

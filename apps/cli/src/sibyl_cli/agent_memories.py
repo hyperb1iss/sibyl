@@ -680,10 +680,10 @@ async def _write(client: Any, item: PlannedImport) -> None:
     recall, and the next run retires what is left. That order must not bring
     back what someone retired since the plan was made, which can be minutes
     ago when a person was asked first, so the copies are read again before
-    one of them returns to recall or a new one joins them.
+    one of them returns to recall or a new one is stored.
     """
     current, memory = item.current, item.memory
-    if item.copies and (current is None or current.retired):
+    if current is None or current.retired:
         stored = await read_stored(client)
         if stored.of(memory) != item.copies:
             msg = "changed in Sibyl since; run the import again"

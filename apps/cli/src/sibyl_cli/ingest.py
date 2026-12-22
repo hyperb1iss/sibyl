@@ -285,13 +285,25 @@ async def run_memory_import(
             client.buffer_writes = buffering
 
 
-def _save_sync_setting(context_name: str, *, enabled: bool) -> None:
+def _save_sync_setting(context_name: str, destination: str | None) -> bool:
     try:
-        config_store.update_context(context_name, sync_agent_memories=enabled)
-    except OSError as exc:
+        return config_store.set_agent_memory_sync(context_name, destination)
+    except (OSError, ValueError) as exc:
         path = escape(str(config_store.config_path()))
-        error(f"Cannot save the sync setting in {path}: {escape(exc.strerror or str(exc))}")
+        reason = getattr(exc, "strerror", None) or str(exc)
+        error(f"Cannot save the sync setting in {path}: {escape(reason)}")
         raise typer.Exit(1) from exc
+
+
+def _who_will_see(job: agent_memories.MemoryImport) -> str:
+    """Say who can read what an import writes. A stored copy keeps its scope."""
+    scopes = [item.current.scope if item.current else item.scope for item in job.pending]
+    shared = scopes.count("project")
+    if not shared:
+        return "private to you"
+    if shared == len(scopes):
+        return "visible to their linked projects"
+    return f"{shared} visible to their linked projects and the rest private to you"
 
 
 @app.command("memories")
@@ -365,22 +377,21 @@ def ingest_memories(
         raise typer.Exit(1)
 
     context_name = resolve_client_context_name()
+    context = config_store.get_context(context_name) if context_name else None
     if keep_synced is not None and not dry_run:
         if context_name is None:
             error("Keeping agent memories in sync needs a named context: run sibyl init")
             raise typer.Exit(1)
-        if config_store.get_context(context_name) is None:
+        if context is None:
             error(f"Context '{escape(context_name)}' not found")
             raise typer.Exit(1)
         if not keep_synced:
-            _save_sync_setting(context_name, enabled=False)
+            _save_sync_setting(context_name, None)
             if not json_out:
                 success(f"Context '{escape(context_name)}' stops syncing agent memories")
             return
-    if sync and not keep_synced:
-        context = config_store.get_context(context_name) if context_name else None
-        if context is None or not context.sync_agent_memories:
-            return
+    if sync and not keep_synced and (context is None or not context.syncs_agent_memories):
+        return
     quiet = sync and not json_out
 
     def confirm(job: agent_memories.MemoryImport) -> bool:
@@ -393,9 +404,8 @@ def ingest_memories(
         _print_memory_summary(job, title="Agent Memories (preview)")
         counts = agent_memories.tally(job.plan.imports)
         new = counts["created"] + counts["relinked"]
-        visibility = "visible to their linked projects" if share else "private to you"
         return typer.confirm(
-            f"Import {new} new and update {counts['updated']} memories, {visibility}?",
+            f"Import {new} new and update {counts['updated']} memories, {_who_will_see(job)}?",
             default=True,
         )
 
@@ -438,10 +448,17 @@ def ingest_memories(
                     success("Agent memories are already up to date")
         # Declining the import declines keeping it in sync too.
         declined = job is not None and bool(job.pending) and not job.results
-        if keep_synced and context_name and not dry_run and not declined:
-            _save_sync_setting(context_name, enabled=True)
+        if keep_synced and context and not dry_run and not declined:
+            # The destination these memories went to, whatever the context
+            # points at by now.
+            kept = _save_sync_setting(context.name, context.destination)
             if not json_out and not quiet:
-                if doctor.session_hook_ready():
+                if not kept:
+                    warn(
+                        f"Context '{escape(context.name)}' points somewhere else now, "
+                        "so its agent memories do not sync"
+                    )
+                elif doctor.session_hook_ready():
                     info("Claude Code sessions will keep these in sync as they start")
                 else:
                     warn("To keep these in sync, run sibyl setup: it installs the session hook")

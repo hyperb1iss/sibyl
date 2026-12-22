@@ -56,8 +56,20 @@ class Context:
     org_slug: str | None = None  # None = auto-pick first/only org
     default_project: str | None = None
     insecure: bool = False  # Skip SSL verification (for self-signed certs)
-    # Session-start hooks import new and changed agent memory files.
-    sync_agent_memories: bool = False
+    # Where session-start hooks may send new and changed agent memory files. It
+    # names the destination, because agreeing to one server and organization
+    # says nothing about the next one this context points at.
+    sync_agent_memories_to: str | None = None
+
+    @property
+    def destination(self) -> str:
+        """The server and organization that commands in this context reach."""
+        server = self.server_url.rstrip("/")
+        return f"{self.org_slug} at {server}" if self.org_slug else server
+
+    @property
+    def syncs_agent_memories(self) -> bool:
+        return self.sync_agent_memories_to == self.destination
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict for TOML storage."""
@@ -67,8 +79,8 @@ class Context:
             "default_project": self.default_project or "",
             "insecure": self.insecure,
         }
-        if self.sync_agent_memories:
-            data["sync_agent_memories"] = True
+        if self.sync_agent_memories_to:
+            data["sync_agent_memories_to"] = self.sync_agent_memories_to
         return data
 
     @classmethod
@@ -80,7 +92,7 @@ class Context:
             org_slug=data.get("org_slug") or None,
             default_project=data.get("default_project") or None,
             insecure=bool(data.get("insecure", False)),
-            sync_agent_memories=bool(data.get("sync_agent_memories", False)),
+            sync_agent_memories_to=data.get("sync_agent_memories_to") or None,
         )
 
 
@@ -234,14 +246,13 @@ def _validate_config_schema(config: dict[str, Any], path: Path) -> None:
                 "a non-empty string",
                 context_url,
             )
-        for field in ("org_slug", "default_project"):
+        for field in ("org_slug", "default_project", "sync_agent_memories_to"):
             value = context.get(field)
             if value is not None and not isinstance(value, str):
                 _schema_failure(path, f"contexts.{name}.{field}", "a string", value)
-        for field in ("insecure", "sync_agent_memories"):
-            value = context.get(field)
-            if value is not None and not isinstance(value, bool):
-                _schema_failure(path, f"contexts.{name}.{field}", "a boolean", value)
+        insecure = context.get("insecure")
+        if insecure is not None and not isinstance(insecure, bool):
+            _schema_failure(path, f"contexts.{name}.insecure", "a boolean", insecure)
 
 
 def load_config() -> dict[str, Any]:
@@ -1029,22 +1040,14 @@ def create_context(
     return update_config(mutation)
 
 
-def _destination(context: Context) -> tuple[str, str | None]:
-    return context.server_url.rstrip("/"), context.org_slug
-
-
 def update_context(
     name: str,
     server_url: str | None = None,
     org_slug: str | _Unset | None = _UNSET,
     default_project: str | _Unset | None = _UNSET,
     insecure: bool | None = None,
-    sync_agent_memories: bool | None = None,
 ) -> Context:
     """Update an existing context.
-
-    Keeping agent memories in sync was agreed to for one server and one
-    organization, so pointing the context anywhere else turns it off.
 
     Args:
         name: Context name to update.
@@ -1052,8 +1055,6 @@ def update_context(
         org_slug: New org slug (_UNSET = keep existing, None = clear).
         default_project: New default project (_UNSET = keep existing, None = clear).
         insecure: SSL verification setting (None = keep existing).
-        sync_agent_memories: Agent memory sync setting (None = keep existing
-            for the same destination).
 
     Returns:
         The updated Context.
@@ -1062,15 +1063,15 @@ def update_context(
         ValueError: If context doesn't exist.
     """
 
-    sync_ended = False
+    synced = False
 
     def mutation(config: dict[str, Any]) -> Context:
-        nonlocal sync_ended
+        nonlocal synced
         contexts = config.setdefault("contexts", {})
         if name not in contexts:
             raise ValueError(f"Context '{name}' not found")
         ctx_data = contexts[name]
-        destination = _destination(Context.from_dict(name, ctx_data))
+        synced = Context.from_dict(name, ctx_data).syncs_agent_memories
         if server_url is not None:
             ctx_data["server_url"] = server_url
         if not isinstance(org_slug, _Unset):
@@ -1079,20 +1080,40 @@ def update_context(
             ctx_data["default_project"] = default_project or ""
         if insecure is not None:
             ctx_data["insecure"] = insecure
-        if sync_agent_memories is not None:
-            ctx_data["sync_agent_memories"] = sync_agent_memories
-        elif _destination(Context.from_dict(name, ctx_data)) != destination:
-            sync_ended = bool(ctx_data.get("sync_agent_memories"))
-            ctx_data["sync_agent_memories"] = False
         return Context.from_dict(name, ctx_data)
 
     updated = update_config(mutation)
-    if sync_ended:
+    if synced and not updated.syncs_agent_memories:
         sys.stderr.write(
             f"Context '{name}' points somewhere else now, so it stops syncing agent memories. "
             f"To sync them there: sibyl -C {name} ingest memories --keep-synced\n"
         )
     return updated
+
+
+def set_agent_memory_sync(name: str, destination: str | None) -> bool:
+    """Keep agent memories in sync with ``destination``, or stop with None.
+
+    The destination is the one the person agreed to. Returns False, and leaves
+    the setting alone, when the context points somewhere else by now.
+
+    Raises:
+        ValueError: If context doesn't exist.
+    """
+
+    def mutation(config: dict[str, Any]) -> bool:
+        contexts = config.setdefault("contexts", {})
+        if name not in contexts:
+            raise ValueError(f"Context '{name}' not found")
+        if destination and Context.from_dict(name, contexts[name]).destination != destination:
+            return False
+        if destination:
+            contexts[name]["sync_agent_memories_to"] = destination
+        else:
+            contexts[name].pop("sync_agent_memories_to", None)
+        return True
+
+    return update_config(mutation)
 
 
 def delete_context(name: str) -> bool:

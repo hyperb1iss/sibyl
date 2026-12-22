@@ -283,7 +283,12 @@ def ensure_hook() -> Step:
     if check.status == "fail":
         return Step("Hook", False, unreadable)
     data_dir = setup.get_package_data_dir()
-    if data_dir is None or not setup.install_hooks_copy(data_dir):
+    try:
+        installed = data_dir is not None and setup.install_hooks_copy(data_dir)
+    except OSError as exc:
+        reason = exc.strerror or exc
+        return Step("Hook", False, f"cannot write to {setup.CLAUDE_HOOKS_DIR}: {reason}")
+    if not installed:
         return Step("Hook", False, "hook script missing from this CLI package")
     if check.status == "pass":
         return Step("Hook", True, "updated to this version")
@@ -323,6 +328,11 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
         if not typer.confirm(question, default=True):
             return Step("Memories", True, f"skipped; {later}")
 
+    # Read again here: this is the destination the import below goes to.
+    target = config_store.get_context(ctx.name)
+    if target is None:
+        return Step("Memories", False, f"context {ctx.name} is gone; {later}")
+
     @run_async
     async def run() -> agent_memories.MemoryImport | None:
         return await ingest.run_memory_import(
@@ -346,9 +356,14 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     if counts["failed"]:
         return Step("Memories", False, f"{detail}, {counts['failed']} failed; {later}")
     try:
-        config_store.update_context(ctx.name, sync_agent_memories=True)
-    except OSError as exc:
-        return Step("Memories", False, f"{detail}; cannot keep them in sync: {exc.strerror or exc}")
+        kept = config_store.set_agent_memory_sync(target.name, target.destination)
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or exc
+        return Step("Memories", False, f"{detail}; cannot keep them in sync: {reason}")
+    if not kept:
+        return Step(
+            "Memories", False, f"{detail}; not kept in sync: {target.name} points elsewhere now"
+        )
     return Step("Memories", True, f"{detail}; kept in sync as Claude Code sessions start")
 
 

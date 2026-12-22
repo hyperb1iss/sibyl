@@ -7,9 +7,10 @@ import http.server
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -822,14 +823,8 @@ def test_setup_reports_a_sync_setting_it_cannot_save_and_still_succeeds(
     monkeypatch.setattr(
         connect.ingest, "run_memory_import", AsyncMock(return_value=_imported_job())
     )
-    update = config_store.update_context
-
-    def refuse_the_setting(name: str, **values: Any) -> config_store.Context:
-        if "sync_agent_memories" in values:
-            raise PermissionError(errno.EACCES, "Permission denied")
-        return update(name, **values)
-
-    monkeypatch.setattr(config_store, "update_context", refuse_the_setting)
+    refuse = Mock(side_effect=PermissionError(errno.EACCES, "Permission denied"))
+    monkeypatch.setattr(config_store, "set_agent_memory_sync", refuse)
 
     result = _run(SERVER, "--yes", "--import-memories")
 
@@ -837,6 +832,63 @@ def test_setup_reports_a_sync_setting_it_cannot_save_and_still_succeeds(
     output = _flat(result.output)
     assert "1 imported, 0 already there; cannot keep them in sync: Permission denied" in output
     assert "kept in sync as" not in output
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (config_store.delete_context, "cannot keep them in sync"),
+        (
+            lambda name: config_store.update_context(name, server_url="https://other.example.com"),
+            "not kept in sync: sibyl.example.com points elsewhere now",
+        ),
+    ],
+    ids=["deleted", "retargeted"],
+)
+def test_setup_survives_a_context_that_changes_during_the_import(
+    home: Path,
+    server: FakeServer,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[str], object],
+    said: str,
+) -> None:
+    _with_agent_memory(home)
+
+    async def change_meanwhile(**kwargs: Any) -> agent_memories.MemoryImport:
+        change(kwargs["context_name"])
+        return _imported_job()
+
+    monkeypatch.setattr(connect.ingest, "run_memory_import", change_meanwhile)
+
+    result = _run(SERVER, "--yes", "--import-memories")
+
+    assert result.exit_code == 0, result.output
+    output = _flat(result.output)
+    assert "1 imported, 0 already there" in output
+    assert said in output
+    assert "kept in sync as" not in output
+
+
+def test_a_failed_hook_refresh_keeps_the_working_hook(
+    home: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home / ".claude.json").write_text("{}")
+    assert _run(SERVER, "--yes").exit_code == 0
+    script = setup.CLAUDE_HOOKS_DIR / "session-start.py"
+    script.write_text("# an older version that works")
+
+    def disk_full(_source: Path, target: Path) -> None:
+        Path(target).write_text("# half a scr")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(setup.shutil, "copy2", disk_full)
+
+    result = _run(SERVER, "--yes")
+
+    assert isinstance(result.exception, SystemExit)
+    assert "No space left on device" in _flat(result.output)
+    assert script.read_text() == "# an older version that works"
+    assert [file.name for file in setup.CLAUDE_HOOKS_DIR.iterdir()] == ["session-start.py"]
 
 
 def test_setup_no_import_memories_never_looks(
