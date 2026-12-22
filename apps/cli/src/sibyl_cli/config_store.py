@@ -1028,6 +1028,10 @@ def create_context(
     return update_config(mutation)
 
 
+def _destination(context: Context) -> tuple[str, str | None]:
+    return context.server_url.rstrip("/"), context.org_slug
+
+
 def update_context(
     name: str,
     server_url: str | None = None,
@@ -1038,13 +1042,17 @@ def update_context(
 ) -> Context:
     """Update an existing context.
 
+    Keeping agent memories in sync was agreed to for one server and one
+    organization, so pointing the context anywhere else turns it off.
+
     Args:
         name: Context name to update.
         server_url: New server URL (None = keep existing).
         org_slug: New org slug (_UNSET = keep existing, None = clear).
         default_project: New default project (_UNSET = keep existing, None = clear).
         insecure: SSL verification setting (None = keep existing).
-        sync_agent_memories: Agent memory sync setting (None = keep existing).
+        sync_agent_memories: Agent memory sync setting (None = keep existing
+            for the same destination).
 
     Returns:
         The updated Context.
@@ -1058,6 +1066,7 @@ def update_context(
         if name not in contexts:
             raise ValueError(f"Context '{name}' not found")
         ctx_data = contexts[name]
+        destination = _destination(Context.from_dict(name, ctx_data))
         if server_url is not None:
             ctx_data["server_url"] = server_url
         if not isinstance(org_slug, _Unset):
@@ -1068,6 +1077,8 @@ def update_context(
             ctx_data["insecure"] = insecure
         if sync_agent_memories is not None:
             ctx_data["sync_agent_memories"] = sync_agent_memories
+        elif _destination(Context.from_dict(name, ctx_data)) != destination:
+            ctx_data["sync_agent_memories"] = False
         return Context.from_dict(name, ctx_data)
 
     return update_config(mutation)

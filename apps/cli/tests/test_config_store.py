@@ -3,7 +3,9 @@
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -84,7 +86,7 @@ class TestConfigStore:
         tmp_path: Path,
     ) -> None:
         config_path = tmp_path / "config.toml"
-        corrupt = b"[server]\nurl = \"\xff\"\n"
+        corrupt = b'[server]\nurl = "\xff"\n'
         config_path.write_bytes(corrupt)
 
         with (
@@ -304,6 +306,42 @@ class TestContext:
         assert ctx.org_slug is None
         assert ctx.default_project is None
         assert ctx.insecure is False
+
+
+class TestSyncConsent:
+    """Agreeing to sync memories is agreeing to where they go."""
+
+    @pytest.fixture(autouse=True)
+    def opted_in(self, tmp_path: Path) -> Iterator[None]:
+        with patch.object(config_store, "config_dir", return_value=tmp_path):
+            config_store.create_context("home", "https://sibyl.example.com", "acme")
+            config_store.update_context("home", sync_agent_memories=True)
+            yield
+
+    @pytest.mark.parametrize(
+        ("change", "kept"),
+        [
+            ({"server_url": "https://other.example.com"}, False),
+            ({"org_slug": "another"}, False),
+            ({"org_slug": None}, False),
+            ({"server_url": "https://sibyl.example.com", "org_slug": "acme"}, True),
+            ({"server_url": "https://sibyl.example.com/"}, True),
+            ({"default_project": "project_1", "insecure": True}, True),
+            ({"server_url": "https://other.example.com", "sync_agent_memories": True}, True),
+        ],
+    )
+    def test_it_ends_when_the_context_points_somewhere_else(
+        self, change: dict[str, Any], kept: bool
+    ) -> None:
+        assert config_store.update_context("home", **change).sync_agent_memories is kept
+        stored = config_store.get_context("home")
+        assert stored is not None
+        assert stored.sync_agent_memories is kept
+
+    def test_pointing_back_does_not_renew_it(self) -> None:
+        config_store.update_context("home", server_url="https://other.example.com")
+        back = config_store.update_context("home", server_url="https://sibyl.example.com")
+        assert back.sync_agent_memories is False
 
 
 class TestPathMappings:

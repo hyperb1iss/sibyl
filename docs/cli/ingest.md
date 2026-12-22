@@ -93,7 +93,8 @@ agents. It is the same import, private to you, without output, and only for cont
 memories in sync. `--no-keep-synced` turns the sync off without importing anything.
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
-context that does not keep memories in sync never syncs.
+context that does not keep memories in sync never syncs. Pointing a context at another server or
+organization turns its sync off, because you agreed to the first one.
 
 Using Codex without Claude Code? Add this command to a Codex `SessionStart` hook in
 `~/.codex/hooks.json` (macOS and Linux). Codex waits for a hook to finish before it starts the
