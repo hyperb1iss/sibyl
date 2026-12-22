@@ -163,7 +163,6 @@ def main():
             print("Sibyl server unreachable — skip sibyl commands this session.")
             sys.exit(0)
 
-        sync_agent_memories()
         lines = []
         inbox_check = start_inbox_check()
         bundle = get_session_bundle()
@@ -206,7 +205,10 @@ def main():
         lines.append("Cite material memory with 'sibyl cite <ids>' or --cited on reflect/complete.")
         if inbox := inbox_line(inbox_check):
             lines.insert(0, inbox)
-        print("\n".join(lines))
+        print("\n".join(lines), flush=True)
+        # Last, so the sweep never competes with this session's own calls for
+        # the server or for renewing the login they share.
+        sync_agent_memories()
         sys.exit(0)
 
     except Exception:
