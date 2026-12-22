@@ -24,9 +24,7 @@ export const ALL_PROJECTS_PARAM = 'all';
  * page opened across every project the viewer could read.
  */
 type ProjectSelection =
-  | { kind: 'unset' }
-  | { kind: 'all'; transient?: boolean }
-  | { kind: 'projects'; ids: string[] };
+  { kind: 'unset' } | { kind: 'all'; transient?: boolean } | { kind: 'projects'; ids: string[] };
 
 const UNSET: ProjectSelection = { kind: 'unset' };
 const ALL: ProjectSelection = { kind: 'all' };
