@@ -87,9 +87,21 @@ it settled (its content and where its repository routes) in `~/.sibyl/agent-memo
 asks the server about files whose fingerprint changed, so a sync with nothing new sends no requests.
 `--no-keep-synced` turns it off without importing anything.
 
+A sync that gets no answer from the server, or whose sign-in is no longer accepted, stops there
+instead of trying every file, and the next session start picks up what is left. Where the home
+directory is read-only, memories still import, but nothing is recorded, so each sync asks about
+every file.
+
 The sync follows the context each session's directory resolves to, so a repository pinned to a
-context that does not keep memories in sync never syncs. Using Codex without Claude Code? Add
-`sibyl ingest memories --sync` to a Codex `SessionStart` hook in `~/.codex/hooks.json`.
+context that does not keep memories in sync never syncs.
+
+Using Codex without Claude Code? Add this command to a Codex `SessionStart` hook in
+`~/.codex/hooks.json` (macOS and Linux). Codex waits for a hook to finish before it starts the
+session, so the trailing `&` matters:
+
+```bash
+sibyl ingest memories --sync >/dev/null 2>&1 &
+```
 
 ### Options
 
