@@ -408,8 +408,7 @@ organization:
       "memory_scope": "private",
       "scope_key": null,
       "project_id": null,
-      "lifecycle_state": "active",
-      "lifecycle_flags": [],
+      "retired": null,
       "content_hash": "9f86d081884c7d65...",
       "superseded_by": null,
       "agent_memory": {
@@ -422,10 +421,12 @@ organization:
 }
 ```
 
-Retired, hidden and deleted copies are listed too. No text is returned: `content_hash` is the
-SHA-256 of the text without its surrounding whitespace. The hash and the file are `null` for a
-redacted or deleted copy, and for one this credential cannot read. `superseded_by` is the `id` of
-another listed copy, or `null` when something else replaced it.
+Copies that recall leaves out are listed too, and `retired` names the reason: `archived`,
+`contested`, `deleted`, `hidden`, `redacted`, `sensitive`, `superseded`, or `excluded` when
+something else keeps them out. It is `null` while recall returns the copy. No text is returned:
+`content_hash` is the SHA-256 of the text without its surrounding whitespace. The hash and the file
+are `null` for a redacted or deleted copy, and for one this credential cannot read. `superseded_by`
+is the `id` of another listed copy, or `null` when something else replaced it.
 
 ## Error Responses
 

@@ -9,9 +9,10 @@ from __future__ import annotations
 import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -24,11 +25,18 @@ from sibyl.auth.dependencies import (
     get_current_org_role,
     get_current_organization,
 )
+from sibyl.persistence.surreal import content as capture_store
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.services import content_client, memory_correction, memory_lifecycle
-from sibyl_core.services.surreal_content import RawMemory, remember_raw_memory
+from sibyl_core.services.surreal_content import (
+    RawMemory,
+    get_raw_memory,
+    raw_memory_recallable,
+    remember_raw_memory,
+    save_raw_memory,
+)
 
 ME = str(uuid4())
 SOMEONE = str(uuid4())
@@ -42,6 +50,9 @@ async def server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespa
     await bootstrap_content_schema(content)
     monkeypatch.setattr(
         content_client, "get_shared_surreal_content_client", AsyncMock(return_value=content)
+    )
+    monkeypatch.setattr(
+        capture_store, "get_shared_surreal_content_client", AsyncMock(return_value=content)
     )
     monkeypatch.setattr(
         memory_lifecycle, "get_surreal_graph_runtime", AsyncMock(side_effect=RuntimeError("off"))
@@ -138,8 +149,7 @@ async def test_a_copy_is_described_without_its_text(server) -> None:
                 "memory_scope": "project",
                 "scope_key": PROJECT,
                 "project_id": PROJECT,
-                "lifecycle_state": "active",
-                "lifecycle_flags": [],
+                "retired": None,
                 "content_hash": hashlib.sha256(b"the whole secret text").hexdigest(),
                 "superseded_by": None,
                 "agent_memory": {"agent": "codex", "file": "memories/a.md", "thread_id": "t-1"},
@@ -164,7 +174,14 @@ async def test_other_people_other_organizations_and_other_sources_never_appear(s
     ]
 
 
-async def test_every_state_is_listed_as_corrections_left_it(server) -> None:
+async def archive(memory: RawMemory) -> None:
+    """Archive a capture the way reviewing it does."""
+    assert await capture_store.update_raw_capture_review_state(
+        None, organization_id=UUID(ORG), capture_id=UUID(memory.id), review_state="archived"
+    )
+
+
+async def test_a_copy_says_what_keeps_it_out_of_recall(server) -> None:
     kept = await store("kept", "v1")
     await correct(kept, "revise", revised_content="v2")
     for name, action in (
@@ -182,24 +199,32 @@ async def test_every_state_is_listed_as_corrections_left_it(server) -> None:
     back = await store("back")
     await correct(back, "supersede", replacement_source_id=kept.id)
     await correct(back, "restore")
+    # The revision leaves a snapshot that still calls the copy active.
+    archived = await store("archived", "v1")
+    await correct(archived, "revise", revised_content="v2")
+    await archive(archived)
+    for name, retire in (("old-hidden", "hide"), ("old-archived", None)):
+        copy = await store(name)
+        await correct(copy, "supersede", replacement_source_id=kept.id)
+        await (correct(copy, retire) if retire else archive(copy))
 
     listed = copies(await server.listing())
 
-    described = {
-        name: (copy["lifecycle_state"], copy["lifecycle_flags"], copy["superseded_by"])
-        for name, copy in listed.items()
-    }
-    assert described == {
-        "kept": ("active", [], None),
-        "hidden": ("active", ["hidden"], None),
-        "sensitive": ("active", ["sensitive"], None),
-        "redacted": ("active", ["redacted"], None),
-        "deleted": ("deleted", [], None),
-        "contested": ("contested", [], None),
-        "stale": ("contested", [], None),
-        "twin": ("contested", [], None),
-        "old": ("superseded", [], kept.id),
-        "back": ("active", [], None),
+    assert {name: (copy["retired"], copy["superseded_by"]) for name, copy in listed.items()} == {
+        "kept": (None, None),
+        "hidden": ("hidden", None),
+        "sensitive": ("sensitive", None),
+        "redacted": ("redacted", None),
+        "deleted": ("deleted", None),
+        "contested": ("contested", None),
+        "stale": ("contested", None),
+        "twin": ("contested", None),
+        "old": ("superseded", kept.id),
+        "back": (None, None),
+        "archived": ("archived", None),
+        # Someone took these out of recall after another copy replaced them.
+        "old-hidden": ("hidden", None),
+        "old-archived": ("archived", kept.id),
     }
     assert listed["kept"]["revision"] == 2
     assert listed["kept"]["content_hash"] == hashlib.sha256(b"v2").hexdigest()
@@ -210,6 +235,24 @@ async def test_every_state_is_listed_as_corrections_left_it(server) -> None:
     )
 
 
+async def test_the_listing_agrees_with_recall_about_every_copy(server) -> None:
+    live, archived, blocked = [await store(name) for name in ("live", "archived", "blocked")]
+    await archive(archived)
+    # What a corrected source leaves on the memories derived from it.
+    blockers = {"correction_blockers": {"source": {"revision": 1, "blocking": True}}}
+    await save_raw_memory(replace(blocked, metadata={**blocked.metadata, **blockers}))
+
+    listed = {copy["id"] for copy in (await server.listing())["copies"] if copy["retired"] is None}
+
+    recalled = set()
+    for memory in (live, archived, blocked):
+        stored = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+        assert stored is not None
+        if raw_memory_recallable(stored):
+            recalled.add(stored.id)
+    assert listed == recalled == {live.id}
+
+
 async def test_a_replacement_outside_the_listing_is_not_named(server) -> None:
     note = await store("note", source_id="cli:manual")
     old = await store("old")
@@ -217,7 +260,7 @@ async def test_a_replacement_outside_the_listing_is_not_named(server) -> None:
 
     [copy] = (await server.listing())["copies"]
 
-    assert copy["lifecycle_state"] == "superseded"
+    assert copy["retired"] == "superseded"
     assert copy["superseded_by"] is None
 
 

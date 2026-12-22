@@ -41,6 +41,7 @@ from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
 )
+from sibyl_core.memory_pipeline.lifecycle import raw_memory_retirement
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.models.reflection import (
     claim_records_from_metadata,
@@ -593,8 +594,7 @@ def agent_memory_copy(
         memory_scope=memory.memory_scope.value,
         scope_key=memory.scope_key,
         project_id=memory_project_id(memory),
-        lifecycle_state=str(lifecycle.state),
-        lifecycle_flags=[str(flag) for flag in lifecycle.flags],
+        retired=raw_memory_retirement(memory),
         content_hash=None if withheld else digest.content_sha256,
         superseded_by=replacement if replacement in listed_ids else None,
         agent_memory=AgentMemoryOrigin(

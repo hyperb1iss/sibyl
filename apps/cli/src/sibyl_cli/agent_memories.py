@@ -147,8 +147,8 @@ class StoredCopy:
     revision: int
     scope: str
     project_id: str | None
-    state: str
-    flags: tuple[str, ...]
+    # What keeps it out of recall, or nothing while recall returns it.
+    retired: str | None
     # Absent when the server redacts the text or this credential cannot read it.
     content_hash: str | None
     # The copy that replaced this one, when it is one of the caller's own.
@@ -446,11 +446,9 @@ def _why_left_alone(copies: list[StoredCopy], scope: str) -> str:
     """
     own = {copy.id for copy in copies}
     for copy in copies:
-        moved_on = copy.state == "superseded" and copy.superseded_by in own
-        if copy.state != "active" and not moved_on:
-            return copy.state
-        if copy.flags:
-            return copy.flags[0]
+        moved_on = copy.retired == "superseded" and copy.superseded_by in own
+        if copy.retired and not moved_on:
+            return copy.retired
         if copy.scope not in {"private", scope}:
             return f"{copy.scope} scope"
         if copy.content_hash is None and not moved_on:
@@ -467,7 +465,7 @@ def _plan_file(item: PlannedImport, copies: list[StoredCopy]) -> PlannedImport:
         here,
         key=lambda copy: (
             copy.scope != item.scope,
-            copy.state != "active",
+            copy.retired is not None,
             copy.source_id != item.source_id,
             copy.id,
         ),
@@ -477,9 +475,9 @@ def _plan_file(item: PlannedImport, copies: list[StoredCopy]) -> PlannedImport:
         return replace(
             item, outcome="kept", detail=f"{current.scope} scope in Sibyl; left as it is"
         )
-    others = tuple(copy for copy in copies if copy.state == "active" and copy is not current)
+    others = tuple(copy for copy in copies if not copy.retired and copy is not current)
     outcome: Outcome = "unchanged"
-    if others or (current and current.state != "active"):
+    if others or (current and current.retired):
         outcome = "relinked"
     elif current is None:
         outcome = "created"
@@ -551,8 +549,7 @@ async def read_stored(client: Any) -> Stored:
                 revision=copy["revision"],
                 scope=copy["memory_scope"],
                 project_id=copy["project_id"],
-                state=copy["lifecycle_state"],
-                flags=tuple(copy["lifecycle_flags"]),
+                retired=copy["retired"],
                 content_hash=copy["content_hash"],
                 superseded_by=copy["superseded_by"],
                 thread_id=copy["agent_memory"]["thread_id"],
@@ -680,7 +677,7 @@ async def _write(client: Any, item: PlannedImport) -> None:
         current_id = await _capture(client, item)
     else:
         current_id = current.id
-        if current.state != "active":
+        if current.retired:
             reason = "the file belongs here again"
             current = await _correct(client, current, "restore", reason=reason)
         if current.content_hash != _digest(memory.content):

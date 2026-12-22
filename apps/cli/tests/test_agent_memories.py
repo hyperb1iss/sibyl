@@ -384,8 +384,7 @@ class FakeServer:
             "memory_scope": row.scope,
             "scope_key": row.project if row.scope == "project" else None,
             "project_id": row.project,
-            "lifecycle_state": row.state,
-            "lifecycle_flags": list(row.flags),
+            "retired": row.flags[0] if row.flags else row.state if row.state != "active" else None,
             "content_hash": None if withheld else _sha256(row.text.strip()),
             "superseded_by": (
                 replacement.id if replacement and replacement.user == self.user else None
@@ -770,7 +769,8 @@ class TestOneCopyPerFile:
         machine.note("new")
         if linked:
             machine.links[REPO] = "project_1"
-        assert machine.run() == {"kept": 1}
+        [item] = _import_directly(machine).outcomes()
+        assert (item.outcome, item.detail) == ("kept", f"{how} in Sibyl; left as it is")
         assert machine.server.rows == before
 
     @pytest.mark.parametrize("how", RETIREMENTS)

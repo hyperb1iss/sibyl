@@ -444,10 +444,12 @@ class AgentMemoryCopy(BaseModel):
     memory_scope: MemoryScopeLiteral = Field(..., description="Retrieval scope")
     scope_key: str | None = Field(default=None, description="Project/team/shared scope key")
     project_id: str | None = Field(default=None, description="Project the memory attaches to")
-    lifecycle_state: str = Field(..., description="Lifecycle state, retired ones included")
-    lifecycle_flags: list[str] = Field(
-        default_factory=list,
-        description="Flags that keep the memory out of recall: hidden, redacted, sensitive",
+    retired: str | None = Field(
+        default=None,
+        description=(
+            "What keeps the memory out of recall, such as archived, hidden or superseded; "
+            "absent while recall returns it"
+        ),
     )
     content_hash: str | None = Field(
         default=None,
