@@ -285,6 +285,15 @@ async def run_memory_import(
             client.buffer_writes = buffering
 
 
+def _save_sync_setting(context_name: str, *, enabled: bool) -> None:
+    try:
+        config_store.update_context(context_name, sync_agent_memories=enabled)
+    except OSError as exc:
+        path = escape(str(config_store.config_path()))
+        error(f"Cannot save the sync setting in {path}: {escape(exc.strerror or str(exc))}")
+        raise typer.Exit(1) from exc
+
+
 @app.command("memories")
 def ingest_memories(
     agent: Annotated[
@@ -360,20 +369,15 @@ def ingest_memories(
         if context_name is None:
             error("Keeping agent memories in sync needs a named context: run sibyl init")
             raise typer.Exit(1)
-        try:
-            config_store.update_context(context_name, sync_agent_memories=keep_synced)
-        except ValueError as exc:
-            error(escape(str(exc)))
-            raise typer.Exit(1) from exc
-        except OSError as exc:
-            path = escape(str(config_store.config_path()))
-            error(f"Cannot save the sync setting in {path}: {escape(exc.strerror or str(exc))}")
-            raise typer.Exit(1) from exc
+        if config_store.get_context(context_name) is None:
+            error(f"Context '{escape(context_name)}' not found")
+            raise typer.Exit(1)
         if not keep_synced:
+            _save_sync_setting(context_name, enabled=False)
             if not json_out:
                 success(f"Context '{escape(context_name)}' stops syncing agent memories")
             return
-    if sync:
+    if sync and not keep_synced:
         context = config_store.get_context(context_name) if context_name else None
         if context is None or not context.sync_agent_memories:
             return
@@ -412,27 +416,33 @@ def ingest_memories(
             if not quiet:
                 error(escape(str(exc)))
             raise typer.Exit(1) from exc
+        failed = 0
         if job is None:
             if json_out:
                 print_json({"found": 0})
             elif not quiet:
                 info("No Claude Code or Codex memory files found on this machine")
-            return
-        summary = _memory_summary(job)
-        if json_out:
-            print_json({**summary, "dry_run": dry_run, "applied": bool(job.results)})
-        elif not quiet:
-            title = "Agent Memories (dry run)" if dry_run else "Agent Memories"
-            _print_memory_summary(job, title=title)
-            if failed := summary["outcomes"]["failed"]:
-                error(f"{failed} memories failed; run the import again to retry them")
-            elif job.results:
-                success("Imported agent memories")
-            elif not job.pending:
-                success("Agent memories are already up to date")
-            if keep_synced:
+        else:
+            summary = _memory_summary(job)
+            failed = summary["outcomes"]["failed"]
+            if json_out:
+                print_json({**summary, "dry_run": dry_run, "applied": bool(job.results)})
+            elif not quiet:
+                title = "Agent Memories (dry run)" if dry_run else "Agent Memories"
+                _print_memory_summary(job, title=title)
+                if failed:
+                    error(f"{failed} memories failed; run the import again to retry them")
+                elif job.results:
+                    success("Imported agent memories")
+                elif not job.pending:
+                    success("Agent memories are already up to date")
+        # Declining the import declines keeping it in sync too.
+        declined = job is not None and bool(job.pending) and not job.results
+        if keep_synced and context_name and not dry_run and not declined:
+            _save_sync_setting(context_name, enabled=True)
+            if not json_out and not quiet:
                 info("Claude Code sessions will keep these in sync as they start")
-        if summary["outcomes"]["failed"]:
+        if failed:
             raise typer.Exit(1)
 
     _run()

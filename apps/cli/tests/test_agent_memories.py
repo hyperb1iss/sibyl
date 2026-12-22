@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -552,11 +553,18 @@ class Machine:
         ):
             yield
 
-    def invoke(self, *args: str) -> Any:
+    def invoke(self, *args: str, answer: str | None = None) -> Any:
+        """Run the command, at a terminal when there is a question to answer."""
         homes = ["--claude-dir", str(self.claude), "--codex-dir", str(self.codex)]
         share = ["--share"] if self.share else []
-        with self.connected():
-            return CliRunner().invoke(app, ["ingest", "memories", *homes, *share, *args])
+        terminal = SimpleNamespace(isatty=lambda: answer is not None)
+        with (
+            self.connected(),
+            patch("sibyl_cli.ingest.sys", SimpleNamespace(stdin=terminal, stdout=terminal)),
+        ):
+            return CliRunner().invoke(
+                app, ["ingest", "memories", *homes, *share, *args], input=answer
+            )
 
     def run(self, *args: str) -> dict[str, int]:
         """Import everything, and return the outcomes that happened."""
@@ -1490,6 +1498,32 @@ class TestCommand:
         assert context is not None
         assert context.sync_agent_memories is False
         assert machine.client.method_calls == []
+
+    @pytest.mark.parametrize(
+        ("answer", "stored", "kept_in_sync"),
+        [("y\n", 3, True), ("n\n", 0, False), ("", 0, False)],
+        ids=["yes", "no", "interrupted"],
+    )
+    def test_keep_synced_takes_effect_only_once_the_import_is_agreed(
+        self, machine: Machine, answer: str, stored: int, kept_in_sync: bool
+    ) -> None:
+        config_store.update_context("team", sync_agent_memories=False)
+        result = machine.invoke("--keep-synced", answer=answer)
+        assert "Import 3 new and update 0 memories" in result.output
+        assert len(machine.server.rows) == stored
+        context = config_store.get_context("team")
+        assert context is not None
+        assert context.sync_agent_memories is kept_in_sync
+        assert ("will keep these in sync" in result.output) is kept_in_sync
+
+    def test_a_dry_run_leaves_the_sync_setting_alone(self, machine: Machine) -> None:
+        config_store.update_context("team", sync_agent_memories=False)
+        result = machine.invoke("--keep-synced", "--dry-run")
+        assert result.exit_code == 0, result.output
+        context = config_store.get_context("team")
+        assert context is not None
+        assert context.sync_agent_memories is False
+        assert "will keep these in sync" not in result.output
 
     def test_memories_pinned_elsewhere_are_counted_and_left(self, machine: Machine) -> None:
         machine.pins[REPO] = "other"
