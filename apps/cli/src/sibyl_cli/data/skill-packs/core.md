@@ -304,10 +304,10 @@ text skips weak matches and keeps procedure bodies intact. Use `sibyl show <id>`
 content. JSON returns the full pack regardless of the text budget. Use standard `sibyl context`
 for Markdown or for `--raw` and `--diary` reads.
 
-Valid `--intent` values are `build, plan, ideate, research, review, debug, decide, learn, general`.
-There is no `verify`, `audit`, or `explore` intent: verification work uses `review` and exploration
-uses `research`. `context` takes one quoted GOAL; size the output with `--budget` (tokens) or
-`--limit` (items). There is no `--max-items`.
+The `--intent` values are `build, plan, ideate, research, review, debug, decide, learn, general`. A
+near synonym works too (`implement` is `build`, `verify` is `review`, `explore` is `research`), and
+any other word reads as `general`. `context` takes one quoted GOAL; size the output with `--budget`
+(tokens) or `--limit` (items). There is no `--max-items`.
 
 **When to use:** Before acting. This is the agent-ready working memory view. The Active Work section
 is grounded in a direct status lookup, so in-flight tasks always lead it; completed work appears
@@ -1177,7 +1177,6 @@ Check for `--all` and a default project notice on stderr. Verify the directory l
 | `sibyl auth token`                  | Not a real command: use `sibyl auth status`       |
 | `--kind insight` / `discovery`      | Not kinds: use `episode` (or `note`)              |
 | `remember --title` / `--body`       | Title and body are positional arguments           |
-| `--intent explore` / `verify`       | Use `research` / `review`                         |
 | `--priority soon` / `later`         | Use `someday` (or `low`)                          |
 | `task create --content-file`        | remember-only flag: use `-d "$(cat file)"`        |
 | `--content-file /dev/stdin`         | Symlink-guard rejection: pipe stdin instead       |
