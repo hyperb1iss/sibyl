@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -874,6 +875,77 @@ class TestOneSessionInTwoFolders:
         assert self._live(server) == [kept]
 
 
+class TestRunStops:
+    """A background sync must not outlive the server it is talking to."""
+
+    @staticmethod
+    def _plan_of(count: int) -> list[am.PlannedImport]:
+        return [_item(_memory(title=f"Note {n}"), project_id=None) for n in range(count)]
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(SibylClientError("Request timed out after 30s"), id="no answer"),
+            pytest.param(SibylClientError("Unauthorized", status_code=401), id="signed out"),
+            pytest.param(
+                SibylClientError("expired", status_code=503, error_code="token_refresh_failed"),
+                id="login not renewed",
+            ),
+        ],
+    )
+    async def test_a_server_that_stops_answering_is_not_asked_about_every_file(
+        self, failure: SibylClientError
+    ) -> None:
+        client = FakeServer().client()
+        client.memory_blame = AsyncMock(side_effect=failure)
+        results = await am.run_imports(client, self._plan_of(60), apply=False, concurrency=4)
+        assert client.memory_blame.await_count <= 4
+        assert {result.outcome for result in results} == {"failed"}
+        assert "run the import again" in results[-1].detail
+
+    async def test_a_cut_off_preview_leaves_what_it_found_to_the_next_run(self) -> None:
+        unanswered, new = plan = self._plan_of(2)
+        job = am.MemoryImport(
+            discovery=am.Discovery(),
+            plan=am.ImportPlan(imports=plan),
+            preview=[
+                am.ImportResult(unanswered, "failed", "timed out", ends_run=True),
+                am.ImportResult(new, "created"),
+            ],
+        )
+        client = FakeServer().client()
+        await am.apply_memory_import(client, job)
+        client.memory_blame.assert_not_awaited()
+        # Found new, but not written: counting it as created would be a lie.
+        assert [result.outcome for result in job.outcomes()] == ["failed", "failed"]
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(SibylClientError("boom", status_code=500), id="server error"),
+            pytest.param(
+                SibylClientError("interrupted", error_code="response_unconfirmed"),
+                id="dropped connection",
+            ),
+        ],
+    )
+    async def test_a_failure_of_one_file_does_not_stop_the_others(
+        self, failure: SibylClientError
+    ) -> None:
+        client = FakeServer().client()
+        answer = client.memory_blame.side_effect
+        first, *_ = plan = self._plan_of(20)
+
+        async def fail_once(source_id: str) -> dict[str, Any]:
+            if source_id == first.source_id:
+                raise failure
+            return await answer(source_id)
+
+        client.memory_blame = AsyncMock(side_effect=fail_once)
+        counts = am.tally(await am.run_imports(client, plan, apply=True))
+        assert (counts["failed"], counts["created"]) == (1, 19)
+
+
 class TestPathResolution:
     def test_project_and_context_resolve_for_any_path(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -1264,6 +1336,69 @@ class TestCommand:
         assert result.exit_code == 0, result.output
         assert _payload(result.output)["outcomes"]["created"] == 3
         assert server.records == 6
+
+    def test_a_sync_cut_off_partway_writes_nothing_and_keeps_what_it_settled(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        url = "https://sibyl.example.com|"
+        recorded = am.load_synced("team", url).files
+        home = _codex_home(tmp_path)
+        for number in range(12):
+            _write_session(home, "memories", f"new-{number}", thread=f"thread-{number}")
+
+        client = server.client()
+        answer = client.memory_blame.side_effect
+
+        answers = 15  # enough to find some of the new files missing on the server
+
+        async def answers_for_a_while(source_id: str) -> dict[str, Any]:
+            if client.memory_blame.await_count > answers:
+                raise SibylClientError("Request timed out after 30s")
+            return await answer(source_id)
+
+        client.memory_blame = AsyncMock(side_effect=answers_for_a_while)
+        result = self._run(tmp_path, client, "--sync")
+        assert result.exit_code == 1, result.output
+        client.remember_raw_memory.assert_not_awaited()
+        assert am.load_synced("team", url).files == recorded
+        assert _payload(result.output)["outcomes"]["failed"] == 12
+
+        again = self._run(tmp_path, server.client(), "--sync")
+        assert _payload(again.output)["outcomes"]["created"] == 12
+
+    def test_failures_are_not_reported_as_a_finished_import(self, tmp_path: Path) -> None:
+        client = FakeServer().client()
+        client.memory_blame = AsyncMock(side_effect=SibylClientError("Request timed out"))
+        result = self._run(tmp_path, client, "--yes", json_out=False)
+        assert result.exit_code == 1
+        assert "3 memories failed; run the import again" in result.output
+        assert "Imported agent memories" not in result.output
+        assert "up to date" not in result.output
+
+    def test_a_sync_that_cannot_record_its_state_still_imports_quietly(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeServer()
+        config_store.update_context("team", sync_agent_memories=True)
+        read_only = OSError(errno.EROFS, "Read-only file system")
+        with patch.object(am, "save_synced", side_effect=read_only):
+            result = self._run(tmp_path, server.client(), "--sync", json_out=False)
+            by_hand = self._run(tmp_path, server.client(), "--yes", json_out=False)
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert server.records == 3
+        # Someone watching hears why the next sync will take longer.
+        assert by_hand.exit_code == 0, by_hand.output
+        assert "Could not save what was synced (Read-only file system)" in by_hand.output
+
+    def test_keep_synced_in_a_read_only_home_says_so_in_one_line(self, tmp_path: Path) -> None:
+        read_only = OSError(errno.EROFS, "Read-only file system")
+        with patch.object(config_store, "update_context", side_effect=read_only):
+            result = self._run(tmp_path, FakeServer().client(), "--keep-synced", json_out=False)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot save the sync setting" in result.output
 
     def test_keep_synced_on_a_context_missing_from_the_config_is_an_error(
         self, tmp_path: Path

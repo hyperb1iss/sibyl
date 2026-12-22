@@ -169,6 +169,8 @@ class ImportResult:
     item: PlannedImport
     outcome: Outcome
     detail: str = ""
+    # Every later file would fail the same way, so the run stops here.
+    ends_run: bool = False
 
 
 def _humanize(name: str) -> str:
@@ -720,6 +722,18 @@ async def _current_copy(
     return current_id, current
 
 
+_STOPPED_MESSAGE = "not tried after the failure above; run the import again"
+
+
+def _ends_run(exc: Exception) -> bool:
+    """Whether the server gave no answer at all, or no longer accepts the login."""
+    if not isinstance(exc, SibylClientError):
+        return False
+    if exc.status_code == 401 or exc.error_code == "token_refresh_failed":
+        return True
+    return exc.status_code is None and exc.error_code is None
+
+
 async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> ImportResult:
     """Create, revise, or leave one memory; with apply False, only report which.
 
@@ -785,7 +799,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
             return ImportResult(item, "relinked")
         return ImportResult(item, "updated" if changed else "unchanged")
     except (SibylClientError, ValueError) as exc:
-        return ImportResult(item, "failed", str(exc))
+        return ImportResult(item, "failed", str(exc), ends_run=_ends_run(exc))
 
 
 async def run_imports(
@@ -794,12 +808,23 @@ async def run_imports(
     *,
     apply: bool,
     concurrency: int = 4,
+    stopped: bool = False,
 ) -> list[ImportResult]:
+    """Run each import, giving up on the rest once the server stops answering.
+
+    Waiting out a timeout per file would keep a background sync of a few
+    hundred files alive for an hour against a server that is gone.
+    """
     gate = asyncio.Semaphore(concurrency)
 
     async def guarded(item: PlannedImport) -> ImportResult:
+        nonlocal stopped
         async with gate:
-            return await import_one(client, item, apply=apply)
+            if stopped:
+                return ImportResult(item, "failed", _STOPPED_MESSAGE, ends_run=True)
+            result = await import_one(client, item, apply=apply)
+            stopped = stopped or result.ends_run
+            return result
 
     return list(await asyncio.gather(*(guarded(item) for item in items)))
 
@@ -865,6 +890,13 @@ class MemoryImport:
     # Files whose repository links a project this server does not know; once
     # it does, the import must attach them, so they stay unsettled.
     unresolved_links: set[str] = field(default_factory=set)
+    # Why the sync state could not be saved, when it could not.
+    unrecorded: str = ""
+
+    @property
+    def stopped(self) -> bool:
+        """Whether the server stopped answering before every file was checked."""
+        return any(result.ends_run for result in self.preview)
 
     @property
     def pending(self) -> list[PlannedImport]:
@@ -993,7 +1025,7 @@ async def plan_memory_import(
 
 async def apply_memory_import(client: Any, job: MemoryImport) -> MemoryImport:
     """Write what the preview found new or changed."""
-    job.results = await run_imports(client, job.pending, apply=True)
+    job.results = await run_imports(client, job.pending, apply=True, stopped=job.stopped)
     return job
 
 

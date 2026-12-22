@@ -308,12 +308,17 @@ async def run_memory_import(
             if job.pending and confirm(job):
                 await agent_memories.apply_memory_import(client, job)
             if record and context:
-                agent_memories.save_synced(
-                    context.name,
-                    agent_memories.SyncState(
-                        server=server, owner=job.owner, files=job.settled_fingerprints()
-                    ),
-                )
+                try:
+                    agent_memories.save_synced(
+                        context.name,
+                        agent_memories.SyncState(
+                            server=server, owner=job.owner, files=job.settled_fingerprints()
+                        ),
+                    )
+                except OSError as exc:
+                    # The import itself is done. Without the record, the next
+                    # sync only has to ask about these files again.
+                    job.unrecorded = exc.strerror or str(exc)
             return job
         finally:
             client.buffer_writes = buffering
@@ -399,6 +404,10 @@ def ingest_memories(
         except ValueError as exc:
             error(escape(str(exc)))
             raise typer.Exit(1) from exc
+        except OSError as exc:
+            path = escape(str(config_store.config_path()))
+            error(f"Cannot save the sync setting in {path}: {escape(exc.strerror or str(exc))}")
+            raise typer.Exit(1) from exc
         if not keep_synced:
             if not json_out:
                 success(f"Context '{escape(context_name)}' stops syncing agent memories")
@@ -413,7 +422,7 @@ def ingest_memories(
             return False
         if sync:
             return True
-        if yes or json_out or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        if yes or json_out or job.stopped or not (sys.stdin.isatty() and sys.stdout.isatty()):
             return True
         _print_memory_summary(job, title="Agent Memories (preview)")
         counts = agent_memories.tally(job.preview)
@@ -459,12 +468,20 @@ def ingest_memories(
         else:
             title = "Agent Memories (dry run)" if dry_run else "Agent Memories"
             _print_memory_summary(job, title=title)
-            if job.results:
+            if failed := summary["outcomes"]["failed"]:
+                error(f"{failed} memories failed; run the import again to retry them")
+            elif job.results:
                 success("Imported agent memories")
             elif not job.pending:
                 success("Agent memories are already up to date")
             if keep_synced:
                 info("Claude Code sessions will keep these in sync as they start")
+            context = config_store.get_context(context_name) if context_name else None
+            if job.unrecorded and context and context.sync_agent_memories:
+                warn(
+                    f"Could not save what was synced ({escape(job.unrecorded)}); "
+                    "the next sync asks about these files again"
+                )
         if summary["outcomes"]["failed"]:
             raise typer.Exit(1)
 
