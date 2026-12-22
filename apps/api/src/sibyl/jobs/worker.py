@@ -28,7 +28,7 @@ from sibyl.config import settings
 
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
-from sibyl.jobs.consolidation import consolidate_all_orgs, consolidate_org, priority_decay
+from sibyl.jobs.consolidation import consolidate_org, priority_decay, priority_decay_all_orgs
 from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
@@ -336,8 +336,8 @@ def get_schedule_specs() -> list[ScheduleSpec]:
     )
     schedule_specs.append(
         ScheduleSpec(
-            name="consolidate_all_orgs",
-            function=consolidate_all_orgs,
+            name="priority_decay_all_orgs",
+            function=priority_decay_all_orgs,
             schedule_label="0 3 * * *",
             hour=3,
             minute=0,
@@ -426,8 +426,8 @@ class WorkerSettings:
         # Consolidation jobs
         repair_lifecycle_all_orgs,
         consolidate_org,
-        consolidate_all_orgs,
         priority_decay,
+        priority_decay_all_orgs,
         purge_due_deleted_personal_memories,
         expire_time_boxed_captures,
         run_reflection_dream_cycle,

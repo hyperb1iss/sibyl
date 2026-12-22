@@ -1,10 +1,10 @@
 """Memory consolidation and forgetting jobs.
 
 Background jobs that maintain knowledge graph quality:
-- consolidate_org: Cluster related episodes, generate summaries, archive stale edges
-- priority_decay: Archive low-importance entities that haven't been accessed recently
-
-Run on a schedule via arq cron or triggered manually via the API.
+- priority_decay: Archive low-importance entities that haven't been accessed recently.
+  Runs nightly for every org, and on request through the API.
+- consolidate_org: Merge near-duplicate entities and delete the merged-away rows.
+  Runs only when an org admin requests it through the API, never on a schedule.
 """
 
 from __future__ import annotations
@@ -87,8 +87,9 @@ async def consolidate_org(
     """Consolidate duplicate and near-duplicate entities within an org.
 
     Runs the deduplicator to find semantically similar entities, then
-    merges the highest-confidence pairs. Designed to run as a nightly
-    cron job to prevent unbounded graph growth.
+    merges the highest-confidence pairs. A merge keeps one entity's text
+    and permanently deletes the other entity, so this runs only when an
+    org admin asks for it.
 
     Args:
         ctx: arq context
@@ -418,46 +419,38 @@ def _aware_datetime(value: datetime) -> datetime:
     return value
 
 
-async def consolidate_all_orgs(
+async def priority_decay_all_orgs(
     ctx: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run consolidation across all organizations.
+    """Run priority decay across all organizations.
 
-    Designed as a cron job that discovers all orgs and runs
-    consolidation + priority decay for each.
+    Designed as a cron job that discovers all orgs and archives each
+    one's decayed entities. One org's failure does not stop the rest.
     """
-    log.info("consolidate_all_orgs_started")
+    log.info("priority_decay_all_orgs_started")
 
     try:
         org_ids = await _list_organization_ids()
 
-        log.info("consolidate_all_orgs_discovered", org_count=len(org_ids))
+        log.info("priority_decay_all_orgs_discovered", org_count=len(org_ids))
 
-        results = []
+        orgs_failed = 0
         for org_id in org_ids:
             try:
-                consolidation = await consolidate_org(ctx, group_id=org_id)
-                decay = await priority_decay(ctx, group_id=org_id)
-                results.append(
-                    {
-                        "org_id": org_id,
-                        "consolidation": consolidation,
-                        "decay": decay,
-                    }
-                )
+                await priority_decay(ctx, group_id=org_id)
             except Exception as e:
-                log.warning("consolidate_org_failed", org_id=org_id, error=str(e))
-                results.append({"org_id": org_id, "error": str(e)})
+                log.warning("priority_decay_org_failed", org_id=org_id, error=str(e))
+                orgs_failed += 1
 
         summary = {
-            "orgs_processed": len(results),
-            "orgs_succeeded": sum(1 for r in results if "error" not in r),
-            "orgs_failed": sum(1 for r in results if "error" in r),
+            "orgs_processed": len(org_ids),
+            "orgs_succeeded": len(org_ids) - orgs_failed,
+            "orgs_failed": orgs_failed,
         }
 
-        log.info("consolidate_all_orgs_completed", **summary)
+        log.info("priority_decay_all_orgs_completed", **summary)
         return summary
 
     except Exception as e:
-        log.exception("consolidate_all_orgs_failed", error=str(e))
+        log.exception("priority_decay_all_orgs_failed", error=str(e))
         raise
