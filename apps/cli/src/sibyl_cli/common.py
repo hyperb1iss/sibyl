@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 from rich import box
-from rich.console import Console
+from rich.console import Console, Group, RenderableType
 from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -26,6 +26,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
+from sibyl_cli import state
 from sibyl_core.logging.colors import (
     CORAL,
     ELECTRIC_PURPLE,
@@ -39,11 +40,18 @@ if TYPE_CHECKING:
     from sibyl_cli.client import SibylClientError
     from sibyl_cli.pending_writes import PendingWriteTriage
 
+# A pipe has an agent or a script on the other end. Boxes and padding cost it
+# tokens, and wrapping to a made-up width breaks values it needs whole.
+PIPED = not sys.stdout.isatty()
+_PIPE_WIDTH = 100_000
+
 # Shared console instance (for styled output only, NOT for JSON)
-console = Console(width=160) if not sys.stdout.isatty() else Console()
+console = Console(width=_PIPE_WIDTH) if PIPED else Console()
 # Second console for notices that must never land in a --json pipe.
-err_console = Console(stderr=True, width=160) if not sys.stderr.isatty() else Console(stderr=True)
-DEFAULT_CONTENT_FILE_MAX_SIZE = 1_048_576
+err_console = (
+    Console(stderr=True) if sys.stderr.isatty() else Console(stderr=True, width=_PIPE_WIDTH)
+)
+CONTENT_FILE_MAX_SIZE = 1_048_576
 
 
 def _strip_embeddings(obj: object) -> object:
@@ -120,22 +128,21 @@ def _is_system_link(link: Path) -> bool:
     return link.parent == _filesystem_root(link) and _link_owner(link) == 0
 
 
-def read_content_file(
-    path: str,
-    *,
-    max_size: int = DEFAULT_CONTENT_FILE_MAX_SIZE,
-    follow_symlinks: bool = False,
-) -> str:
+def read_content_file(path: str) -> str:
+    """Read a text file somebody named, or stdin for ``-`` and ``/dev/stdin``."""
+    if path in {"-", "/dev/stdin"}:
+        return sys.stdin.read()
     file_path = Path(path).expanduser()
     if not file_path.is_absolute():
         file_path = Path.cwd() / file_path
 
-    if not follow_symlinks:
-        if file_path.exists() and file_path.is_symlink():
-            raise ValueError(f"Refusing to read symlink without --follow-symlinks: {file_path}")
-        for parent in file_path.parents:
-            if parent.is_symlink() and not _is_system_link(parent):
-                raise ValueError(f"Refusing to read symlink without --follow-symlinks: {parent}")
+    # A checkout can hold a link that points at a private file, so what gets
+    # stored is never something other than the path that was named.
+    for link in (file_path, *file_path.parents):
+        if link.is_symlink() and (link == file_path or not _is_system_link(link)):
+            raise ValueError(
+                f"Refusing to read through a symlink: {link}. Pipe the text in instead."
+            )
 
     if not file_path.exists():
         raise ValueError(f"Content file not found: {file_path}")
@@ -145,17 +152,16 @@ def read_content_file(
         size = file_path.stat().st_size
     except OSError as exc:
         raise ValueError(f"Content file is not readable: {file_path}") from exc
-    if size > max_size:
-        raise ValueError(f"Content file is too large: {size} bytes exceeds {max_size}.")
+    if size > CONTENT_FILE_MAX_SIZE:
+        raise ValueError(
+            f"Content file is too large: {size} bytes exceeds {CONTENT_FILE_MAX_SIZE}."
+        )
     try:
-        flags = os.O_RDONLY
-        if not follow_symlinks and hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        fd = os.open(file_path, flags)
+        fd = os.open(file_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, "rb") as stream:
-            data = stream.read(max_size + 1)
-        if len(data) > max_size:
-            raise ValueError(f"Content file is too large: more than {max_size} bytes.")
+            data = stream.read(CONTENT_FILE_MAX_SIZE + 1)
+        if len(data) > CONTENT_FILE_MAX_SIZE:
+            raise ValueError(f"Content file is too large: more than {CONTENT_FILE_MAX_SIZE} bytes.")
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("Content file appears to be binary or non-UTF-8.") from exc
@@ -167,16 +173,10 @@ def resolve_content_input(
     value: str | None,
     *,
     content_file: str | None = None,
-    max_size: int = DEFAULT_CONTENT_FILE_MAX_SIZE,
-    follow_symlinks: bool = False,
     read_stdin_when_missing: bool = True,
 ) -> str | None:
     if content_file:
-        return read_content_file(
-            content_file,
-            max_size=max_size,
-            follow_symlinks=follow_symlinks,
-        )
+        return read_content_file(content_file)
     if value == "-":
         return sys.stdin.read()
     if value is not None:
@@ -343,8 +343,10 @@ def mark_pending_writes_reported() -> None:
 def notify_pending_writes() -> None:
     """Warn on stderr when the local buffer holds something a person must resolve.
 
-    Runs at the end of every command, including the ones that just filled the
-    buffer. A write that is young and owned is in flight, so it stays silent;
+    Runs at the end of a command that tried to write, whether or not the write
+    arrived. A read says nothing, because an agent reads dozens of times a
+    session and cannot act on the queue any better the tenth time; `health` and
+    `doctor` report it on request. A write that is young and owned is in flight, so it stays silent;
     a write that is rejected, unowned, or aimed at another server cannot move
     without a decision, so it gets named along with the command that makes it.
 
@@ -357,7 +359,7 @@ def notify_pending_writes() -> None:
     """
     from sibyl_cli.pending_writes import pending_write_count
 
-    if _pending_writes_reported:
+    if _pending_writes_reported or not state.wrote():
         return
     try:
         if pending_write_count() <= 0:
@@ -387,9 +389,17 @@ def create_table(title: str | None = None, *columns: str, expand: bool = True) -
     """Create a styled table with SilkCircuit colors.
 
     Uses SIMPLE_HEAD box style - just a header underline, no heavy frames.
-    Set expand=True (default) to use full terminal width.
+    Set expand=True (default) to use full terminal width. A pipe gets bare
+    columns, no wider than what is in them.
     """
-    table = Table(title=title, box=box.SIMPLE_HEAD, header_style=f"bold {NEON_CYAN}", expand=expand)
+    table = Table(
+        title=title,
+        title_justify="left" if PIPED else "center",
+        box=None if PIPED else box.SIMPLE_HEAD,
+        pad_edge=not PIPED,
+        header_style=f"bold {NEON_CYAN}",
+        expand=expand and not PIPED,
+    )
     for i, col in enumerate(columns):
         style = ELECTRIC_PURPLE if i == 0 else None
         justify = (
@@ -404,8 +414,12 @@ def create_table(title: str | None = None, *columns: str, expand: bool = True) -
     return table
 
 
-def create_panel(content: str, title: str | None = None, subtitle: str | None = None) -> Panel:
-    """Create a styled panel with SilkCircuit colors."""
+def create_panel(
+    content: RenderableType, title: str | None = None, subtitle: str | None = None
+) -> RenderableType:
+    """Create a styled panel with SilkCircuit colors, or just its text for a pipe."""
+    if PIPED:
+        return Group(*(part for part in (title, content, subtitle) if part))
     return Panel(
         content,
         title=f"[{ELECTRIC_PURPLE}]{title}[/{ELECTRIC_PURPLE}]" if title else None,
@@ -511,7 +525,13 @@ def format_priority(priority: str) -> str:
 
 
 def truncate(text: str, max_length: int = 50) -> str:
-    """Truncate text with ellipsis if too long."""
+    """Truncate text with ellipsis if too long.
+
+    The lengths callers pass fit a terminal's columns. A pipe has no columns, and
+    a name cut at 30 characters costs an agent another command to read.
+    """
+    if PIPED:
+        max_length = max(max_length, 160)
     if len(text) <= max_length:
         return text
     return text[: max_length - 3] + "..."
@@ -535,6 +555,10 @@ def handle_client_error(
     if e.error_code or e.request_id or e.remediation:
         label = escape(e.error_code or "api_error")
         error(f"{label}: {detail}")
+        if field := e.details.get("field"):
+            expected = e.details.get("expected")
+            problem = f"{field} ({expected})" if expected else str(field)
+            console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] field: {escape(problem)}")
         if e.request_id:
             console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] request_id: {escape(e.request_id)}")
         if e.remediation:

@@ -58,7 +58,6 @@ async def test_start_document_import_client_posts_ingestion_payload() -> None:
         target_scope_key="project_123",
         batch_size=50,
         promotion_preview_approved=True,
-        allow_private_network=True,
     )
 
     assert data == {"import_id": "import-1"}
@@ -74,7 +73,6 @@ async def test_start_document_import_client_posts_ingestion_payload() -> None:
             "target_scope_key": "project_123",
             "batch_size": 50,
             "promotion_preview_approved": True,
-            "allow_private_network": True,
         },
     )
 
@@ -108,7 +106,6 @@ def test_docs_add_url_starts_project_import(
             "https://docs.example.com/page",
             "--collection",
             "docs",
-            "--allow-private-network",
         ],
     )
 
@@ -122,32 +119,6 @@ def test_docs_add_url_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=True,
-    )
-
-
-@patch("sibyl_cli.document.get_client")
-@patch("sibyl_cli.document.resolve_project_from_cwd", return_value="project_123")
-def test_docs_add_url_defaults_private_network_disallowed(
-    mock_resolve_project: MagicMock,
-    mock_get_client: MagicMock,
-) -> None:
-    mock_client = MagicMock()
-    mock_client.start_document_import = AsyncMock(return_value=_import_status())
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    result = CliRunner().invoke(app, ["docs", "add", "https://docs.example.com/page"])
-
-    assert result.exit_code == 0
-    mock_resolve_project.assert_called_once()
-    mock_client.start_document_import.assert_awaited_once_with(
-        kind="url",
-        source_uri="https://docs.example.com/page",
-        collection=None,
-        target_scope_key="project_123",
-        batch_size=100,
-        promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 
@@ -180,7 +151,6 @@ def test_docs_add_file_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 
@@ -217,7 +187,6 @@ def test_docs_add_recursive_folder_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 

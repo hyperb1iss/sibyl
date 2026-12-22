@@ -11,7 +11,7 @@ from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import handle_client_error, print_json, run_async
 from sibyl_cli.memory_views import print_access_preview
 
-app = typer.Typer(help="Memory-space inspection and preview commands")
+app = typer.Typer(help="Memory spaces")
 
 
 @app.command("preview-agent")
@@ -24,7 +24,7 @@ def memory_space_preview_agent(
         help="Comma-separated additional memory space IDs",
     ),
     limit: int = typer.Option(50, "--limit", "-l", min=1, max=200, help="Maximum sources"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Preview what an agent could recall from selected memory spaces."""
     extra_space_ids = command_support.parse_csv_ids(additional_spaces)

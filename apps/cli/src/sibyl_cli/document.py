@@ -104,22 +104,16 @@ def add_document_source(
         str | None, typer.Option("--project", "-p", help="Target project id or name")
     ] = None,
     batch_size: Annotated[int, typer.Option("--batch-size", help="Import batch size")] = 100,
-    drain: Annotated[bool, typer.Option("--drain", help="Wait for the background drain")] = False,
+    drain: Annotated[bool, typer.Option("--drain", help="Wait until the import finishes")] = False,
     poll_interval: Annotated[
         float,
-        typer.Option("--poll-interval", help="Seconds between drain status checks"),
+        typer.Option("--poll-interval", help="With --drain, seconds between checks"),
     ] = 1.0,
     timeout: Annotated[
         float | None,
-        typer.Option("--timeout", help="Maximum seconds to wait when draining"),
+        typer.Option("--timeout", help="With --drain, stop waiting after this many seconds"),
     ] = None,
-    allow_private_network: Annotated[
-        bool,
-        typer.Option("--allow-private-network", help="Allow URL imports from private hosts"),
-    ] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Import a document file, directory, or URL."""
 
@@ -136,7 +130,6 @@ def add_document_source(
                     target_scope_key=target_project,
                     batch_size=batch_size,
                     promotion_preview_approved=False,
-                    allow_private_network=allow_private_network,
                 )
                 await finish_import(
                     client,
@@ -169,18 +162,16 @@ def paste_document(
         str | None, typer.Option("--project", "-p", help="Target project id or name")
     ] = None,
     batch_size: Annotated[int, typer.Option("--batch-size", help="Import batch size")] = 100,
-    drain: Annotated[bool, typer.Option("--drain", help="Wait for the background drain")] = False,
+    drain: Annotated[bool, typer.Option("--drain", help="Wait until the import finishes")] = False,
     poll_interval: Annotated[
         float,
-        typer.Option("--poll-interval", help="Seconds between drain status checks"),
+        typer.Option("--poll-interval", help="With --drain, seconds between checks"),
     ] = 1.0,
     timeout: Annotated[
         float | None,
-        typer.Option("--timeout", help="Maximum seconds to wait when draining"),
+        typer.Option("--timeout", help="With --drain, stop waiting after this many seconds"),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Import pasted text as a document."""
 
@@ -225,9 +216,7 @@ def paste_document(
 
 @docs_app.command("list")
 def list_document_collections(
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List imported document collections."""
 
@@ -271,9 +260,7 @@ def list_document_collections(
 def show_document(
     document_id: Annotated[str, typer.Argument(help="Document ID (from search results metadata)")],
     raw: Annotated[bool, typer.Option("--raw", "-r", help="Show raw markdown content")] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Show full document content.
 
@@ -361,9 +348,7 @@ def list_documents(
         str | None, typer.Option("--source", "-s", help="Filter by source ID")
     ] = None,
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List crawled documents."""
 

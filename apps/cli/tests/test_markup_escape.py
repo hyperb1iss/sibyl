@@ -87,44 +87,11 @@ def test_root_context_prints_bracket_text_verbatim(
     client.context_pack = AsyncMock(return_value=_pack())
     mock_get_client.return_value = _FakeClientContext(client)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--intent", "build"])
+    result = CliRunner().invoke(app, ["context", "goal", "--intent", "build", "--full"])
 
     assert result.exception is None, result.output
     assert result.exit_code == 0, result.output
     assert f"- **Memory** {BRACKETS}" in result.stdout
-
-
-@patch("sibyl_cli.context.resolve_project_from_cwd", return_value="project_default")
-@patch("sibyl_cli.context.get_client")
-def test_context_pack_markdown_prints_bracket_text_verbatim(
-    mock_get_client: MagicMock,
-    _mock_cwd: MagicMock,
-) -> None:
-    client = MagicMock()
-    client.context_pack = AsyncMock(return_value=_pack())
-    mock_get_client.return_value = _FakeClientContext(client)
-
-    result = CliRunner().invoke(app, ["config", "context", "pack", "goal", "--markdown"])
-
-    assert result.exception is None, result.output
-    assert f"- **Memory** {BRACKETS}" in result.stdout
-
-
-@patch("sibyl_cli.context.resolve_project_from_cwd", return_value="project_default")
-@patch("sibyl_cli.context.get_client")
-def test_context_pack_view_escapes_every_stored_field(
-    mock_get_client: MagicMock,
-    _mock_cwd: MagicMock,
-) -> None:
-    client = MagicMock()
-    client.context_pack = AsyncMock(return_value=_pack())
-    mock_get_client.return_value = _FakeClientContext(client)
-
-    result = CliRunner().invoke(app, ["config", "context", "pack", "goal"])
-
-    assert result.exception is None, result.output
-    for label in ("goal", "domain", "Section", "Name", "Reason", "Content", "Related", "Hint"):
-        assert f"{label} {BRACKETS}" in result.stdout
 
 
 @patch("sibyl_cli.memory.get_client")

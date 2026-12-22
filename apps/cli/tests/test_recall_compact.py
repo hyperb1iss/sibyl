@@ -1,14 +1,16 @@
-"""Compact recall uses the regular context pack without recording a read as feedback."""
+"""`sibyl context` prints short previews unless asked for the whole pack."""
 
 import json
 from collections.abc import Iterator
 from dataclasses import asdict
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from typer.testing import CliRunner
 
+from sibyl_cli.client import SibylClient
 from sibyl_cli.main import app
 from sibyl_core.models.context import (
     ContextFacet,
@@ -101,8 +103,9 @@ def _sample() -> dict[str, Any]:
 @pytest.fixture
 def request_pack() -> Iterator[AsyncMock]:
     with patch("sibyl_cli.recall.get_client") as get_client:
-        client = Mock(spec_set=["_request"])
+        client = Mock(spec_set=["_request", "context_pack"])
         client._request = AsyncMock(return_value=_sample())
+        client.context_pack = partial(SibylClient.context_pack, client)
         get_client.return_value.__aenter__.return_value = client
         yield client._request
 
@@ -110,18 +113,21 @@ def request_pack() -> Iterator[AsyncMock]:
 def test_compact_sample_size_and_recall(request_pack: AsyncMock) -> None:
     args = ["rotate the signing key", "-p", "project_keys", "--budget", "200"]
     runner = CliRunner()
-    result = runner.invoke(app, ["context", *args, "--compact"])
+    result = runner.invoke(app, ["context", *args])
     assert result.exit_code == 0, result.output
     request_pack.assert_awaited_once()
-    alias = runner.invoke(app, ["search", *args])
-    assert alias.exit_code == 0, alias.output
-    assert alias.stdout == result.stdout
-    assert request_pack.await_args_list[0] == request_pack.await_args_list[1]
+    # `search` is the name agents guess, `--compact` what installed skills pass.
+    for spelling in (["search", *args], ["context", *args, "--compact"]):
+        same = runner.invoke(app, spelling)
+        assert same.exit_code == 0, same.output
+        assert same.stdout == result.stdout
+    first, *others = request_pack.await_args_list
+    assert others == [first, first]
     call = request_pack.await_args
     assert call.args == ("POST", "/context/pack")
     assert call.kwargs["_replay_pending"] is False
     payload = call.kwargs["json"]
-    assert payload["record_exposure"] is False
+    assert "record_exposure" not in payload
     assert payload["include_related"] is False
     assert payload["project"] == "project_keys"
     assert payload["markdown_token_budget"] == 200
@@ -166,15 +172,17 @@ def test_compact_keeps_negative_match_without_positive_scores(
     assert decision["content"] in result.stdout
 
 
-def test_search_json_keeps_the_complete_pack(request_pack: AsyncMock) -> None:
-    result = CliRunner().invoke(app, ["search", "keys", "--all", "--json", "--audit"])
+def test_json_keeps_the_complete_pack(request_pack: AsyncMock) -> None:
+    result = CliRunner().invoke(app, ["context", "keys", "--all", "--json", "--audit"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == request_pack.return_value
     request_pack.assert_awaited_once()
     payload = request_pack.await_args.kwargs["json"]
     assert payload.get("project") is None
     assert payload["audit"] is True
-    assert payload["record_exposure"] is False
+    assert payload["include_related"] is True
+    assert "markdown_token_budget" not in payload
+    assert "record_exposure" not in payload
     assert request_pack.await_args.kwargs["_replay_pending"] is False
 
 
@@ -233,12 +241,4 @@ def test_search_refuses_unlinked_read(request_pack: AsyncMock) -> None:
         result = CliRunner().invoke(app, ["search", "keys"])
     assert result.exit_code == 1
     assert "sibyl project list" in result.output
-    request_pack.assert_not_called()
-
-
-@pytest.mark.parametrize("flag", ["--raw", "--diary"])
-def test_compact_rejects_raw_reads(request_pack: AsyncMock, flag: str) -> None:
-    result = CliRunner().invoke(app, ["search", "keys", flag])
-    assert result.exit_code == 2, result.output
-    assert "sibyl context" in result.output
     request_pack.assert_not_called()

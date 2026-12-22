@@ -49,7 +49,7 @@ class TestAgentSetupMarkdown:
         assert "company SSO" in doc
         assert "`brew install hyperb1iss/tap/sibyl`" in doc
         assert "`uv tool install --upgrade sibyl-dev`" in doc
-        assert "sibyl whoami" in doc
+        assert "sibyl auth status" in doc
         assert "sibyl doctor" in doc
 
     def test_local_auth_server_signs_in_with_password_and_no_floor(self) -> None:

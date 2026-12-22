@@ -61,9 +61,6 @@ MULTI_WORD_VERBS: frozenset[str] = frozenset(
         "task note",
         "task notes",
         "entity list",
-        "entity show",
-        "entity create",
-        "entity related",
         "entity delete",
         "entity history",
         "explore related",
@@ -75,13 +72,6 @@ MULTI_WORD_VERBS: frozenset[str] = frozenset(
         "project unlink",
         "project links",
         "project create",
-        "epic list",
-        "epic create",
-        "epic show",
-        "epic start",
-        "epic complete",
-        "epic archive",
-        "context pack",
         "config show",
         "debug status",
         "debug schema",
@@ -125,7 +115,7 @@ def extract_sibyl_verb(command: str) -> str | None:
     """Return the sibyl verb invoked by a bash command, or None.
 
     Handles both single-word verbs (`sibyl context`) and the multi-word verbs
-    listed in MULTI_WORD_VERBS (`sibyl task list`, `sibyl entity show`).
+    listed in MULTI_WORD_VERBS (`sibyl task list`, `sibyl project show`).
     """
     tokens = command.lstrip().split()
     if len(tokens) < 2 or tokens[0] != "sibyl":

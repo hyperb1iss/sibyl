@@ -501,7 +501,7 @@ def init_docker(
     ] = (True),
     force: Annotated[bool, typer.Option("--force", "-f", help="Overwrite existing files")] = False,
 ) -> None:
-    """Generate pinned Docker compose files under ~/.sibyl/docker."""
+    """Write Docker Compose files to ~/.sibyl/docker."""
     if (SIBYL_DOCKER_ENV.exists() or SIBYL_DOCKER_COMPOSE.exists()) and not force:
         error("Docker runtime already exists. Use --force to overwrite it.")
         raise typer.Exit(1)
@@ -600,7 +600,7 @@ def upgrade(
         bool, typer.Option("--yes", "-y", help="Skip the --surreal-major confirmation")
     ] = False,
 ) -> None:
-    """Pull current images and recreate containers."""
+    """Pull this version's images and recreate the containers."""
     require_configured()
     require_docker()
     if surreal_major:

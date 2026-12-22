@@ -41,7 +41,7 @@ from sibyl_core.session_bundle import (
 
 app = typer.Typer(
     name="session",
-    help="Package wake-up context for the current session",
+    help="Context for the start of a session",
 )
 
 SESSION_TASK_LIMIT = 5
@@ -283,10 +283,10 @@ def session_bundle(
     ] = False,
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
 ) -> None:
-    """Package wake-up context for the current session."""
+    """Print what a new session needs: active tasks and relevant memories."""
 
     @run_async
     async def _run() -> None:

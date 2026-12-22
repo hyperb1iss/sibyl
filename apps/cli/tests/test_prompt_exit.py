@@ -75,7 +75,6 @@ def test_recall_exits_while_the_lookup_is_still_blocked(signed_in_home: Path) ->
 
     assert result.returncode == 1
     assert f"Cannot connect to Sibyl API at {API_URL}: no answer within 0.3s" in result.stdout
-    assert "sibyl context..." in result.stderr
     assert "executor" not in result.stderr
     assert "Traceback" not in result.stderr
 

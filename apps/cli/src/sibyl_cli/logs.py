@@ -14,7 +14,6 @@ from rich.markup import escape
 
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
-    CORAL,
     ELECTRIC_YELLOW,
     ERROR_RED,
     NEON_CYAN,
@@ -106,7 +105,7 @@ def tail(
     ] = False,
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
 ) -> None:
     """View recent server logs.
@@ -218,40 +217,3 @@ async def _stream_logs(
     except Exception as e:
         error(f"WebSocket error: {escape(str(e))}")
         raise typer.Exit(1) from None
-
-
-@app.command("stats")
-def stats(
-    json_output: Annotated[
-        bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
-    ] = False,
-) -> None:
-    """Show log buffer statistics."""
-
-    @run_async
-    async def _run() -> None:
-        try:
-            async with get_client() as client:
-                data = await client.get("/logs/stats")
-
-                if json_output:
-                    print_json(data)
-                    return
-
-                console.print("\n[bold]Log Buffer Statistics[/bold]\n")
-                console.print(
-                    f"  Buffer size:      [{CORAL}]{data.get('buffer_size', 0)}[/{CORAL}] entries"
-                )
-                console.print(
-                    f"  Active streams:   [{CORAL}]{data.get('subscriber_count', 0)}[/{CORAL}]"
-                )
-                console.print()
-
-        except SibylClientError as e:
-            if e.status_code == 403:
-                error("Access denied - OWNER role required")
-                raise typer.Exit(1) from None
-            handle_client_error(e)
-
-    _run()

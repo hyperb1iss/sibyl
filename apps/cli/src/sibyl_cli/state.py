@@ -36,6 +36,19 @@ def command_path() -> tuple[str, ...]:
     return _command_path
 
 
+_wrote = False
+
+
+def record_write() -> None:
+    """Remember that this command tried to change something on the server."""
+    global _wrote
+    _wrote = True
+
+
+def wrote() -> bool:
+    return _wrote
+
+
 _ignore_selection = False
 
 

@@ -54,7 +54,7 @@ from sibyl_cli.pending_writes import (
     retry_pending_write,
 )
 
-app = typer.Typer(help="Inspect and replay locally buffered writes")
+app = typer.Typer(help="Writes saved on this machine because the server was unreachable")
 
 
 def _summary(
@@ -174,9 +174,9 @@ def _legacy_claim_candidate(item: dict[str, Any]) -> bool:
 
 @app.command("list")
 def list_writes(
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List buffered writes without printing sensitive payload bodies."""
+    """List writes waiting to be sent. Their text is not shown."""
     mark_pending_writes_reported()
     base_url, replay_scope, identity = current_pending_owner()
     summaries = [
@@ -253,7 +253,7 @@ def discard_writes(
         ),
     ] = False,
 ) -> None:
-    """Discard buffered writes without replaying them.
+    """Throw away waiting writes.
 
     Every selector is explicit. The CLI never discards on its own a write whose
     outcome is unknown, because a discarded payload is gone and the queue is
@@ -336,12 +336,10 @@ def claim_writes(
     ] = False,
     unverified: Annotated[
         bool,
-        typer.Option(
-            "--unverified", help="Adopt explicitly named legacy writes from an older login."
-        ),
+        typer.Option("--unverified", help="Also claim named writes from an older login."),
     ] = False,
 ) -> None:
-    """Claim ambiguous legacy writes, then retry them automatically."""
+    """Claim writes saved before a login change, then retry them."""
     mark_pending_writes_reported()
     if unverified and not write_ids:
         error("Use explicit write IDs when adopting writes with unknown historical ownership.")
@@ -483,7 +481,7 @@ def claim_writes(
 def retry_writes(
     write_ids: Annotated[list[str], typer.Argument(help="Exact write IDs or prefixes to retry")],
 ) -> None:
-    """Re-enable selected writes after resolving their reported failure."""
+    """Try writes again after you fixed what the server refused."""
     with pending_replay_lock() as acquired:
         if not acquired:
             error("Another pending-write replay is already running.")
@@ -504,7 +502,7 @@ def flush_writes(
         typer.Argument(help="Pending write IDs or prefixes. Omit to flush all."),
     ] = None,
 ) -> None:
-    """Replay buffered writes."""
+    """Send waiting writes now."""
     mark_pending_writes_reported()
     try:
         selected = _selected_writes(write_ids or [])

@@ -635,7 +635,7 @@ def _render_checks(checks: list[DoctorCheck]) -> None:
 
 
 def doctor(
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
     timeout: Annotated[float, typer.Option("--timeout", help="Network timeout in seconds")] = 2.0,
     write_test: Annotated[
         bool,
@@ -653,7 +653,7 @@ def doctor(
         ),
     ] = None,
 ) -> None:
-    """Diagnose Sibyl config, daemon health, locks, write readiness, and agent setup."""
+    """Check the config, server, sign-in, writes and agent setup, and say how to fix each."""
 
     @run_async
     async def _run() -> None:

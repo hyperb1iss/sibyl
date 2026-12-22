@@ -38,7 +38,7 @@ from sibyl_cli.memory_views import (
     print_source_import_status,
 )
 
-app = typer.Typer(help="Memory administration commands")
+app = typer.Typer(help="Audit, promote and share memory")
 
 
 def _parse_policy_filter(value: str | None) -> bool | None:
@@ -63,9 +63,9 @@ def memory_audit(
     project_id: str | None = typer.Option(None, "--project", "-p", help="Filter by project ID"),
     policy: str | None = typer.Option(None, "--policy", help="Filter: allowed or denied"),
     limit: int = typer.Option(50, "--limit", "-l", min=1, max=200, help="Maximum events"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect memory audit receipts."""
+    """List who read, wrote or changed which memories."""
     policy_allowed = _parse_policy_filter(policy)
 
     @run_async
@@ -97,7 +97,7 @@ def cite_memories(
     cited_ids: Annotated[
         list[str],
         typer.Argument(
-            help="Context/search item IDs that materially informed the answer",
+            help="IDs of the memories you used",
         ),
     ],
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID for citation"),
@@ -105,16 +105,16 @@ def cite_memories(
         False,
         "--all",
         "-a",
-        help="Do not attach the current directory project",
+        help="Leave the linked project out",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
     misled: bool = typer.Option(
         False,
         "--misled",
-        help="Mark these memories as having materially led the answer astray",
+        help="These memories led you astray",
     ),
 ) -> None:
-    """Record positive citation or negative misleading usage feedback."""
+    """Say which memories helped you, or misled you with --misled."""
     parsed_ids = command_support.parse_id_args(cited_ids)
     if not parsed_ids:
         error("Provide at least one cited memory ID")
@@ -152,9 +152,9 @@ def cite_memories(
 @app.command("inspect")
 def memory_inspect(
     source_id: str = typer.Argument(..., help="Raw memory source ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect a memory source and its audit trail."""
+    """Show a memory's origin and everything done to it."""
 
     @run_async
     async def run_memory_inspect() -> None:
@@ -265,18 +265,7 @@ def correct_memory(
     content_file: str | None = typer.Option(
         None,
         "--content-file",
-        help="Read revised canonical body from file",
-    ),
-    max_size: int = typer.Option(
-        1_048_576,
-        "--max-size",
-        min=1,
-        help="Maximum revised content size in bytes",
-    ),
-    follow_symlinks: bool = typer.Option(
-        False,
-        "--follow-symlinks",
-        help="Allow --content-file to read through symlinks",
+        help="Read the revised text from a file",
     ),
     expected_revision: int | None = typer.Option(
         None,
@@ -291,9 +280,9 @@ def correct_memory(
         "-y",
         help="Apply redact or delete without asking; both are irreversible",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect, correct, or revise a raw memory with a durable receipt.
+    """Fix a memory: revise it, or mark it wrong, stale, duplicate or superseded.
 
     Actions: wrong, stale, duplicate, superseded and revise correct what a
     memory says; restore (or active, undo) reverses a correction; hide,
@@ -374,8 +363,6 @@ def correct_memory(
             revised_content = resolve_content_input(
                 content,
                 content_file=content_file,
-                max_size=max_size,
-                follow_symlinks=follow_symlinks,
             )
         except ValueError as e:
             error(escape(str(e)))
@@ -516,9 +503,9 @@ def correct_memory(
 @app.command("import-status")
 def memory_import_status(
     import_id: str = typer.Argument(..., help="Source import ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect a source import receipt and its published raw memory IDs."""
+    """Show an import and the memories it created."""
 
     @run_async
     async def run_memory_import_status() -> None:
@@ -568,7 +555,7 @@ def memory_promote(
         "--task",
         help="Comma-separated task IDs to relate after promotion",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Preview or apply memory promotion."""
     selected_modes = sum(1 for selected in (preview, apply_changes, auto) if selected)
@@ -664,9 +651,9 @@ def memory_share(
         "--all-projects",
         help="Do not auto-scope to the linked project",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Preview or apply promotion-backed memory sharing."""
+    """Share memories with a wider scope. Previews unless --apply."""
     if not target_scope:
         error("Provide --target-scope for memory share.")
         raise typer.Exit(code=1)
@@ -728,7 +715,7 @@ app.add_typer(memory_space.app, name="space")
 app.add_typer(memory_review.app, name="review")
 
 
-def register_root_commands(root: typer.Typer) -> None:
+def register_root_commands(root: typer.Typer, panel: str) -> None:
     """Register the memory verbs agents run at the root."""
-    root.command("cite")(cite_memories)
-    root.command("correct")(correct_memory)
+    root.command("cite", rich_help_panel=panel)(cite_memories)
+    root.command("correct", rich_help_panel=panel)(correct_memory)

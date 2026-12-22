@@ -237,7 +237,7 @@ def test_login_that_cannot_be_saved_says_so_and_stops(
 def test_writable_home_still_renews_and_saves_the_replacement(server: Server) -> None:
     store = _sign_in(expires_in=-10)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+    result = CliRunner().invoke(app, ["context", "goal", "--all", "--full"])
 
     assert result.exit_code == 0
     assert "# Pack" in result.stdout
@@ -255,7 +255,7 @@ def test_unexpired_login_recalls_from_a_read_only_home(
     store = _sign_in(expires_in=expires_in)
     make_read_only(store.parent.parent)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+    result = CliRunner().invoke(app, ["context", "goal", "--all", "--full"])
 
     assert result.exit_code == 0
     assert "# Pack" in result.stdout

@@ -9,6 +9,7 @@ from typing import Any, Self, cast
 
 import httpx
 
+from sibyl_cli import state
 from sibyl_cli.auth_store import (
     async_auth_file_lock,
     cache_pending_replay_identity,
@@ -693,6 +694,7 @@ class ClientTransportMixin:
             and pending_write_id is None
             and _should_buffer_request(method, path)
         ):
+            state.record_write()
             identity_failure: SibylClientError | None = None
             try:
                 await self._ensure_pending_identity()

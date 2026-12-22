@@ -28,7 +28,7 @@ SIBYLD_LOG_FILE = SIBYL_RUN_DIR / "sibyld.log"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 SERVICE_LABEL = "tech.hyperbliss.sibyl"
 
-service_app = typer.Typer(help="Install local daemon service files")
+service_app = typer.Typer(help="Run the local server as a system service")
 
 
 @dataclass(frozen=True)

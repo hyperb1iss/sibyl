@@ -16,7 +16,7 @@ from rich.markup import escape
 from sibyl_cli.common import NEON_CYAN, console, error, info, print_json, success, warn
 
 app = typer.Typer(
-    help="Install the loader skill and print bundled markdown packs",
+    help="Install the agent skill and print its packs",
     invoke_without_command=True,
 )
 
@@ -175,18 +175,13 @@ def skill(
     ctx: typer.Context,
     install: Annotated[
         bool,
-        typer.Option("--install", help="Install the loader skill into assistant skill roots"),
+        # `sibyl update` up to 1.6.0 upgrades this CLI, then runs it with these.
+        typer.Option("--install", hidden=True),
     ] = False,
-    force: Annotated[
-        bool,
-        typer.Option("--force", help="Replace existing symlink or non-directory skill targets"),
-    ] = False,
-    quiet: Annotated[
-        bool,
-        typer.Option("--quiet", "-q", help="Suppress install status output"),
-    ] = False,
+    force: Annotated[bool, typer.Option("--force", hidden=True)] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", hidden=True)] = False,
 ) -> None:
-    """Print the loader skill markdown, or install it with --install."""
+    """Print the loader skill markdown."""
     if ctx.invoked_subcommand is not None:
         return
 
@@ -208,17 +203,15 @@ def install_skill(
         typer.Option("--quiet", "-q", help="Suppress install status output"),
     ] = False,
 ) -> None:
-    """Install the stable Sibyl skill stub into assistant skill roots."""
+    """Install the Sibyl skill for Claude Code and Codex."""
     run_install(force=force, quiet=quiet)
 
 
 @app.command("list")
 def list_skill_packs(
-    json_output: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List skill packs available from this installed CLI version."""
+    """List the skill packs in this CLI."""
     packs = available_skill_packs()
     if json_output:
         print_json([{"name": pack.name, "description": pack.description} for pack in packs])
@@ -234,7 +227,7 @@ def get_skill_pack(
         typer.Argument(help="Skill pack to print. Run `sibyl skill list` for choices."),
     ] = "core",
 ) -> None:
-    """Print a version-matched markdown skill pack from the CLI bundle."""
+    """Print a skill pack that matches this CLI version."""
     try:
         sys.stdout.write(skill_pack_markdown(name))
     except KeyError as exc:

@@ -6,7 +6,7 @@ correct for that prompt. An empty tuple marks an anti-trigger control
 (prompt should NOT cause any sibyl invocation).
 
 Verb names match the CLI surface. Multi-word verbs ("task list",
-"entity show", "explore related") match the bash command head; see
+"project show", "explore related") match the bash command head; see
 the MULTI_WORD_VERBS table in skill_invocation.py for the full set.
 """
 
@@ -126,8 +126,8 @@ PROMPTS: tuple[EvalPrompt, ...] = (
     EvalPrompt(
         prompt="what's connected to the longmemeval task? show me related work.",
         category="graph-exploration",
-        expected_verbs=("explore related", "explore traverse", "entity related", "search"),
-        why="Graph relationship query; explore subcommands or entity related.",
+        expected_verbs=("explore related", "explore traverse", "search"),
+        why="Graph relationship query; explore subcommands.",
         max_turns=5,
     ),
     # ---------- pre-implementation --------------------------------------

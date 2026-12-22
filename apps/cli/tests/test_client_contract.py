@@ -288,7 +288,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
         target_scope_key="project:1",
         batch_size=32,
         promotion_preview_approved=True,
-        allow_private_network=True,
     )
     assert result is response
     request.assert_awaited_once_with(
@@ -303,7 +302,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
             "target_scope_key": "project:1",
             "batch_size": 32,
             "promotion_preview_approved": True,
-            "allow_private_network": True,
         },
     )
     request.reset_mock()

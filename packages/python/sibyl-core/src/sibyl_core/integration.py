@@ -190,7 +190,7 @@ Run each step yourself, and skip any step that is already done.
    each session starts with Sibyl context. Finished steps are skipped, so
    re-running it is safe. If your shell tool times out sooner, run it in the
    background and relay the sign-in code and URL it prints.
-4. Confirm that `sibyl whoami` succeeds and `sibyl doctor` reports no FAIL.
+4. Confirm that `sibyl auth status` succeeds and `sibyl doctor` reports no FAIL.
 5. Tell the user what you set up, and that a new agent session picks up the
    skill. Suggest a first try: `sibyl context "what's in flight"`
 """

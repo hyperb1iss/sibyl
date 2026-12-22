@@ -29,7 +29,7 @@ app = typer.Typer(help="Bot accounts: agent identities you sponsor")
 key_app = typer.Typer(help="Issue and revoke a bot's API keys")
 app.add_typer(key_app, name="key")
 
-JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")]
+JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Print JSON")]
 BotArgument = Annotated[str, typer.Argument(help="Bot ID or name")]
 _ROLE_ALIASES = {"viewer": "project_viewer", "contributor": "project_contributor"}
 

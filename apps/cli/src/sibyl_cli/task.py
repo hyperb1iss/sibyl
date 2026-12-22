@@ -44,7 +44,7 @@ from sibyl_cli.web_links import net_url
 
 app = typer.Typer(
     name="task",
-    help="Task lifecycle management",
+    help="Create, find and finish tasks",
     no_args_is_help=True,
 )
 
@@ -304,6 +304,21 @@ def _output_tasks_table(
         console.print(f"\n[dim]Showing {len(entities)} task(s)[/dim]")
 
 
+ContentFileOption = Annotated[
+    str | None, typer.Option("--content-file", help="Read the description from a file")
+]
+
+
+def _read_description(description: str | None, content_file: str | None) -> str | None:
+    try:
+        return resolve_content_input(
+            description, content_file=content_file, read_stdin_when_missing=False
+        )
+    except ValueError as exc:
+        error(escape(str(exc)))
+        raise typer.Exit(1) from exc
+
+
 @app.command("list")
 def list_tasks(
     query: Annotated[
@@ -343,7 +358,7 @@ def list_tasks(
     project: Annotated[str | None, typer.Option("-p", "--project", help="Project ID")] = None,
     epic: Annotated[
         str | None,
-        typer.Option("-e", "--epic", help="Parent work item ID to filter by (epic or parent task)"),
+        typer.Option("-e", "--epic", help="Only tasks in this epic"),
     ] = None,
     no_epic: Annotated[
         bool, typer.Option("--no-epic", help="Filter for tasks without an epic")
@@ -354,9 +369,7 @@ def list_tasks(
     page: Annotated[
         int | None, typer.Option("--page", help="Page number (1-based, uses limit)")
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
     csv_out: Annotated[bool, typer.Option("--csv", help="CSV output")] = False,
     all_projects: Annotated[
         bool, typer.Option("--all", "-A", help="Ignore context, list from all projects")
@@ -365,7 +378,7 @@ def list_tasks(
         bool, typer.Option("--wide", help="Render a wide task table without title wrapping")
     ] = False,
 ) -> None:
-    """List tasks with optional filters. Use -q for semantic search. Default: table output.
+    """List tasks with optional filters. Use -q for semantic search.
 
     Auto-scopes to current project context unless --all is specified.
 
@@ -516,11 +529,9 @@ def _display_task_panel(entity: dict) -> None:
 @app.command("show")
 def show_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Show detailed task information with related context. Default: table output."""
+    """Show detailed task information with related context."""
 
     @run_async
     async def _show() -> None:
@@ -550,13 +561,13 @@ def start_task(
     assignee: Annotated[str | None, typer.Option("--assignee", "-a", help="Assignee name")] = None,
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Start working on a task (moves to 'doing' status). Default: table output."""
+    """Start working on a task (moves to 'doing' status)."""
 
     @run_async
     async def _start() -> None:
@@ -602,13 +613,13 @@ def block_task(
     reason: Annotated[str, typer.Option("--reason", "-r", help="Blocker reason (required)")],
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Mark a task as blocked with a reason. Default: table output."""
+    """Mark a task as blocked with a reason."""
 
     @run_async
     async def _block() -> None:
@@ -646,13 +657,13 @@ def unblock_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix to unblock")],
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Resume a blocked task (moves back to 'doing'). Default: table output."""
+    """Resume a blocked task (moves back to 'doing')."""
 
     @run_async
     async def _unblock() -> None:
@@ -697,13 +708,13 @@ def submit_review(
     ] = None,
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Submit a task for review. Default: table output."""
+    """Submit a task for review."""
 
     @run_async
     async def _review() -> None:
@@ -745,39 +756,28 @@ def submit_review(
 @app.command("complete")
 def complete_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix to complete")],
-    hours: Annotated[float | None, typer.Option("--hours", "-h", help="Actual hours spent")] = None,
+    hours: Annotated[float | None, typer.Option("--hours", help="Hours spent")] = None,
     learnings: Annotated[
         str | None,
-        typer.Option("--learnings", "-l", "--note", help="Key learnings (creates episode)"),
+        typer.Option("--learnings", "-l", "--note", help="What you learned; saved as a memory"),
     ] = None,
     learnings_file: Annotated[
         str | None,
         typer.Option("--learnings-file", help="Read learnings from file"),
     ] = None,
-    max_size: Annotated[
-        int,
-        typer.Option("--max-size", min=1, help="Maximum learnings file size in bytes"),
-    ] = 1_048_576,
-    follow_symlinks: Annotated[
-        bool,
-        typer.Option(
-            "--follow-symlinks",
-            help="Allow --learnings-file to read through symlinks",
-        ),
-    ] = False,
     cited: Annotated[
         str | None,
-        typer.Option("--cited", help="Comma-separated context/search IDs that informed completion"),
+        typer.Option("--cited", help="Comma-separated IDs of memories you used"),
     ] = None,
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Complete a task and optionally capture learnings. Default: table output."""
+    """Complete a task and optionally capture learnings."""
 
     @run_async
     async def _complete() -> None:
@@ -787,8 +787,6 @@ def complete_task(
             resolved_learnings = resolve_content_input(
                 learnings,
                 content_file=learnings_file,
-                max_size=max_size,
-                follow_symlinks=follow_symlinks,
             )
             resolved_learnings = (resolved_learnings or "").strip() or None
             resolved_id = await _resolve_task_id(client, task_id)
@@ -843,15 +841,15 @@ def archive_task(
     reason: Annotated[str | None, typer.Option("--reason", "-r", help="Archive reason")] = None,
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation")] = False,
     stdin: Annotated[
         bool, typer.Option("--stdin", help="Read task IDs from stdin (one per line)")
     ] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Archive task(s). Supports --stdin for bulk operations.
 
@@ -950,8 +948,10 @@ def create_task(
         typer.Option("--project", "-p", help="Project ID (auto-resolves from linked path)"),
     ] = None,
     description: Annotated[
-        str | None, typer.Option("--description", "-d", help="Task description")
+        str | None,
+        typer.Option("--description", "-d", help="Task description, or '-' to read stdin"),
     ] = None,
+    content_file: ContentFileOption = None,
     priority: Annotated[
         str, typer.Option("--priority", help="Priority: critical, high, medium, low, someday")
     ] = "medium",
@@ -966,13 +966,13 @@ def create_task(
         typer.Option(
             "--epic",
             "-e",
-            help="Parent work item ID to group under (a task with subtasks is an epic)",
+            help="Epic ID to group under",
         ),
     ] = None,
     feature: Annotated[str | None, typer.Option("--feature", "-f", help="Feature area")] = None,
     tags: Annotated[
         str | None,
-        typer.Option("--tags", help="Comma-separated browse-only metadata tags"),
+        typer.Option("--tags", help="Comma-separated tags, for browsing"),
     ] = None,
     technologies: Annotated[
         str | None, typer.Option("--tech", help="Comma-separated technologies")
@@ -980,11 +980,9 @@ def create_task(
     depends_on: Annotated[
         str | None, typer.Option("--depends-on", help="Comma-separated task IDs this depends on")
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Create a new task in a project. Default: table output.
+    """Create a new task in a project.
 
     Project is auto-resolved from linked directory if not specified.
     Use 'sibyl project link' to link a directory to a project.
@@ -997,6 +995,7 @@ def create_task(
         error("No project specified and no linked project for current directory")
         info("Either use --project/-p or link this directory: sibyl project link <project_id>")
         raise typer.Exit(1)
+    description = _read_description(description, content_file)
 
     @run_async
     async def _create() -> None:
@@ -1071,7 +1070,7 @@ def update_task(
     ] = None,
     priority: Annotated[
         str | None,
-        typer.Option("-p", "--priority", help="Priority: critical|high|medium|low|someday"),
+        typer.Option("--priority", help="Priority: critical|high|medium|low|someday"),
     ] = None,
     complexity: Annotated[
         str | None,
@@ -1079,8 +1078,10 @@ def update_task(
     ] = None,
     title: Annotated[str | None, typer.Option("--title", help="Task title")] = None,
     description: Annotated[
-        str | None, typer.Option("-d", "--description", help="Task description/content")
+        str | None,
+        typer.Option("--description", "-d", help="Task description, or '-' to read stdin"),
     ] = None,
+    content_file: ContentFileOption = None,
     assignee: Annotated[str | None, typer.Option("-a", "--assignee", help="Assignee")] = None,
     epic: Annotated[str | None, typer.Option("-e", "--epic", help="Epic ID to group under")] = None,
     feature: Annotated[str | None, typer.Option("-f", "--feature", help="Feature area")] = None,
@@ -1088,7 +1089,7 @@ def update_task(
         str | None,
         typer.Option(
             "--tags",
-            help="Comma-separated browse-only metadata tags (replaces existing)",
+            help="Comma-separated tags, for browsing (replaces existing)",
         ),
     ] = None,
     technologies: Annotated[
@@ -1104,13 +1105,14 @@ def update_task(
     ] = None,
     expected_revision: Annotated[
         int | None,
-        typer.Option("--expected-revision", min=1, help="Reject a stale task revision"),
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the task has changed since this revision"
+        ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Update task fields directly. Default: table output."""
+    """Update task fields directly."""
+    description = _read_description(description, content_file)
 
     @run_async
     async def _update() -> None:
@@ -1223,9 +1225,7 @@ def assign_task(
     message: Annotated[
         str | None, typer.Option("--message", "-m", help="Note for whoever picks it up")
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Hand a task to another person's agents.
 
@@ -1274,9 +1274,7 @@ def assign_task(
 def unassign_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix")],
     assignee: Annotated[str, typer.Argument(help="Channel to take off the task, such as @ada")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Take a channel off a task and post a one-line notice on its task:<id> thread.
 
@@ -1319,14 +1317,6 @@ def add_note(
         str | None,
         typer.Option("--content-file", help="Read note content from file"),
     ] = None,
-    max_size: Annotated[
-        int,
-        typer.Option("--max-size", min=1, help="Maximum content file size in bytes"),
-    ] = 1_048_576,
-    follow_symlinks: Annotated[
-        bool,
-        typer.Option("--follow-symlinks", help="Allow --content-file to read through symlinks"),
-    ] = False,
     assistant: Annotated[
         bool,
         typer.Option(
@@ -1338,9 +1328,7 @@ def add_note(
     author: Annotated[
         str | None, typer.Option("--author", "-a", help="Author name/identifier")
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Add a note to a task.
 
@@ -1358,8 +1346,6 @@ def add_note(
                 resolve_content_input(
                     content,
                     content_file=content_file,
-                    max_size=max_size,
-                    follow_symlinks=follow_symlinks,
                 )
                 or ""
             ).strip()
@@ -1403,9 +1389,7 @@ def add_note(
 def list_notes(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix")],
     limit: Annotated[int, typer.Option("-n", "--limit", help="Max results")] = 20,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List notes for a task.
 

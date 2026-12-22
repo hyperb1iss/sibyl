@@ -17,7 +17,7 @@ from sibyl_cli.memory_views import (
     print_reflection_dream_status,
 )
 
-app = typer.Typer(help="Memory review queue automation commands")
+app = typer.Typer(help="The queue of memory candidates and the dream cycle")
 
 
 @app.command("drain")
@@ -64,9 +64,9 @@ def memory_review_drain(
         "--archive-reasons",
         help="Comma-separated exception reasons eligible for archive",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Drain pending reflection candidates through automatic review."""
+    """Review waiting memory candidates. Previews unless --apply."""
     effective_project = project or (None if all_projects else resolve_project_from_cwd())
     target_scope_key = promote_to_scope_key
     if promote_to_scope == "project" and target_scope_key is None:
@@ -117,9 +117,9 @@ def memory_review_dream(
         max=200,
         help="Pending reflection candidates",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Queue the automatic reflection dream-cycle maintenance job."""
+    """Queue a dream cycle, the job that distills and tidies memory."""
     dry_run = not apply_changes
 
     @run_async
@@ -144,9 +144,9 @@ def memory_review_dream(
 @app.command("status")
 def memory_review_status(
     limit: int = typer.Option(10, "--limit", "-l", min=1, max=50, help="Maximum runs/events"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Show reflection dream-cycle runs and automatic decision receipts."""
+    """Show past dream cycles and what they decided."""
 
     @run_async
     async def run_memory_review_status() -> None:

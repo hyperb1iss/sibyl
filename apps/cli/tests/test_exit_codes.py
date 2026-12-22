@@ -79,13 +79,6 @@ def test_epic_start_exits_nonzero_when_the_write_is_refused(resolved_ids: None) 
     assert result.exit_code == 1
 
 
-def test_entity_create_exits_nonzero_when_the_write_is_refused() -> None:
-    with patch("sibyl_cli.entity.get_client", return_value=_client(create_entity={})):
-        result = CliRunner().invoke(entity.app, ["create", "--name", "Refused", "--type", "note"])
-
-    assert result.exit_code == 1
-
-
 def test_project_create_exits_nonzero_when_the_write_is_refused() -> None:
     with patch("sibyl_cli.project.get_client", return_value=_client(create_entity={})):
         result = CliRunner().invoke(project.app, ["create", "--name", "Refused"])
@@ -146,7 +139,7 @@ def test_local_stop_exits_nonzero_when_compose_fails(tmp_path: Path) -> None:
         patch("sibyl_cli.local.is_running", return_value=True),
         patch("sibyl_cli.local.run_compose", return_value=failed),
     ):
-        result = CliRunner().invoke(local.app, ["stop"])
+        result = CliRunner().invoke(main_app, ["down"])
 
     assert result.exit_code == 1
     assert "Failed to stop Sibyl" in result.stdout
@@ -297,12 +290,6 @@ def test_entity_list_exits_nonzero_on_an_invalid_type() -> None:
     assert "Invalid entity type" in result.stdout
 
 
-def test_entity_create_exits_nonzero_on_an_invalid_type() -> None:
-    result = CliRunner().invoke(entity.app, ["create", "--name", "x", "--type", "not-a-real-type"])
-
-    assert result.exit_code == 1
-
-
 def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) -> None:
     with patch("sibyl_cli.task.get_client", return_value=_client()):
         result = CliRunner().invoke(task.app, ["update", TASK_ID])
@@ -343,24 +330,6 @@ def test_epic_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
 
     assert result.exit_code == 1
     assert "No fields to update" in result.stdout
-
-
-def test_explore_traverse_exits_nonzero_on_an_out_of_range_depth() -> None:
-    from sibyl_cli import explore
-
-    result = CliRunner().invoke(explore.app, ["traverse", "entity_1", "--depth", "9"])
-
-    assert result.exit_code == 1
-    assert "Depth must be between 1 and 3" in result.stdout
-
-
-def test_explore_dependencies_exits_nonzero_without_a_target() -> None:
-    from sibyl_cli import explore
-
-    result = CliRunner().invoke(explore.app, ["dependencies"])
-
-    assert result.exit_code == 1
-    assert "Must specify either" in result.stdout
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
@@ -565,24 +534,6 @@ def test_the_recall_command_is_not_a_repair_command(
     assert "Unknown context 'stagingg'" in result.stdout
     get.assert_not_called()
     assert not state.context_selection_ignored()
-
-
-def test_pack_is_not_a_repair_command_either(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The context group holds one networked leaf, and it does not inherit recovery."""
-    from sibyl_cli import state
-
-    _contexts(tmp_path, monkeypatch)
-    monkeypatch.setattr(state, "_ignore_selection", False)
-
-    with patch("sibyl_cli.context.get_client") as get:
-        result = CliRunner().invoke(main_app, ["-C", "stagingg", "config", "context", "pack"])
-
-    assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
-    get.assert_not_called()
 
 
 def test_doctor_drops_to_local_checks_when_the_selection_is_broken(

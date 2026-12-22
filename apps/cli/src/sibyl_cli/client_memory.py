@@ -320,7 +320,7 @@ class ClientMemoryMixin:
         archive_exceptions: bool = False,
         archive_exception_reasons: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Drain pending reflection candidates through automatic review."""
+        """Review waiting memory candidates. Previews unless --apply."""
         data: dict[str, Any] = {
             "dry_run": dry_run,
             "limit": limit,
@@ -409,7 +409,6 @@ class ClientMemoryMixin:
         goal: str,
         output_type: str = "documentation",
         audience: str | None = None,
-        depth: str = "standard",
         seed_query: str | None = None,
         project: str | None = None,
         domain: str | None = None,
@@ -418,20 +417,17 @@ class ClientMemoryMixin:
         task_ids: list[str] | None = None,
         artifact_ids: list[str] | None = None,
         required_sections: list[dict[str, Any]] | None = None,
-        constraints: list[str] | None = None,
         max_sections: int = 6,
         include_neighborhoods: bool = True,
     ) -> dict[str, Any]:
         data: dict[str, Any] = {
             "goal": goal,
             "output_type": output_type,
-            "depth": depth,
             "entity_ids": entity_ids or [],
             "decision_ids": decision_ids or [],
             "task_ids": task_ids or [],
             "artifact_ids": artifact_ids or [],
             "required_sections": required_sections or [],
-            "constraints": constraints or [],
             "max_sections": max_sections,
             "include_neighborhoods": include_neighborhoods,
         }
@@ -451,7 +447,6 @@ class ClientMemoryMixin:
         goal: str,
         output_type: str = "documentation",
         audience: str | None = None,
-        depth: str = "standard",
         seed_query: str | None = None,
         project: str | None = None,
         domain: str | None = None,
@@ -460,7 +455,6 @@ class ClientMemoryMixin:
         task_ids: list[str] | None = None,
         artifact_ids: list[str] | None = None,
         required_sections: list[dict[str, Any]] | None = None,
-        constraints: list[str] | None = None,
         max_sections: int = 6,
         include_neighborhoods: bool = True,
     ) -> dict[str, Any]:
@@ -469,7 +463,6 @@ class ClientMemoryMixin:
             goal=goal,
             output_type=output_type,
             audience=audience,
-            depth=depth,
             seed_query=seed_query,
             project=project,
             domain=domain,
@@ -478,7 +471,6 @@ class ClientMemoryMixin:
             task_ids=task_ids,
             artifact_ids=artifact_ids,
             required_sections=required_sections,
-            constraints=constraints,
             max_sections=max_sections,
             include_neighborhoods=include_neighborhoods,
         )
@@ -490,7 +482,6 @@ class ClientMemoryMixin:
         goal: str,
         output_type: str = "documentation",
         audience: str | None = None,
-        depth: str = "standard",
         seed_query: str | None = None,
         project: str | None = None,
         domain: str | None = None,
@@ -499,7 +490,6 @@ class ClientMemoryMixin:
         task_ids: list[str] | None = None,
         artifact_ids: list[str] | None = None,
         required_sections: list[dict[str, Any]] | None = None,
-        constraints: list[str] | None = None,
         max_sections: int = 6,
         include_neighborhoods: bool = True,
         output_format: str = "markdown",
@@ -513,7 +503,6 @@ class ClientMemoryMixin:
             goal=goal,
             output_type=output_type,
             audience=audience,
-            depth=depth,
             seed_query=seed_query,
             project=project,
             domain=domain,
@@ -522,7 +511,6 @@ class ClientMemoryMixin:
             task_ids=task_ids,
             artifact_ids=artifact_ids,
             required_sections=required_sections,
-            constraints=constraints,
             max_sections=max_sections,
             include_neighborhoods=include_neighborhoods,
         )
@@ -555,6 +543,8 @@ class ClientMemoryMixin:
         related_limit: int = 3,
         audit: bool = False,
         markdown_token_budget: int | None = None,
+        *,
+        replay_pending: bool = True,
     ) -> dict[str, Any]:
         """Compile a structured context pack for an agent goal."""
         data: dict[str, Any] = {
@@ -574,7 +564,9 @@ class ClientMemoryMixin:
             data["agent_id"] = agent_id
         if markdown_token_budget is not None:
             data["markdown_token_budget"] = markdown_token_budget
-        return await self._request("POST", "/context/pack", json=data)
+        return await self._request(
+            "POST", "/context/pack", json=data, _replay_pending=replay_pending
+        )
 
     async def reflect(
         self,

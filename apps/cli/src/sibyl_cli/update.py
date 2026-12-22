@@ -19,17 +19,16 @@ from typing import Annotated
 import typer
 from packaging.version import Version
 from rich.markup import escape
-from rich.panel import Panel
 from rich.table import Table
 
 from sibyl_cli import docker as docker_runtime
 from sibyl_cli import local as local_runtime
 from sibyl_cli.common import (
-    ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
     SUCCESS_GREEN,
     console,
+    create_panel,
     error,
     info,
     success,
@@ -408,7 +407,7 @@ def update_cli() -> bool:
 def sync_skills_after_cli_update() -> bool:
     """Refresh skills by invoking the upgraded CLI entrypoint."""
     result = subprocess.run(
-        ["sibyl", "skill", "--install", "--quiet"],
+        ["sibyl", "skill", "install", "--quiet"],
         capture_output=True,
         text=True,
         check=False,
@@ -604,21 +603,7 @@ def update(
         table.add_row("Skills", "[dim]Will refresh[/dim]")
 
     # Display results
-    if has_updates:
-        panel = Panel(
-            table,
-            title=f"[{ELECTRIC_PURPLE}][bold]Updates Available[/bold][/{ELECTRIC_PURPLE}]",
-            border_style=ELECTRIC_PURPLE,
-            padding=(1, 2),
-        )
-    else:
-        panel = Panel(
-            table,
-            title=f"[{SUCCESS_GREEN}][bold]Status[/bold][/{SUCCESS_GREEN}]",
-            border_style=SUCCESS_GREEN,
-            padding=(1, 2),
-        )
-
+    panel = create_panel(table, title="Updates available" if has_updates else "Status")
     console.print(panel)
     console.print()
 

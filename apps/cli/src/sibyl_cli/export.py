@@ -38,7 +38,7 @@ from sibyl_core.export import (
 
 app = typer.Typer(
     name="export",
-    help="Materialize memory into files agents can grep",
+    help="Write memory to files",
     no_args_is_help=True,
 )
 
@@ -206,7 +206,7 @@ def export_memory(
     ] = None,
     output: Annotated[
         Path,
-        typer.Option("--output", "-o", help="Directory to materialize into"),
+        typer.Option("--output", "-o", help="Directory to write to"),
     ] = DEFAULT_OUTPUT,
     note_limit: Annotated[
         int,
@@ -218,7 +218,7 @@ def export_memory(
     ] = 25,
     task_status: Annotated[
         str,
-        typer.Option("--task-status", help="Comma-separated task statuses to materialize"),
+        typer.Option("--task-status", help="Comma-separated task statuses to include"),
     ] = DEFAULT_TASK_STATUS,
     types: Annotated[
         list[str] | None,
@@ -248,10 +248,10 @@ def export_memory(
     ] = False,
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Print the export receipt as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
 ) -> None:
-    """Materialize a project's memory into greppable files.
+    """Write a project's memories to files an agent can grep.
 
     Deterministic by construction: re-running against an unchanged graph
     rewrites byte-identical files, so the directory is safe to commit.

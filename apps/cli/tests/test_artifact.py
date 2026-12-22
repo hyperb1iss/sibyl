@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from sibyl_cli import artifact
 from sibyl_cli.client import SibylClient, SibylClientError
-from sibyl_cli.common import DEFAULT_CONTENT_FILE_MAX_SIZE
+from sibyl_cli.common import CONTENT_FILE_MAX_SIZE
 from sibyl_cli.main import app
 
 ID = "251a1472-db42-4779-9751-574eb196c8eb"
@@ -56,7 +56,7 @@ def test_publish_stdin_defaults_to_private(api: AsyncMock, args: list[str]) -> N
 
 
 def test_publish_stdin_accepts_exact_byte_limit(api: AsyncMock) -> None:
-    content = "\u00e9" * (DEFAULT_CONTENT_FILE_MAX_SIZE // 2)
+    content = "\u00e9" * (CONTENT_FILE_MAX_SIZE // 2)
     result = CliRunner().invoke(app, ["publish", "-t", "Notes"], input=content)
     assert result.exit_code == 0, result.output
     assert api.await_args.kwargs["json"]["content"] == content
@@ -65,11 +65,11 @@ def test_publish_stdin_accepts_exact_byte_limit(api: AsyncMock) -> None:
 def test_publish_stops_reading_oversized_stdin_before_decode(
     api: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stream = BytesIO(b"a" * DEFAULT_CONTENT_FILE_MAX_SIZE + b"\xfftail")
+    stream = BytesIO(b"a" * CONTENT_FILE_MAX_SIZE + b"\xfftail")
     monkeypatch.setattr("sys.stdin", TextIOWrapper(stream))
     with pytest.raises(typer.BadParameter, match="too large"):
         artifact.publish(title="Notes", file="-")
-    assert stream.tell() == DEFAULT_CONTENT_FILE_MAX_SIZE + 1
+    assert stream.tell() == CONTENT_FILE_MAX_SIZE + 1
     api.assert_not_awaited()
 
 

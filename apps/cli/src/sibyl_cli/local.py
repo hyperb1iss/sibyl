@@ -28,15 +28,14 @@ import typer
 import yaml
 from packaging.version import InvalidVersion, Version
 from rich.markup import escape
-from rich.table import Table
 
 from sibyl_cli.common import (
-    CORAL,
     ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
     SUCCESS_GREEN,
     console,
+    create_table,
     error,
     info,
     success,
@@ -648,7 +647,6 @@ def wait_for_healthy(
 # ============================================================================
 
 
-@app.command()
 def start(
     no_browser: Annotated[
         bool,
@@ -944,7 +942,6 @@ def upgrade(
     raise typer.Exit(1)
 
 
-@app.command()
 def stop(
     destroy: Annotated[
         bool,
@@ -1001,10 +998,7 @@ def status() -> None:
         console.print("\nRun [bold]sibyl up[/bold] to start Sibyl.")
         return
 
-    table = Table(title="Sibyl Services", border_style=ELECTRIC_PURPLE)
-    table.add_column("Service", style=NEON_CYAN)
-    table.add_column("Status", style=SUCCESS_GREEN)
-    table.add_column("Ports", style=CORAL)
+    table = create_table("Sibyl Services", "Service", "Status", "Ports")
 
     for line in result.stdout.strip().split("\n"):
         parts = line.split("\t")
@@ -1026,12 +1020,12 @@ def status() -> None:
 def logs(
     service: Annotated[
         str | None,
-        typer.Argument(help="Service to show logs for (api, web, worker, surrealdb)"),
+        typer.Argument(help="Only this service: api, web or surrealdb"),
     ] = None,
     follow: Annotated[
         bool,
-        typer.Option("-f", "--follow", help="Follow log output"),
-    ] = True,
+        typer.Option("-f", "--follow", help="Keep printing new lines"),
+    ] = False,
     tail: Annotated[
         int,
         typer.Option("--tail", help="Number of lines to show"),

@@ -21,7 +21,7 @@ COMPACT_TOKEN_BUDGET = 800
 CHARS_PER_TOKEN = 4
 CONTEXT_INTENT_VALUES = [intent.value for intent in ContextIntent]
 ADVERTISED_CONTEXT_INTENT_VALUES = ("build", "plan", "review", "debug", "general")
-CONTEXT_INTENT_HELP = f"Agent intent: {', '.join(ADVERTISED_CONTEXT_INTENT_VALUES)}"
+CONTEXT_INTENT_HELP = f"What the goal is for: {', '.join(ADVERTISED_CONTEXT_INTENT_VALUES)}"
 
 
 def normalize_context_intent(value: str) -> str:
@@ -52,9 +52,9 @@ def _compact_reference(item: dict[str, Any], project: str | None) -> str:
     if url := quality.get("url"):
         parts.append(url)
     if valid := quality.get("valid_at"):
-        parts.append(f"valid={valid}")
+        parts.append(f"valid={valid[:10]}")
     if updated := quality.get("updated_at") or quality.get("created_at"):
-        parts.append(f"as_of={updated}")
+        parts.append(f"as_of={updated[:10]}")
     item_project = quality.get("project_id") or metadata.get("project_id")
     if item_project and item_project != project:
         parts.append(f"project={item_project}")
@@ -134,7 +134,7 @@ def brief_context(
         help="Token budget for the rendered brief",
     ),
 ) -> None:
-    """One-shot lean context brief for injecting into a subagent prompt.
+    """Print a short brief about a goal, sized to paste into a subagent's prompt.
 
     Prints wake-layer markdown only: no skill ceremony, no related-graph
     expansion, no JSON envelope. Pipe or paste straight into a worker
@@ -180,7 +180,7 @@ def recall_context(
     layer: str = typer.Option(
         "recall",
         "--layer",
-        help="Context depth: wake, recall, deep_search",
+        help="How deep to look: wake, recall, deep_search",
     ),
     domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
@@ -190,20 +190,20 @@ def recall_context(
     related: bool | None = typer.Option(
         None,
         "--related/--no-related",
-        help="Include one-hop context (off by default for compact reads)",
+        help="Include linked memories (on with --full and --json)",
     ),
-    compact: bool = typer.Option(
+    full: bool = typer.Option(
         False,
-        "--compact",
-        help="Read short agent previews with exact IDs and sources (about 800 tokens)",
+        "--full",
+        help="Print the whole pack as Markdown instead of short previews",
     ),
-    json_output: bool = typer.Option(
-        False, "--json", "-j", help="Output full JSON, no preview cap"
-    ),
+    # Installed skills and project instructions still pass it.
+    _compact: bool = typer.Option(False, "--compact", hidden=True),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print the whole pack as JSON"),
     audit: bool = typer.Option(
         False,
         "--audit",
-        help="Include full retrieval metadata per item (for auditing noisy packs)",
+        help="Show why each item was picked",
     ),
     budget: int | None = typer.Option(
         None,
@@ -246,12 +246,7 @@ def recall_context(
         help="Filter raw memory by validity timestamp",
     ),
 ) -> None:
-    """Recall a compact working context pack for an agent."""
-    if compact and (raw or diary):
-        raise typer.BadParameter(
-            'Compact output excludes raw and diary reads. Use sibyl context "<goal>" --raw '
-            'or sibyl context "<goal>" --diary --agent <id>.'
-        )
+    """Find what Sibyl knows about a goal: short previews with IDs for `sibyl show`."""
     effective_project = resolve_recall_project(
         project,
         all_projects,
@@ -299,37 +294,31 @@ def recall_context(
                     )
                     return
 
-                include_related = related if related is not None else not compact
-                options: dict[str, Any] = {
-                    "goal": goal,
-                    "intent": intent,
-                    "layer": layer,
-                    "domain": domain,
-                    "project": effective_project,
-                    "agent_id": agent,
-                    "limit": limit,
-                    "include_related": include_related,
-                    "related_limit": 0 if compact and not include_related else 3,
-                    "audit": audit,
-                    "markdown_token_budget": budget,
-                }
-                if compact:
-                    # context_pack() records exposure and replays buffered writes by default.
-                    options["record_exposure"] = False
-                    options["markdown_token_budget"] = budget or COMPACT_TOKEN_BUDGET
-                    pack = await client._request(
-                        "POST", "/context/pack", json=options, _replay_pending=False
-                    )
-                else:
-                    pack = await client.context_pack(**options)
+                whole = full or json_output
+                include_related = related if related is not None else whole
+                pack = await client.context_pack(
+                    goal=goal,
+                    intent=intent,
+                    layer=layer,
+                    domain=domain,
+                    project=effective_project,
+                    agent_id=agent,
+                    limit=limit,
+                    include_related=include_related,
+                    related_limit=3 if include_related else 0,
+                    audit=audit,
+                    markdown_token_budget=budget if whole else budget or COMPACT_TOKEN_BUDGET,
+                    # A read should not wait for writes the next command delivers.
+                    replay_pending=False,
+                )
 
             if json_output:
                 print_json(pack)
                 return
-            if compact:
-                sys.stdout.write(_compact_context(pack, budget or COMPACT_TOKEN_BUDGET))
+            if full:
+                console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
                 return
-            console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
+            sys.stdout.write(_compact_context(pack, budget or COMPACT_TOKEN_BUDGET))
         except SibylClientError as e:
             handle_client_error(e)
 

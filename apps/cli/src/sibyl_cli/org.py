@@ -7,7 +7,6 @@ from typing import Annotated, Any
 
 import typer
 from rich.markup import escape
-from rich.table import Table
 
 from sibyl_cli import config_store
 from sibyl_cli.auth_store import credential_scope, normalize_api_url, set_tokens
@@ -25,7 +24,7 @@ from sibyl_cli.common import (
 )
 
 app = typer.Typer(help="Organizations")
-members_app = typer.Typer(help="Manage organization members")
+members_app = typer.Typer(help="Organization members")
 app.add_typer(members_app, name="members")
 
 
@@ -119,11 +118,9 @@ def _listed_orgs(result: object) -> list[dict[str, Any]]:
 
 @app.command("list")
 def list_cmd(
-    json_output: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List the organizations you belong to. Default: table output."""
+    """List the organizations you belong to."""
     client = get_client()
 
     @run_async
@@ -164,6 +161,7 @@ def create_cmd(
     slug: str | None = typer.Option(None, "--slug", help="Optional URL slug"),
     switch: bool = typer.Option(True, "--switch/--no-switch", help="Switch into it after create"),
 ) -> None:
+    """Create an organization."""
     client = get_client()
 
     @run_async
@@ -203,6 +201,7 @@ def create_cmd(
 
 @app.command("switch")
 def switch_cmd(slug: str) -> None:
+    """Make another organization the active one."""
     client = get_client()
 
     @run_async
@@ -240,7 +239,7 @@ def switch_cmd(slug: str) -> None:
 @members_app.command("list")
 def list_members_cmd(
     slug: Annotated[str, typer.Argument(help="Organization slug")],
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List all members of an organization."""
     client = get_client()
@@ -261,11 +260,7 @@ def list_members_cmd(
             console.print("[dim]No members found[/dim]")
             return
 
-        table = Table(title=f"Members of {escape(slug)}")
-        table.add_column("User", style="cyan")
-        table.add_column("Email", style="dim")
-        table.add_column("Role", style="magenta")
-        table.add_column("Joined", style="dim")
+        table = create_table(f"Members of {escape(slug)}", "User", "Email", "Role", "Joined")
 
         for member in members:
             user = member.get("user", {})

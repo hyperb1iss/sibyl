@@ -20,23 +20,7 @@ def _plain(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def test_top_level_auth_aliases_are_registered() -> None:
-    runner = CliRunner()
-
-    login = runner.invoke(app, ["login", "--help"])
-    logout = runner.invoke(app, ["logout", "--help"])
-    whoami = runner.invoke(app, ["whoami", "--help"])
-
-    assert login.exit_code == 0
-    assert "--no-browser" in _plain(login.stdout)
-    assert "--break-glass-reason" in _plain(login.stdout)
-    assert logout.exit_code == 0
-    assert "--all" in _plain(logout.stdout)
-    assert whoami.exit_code == 0
-    assert "Show auth status" in _plain(whoami.stdout)
-
-
-def test_device_no_browser_prints_url_without_polling(
+def test_device_no_browser_prints_the_url_and_waits_for_approval(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -46,18 +30,26 @@ def test_device_no_browser_prints_url_without_polling(
         lambda **_kwargs: ("device-code", "USER-CODE", "https://verify.test", 5, 600),
     )
 
-    def fail_poll(**_kwargs: object) -> dict:
-        raise AssertionError("no-browser must not poll for approval")
+    def fail_open(*_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("--no-browser must not open a browser")
 
-    monkeypatch.setattr(auth, "_poll_device_token", fail_poll)
+    waits: list[float] = []
 
-    with pytest.raises(auth._NoBrowserLoginPrinted):
-        auth._login_via_device_flow(
-            api_url="http://testserver/api",
-            no_browser=True,
-            timeout_seconds=180,
-        )
+    def approve(*, deadline: float, **_kwargs: object) -> dict:
+        waits.append(deadline - auth.time.monotonic())
+        return {"access_token": "approved"}
 
+    monkeypatch.setattr(auth.webbrowser, "open", fail_open)
+    monkeypatch.setattr(auth, "_poll_device_token", approve)
+
+    token = auth._login_via_device_flow(
+        api_url="http://testserver/api",
+        no_browser=True,
+        timeout_seconds=180,
+    )
+
+    assert token == {"access_token": "approved"}
+    assert 170 < waits[0] <= 180
     output = capsys.readouterr().out
     assert "USER-CODE" in output
     assert "https://verify.test" in output
@@ -124,29 +116,6 @@ def test_oauth_registration_requests_cli_rest_scopes(monkeypatch: pytest.MonkeyP
     )
 
     assert calls[0]["scope"] == auth.CLI_AUTH_SCOPE
-
-
-def test_login_auto_returns_after_no_browser_url(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    def print_only(**_kwargs: object) -> dict:
-        raise auth._NoBrowserLoginPrinted(
-            "Login URL printed; approval polling skipped for --no-browser."
-        )
-
-    monkeypatch.setattr(auth, "_login_via_device_flow", print_only)
-
-    auth._login_auto(
-        api_url="http://testserver/api",
-        no_browser=True,
-        timeout_seconds=180,
-        email=None,
-        password=None,
-    )
-
-    output = capsys.readouterr().out
-    assert "approval polling skipped" in output
 
 
 def test_login_context_uses_existing_org_scope(
@@ -732,7 +701,7 @@ def test_a_shared_server_the_selection_does_not_name_demands_disambiguation(
     assert "beta" in plain
 
 
-def test_whoami_json_prints_the_signed_in_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auth_status_json_prints_the_signed_in_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     # A dispatcher reads its own user id from this to skip its own messages.
     me = {"user": {"id": "user-ada", "email": "ada@example.com"}, "organization": {"slug": "acme"}}
 
@@ -757,13 +726,13 @@ def test_whoami_json_prints_the_signed_in_identity(monkeypatch: pytest.MonkeyPat
     )
     monkeypatch.setattr(auth, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(app, ["whoami", "--json"])
+    result = CliRunner().invoke(app, ["auth", "status", "--json"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == me
 
 
-def test_whoami_json_answers_for_an_environment_token_with_no_stored_login(
+def test_auth_status_json_answers_for_an_environment_token_with_no_stored_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Dispatchers run on SIBYL_AUTH_TOKEN with no saved login, like every net command.
@@ -788,7 +757,47 @@ def test_whoami_json_answers_for_an_environment_token_with_no_stored_login(
     monkeypatch.setattr(auth, "read_server_credentials", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(auth, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(app, ["whoami", "--json"])
+    result = CliRunner().invoke(app, ["auth", "status", "--json"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == me
+
+
+def _two_servers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sibyl_cli import state
+
+    monkeypatch.setattr(config_store.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(state, "_context_override", None)
+    monkeypatch.setattr(state, "_ignore_selection", False)
+    config_store.create_context("home", "https://home.example.com", org_slug="me", set_active=True)
+    config_store.create_context("team", "https://team.example.com", org_slug="acme")
+
+
+def test_set_token_for_another_server_saves_it_for_that_servers_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_servers(tmp_path, monkeypatch)
+    saved: list[dict[str, object]] = []
+    monkeypatch.setattr(auth, "_persist_tokens", lambda **kwargs: saved.append(kwargs))
+
+    result = CliRunner().invoke(
+        app, ["auth", "set-token", "tok", "--server", "https://team.example.com"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert saved[0]["credential_scope_name"] == "context:team:org:acme"
+
+
+def test_logging_out_of_another_server_clears_that_servers_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_servers(tmp_path, monkeypatch)
+    cleared: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        auth, "clear_tokens", lambda url, credential_scope: cleared.append((url, credential_scope))
+    )
+
+    result = CliRunner().invoke(app, ["auth", "logout", "--server", "https://team.example.com"])
+
+    assert result.exit_code == 0, result.output
+    assert cleared == [("https://team.example.com/api", "context:team:org:acme")]

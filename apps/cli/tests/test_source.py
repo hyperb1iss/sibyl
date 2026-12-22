@@ -41,28 +41,6 @@ class TestCrawlCliSurface:
             include_patterns=[],
         )
 
-    @patch("sibyl_cli.crawl_shared.get_client")
-    def test_crawl_show_uses_crawl_source_api(self, mock_get_client: MagicMock) -> None:
-        """crawl show should use the crawl source endpoint."""
-        mock_client = MagicMock()
-        mock_client.get_crawl_source = AsyncMock(
-            return_value={
-                "id": "src_123",
-                "name": "Example Docs",
-                "url": "https://docs.example.com",
-                "crawl_status": "completed",
-                "document_count": 12,
-                "chunk_count": 24,
-            }
-        )
-        mock_get_client.return_value = mock_client
-
-        runner = CliRunner()
-        result = runner.invoke(crawl.app, ["show", "src_123", "--json"])
-
-        assert result.exit_code == 0
-        mock_client.get_crawl_source.assert_called_once_with("src_123")
-
     @patch("sibyl_cli.document.get_client")
     def test_crawl_documents_list_uses_crawl_documents_api(
         self, mock_get_client: MagicMock
@@ -190,25 +168,6 @@ class TestCrawlCliSurface:
         )
         assert "New entities created" in result.stdout
 
-    @patch("sibyl_cli.crawl_shared.get_client")
-    def test_crawl_show_keeps_conflict_message(self, mock_get_client: MagicMock) -> None:
-        """crawl show should preserve conflict wording through the shared handler."""
-        mock_client = MagicMock()
-        mock_client.get_crawl_source = AsyncMock(
-            side_effect=SibylClientError(
-                "Conflict",
-                status_code=409,
-                detail="source is busy",
-            )
-        )
-        mock_get_client.return_value = mock_client
-
-        runner = CliRunner()
-        result = runner.invoke(crawl.app, ["show", "src_123"])
-
-        assert result.exit_code == 1
-        assert "Conflict: source is busy" in result.stdout
-
 
 class TestCrawlCliAddFlags:
     """Crawler add CLI should accept both include flag spellings."""
@@ -282,9 +241,9 @@ def test_main_help_omits_source_group() -> None:
     help_text = _strip_ansi(result.stdout)
 
     assert result.exit_code == 0
-    assert "│ crawl " in help_text
-    assert "│ document " not in help_text
-    assert "│ source " not in help_text
+    assert "\n  crawl " in help_text
+    assert "\n  document " not in help_text
+    assert "\n  source " not in help_text
 
 
 def test_crawl_help_shows_nested_documents_group() -> None:

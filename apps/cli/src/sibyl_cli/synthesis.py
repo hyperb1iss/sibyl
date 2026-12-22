@@ -17,7 +17,7 @@ from sibyl_cli.memory_views import (
     print_synthesis_verification,
 )
 
-app = typer.Typer(help="Source-grounded synthesis commands")
+app = typer.Typer(help="Build documents from stored sources")
 
 
 def _parse_section_specs(value: str | None) -> list[dict[str, object]]:
@@ -41,7 +41,6 @@ def _synthesis_options(
     goal: str,
     output_type: str,
     audience: str | None,
-    depth: str,
     seed_query: str | None,
     project: str | None,
     all_projects: bool,
@@ -51,7 +50,6 @@ def _synthesis_options(
     task_ids: str | None,
     artifact_ids: str | None,
     sections: str | None,
-    constraints: str | None,
     max_sections: int,
     include_neighborhoods: bool,
 ) -> dict[str, Any]:
@@ -59,7 +57,6 @@ def _synthesis_options(
         "goal": goal,
         "output_type": output_type,
         "audience": audience,
-        "depth": depth,
         "seed_query": seed_query,
         "project": project or (None if all_projects else resolve_project_from_cwd()),
         "domain": domain,
@@ -68,7 +65,6 @@ def _synthesis_options(
         "task_ids": command_support.parse_csv_ids(task_ids),
         "artifact_ids": command_support.parse_csv_ids(artifact_ids),
         "required_sections": _parse_section_specs(sections),
-        "constraints": command_support.parse_csv_ids(constraints),
         "max_sections": max_sections,
         "include_neighborhoods": include_neighborhoods,
     }
@@ -79,10 +75,11 @@ def synthesis_plan_command(
     goal: str = typer.Argument(..., help="Synthesis goal"),
     output_type: str = typer.Option("documentation", "--type", help="Output type"),
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
-    depth: str = typer.Option("standard", "--depth", help="brief, standard, or deep"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search seed query"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(False, "--all-projects", help="Skip cwd project scope"),
+    all_projects: bool = typer.Option(
+        False, "--all-projects", help="Search every project, not just the linked one"
+    ),
     domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     entity_ids: str | None = typer.Option(None, "--entity", help="Comma-separated entity IDs"),
     decision_ids: str | None = typer.Option(
@@ -97,23 +94,21 @@ def synthesis_plan_command(
         "--section",
         help="Pipe-separated Title::Prompt::source-id specs",
     ),
-    constraints: str | None = typer.Option(
-        None, "--constraint", help="Comma-separated constraints"
+    max_sections: int = typer.Option(
+        6, "--max-sections", min=1, max=12, help="Most sections to plan"
     ),
-    max_sections: int = typer.Option(6, "--max-sections", min=1, max=12),
     include_neighborhoods: bool = typer.Option(
         True,
         "--neighborhoods/--no-neighborhoods",
         help="Include one-hop graph neighborhoods",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output full JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Plan source-grounded synthesis from authorized memory."""
+    """Outline a document from memory and list the sources for each section."""
     options = _synthesis_options(
         goal=goal,
         output_type=output_type,
         audience=audience,
-        depth=depth,
         seed_query=seed_query,
         project=project,
         all_projects=all_projects,
@@ -123,7 +118,6 @@ def synthesis_plan_command(
         task_ids=task_ids,
         artifact_ids=artifact_ids,
         sections=sections,
-        constraints=constraints,
         max_sections=max_sections,
         include_neighborhoods=include_neighborhoods,
     )
@@ -149,10 +143,11 @@ def synthesis_draft_command(
     output_type: str = typer.Option("documentation", "--type", help="Output type"),
     output_format: str = typer.Option("markdown", "--format", help="markdown or json"),
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
-    depth: str = typer.Option("standard", "--depth", help="brief, standard, or deep"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search seed query"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(False, "--all-projects", help="Skip cwd project scope"),
+    all_projects: bool = typer.Option(
+        False, "--all-projects", help="Search every project, not just the linked one"
+    ),
     domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     entity_ids: str | None = typer.Option(None, "--entity", help="Comma-separated entity IDs"),
     decision_ids: str | None = typer.Option(
@@ -167,23 +162,21 @@ def synthesis_draft_command(
         "--section",
         help="Pipe-separated Title::Prompt::source-id specs",
     ),
-    constraints: str | None = typer.Option(
-        None, "--constraint", help="Comma-separated constraints"
+    max_sections: int = typer.Option(
+        6, "--max-sections", min=1, max=12, help="Most sections to plan"
     ),
-    max_sections: int = typer.Option(6, "--max-sections", min=1, max=12),
     include_neighborhoods: bool = typer.Option(
         True,
         "--neighborhoods/--no-neighborhoods",
         help="Include one-hop graph neighborhoods",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output full JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Draft a verified synthesis artifact."""
+    """Assemble a draft from stored sources and check its citations."""
     options = _synthesis_options(
         goal=goal,
         output_type=output_type,
         audience=audience,
-        depth=depth,
         seed_query=seed_query,
         project=project,
         all_projects=all_projects,
@@ -193,7 +186,6 @@ def synthesis_draft_command(
         task_ids=task_ids,
         artifact_ids=artifact_ids,
         sections=sections,
-        constraints=constraints,
         max_sections=max_sections,
         include_neighborhoods=include_neighborhoods,
     )
@@ -224,10 +216,11 @@ def synthesis_verify_command(
     goal: str = typer.Argument(..., help="Synthesis goal"),
     output_type: str = typer.Option("documentation", "--type", help="Output type"),
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
-    depth: str = typer.Option("standard", "--depth", help="brief, standard, or deep"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search seed query"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(False, "--all-projects", help="Skip cwd project scope"),
+    all_projects: bool = typer.Option(
+        False, "--all-projects", help="Search every project, not just the linked one"
+    ),
     domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     entity_ids: str | None = typer.Option(None, "--entity", help="Comma-separated entity IDs"),
     decision_ids: str | None = typer.Option(
@@ -242,23 +235,21 @@ def synthesis_verify_command(
         "--section",
         help="Pipe-separated Title::Prompt::source-id specs",
     ),
-    constraints: str | None = typer.Option(
-        None, "--constraint", help="Comma-separated constraints"
+    max_sections: int = typer.Option(
+        6, "--max-sections", min=1, max=12, help="Most sections to plan"
     ),
-    max_sections: int = typer.Option(6, "--max-sections", min=1, max=12),
     include_neighborhoods: bool = typer.Option(
         True,
         "--neighborhoods/--no-neighborhoods",
         help="Include one-hop graph neighborhoods",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output full JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Verify synthesis citation, freshness, redaction, and gap coverage."""
+    """Check a draft for missing sources, stale sources and unresolved claims."""
     options = _synthesis_options(
         goal=goal,
         output_type=output_type,
         audience=audience,
-        depth=depth,
         seed_query=seed_query,
         project=project,
         all_projects=all_projects,
@@ -268,7 +259,6 @@ def synthesis_verify_command(
         task_ids=task_ids,
         artifact_ids=artifact_ids,
         sections=sections,
-        constraints=constraints,
         max_sections=max_sections,
         include_neighborhoods=include_neighborhoods,
     )
@@ -299,10 +289,11 @@ def synthesis_remember_command(
     output_type: str = typer.Option("documentation", "--type", help="Output type"),
     output_format: str = typer.Option("markdown", "--format", help="markdown or json"),
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
-    depth: str = typer.Option("standard", "--depth", help="brief, standard, or deep"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search seed query"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(False, "--all-projects", help="Skip cwd project scope"),
+    all_projects: bool = typer.Option(
+        False, "--all-projects", help="Search every project, not just the linked one"
+    ),
     domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     entity_ids: str | None = typer.Option(None, "--entity", help="Comma-separated entity IDs"),
     decision_ids: str | None = typer.Option(
@@ -317,10 +308,9 @@ def synthesis_remember_command(
         "--section",
         help="Pipe-separated Title::Prompt::source-id specs",
     ),
-    constraints: str | None = typer.Option(
-        None, "--constraint", help="Comma-separated constraints"
+    max_sections: int = typer.Option(
+        6, "--max-sections", min=1, max=12, help="Most sections to plan"
     ),
-    max_sections: int = typer.Option(6, "--max-sections", min=1, max=12),
     include_neighborhoods: bool = typer.Option(
         True,
         "--neighborhoods/--no-neighborhoods",
@@ -331,16 +321,15 @@ def synthesis_remember_command(
     tags: str | None = typer.Option(
         None,
         "--tags",
-        help="Comma-separated browse-only artifact metadata tags",
+        help="Comma-separated tags, for browsing",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output full JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Draft, verify, and remember a synthesis artifact."""
+    """Assemble a draft, check it, and save it as a memory."""
     options = _synthesis_options(
         goal=goal,
         output_type=output_type,
         audience=audience,
-        depth=depth,
         seed_query=seed_query,
         project=project,
         all_projects=all_projects,
@@ -350,7 +339,6 @@ def synthesis_remember_command(
         task_ids=task_ids,
         artifact_ids=artifact_ids,
         sections=sections,
-        constraints=constraints,
         max_sections=max_sections,
         include_neighborhoods=include_neighborhoods,
     )

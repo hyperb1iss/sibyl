@@ -1,5 +1,6 @@
 """Tests for shared CLI helpers."""
 
+import io
 import os
 import re
 from pathlib import Path
@@ -69,7 +70,7 @@ def test_read_content_file_rejects_a_file_link_inside_a_system_dir(
     secret.write_text("secret", encoding="utf-8")
     (root / "private" / "tmp" / "note.md").symlink_to(secret)
 
-    with pytest.raises(ValueError, match="Refusing to read symlink"):
+    with pytest.raises(ValueError, match="Refusing to read through a symlink"):
         read_content_file(str(root / "tmp" / "note.md"))
 
 
@@ -86,7 +87,9 @@ def test_read_content_file_rejects_a_user_link_below_a_system_dir(
     (checkout / "docs").symlink_to(outside, target_is_directory=True)
 
     planted = root / "tmp" / "checkout" / "docs"
-    with pytest.raises(ValueError, match=f"Refusing to read symlink.*{re.escape(str(planted))}"):
+    with pytest.raises(
+        ValueError, match=f"Refusing to read through a symlink.*{re.escape(str(planted))}"
+    ):
         read_content_file(str(planted / "secret.txt"))
 
 
@@ -105,7 +108,9 @@ def test_read_content_file_rejects_a_root_owned_link_inside_a_checkout(
 
     planted = root / "tmp" / "checkout" / "docs"
     root_owned_links.add(planted)
-    with pytest.raises(ValueError, match=f"Refusing to read symlink.*{re.escape(str(planted))}"):
+    with pytest.raises(
+        ValueError, match=f"Refusing to read through a symlink.*{re.escape(str(planted))}"
+    ):
         read_content_file(str(planted / "secret.txt"))
 
 
@@ -118,16 +123,28 @@ def test_read_content_file_trusts_no_parent_link_when_running_as_root(
     (root / "private" / "tmp" / "note.md").write_text("from /tmp", encoding="utf-8")
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
 
-    with pytest.raises(ValueError, match="Refusing to read symlink"):
+    with pytest.raises(ValueError, match="Refusing to read through a symlink"):
         read_content_file(str(root / "tmp" / "note.md"))
 
 
-def test_read_content_file_rejects_oversized_file(tmp_path: Path) -> None:
+def test_read_content_file_rejects_oversized_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(common, "CONTENT_FILE_MAX_SIZE", 3)
     content_file = tmp_path / "large.md"
     content_file.write_text("too large", encoding="utf-8")
 
     with pytest.raises(ValueError, match="too large"):
-        read_content_file(str(content_file), max_size=3)
+        read_content_file(str(content_file))
+
+
+@pytest.mark.parametrize("name", ["-", "/dev/stdin"])
+def test_read_content_file_takes_the_usual_names_for_stdin(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped\n"))
+
+    assert read_content_file(name) == "piped\n"
 
 
 def test_read_content_file_rejects_binary_file(tmp_path: Path) -> None:
@@ -149,23 +166,11 @@ def test_read_content_file_rejects_parent_symlink(tmp_path: Path) -> None:
     linked_dir = tmp_path / "linked"
     linked_dir.symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="Refusing to read symlink"):
+    with pytest.raises(ValueError, match="Refusing to read through a symlink"):
         read_content_file(str(linked_dir / "secret.txt"))
 
 
-def test_read_content_file_allows_parent_symlink_when_enabled(tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    secret = outside / "secret.txt"
-    secret.write_text("secret", encoding="utf-8")
-
-    linked_dir = tmp_path / "linked"
-    linked_dir.symlink_to(outside, target_is_directory=True)
-
-    assert read_content_file(str(linked_dir / "secret.txt"), follow_symlinks=True) == "secret"
-
-
-def test_an_id_column_wraps_instead_of_cropping() -> None:
+def test_an_id_column_wraps_instead_of_cropping(monkeypatch: pytest.MonkeyPatch) -> None:
     """A cropped ID invites a guessed tail, and the guess buffers a doomed write.
 
     Six queued writes once referenced task UUIDs that never existed: the table
@@ -178,6 +183,7 @@ def test_an_id_column_wraps_instead_of_cropping() -> None:
 
     from sibyl_cli.common import create_table
 
+    monkeypatch.setattr(common, "PIPED", False)
     task_id = "1a156f2b-b89d-4a0f-ab5c-8e20c20cf18d"
     table = create_table(None, "ID", "Title")
     table.add_row(task_id, "Pending-writes queue holds six entries with mutated task UUIDs")
@@ -189,6 +195,25 @@ def test_an_id_column_wraps_instead_of_cropping() -> None:
     assert task_id[:26] in rendered
     assert task_id[26:] in rendered
     assert "…" not in rendered
+
+
+def test_a_pipe_gets_whole_values_without_boxes_or_padding() -> None:
+    """An agent reads the pipe, so nothing is cropped, framed, or stretched."""
+    from io import StringIO
+
+    from rich.console import Console
+
+    from sibyl_cli.common import create_panel, create_table
+
+    buffer = StringIO()
+    pipe = Console(file=buffer, width=common.console.width, no_color=True)
+    table = create_table("Tasks", "ID", "Title")
+    table.add_row("task_1", "t" * 400)
+    pipe.print(table)
+    pipe.print(create_panel("body", title="Details"))
+
+    lines = [line.rstrip() for line in buffer.getvalue().splitlines()]
+    assert lines == ["Tasks", "ID      Title", f"task_1  {'t' * 400}", "Details", "body"]
 
 
 def test_a_long_free_text_column_still_crops() -> None:

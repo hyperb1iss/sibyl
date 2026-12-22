@@ -137,10 +137,13 @@ async def fleet(
         str, typer.Option("--query", "-q", help="Search subject, revision, beneficiary or reason")
     ] = "",
     multiple: Annotated[bool, typer.Option(help="Subjects with multiple open reasons")] = False,
-    source: Annotated[str | None, typer.Option("--source-url", "--source", callback=_link)] = None,
+    source: Annotated[
+        str | None,
+        typer.Option("--source-url", "--source", callback=_link, help="HTTPS link to the source"),
+    ] = None,
     json_output: JsonOption = False,
 ) -> None:
-    """Group open reasons by beneficiary across all pages of one project."""
+    """List what still needs attention in a project, grouped by who is waiting."""
     project_id = project or get_effective_project()
     if not project_id:
         raise typer.BadParameter("Pass --project or link this directory with sibyl project link.")

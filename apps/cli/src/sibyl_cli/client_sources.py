@@ -46,7 +46,6 @@ class ClientSourcesMixin:
         target_scope_key: str,
         batch_size: int = 100,
         promotion_preview_approved: bool = False,
-        allow_private_network: bool = False,
     ) -> dict[str, Any]:
         """Create a document import run through the ingestion surface."""
         data: dict[str, Any] = {
@@ -58,7 +57,6 @@ class ClientSourcesMixin:
             "target_scope_key": target_scope_key,
             "batch_size": batch_size,
             "promotion_preview_approved": promotion_preview_approved,
-            "allow_private_network": allow_private_network,
         }
         return await self._request("POST", "/ingestion/documents", json=data)
 

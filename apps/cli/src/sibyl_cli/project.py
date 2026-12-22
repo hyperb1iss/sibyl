@@ -51,7 +51,7 @@ from sibyl_cli.project_refs import (
 
 app = typer.Typer(
     name="project",
-    help="Project management",
+    help="Projects, and which directory belongs to which",
     no_args_is_help=True,
 )
 
@@ -68,12 +68,10 @@ def _print_pinned_context(context_name: str | None) -> None:
 @app.command("list")
 def list_projects(
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
     csv_out: Annotated[bool, typer.Option("--csv", help="CSV output")] = False,
 ) -> None:
-    """List all projects. Default: table output."""
+    """List all projects."""
     format_ = "json" if json_out else ("csv" if csv_out else "table")
 
     @run_async
@@ -152,11 +150,9 @@ async def _default_memory_scope(client, project_id: str) -> str | None:
 @app.command("show")
 def show_project(
     project_id: Annotated[str, typer.Argument(help="Project ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Show project details with task summary. Default: table output."""
+    """Show project details with task summary."""
 
     @run_async
     async def _show() -> None:
@@ -267,11 +263,9 @@ def create_project(
         str | None, typer.Option("--description", "-d", help="Project description")
     ] = None,
     repo: Annotated[str | None, typer.Option("--repo", "-r", help="Repository URL")] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Create a new project. Default: table output."""
+    """Create a new project."""
 
     @run_async
     async def _create() -> None:
@@ -320,9 +314,7 @@ def update_project(
             ),
         ),
     ],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Change project settings. Requires project owner, maintainer, or org admin."""
     normalized = default_scope.strip().lower()
@@ -353,77 +345,6 @@ def update_project(
             )
 
     _update()
-
-
-@app.command("progress")
-def project_progress(
-    project_id: Annotated[str, typer.Argument(help="Project ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show project progress with visual breakdown. Default: table output."""
-
-    @run_async
-    async def _progress() -> None:
-        client = get_client()
-
-        try:
-            response = await client.explore(
-                mode="list",
-                types=["task"],
-                project=project_id,
-                limit=200,
-            )
-            tasks = response.get("entities", [])
-
-            status_counts: dict[str, int] = {}
-            for t in tasks:
-                status = t.get("metadata", {}).get("status", "unknown")
-                status_counts[status] = status_counts.get(status, 0) + 1
-
-            total = len(tasks)
-            done = status_counts.get("done", 0)
-            pct = (done / total) * 100 if total > 0 else 0
-
-            # JSON output (default)
-            if json_out:
-                output = {
-                    "project_id": project_id,
-                    "total_tasks": total,
-                    "completed": done,
-                    "progress_percent": round(pct, 1),
-                    "by_status": status_counts,
-                }
-                print_json(output)
-                return
-
-            # Table output
-            if not tasks:
-                info("No tasks found for this project")
-                return
-
-            console.print(f"\n[{ELECTRIC_PURPLE}]Project Progress[/{ELECTRIC_PURPLE}]\n")
-
-            # Progress bar
-            bar_width = 40
-            filled = int((pct / 100) * bar_width)
-            bar = f"[{SUCCESS_GREEN}]{'█' * filled}[/{SUCCESS_GREEN}]{'░' * (bar_width - filled)}"
-            console.print(f"  {bar} {pct:.1f}% ({done}/{total})")
-
-            # Status breakdown
-            console.print(f"\n[{NEON_CYAN}]Status Breakdown:[/{NEON_CYAN}]")
-            order = ["backlog", "todo", "doing", "blocked", "review", "done", "archived"]
-            for status in order:
-                count = status_counts.get(status, 0)
-                if count > 0:
-                    status_bar = "█" * min(count, 30)
-                    console.print(f"  {status:10} [{NEON_CYAN}]{status_bar}[/{NEON_CYAN}] {count}")
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _progress()
 
 
 def _retire_shadowing_pin(pin: str | None) -> None:

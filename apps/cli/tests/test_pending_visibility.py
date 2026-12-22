@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import auth_store, common, pending_writes
+from sibyl_cli import auth_store, common, pending_writes, state
 from sibyl_cli import doctor as doctor_module
 from sibyl_cli.main import app as cli_app
 from sibyl_cli.main import main as cli_main
@@ -78,6 +78,12 @@ def _buffer(
     return items
 
 
+def _finish_a_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end of a command that tried to change something."""
+    monkeypatch.setattr(state, "_wrote", True)
+    common.notify_pending_writes()
+
+
 def _buffer_retrying(count: int) -> list[dict[str, Any]]:
     """Writes this login owns at the destination this command is talking to."""
     _sign_in()
@@ -88,6 +94,7 @@ def _buffer_retrying(count: int) -> list[dict[str, Any]]:
 def _unclaimed_queue_report(monkeypatch: pytest.MonkeyPatch) -> None:
     """A real invocation is one command per process; a test session is not."""
     monkeypatch.setattr(common, "_pending_writes_reported", False)
+    monkeypatch.setattr(state, "_wrote", False)
 
 
 @pytest.fixture(autouse=True)
@@ -108,10 +115,7 @@ def test_a_parked_write_warns_on_stderr_at_command_completion(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _buffer(2, status="attention")
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
-
-    with pytest.raises(SystemExit):
-        cli_main()
+    _finish_a_write(monkeypatch)
 
     captured = capsys.readouterr()
     assert "Buffered writes need a decision: 2 for another server" in captured.err
@@ -126,10 +130,7 @@ def test_a_young_owned_write_prints_nothing(
 ) -> None:
     """The healthy path: buffered, owned, seconds old, retrying on its own."""
     _buffer_retrying(3)
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
-
-    with pytest.raises(SystemExit):
-        cli_main()
+    _finish_a_write(monkeypatch)
 
     captured = capsys.readouterr()
     assert "buffered" not in captured.err
@@ -148,10 +149,7 @@ def test_a_retrying_write_past_the_grace_period_gets_one_line(
         json.dumps({**item, "created_at": aged.isoformat()}),
         encoding="utf-8",
     )
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
-
-    with pytest.raises(SystemExit):
-        cli_main()
+    _finish_a_write(monkeypatch)
 
     captured = capsys.readouterr()
     assert "1 buffered write has not reached the server yet (oldest 3h)" in captured.err
@@ -168,10 +166,7 @@ def test_the_notice_names_every_parked_class_in_one_line(
     _buffer(2, base_url=CURRENT_BASE_URL, identity=IDENTITY, status="attention")
     _buffer(8, base_url=CURRENT_BASE_URL)
     _buffer(3, base_url=FOREIGN_BASE_URL)
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
-
-    with pytest.raises(SystemExit):
-        cli_main()
+    _finish_a_write(monkeypatch)
 
     err = capsys.readouterr().err
     # Rich wraps the console line, so compare on collapsed whitespace.
@@ -189,27 +184,22 @@ def test_an_empty_queue_stays_quiet(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
-
-    with pytest.raises(SystemExit):
-        cli_main()
+    _finish_a_write(monkeypatch)
 
     assert "buffered locally" not in capsys.readouterr().err
 
 
-def test_the_notice_survives_a_failing_command(
+def test_a_command_that_only_reads_says_nothing_about_the_queue(
     sandbox_home: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The commands that fill the queue are exactly the ones that exit nonzero."""
+    """An agent reads all session long and cannot act on the queue each time."""
     _buffer(1)
-    monkeypatch.setattr("sys.argv", ["sibyl", "no-such-command"])
 
-    with pytest.raises(SystemExit):
-        cli_main()
+    _run_entry_point(["sibyl", "skill", "list"], monkeypatch)
 
-    assert "1 for another server" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def test_the_pending_writes_commands_do_not_double_report(
@@ -308,13 +298,10 @@ def test_an_unreadable_home_does_not_break_a_working_command(
         raise RuntimeError("Could not determine home directory")
 
     monkeypatch.setattr(pending_writes.Path, "home", no_home)
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
 
-    with pytest.raises(SystemExit) as exc:
-        cli_main()
+    _finish_a_write(monkeypatch)
 
-    assert exc.value.code == 0
-    assert "buffered locally" not in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def _run_entry_point(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -371,62 +358,15 @@ def test_the_pending_writes_group_reports_the_queue_exactly_once(
     assert "buffered locally" not in capsys.readouterr().err
 
 
-def test_a_value_that_merely_looks_like_the_group_name_still_gets_the_notice(
-    sandbox_home: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Suppression follows the command that ran, not a string anywhere in argv."""
-    _buffer(1)
-
-    _run_entry_point(["sibyl", "search", "pending-writes"], monkeypatch)
-
-    assert "1 for another server" in capsys.readouterr().err
-
-
-def test_the_quick_context_fast_path_still_warns(
-    sandbox_home: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Agent hooks take this path, and it never reaches sibyl_cli.main."""
-    from sibyl_cli import entrypoint
-
-    _buffer(1)
-    monkeypatch.setattr("sys.argv", ["sibyl", "context", "--quick", "--json"])
-
-    entrypoint.main()
-
-    assert "1 for another server" in capsys.readouterr().err
-
-
-def test_discarding_an_unknown_id_leaves_the_queue_reported(
-    sandbox_home: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """discard can leave the queue untouched, so it must not claim the report."""
-    _buffer(1)
-    monkeypatch.setattr("sys.argv", ["sibyl", "pending-writes", "discard"])
-
-    _run_entry_point(["sibyl", "pending-writes", "discard"], monkeypatch)
-
-    assert "1 for another server" in capsys.readouterr().err
-
-
 def test_the_notice_prints_only_once_per_process(
     sandbox_home: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Two entry points nest around one command, so the notice has to be idempotent."""
-    from sibyl_cli import entrypoint
-
     _buffer(2)
-    monkeypatch.setattr("sys.argv", ["sibyl", "version"])
 
-    with pytest.raises(SystemExit):
-        entrypoint.main()
+    _finish_a_write(monkeypatch)
+    _finish_a_write(monkeypatch)
 
     assert capsys.readouterr().err.count("2 for another server") == 1
 
@@ -450,4 +390,4 @@ def test_a_broken_stderr_cannot_change_the_exit_status(
         monkeypatch.setattr(common, "_pending_writes_reported", False)
         monkeypatch.setattr(common.err_console, "print", explode)
 
-        common.notify_pending_writes()
+        _finish_a_write(monkeypatch)

@@ -365,7 +365,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
                 "required_source_ids": ["source-1"],
             }
         ],
-        constraints=["cite sources"],
     )
 
     assert data == {"run_id": "synthesis:1"}
@@ -375,7 +374,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
         json={
             "goal": "Write roadmap",
             "output_type": "roadmap",
-            "depth": "standard",
             "entity_ids": [],
             "decision_ids": [],
             "task_ids": [],
@@ -387,7 +385,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
                     "required_source_ids": ["source-1"],
                 }
             ],
-            "constraints": ["cite sources"],
             "max_sections": 6,
             "include_neighborhoods": True,
             "seed_query": "v0.9 roadmap",
@@ -498,7 +495,7 @@ def test_remember_command_rejects_symlink_content_file(
     result = runner.invoke(app, ["remember", "Snippet", "--content-file", str(link)])
 
     assert result.exit_code == 1
-    assert "Refusing to read symlink" in result.stdout
+    assert "Refusing to read through a symlink" in result.stdout
     mock_client.create_entity.assert_not_called()
 
 
@@ -589,9 +586,6 @@ def test_remember_command_records_domain_memory_with_links(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
-        spans=None,
-        atomic=False,
-        probes=None,
     )
     mock_client.explore.assert_awaited_once_with(
         mode="list",
@@ -747,9 +741,6 @@ def test_remember_command_reads_body_from_stdin(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
-        spans=None,
-        atomic=False,
-        probes=None,
     )
     mock_client.explore.assert_not_called()
     mock_resolve_project_from_cwd.assert_called_once_with()
@@ -1352,7 +1343,7 @@ def test_recall_command_outputs_markdown_context(
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
-    result = runner.invoke(app, ["context", "ship faster", "--intent", "plan"])
+    result = runner.invoke(app, ["context", "ship faster", "--intent", "plan", "--full"])
 
     assert result.exit_code == 0
     assert "# Sibyl Context Pack: ship faster" in result.stdout
@@ -1368,6 +1359,7 @@ def test_recall_command_outputs_markdown_context(
         related_limit=3,
         audit=False,
         markdown_token_budget=None,
+        replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -1379,7 +1371,7 @@ def test_recall_command_accepts_review_intent(
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
     mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock(return_value={"markdown": "# Review Context"})
+    mock_client.context_pack = AsyncMock(return_value={"goal": "audit", "sections": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
@@ -1498,8 +1490,6 @@ def test_synthesis_plan_command_outputs_section_summary(
             "v0.9 roadmap",
             "--section",
             "Current State::Describe current state::source-1",
-            "--constraint",
-            "cite sources",
         ],
     )
 
@@ -1512,7 +1502,6 @@ def test_synthesis_plan_command_outputs_section_summary(
         goal="Write roadmap",
         output_type="roadmap",
         audience=None,
-        depth="standard",
         seed_query="v0.9 roadmap",
         project="project_123",
         domain=None,
@@ -1527,7 +1516,6 @@ def test_synthesis_plan_command_outputs_section_summary(
                 "required_source_ids": ["source-1"],
             }
         ],
-        constraints=["cite sources"],
         max_sections=6,
         include_neighborhoods=True,
     )
@@ -2679,7 +2667,7 @@ def test_recall_command_can_request_agent_diary_context(
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
     mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock(return_value={"goal": "ship faster", "markdown": ""})
+    mock_client.context_pack = AsyncMock(return_value={"goal": "ship faster", "sections": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
@@ -2694,10 +2682,11 @@ def test_recall_command_can_request_agent_diary_context(
         project="project_123",
         agent_id="nova",
         limit=12,
-        include_related=True,
-        related_limit=3,
+        include_related=False,
+        related_limit=0,
         audit=False,
-        markdown_token_budget=None,
+        markdown_token_budget=800,
+        replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -3099,7 +3088,6 @@ def test_remember_expires_stores_a_time_boxed_raw_capture(
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--atomic"],
         ["--key", "ERR_CHECKOUT"],
         ["--related-to", "decision_1"],
         ["--task", "task_1"],
