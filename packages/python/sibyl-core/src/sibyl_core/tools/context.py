@@ -259,15 +259,6 @@ def _facet_for_result(result: SearchResult, facets: list[ContextFacet]) -> Conte
     return _facet_for_type(normalized_type, facets)
 
 
-def _coerce_intent(intent: str | ContextIntent) -> ContextIntent:
-    if isinstance(intent, ContextIntent):
-        return intent
-    try:
-        return ContextIntent(intent.lower())
-    except ValueError:
-        return ContextIntent.GENERAL
-
-
 def _coerce_layer(layer: str | ContextLayer) -> ContextLayer:
     if isinstance(layer, ContextLayer):
         return layer
@@ -1542,7 +1533,7 @@ async def compile_context(
         msg = "organization_id is required"
         raise ValueError(msg)
 
-    normalized_intent = _coerce_intent(intent)
+    normalized_intent = ContextIntent(intent)
     normalized_layer = _coerce_layer(layer)
     query = _query_for(retrieval_query.strip() if retrieval_query else goal, domain)
     limit = max(1, min(limit, LAYER_LIMITS[normalized_layer]))

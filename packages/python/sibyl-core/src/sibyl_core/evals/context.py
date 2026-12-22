@@ -619,12 +619,7 @@ def _fixture_from_dict(name: str, data: dict[str, Any]) -> ContextPackFixture:
 
 
 def _intent_from_value(value: Any) -> ContextIntent:
-    if isinstance(value, ContextIntent):
-        return value
-    try:
-        return ContextIntent(str(value).lower())
-    except ValueError:
-        return ContextIntent.GENERAL
+    return ContextIntent(value if isinstance(value, ContextIntent) else str(value))
 
 
 def _layer_from_value(value: Any) -> ContextLayer:

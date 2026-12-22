@@ -1409,6 +1409,28 @@ async def test_compile_context_direct_active_lookup_leads_active_work(
     assert active.items[0].metadata.get("active_lookup") is True
 
 
+@pytest.mark.parametrize(
+    ("word", "intent"),
+    [
+        ("build", ContextIntent.BUILD),
+        (" Review ", ContextIntent.REVIEW),
+        ("implement", ContextIntent.BUILD),
+        ("planning", ContextIntent.PLAN),
+        ("investigate", ContextIntent.DEBUG),
+        ("explore", ContextIntent.RESEARCH),
+        ("operate", ContextIntent.GENERAL),
+        ("", ContextIntent.GENERAL),
+    ],
+)
+def test_any_word_reads_as_an_intent(word: str, intent: ContextIntent) -> None:
+    assert ContextIntent(word) is intent
+
+
+def test_an_intent_is_still_text() -> None:
+    with pytest.raises(ValueError, match="is not a valid ContextIntent"):
+        ContextIntent(None)
+
+
 @pytest.mark.asyncio
 async def test_compile_context_direct_active_lookup_respects_api_key_project_scope(
     monkeypatch: pytest.MonkeyPatch,
