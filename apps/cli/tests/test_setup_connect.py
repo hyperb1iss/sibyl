@@ -725,12 +725,15 @@ def _imported_job() -> agent_memories.MemoryImport:
         content="body",
     )
     item = agent_memories.PlannedImport(
-        memory=memory, project_id=None, scope="private", source_id=memory.source_id("user-1", None)
+        memory=memory,
+        project_id=None,
+        scope="private",
+        source_id=memory.source_id("user-1", None),
+        outcome="created",
     )
     return agent_memories.MemoryImport(
         discovery=agent_memories.Discovery(memories=[memory]),
         plan=agent_memories.ImportPlan(imports=[item]),
-        preview=[agent_memories.ImportResult(item, "created")],
     )
 
 

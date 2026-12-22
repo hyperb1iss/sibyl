@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -205,28 +204,23 @@ def agent_memory_paths(claude_dir: Path | None, codex_dir: Path | None) -> tuple
 def _memory_summary(job: agent_memories.MemoryImport) -> dict[str, Any]:
     outcomes = job.outcomes()
     by_agent: dict[str, dict[str, int]] = {}
-    for result in outcomes:
-        counts = by_agent.setdefault(result.item.memory.agent, dict.fromkeys(_OUTCOME_LABELS, 0))
-        counts[result.outcome] += 1
-    for memory in job.settled:
-        counts = by_agent.setdefault(memory.agent, dict.fromkeys(_OUTCOME_LABELS, 0))
-        counts["unchanged"] += 1
-    totals = agent_memories.tally(outcomes)
-    totals["unchanged"] += len(job.settled)
+    for item in outcomes:
+        counts = by_agent.setdefault(item.memory.agent, dict.fromkeys(_OUTCOME_LABELS, 0))
+        counts[item.outcome] += 1
     return {
         "found": len(job.discovery.memories),
-        "outcomes": totals,
+        "outcomes": agent_memories.tally(outcomes),
         "by_agent": by_agent,
         "elsewhere": dict(job.plan.elsewhere),
         "skipped_files": [
             {"file": str(skip.file), "reason": skip.reason} for skip in job.discovery.skipped
         ],
         "failures": [
-            {"file": str(result.item.memory.file), "error": result.detail}
-            for result in outcomes
-            if result.outcome == "failed"
+            {"file": str(item.memory.file), "error": item.detail}
+            for item in outcomes
+            if item.outcome == "failed"
         ],
-        "attached_to_projects": sum(1 for result in outcomes if result.item.project_id),
+        "attached_to_projects": sum(1 for item in outcomes if item.project_id),
     }
 
 
@@ -259,23 +253,14 @@ async def run_memory_import(
     share: bool,
     confirm: Any,
     context_name: str | None = None,
-    sync: bool = False,
-    record: bool = True,
 ) -> agent_memories.MemoryImport | None:
     """Plan an import, ask ``confirm`` (a callable taking the plan), then apply.
 
     Imports into ``context_name``, or the context this CLI talks to here.
     Returns None when nothing was found. ``confirm`` returning False stops
-    after the preview. With ``sync``, files unchanged since the last recorded
-    run are settled without asking the server; with ``record``, the files the
-    server now agrees with are recorded for the next sync. A file about to be
-    written leaves the record first, so an unconfirmed write is checked again.
+    after the plan.
     """
     claude_home, claude_config, codex_home = agent_memory_paths(claude_dir, codex_dir)
-    target = context_name or resolve_client_context_name()
-    context = config_store.get_context(target) if target else None
-    server = f"{context.server_url}|{context.org_slug or ''}" if context else ""
-    synced = agent_memories.load_synced(target, server) if target and context else None
     async with get_client(context_name) as client:
         # Clients are cached per context, so restore buffering for whatever
         # else this process sends.
@@ -288,31 +273,13 @@ async def run_memory_import(
                 claude_home=claude_home,
                 claude_config=claude_config,
                 codex_home=codex_home,
-                target_context=target,
+                target_context=context_name or resolve_client_context_name(),
                 share=share,
-                synced=synced if sync else None,
             )
             if not job.discovery.memories:
                 return None
-
-            def save() -> None:
-                nonlocal synced
-                if not record or not target or synced is None:
-                    return
-                state = replace(synced, owner=job.owner, files=job.settled_fingerprints())
-                try:
-                    synced = agent_memories.save_synced(target, state)
-                except OSError as exc:
-                    job.unrecorded = exc.strerror or str(exc)
-
             if job.pending and confirm(job):
-                save()
-                if job.unrecorded and target and agent_memories.load_synced(target, server).files:
-                    path = agent_memories.sync_state_path(target)
-                    msg = f"Cannot update {path} ({job.unrecorded}), so nothing was imported"
-                    raise ValueError(msg)
                 await agent_memories.apply_memory_import(client, job)
-            save()
             return job
         finally:
             client.buffer_writes = buffering
@@ -356,8 +323,8 @@ def ingest_memories(
         typer.Option(
             "--sync",
             help=(
-                "Sync as the session-start hook does: only when this context keeps "
-                "agent memories in sync, quietly, asking the server only about changed files"
+                "Import as the session-start hook does: quietly, and only when this "
+                "context keeps agent memories in sync"
             ),
         ),
     ] = False,
@@ -410,6 +377,7 @@ def ingest_memories(
         context = config_store.get_context(context_name) if context_name else None
         if context is None or not context.sync_agent_memories:
             return
+    quiet = sync and not json_out
 
     def confirm(job: agent_memories.MemoryImport) -> bool:
         if dry_run:
@@ -419,7 +387,7 @@ def ingest_memories(
         if yes or json_out or not (sys.stdin.isatty() and sys.stdout.isatty()):
             return True
         _print_memory_summary(job, title="Agent Memories (preview)")
-        counts = agent_memories.tally(job.preview)
+        counts = agent_memories.tally(job.plan.imports)
         new = counts["created"] + counts["relinked"]
         visibility = "visible to their linked projects" if share else "private to you"
         return typer.confirm(
@@ -437,29 +405,23 @@ def ingest_memories(
                 share=share,
                 confirm=confirm,
                 context_name=context_name,
-                sync=sync,
-                record=not dry_run,
             )
-        except SibylClientError as exc:
-            handle_client_error(exc, invalid_request_label="Import rejected")
-            return
-        except ValueError as exc:
-            error(escape(str(exc)))
+        except (SibylClientError, ValueError) as exc:
+            if isinstance(exc, SibylClientError) and not quiet:
+                handle_client_error(exc, invalid_request_label="Import rejected")
+            if not quiet:
+                error(escape(str(exc)))
             raise typer.Exit(1) from exc
         if job is None:
             if json_out:
                 print_json({"found": 0})
-            else:
+            elif not quiet:
                 info("No Claude Code or Codex memory files found on this machine")
             return
         summary = _memory_summary(job)
-        if sync and not json_out:
-            if summary["outcomes"]["failed"]:
-                raise typer.Exit(1)
-            return
         if json_out:
             print_json({**summary, "dry_run": dry_run, "applied": bool(job.results)})
-        else:
+        elif not quiet:
             title = "Agent Memories (dry run)" if dry_run else "Agent Memories"
             _print_memory_summary(job, title=title)
             if failed := summary["outcomes"]["failed"]:
@@ -470,12 +432,6 @@ def ingest_memories(
                 success("Agent memories are already up to date")
             if keep_synced:
                 info("Claude Code sessions will keep these in sync as they start")
-            context = config_store.get_context(context_name) if context_name else None
-            if job.unrecorded and context and context.sync_agent_memories:
-                warn(
-                    f"Could not save what was synced ({escape(job.unrecorded)}); "
-                    "the next sync asks about these files again"
-                )
         if summary["outcomes"]["failed"]:
             raise typer.Exit(1)
 

@@ -11,35 +11,32 @@ overwrite any entity that shares a title, and a revision would leave the
 entity's text behind. Files are read here, on the machine that has them, so the
 import works against any server.
 
-Each file keeps a stable source ID that names the agent, the file, and the
-project it attached to. A re-run therefore skips an unchanged file, revises
-the memory of a changed one (the server keeps the prior content), and, once a
-repository gets linked, imports a project-attached copy and marks the
-unattached one superseded.
+Every run starts by listing what the server holds for this person: one request
+that names each copy, its state, and a hash of its text. The rest is planned
+here, and only the writes a file needs are sent. A changed file revises its
+memory in place (the server keeps the prior content). A file whose repository
+was linked or moved gets a copy in its new place, and the one it had is marked
+superseded. A copy that someone retired, hid, or shared stays as it is.
 
-A context can also keep its import in sync: the Claude Code session-start hook
-runs a sweep that only talks to the server about files whose content or
-routing changed since the last run, so a sweep with nothing new sends no
-requests at all.
+Nothing about a run is remembered on this machine, so any number of machines,
+contexts, and interrupted runs agree with the server by construction.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
+import random
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
 
 import yaml
 
-from sibyl_cli.auth_store import auth_file_lock, write_auth_data
 from sibyl_cli.client import SibylClientError
 
 CLAUDE_CODE = "claude-code"
@@ -82,9 +79,10 @@ OUTCOMES: tuple[Outcome, ...] = (
     "failed",
 )
 WRITE_OUTCOMES = frozenset({"created", "updated", "relinked"})
-# A contested memory is still live and can take a revision; it cannot stand in
-# as the replacement a supersession points recall at.
-_LIVE_STATES = frozenset({"active", "contested"})
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -101,10 +99,6 @@ class AgentMemory:
     title: str
     content: str
     details: dict[str, str] = field(default_factory=dict)
-    # What the source ID is built from when the path is not the right name.
-    identity: str = ""
-    # Identities it had before, whose copies this one replaces.
-    earlier: tuple[str, ...] = ()
 
     @property
     def personal(self) -> bool:
@@ -112,8 +106,12 @@ class AgentMemory:
 
     @property
     def file_key(self) -> str:
-        identity = f"{self.agent}:{self.identity or self.relative}".encode()
-        return hashlib.sha256(identity).hexdigest()[:16]
+        return _digest(f"{self.agent}:{self.relative}")[:16]
+
+    @property
+    def thread_id(self) -> str | None:
+        """The Codex session a summary is about, which outlives its file name."""
+        return self.details.get("thread_id") or None
 
     def source_id(self, owner: str, project_id: str | None) -> str:
         """The memory's identity: whose it is, which file, and where it attached.
@@ -122,7 +120,7 @@ class AgentMemory:
         keep files at the same relative paths (every Codex profile is
         ``memories/memory_summary.md``), so the owner is part of the identity.
         """
-        owner_key = hashlib.sha256(owner.encode()).hexdigest()[:12]
+        owner_key = _digest(owner)[:12]
         return (
             f"{SOURCE_PREFIX}:{owner_key}:{self.agent}:{self.file_key}:{project_id or 'unlinked'}"
         )
@@ -141,14 +139,60 @@ class Discovery:
 
 
 @dataclass(frozen=True)
+class StoredCopy:
+    """One copy of a memory file on the server, as its listing describes it."""
+
+    id: str
+    source_id: str
+    revision: int
+    scope: str
+    project_id: str | None
+    state: str
+    flags: tuple[str, ...]
+    # Absent when the server redacts the text or this credential cannot read it.
+    content_hash: str | None
+    # The copy that replaced this one, when it is one of the caller's own.
+    superseded_by: str | None
+    thread_id: str | None
+
+    @property
+    def file_key(self) -> str:
+        parts = self.source_id.split(":", 4)
+        return parts[3] if len(parts) == 5 else ""
+
+    def came_from(self, memory: AgentMemory) -> bool:
+        """Whether this is a copy of that file, wherever either of them was attached.
+
+        Codex renames a session's summary and keeps it in more than one folder,
+        so a session is told by its thread. The owner in the source ID is not
+        compared: a copy migrated from another server still carries that one's.
+        """
+        if memory.thread_id and self.thread_id:
+            return self.thread_id == memory.thread_id
+        return self.file_key == memory.file_key
+
+
+@dataclass(frozen=True)
+class Stored:
+    """Everything this person has imported into this server, in any state."""
+
+    owner: str
+    copies: tuple[StoredCopy, ...] = ()
+
+
+@dataclass(frozen=True)
 class PlannedImport:
+    """What an import does about one file, and once it ran, how that went."""
+
     memory: AgentMemory
     project_id: str | None
     scope: str
     source_id: str
-    # Source IDs the same memory may have been imported under before: without
-    # its project, or under an earlier identity.
-    replaces: tuple[str, ...] = ()
+    outcome: Outcome = "created"
+    detail: str = ""
+    # The copy already where this file belongs, and the ones elsewhere to retire.
+    current: StoredCopy | None = None
+    others: tuple[StoredCopy, ...] = ()
 
 
 @dataclass
@@ -156,18 +200,6 @@ class ImportPlan:
     imports: list[PlannedImport] = field(default_factory=list)
     # Memories whose repository is pinned to another context, by context name.
     elsewhere: dict[str, int] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class ImportResult:
-    item: PlannedImport
-    outcome: Outcome
-    detail: str = ""
-    # The server never answered, as opposed to answering with an error.
-    unanswered: bool = False
-    # An earlier copy is still live beside this one, so a later run may have to
-    # replace it.
-    unfinished: bool = False
 
 
 def _humanize(name: str) -> str:
@@ -344,14 +376,13 @@ def _codex_profile(memories_dir: Path, found: Discovery) -> AgentMemory | None:
     return AgentMemory(
         agent=CODEX,
         file=file,
-        relative=file.relative_to(memories_dir.parent).as_posix(),
+        # There is one profile per person, whichever folder it was read from.
+        relative=f"{CODEX_FOLDER}/{CODEX_PROFILE_FILE}",
         repo=None,
         memory_type="profile",
         kind="note",
         title="Codex user profile",
         content=text.strip(),
-        # There is one profile per person, whichever folder it was read from.
-        identity=f"{CODEX_FOLDER}/{CODEX_PROFILE_FILE}",
     )
 
 
@@ -363,46 +394,27 @@ def _updated_at(session: AgentMemory) -> datetime:
     return updated if updated.tzinfo else updated.replace(tzinfo=UTC)
 
 
-def _one_per_session(
-    old: list[AgentMemory], new: list[AgentMemory], skipped: list[SkippedFile]
-) -> Iterator[AgentMemory]:
-    """Merge the two folders' summaries so each session is imported once.
-
-    The folders name one session's files differently, because the model picks
-    the slug, so only the thread ID says that files are one memory. A session
-    in the new folder is always named by its thread. It replaces the copies
-    imported from the old folder's files, which are named by their paths, and
-    never the other way around. A session only in the old folder keeps its path.
-    """
-    old_paths = {session.relative for session in old}
-    threads = {session.details.get("thread_id") for session in new} - {None, ""}
-    copies: dict[str, list[AgentMemory]] = {}
-    # The new folder comes first, so its text wins a tie.
-    for session in (*new, *old):
-        thread = session.details.get("thread_id")
-        by_thread = f"{CODEX_V2_FOLDER}/rollout_summaries/{thread}"
-        copies.setdefault(by_thread if thread in threads else session.relative, []).append(session)
-    for identity, sessions in copies.items():
-        latest = max(sessions, key=_updated_at)
-        replaced = {session.relative for session in sessions} & old_paths - {identity}
-        yield replace(latest, identity=identity, earlier=tuple(sorted(replaced)))
-        skipped.extend(
-            SkippedFile(session.file, DUPLICATE_CODEX_COPY)
-            for session in sessions
-            if session is not latest
-        )
-
-
 def discover_codex(codex_home: Path) -> Discovery:
+    """Find the profile and one summary per session, across both folders.
+
+    Codex can leave several summaries of one session behind, under names its
+    model picked, so only the thread ID says that files are one memory. The
+    newest one is imported, and the newer folder wins a tie.
+    """
     found = Discovery()
-    old_dir, new_dir = codex_home / CODEX_FOLDER, codex_home / CODEX_V2_FOLDER
-    profiles = [
-        profile for folder in (new_dir, old_dir) if (profile := _codex_profile(folder, found))
-    ]
+    folders = [codex_home / CODEX_V2_FOLDER, codex_home / CODEX_FOLDER]
+    profiles = [profile for folder in folders if (profile := _codex_profile(folder, found))]
     found.memories.extend(profiles[:1])
-    found.skipped.extend(SkippedFile(extra.file, DUPLICATE_CODEX_COPY) for extra in profiles[1:])
-    old, new = _codex_sessions(old_dir, found), _codex_sessions(new_dir, found)
-    found.memories.extend(_one_per_session(old, new, found.skipped))
+    extra = profiles[1:]
+    threads: dict[str, list[AgentMemory]] = {}
+    for folder in folders:
+        for session in _codex_sessions(folder, found):
+            threads.setdefault(session.thread_id or session.relative, []).append(session)
+    for summaries in threads.values():
+        latest = max(summaries, key=_updated_at)
+        found.memories.append(latest)
+        extra.extend(summary for summary in summaries if summary is not latest)
+    found.skipped.extend(SkippedFile(memory.file, DUPLICATE_CODEX_COPY) for memory in extra)
     return found
 
 
@@ -425,10 +437,61 @@ def discover(
     return found
 
 
+def _why_left_alone(copies: list[StoredCopy], scope: str) -> str:
+    """Why an import must not touch a file with these copies, or nothing when it may.
+
+    A copy that an import moved on from is superseded by another copy of the
+    same file. Any other way out of recall was someone's choice, and so was
+    showing the memory to more people than this run would.
+    """
+    own = {copy.id for copy in copies}
+    for copy in copies:
+        moved_on = copy.state == "superseded" and copy.superseded_by in own
+        if copy.state != "active" and not moved_on:
+            return copy.state
+        if copy.flags:
+            return copy.flags[0]
+        if copy.scope not in {"private", scope}:
+            return f"{copy.scope} scope"
+        if copy.content_hash is None and not moved_on:
+            return "not readable"
+    return ""
+
+
+def _plan_file(item: PlannedImport, copies: list[StoredCopy]) -> PlannedImport:
+    """Decide what one file needs, given every copy of it the server holds."""
+    if reason := _why_left_alone(copies, item.scope):
+        return replace(item, outcome="kept", detail=f"{reason} in Sibyl; left as it is")
+    here = [copy for copy in copies if copy.project_id == item.project_id]
+    current = min(
+        here,
+        key=lambda copy: (
+            copy.scope != item.scope,
+            copy.state != "active",
+            copy.source_id != item.source_id,
+            copy.id,
+        ),
+        default=None,
+    )
+    if current and current.scope != item.scope:
+        return replace(
+            item, outcome="kept", detail=f"{current.scope} scope in Sibyl; left as it is"
+        )
+    others = tuple(copy for copy in copies if copy.state == "active" and copy is not current)
+    outcome: Outcome = "unchanged"
+    if others or (current and current.state != "active"):
+        outcome = "relinked"
+    elif current is None:
+        outcome = "created"
+    elif current.content_hash != _digest(item.memory.content):
+        outcome = "updated"
+    return replace(item, outcome=outcome, current=current, others=others)
+
+
 def build_plan(
     memories: Iterable[AgentMemory],
     *,
-    owner: str,
+    stored: Stored,
     target_context: str | None,
     known_projects: set[str],
     share: bool,
@@ -455,79 +518,48 @@ def build_plan(
             if not memory.personal:
                 linked = project_for_path(memory.repo)
                 project_id = linked if linked in known_projects else None
-        source_id = memory.source_id(owner, project_id)
+        source_id = memory.source_id(stored.owner, project_id)
         if source_id in seen:
             continue
         seen.add(source_id)
         scope = "project" if share and project_id else "private"
-        names = [memory, *(replace(memory, identity=name) for name in memory.earlier)]
-        copies = [
-            name.source_id(owner, project) for name in names for project in (None, project_id)
-        ]
         plan.imports.append(
-            PlannedImport(
-                memory=memory,
-                project_id=project_id,
-                scope=scope,
-                source_id=source_id,
-                replaces=tuple(copy for copy in dict.fromkeys(copies) if copy != source_id),
+            _plan_file(
+                PlannedImport(memory, project_id, scope, source_id),
+                [copy for copy in stored.copies if copy.came_from(memory)],
             )
         )
     return plan
 
 
-async def _existing_source(client: Any, source_id: str) -> dict[str, Any] | None:
+async def read_stored(client: Any) -> Stored:
+    """Ask the server, in one request, for every import of the signed-in person."""
     try:
-        blame = await client.memory_blame(source_id)
+        listing = await client.list_agent_memories()
     except SibylClientError as exc:
-        if exc.status_code == 404:
-            return None
+        # The framework's own answer for a path that no route serves.
+        if exc.status_code == 404 and exc.detail == "Not Found":
+            msg = "this server cannot list agent memories yet; update Sibyl on the server"
+            raise ValueError(msg) from exc
         raise
-    source = blame.get("source") if isinstance(blame, dict) else None
-    return source if isinstance(source, dict) else None
-
-
-def _state(source: dict[str, Any]) -> str:
-    """The source's lifecycle state.
-
-    A source whose content is redacted (a deleted one, say) comes back with an
-    empty ``lifecycle`` and its state under ``visibility`` instead.
-    """
-    lifecycle = source.get("lifecycle")
-    state = lifecycle.get("state") if isinstance(lifecycle, dict) else None
-    if not state:
-        visibility = source.get("visibility")
-        state = visibility.get("lifecycle_state") if isinstance(visibility, dict) else None
-    return str(state) if state else "active"
-
-
-def _replacement(source: dict[str, Any]) -> str | None:
-    lifecycle = source.get("lifecycle")
-    value = lifecycle.get("replacement_source_id") if isinstance(lifecycle, dict) else None
-    return str(value) if value else None
-
-
-def _file_prefixes(item: PlannedImport) -> tuple[str, ...]:
-    """Every source ID this file can have, whatever project it attached to."""
-    return tuple(f"{copy.rsplit(':', 1)[0]}:" for copy in (item.source_id, *item.replaces))
-
-
-def _live(source: dict[str, Any]) -> bool:
-    return _state(source) in _LIVE_STATES
-
-
-def _why_left_alone(source: dict[str, Any], states: Iterable[str], scopes: Iterable[str]) -> str:
-    """Why an import must not change this copy, or nothing when it may."""
-    scope = source.get("memory_scope")
-    if _state(source) not in states:
-        reason = _state(source)
-    elif source.get("raw_content") is None:
-        reason = "not readable"
-    elif scope and scope not in scopes:
-        reason = f"{scope} scope"
-    else:
-        return ""
-    return f"{reason} in Sibyl; left as it is"
+    return Stored(
+        owner=listing["user_id"],
+        copies=tuple(
+            StoredCopy(
+                id=copy["id"],
+                source_id=copy["source_id"],
+                revision=copy["revision"],
+                scope=copy["memory_scope"],
+                project_id=copy["project_id"],
+                state=copy["lifecycle_state"],
+                flags=tuple(copy["lifecycle_flags"]),
+                content_hash=copy["content_hash"],
+                superseded_by=copy["superseded_by"],
+                thread_id=copy["agent_memory"]["thread_id"],
+            )
+            for copy in listing["copies"]
+        ),
+    )
 
 
 def _metadata(item: PlannedImport) -> dict[str, Any]:
@@ -571,15 +603,14 @@ def _capture_keys(item: PlannedImport) -> Iterator[str]:
     """
     for attempt in range(_MAX_CAPTURE_KEYS):
         identity = item.source_id if attempt == 0 else f"{item.source_id}#{attempt}"
-        yield f"agent-memory-import-{hashlib.sha256(identity.encode()).hexdigest()[:48]}"
+        yield f"agent-memory-import-{_digest(identity)[:48]}"
 
 
-async def _capture(client: Any, item: PlannedImport) -> None:
-    """Store one memory file as one raw memory under its stable source ID.
+async def _capture(client: Any, item: PlannedImport) -> str:
+    """Store one memory file as one raw memory, and return its ID.
 
-    Interrupted writes are never re-run blindly, and every create is confirmed
-    by reading the memory back, so a replayed or refused write never counts as
-    stored.
+    Interrupted writes are never re-run blindly. A create the server refused,
+    or answered with an old receipt, counts only if the listing now shows it.
     """
     memory = item.memory
     metadata: dict[str, Any] = {
@@ -592,7 +623,7 @@ async def _capture(client: Any, item: PlannedImport) -> None:
         metadata["project_id"] = item.project_id
     for key in _capture_keys(item):
         try:
-            await client.remember_raw_memory(
+            saved = await client.remember_raw_memory(
                 title=memory.title,
                 raw_content=memory.content,
                 source_id=item.source_id,
@@ -604,222 +635,102 @@ async def _capture(client: Any, item: PlannedImport) -> None:
                 capture_surface=CAPTURE_SURFACE,
                 _idempotency_key=key,
             )
+            if not saved["mutation_receipt"]["replayed"]:
+                return saved["id"]
         except SibylClientError as exc:
             if exc.status_code != 409:
                 raise
             if exc.error_code == _IN_PROGRESS:
                 raise ValueError(_STRANDED_MESSAGE) from exc
-        landed = await _existing_source(client, item.source_id)
+        stored = await read_stored(client)
+        landed = next((copy for copy in stored.copies if copy.source_id == item.source_id), None)
         if landed is None:
             # Nothing holds this key and nothing was stored under it. Every
             # import moves on to the same next key, so they still contend.
             continue
-        if str(landed.get("raw_content") or "").strip() != memory.content.strip():
+        if landed.content_hash != _digest(memory.content):
             msg = "another import stored a different version of this file; run the import again"
             raise ValueError(msg)
-        return
+        return landed.id
     raise ValueError(_STRANDED_MESSAGE)
 
 
-async def _correct(client: Any, source_id: str, **kwargs: Any) -> None:
-    """Apply a correction, failing when the server declined to apply it.
+async def _correct(client: Any, copy: StoredCopy, action: str, **kwargs: Any) -> StoredCopy:
+    """Apply a correction to the revision that was planned for, and return the new one.
 
     A refused correction still answers 200, with ``applied`` false.
     """
-    receipt = await client.correct_memory(source_id, **kwargs)
-    if isinstance(receipt, dict) and receipt.get("applied") is False:
-        reason = receipt.get("reason") or "correction not applied"
-        msg = f"{kwargs.get('action')} on {source_id} was not applied: {reason}"
-        raise ValueError(msg)
-
-
-async def _supersede(client: Any, source_id: str, item: PlannedImport, reason: str) -> None:
-    await _correct(
-        client,
-        source_id,
-        action="supersede",
-        reason=reason,
-        replacement_source_id=item.source_id,
+    receipt = await client.correct_memory(
+        copy.id, action=action, expected_revision=copy.revision, **kwargs
     )
+    if not receipt["applied"]:
+        msg = f"{action} on {copy.source_id} was not applied: {receipt.get('reason')}"
+        raise ValueError(msg)
+    return replace(copy, revision=receipt["mutation_receipt"]["revision"])
 
 
-_REPLACED_COPY = "a newer import of the same agent memory replaced this copy"
+async def _write(client: Any, item: PlannedImport) -> None:
+    """Put one file's memory in place, then retire its copies elsewhere.
 
-# Moves between projects chain one copy to the next; this bounds the walk.
-_MAX_CHAIN = 32
-
-
-async def _current_copy(
-    client: Any, item: PlannedImport, current_id: str
-) -> tuple[str, dict[str, Any] | None]:
-    """The newest copy of this file reached from ``current_id``, following its own moves.
-
-    Follows each supersession whose replacement is another import of the same
-    file (the server records a replacement by its raw memory ID, so each hop
-    is read back). It stops at a copy that is not superseded, or that something
-    other than this file's import superseded; that copy's state then says
-    whether a person retired it.
+    The copies go last, so a run that stops in between leaves the memory in
+    recall, and the next run retires what is left.
     """
-    current = await _existing_source(client, current_id)
-    for _ in range(_MAX_CHAIN):
-        if current is None or _state(current) != "superseded":
-            break
-        replacement = _replacement(current)
-        if not replacement:
-            break
-        following = await _existing_source(client, replacement)
-        following_id = str(following.get("source_id") or "") if following else ""
-        if following is None or not following_id.startswith(_file_prefixes(item)):
-            break
-        current_id, current = following_id, following
-    return current_id, current
+    current, memory = item.current, item.memory
+    if current is None:
+        current_id = await _capture(client, item)
+    else:
+        current_id = current.id
+        if current.state != "active":
+            reason = "the file belongs here again"
+            current = await _correct(client, current, "restore", reason=reason)
+        if current.content_hash != _digest(memory.content):
+            reason = f"{memory.agent} memory file {memory.relative} changed"
+            await _correct(client, current, "revise", reason=reason, revised_content=memory.content)
+    for copy in item.others:
+        reason = "a newer import of the same agent memory replaced this copy"
+        await _correct(client, copy, "supersede", reason=reason, replacement_source_id=current_id)
 
 
+# How many files may go without an answer before the server counts as gone.
+_MAX_UNANSWERED = 4
 _STOPPED_MESSAGE = "not tried after the failures above; run the import again"
 
 
-async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> ImportResult:
-    """Create, revise, or leave one memory; with apply False, only report which.
-
-    Whenever this import's own copy is in place and active, an earlier copy of
-    the same file (the unattached one, the copy for a project the repository
-    was linked to before, or one under an earlier identity) is superseded, so
-    an import interrupted between the two writes finishes on the next run. An
-    earlier copy that someone retired, contested, or shared more widely than
-    this run would stays as it is, and no new copy is made beside it.
-    """
-    memory = item.memory
-    try:
-        existing = await _existing_source(client, item.source_id)
-        earlier: list[str] = []
-        unfinished = False
-        for start in item.replaces:
-            current_id, current = await _current_copy(client, item, start)
-            if current is None or current_id in (item.source_id, *earlier):
-                continue
-            reason = _why_left_alone(current, {"active"}, {"private", item.scope})
-            if not reason:
-                earlier.append(current_id)
-            elif existing is None:
-                return ImportResult(item, "kept", reason)
-            unfinished = unfinished or (bool(reason) and _live(current))
-
-        if existing is None:
-            if apply:
-                await _capture(client, item)
-                for source_id in earlier:
-                    await _supersede(client, source_id, item, _REPLACED_COPY)
-            return ImportResult(item, "relinked" if earlier else "created")
-
-        if reason := _why_left_alone(existing, _LIVE_STATES, {item.scope}):
-            return ImportResult(item, "kept", reason)
-        changed = str(existing["raw_content"]).strip() != memory.content.strip()
-        if _state(existing) != "active" and earlier:
-            earlier, unfinished = [], True
-        if apply:
-            if changed:
-                await _correct(
-                    client,
-                    item.source_id,
-                    action="revise",
-                    reason=f"{memory.agent} memory file {memory.relative} changed",
-                    revised_content=memory.content,
-                    expected_revision=existing.get("revision"),
-                )
-            for source_id in earlier:
-                await _supersede(client, source_id, item, _REPLACED_COPY)
-        outcome: Outcome = "relinked" if earlier else "updated" if changed else "unchanged"
-        return ImportResult(item, outcome, unfinished=unfinished)
-    except (SibylClientError, ValueError) as exc:
-        unanswered = isinstance(exc, SibylClientError) and exc.status_code is None
-        return ImportResult(item, "failed", str(exc), unanswered=unanswered)
-
-
 async def run_imports(
-    client: Any, items: Iterable[PlannedImport], *, apply: bool, concurrency: int = 4
-) -> list[ImportResult]:
-    """Run each import, until as many files in a row as run at once get no answer.
+    client: Any, items: Iterable[PlannedImport], *, concurrency: int = 4
+) -> list[PlannedImport]:
+    """Write each file, until the server stops answering or rejects the sign-in.
 
-    A row counts files in the order they were sent, so slow files among others
-    that succeed cost only themselves, while a server that is gone costs one
-    timeout rather than one for every file.
+    The files go in a random order, so that a few that never get an answer
+    cannot keep the same others waiting run after run.
     """
     slots = asyncio.Semaphore(concurrency)
-    # The files that got no answer since the last one sent that did. They keep
-    # their slots, so a server that is gone is not asked again meanwhile.
-    silent: set[int] = set()
-    answered = -1
+    unanswered = 0
+    signed_out = False
 
-    async def guarded(order: int, item: PlannedImport) -> ImportResult:
-        nonlocal answered
-        await slots.acquire()
-        if len(silent) == concurrency:
-            slots.release()
-            return ImportResult(item, "failed", _STOPPED_MESSAGE)
-        result = await import_one(client, item, apply=apply)
-        held = len(silent) + 1
-        if result.unanswered:
-            silent.add(order)
-        else:
-            answered = max(answered, order)
-        silent.difference_update([number for number in silent if number < answered])
-        # The file that ends the run gives its slot back to let the rest find out.
-        for _ in range(held - len(silent) or len(silent) // concurrency):
-            slots.release()
-        return result
+    async def guarded(item: PlannedImport) -> PlannedImport:
+        nonlocal unanswered, signed_out
+        async with slots:
+            if signed_out or unanswered >= _MAX_UNANSWERED:
+                return replace(item, outcome="failed", detail=_STOPPED_MESSAGE)
+            try:
+                await _write(client, item)
+            except (SibylClientError, ValueError) as exc:
+                if isinstance(exc, SibylClientError):
+                    unanswered += exc.status_code is None
+                    signed_out = signed_out or exc.status_code == 401
+                return replace(item, outcome="failed", detail=str(exc))
+        return item
 
-    results = await asyncio.gather(*(guarded(*numbered) for numbered in enumerate(items)))
-    if len(silent) == concurrency and not apply:
-        # What this preview found will not be written, so it is not done either.
-        return [
-            ImportResult(result.item, "failed", _STOPPED_MESSAGE)
-            if result.outcome in WRITE_OUTCOMES
-            else result
-            for result in results
-        ]
-    return results
+    items = list(items)
+    return list(await asyncio.gather(*map(guarded, random.sample(items, len(items)))))
 
 
-def tally(results: Iterable[ImportResult]) -> dict[str, int]:
+def tally(items: Iterable[PlannedImport]) -> dict[str, int]:
     counts: dict[str, int] = dict.fromkeys(OUTCOMES, 0)
-    for result in results:
-        counts[result.outcome] += 1
+    for item in items:
+        counts[item.outcome] += 1
     return counts
-
-
-def fingerprint(
-    memory: AgentMemory,
-    *,
-    share: bool,
-    project_for_path: Callable[[Path], str | None],
-    context_for_path: Callable[[Path], str | None],
-) -> str:
-    """Everything local that decides what an import of this file would write.
-
-    The file's content plus where its repository routes: an edit, a new link,
-    a new context pin, or a change of visibility each change it. So does an
-    earlier identity turning up, whose copy then has to be replaced.
-    """
-    repo = memory.repo
-    route = [context_for_path(repo), project_for_path(repo)] if repo else [None, None]
-    payload = json.dumps([memory.content.strip(), share, *route, *memory.earlier])
-    return hashlib.sha256(payload.encode()).hexdigest()[:32]
-
-
-@dataclass
-class SyncState:
-    """What the last sync into one context settled, and for whom.
-
-    ``server`` names the server and organization, ``owner`` the signed-in
-    user; fingerprints recorded for another of either vouch for nothing.
-    ``saved`` changes with every save, so a run can tell that another came
-    between.
-    """
-
-    server: str = ""
-    owner: str = ""
-    files: dict[str, str] = field(default_factory=dict)
-    saved: str = ""
 
 
 @dataclass
@@ -828,57 +739,16 @@ class MemoryImport:
 
     discovery: Discovery
     plan: ImportPlan
-    preview: list[ImportResult]
-    results: list[ImportResult] = field(default_factory=list)
-    # Files a sync skipped because nothing about them changed since it last ran.
-    settled: list[AgentMemory] = field(default_factory=list)
-    fingerprints: dict[str, str] = field(default_factory=dict)
-    owner: str = ""
-    # Files whose repository links a project this server does not know; once
-    # it does, the import must attach them, so they stay unsettled.
-    unresolved_links: set[str] = field(default_factory=set)
-    # Why the sync state could not be saved, when it could not.
-    unrecorded: str = ""
+    results: list[PlannedImport] = field(default_factory=list)
 
     @property
     def pending(self) -> list[PlannedImport]:
-        return [result.item for result in self.preview if result.outcome in WRITE_OUTCOMES]
+        return [item for item in self.plan.imports if item.outcome in WRITE_OUTCOMES]
 
-    def outcomes(self) -> list[ImportResult]:
-        """Applied results where they exist, the preview for everything else."""
-        applied = {result.item.source_id: result for result in self.results}
-        return [applied.get(result.item.source_id, result) for result in self.preview]
-
-    def settled_fingerprints(self) -> dict[str, str]:
-        """Fingerprints of every file the server now agrees with, by file key.
-
-        A file found new or changed counts only once its write has landed, and
-        one left alone (retired, unreadable, another scope) never does, so a
-        restore on the server is noticed.
-        """
-        agreed = [result for result in self.preview if result.outcome == "unchanged"]
-        agreed += [
-            result for result in self.results if result.outcome in {"unchanged", *WRITE_OUTCOMES}
-        ]
-        settled = [
-            *self.settled,
-            *(result.item.memory for result in agreed if not result.unfinished),
-        ]
-        return {
-            memory.file_key: self.fingerprints[memory.file_key]
-            for memory in settled
-            if memory.file_key not in self.unresolved_links
-        }
-
-
-def _login_user(token: object) -> str:
-    """The user a login token names, or nothing for a key that names nobody."""
-    try:
-        claims = str(token).split(".")[1]
-        padded = claims + "=" * (-len(claims) % 4)
-        return str(json.loads(base64.urlsafe_b64decode(padded))["sub"])
-    except (IndexError, KeyError, TypeError, ValueError):
-        return ""
+    def outcomes(self) -> list[PlannedImport]:
+        """Applied results where they exist, the plan for everything else."""
+        applied = {result.source_id: result for result in self.results}
+        return [applied.get(item.source_id, item) for item in self.plan.imports]
 
 
 async def plan_memory_import(
@@ -890,15 +760,8 @@ async def plan_memory_import(
     codex_home: Path,
     target_context: str | None,
     share: bool,
-    synced: SyncState | None = None,
 ) -> MemoryImport:
-    """Discover, route, and preview an import without writing anything.
-
-    With ``synced`` (the state an earlier sync recorded), files whose
-    fingerprint still matches are settled locally and never reach the server.
-    When someone else is signed in now, nothing is settled. The login itself
-    usually says who that is, and otherwise the server is asked.
-    """
+    """Discover, route, and plan an import without writing anything."""
     from sibyl_cli import config_store
     from sibyl_cli.project_refs import list_accessible_projects
 
@@ -908,123 +771,23 @@ async def plan_memory_import(
         claude_config=claude_config,
         codex_home=codex_home,
     )
-    fingerprints = {
-        memory.file_key: fingerprint(
-            memory,
-            share=share,
-            project_for_path=config_store.resolve_project_for_path,
-            context_for_path=config_store.resolve_context_for_path,
-        )
-        for memory in found.memories
-    }
-
-    def routes_here(memory: AgentMemory) -> bool:
-        if memory.repo is None:
-            return True
-        pinned = config_store.resolve_context_for_path(memory.repo)
-        return not pinned or pinned == target_context
-
-    # Memories pinned to another context always go through the plan, which
-    # routes them locally, so the summary keeps counting them as elsewhere.
-    settled = [
-        memory
-        for memory in found.memories
-        if synced is not None
-        and synced.files.get(memory.file_key) == fingerprints[memory.file_key]
-        and routes_here(memory)
-    ]
-    settled_keys = {memory.file_key for memory in settled}
-    changed = [memory for memory in found.memories if memory.file_key not in settled_keys]
-    known: set[str] = set()
-    owner = synced.owner if synced is not None else ""
-    if (settled and _login_user(client.auth_token) != owner) or any(map(routes_here, changed)):
-        me = await client._request("GET", "/auth/me", _replay_pending=False)
-        user = me.get("user") if isinstance(me, dict) else None
-        owner = str(user.get("id") or "") if isinstance(user, dict) else ""
-        if not owner:
-            msg = "could not tell who is signed in; run sibyl auth login"
-            raise ValueError(msg)
-        if synced is not None and synced.owner != owner:
-            settled, changed = [], list(found.memories)
-        projects = await list_accessible_projects(client, limit=500)
-        known = {str(project["id"]) for project in projects if project.get("id")}
+    if not found.memories:
+        return MemoryImport(discovery=found, plan=ImportPlan())
+    stored = await read_stored(client)
+    projects = await list_accessible_projects(client, limit=500)
     plan = build_plan(
-        changed,
-        owner=owner,
+        found.memories,
+        stored=stored,
         target_context=target_context,
-        known_projects=known,
+        known_projects={str(project["id"]) for project in projects if project.get("id")},
         share=share,
         project_for_path=config_store.resolve_project_for_path,
         context_for_path=config_store.resolve_context_for_path,
     )
-    preview = await run_imports(client, plan.imports, apply=False)
-    unresolved = {
-        item.memory.file_key
-        for item in plan.imports
-        if item.project_id is None
-        and not item.memory.personal
-        and item.memory.repo is not None
-        and config_store.resolve_project_for_path(item.memory.repo)
-    }
-    return MemoryImport(
-        discovery=found,
-        plan=plan,
-        preview=preview,
-        settled=settled,
-        fingerprints=fingerprints,
-        owner=owner,
-        unresolved_links=unresolved,
-    )
+    return MemoryImport(discovery=found, plan=plan)
 
 
 async def apply_memory_import(client: Any, job: MemoryImport) -> MemoryImport:
-    """Write what the preview found new or changed."""
-    job.results = await run_imports(client, job.pending, apply=True)
+    """Write what the plan found new or changed."""
+    job.results = await run_imports(client, job.pending)
     return job
-
-
-def sync_state_path(context: str) -> Path:
-    from sibyl_cli import config_store
-
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", context)
-    return config_store.config_dir() / "agent-memories" / f"{name}.json"
-
-
-def load_synced(context: str, server: str) -> SyncState:
-    """The state the last sync into ``context`` recorded, if it was for ``server``."""
-    try:
-        data = json.loads(sync_state_path(context).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    if not isinstance(data, dict) or data.get("server") != server:
-        return SyncState(server=server)
-    files = data.get("files")
-    return SyncState(
-        server=server,
-        owner=str(data.get("owner") or ""),
-        files=(
-            {str(key): str(value) for key, value in files.items()}
-            if isinstance(files, dict)
-            else {}
-        ),
-        saved=str(data.get("saved") or ""),
-    )
-
-
-def save_synced(context: str, state: SyncState) -> SyncState:
-    """Replace the context's sync record, and return it as saved.
-
-    When another run saved since ``state`` was read, what this one learned may
-    be out of date, so only what both agree on stays. Losing that race costs
-    the next sync a server check and never vouches for a file wrongly.
-    """
-    path = sync_state_path(context)
-    with auth_file_lock(path):
-        current = load_synced(context, state.server)
-        files = state.files
-        if current.saved != state.saved:
-            theirs = current.files if current.owner == state.owner else {}
-            files = dict(files.items() & theirs.items())
-        state = replace(state, files=files, saved=uuid4().hex)
-        write_auth_data(asdict(state), path)
-    return state
