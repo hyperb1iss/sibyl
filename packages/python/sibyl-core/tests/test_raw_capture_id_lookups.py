@@ -225,7 +225,7 @@ async def test_raw_derivation_targets_use_uuid_index_and_verify_org(
 
     assert unavailable == {"stolen"}
     query, params = client.calls[0]
-    assert "targets: (SELECT * FROM raw_captures WHERE uuid IN $ids)" in query
+    assert "targets: (SELECT * OMIT embedding FROM raw_captures WHERE uuid IN $ids)" in query
     assert not _ORG_EQUALITY_BESIDE_ID_LIST.search(query)
     assert params["ids"] == ["own", "stolen"]
 
