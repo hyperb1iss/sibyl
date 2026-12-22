@@ -17,7 +17,7 @@ from sibyl_core.auth.memory_policy import (
     memory_scope_policy_key,
     private_scope_granted_for,
 )
-from sibyl_core.backends.surreal.fulltext import build_fulltext_terms
+from sibyl_core.backends.surreal.fulltext import build_fulltext_terms, fulltext_tokens
 from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.memory_pipeline.lifecycle import (
     GRAPH_RECALL_EXCLUSION_KEYS,
@@ -43,7 +43,6 @@ from sibyl_core.models.reflection import memory_lifecycle_from_metadata
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.retrieval.candidates import RetrievalCandidate
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
-from sibyl_core.services.content_documents import tokenize_fields
 from sibyl_core.services.eval_publication_guards import (
     unavailable_publication_ids,
 )
@@ -1412,6 +1411,8 @@ def _active_work_for_goal(
     few tasks whatever was asked. A task stays when search ranked it too, or
     when its name and description share enough of the goal's words. A pack with
     nothing else in it keeps them all: what is in flight beats an empty answer.
+    So does a goal with no words of its own ("what now", "where are we"), since
+    what is in flight is what it asks for.
     """
 
     ranked_ids = {item.id for section in sections for item in section.items}
@@ -1423,7 +1424,7 @@ def _active_work_for_goal(
         item
         for item in active_items
         if item.id in ranked_ids
-        or len(terms & tokenize_fields(item.name, item.content)) >= required
+        or len(terms & fulltext_tokens(item.name, item.content)) >= required
     ]
 
 

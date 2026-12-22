@@ -1463,6 +1463,20 @@ def _in_flight_task(task_id: str, name: str, content: str = "") -> ContextItem:
             id="a-one-word-goal-needs-its-one-word",
         ),
         pytest.param(
+            "修复 raw_captures",
+            "recall",
+            True,
+            ["task-fans"],
+            id="goal-and-task-are-cut-into-the-same-words",
+        ),
+        pytest.param(
+            "what now",
+            "recall",
+            True,
+            ["task-fans", "task-remote"],
+            id="a-goal-with-no-words-asks-what-is-in-flight",
+        ),
+        pytest.param(
             "Remote protocol v2 streaming waves",
             "recall",
             False,
@@ -1495,7 +1509,7 @@ async def test_compile_context_serves_in_flight_tasks_the_goal_is_about(
 
     async def in_flight(**_kwargs: Any) -> list[ContextItem]:
         return [
-            _in_flight_task("task-fans", "Diagnose fan rainbow fallback", "Remote is unrelated"),
+            _in_flight_task("task-fans", "Diagnose fan 修复 fallback", "Remote raw_captures rows"),
             _in_flight_task("task-remote", "Remote handlers", "Retire streaming watermarks"),
         ]
 
