@@ -113,6 +113,9 @@ from .ingestion import (
     SourceImportStatusResponse,
 )
 from .memory import (
+    AgentMemoryCopy,
+    AgentMemoryListResponse,
+    AgentMemoryOrigin,
     MemoryAuditEventResponse,
     MemoryAuditListResponse,
     MemoryCitationRequest,
@@ -221,6 +224,9 @@ __all__ = [
     "ActivityWindow",
     "AdminAuditEventResponse",
     "AdminAuditListResponse",
+    "AgentMemoryCopy",
+    "AgentMemoryListResponse",
+    "AgentMemoryOrigin",
     "AssigneeStats",
     "BackfillRequest",
     "BackfillResponse",

@@ -424,6 +424,52 @@ class MemorySourceBlameResponse(BaseModel):
     supersessions: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class AgentMemoryOrigin(BaseModel):
+    """Which local file a coding agent's memory was imported from."""
+
+    agent: str | None = Field(default=None, description="Coding agent that wrote the file")
+    file: str | None = Field(
+        default=None,
+        description="Path under the agent's home; absent when the content is withheld",
+    )
+    thread_id: str | None = Field(default=None, description="Codex session the file summarizes")
+
+
+class AgentMemoryCopy(BaseModel):
+    """One imported agent memory, described without its text."""
+
+    id: str = Field(..., description="Raw memory ID")
+    source_id: str = Field(..., description="Import identity: owner, agent, file, and project")
+    revision: int = Field(..., ge=1, description="Revision a correction should expect")
+    memory_scope: MemoryScopeLiteral = Field(..., description="Retrieval scope")
+    scope_key: str | None = Field(default=None, description="Project/team/shared scope key")
+    project_id: str | None = Field(default=None, description="Project the memory attaches to")
+    lifecycle_state: str = Field(..., description="Lifecycle state, retired ones included")
+    lifecycle_flags: list[str] = Field(
+        default_factory=list,
+        description="Flags that keep the memory out of recall: hidden, redacted, sensitive",
+    )
+    content_hash: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 hex of the text without surrounding whitespace; "
+            "absent when the content is redacted or this credential cannot read it"
+        ),
+    )
+    superseded_by: str | None = Field(
+        default=None,
+        description="ID of the listed copy that replaced this one; absent for any other memory",
+    )
+    agent_memory: AgentMemoryOrigin
+
+
+class AgentMemoryListResponse(BaseModel):
+    """The caller's own imports of coding agents' memory files."""
+
+    user_id: str = Field(..., description="Caller, who owns every listed copy")
+    copies: list[AgentMemoryCopy] = Field(default_factory=list)
+
+
 class ReflectionPromotionRequest(BaseModel):
     """Request to promote a reviewed reflection candidate into native memory."""
 

@@ -45,7 +45,7 @@ from sibyl_core.models.reflection import (
 from sibyl_core.services import content_client
 from sibyl_core.services import content_lineage as lineage
 from sibyl_core.services import content_models as models
-from sibyl_core.services.content_models import RawMemory, RawMemoryWrite
+from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
 
 if TYPE_CHECKING:
@@ -963,6 +963,46 @@ async def resolve_raw_memory_prefix(
             limit=limit,
         )
     return [models.raw_memory_from_record(row) for row in rows]
+
+
+async def list_principal_raw_memory_digests(
+    *,
+    organization_id: str,
+    principal_id: str,
+    source_prefix: str,
+) -> list[RawMemoryDigest]:
+    """Every capture this principal made under a source ID prefix, in any state.
+
+    Its text stays in the database and only a digest of it comes back, with
+    neither the embedding nor the edit history, so a caller can compare its own
+    copies against thousands of captures in one read.
+    """
+    async with content_client.surreal_content_client() as client:
+        rows = await content_client.select_many(
+            client,
+            # Without the hint, the server planner answers the organization
+            # equality from an organization index and reads every capture there.
+            "SELECT uuid, organization_id, source_id, principal_id, revision, memory_scope, "
+            "scope_key, project_id, review_state, metadata, "
+            "crypto::sha256(string::trim(raw_content)) AS content_sha256 "
+            "OMIT metadata.content_revisions, metadata.correction_history, "
+            "metadata.reflection_findings, metadata.embedding_metadata "
+            "FROM raw_captures WITH INDEX idx_raw_captures_source_lookup "
+            "WHERE source_id >= $prefix AND source_id < $prefix_upper "
+            "AND organization_id = $organization_id AND principal_id = $principal_id "
+            "ORDER BY source_id, uuid;",
+            organization_id=organization_id,
+            principal_id=principal_id,
+            prefix=source_prefix,
+            prefix_upper=f"{source_prefix}\uffff",
+        )
+    return [
+        RawMemoryDigest(
+            memory=models.raw_memory_from_record(row),
+            content_sha256=models.coerce_str(row.get("content_sha256")),
+        )
+        for row in rows
+    ]
 
 
 async def list_raw_memories_for_promotion(

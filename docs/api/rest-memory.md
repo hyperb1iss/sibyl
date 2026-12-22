@@ -375,14 +375,15 @@ Owner or Admin role.
 
 ## Inspection, Audit, and Sharing
 
-| Method | Path                                                  | Purpose                                         |
-| ------ | ----------------------------------------------------- | ----------------------------------------------- |
-| GET    | `/api/memory/audit`                                   | List memory audit events (filterable)           |
-| GET    | `/api/memory/inspect/{source_id}`                     | Inspect a raw memory source and derived records |
-| POST   | `/api/memory/inspect/{source_id}/corrections/preview` | Preview a correction or lifecycle action        |
-| POST   | `/api/memory/inspect/{source_id}/corrections`         | Apply a correction or lifecycle action          |
-| POST   | `/api/memory/share/preview`                           | Preview memory sharing without enabling a share |
-| GET    | `/api/memory/source-imports/{import_id}`              | Get source-safe import progress                 |
+| Method | Path                                                  | Purpose                                                     |
+| ------ | ----------------------------------------------------- | ----------------------------------------------------------- |
+| GET    | `/api/memory/audit`                                   | List memory audit events (filterable)                       |
+| GET    | `/api/memory/agent-memories`                          | List your own imports of agents' memory files, in any state |
+| GET    | `/api/memory/inspect/{source_id}`                     | Inspect a raw memory source and derived records             |
+| POST   | `/api/memory/inspect/{source_id}/corrections/preview` | Preview a correction or lifecycle action                    |
+| POST   | `/api/memory/inspect/{source_id}/corrections`         | Apply a correction or lifecycle action                      |
+| POST   | `/api/memory/share/preview`                           | Preview memory sharing without enabling a share             |
+| GET    | `/api/memory/source-imports/{import_id}`              | Get source-safe import progress                             |
 
 Memory corrections support actions such as `delete` and `hide` for lifecycle management. A private
 memory answers only to the principal who captured it. A project memory needs `project_contributor`
@@ -391,6 +392,40 @@ graph delete clears; org owners and admins hold it on every project. Every corre
 because each one retires, rewrites, or restores the memory. A refused correction returns
 `applied: false` with the reason `project_maintainer_required`. Audit and inspection endpoints
 require Owner or Admin role; `source-imports` status is readable by any member.
+
+`GET /api/memory/agent-memories` is what [`sibyl ingest memories`](../cli/ingest.md) reads before it
+writes anything. Any member can call it, and it only ever lists memories the caller imported in this
+organization:
+
+```json
+{
+  "user_id": "8c1f...",
+  "copies": [
+    {
+      "id": "5fa59b2f-...",
+      "source_id": "agent-memory:4f2a91c03b7e:codex:176d94022feeec7d:unlinked",
+      "revision": 3,
+      "memory_scope": "private",
+      "scope_key": null,
+      "project_id": null,
+      "lifecycle_state": "active",
+      "lifecycle_flags": [],
+      "content_hash": "9f86d081884c7d65...",
+      "superseded_by": null,
+      "agent_memory": {
+        "agent": "codex",
+        "file": "memories/memory_summary.md",
+        "thread_id": null
+      }
+    }
+  ]
+}
+```
+
+Retired, hidden and deleted copies are listed too. No text is returned: `content_hash` is the
+SHA-256 of the text without its surrounding whitespace. The hash and the file are `null` for a
+redacted or deleted copy, and for one this credential cannot read. `superseded_by` is the `id` of
+another listed copy, or `null` when something else replaced it.
 
 ## Error Responses
 
