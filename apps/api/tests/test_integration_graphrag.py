@@ -11,16 +11,14 @@ to verify the pipeline behaves correctly end-to-end.
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.retrieval import (
     rrf_merge,
     temporal_boost,
 )
-from sibyl_core.retrieval.dedup import EntityDeduplicator, cosine_similarity
+from sibyl_core.retrieval.dedup import cosine_similarity
 from sibyl_core.retrieval.fusion import rrf_merge_with_metadata
 
 
@@ -193,22 +191,6 @@ class TestHybridSearchPipeline:
 class TestDeduplicationIntegration:
     """Integration tests for entity deduplication."""
 
-    @pytest.fixture
-    def mock_client(self) -> MagicMock:
-        """Neutral graph-client stand-in (dedup reads through the entity manager)."""
-        return MagicMock()
-
-    @pytest.fixture
-    def mock_entity_manager(self) -> MagicMock:
-        """Create mock entity manager."""
-        manager = MagicMock()
-        manager._group_id = "org-123"
-        manager.get = AsyncMock(return_value=None)
-        manager.update = AsyncMock(return_value=None)
-        manager.delete = AsyncMock(return_value=True)
-        manager.list_all = AsyncMock(return_value=[])
-        return manager
-
     def test_cosine_similarity_detects_duplicates(self) -> None:
         """Cosine similarity correctly identifies similar embeddings."""
         # Two nearly identical embeddings
@@ -222,40 +204,6 @@ class TestDeduplicationIntegration:
         emb3 = [0.9, 0.1, 0.0, 0.0]
         sim_diff = cosine_similarity(emb1, emb3)
         assert sim_diff < 0.5
-
-    @pytest.mark.asyncio
-    async def test_dedup_finds_similar_entities(
-        self, mock_client: MagicMock, mock_entity_manager: MagicMock
-    ) -> None:
-        """Deduplicator finds entities with similar embeddings."""
-        rows = [
-            ("e1", "Error Handling Pattern", "pattern", [1.0, 0.0, 0.0]),
-            ("e2", "Error Handling Best Practices", "pattern", [0.99, 0.01, 0.0]),  # Similar
-            ("e3", "Database Pooling", "pattern", [0.0, 1.0, 0.0]),  # Different
-        ]
-        entities = [
-            Entity(id=eid, name=name, entity_type=EntityType(etype), embedding=emb)
-            for eid, name, etype, emb in rows
-        ]
-
-        async def _list_all(limit: int = 100, offset: int = 0, **kwargs) -> list[Entity]:
-            return entities[offset : offset + limit]
-
-        mock_entity_manager.list_all = AsyncMock(side_effect=_list_all)
-
-        dedup = EntityDeduplicator(
-            client=mock_client,
-            entity_manager=mock_entity_manager,
-        )
-        dedup.config.min_name_overlap = 0.0  # Disable name check for test
-
-        pairs = await dedup.find_duplicates(threshold=0.95)
-
-        assert len(pairs) == 1
-        pair = pairs[0]
-        assert pair.entity1_id == "e1"
-        assert pair.entity2_id == "e2"
-        assert pair.similarity > 0.95
 
 
 class TestEndToEndRetrieval:

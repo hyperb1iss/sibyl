@@ -1,10 +1,10 @@
 """Re-ask probe-carrying memories whether they can still be found.
 
 A write-time rehearsal answers for the graph as it stood at that moment. The
-graph keeps moving: new memories crowd the ranking, consolidation merges rows,
-decay archives them, and an embedding backfill can change what a query matches.
-A memory that was retrievable on Tuesday can be unreachable by Friday without
-anything having been written to it.
+graph keeps moving: new memories crowd the ranking, decay archives old ones,
+and an embedding backfill can change what a query matches. A memory that was
+retrievable on Tuesday can be unreachable by Friday without anything having
+been written to it.
 
 So the probes run again on a schedule and the verdict lands on the row as
 ``probe_last_replay``. The summary log is metric-shaped on purpose: probes_total

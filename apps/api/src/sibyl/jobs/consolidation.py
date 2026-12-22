@@ -1,10 +1,7 @@
-"""Memory consolidation and forgetting jobs.
+"""Memory forgetting jobs.
 
-Background jobs that maintain knowledge graph quality:
-- consolidate_org: Cluster related episodes, generate summaries, archive stale edges
-- priority_decay: Archive low-importance entities that haven't been accessed recently
-
-Run on a schedule via arq cron or triggered manually via the API.
+priority_decay archives low-importance entities that haven't been accessed
+recently. It runs nightly for every org, and on request through the API.
 """
 
 from __future__ import annotations
@@ -26,22 +23,6 @@ _PRIORITY_DECAY_ENTITY_TYPES = (
     EntityType.IDEA,
     EntityType.PLAN,
     EntityType.NOTE,
-)
-# Passages are a derived substrate, not authored memory, and consolidation is
-# actively wrong for them on three counts. Adjacent spans of one body are
-# near-duplicates by construction, since they share vocabulary and breadcrumb,
-# so they are exactly what a near-duplicate merge would collapse -- and the
-# exact span is the whole point of the slice substrate. They are regenerated
-# from their parent, so a merge is undone by the next re-projection and the two
-# jobs would churn against each other forever. And retrieval only lets spans
-# stand in for their parent when it holds the complete set, indices exactly
-# range(total); merging one away leaves a gap, suppression stops firing, and
-# the reader silently drops back to fat parents.
-_CONSOLIDATION_EXCLUDED_ENTITY_TYPES = frozenset({EntityType.SESSION, EntityType.PASSAGE})
-_CONSOLIDATION_ENTITY_TYPES = tuple(
-    entity_type
-    for entity_type in EntityType
-    if entity_type not in _CONSOLIDATION_EXCLUDED_ENTITY_TYPES
 )
 
 
@@ -76,97 +57,6 @@ async def _list_organization_ids() -> list[str]:
     from sibyl.persistence.organization_runtime import list_org_ids
 
     return await list_org_ids()
-
-
-async def consolidate_org(
-    ctx: dict[str, Any],  # noqa: ARG001
-    group_id: str,
-    similarity_threshold: float = 0.90,
-    max_merges_per_run: int = 50,
-) -> dict[str, Any]:
-    """Consolidate duplicate and near-duplicate entities within an org.
-
-    Runs the deduplicator to find semantically similar entities, then
-    merges the highest-confidence pairs. Designed to run as a nightly
-    cron job to prevent unbounded graph growth.
-
-    Args:
-        ctx: arq context
-        group_id: Organization ID to consolidate
-        similarity_threshold: Minimum similarity for merge candidates
-        max_merges_per_run: Safety cap on merges per execution
-
-    Returns:
-        Dict with consolidation statistics
-    """
-    from sibyl_core.retrieval.dedup import DedupConfig, EntityDeduplicator
-
-    log.info(
-        "consolidation_started",
-        group_id=group_id,
-        threshold=similarity_threshold,
-    )
-
-    try:
-        runtime = await _get_graph_runtime(group_id)
-        client = runtime.client
-        entity_manager = runtime.entity_manager
-
-        config = DedupConfig(
-            similarity_threshold=similarity_threshold,
-            same_type_only=True,
-            min_name_overlap=0.3,
-        )
-        deduplicator = EntityDeduplicator(
-            client=client,
-            entity_manager=entity_manager,
-            config=config,
-        )
-
-        pairs = await deduplicator.find_duplicates(
-            entity_types=[entity_type.value for entity_type in _CONSOLIDATION_ENTITY_TYPES]
-        )
-
-        merges_completed = 0
-        merges_failed = 0
-
-        for pair in pairs[:max_merges_per_run]:
-            try:
-                success = await deduplicator.merge_entities(
-                    keep_id=pair.suggested_keep,
-                    remove_id=(
-                        pair.entity2_id
-                        if pair.suggested_keep == pair.entity1_id
-                        else pair.entity1_id
-                    ),
-                    merge_metadata=True,
-                )
-                if success:
-                    merges_completed += 1
-                else:
-                    merges_failed += 1
-            except Exception as e:
-                log.warning(
-                    "consolidation_merge_failed",
-                    keep=pair.suggested_keep,
-                    error=str(e),
-                )
-                merges_failed += 1
-
-        result = {
-            "group_id": group_id,
-            "duplicates_found": len(pairs),
-            "merges_completed": merges_completed,
-            "merges_failed": merges_failed,
-            "merges_skipped": max(0, len(pairs) - max_merges_per_run),
-        }
-
-        log.info("consolidation_completed", **result)
-        return result
-
-    except Exception as e:
-        log.exception("consolidation_failed", group_id=group_id, error=str(e))
-        raise
 
 
 async def priority_decay(
@@ -418,46 +308,38 @@ def _aware_datetime(value: datetime) -> datetime:
     return value
 
 
-async def consolidate_all_orgs(
+async def priority_decay_all_orgs(
     ctx: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run consolidation across all organizations.
+    """Run priority decay across all organizations.
 
-    Designed as a cron job that discovers all orgs and runs
-    consolidation + priority decay for each.
+    Designed as a cron job that discovers all orgs and archives each
+    one's decayed entities. One org's failure does not stop the rest.
     """
-    log.info("consolidate_all_orgs_started")
+    log.info("priority_decay_all_orgs_started")
 
     try:
         org_ids = await _list_organization_ids()
 
-        log.info("consolidate_all_orgs_discovered", org_count=len(org_ids))
+        log.info("priority_decay_all_orgs_discovered", org_count=len(org_ids))
 
-        results = []
+        orgs_failed = 0
         for org_id in org_ids:
             try:
-                consolidation = await consolidate_org(ctx, group_id=org_id)
-                decay = await priority_decay(ctx, group_id=org_id)
-                results.append(
-                    {
-                        "org_id": org_id,
-                        "consolidation": consolidation,
-                        "decay": decay,
-                    }
-                )
+                await priority_decay(ctx, group_id=org_id)
             except Exception as e:
-                log.warning("consolidate_org_failed", org_id=org_id, error=str(e))
-                results.append({"org_id": org_id, "error": str(e)})
+                log.warning("priority_decay_org_failed", org_id=org_id, error=str(e))
+                orgs_failed += 1
 
         summary = {
-            "orgs_processed": len(results),
-            "orgs_succeeded": sum(1 for r in results if "error" not in r),
-            "orgs_failed": sum(1 for r in results if "error" in r),
+            "orgs_processed": len(org_ids),
+            "orgs_succeeded": len(org_ids) - orgs_failed,
+            "orgs_failed": orgs_failed,
         }
 
-        log.info("consolidate_all_orgs_completed", **summary)
+        log.info("priority_decay_all_orgs_completed", **summary)
         return summary
 
     except Exception as e:
-        log.exception("consolidate_all_orgs_failed", error=str(e))
+        log.exception("priority_decay_all_orgs_failed", error=str(e))
         raise

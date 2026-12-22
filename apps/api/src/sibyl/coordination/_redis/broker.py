@@ -835,37 +835,6 @@ class RedisQueueBroker:
         )
         return result.job_id
 
-    async def enqueue_consolidation(
-        self,
-        group_id: str,
-        *,
-        similarity_threshold: float = 0.90,
-        max_merges_per_run: int = 50,
-    ) -> str:
-        """Enqueue an org-scoped consolidation job."""
-        job_id = f"consolidate:{group_id}"
-        result = await self._enqueue_unique(
-            "consolidate_org",
-            group_id,
-            job_id=job_id,
-            clear_result=True,
-            similarity_threshold=similarity_threshold,
-            max_merges_per_run=max_merges_per_run,
-        )
-
-        if not result.created:
-            log.info("Consolidation job already running", job_id=job_id, group_id=group_id)
-            return result.job_id
-
-        log.info(
-            "Enqueued consolidation job",
-            job_id=result.job_id,
-            group_id=group_id,
-            similarity_threshold=similarity_threshold,
-            max_merges_per_run=max_merges_per_run,
-        )
-        return result.job_id
-
     async def enqueue_priority_decay(
         self,
         group_id: str,

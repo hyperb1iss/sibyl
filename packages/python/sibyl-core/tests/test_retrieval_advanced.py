@@ -1,7 +1,7 @@
 """Tests for advanced retrieval modules: dedup.py and hybrid.py.
 
 Covers:
-- EntityDeduplicator: vectorized similarity, pair finding, merge suggestions
+- EntityDeduplicator: matching incoming entities to stored ones
 - Hybrid search: vector + graph fusion, RRF merge, temporal boosting
 - Score normalization and result merging from multiple sources
 """
@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
-import numpy as np
 import pytest
 
 import sibyl_core.retrieval.dedup as dedup_module
@@ -33,10 +32,8 @@ from sibyl_core.retrieval import _search_lifecycle as lifecycle_module
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
 from sibyl_core.retrieval.dedup import (
     DedupConfig,
-    DuplicatePair,
     EntityDeduplicator,
     cosine_similarity,
-    get_deduplicator,
     jaccard_similarity,
 )
 from sibyl_core.retrieval.fact_frames import (
@@ -1394,69 +1391,6 @@ def _coverage_result(
 
 
 @dataclass
-class MockGraphClientForDedup:
-    """Mock GraphClient for deduplication tests.
-
-    Simulates a graph client with controllable entity embeddings
-    for testing vectorized similarity operations.
-    """
-
-    entities_with_embeddings: list[tuple[str, str, str, list[float]]] = field(default_factory=list)
-    redirect_count: int = 0
-    query_history: list[str] = field(default_factory=list)
-    read_calls: list[str] = field(default_factory=list)
-    read_org_calls: list[tuple[str, str]] = field(default_factory=list)
-    write_org_calls: list[tuple[str, str]] = field(default_factory=list)
-
-    class MockDriver:
-        """Mock driver for execute_query."""
-
-        def __init__(self, parent: MockGraphClientForDedup):
-            self.parent = parent
-
-        async def execute_query(self, query: str, **params: Any) -> list[Any]:
-            """Execute mock query and return configured results."""
-            self.parent.query_history.append(query)
-
-            # Handle embedding fetch
-            if "name_embedding IS NOT NULL" in query:
-                return self.parent.entities_with_embeddings
-
-            # Handle relationship redirect - return count
-            if "DELETE r" in query:
-                self.parent.redirect_count += 1
-                return [{"redirected": 1}]
-
-            return []
-
-    @property
-    def client(self) -> MagicMock:
-        """Return mock client with driver."""
-        mock = MagicMock()
-        mock.driver = self.MockDriver(self)
-        return mock
-
-    async def execute_read(self, query: str, **params: Any) -> list[Any]:
-        """Execute an unscoped read."""
-        self.read_calls.append(query)
-        return await self.MockDriver(self).execute_query(query, **params)
-
-    async def execute_read_org(self, query: str, organization_id: str, **params: Any) -> list[Any]:
-        """Execute an org-scoped read."""
-        self.read_org_calls.append((organization_id, query))
-        return await self.MockDriver(self).execute_query(query, **params)
-
-    async def execute_write(self, query: str, **params: Any) -> list[Any]:
-        """Execute an unscoped write."""
-        return await self.MockDriver(self).execute_query(query, **params)
-
-    async def execute_write_org(self, query: str, organization_id: str, **params: Any) -> list[Any]:
-        """Execute an org-scoped write."""
-        self.write_org_calls.append((organization_id, query))
-        return await self.MockDriver(self).execute_query(query, **params)
-
-
-@dataclass
 class HnswDedupClient:
     raw_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
@@ -1517,10 +1451,10 @@ class HnswFallbackDedupClient:
 
 
 def _candidate_row(
-    seed_id: str, uuid: str, score: float, *, admitted: bool | None
+    seed_id: str, uuid: str, score: float, *, admitted: bool | None, name: str = "Alpha"
 ) -> dict[str, Any]:
     """One candidate row as the dedup statements return it; ``None`` leaves the mark out."""
-    row: dict[str, Any] = {"uuid": uuid, "name": "Alpha", "entity_type": "topic", "score": score}
+    row: dict[str, Any] = {"uuid": uuid, "name": name, "entity_type": "topic", "score": score}
     if seed_id:
         row["seed_id"] = seed_id
     if admitted is not None:
@@ -1561,51 +1495,9 @@ class ScriptedSeedDedupClient:
 
 @dataclass
 class MockEntityManagerForDedup:
-    """Mock EntityManager for deduplication merge tests."""
+    """The one thing the lookup reads from an entity manager: its org."""
 
-    entities: dict[str, Entity] = field(default_factory=dict)
-    deleted_ids: list[str] = field(default_factory=list)
-    updated_ids: list[str] = field(default_factory=list)
-    list_all_calls: list[dict[str, Any]] = field(default_factory=list)
     _group_id: str = "org-123"
-
-    async def get(self, entity_id: str) -> Entity | None:
-        """Get entity by ID."""
-        return self.entities.get(entity_id)
-
-    async def update(self, entity_id: str, updates: dict[str, Any]) -> Entity:
-        """Update entity."""
-        self.updated_ids.append(entity_id)
-        entity = self.entities[entity_id]
-        if "metadata" in updates:
-            entity.metadata = updates["metadata"]
-        return entity
-
-    async def delete(self, entity_id: str) -> bool:
-        """Delete entity."""
-        if entity_id in self.entities:
-            del self.entities[entity_id]
-            self.deleted_ids.append(entity_id)
-            return True
-        return False
-
-    async def list_all(
-        self,
-        limit: int = 1000,
-        offset: int = 0,
-        *,
-        include_archived: bool = False,
-    ) -> list[Entity]:
-        """List entities with pagination for seam-driven dedup."""
-        self.list_all_calls.append(
-            {
-                "limit": limit,
-                "offset": offset,
-                "include_archived": include_archived,
-            }
-        )
-        del include_archived
-        return list(self.entities.values())[offset : offset + limit]
 
 
 @dataclass
@@ -1722,362 +1614,12 @@ def make_graph_client(group_id: str = "org-123") -> SurrealGraphClient:
 
 
 # =============================================================================
-# EntityDeduplicator Tests - Vectorized Similarity
+# EntityDeduplicator Tests
 # =============================================================================
 
 
-class TestEntityDeduplicatorVectorized:
-    """Test vectorized similarity operations in EntityDeduplicator."""
-
-    def test_find_similar_pairs_empty_list(self) -> None:
-        """Empty entity list returns no pairs."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        pairs = dedup._find_similar_pairs_vectorized([], threshold=0.9)
-        assert pairs == []
-
-    def test_find_similar_pairs_single_entity(self) -> None:
-        """Single entity returns no pairs."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        entities = [("id1", "Entity One", "topic", [1.0, 0.0, 0.0])]
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        assert pairs == []
-
-    def test_find_similar_pairs_identical_embeddings(self) -> None:
-        """Identical embeddings produce similarity 1.0."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.95,
-            same_type_only=True,
-            min_name_overlap=0.0,  # Disable name filter
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        embedding = [1.0, 0.5, 0.25, 0.125]
-        entities = [
-            ("id1", "Entity One", "topic", embedding),
-            ("id2", "Entity Two", "topic", embedding),
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.95)
-        assert len(pairs) == 1
-        assert pairs[0].entity1_id == "id1"
-        assert pairs[0].entity2_id == "id2"
-        assert pairs[0].similarity == pytest.approx(1.0, rel=0.001)
-
-    def test_find_similar_pairs_orthogonal_embeddings(self) -> None:
-        """Orthogonal embeddings are not considered duplicates."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        entities = [
-            ("id1", "Entity One", "topic", [1.0, 0.0, 0.0]),
-            ("id2", "Entity Two", "topic", [0.0, 1.0, 0.0]),
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.5)
-        assert pairs == []
-
-    def test_find_similar_pairs_high_similarity(self) -> None:
-        """Similar but not identical embeddings found above threshold."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        # Very similar embeddings
-        entities = [
-            ("id1", "Python programming", "topic", [1.0, 0.5, 0.3]),
-            ("id2", "Python coding", "topic", [1.0, 0.51, 0.31]),  # Slightly different
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        assert len(pairs) == 1
-        assert pairs[0].similarity > 0.9
-
-    def test_find_similar_pairs_different_types_filtered(self) -> None:
-        """Entities of different types are filtered when same_type_only=True."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        embedding = [1.0, 0.5, 0.3]
-        entities = [
-            ("id1", "Python", "topic", embedding),
-            ("id2", "Python", "pattern", embedding),  # Different type
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        assert pairs == []
-
-    def test_find_similar_pairs_different_types_allowed(self) -> None:
-        """Entities of different types matched when same_type_only=False."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=False,  # Allow cross-type matching
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        embedding = [1.0, 0.5, 0.3]
-        entities = [
-            ("id1", "Python", "topic", embedding),
-            ("id2", "Python", "pattern", embedding),  # Different type
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        assert len(pairs) == 1
-
-    def test_find_similar_pairs_name_overlap_filter(self) -> None:
-        """Pairs filtered by minimum name overlap."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.5,  # Require 50% name overlap
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        embedding = [1.0, 0.5, 0.3]
-        entities = [
-            ("id1", "Python programming", "topic", embedding),
-            ("id2", "JavaScript frameworks", "topic", embedding),  # No name overlap
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        assert pairs == []
-
-    def test_find_similar_pairs_name_overlap_passes(self) -> None:
-        """Pairs with sufficient name overlap are kept."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.3,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        embedding = [1.0, 0.5, 0.3]
-        entities = [
-            ("id1", "Python async programming", "topic", embedding),
-            ("id2", "Python concurrent programming", "topic", embedding),
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.9)
-        # "Python" and "programming" overlap, should pass
-        assert len(pairs) == 1
-
-    def test_find_similar_pairs_multiple_clusters(self) -> None:
-        """Multiple duplicate clusters found correctly."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.95,
-            same_type_only=False,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        # Two clusters of identical embeddings
-        embedding_a = [1.0, 0.0, 0.0]
-        embedding_b = [0.0, 1.0, 0.0]
-
-        entities = [
-            ("id1", "Cluster A 1", "topic", embedding_a),
-            ("id2", "Cluster A 2", "topic", embedding_a),
-            ("id3", "Cluster B 1", "topic", embedding_b),
-            ("id4", "Cluster B 2", "topic", embedding_b),
-        ]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.95)
-        # Should find: (id1, id2) and (id3, id4)
-        assert len(pairs) == 2
-
-        pair_ids = {(p.entity1_id, p.entity2_id) for p in pairs}
-        assert ("id1", "id2") in pair_ids
-        assert ("id3", "id4") in pair_ids
-
-
-class TestEntityDeduplicatorSuggestKeep:
-    """Test the _suggest_keep heuristic."""
-
-    def test_suggest_keep_longer_name(self) -> None:
-        """Longer name is preferred."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        # Name1 is significantly longer
-        result = dedup._suggest_keep("id1", "id2", "Python programming language", "Python")
-        assert result == "id1"
-
-        # Name2 is significantly longer
-        result = dedup._suggest_keep("id1", "id2", "Python", "Python programming language")
-        assert result == "id2"
-
-    def test_suggest_keep_similar_length_prefers_first(self) -> None:
-        """Similar length names default to first ID."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        result = dedup._suggest_keep("id1", "id2", "Python 3", "Python 2")
-        assert result == "id1"
-
-
-class TestEntityDeduplicatorFindDuplicates:
-    """Test the full find_duplicates async workflow."""
-
-    @pytest.mark.asyncio
-    async def test_find_duplicates_insufficient_entities(self) -> None:
-        """Returns empty when fewer than 2 entities."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup(
-            entities={
-                "id1": Entity(
-                    id="id1",
-                    name="Entity One",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.0],
-                )
-            }
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        pairs = await dedup.find_duplicates()
-        assert pairs == []
-
-    @pytest.mark.asyncio
-    async def test_find_duplicates_returns_sorted_pairs(self) -> None:
-        """Duplicate pairs are sorted by similarity (highest first)."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup(
-            entities={
-                "id1": Entity(
-                    id="id1",
-                    name="Python async",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.5, 0.0],
-                ),
-                "id2": Entity(
-                    id="id2",
-                    name="Python async",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.5, 0.0],
-                ),
-                "id3": Entity(
-                    id="id3",
-                    name="Python sync",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.4, 0.1],
-                ),
-            }
-        )
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        pairs = await dedup.find_duplicates(threshold=0.9)
-
-        # Both pairs should be found
-        assert len(pairs) >= 1
-        # First pair should have highest similarity
-        if len(pairs) > 1:
-            assert pairs[0].similarity >= pairs[1].similarity
-
-    @pytest.mark.asyncio
-    async def test_find_duplicates_with_type_filter(self) -> None:
-        """Type filter is applied while staying on the entity manager seam."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup(
-            entities={
-                "id1": Entity(
-                    id="id1",
-                    name="Entity One",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.0],
-                ),
-                "id2": Entity(
-                    id="id2",
-                    name="Entity Two",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.0],
-                ),
-                "id3": Entity(
-                    id="id3",
-                    name="Entity Three",
-                    entity_type=EntityType.PATTERN,
-                    embedding=[1.0, 0.0],
-                ),
-            }
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        pairs = await dedup.find_duplicates(entity_types=["topic"])
-
-        assert len(pairs) == 1
-        assert {pairs[0].entity1_id, pairs[0].entity2_id} == {"id1", "id2"}
-        assert client.query_history == []
-        assert client.read_calls == []
-        assert client.read_org_calls == []
-        assert manager.list_all_calls[0]["include_archived"] is True
-
-    @pytest.mark.asyncio
-    async def test_find_duplicates_prefers_entity_manager_list_all(self) -> None:
-        """Dedup should read candidates through the entity manager seam when available."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup(
-            entities={
-                "id1": Entity(
-                    id="id1",
-                    name="Python async",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[1.0, 0.0, 0.0],
-                ),
-                "id2": Entity(
-                    id="id2",
-                    name="Python async programming",
-                    entity_type=EntityType.TOPIC,
-                    embedding=[0.99, 0.01, 0.0],
-                ),
-            }
-        )
-        config = DedupConfig(
-            similarity_threshold=0.9,
-            same_type_only=True,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        pairs = await dedup.find_duplicates(entity_types=["topic"], threshold=0.9)
-
-        assert len(pairs) == 1
-        assert pairs[0].entity1_id == "id1"
-        assert client.query_history == []
-        assert client.read_org_calls == []
+class TestResolveExistingEntities:
+    """Test matching incoming entities to the stored entities they repeat."""
 
     @pytest.mark.asyncio
     async def test_resolve_existing_entities_batches_hnsw_candidates(self) -> None:
@@ -2262,6 +1804,40 @@ class TestEntityDeduplicatorFindDuplicates:
         assert await dedup.resolve_existing_entities([_incoming("incoming_alpha")]) == {}
 
     @pytest.mark.asyncio
+    async def test_a_nearer_row_with_an_unrelated_name_is_passed_over(self) -> None:
+        client = ScriptedDedupClient(
+            [
+                [
+                    [
+                        _candidate_row(
+                            "incoming_alpha",
+                            "unrelated_name",
+                            0.99,
+                            admitted=True,
+                            name="Database pooling",
+                        ),
+                        _candidate_row(
+                            "incoming_alpha",
+                            "shared_name",
+                            0.97,
+                            admitted=True,
+                            name="Alpha notes",
+                        ),
+                    ]
+                ]
+            ]
+        )
+        dedup = EntityDeduplicator(
+            client=client,  # type: ignore[arg-type]
+            entity_manager=MockEntityManagerForDedup(),
+            config=DedupConfig(batch_size=8, min_name_overlap=0.3),
+        )
+
+        matches = await dedup.resolve_existing_entities([_incoming("incoming_alpha")])
+
+        assert matches["incoming_alpha"].entity2_id == "shared_name"
+
+    @pytest.mark.asyncio
     async def test_a_full_pool_is_read_again_with_the_filtered_walk(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -2417,154 +1993,6 @@ class TestEntityDeduplicatorFindDuplicates:
             assert matches["incoming_beta_live"].entity2_id == "existing_beta_live"
         finally:
             await client.close()
-
-
-class TestEntityDeduplicatorMerge:
-    """Test entity merge operations."""
-
-    @pytest.mark.asyncio
-    async def test_merge_entities_success(self) -> None:
-        """Successful merge deletes removed entity."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-
-        # Add entities
-        entity1 = make_entity_for_test("id1", name="Keep Me", metadata={"key": "value1"})
-        entity2 = make_entity_for_test("id2", name="Remove Me", metadata={"other": "value2"})
-        manager.entities["id1"] = entity1
-        manager.entities["id2"] = entity2
-
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-        mock_relationship_manager = MagicMock()
-        mock_relationship_manager.get_for_entity = AsyncMock(
-            return_value=[
-                Relationship(
-                    id="rel-out",
-                    relationship_type=RelationshipType.RELATED_TO,
-                    source_id="id2",
-                    target_id="id3",
-                    weight=0.8,
-                    metadata={"reason": "semantic similarity"},
-                ),
-                Relationship(
-                    id="rel-in",
-                    relationship_type=RelationshipType.DEPENDS_ON,
-                    source_id="id4",
-                    target_id="id2",
-                    weight=1.0,
-                    metadata={"confidence": 0.9},
-                ),
-            ]
-        )
-        mock_relationship_manager.create = AsyncMock()
-        mock_relationship_manager.delete = AsyncMock()
-        dedup._get_relationship_manager = lambda: mock_relationship_manager  # type: ignore[method-assign]
-
-        result = await dedup.merge_entities(keep_id="id1", remove_id="id2")
-
-        assert result is True
-        assert "id2" in manager.deleted_ids
-        assert "id2" not in manager.entities
-        assert client.write_org_calls == []
-        mock_relationship_manager.get_for_entity.assert_awaited_once_with("id2", direction="both")
-        assert mock_relationship_manager.create.await_count == 2
-        assert mock_relationship_manager.delete.await_args_list == [call("rel-out"), call("rel-in")]
-
-        redirected = [call.args[0] for call in mock_relationship_manager.create.await_args_list]
-        assert redirected[0].source_id == "id1"
-        assert redirected[0].target_id == "id3"
-        assert redirected[0].metadata == {"reason": "semantic similarity"}
-        assert redirected[1].source_id == "id4"
-        assert redirected[1].target_id == "id1"
-        assert redirected[1].metadata == {"confidence": 0.9}
-
-    @pytest.mark.asyncio
-    async def test_merge_entities_not_found(self) -> None:
-        """Merge fails gracefully when entity not found."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        result = await dedup.merge_entities(keep_id="missing1", remove_id="missing2")
-
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_merge_entities_updates_cached_pairs(self) -> None:
-        """Merged entities are removed from cached duplicate pairs."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-
-        entity1 = make_entity_for_test("id1")
-        entity2 = make_entity_for_test("id2")
-        entity3 = make_entity_for_test("id3")
-        manager.entities["id1"] = entity1
-        manager.entities["id2"] = entity2
-        manager.entities["id3"] = entity3
-
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        # Set up cached pairs
-        dedup._duplicate_pairs = [
-            DuplicatePair("id1", "id2", 0.99),
-            DuplicatePair("id2", "id3", 0.95),
-        ]
-
-        await dedup.merge_entities(keep_id="id1", remove_id="id2")
-
-        # Pairs containing id2 should be removed
-        remaining_pairs = dedup.suggest_merges()
-        assert len(remaining_pairs) == 0  # Both pairs contained id2
-
-    def test_relationship_manager_requires_graph_client(self) -> None:
-        """Relationship redirects fail closed on non-native graph clients."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        dedup = EntityDeduplicator(client=client, entity_manager=manager)  # type: ignore[arg-type]
-
-        with pytest.raises(RuntimeError, match="requires a native graph client"):
-            dedup._get_relationship_manager()
-
-
-class TestDuplicatePair:
-    """Test DuplicatePair dataclass."""
-
-    def test_duplicate_pair_to_dict_rounds_similarity(self) -> None:
-        """Similarity is rounded to 4 decimals in to_dict."""
-        pair = DuplicatePair(
-            entity1_id="id1",
-            entity2_id="id2",
-            similarity=0.987654321,
-            entity1_name="Name 1",
-            entity2_name="Name 2",
-            entity_type="topic",
-            suggested_keep="id1",
-        )
-
-        d = pair.to_dict()
-        assert d["similarity"] == 0.9877
-
-
-class TestGetDeduplicator:
-    """Test global deduplicator factory."""
-
-    def test_get_deduplicator_creates_new(self) -> None:
-        """get_deduplicator creates new instance."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-
-        dedup = get_deduplicator(client, manager)  # type: ignore[arg-type]
-        assert isinstance(dedup, EntityDeduplicator)
-
-    def test_get_deduplicator_with_custom_config(self) -> None:
-        """get_deduplicator respects custom config."""
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(similarity_threshold=0.8)
-
-        dedup = get_deduplicator(client, manager, config=config)  # type: ignore[arg-type]
-        assert dedup.config.similarity_threshold == 0.8
 
 
 # =============================================================================
@@ -4326,49 +3754,6 @@ class TestSimpleHybridSearch:
 # =============================================================================
 # Integration-Style Tests
 # =============================================================================
-
-
-class TestDedupWithRealVectors:
-    """Tests using real numpy operations for vectorized similarity."""
-
-    def test_numpy_cosine_similarity_matches_pure_python(self) -> None:
-        """Numpy vectorized cosine similarity matches pure Python implementation."""
-        vec1 = [1.0, 2.0, 3.0, 4.0]
-        vec2 = [1.1, 2.1, 3.1, 4.1]
-
-        # Pure Python
-        python_sim = cosine_similarity(vec1, vec2)
-
-        # Numpy
-        v1 = np.array(vec1)
-        v2 = np.array(vec2)
-        numpy_sim = float(np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2)))
-
-        assert python_sim == pytest.approx(numpy_sim, rel=0.0001)
-
-    def test_vectorized_finds_same_pairs_as_naive(self) -> None:
-        """Vectorized implementation finds same pairs as naive O(n^2) approach."""
-        entities = [
-            ("id1", "Entity A", "topic", [1.0, 0.0, 0.0]),
-            ("id2", "Entity B", "topic", [0.0, 1.0, 0.0]),
-            ("id3", "Entity A Clone", "topic", [1.0, 0.0, 0.0]),  # Duplicate of id1
-        ]
-
-        client = MockGraphClientForDedup()
-        manager = MockEntityManagerForDedup()
-        config = DedupConfig(
-            similarity_threshold=0.99,
-            same_type_only=True,
-            min_name_overlap=0.0,
-        )
-        dedup = EntityDeduplicator(client=client, entity_manager=manager, config=config)  # type: ignore[arg-type]
-
-        pairs = dedup._find_similar_pairs_vectorized(entities, threshold=0.99)
-
-        # Should find exactly one pair: (id1, id3)
-        assert len(pairs) == 1
-        assert pairs[0].entity1_id == "id1"
-        assert pairs[0].entity2_id == "id3"
 
 
 class TestHybridWithRRFFusion:

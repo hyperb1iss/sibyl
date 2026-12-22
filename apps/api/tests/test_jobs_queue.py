@@ -670,26 +670,10 @@ async def test_deduplicated_enqueue_does_not_replace_original_metadata() -> None
     pool = DuplicateEnqueuePool()
     broker = make_broker(pool)
 
-    job_id = await broker.enqueue_consolidation("org-123")
+    job_id = await broker.enqueue_priority_decay("org-123")
 
-    assert job_id == "consolidate:org-123"
+    assert job_id == "priority_decay:org-123"
     pool.set.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_enqueue_consolidation_uses_org_scoped_job_id() -> None:
-    pool = RecordingEnqueuePool()
-    broker = make_broker(pool)
-
-    job_id = await broker.enqueue_consolidation("org-123")
-
-    assert job_id == "consolidate:org-123"
-    assert pool.calls[0][0] == "consolidate_org"
-    assert pool.calls[0][1] == "org-123"
-    assert pool.calls[0][2]["similarity_threshold"] == 0.90
-    assert pool.calls[0][2]["max_merges_per_run"] == 50
-    assert pool.delete.await_args_list[-1].args == ("arq:result:consolidate:org-123",)
-    assert_recent_job_indexed(pool, "consolidate:org-123")
 
 
 @pytest.mark.asyncio

@@ -707,23 +707,6 @@ class LocalQueueBroker:
         )
         return result.job_id
 
-    async def enqueue_consolidation(
-        self,
-        group_id: str,
-        *,
-        similarity_threshold: float = 0.90,
-        max_merges_per_run: int = 50,
-    ) -> str:
-        result = await self._enqueue_unique(
-            "consolidate_org",
-            group_id,
-            job_id=f"consolidate:{group_id}",
-            clear_result=True,
-            similarity_threshold=similarity_threshold,
-            max_merges_per_run=max_merges_per_run,
-        )
-        return result.job_id
-
     async def enqueue_priority_decay(
         self,
         group_id: str,

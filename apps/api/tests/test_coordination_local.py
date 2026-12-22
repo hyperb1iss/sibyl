@@ -298,25 +298,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
         )
         return {"backup_id": backup_id, "ok": True}
 
-    async def consolidate_org(
-        ctx: dict[str, object],
-        group_id: str,
-        similarity_threshold: float = 0.90,
-        max_merges_per_run: int = 50,
-    ) -> dict[str, object]:
-        calls.append(
-            (
-                "consolidate_org",
-                (group_id,),
-                {
-                    "similarity_threshold": similarity_threshold,
-                    "max_merges_per_run": max_merges_per_run,
-                    "ctx_has_start_time": "start_time" in ctx,
-                },
-            )
-        )
-        return {"group_id": group_id, "ok": True}
-
     async def priority_decay(
         ctx: dict[str, object],
         group_id: str,
@@ -367,7 +348,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
             "create_entity": create_entity,
             "update_task": update_task,
             "run_backup": run_backup,
-            "consolidate_org": consolidate_org,
             "priority_decay": priority_decay,
             "run_reflection_dream_cycle": run_reflection_dream_cycle,
         },
@@ -397,7 +377,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
             new_status="doing",
         )
         backup_job_id = await broker.enqueue_backup("org_456", backup_id="backup_123")
-        consolidation_job_id = await broker.enqueue_consolidation("org_456")
         priority_decay_job_id = await broker.enqueue_priority_decay(
             "org_456",
             min_age_days=90,
@@ -422,11 +401,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
     entity_info = await _wait_for_job_status(broker, entity_job_id, JobStatus.COMPLETE)
     task_info = await _wait_for_job_status(broker, task_job_id, JobStatus.COMPLETE)
     backup_info = await _wait_for_job_status(broker, backup_job_id, JobStatus.COMPLETE)
-    consolidation_info = await _wait_for_job_status(
-        broker,
-        consolidation_job_id,
-        JobStatus.COMPLETE,
-    )
     priority_decay_info = await _wait_for_job_status(
         broker,
         priority_decay_job_id,
@@ -438,7 +412,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
     assert entity_info.result == {"entity_id": "entity_123", "ok": True}
     assert task_info.result == {"task_id": "task_123", "ok": True}
     assert backup_info.result == {"backup_id": "backup_123", "ok": True}
-    assert consolidation_info.result == {"group_id": "org_456", "ok": True}
     assert priority_decay_info.result == {"group_id": "org_456", "archived": 12}
     assert reflection_info.result == {"group_id": "org_456", "dry_run": True, "ok": True}
     assert [call[0] for call in calls] == [
@@ -446,7 +419,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
         "create_entity",
         "update_task",
         "run_backup",
-        "consolidate_org",
         "priority_decay",
         "run_reflection_dream_cycle",
     ]
