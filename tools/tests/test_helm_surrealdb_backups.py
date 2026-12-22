@@ -798,6 +798,47 @@ def _edit_manifest(run_dir: Path, edit: Callable[[dict[str, Any]], object]) -> N
     path.write_text(json.dumps(manifest))
 
 
+def test_helm_restore_drill_fails_on_a_lost_graph_when_the_organization_query_failed(
+    harness: OpsHarness,
+) -> None:
+    _export_pair(harness, _source(), _without(_source(), ORG_B), org_check_error=True)
+    result = harness.run("restore-drill")
+
+    assert result.returncode != 0
+    assert f"previously exported organization graphs are missing: {ORG_B}/graph" in result.stderr
+    assert "organization check could not run" in result.stderr
+    assert "a deletion cannot be told from a loss" in result.stderr
+    assert not harness.receipt_path.exists()
+
+
+def test_helm_restore_drill_passes_a_failed_organization_query_with_every_graph(
+    harness: OpsHarness,
+) -> None:
+    """Only organization graphs count: an operator may drop anything else."""
+    before = {**_source(), "other_app": {"graph": {"t": 1}}}
+    before[ORG_A] = {**before[ORG_A], "scratch": {"t": 1}}
+    _export_pair(harness, before, _source(), org_check_error=True)
+    result = harness.run("restore-drill")
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        "organization check could not run at export, but no previously exported"
+        " organization graph is missing" in result.stdout
+    )
+    assert json.loads(harness.receipt_path.read_text())["status"] == "PASS"
+
+
+def test_helm_restore_drill_skips_the_graph_check_for_older_manifests(
+    harness: OpsHarness,
+) -> None:
+    """A manifest from before the organization check has nothing to compare."""
+    _, run_dir = _export_pair(harness, _source(), _without(_source(), ORG_B))
+    _edit_manifest(run_dir, lambda manifest: manifest.pop("organizations"))
+    result = harness.run("restore-drill")
+
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("stale_has_graph", [False, True], ids=["hides-loss", "invents-loss"])
 def test_helm_restore_drill_ignores_a_previous_manifest_left_in_staging(
     harness: OpsHarness, *, stale_has_graph: bool

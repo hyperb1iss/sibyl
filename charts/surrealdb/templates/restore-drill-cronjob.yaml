@@ -240,11 +240,12 @@ spec:
                   if [ -n "${SIBYL_RESTORE_FETCH_COMMAND:-}" ] && [ -f "$SIBYL_RESTORE_SOURCE_PATH/previous.json" ]; then
                     previous="$SIBYL_RESTORE_SOURCE_PATH/previous.json"
                   fi
-                  # Exports from before the organization check carry no
-                  # organizations, and most have no graph missing.
+                  # Older exports have no organization data and most newer
+                  # ones miss no graph: nothing to compare. An export whose
+                  # organization query failed recorded an error instead.
                   org_check="$(jq -r '.organizations
-                    | if . == null or has("error") or .without_graph == [] then "none" else "listed" end' \
-                    "$manifest_doc")"
+                    | if . == null then "none" elif has("error") then "failed"
+                      elif .without_graph == [] then "none" else "listed" end' "$manifest_doc")"
                   if [ -z "$previous" ]; then
                     echo "no previous manifest for graph comparison"
                   elif [ "$org_check" != none ]; then
@@ -254,21 +255,38 @@ spec:
                     fi
                     # A JSON list, so a match without a name still counts.
                     # Sorted lists and bsearch keep it near linear, as in
-                    # the export.
-                    lost="$(jq -c --slurpfile prior "$previous" '
+                    # the export. Without the list of organizations, every
+                    # organization graph this export dropped is suspect.
+                    lost="$(jq -c --slurpfile prior "$previous" \
+                      --arg prefix "$SIBYL_ORG_CHECK_GRAPH_NAMESPACE_PREFIX" \
+                      --arg database "$SIBYL_ORG_CHECK_GRAPH_DATABASE" '
                       def entries($what; fields):
                         if type == "array" and length > 0 and all(.[]; [fields] | all(type == "string"))
                         then map([fields])
                         else error("the \($what) list is empty or damaged") end;
                       (if ($prior | length) == 1 then $prior[0].databases else null end
                         | entries("previous database"; .namespace, .database) | sort) as $before
-                      | .organizations.without_graph
-                      | entries("organization"; .namespace, .database, .organization)
-                      | map(select(.[:2] as $graph | $before | bsearch($graph) >= 0) | .[2])' \
-                      "$manifest_doc")"
+                      | if .organizations | has("error") then
+                          (.databases | entries("selected database"; .namespace, .database) | sort) as $now
+                          | $before
+                          | map(select((.[0] | startswith($prefix)) and .[1] == $database))
+                          | map(select(. as $graph | $now | bsearch($graph) < 0) | join("/"))
+                        else
+                          .organizations.without_graph
+                          | entries("organization"; .namespace, .database, .organization)
+                          | map(select(.[:2] as $graph | $before | bsearch($graph) >= 0) | .[2])
+                        end' "$manifest_doc")"
                     if [ "$lost" != "[]" ]; then
-                      echo "previously exported graphs missing for organizations: $(printf '%s\n' "$lost" | jq -r 'join(", ")')" >&2
+                      names="$(printf '%s\n' "$lost" | jq -r 'join(", ")')"
+                      if [ "$org_check" = failed ]; then
+                        echo "previously exported organization graphs are missing: $names; the organization check could not run at export, so a deletion cannot be told from a loss" >&2
+                      else
+                        echo "previously exported graphs missing for organizations: $names" >&2
+                      fi
                       exit 1
+                    fi
+                    if [ "$org_check" = failed ]; then
+                      echo "organization check could not run at export, but no previously exported organization graph is missing"
                     fi
                   fi
                   # Names reach HTTP headers and SurrealQL, and files reach
@@ -501,6 +519,10 @@ spec:
                 - name: SIBYL_RESTORE_DECRYPTION_COMMAND
                   value: {{ include "sibyl-surrealdb.hookEnvValue" .Values.restoreDrill.decryption.command }}
                 {{- end }}
+                - name: SIBYL_ORG_CHECK_GRAPH_NAMESPACE_PREFIX
+                  value: {{ .Values.export.organizationCheck.graphNamespacePrefix | quote }}
+                - name: SIBYL_ORG_CHECK_GRAPH_DATABASE
+                  value: {{ .Values.export.organizationCheck.graphDatabase | quote }}
                 - name: SIBYL_RESTORE_REQUIRED_DATABASES
                   value: {{ .Values.databases | toJson | quote }}
                 - name: SIBYL_RESTORE_ROW_DRIFT_ROWS

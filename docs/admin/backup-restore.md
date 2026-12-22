@@ -211,8 +211,10 @@ For a one-off drill set `restoreDrill.source.run` to the exact directory name, f
 Keep the scheduled drill's run empty so it continues to check fresh exports.
 
 The drill checks each organization listed without a graph against the preceding complete manifest's
-database inventory. It fails if that namespace and database previously existed. With no earlier
-manifest the drill logs that it skipped comparison. A loss that predates both exports can go
+database inventory. It fails if that namespace and database previously existed. When the export
+could not query its organizations, the drill compares the two inventories instead. It fails if an
+organization graph is gone, because it cannot tell a deleted organization from a lost graph. With no
+earlier manifest the drill logs that it skipped comparison. A loss that predates both exports can go
 undetected, particularly when exports run more frequently than drills.
 
 The drill checks every plaintext file's size and sha256 against the manifest and imports every
