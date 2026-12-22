@@ -51,6 +51,16 @@ def _run_with_blocked_resolver(home: Path, *args: str) -> subprocess.CompletedPr
     )
 
 
+@pytest.fixture(autouse=True)
+def direct_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A proxy named by IP address would skip the lookup these tests block."""
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    # With no proxy variable at all, macOS falls back to its system settings.
+    monkeypatch.setenv("NO_PROXY", "*")
+
+
 @pytest.fixture
 def signed_in_home(tmp_path: Path) -> Path:
     store = tmp_path / ".sibyl" / "auth.json"
