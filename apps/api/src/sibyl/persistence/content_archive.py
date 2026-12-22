@@ -1216,11 +1216,11 @@ def _prepare_content_source_integrity(payload, tables, organization_id):
                 "misled_count": 0,
                 **{str(key): value for key, value in row.items() if key != "id"},
             }
-            for field in ("created_at", "captured_at"):
-                if record[field] is None:
-                    record[field] = now
+            for name in ("created_at", "captured_at"):
+                if record[name] is None:
+                    record[name] = now
             record["uuid"] = str(row.get("uuid") or row.get("id") or "").strip()
-            for field in (
+            for name in (
                 "created_at",
                 "updated_at",
                 "captured_at",
@@ -1229,8 +1229,8 @@ def _prepare_content_source_integrity(payload, tables, organization_id):
                 "last_recalled_at",
                 "last_used_at",
             ):
-                if field in record:
-                    record[field] = _deserialize_value(record[field])
+                if name in record:
+                    record[name] = _deserialize_value(record[name])
             records.append(record)
         scope = (
             [organization_id]
