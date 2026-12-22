@@ -1076,6 +1076,52 @@ class TestCommand:
         assert (ECHO_REMOVED in stored(synced).values()) is not starts_with_rule
         assert outcomes["created"] == (1 if starts_with_rule else 0)
 
+    def test_a_sync_follows_a_session_between_codex_folders_like_a_full_run(
+        self, tmp_path: Path
+    ) -> None:
+        home = _codex_home(tmp_path)
+        full, synced = FakeServer(), FakeServer()
+        state_file = am.sync_state_path("team")
+
+        def check(step: str) -> dict[str, str]:
+            """Run both ways, and return the state of every copy of the session."""
+            assert self._run(tmp_path, synced.client(), "--sync").exit_code == 0, step
+            # The full run must not use or change what the sync recorded.
+            kept = state_file.read_bytes()
+            state_file.unlink()
+            assert self._run(tmp_path, full.client(), "--yes").exit_code == 0, step
+            state_file.write_bytes(kept)
+
+            def copies(server: FakeServer) -> dict[str, tuple[str, str]]:
+                return {
+                    key: (server.state(key), source["raw_content"])
+                    for key, source in server.sources.items()
+                }
+
+            assert copies(synced) == copies(full), step
+            return {key: state for key, (state, text) in copies(synced).items() if text == body}
+
+        body = "moved between folders"
+        moving = {"thread": "moving", "body": body}
+        config_store.update_context("team", sync_agent_memories=True)
+        new = _write_session(home, "memories_v2", "2026-10-20T08-00-00-mv01-moving", **moving)
+        [new_id] = check("only the new folder")
+        old = _write_session(home, "memories", "2026-10-20T08-00-00-mv02-moved", **moving)
+        states = check("the old folder appears")
+        assert states.pop(new_id) == "superseded"
+        [old_id] = states
+        assert states[old_id] == "active"
+        new.unlink()
+        check("the new copy is pruned")
+
+        # Another machine that holds only the new folder imported it again.
+        for server in (full, synced):
+            server.add(new_id, body)
+        _write_session(home, "memories_v2", new.stem, **moving)
+        assert check("the new copy returns") == {new_id: "superseded", old_id: "active"}
+        old.unlink()
+        check("the old copy is pruned")
+
     def test_the_import_never_buffers_writes_and_restores_the_client(self, tmp_path: Path) -> None:
         client = FakeServer().client()
         client.buffer_writes = True
