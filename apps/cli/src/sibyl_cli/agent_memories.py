@@ -26,20 +26,20 @@ requests at all.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import base64
 import hashlib
 import json
-import os
 import re
-import tempfile
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 import yaml
 
+from sibyl_cli.auth_store import auth_file_lock, write_auth_data
 from sibyl_cli.client import SibylClientError
 
 CLAUDE_CODE = "claude-code"
@@ -156,7 +156,6 @@ class ImportPlan:
     imports: list[PlannedImport] = field(default_factory=list)
     # Memories whose repository is pinned to another context, by context name.
     elsewhere: dict[str, int] = field(default_factory=dict)
-    elsewhere_memories: list[AgentMemory] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -166,6 +165,9 @@ class ImportResult:
     detail: str = ""
     # The server never answered, as opposed to answering with an error.
     unanswered: bool = False
+    # An earlier copy is still live beside this one, so a later run may have to
+    # replace it.
+    unfinished: bool = False
 
 
 def _humanize(name: str) -> str:
@@ -449,7 +451,6 @@ def build_plan(
             pinned = context_for_path(memory.repo)
             if pinned and pinned != target_context:
                 plan.elsewhere[pinned] = plan.elsewhere.get(pinned, 0) + 1
-                plan.elsewhere_memories.append(memory)
                 continue
             if not memory.personal:
                 linked = project_for_path(memory.repo)
@@ -691,6 +692,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
     try:
         existing = await _existing_source(client, item.source_id)
         earlier: list[str] = []
+        unfinished = False
         for start in item.replaces:
             current_id, current = await _current_copy(client, item, start)
             if current is None or current_id in (item.source_id, *earlier):
@@ -700,6 +702,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
                 earlier.append(current_id)
             elif existing is None:
                 return ImportResult(item, "kept", reason)
+            unfinished = unfinished or (bool(reason) and _live(current))
 
         if existing is None:
             if apply:
@@ -712,7 +715,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
             return ImportResult(item, "kept", reason)
         changed = str(existing["raw_content"]).strip() != memory.content.strip()
         if _state(existing) != "active" and earlier:
-            earlier = []
+            earlier, unfinished = [], True
         if apply:
             if changed:
                 await _correct(
@@ -726,7 +729,7 @@ async def import_one(client: Any, item: PlannedImport, *, apply: bool) -> Import
             for source_id in earlier:
                 await _supersede(client, source_id, item, _REPLACED_COPY)
         outcome: Outcome = "relinked" if earlier else "updated" if changed else "unchanged"
-        return ImportResult(item, outcome)
+        return ImportResult(item, outcome, unfinished=unfinished)
     except (SibylClientError, ValueError) as exc:
         unanswered = isinstance(exc, SibylClientError) and exc.status_code is None
         return ImportResult(item, "failed", str(exc), unanswered=unanswered)
@@ -803,23 +806,20 @@ def fingerprint(
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 
-# Outcomes after which the server holds exactly this file. A memory left
-# alone (retired, unreadable, another scope) is asked about again, so a
-# restore on the server is noticed.
-_SETTLED_OUTCOMES = frozenset({"created", "updated", "relinked", "unchanged"})
-
-
 @dataclass
 class SyncState:
     """What the last sync into one context settled, and for whom.
 
     ``server`` names the server and organization, ``owner`` the signed-in
     user; fingerprints recorded for another of either vouch for nothing.
+    ``saved`` changes with every save, so a run can tell that another came
+    between.
     """
 
     server: str = ""
     owner: str = ""
     files: dict[str, str] = field(default_factory=dict)
+    saved: str = ""
 
 
 @dataclass
@@ -852,22 +852,33 @@ class MemoryImport:
     def settled_fingerprints(self) -> dict[str, str]:
         """Fingerprints of every file the server now agrees with, by file key.
 
-        A preview that found a file new or changed proves nothing until the
-        write lands, so only applied results count for those.
+        A file found new or changed counts only once its write has landed, and
+        one left alone (retired, unreadable, another scope) never does, so a
+        restore on the server is noticed.
         """
-        applied = {result.item.source_id: result for result in self.results}
-        settled = [*self.settled, *self.plan.elsewhere_memories]
-        for result in self.preview:
-            final = applied.get(result.item.source_id)
-            if final is None and result.outcome in WRITE_OUTCOMES:
-                continue
-            if (final or result).outcome in _SETTLED_OUTCOMES:
-                settled.append(result.item.memory)
+        agreed = [result for result in self.preview if result.outcome == "unchanged"]
+        agreed += [
+            result for result in self.results if result.outcome in {"unchanged", *WRITE_OUTCOMES}
+        ]
+        settled = [
+            *self.settled,
+            *(result.item.memory for result in agreed if not result.unfinished),
+        ]
         return {
             memory.file_key: self.fingerprints[memory.file_key]
             for memory in settled
-            if memory.file_key in self.fingerprints and memory.file_key not in self.unresolved_links
+            if memory.file_key not in self.unresolved_links
         }
+
+
+def _login_user(token: object) -> str:
+    """The user a login token names, or nothing for a key that names nobody."""
+    try:
+        claims = str(token).split(".")[1]
+        padded = claims + "=" * (-len(claims) % 4)
+        return str(json.loads(base64.urlsafe_b64decode(padded))["sub"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return ""
 
 
 async def plan_memory_import(
@@ -885,7 +896,8 @@ async def plan_memory_import(
 
     With ``synced`` (the state an earlier sync recorded), files whose
     fingerprint still matches are settled locally and never reach the server.
-    When the server says someone else is signed in now, nothing is settled.
+    When someone else is signed in now, nothing is settled. The login itself
+    usually says who that is, and otherwise the server is asked.
     """
     from sibyl_cli import config_store
     from sibyl_cli.project_refs import list_accessible_projects
@@ -925,14 +937,14 @@ async def plan_memory_import(
     changed = [memory for memory in found.memories if memory.file_key not in settled_keys]
     known: set[str] = set()
     owner = synced.owner if synced is not None else ""
-    if any(routes_here(memory) for memory in changed):
+    if (settled and _login_user(client.auth_token) != owner) or any(map(routes_here, changed)):
         me = await client._request("GET", "/auth/me", _replay_pending=False)
         user = me.get("user") if isinstance(me, dict) else None
         owner = str(user.get("id") or "") if isinstance(user, dict) else ""
         if not owner:
             msg = "could not tell who is signed in; run sibyl auth login"
             raise ValueError(msg)
-        if synced is not None and synced.owner and synced.owner != owner:
+        if synced is not None and synced.owner != owner:
             settled, changed = [], list(found.memories)
         projects = await list_accessible_projects(client, limit=500)
         known = {str(project["id"]) for project in projects if project.get("id")}
@@ -995,30 +1007,24 @@ def load_synced(context: str, server: str) -> SyncState:
             if isinstance(files, dict)
             else {}
         ),
+        saved=str(data.get("saved") or ""),
     )
 
 
-def save_synced(context: str, state: SyncState) -> None:
-    """Record newly settled fingerprints in the context's sync state.
+def save_synced(context: str, state: SyncState) -> SyncState:
+    """Replace the context's sync record, and return it as saved.
 
-    They merge into what is there when it was recorded for the same server
-    and owner, and replace it otherwise. Sweeps from parallel sessions can
-    interleave here; one that loses the race only drops fingerprints, which
-    costs the next sweep a server check.
+    When another run saved since ``state`` was read, what this one learned may
+    be out of date, so only what both agree on stays. Losing that race costs
+    the next sync a server check and never vouches for a file wrongly.
     """
     path = sync_state_path(context)
-    current = load_synced(context, state.server)
-    files = state.files
-    if current.owner == state.owner:
-        files = {**current.files, **state.files}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"server": state.server, "owner": state.owner, "files": files}
-    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(payload, file, sort_keys=True)
-        os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary)
-        raise
+    with auth_file_lock(path):
+        current = load_synced(context, state.server)
+        files = state.files
+        if current.saved != state.saved:
+            theirs = current.files if current.owner == state.owner else {}
+            files = dict(files.items() & theirs.items())
+        state = replace(state, files=files, saved=uuid4().hex)
+        write_auth_data(asdict(state), path)
+    return state

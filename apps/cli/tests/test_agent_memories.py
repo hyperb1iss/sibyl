@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import errno
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1045,12 +1047,15 @@ class TestCommand:
         feedback: str = CLAUDE_FEEDBACK,
         pins: dict[str, str] | None = None,
         owner: str = OWNER,
+        token: str | None = None,
         json_out: bool = True,
     ) -> Any:
         claude_home, _ = _claude_home(tmp_path, feedback=feedback)
         codex_home = _codex_home(tmp_path)
         client.explore = AsyncMock(return_value={"entities": [{"id": "project_1"}]})
         client._request = AsyncMock(return_value={"user": {"id": owner}})
+        claims = base64.urlsafe_b64encode(json.dumps({"sub": owner}).encode()).decode()
+        client.auth_token = token or f"header.{claims.rstrip('=')}.signature"
         with (
             patch("sibyl_cli.ingest.get_client", return_value=_FakeClientContext(client)),
             patch("sibyl_cli.ingest.resolve_client_context_name", return_value="team"),
@@ -1159,6 +1164,70 @@ class TestCommand:
                     source["lifecycle"] = {"state": "active"}
         old()
         assert check("the old copy is back on the server") == ["active", "superseded"]
+
+    def test_an_edit_whose_reply_was_lost_is_checked_again(self, tmp_path: Path) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        client = server.client()
+        revise = client.correct_memory.side_effect
+        during_write: list[int] = []
+
+        async def lose_the_reply(source_id: str, **kwargs: Any) -> None:
+            during_write.append(len(am.load_synced("team", SERVER).files))
+            await revise(source_id, **kwargs)
+            raise TIMED_OUT
+
+        client.correct_memory = AsyncMock(side_effect=lose_the_reply)
+        edited = CLAUDE_FEEDBACK + "\nAlso the bench.\n"
+        assert self._run(tmp_path, client, "--sync", feedback=edited).exit_code == 1
+        # A process killed here must not leave the old fingerprint behind either.
+        assert during_write == [2]
+
+        assert self._run(tmp_path, server.client(), "--sync").exit_code == 0
+        assert not any("bench" in source["raw_content"] for source in server.sources.values())
+
+    @pytest.mark.parametrize("contested", ["project_1", "unlinked"])
+    def test_a_contested_copy_with_another_still_live_is_checked_again(
+        self, tmp_path: Path, contested: str
+    ) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        [attached] = [key for key in server.sources if "claude" in key]
+        unattached = attached.replace(":project_1", ":unlinked")
+        server.add(unattached, "earlier")
+        disputed = server.sources[attached.replace("project_1", contested)]
+        disputed["lifecycle"] = {"state": "contested"}
+        assert self._run(tmp_path, server.client(), "--yes").exit_code == 0
+        disputed["lifecycle"] = {"state": "active"}
+        assert self._run(tmp_path, server.client(), "--sync").exit_code == 0
+        assert server.state(unattached) == "superseded"
+
+    def test_the_record_covers_only_the_files_the_last_run_saw(self, tmp_path: Path) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        assert len(am.load_synced("team", SERVER).files) == 3
+        assert self._run(tmp_path, server.client(), "--yes", "--from", "codex").exit_code == 0
+        assert len(am.load_synced("team", SERVER).files) == 2
+
+    def test_a_run_that_lost_a_race_records_only_what_the_other_agrees_on(
+        self, tmp_path: Path
+    ) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        recorded = am.load_synced("team", SERVER)
+        _, *agreed = sorted(recorded.files)
+        client = server.client()
+        blame = client.memory_blame.side_effect
+
+        async def race(source_id: str) -> dict[str, Any]:
+            # Another run is about to write one of these files.
+            files = {key: recorded.files[key] for key in agreed}
+            am.save_synced("team", replace(am.load_synced("team", SERVER), files=files))
+            return await blame(source_id)
+
+        client.memory_blame = AsyncMock(side_effect=race)
+        assert self._run(tmp_path, client, "--yes").exit_code == 0
+        assert sorted(am.load_synced("team", SERVER).files) == agreed
 
     def test_the_import_never_buffers_writes_and_restores_the_client(self, tmp_path: Path) -> None:
         client = FakeServer().client()
@@ -1294,14 +1363,28 @@ class TestCommand:
         assert _payload(result.output)["outcomes"]["created"] == 3
         assert moved.records == 3
 
-    def test_another_user_signed_in_checks_every_file_again(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("token", [None, "sk_live_opaque"], ids=["login", "API key"])
+    @pytest.mark.parametrize("feedback", [CLAUDE_FEEDBACK, CLAUDE_FEEDBACK + "\nMore.\n"])
+    def test_another_user_signed_in_checks_every_file_again(
+        self, tmp_path: Path, feedback: str, token: str | None
+    ) -> None:
         server = FakeServer()
         assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
-        edited = CLAUDE_FEEDBACK + "\nAlso the bench.\n"
-        result = self._run(tmp_path, server.client(), "--sync", feedback=edited, owner="user-2")
+        result = self._run(
+            tmp_path, server.client(), "--sync", feedback=feedback, owner="user-2", token=token
+        )
         assert result.exit_code == 0, result.output
         assert _payload(result.output)["outcomes"]["created"] == 3
         assert server.records == 6
+
+    def test_a_key_that_names_nobody_has_the_server_say_whose_it_is(self, tmp_path: Path) -> None:
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        client = server.client()
+        result = self._run(tmp_path, client, "--sync", token="sk_live_opaque")
+        assert _payload(result.output)["outcomes"]["unchanged"] == 3
+        assert [call.args for call in client._request.await_args_list] == [("GET", "/auth/me")]
+        client.memory_blame.assert_not_awaited()
 
     def test_a_sync_cut_off_partway_writes_nothing_and_keeps_what_it_settled(
         self, tmp_path: Path
@@ -1351,6 +1434,26 @@ class TestCommand:
         # Someone watching hears why the next sync will take longer.
         assert by_hand.exit_code == 0, by_hand.output
         assert "Could not save what was synced (Read-only file system)" in by_hand.output
+
+    @pytest.mark.parametrize("mode", ["--sync", "--yes"])
+    def test_a_record_that_cannot_be_updated_is_never_left_wrong(
+        self, tmp_path: Path, mode: str
+    ) -> None:
+        # Writing an edit while the record still vouches for the old text would
+        # make a later sync skip the file once the edit is taken back.
+        server = FakeServer()
+        assert self._run(tmp_path, server.client(), "--yes", "--keep-synced").exit_code == 0
+        before = json.dumps(server.sources)
+        edited = CLAUDE_FEEDBACK + "\nAlso the bench.\n"
+        with patch.object(am, "save_synced", side_effect=READ_ONLY):
+            quiet = self._run(tmp_path, server.client(), mode)
+            result = self._run(tmp_path, server.client(), mode, feedback=edited, json_out=False)
+        assert quiet.exit_code == 0, quiet.output
+        assert result.exit_code == 1
+        assert "nothing was imported" in " ".join(result.output.split())
+        assert json.dumps(server.sources) == before
+        assert self._run(tmp_path, server.client(), "--sync", feedback=edited).exit_code == 0
+        assert any("bench" in source["raw_content"] for source in server.sources.values())
 
     def test_keep_synced_in_a_read_only_home_says_so_in_one_line(self, tmp_path: Path) -> None:
         with patch.object(config_store, "update_context", side_effect=READ_ONLY):

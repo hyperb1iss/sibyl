@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -267,12 +268,14 @@ async def run_memory_import(
     Returns None when nothing was found. ``confirm`` returning False stops
     after the preview. With ``sync``, files unchanged since the last recorded
     run are settled without asking the server; with ``record``, the files the
-    server now agrees with are recorded for the next sync.
+    server now agrees with are recorded for the next sync. A file about to be
+    written leaves the record first, so an unconfirmed write is checked again.
     """
     claude_home, claude_config, codex_home = agent_memory_paths(claude_dir, codex_dir)
     target = context_name or resolve_client_context_name()
     context = config_store.get_context(target) if target else None
     server = f"{context.server_url}|{context.org_slug or ''}" if context else ""
+    synced = agent_memories.load_synced(target, server) if target and context else None
     async with get_client(context_name) as client:
         # Clients are cached per context, so restore buffering for whatever
         # else this process sends.
@@ -287,26 +290,29 @@ async def run_memory_import(
                 codex_home=codex_home,
                 target_context=target,
                 share=share,
-                synced=agent_memories.load_synced(context.name, server)
-                if sync and context
-                else None,
+                synced=synced if sync else None,
             )
             if not job.discovery.memories:
                 return None
-            if job.pending and confirm(job):
-                await agent_memories.apply_memory_import(client, job)
-            if record and context:
+
+            def save() -> None:
+                nonlocal synced
+                if not record or not target or synced is None:
+                    return
+                state = replace(synced, owner=job.owner, files=job.settled_fingerprints())
                 try:
-                    agent_memories.save_synced(
-                        context.name,
-                        agent_memories.SyncState(
-                            server=server, owner=job.owner, files=job.settled_fingerprints()
-                        ),
-                    )
+                    synced = agent_memories.save_synced(target, state)
                 except OSError as exc:
-                    # The import itself is done. Without the record, the next
-                    # sync only has to ask about these files again.
                     job.unrecorded = exc.strerror or str(exc)
+
+            if job.pending and confirm(job):
+                save()
+                if job.unrecorded and target and agent_memories.load_synced(target, server).files:
+                    path = agent_memories.sync_state_path(target)
+                    msg = f"Cannot update {path} ({job.unrecorded}), so nothing was imported"
+                    raise ValueError(msg)
+                await agent_memories.apply_memory_import(client, job)
+            save()
             return job
         finally:
             client.buffer_writes = buffering
