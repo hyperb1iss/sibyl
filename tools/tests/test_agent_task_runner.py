@@ -268,6 +268,32 @@ def test_timeout_terminates_child_before_snapshot(experiment):
     assert not (output / "checker-workspace/late-child.txt").exists()
 
 
+def test_stopping_a_group_that_already_exited_is_not_an_error():
+    """macOS refuses to signal a group whose members exited but were not reaped."""
+    process = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
+    try:
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        runner._signal_group(process.pid, signal.SIGKILL)
+    finally:
+        process.wait()
+
+
+def test_a_refused_signal_to_a_live_group_is_reported(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+
+    def refuse(_group: int, _signal: int) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(runner.os, "killpg", refuse)
+            with pytest.raises(PermissionError):
+                runner._signal_group(process.pid, signal.SIGKILL)
+    finally:
+        process.kill()
+        process.wait()
+
+
 @pytest.mark.parametrize(
     "filename",
     ["baseline.txt", "controller.py", "checker.py", "memory.txt", "prompt.txt", "lock.json"],
