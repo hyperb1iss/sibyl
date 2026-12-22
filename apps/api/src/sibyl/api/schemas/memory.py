@@ -469,6 +469,7 @@ class AgentMemoryListResponse(BaseModel):
     """The caller's own imports of coding agents' memory files."""
 
     user_id: str = Field(..., description="Caller, who owns every listed copy")
+    organization_id: str = Field(..., description="Organization the caller is signed in to")
     copies: list[AgentMemoryCopy] = Field(default_factory=list)
 
 

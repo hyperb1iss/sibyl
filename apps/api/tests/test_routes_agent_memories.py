@@ -141,6 +141,7 @@ async def test_a_copy_is_described_without_its_text(server) -> None:
 
     assert listing == {
         "user_id": ME,
+        "organization_id": ORG,
         "copies": [
             {
                 "id": memory.id,

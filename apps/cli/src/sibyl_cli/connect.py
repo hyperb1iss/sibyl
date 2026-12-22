@@ -357,7 +357,7 @@ def import_memories(ctx: config_store.Context, *, yes: bool, choice: bool | None
     if counts["failed"]:
         return Step("Memories", False, f"{detail}, {counts['failed']} failed; {later}")
     try:
-        kept = config_store.set_agent_memory_sync(target.name, target.destination)
+        kept = config_store.set_agent_memory_sync(target.name, target.destination, job.account)
     except (OSError, ValueError) as exc:
         reason = getattr(exc, "strerror", None) or exc
         return Step("Memories", False, f"{detail}; cannot keep them in sync: {reason}")

@@ -205,7 +205,7 @@ async def list_agent_memories(
         policy_reason="own_imports",
         details={"result_count": len(copies)},
     )
-    return AgentMemoryListResponse(user_id=principal_id, copies=copies)
+    return AgentMemoryListResponse(user_id=principal_id, organization_id=str(org.id), copies=copies)
 
 
 @router.get(

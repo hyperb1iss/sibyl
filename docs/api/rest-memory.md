@@ -400,6 +400,7 @@ organization:
 ```json
 {
   "user_id": "8c1f...",
+  "organization_id": "b7e2...",
   "copies": [
     {
       "id": "5fa59b2f-...",

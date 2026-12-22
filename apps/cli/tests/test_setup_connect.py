@@ -776,6 +776,7 @@ def _imported_job() -> agent_memories.MemoryImport:
     return agent_memories.MemoryImport(
         discovery=agent_memories.Discovery(memories=[memory]),
         plan=agent_memories.ImportPlan(imports=[item]),
+        account="ada in org-1",
     )
 
 
@@ -814,6 +815,9 @@ def test_setup_import_memories_imports_into_the_new_context(
     [context] = [call["context"] for call in calls]
     assert isinstance(context, config_store.Context)
     assert (context.name, context.server_url) == ("sibyl.example.com", SERVER)
+    stored = config_store.get_context("sibyl.example.com")
+    assert stored is not None
+    assert stored.syncs_agent_memories_as("ada in org-1")
     assert calls[0]["share"] is False
     assert "1 imported, 0 already there" in _flat(result.output)
 

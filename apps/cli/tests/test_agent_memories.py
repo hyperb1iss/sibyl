@@ -347,6 +347,7 @@ class FakeServer:
 
     def __init__(self) -> None:
         self.user = OWNER
+        self.organization = "org-1"
         self.rows: dict[str, Row] = {}
         self.projects = ["project_1", "project_2", "project_3"]
         self.receipts: dict[tuple[str, str], tuple[str, str]] = {}
@@ -408,7 +409,11 @@ class FakeServer:
         async def list_agent_memories() -> dict[str, Any]:
             await asyncio.sleep(0)
             copies = [self._describe(row) for row in self.rows.values() if row.user == user]
-            return {"user_id": user, "copies": copies}
+            return {
+                "user_id": user,
+                "organization_id": self.organization,
+                "copies": copies,
+            }
 
         async def remember_raw_memory(**kwargs: Any) -> dict[str, Any]:
             await asyncio.sleep(0)
@@ -590,7 +595,8 @@ class Machine:
 def machine(tmp_path: Path) -> Iterator[Machine]:
     with patch.object(config_store, "config_dir", return_value=tmp_path / ".sibyl"):
         config_store.create_context("team", "https://sibyl.example.com")
-        assert config_store.set_agent_memory_sync("team", "https://sibyl.example.com")
+        account = f"{OWNER} in org-1"
+        assert config_store.set_agent_memory_sync("team", "https://sibyl.example.com", account)
         yield Machine(tmp_path)
 
 
@@ -932,12 +938,12 @@ class TestOneCopyPerFile:
 
     def test_another_person_or_organization_starts_from_nothing(self, machine: Machine) -> None:
         machine.note()
-        machine.run("--sync")
+        machine.run()
         machine.server.user = "user-2"
-        assert machine.run("--sync") == {"created": 1}
+        assert machine.run() == {"created": 1}
         assert [row.user for row in machine.server.active()] == [OWNER, "user-2"]
         machine.server = FakeServer()
-        assert machine.run("--sync") == {"created": 1}
+        assert machine.run() == {"created": 1}
 
 
 def _source_id(machine: Machine, project: str | None) -> str:
@@ -1766,15 +1772,30 @@ class TestCommand:
         assert machine.invoke("--sync").exit_code == 0
         assert machine.client.method_calls == []
 
-    def test_a_token_in_the_environment_receives_nothing_it_was_not_agreed_for(
-        self, machine: Machine, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("signed_in_as", "value"), [("user", "a-bot"), ("organization", "org-2")]
+    )
+    def test_a_sync_writes_nothing_to_an_account_that_never_agreed(
+        self, machine: Machine, signed_in_as: str, value: str
     ) -> None:
-        monkeypatch.setenv("SIBYL_AUTH_TOKEN", "sk_live_of_a_bot")
-        assert machine.invoke("--sync").exit_code == 0
-        assert machine.client.method_calls == []
+        # Another login or token, which the context does not show.
+        setattr(machine.server, signed_in_as, value)
+        result = machine.invoke("--sync")
+        assert (result.exit_code, result.stdout) == (0, "")
+        assert machine.server.writes == []
         machine.run("--keep-synced")
         machine.note("new", name="later")
-        assert machine.run("--sync") == {"created": 1, "unchanged": 3}
+        assert machine.invoke("--sync").exit_code == 0
+        assert len(machine.server.rows) == 4
+
+    def test_a_sync_needs_something_to_agree_to(self, machine: Machine) -> None:
+        config_store.set_agent_memory_sync("team", None)
+        shutil.rmtree(machine.claude)
+        shutil.rmtree(machine.codex)
+        result = machine.invoke("--keep-synced")
+        assert result.exit_code == 1
+        assert "The sync stays off until there is something to import" in result.stderr
+        assert not _syncs()
 
     def test_agreeing_to_one_server_never_syncs_the_context_to_another(
         self, machine: Machine

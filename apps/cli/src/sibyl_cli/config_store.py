@@ -9,7 +9,6 @@ organization, and default project settings.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 import tempfile
@@ -57,28 +56,29 @@ class Context:
     org_slug: str | None = None  # None = auto-pick first/only org
     default_project: str | None = None
     insecure: bool = False  # Skip SSL verification (for self-signed certs)
-    # Where session-start hooks may send new and changed agent memory files. It
-    # names the destination, because agreeing to one server and organization
-    # says nothing about the next one this context points at.
+    # Where session-start hooks may send new and changed agent memory files: a
+    # destination, and the account the server named there. Agreeing to one says
+    # nothing about the next one this context reaches.
     sync_agent_memories_to: str | None = None
 
     @property
     def destination(self) -> str:
-        """The server, organization and account that commands here reach.
-
-        A token in the environment decides the account and the organization by
-        itself, so each one is a destination of its own.
-        """
+        """The server and organization this context names."""
         server = self.server_url.rstrip("/")
-        place = f"{self.org_slug} at {server}" if self.org_slug else server
-        token = os.environ.get("SIBYL_AUTH_TOKEN", "").strip()
-        if not token:
-            return place
-        return f"{place} with token {hashlib.sha256(token.encode()).hexdigest()[:12]}"
+        return f"{self.org_slug} at {server}" if self.org_slug else server
 
     @property
     def syncs_agent_memories(self) -> bool:
-        return self.sync_agent_memories_to == self.destination
+        """Whether a sync was agreed to for this destination, by some account."""
+        return (self.sync_agent_memories_to or "").startswith(f"{self.destination} as ")
+
+    def syncs_agent_memories_as(self, account: str) -> bool:
+        """Whether it was agreed to for this account, which only the server knows.
+
+        A stored login can be replaced and SIBYL_AUTH_TOKEN overrides it, and
+        neither shows in the context.
+        """
+        return self.sync_agent_memories_to == f"{self.destination} as {account}"
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict for TOML storage."""
@@ -1100,11 +1100,12 @@ def update_context(
     return updated
 
 
-def set_agent_memory_sync(name: str, destination: str | None) -> bool:
+def set_agent_memory_sync(name: str, destination: str | None, account: str = "") -> bool:
     """Keep agent memories in sync with ``destination``, or stop with None.
 
-    The destination is the one the person agreed to. Returns False, and leaves
-    the setting alone, when the context points somewhere else by now.
+    The destination and the account are the ones the person agreed to. Returns
+    False, and leaves the setting alone, when the context points somewhere else
+    by now.
 
     Raises:
         ValueError: If context doesn't exist.
@@ -1117,7 +1118,7 @@ def set_agent_memory_sync(name: str, destination: str | None) -> bool:
         if destination and Context.from_dict(name, contexts[name]).destination != destination:
             return False
         if destination:
-            contexts[name]["sync_agent_memories_to"] = destination
+            contexts[name]["sync_agent_memories_to"] = f"{destination} as {account}"
         else:
             contexts[name].pop("sync_agent_memories_to", None)
         return True

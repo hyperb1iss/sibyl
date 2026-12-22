@@ -294,9 +294,9 @@ async def run_memory_import(
             client.buffer_writes = buffering
 
 
-def _save_sync_setting(context_name: str, destination: str | None) -> bool:
+def _save_sync_setting(context_name: str, destination: str | None, account: str = "") -> bool:
     try:
-        return config_store.set_agent_memory_sync(context_name, destination)
+        return config_store.set_agent_memory_sync(context_name, destination, account)
     except (OSError, ValueError) as exc:
         path = escape(str(config_store.config_path()))
         reason = getattr(exc, "strerror", None) or str(exc)
@@ -406,8 +406,9 @@ def ingest_memories(
     def confirm(job: agent_memories.MemoryImport) -> bool:
         if dry_run:
             return False
-        if sync:
-            return True
+        if sync and not keep_synced:
+            # Nobody is asked here, so the account has to be the one agreed to.
+            return context is not None and context.syncs_agent_memories_as(job.account)
         if yes or json_out or not (sys.stdin.isatty() and sys.stdout.isatty()):
             return True
         _print_memory_summary(job, title="Agent Memories (preview)")
@@ -458,14 +459,19 @@ def ingest_memories(
         # Declining the import declines keeping it in sync too.
         declined = job is not None and bool(job.pending) and not job.results
         if keep_synced and context and not dry_run and not declined:
-            # The destination these memories went to, whatever the context
-            # points at by now.
-            if not _save_sync_setting(context.name, context.destination):
+            # Where these memories went, whatever the context points at by now.
+            if job is None:
+                refused = "The sync stays off until there is something to import"
+            elif not _save_sync_setting(context.name, context.destination, job.account):
+                refused = (
+                    f"Context '{escape(context.name)}' points somewhere else now, "
+                    "so its agent memories do not sync"
+                )
+            else:
+                refused = ""
+            if refused:
                 if not quiet:
-                    err_console.print(
-                        f"[{ERROR_RED}]✗[/{ERROR_RED}] Context '{escape(context.name)}' points "
-                        "somewhere else now, so its agent memories do not sync"
-                    )
+                    err_console.print(f"[{ERROR_RED}]✗[/{ERROR_RED}] {refused}")
                 raise typer.Exit(1)
             if not json_out and not quiet:
                 if doctor.session_hook_ready():

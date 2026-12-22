@@ -75,7 +75,8 @@ them with the files on this machine, and sends only what differs. Running it aga
 - A memory you took out of recall in Sibyl (deleted, archived, contested, superseded by something
   else, hidden, sensitive or redacted) is left as it is, and so is one shared more widely than this
   import. Nothing new is created beside it, even when the file changes. The summary counts these as
-  left alone; restore the memory in Sibyl to have the import follow its file again.
+  left alone. Restore a retired memory in Sibyl to have the import follow its file again. Restoring
+  does not change who can see a memory, so one shared more widely stays left alone.
 
 The import needs a server that can list these memories. An older one gets a single line saying to
 update it, and nothing is written. If four writes get no answer, or your sign-in is rejected or
@@ -96,9 +97,9 @@ agents. It is the same import, private to you, without output, and only for cont
 memories in sync. `--no-keep-synced` turns the sync off without importing anything.
 
 The sync follows the context each session's directory resolves to, so a repository pinned to a
-context that does not keep memories in sync never syncs. You agree to one server and organization:
-while a context points at another one, nothing syncs until you run `--keep-synced` there. A token in
-`SIBYL_AUTH_TOKEN` can belong to another account, so it needs its own `--keep-synced` too.
+context that does not keep memories in sync never syncs. You agree to one server, organization and
+account. When a context reaches another one, through a new address, another login or a token in
+`SIBYL_AUTH_TOKEN`, nothing syncs until you run `--keep-synced` there.
 
 The session hook comes from [`sibyl setup`](./setup.md). When it is missing or from an older
 version, `--keep-synced` says so; run setup again to install the current one.

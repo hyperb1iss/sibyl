@@ -178,6 +178,8 @@ class Stored:
 
     owner: str
     copies: tuple[StoredCopy, ...] = ()
+    # Who the server says is asking, and in which organization.
+    account: str = ""
 
     def of(self, memory: AgentMemory) -> tuple[StoredCopy, ...]:
         return tuple(copy for copy in self.copies if copy.came_from(memory))
@@ -549,6 +551,7 @@ async def read_stored(client: Any) -> Stored:
         raise
     return Stored(
         owner=listing["user_id"],
+        account=f"{listing['user_id']} in {listing['organization_id']}",
         copies=tuple(
             StoredCopy(
                 id=copy["id"],
@@ -752,6 +755,7 @@ class MemoryImport:
     discovery: Discovery
     plan: ImportPlan
     results: list[PlannedImport] = field(default_factory=list)
+    account: str = ""
 
     @property
     def pending(self) -> list[PlannedImport]:
@@ -798,7 +802,7 @@ async def plan_memory_import(
         project_for_path=config_store.resolve_project_for_path,
         context_for_path=config_store.resolve_context_for_path,
     )
-    return MemoryImport(discovery=found, plan=plan)
+    return MemoryImport(discovery=found, plan=plan, account=stored.account)
 
 
 async def apply_memory_import(client: Any, job: MemoryImport) -> MemoryImport:
