@@ -59,7 +59,8 @@ helm template sibyl charts/sibyl -n sibyl -f values-enterprise.yaml
 helm template sibyl-surrealdb charts/surrealdb -n sibyl -f values-surrealdb.yaml
 ```
 
-Install SurrealDB first when using the wrapper chart:
+Install SurrealDB first when using the wrapper chart. Its values file must set the root login; copy
+[the example in the Kubernetes guide](../deployment/kubernetes.md#install-surrealdb-with-the-chart):
 
 ```bash
 helm upgrade --install sibyl-surrealdb charts/surrealdb \
