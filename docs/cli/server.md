@@ -70,8 +70,11 @@ settings and secrets. It asks first, unless you pass `--yes`.
 ::: warning Update the CLI before you stop a server from 1.6 or earlier
 
 Those releases kept the nightly backups inside the API container, and their `sibyl down` deletes
-them with it. From 1.7 on, `sibyl up`, `sibyl down` and `sibyl docker upgrade` first move them to
-the Docker volume `sibyl_files`.
+them with it. From 1.7 on, the CLI copies such backups to a `backups` folder beside the server's
+settings before it stops or replaces a container, and prints the path: `~/.sibyl/local/backups` for
+most servers from 1.6, otherwise `~/.sibyl/docker/backups`. The web app still lists these backups
+but can no longer download them, so take the files from the folder. New ones are in the Docker
+volume `sibyl_files`.
 
 :::
 
