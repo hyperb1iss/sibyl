@@ -4,6 +4,7 @@ import { RelativeTime } from '@/components/net/net-primitives';
 import type { RawCapture } from '@/lib/api/memory';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useEntity } from '@/lib/hooks/graph';
+import { useOrgRole } from '@/lib/permissions';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
@@ -15,9 +16,12 @@ import {
   textAfterTitle,
   utcTime,
 } from './memory-words';
+import { SourceCorrectionDialog } from './source-correction-dialog';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate';
+
+const RAW_NOTE = 'raw_memory';
 
 const STATE_WORDS: Record<string, string> = {
   archived: 'archived',
@@ -47,10 +51,17 @@ export function CaptureArticle({
   const state = STATE_WORDS[capture.review_state];
   const outcome = capture.metadata.autonomy_outcome;
   const automation = typeof outcome === 'string' ? AUTOMATION[outcome] : undefined;
-  // What a memory was saved from is often a copy only its writer sees. The
-  // memory knows the note that agents recall, and that's the one to correct.
-  const { data: memory, isLoading: finding } = useEntity(capture.entity_id ?? '');
-  const note = (!capture.content_redacted && noteBehind(memory)) || capture.id;
+  // This is often a copy that only its writer sees. While its memory exists,
+  // correct the note the memory names, because that is what agents recall. A
+  // memory without one is the thing to delete, and its own page does that.
+  const {
+    data: memory,
+    isLoading: finding,
+    isError: gone,
+  } = useEntity(capture.entity_type === RAW_NOTE ? '' : (capture.entity_id ?? ''));
+  const note = memory && !capture.content_redacted ? noteBehind(memory) : capture.id;
+  const role = useOrgRole();
+  const mayInspect = role === 'owner' || role === 'admin';
 
   return (
     <article className="flex min-h-full flex-col gap-1">
@@ -88,14 +99,25 @@ export function CaptureArticle({
         </dl>
         {automation && <p className="text-lg font-semibold">{automation}</p>}
         <div className="flex flex-wrap gap-1">
-          {capture.entity_id && !capture.content_redacted && (
+          {capture.entity_id && !capture.content_redacted && !gone && (
             <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
               open the memory it became
             </Link>
           )}
-          {!finding && (
-            <Link href={`/memory/sources/${encodeURIComponent(note)}`} className={ACTION}>
-              {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
+          {!finding && note && !capture.content_redacted && (
+            <SourceCorrectionDialog
+              sourceId={note}
+              copied={note !== capture.id}
+              label={captureTitle(capture)}
+              className={ACTION}
+            />
+          )}
+          {mayInspect && (
+            <Link
+              href={`/memory/sources/${encodeURIComponent(note ?? capture.id)}`}
+              className={ACTION}
+            >
+              {capture.content_redacted ? 'see what happened' : 'its history'}
             </Link>
           )}
         </div>

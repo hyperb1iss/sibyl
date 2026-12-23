@@ -253,7 +253,9 @@ export function SourceInspectPanel({
           </dl>
           <div>
             <SourceCorrectionDialog
-              source={source}
+              sourceId={source.id}
+              lifecycle={source.lifecycle}
+              copied={Boolean(source.metadata.projected_capture_id)}
               label={title || source.source_id}
               onApplied={() => void refetch()}
               className={ACTION}

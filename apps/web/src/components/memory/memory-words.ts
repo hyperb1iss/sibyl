@@ -106,7 +106,7 @@ export function captureFill(
     : getEntityFill(captureKind(capture));
 }
 
-/** The note a memory was saved from. Agents recall that too, so it's where a memory is deleted. */
+/** The note a memory was saved from. Agents recall that too, so deleting a memory means deleting it. */
 export function noteBehind(memory: Entity | undefined): string | null {
   const id = memory?.metadata?.raw_memory_id;
   return typeof id === 'string' && id ? id : null;

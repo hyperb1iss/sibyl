@@ -429,11 +429,14 @@ POST /api/memory/inspect/{source_id}/corrections
 | `hide`           | Keeps it out of searches                                                                     |
 | `mark_sensitive` | Flags it as sensitive                                                                        |
 | `restore`        | Brings back a memory that an earlier correction retired                                      |
-| `redact`         | Hides the text from everyone. The server keeps it, and `restore` brings it back              |
+| `redact`         | Hides the text. The server keeps it, and `restore` brings it back                            |
 | `delete`         | Takes it out of recall and hides the text. The server keeps it, and `restore` brings it back |
 
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.
+
+Whoever saved the memory with the CLI has a private copy, which `redact` and `delete` do not reach.
+See [Captures](./rest-entities.md#captures).
 
 **Response** (`200`):
 

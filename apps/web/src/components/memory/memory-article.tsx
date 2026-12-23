@@ -11,7 +11,9 @@ import type { Entity } from '@/lib/api';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks';
 import { descriptionRepeatsContent, editedWords, memoryText } from '@/lib/memory-text';
+import { COPY_IS_LEFT } from './correction-actions';
 import { noteBehind } from './memory-words';
+import { SourceCorrectionDialog } from './source-correction-dialog';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
@@ -23,10 +25,12 @@ function Edit({
   memory,
   onDone,
   onDelete,
+  onCorrected,
 }: {
   memory: Entity;
   onDone: () => void;
   onDelete: () => void;
+  onCorrected: () => void;
 }) {
   const id = useId();
   const note = noteBehind(memory);
@@ -107,12 +111,14 @@ function Edit({
           cancel
         </button>
         {note ? (
-          <Link
-            href={`/memory/sources/${encodeURIComponent(note)}`}
+          <SourceCorrectionDialog
+            sourceId={note}
+            copied
+            label={memory.name}
+            trigger="delete or hide it"
+            onApplied={onCorrected}
             className={`${ACTION} ml-auto`}
-          >
-            delete or hide it
-          </Link>
+          />
         ) : (
           <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
             delete this memory
@@ -188,6 +194,7 @@ export function MemoryArticle({
               editButton.current?.focus();
             }}
             onDelete={() => setConfirming(true)}
+            onCorrected={onDeleted}
           />
         ) : (
           <>
@@ -257,7 +264,7 @@ export function MemoryArticle({
         open={confirming}
         onOpenChange={setConfirming}
         title="Delete this memory?"
-        description="Every agent on the team forgets it. This can't be undone."
+        description={`Every agent on the team forgets it, and that can't be undone. ${COPY_IS_LEFT}`}
         confirmLabel="Delete"
         variant="danger"
         loading={remove.isPending}

@@ -58,8 +58,10 @@ const REFUSALS: Record<string, string> = {
   replacement_source_self_reference: 'That is this same note. Name the other one.',
 };
 
+export const COPY_IS_LEFT = 'Whoever saved it may still have a private copy in captures.';
+
 /** What a correction would do, one sentence per effect. */
-export function previewSentences(preview: MemoryCorrectionResponse): string[] {
+export function previewSentences(preview: MemoryCorrectionResponse, copied = false): string[] {
   if (!preview.allowed) {
     return [REFUSALS[preview.reason] ?? "You don't have the rights to change this note."];
   }
@@ -71,6 +73,7 @@ export function previewSentences(preview: MemoryCorrectionResponse): string[] {
     alsoTouched > 0
       ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
+    copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
     preview.reversible ? 'You can bring it back later.' : "This can't be undone.",
   ].filter(Boolean);
 }

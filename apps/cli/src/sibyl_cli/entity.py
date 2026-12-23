@@ -259,7 +259,11 @@ def delete_entity(
     _yes: Annotated[bool, typer.Option("--yes", "-y", hidden=True)] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Delete an entity."""
+    """Delete an entity from the graph.
+
+    Agents still recall the note a memory was saved from. To take a memory out
+    of recall, use 'sibyl correct <id> --action delete'.
+    """
     candidate = entity_id.strip()
     if candidate.lower().startswith(RAW_MEMORY_REFERENCE_PREFIX):
         # A raw memory is not a graph entity. Sending it here can only fail, and

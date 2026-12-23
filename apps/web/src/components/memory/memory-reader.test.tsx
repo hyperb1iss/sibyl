@@ -12,7 +12,12 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/memory',
   useSearchParams: () => new URLSearchParams(),
 }));
+const corrections = vi.hoisted(() => ({ preview: vi.fn(), apply: vi.fn() }));
 vi.mock('@/lib/hooks', () => hooks);
+vi.mock('@/lib/hooks/memory', () => ({
+  usePreviewMemoryCorrection: () => ({ mutateAsync: corrections.preview, isPending: false }),
+  useApplyMemoryCorrection: () => ({ mutateAsync: corrections.apply, isPending: false }),
+}));
 vi.mock('@/lib/hooks/activity', () => ({ useTeamActivity: () => ({ data: undefined }) }));
 vi.mock('@/lib/project-context', () => ({ useProjectFilters: () => undefined }));
 vi.mock('@/components/layout/capture-memory-context', () => ({
@@ -56,16 +61,32 @@ describe('MemoryReader', () => {
 
   it('deletes a memory at the note it was saved from, which agents recall too', async () => {
     hooks.useEntity.mockReturnValue({
-      data: { ...row, content: whole, description: '', metadata: { raw_memory_id: 'raw 1' } },
+      data: { ...row, content: whole, description: '', metadata: { raw_memory_id: 'raw-1' } },
+    });
+    corrections.preview.mockResolvedValue({
+      allowed: true,
+      action: 'delete',
+      reversible: true,
+      recall_impact: {},
+      affected_derived_ids: [],
     });
     const { user } = render(<MemoryReader />);
     await user.click(screen.getByRole('button', { name: 'fix this memory' }));
-
-    expect(screen.getByRole('link', { name: 'delete or hide it' })).toHaveAttribute(
-      'href',
-      '/memory/sources/raw%201'
-    );
     expect(screen.queryByRole('button', { name: 'delete this memory' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'delete or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'delete it' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+    expect(
+      await screen.findByText('Whoever saved it may still have a private copy in captures.')
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'delete it' }));
+
+    expect(corrections.apply).toHaveBeenCalledExactlyOnceWith({
+      sourceId: 'raw-1',
+      request: expect.objectContaining({ action: 'delete' }),
+    });
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('deletes a memory with no note behind it right there', async () => {
@@ -74,7 +95,7 @@ describe('MemoryReader', () => {
     await user.click(screen.getByRole('button', { name: 'fix this memory' }));
 
     expect(screen.getByRole('button', { name: 'delete this memory' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'delete or hide it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'delete or hide it' })).toBeNull();
   });
 
   it('offers another try when the whole memory does not load', async () => {

@@ -24,17 +24,26 @@ import {
 } from './correction-actions';
 
 interface SourceCorrectionDialogProps {
-  source: MemorySourceInspectResponse;
+  sourceId: string;
+  /** What was done to the note before. Without it the note counts as untouched. */
+  lifecycle?: MemorySourceInspectResponse['lifecycle'];
+  /** Its writer has a copy of the words under captures, which this does not reach. */
+  copied?: boolean;
   /** What to call the note, which is not its title once its words are hidden. */
   label: string;
+  /** What the button that opens this says. */
+  trigger?: string;
   onApplied?: () => void;
   className?: string;
 }
 
 /** Fixing, hiding or removing a raw note: pick what, see what it changes, then do it. */
 export function SourceCorrectionDialog({
-  source,
+  sourceId,
+  lifecycle = {},
+  copied = false,
   label,
+  trigger = 'correct or hide it',
   onApplied,
   className = '',
 }: SourceCorrectionDialogProps) {
@@ -47,7 +56,7 @@ export function SourceCorrectionDialog({
 
   const previewCorrection = usePreviewMemoryCorrection();
   const applyCorrection = useApplyMemoryCorrection();
-  const { state, flags } = source.lifecycle;
+  const { state, flags } = lifecycle;
   const untouched = (state ?? 'active') === 'active' && !(Array.isArray(flags) && flags.length > 0);
   const choices = CORRECTIONS.filter(({ action }) => action !== 'restore' || !untouched);
   const missingOther = Boolean(choice?.other) && !noteIdFrom(other);
@@ -73,9 +82,7 @@ export function SourceCorrectionDialog({
   const handlePreview = async () => {
     if (!choice) return;
     try {
-      setPreview(
-        await previewCorrection.mutateAsync({ sourceId: source.id, request: requestFor(choice) })
-      );
+      setPreview(await previewCorrection.mutateAsync({ sourceId, request: requestFor(choice) }));
     } catch {
       toast.error("Couldn't work out what that changes. Try again.");
     }
@@ -84,7 +91,7 @@ export function SourceCorrectionDialog({
   const handleApply = async () => {
     if (!choice || !preview?.allowed) return;
     try {
-      await applyCorrection.mutateAsync({ sourceId: source.id, request: requestFor(choice) });
+      await applyCorrection.mutateAsync({ sourceId, request: requestFor(choice) });
       toast.success(choice.done);
       setOpen(false);
       onApplied?.();
@@ -95,7 +102,7 @@ export function SourceCorrectionDialog({
 
   return (
     <Dialog open={open} onOpenChange={start}>
-      <DialogTrigger className={className}>correct or hide it</DialogTrigger>
+      <DialogTrigger className={className}>{trigger}</DialogTrigger>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>what should change?</DialogTitle>
@@ -173,7 +180,7 @@ export function SourceCorrectionDialog({
                 preview.allowed && preview.reversible ? 'bg-fill-yellow' : 'bg-fill-red'
               }`}
             >
-              {previewSentences(preview).map(sentence => (
+              {previewSentences(preview, copied).map(sentence => (
                 <p key={sentence}>{sentence}</p>
               ))}
             </div>

@@ -7,6 +7,8 @@ const hooks = vi.hoisted(() => ({
   useRawCapture: vi.fn(),
 }));
 const useEntity = vi.hoisted(() => vi.fn());
+const preview = vi.hoisted(() => vi.fn());
+const role = vi.hoisted(() => vi.fn());
 
 const address = vi.hoisted(() => ({ changed: () => undefined as unknown }));
 
@@ -28,7 +30,12 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/layout/capture-memory-context', () => ({
   useCaptureMemory: () => ({ openCaptureMemory: vi.fn() }),
 }));
-vi.mock('@/lib/hooks/memory', () => hooks);
+vi.mock('@/lib/hooks/memory', () => ({
+  ...hooks,
+  usePreviewMemoryCorrection: () => ({ mutateAsync: preview, isPending: false }),
+  useApplyMemoryCorrection: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock('@/lib/permissions', () => ({ useOrgRole: role }));
 vi.mock('@/lib/hooks/graph', () => ({ useEntity }));
 vi.mock('./use-people', () => ({
   usePeople: () => new Map([['user-1', { user_id: 'user-1', name: 'Ada' }]]),
@@ -98,6 +105,8 @@ describe('RawCaptureReview', () => {
       });
     }
     useEntity.mockReturnValue({ data: undefined, isLoading: false });
+    role.mockReturnValue('member');
+    preview.mockReset().mockReturnValue(new Promise(() => undefined));
     hooks.useRawCaptures.mockReturnValue(listed(captureList.captures));
     hooks.useRawCapture.mockImplementation((id: string) => {
       const found = captureList.captures.find(capture => capture.id === id);
@@ -187,35 +196,79 @@ describe('RawCaptureReview', () => {
     expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
   });
 
-  it('corrects the note agents recall, not the copy its writer kept', () => {
+  it('corrects the note agents recall, not the copy its writer kept', async () => {
     useEntity.mockReturnValue({
       data: { id: 'episode_123', metadata: { raw_memory_id: 'raw-original' } },
       isLoading: false,
     });
-    render(<RawCaptureReview />);
+    const { user } = render(<RawCaptureReview />);
+
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'black out the words' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
 
     expect(useEntity).toHaveBeenLastCalledWith('episode_123');
-    expect(screen.getByRole('link', { name: 'correct or hide it' })).toHaveAttribute(
-      'href',
-      '/memory/sources/raw-original'
-    );
+    expect(preview).toHaveBeenCalledExactlyOnceWith({
+      sourceId: 'raw-original',
+      request: expect.objectContaining({ action: 'redact' }),
+    });
+  });
+
+  it('corrects the copy itself once the memory is gone', async () => {
+    useEntity.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    const { user } = render(<RawCaptureReview />);
+
+    expect(screen.queryByRole('link', { name: 'open the memory it became' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'delete it' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: 'raw-1' }));
+  });
+
+  it('leaves deleting a memory with no note behind it to its own page', () => {
+    useEntity.mockReturnValue({ data: { id: 'episode_123', metadata: {} }, isLoading: false });
+    render(<RawCaptureReview />);
+
+    expect(screen.queryByRole('button', { name: 'correct or hide it' })).toBeNull();
     expect(screen.getByRole('link', { name: 'open the memory it became' })).toBeInTheDocument();
+  });
+
+  it('corrects a note that is no copy without asking what became of it', () => {
+    const [first] = captureList.captures;
+    hooks.useRawCapture.mockReturnValue({
+      data: { ...first, entity_type: 'raw_memory', raw_content: 'an email' },
+    });
+    render(<RawCaptureReview />);
+
+    expect(useEntity).toHaveBeenLastCalledWith('');
+    expect(screen.getByRole('button', { name: 'correct or hide it' })).toBeInTheDocument();
   });
 
   it('waits to know which note that is', () => {
     useEntity.mockReturnValue({ data: undefined, isLoading: true });
     render(<RawCaptureReview />);
 
-    expect(screen.queryByRole('link', { name: 'correct or hide it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'correct or hide it' })).toBeNull();
   });
 
-  it('asks nothing of anyone, and links to where a note can be corrected', () => {
+  it('asks nothing of anyone, and offers to correct a note', () => {
     render(<RawCaptureReview />);
 
     expect(
       screen.queryByRole('button', { name: /defer|return to queue/i })
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'correct or hide it' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'correct or hide it' })).toBeInTheDocument();
+  });
+
+  it("links to a note's history only for those who may open it", () => {
+    const { unmount } = render(<RawCaptureReview />);
+    expect(screen.queryByRole('link', { name: 'its history' })).toBeNull();
+    unmount();
+
+    role.mockReturnValue('admin');
+    render(<RawCaptureReview />);
+    expect(screen.getByRole('link', { name: 'its history' })).toHaveAttribute(
       'href',
       '/memory/sources/raw-1'
     );
@@ -226,6 +279,7 @@ describe('RawCaptureReview', () => {
     const gone = { ...first, title: '', content_redacted: true };
     hooks.useRawCaptures.mockReturnValue(listed([gone]));
     hooks.useRawCapture.mockReturnValue({ data: { ...gone, raw_content: '' } });
+    role.mockReturnValue('owner');
     render(<RawCaptureReview />);
 
     expect(row(/the words are hidden/i)).toBeInTheDocument();

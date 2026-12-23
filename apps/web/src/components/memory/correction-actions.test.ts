@@ -38,6 +38,18 @@ describe('previewSentences', () => {
     );
   });
 
+  it('says whose copy is left when the words are meant to go', () => {
+    const copy = 'Whoever saved it may still have a private copy in captures.';
+    const words = (action: string, copied: boolean) =>
+      previewSentences({ ...preview, action }, copied);
+
+    expect(words('delete', true)).toContain(copy);
+    expect(words('redact', true)).toContain(copy);
+    expect(words('hide', true)).not.toContain(copy);
+    expect(words('restore', true)).not.toContain(copy);
+    expect(words('delete', false)).not.toContain(copy);
+  });
+
   it('says what a restore gives back', () => {
     expect(
       previewSentences({ ...preview, recall_impact: { excluded_from_recall: false } })[0]

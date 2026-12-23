@@ -282,6 +282,11 @@ you may not see, gets `404`.
 DELETE /api/entities/{entity_id}
 ```
 
+This removes the entity from the graph. A memory saved with `sibyl remember` also has the note it
+was saved from, and agents go on recalling that. To take such a memory out of recall, send the
+action `delete` to [the corrections route](./rest-memory.md#correct-a-memory) with the
+`raw_memory_id` from the entity's `metadata`. The graph entry goes with it.
+
 Returns `204` with no body. Two query parameters make a delete safer:
 
 | Parameter           | Description                                                                              |
@@ -308,9 +313,12 @@ GET /api/entities/{entity_id}/deletable?expected_revision=1
 ## Captures
 
 A capture is the original text behind an entity, kept as it was when someone saved it. Each has a
-review state: `pending`, `deferred`, `archived`, or `promoted`. Once a capture is deleted or
-redacted it stays in the list with `content_redacted` set to `true`, and its `title` and
-`raw_content` come back empty.
+review state: `pending`, `deferred`, `archived`, or `promoted`.
+
+The capture of a memory saved with `sibyl remember` is a private copy that only its writer can read.
+Deleting or redacting the memory does not touch the copy. Correct the capture by its own `id` as
+well. A deleted or redacted capture stays in the list with `content_redacted` set to `true`, and its
+`title` and `raw_content` come back empty.
 
 | Method | Path                          | Purpose                                                                                                            |
 | ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
