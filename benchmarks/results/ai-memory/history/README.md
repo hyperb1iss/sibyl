@@ -1,12 +1,11 @@
-# AI Memory History
+# AI Memory Benchmark History
 
-This directory stores immutable summary records for v1.1 AI-memory gates.
+Each file here summarizes one past benchmark run, and later runs are compared against it. Add new
+files, and never change an existing one.
 
-Each file should use `sibyl-ai-memory-history-summary-v1`, point back to the
-full artifact or external artifact manifest it summarizes, and preserve the
-exact gate result used as the previous-run baseline for later regression checks.
+A file uses schema `sibyl-ai-memory-history-summary-v1`. It points to the full result it summarizes,
+and keeps the gate result that later regression checks use as the previous run.
 
-`2026-07-03-live-hybrid.json` (baseline key `latest-citable-hybrid`) summarizes
-the pre-1.0 LongMemEval-S live run whose headline was withdrawn. The file stays
-under the immutable append policy as history, but its source is no longer
-citable, so `recall@5` has no citable baseline until a new live run is promoted.
+`2026-07-03-live-hybrid.json` (baseline key `latest-citable-hybrid`) summarizes the LongMemEval-S
+run from before 1.0. Its headline was withdrawn, so do not cite it. Until a new live run is
+promoted, `recall@5` has no citable baseline.

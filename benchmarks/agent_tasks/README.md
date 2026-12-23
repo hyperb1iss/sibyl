@@ -1,36 +1,60 @@
-# Coding task attempts
+# Agent Task Benchmark
 
-The task runner executes one frozen learning or development task, retains the
-controller's actions, and checks a separate copy of the final workspace. The
-coding controller uses OpenRouter and one shell tool. Shell commands run in Docker
-against a disposable staging copy of the selected workspace.
+This benchmark asks whether memory helps an agent finish coding tasks. A runner gives one frozen
+task to a coding model, records everything the model does, and checks a separate copy of the final
+workspace. Start here to run a task, read its evidence, or add tasks of your own.
 
-## Prepare the runtime
+Every attempt here is a **trusted development attempt**. The processes share one user account, so
+nothing protects a result from a hostile process of that user. Receipts say so with
+`sealed_isolation: false`. A passing attempt is not evidence that Sibyl improves task success.
 
-Install Docker and provision a local image with the tools the task needs. The
-controller uses `--pull never` and accepts an immutable image ID, so image setup
-happens before an attempt. For a Python standard-library or POSIX shell task:
+| Path                                                  | What it has                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `runner.py`, `manifest.py`                            | Run one task from a frozen manifest                                                   |
+| `coding_controller.py`                                | The coding loop: OpenRouter, and one shell tool that runs in Docker                   |
+| `json_oracle.py`                                      | [Checks programs](#grade-json-programs) that read and write JSON                      |
+| `learning_run.py`                                     | [Signs finished attempts](#collect-signed-learning-episodes) and stores them in Sibyl |
+| `sealed_evaluator.py`                                 | [Grades a sealed submission](#sealed-evaluator) once                                  |
+| `transfer_report.py`, `sealed_report.py`              | Compare paired schedules of attempts                                                  |
+| `corpus.py`, `corpus_manifest.py`, `corpus_families/` | Write repair tasks and turn them into a manifest                                      |
+| [`development/`](development/README.md)               | Eight small tasks that ship with the runner                                           |
+| `transfer_material/`                                  | Frozen tasks, used by `screen48` and other diagnostics                                |
+| [`screen48/`](screen48/README.md)                     | A diagnostic with 48 cells: six tasks, four memory arms, two checkpoints              |
+
+Run the tests with `moon run agent-task-test`. They call no model.
+
+## Prepare the Runtime
+
+You need Docker, an unprivileged user account, and a local image with the tools the task needs. The
+controller never pulls an image, and accepts only an image ID. For a Python standard library or
+shell task:
 
 ```sh
 docker pull python:3.13.15-slim
 docker image inspect python:3.13.15-slim --format '{{.Id}}'
 ```
 
-Freeze the returned image ID, the controller script bytes, the dependency lock,
-and the task inputs in the experiment manifest. The following fragment belongs
-inside a complete `sibyl-agent-task-manifest-v1` manifest; replace both digest
-placeholders with hashes of the actual artifacts:
+The daemon must see the attempt's staging directory at the same absolute path as you do. If Docker
+runs elsewhere, put attempt output on a shared filesystem. Both ordinary and
+[rootless](https://docs.docker.com/engine/security/rootless/) Docker work.
+
+Then write a `sibyl-agent-task-manifest-v1` manifest that freezes the image ID, the controller
+script, the dependency lock, and the task inputs by SHA-256. This is the controller part. Replace
+both digests with your own:
 
 ```json
 {
   "controller": {
-    "script": {"path": "coding_controller.py", "sha256": "<script digest>"},
+    "script": { "path": "coding_controller.py", "sha256": "<script digest>" },
     "args": [
-      "--image", "sha256:<image digest>",
-      "--docker", "/usr/bin/docker",
-      "--docker-host", "unix:///run/devbox-docker/docker.sock",
-      "--tool-timeout", "60",
-      "--memory-mb", "2048"
+      "--image",
+      "sha256:<image digest>",
+      "--docker",
+      "/usr/bin/docker",
+      "--tool-timeout",
+      "60",
+      "--memory-mb",
+      "2048"
     ]
   },
   "controller_api_key_env": "OPENROUTER_API_KEY",
@@ -40,247 +64,175 @@ placeholders with hashes of the actual artifacts:
     "input_tokens": 100000,
     "output_tokens": 8000,
     "tool_calls": 20,
-    "cost_usd": 0.10
+    "cost_usd": 0.1
   },
   "controller_timeout_seconds": 600
 }
 ```
 
-The Docker path and socket above describe the eval devbox. Choose the paths for
-your host. Omit `--docker-host` for the default local socket. The runner gives each
-process a fresh home and an isolated PATH; it does not inherit Docker contexts,
-registry credentials, or arbitrary environment variables. An explicit absolute
-`--docker` path also supports installations outside the system PATH.
+- **A different Docker socket.** Add `--docker-host` with a value such as
+  `unix:///run/user/1000/docker.sock`. The runner gives each process a new home directory and an
+  isolated `PATH`, so it does not see your Docker contexts, registry logins, or environment.
+- **Fixed model providers.** Repeat `--provider-only`, for example
+  `--provider-only parasail/bf16 --provider-only novita/fp8`. The controller then sends OpenRouter's
+  `provider.only` list with `require_parameters=true`, and falls back only inside the list. These
+  arguments are hashed in the manifest, so another route is another policy.
+- **Check the providers first.** Each one must accept `seed`, `max_tokens`, `tools` and
+  `tool_choice` (`auto` and `none`). OpenRouter's filter on parameter names does not prove that a
+  provider supports each value. Use full endpoint names, and save the catalog and the provider that
+  answered. A seed does not guarantee the same output. See
+  [OpenRouter's routing guide](https://openrouter.ai/docs/guides/routing/provider-selection).
 
-To confine routing to reviewed endpoints, repeat `--provider-only` in the
-controller arguments, for example `--provider-only parasail/bf16 --provider-only
-novita/fp8`. The controller sends OpenRouter's `provider.only` allowlist with
-fallbacks enabled inside that list and `require_parameters=true`. Omitting the
-flags preserves default routing. The manifest already hashes these arguments
-and the controller script, so changing the route creates a different policy.
+## Run an Attempt
 
-Before freezing the list, check the current model endpoint catalog for every
-parameter and tool-choice value the controller sends: `seed`, `max_tokens`,
-`tools`, and `tool_choice` (`auto` and `none`). Parameter-name filtering alone does
-not establish enum support. Full endpoint slugs avoid including unreviewed
-variants of a provider. Retain the catalog and actual response provider; a seed
-request does not guarantee deterministic output or the same provider in each arm.
-See [OpenRouter's routing contract](https://openrouter.ai/docs/guides/routing/provider-selection).
-
-Run as an unprivileged host user. The controller checks the daemon's namespace
-mode: ordinary Docker uses the caller's UID/GID; rootless Docker uses container
-UID/GID `0:0` (mapped to the daemon's unprivileged host user). Docker documents
-[this namespace mapping](https://docs.docker.com/engine/security/rootless/).
-The daemon must see the staging directory at the same absolute path. On the
-eval devbox, use the shared home directory for attempt output; client-side `/tmp`
-is outside the daemon's filesystem view.
-
-## Run a frozen attempt
-
-Make `OPENROUTER_API_KEY` available in the invoking environment, then run:
+This calls a paid model. Set `OPENROUTER_API_KEY` in the shell, and use a new output directory
+outside the frozen inputs:
 
 ```sh
-moon run root:agent-task-run -- \
+moon run agent-task-run -- \
   --manifest /path/to/frozen/manifest.json \
   --task task-id --arm arm-id \
   --output /path/to/new-attempt
 ```
 
-The output directory must be new and outside the frozen input directory. The
-runner passes the key only to the declared controller process. The checker and
-tool containers do not receive it. The provider endpoint is fixed; redirects,
-ambient HTTP proxies, and request retries are disabled.
+Only the controller process gets the key. The checker and the tool containers never do. The provider
+address is fixed, and redirects, HTTP proxies and request retries are off.
 
-Tool containers have no network, a read-only root filesystem, dropped
-capabilities, and one writable staging mount. After the container stops, the
-controller validates and copies its file changes back. Symlinks and special files
-are refused. Ordinary command failures remain visible to the model, including
-shell exits 125 through 127. An unsuccessful container launch is an operational
-failure. A controller timeout allows a short interrupt/cleanup grace before the
-runner kills the process group.
+A tool container has no network, a read-only root filesystem, no extra capabilities, and one
+writable mount: a disposable copy of the workspace. When it stops, the controller checks its changes
+and copies them back. It refuses symlinks and special files. A command that fails is shown to the
+model, including shell exits 125 to 127. A container that does not start is an operational failure.
+On a timeout, the controller gets a short time to clean up before the runner kills it.
 
-## Read the evidence
+## Read the Evidence
 
-The attempt retains the selected inputs, request/result streams, workspace
-inventories, checker outcome, and `controller-trace.jsonl`. Trace records include
-model requests and responses, tool calls and results, and the terminal outcome.
-Successful provider exchanges and tool output retain their original bytes in
-base64 alongside the decoded representation. Error response bodies are omitted
-because they may echo credentials.
+The attempt directory holds the inputs, the request and result streams, the workspace inventories,
+the checker's outcome, and `controller-trace.jsonl` with every model request, response and tool
+call. Successful responses and tool output are also kept as original bytes in base64. Error bodies
+are left out, because they can repeat credentials.
 
-Usage comes from provider reports. Missing counts or cost remain unknown and stop
-further paid calls. Output tokens are limited per request; input and cost limits
-are checked after a response, so one request can cross either allowance. Tool
-invocations consume their declared budget even when refused. Full tool output is
-shown to the model and retained; large output can exceed the provider context
-limit. Workspace copying and trace inventories also scale with task size.
+Know these limits when you read or plan an attempt:
 
-These are trusted development attempts. Separate processes and staging mounts do
-not provide sealed isolation against hostile same-user processes. A forced kill
-or an unavailable daemon can prevent container cleanup. Trace hashes establish
-byte consistency, not authenticated learning admission or improved task success.
+- Token counts and cost come from the provider. If one is missing, it stays unknown and stops
+  further paid calls.
+- Output tokens are limited per request. Input tokens and cost are checked after a response, so one
+  request can go over the limit.
+- A tool call counts against the budget even when it is refused.
+- The model sees the full tool output, so a large one can exceed the provider's context limit.
+- A forced kill, or a daemon that is down, can leave a container behind.
+- Trace hashes prove that bytes did not change. They do not prove who wrote them.
 
-## Grade JSON CLI tasks
+## Grade JSON Programs
 
-A task can use a versioned JSON oracle instead of the development Python checker.
-The candidate reads one JSON value from stdin and emits one JSON value on stdout.
-The host compares the response with its private expected value. Candidate Python
-is never imported into the host checker process on this path.
+A task can use JSON cases in place of a Python checker. The candidate program reads one JSON value
+from stdin and writes one to stdout, and the host compares it with a private expected value. The
+host never imports candidate Python.
 
-The checker declaration replaces the task's existing `checker` object:
+Replace the task's `checker` object:
 
 ```json
 {
   "schema_version": "sibyl-json-cli-oracle-v1",
-  "oracle": {"path": "private/cases.json", "sha256": "<cases digest>"},
-  "runtime": {"path": "runtime.py", "sha256": "<coding_controller.py digest>"},
-  "evaluator": {"path": "oracle.py", "sha256": "<json_oracle.py digest>"},
+  "oracle": { "path": "private/cases.json", "sha256": "<cases digest>" },
+  "runtime": { "path": "runtime.py", "sha256": "<coding_controller.py digest>" },
+  "evaluator": { "path": "oracle.py", "sha256": "<json_oracle.py digest>" },
   "argv": ["python", "app.py"],
   "image": "sha256:<image digest>",
   "docker": "/usr/bin/docker",
-  "docker_host": "unix:///run/devbox-docker/docker.sock",
+  "docker_host": "unix:///var/run/docker.sock",
   "timeout_seconds": 10.0,
   "memory_mb": 256
 }
 ```
 
-Freeze copies of the installed `coding_controller.py` and `json_oracle.py` under
-those artifact paths. The runner checks their bytes against its installed
-implementation; supplied Python artifacts are retained but never dynamically
-imported. Existing script checkers and v1 controller execution remain supported.
-
-The private case artifact has this shape:
+`runtime.py` and `oracle.py` are frozen copies of the installed `coding_controller.py` and
+`json_oracle.py`. The runner compares their bytes with the installed files and never imports them.
+The cases look like this:
 
 ```json
 {
   "schema_version": "sibyl-json-cli-cases-v1",
-  "cases": [
-    {"id": "double-positive", "input": {"value": 21}, "expected": 42}
-  ]
+  "cases": [{ "id": "double-positive", "input": { "value": 21 }, "expected": 42 }]
 }
 ```
 
-Each case runs in a fresh container against the final submission, mounted
-read-only. The container receives only the case input, the candidate snapshot,
-and temporary writable storage. Expected values and evaluator artifacts remain
-on the host. Oracle artifacts cannot also be declared as candidate workspace,
-prompt, experience, or memory-pack bytes. This check detects exact overlap; it
-cannot establish that task authors kept their cases private.
+- Each case runs in a new container with the final submission mounted read-only. The container gets
+  only the input of its case. Expected values stay on the host.
+- An oracle file cannot also be a workspace, prompt, experience or memory-pack file. This check
+  finds exact copies only. Keeping the cases private is up to you.
+- The response must be one valid JSON value, without duplicate keys, non-finite numbers or trailing
+  text. Whitespace and key order do not matter. Types and number format do: `42` is not `42.0`.
+- A nonzero exit, a timeout, a malformed response, a wrong answer and a runtime failure each have
+  their own status in `oracle-outcome.json`.
+- The timeout in the checker object applies to each case, and the manifest's checker timeout to all
+  of them together. Inspecting and removing containers can take longer.
 
-Responses must contain one valid JSON value with no duplicate object keys,
-non-finite numbers, or trailing text. Comparisons ignore whitespace and object
-key order but preserve JSON types and numeric representation (`42` differs from
-`42.0`). A nonzero candidate exit, timeout, malformed response, wrong answer, and
-runtime failure have separate outcome statuses. The per-case timeout applies to
-candidate execution; the manifest's checker timeout limits the case loop.
-Container inspection and cleanup can take additional time.
+## Collect Signed Learning Episodes
 
-The retained `oracle-outcome.json` binds the attempt, final snapshot, private
-cases, evaluator, runtime, image, and argv. Per-case execution evidence includes
-stdout and stderr bytes. The same container lifecycle implementation serves the
-coding controller and oracle, while the controller remains a standalone script
-that works under isolated Python mode.
+`agent-learning-run` runs a `learning` task, signs the outcome, transcript and episode, and stores
+the episode in Sibyl as one private memory. A signature proves who issued the episode and that the
+evidence belongs to it. It does not prove that the memory helps later tasks.
 
-JSON-oracle attempts still report `sealed_isolation: false`, and sealed tasks
-remain refused. Separate oracle ownership, admitted controller/runtime policy,
-authenticated outcomes, and split-aware learning admission remain required for
-sealed evaluation. The private artifact and result files share the trusted host
-user's storage. Their hashes do not authenticate the worker or prove learning.
+The manifest needs a `learning` task with a `sibyl-json-cli-oracle-v1` checker. The controller must
+be the installed `coding_controller.py`, with `shell` as its only tool and `OPENROUTER_API_KEY` as
+its credential. The controller and the checker must use the same image and the same Docker endpoint.
 
-## Sealed evaluator foundation
+1. Print the policy of the manifest:
 
-The `sealed_evaluator.SealedEvaluator` library authenticates a trusted sender's
-submission against a registered sealed assignment. Its private persistent state
-binds the first candidate snapshot and transcript before grading. Exact retries
-replay the signed receipt; a changed submission is refused. The evaluator uses
-the existing JSON oracle, disposable candidate containers, and outcome signatures.
-Sealed receipts remain ineligible for learning admission.
+   ```bash
+   moon run agent-learning-run -- policy --manifest /path/to/frozen/manifest.json
+   ```
 
-An interrupted grade is never rerun. A retained complete outcome can be signed
-on recovery. Without an outcome, recovery records an unknown result and verifies
-cleanup against the recorded container identity, image, mount, and network policy.
-An unavailable original evaluator instance or a mismatched container leaves the
-cell operationally unfinalized. Replacing the evaluator process does not prove
-that the old candidate stopped. Keep the evaluator state outside disposable
-workspaces and retain it across instance replacement. Provision the private
-state root durably before constructing the evaluator; the evaluator refuses a
-missing root and synchronizes new cell directory entries before grading.
+2. On the server, authorize the policy digest and experiment revision in `eval_issuers`, with the
+   issuer's Ed25519 public key and organization.
+3. Set `SIBYL_EVAL_API_TOKEN` to an API key of the person who will own the memory. It needs
+   permission to write private memories, and its owner must be an owner or admin of the
+   organization. Set `OPENROUTER_API_KEY` too. Neither one is printed or copied into a container.
+4. Run the attempt. The signing key is a private file (mode `0600`) with 32 raw Ed25519 bytes:
 
-The library does not provision isolated solver/evaluator machines, authenticate
-live isolation, construct checkpoint packs, broker provider requests, schedule
-sealed tasks, or produce the final paired report. Its receipts explicitly retain
-`sealed_execution_qualified: false`. The development runner still refuses
-sealed execution. Synthetic local container tests qualify only this evaluator boundary.
+   ```bash
+   moon run agent-learning-run -- run \
+     --manifest /path/to/frozen/manifest.json \
+     --task learning-task --arm raw \
+     --organization ORGANIZATION_ID --owner OWNER_PRINCIPAL_ID \
+     --issuer learning-oracle --checkpoint 0 \
+     --policy-sha256 APPROVED_POLICY_DIGEST \
+     --signing-key /private/path/learning-oracle.key \
+     --api-url https://sibyl.example.com/api/ \
+     --output /path/to/attempts/learning-task-001
+   ```
 
-## Collect authenticated learning episodes
+A failed task is still a learning outcome, and is signed with its real status. Operational failures,
+incomplete traces, artifacts that do not match, and budget violations are never signed.
 
-The trusted learning harness registers an immutable assignment before running the
-installed coding controller. The JSON oracle checks the final candidate, then the
-harness signs the retained outcome, transcript, and deterministic episode. Sibyl
-admits the episode into one private raw capture and returns its ID and current
-revision. A failed HTTP response can be retried without another model call.
-
-The host operator and controller implementation are trusted. The controller keeps
-its existing Docker access; the harness provides no hostile-controller isolation
-or sealed grading. All collection receipts retain `sealed_isolation: false`.
-A signed episode establishes issuer authenticity and evidence binding. Collection
-alone establishes no consolidation or held-out learning improvement.
-
-Use a frozen manifest with a `learning` task and a `sibyl-json-cli-oracle-v1`
-checker. The controller artifact must exactly match the installed
-`coding_controller.py`, with `shell` as its only tool and
-`OPENROUTER_API_KEY` as its explicit provider credential. Declare the controller's
-image, Docker executable, Docker socket, tool timeout, and memory allowance in its
-arguments. Its image and Docker endpoint must match the checker; the controller
-and checker may have different time and memory allowances.
-
-First inspect the policy:
+If the request to Sibyl fails or its response is lost, send it again. A retry calls no model and
+needs no signing key:
 
 ```bash
-moon run :agent-learning-run -- policy --manifest /path/to/frozen/manifest.json
-```
-
-Authorize the resulting policy digest and experiment revision in the server's
-`eval_issuers` configuration, together with the issuer's Ed25519 public key and
-organization. The API credential must belong to the destination owner, have an
-owner or admin organization role, and permit private memory writes. Keep the API
-credential in `SIBYL_EVAL_API_TOKEN`; the provider credential remains in
-`OPENROUTER_API_KEY`. Neither credential is printed or copied into the candidate
-container. The signing key is a private regular file containing 32 raw Ed25519
-private-key bytes (mode `0600`), loaded only after controller execution completes.
-
-```bash
-moon run :agent-learning-run -- run \
-  --manifest /path/to/frozen/manifest.json \
-  --task learning-task --arm raw \
-  --organization ORGANIZATION_ID --owner OWNER_PRINCIPAL_ID \
-  --issuer learning-oracle --checkpoint 0 \
-  --policy-sha256 APPROVED_POLICY_DIGEST \
-  --signing-key /private/path/learning-oracle.key \
-  --api-url https://sibyl.example/api/ \
+moon run agent-learning-run -- admit \
+  --api-url https://sibyl.example.com/api/ \
   --output /path/to/attempts/learning-task-001
 ```
 
-The output directory must be new and outside the input directory. The harness
-freezes only the selected task, arm, and referenced experiences, preserving the
-original experiment revision in its assignment. Operational failures, incomplete
-traces, mismatched artifacts, and budget violations cannot reach signing.
-Task failures remain learning outcomes with their original status.
+Keep the complete output directory. A directory without `admission-bundle.json` cannot continue, so
+start again in a new one. A retry cannot bring back a memory that was deleted or changed. Whatever
+consolidates the memory later must load it and its current revision from Sibyl, and check again that
+the source may be used.
 
-The durable `admission-bundle.json` contains the exact signed request and is
-written before the admission HTTP call. If that request fails or its response is
-lost, resend it:
+## Sealed Evaluator
 
-```bash
-moon run :agent-learning-run -- admit \
-  --api-url https://sibyl.example/api/ \
-  --output /path/to/attempts/learning-task-001
-```
+`SealedEvaluator` is a library that grades a trusted sender's submission against a registered,
+sealed assignment. It fixes the first submission before it grades, returns the same signed receipt
+for an exact retry, and refuses a changed submission.
 
-Admission retries use no signing key and never rerun the controller. Sibyl checks
-the signature and permanent assignment on every request; deleted or changed
-captures cannot be recreated through retry. Keep the complete output directory
-for replay. A directory without an admission bundle cannot resume execution;
-retain its partial evidence and use a fresh output directory for a new attempt.
-Consolidation must load the admitted source and its current revision from Sibyl,
-then recheck source eligibility before storing or promoting a proposal.
+- It never grades twice. After an interruption, it signs a complete outcome if one was saved.
+  Without one, it records an unknown result and checks that the recorded container is gone. If it
+  cannot check, the cell stays unfinished.
+- Create the private state directory yourself before you construct the evaluator, outside any
+  disposable workspace, and keep it when you replace the machine. The evaluator refuses to start
+  without it.
+
+This is one part of a sealed evaluation, not all of it. The library does not set up isolated
+machines, prove isolation, build memory packs, pass on model requests, schedule tasks, or write the
+paired report. Its receipts say `sealed_execution_qualified: false` and cannot be used as learning
+episodes, and the runner refuses sealed tasks.
