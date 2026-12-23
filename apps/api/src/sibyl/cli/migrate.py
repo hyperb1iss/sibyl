@@ -134,6 +134,8 @@ def _render_cloud_env(
         _dotenv_line("SIBYL_SURREAL_PASSWORD", surreal_password or "<surreal-root-password>"),
         _dotenv_line("SIBYL_JWT_SECRET", secrets.token_hex(32)),
         _dotenv_line("SIBYL_PASSWORD_PEPPER", secrets.token_hex(32)),
+        "# Password sign-in. Turn it off once an owner can sign in through SSO.",
+        _dotenv_line("SIBYL_LOCAL_AUTH_ENABLED", "true"),
         _dotenv_line("SIBYL_PUBLIC_URL", public_url or "https://<your-sibyl-host>"),
         _dotenv_line("SIBYL_COORDINATION_BACKEND", coordination_backend.value),
     ]

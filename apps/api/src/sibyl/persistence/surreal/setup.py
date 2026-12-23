@@ -108,9 +108,18 @@ def _verify_token_claims(token: str) -> dict[str, object]:
     return claims
 
 
+async def _open_for_setup() -> bool:
+    """Whether the person setting this server up may act before anyone can sign in.
+
+    Never on an instance whose identity comes only from SSO: setup there ends
+    with the first provider login, and until then anyone could be asking.
+    """
+    return await is_setup_mode() and not config_module.settings.sso_only_instance
+
+
 async def require_setup_mode_or_auth(request: Request) -> None:
     """Allow setup mode access, otherwise require a valid access token."""
-    if await is_setup_mode() and not config_module.settings.sso_only_instance:
+    if await _open_for_setup():
         return
 
     token = _require_request_token(request)
@@ -119,7 +128,7 @@ async def require_setup_mode_or_auth(request: Request) -> None:
 
 async def require_setup_mode_or_admin(request: Request) -> AuthUser | None:
     """Allow setup mode access, otherwise require an authenticated global admin."""
-    if await is_setup_mode() and not config_module.settings.sso_only_instance:
+    if await _open_for_setup():
         return None
 
     token = _require_request_token(request)
@@ -144,7 +153,7 @@ async def require_setup_mode_or_admin(request: Request) -> AuthUser | None:
 
 async def require_settings_admin(request: Request) -> None:
     """Allow setup-mode bootstrap access, otherwise require an org admin."""
-    if await is_setup_mode() and not config_module.settings.sso_only_instance:
+    if await _open_for_setup():
         return
 
     ctx = await build_auth_context(request, None)
@@ -159,7 +168,7 @@ async def require_settings_owner(request: Request) -> None:
     organization with the OWNER role, so an org-scoped check gates
     nothing for instance-wide settings.
     """
-    if await is_setup_mode():
+    if await _open_for_setup():
         return
 
     ctx = await build_auth_context(request, None)

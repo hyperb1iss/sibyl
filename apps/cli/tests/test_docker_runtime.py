@@ -76,6 +76,8 @@ def test_docker_compose_can_opt_into_worker_runtime() -> None:
         # Both decrypt the same stored settings and verify the same tokens.
         assert environment["SIBYL_SETTINGS_KEY"] == "${SIBYL_SETTINGS_KEY:-}"
         assert environment["SIBYL_JWT_SECRET"] == "${SIBYL_JWT_SECRET}"
+    # Production turns password sign-in off, and the bundle has no other way in.
+    assert services["api"]["environment"]["SIBYL_LOCAL_AUTH_ENABLED"] == "true"
     # The worker refuses to idle beside a local API, and reports its own health.
     assert services["worker"]["command"] == ["sibyld", "worker", "--require-redis"]
     assert services["worker"]["healthcheck"]["test"] == ["CMD", "sibyld", "worker", "--check"]
@@ -255,6 +257,32 @@ def test_docker_upgrade_tag_updates_pinned_compose_images(
     assert services["worker"]["image"] == "ghcr.io/hyperb1iss/sibyl-api-crawler:1.0.0-rc.8"
     assert services["web"]["image"] == "ghcr.io/hyperb1iss/sibyl-web:1.0.0-rc.8"
     assert services["surrealdb"]["image"] == SURREAL_IMAGE_REFERENCE
+
+
+@pytest.mark.parametrize(
+    ("written", "after"),
+    [
+        ({}, "true"),
+        ({"SIBYL_LOCAL_AUTH_ENABLED": "false"}, "false"),
+        ({"SIBYL_OIDC__PROVIDERS": "[]"}, None),
+    ],
+)
+def test_docker_upgrade_restores_password_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: dict[str, str], after: str | None
+) -> None:
+    """An older bundle refused passwords once setup was done; an operator's choice stays."""
+    compose_path, _ = _docker_runtime(tmp_path, monkeypatch)
+    config = yaml.safe_load(compose_path.read_text())
+    environment = config["services"]["api"]["environment"]
+    environment.pop("SIBYL_LOCAL_AUTH_ENABLED", None)
+    environment.update(written)
+    compose_path.write_text(yaml.dump(config, sort_keys=False))
+
+    result = CliRunner().invoke(app, ["docker", "upgrade"])
+
+    assert result.exit_code == 0, result.output
+    services = yaml.safe_load(compose_path.read_text())["services"]
+    assert services["api"]["environment"].get("SIBYL_LOCAL_AUTH_ENABLED") == after
 
 
 def _as_older_worker_bundle(compose_path: Path) -> None:
