@@ -238,6 +238,7 @@ tasks:
       - ~:large-corpus-rehearsal-test
       - ~:okf-export-gate-test
       - ~:doc-claim-gate-test
+      - ~:docs-truth-test
       - ~:backup-restore-gate-test
       - ~:enterprise-readiness-evidence-test
 
@@ -284,6 +285,7 @@ tasks:
       - ~:large-corpus-rehearsal-test
       - ~:okf-export-gate-test
       - ~:doc-claim-gate-test
+      - ~:docs-truth-test
       - ~:backup-restore-gate-test
       - ~:enterprise-readiness-evidence-test
       - ~:release-workflow-test
@@ -1715,6 +1717,35 @@ tasks:
       - benchmarks/results/ai-memory/doc-claim-receipt.json
     options:
       cache: false
+
+  # The docs are checked against the code they describe, so both are inputs.
+  docs-truth-test:
+    command: uv run pytest tools/tests/test_docs_truth.py -v
+    inputs:
+      - tools/tests/test_docs_truth.py
+      - tools/tests/conftest.py
+      - docs/**/*
+      - "*.md"
+      - apps/**/*.md
+      - packages/**/*.md
+      - skills/**/*.md
+      - hooks/**/*.md
+      - infra/**/*
+      - charts/**/*
+      - apps/*/src/**/*
+      - packages/python/*/src/**/*
+      - tools/**/*
+      - "*.yml"
+      - install.sh
+      - setup-dev.sh
+      - .env*
+      - .moon/*.yml
+      - .moon/tasks/**/*
+      - apps/*/moon.yml
+      - packages/python/*/moon.yml
+      - .github/**/*
+      - pyproject.toml
+      - uv.lock
 
   doc-claim-gate-test:
     command: uv run pytest tools/tests/test_doc_claim_gate.py -v

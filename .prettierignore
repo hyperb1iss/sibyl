@@ -22,3 +22,6 @@ __pycache__/
 
 # Moon
 .moon/cache/
+
+# Benchmark fixtures, pinned by SHA-256 in tasks.json
+benchmarks/agent_tasks/development/tasks/

@@ -113,9 +113,6 @@ def _targets(version: str) -> dict[str, list[_Sub]]:
         "docs/cli/server.md": [
             (rf"(--tag ){_VER}", rf"\g<1>{v}"),
         ],
-        "docs/guide/installation.md": [
-            (rf"(--tag ){_VER}", rf"\g<1>{v}"),
-        ],
         "docs/deployment/ansible.md": [
             (rf"(`sibyl_version`\s*\|\s*`)({_VER})(`)( +)(\|)", _table_cell(v)),
             (rf"(?m)^(      version: v){_VER}$", rf"\g<1>{v}"),
