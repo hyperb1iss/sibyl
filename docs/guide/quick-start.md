@@ -40,8 +40,9 @@ You can also give your agent one sentence and let it run the same steps:
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
 ```
 
-Copy the exact sentence from the web app's Connect card, because the address differs when the web
-app and API have separate origins. See [Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
+Copy the exact sentence from **connect an agent** on the web app's home page, because the address
+differs when the web app and API have separate origins. See
+[Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
 
 Connected? Skip to [Step 3](#step-3-run-the-memory-loop).
 
@@ -68,14 +69,14 @@ sibyl up
 
 The first time you open the web app, a setup wizard runs:
 
-1. **Welcome:** names the configured providers once every provider the server uses is ready.
-2. **API keys:** shown unless every model and embedding provider the server uses is ready, so a
+1. **Welcome:** lists the steps left on this server.
+2. **Model keys:** shown unless every model and embedding provider the server uses is ready, so a
    server on the default providers with an Anthropic key but no OpenAI key still shows it. Sibyl
    needs a language model (Anthropic, OpenAI, Gemini, or Claude through Amazon Bedrock) and an
    embedding provider, which turns text into the vectors that search compares (OpenAI, Gemini, or
    Cohere Embed v4 through Bedrock).
-3. **Admin account:** the first account, which holds owner privileges.
-4. **Connect:** the one line that connects a terminal, and the sentence to hand an agent.
+3. **Your account:** the first account, which holds owner privileges.
+4. **Connect your tools:** the one line that connects a terminal, and the sentence to hand an agent.
 
 Then connect this machine, while the browser is still signed in:
 

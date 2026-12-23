@@ -35,8 +35,9 @@ Use the server's https address, or pass `--insecure` on a network you trust.
 
 ## Hand it to an agent {#hand-it-to-an-agent}
 
-The server publishes the same steps as a page a coding agent can follow. Copy the sentence from the
-web app's Connect card and paste it into Claude Code, Codex or another agent:
+The server publishes the same steps as a page a coding agent can follow. Copy the sentence from
+**connect an agent** on the web app's home page and paste it into Claude Code, Codex or another
+agent:
 
 ```text
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
@@ -44,7 +45,7 @@ Set up Sibyl on this machine by following https://sibyl.example.com/agent
 
 The agent installs the CLI, runs `sibyl setup <url> --yes`, passes the sign-in on to you, and checks
 the result. When the web app and the API have different addresses, the page is at
-`<api-url>/api/setup/agent.md`, and the Connect card shows that one.
+`<api-url>/api/setup/agent.md`, and the web app shows that one.
 
 ## Check it: `sibyl doctor` {#doctor}
 

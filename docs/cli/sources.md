@@ -48,9 +48,9 @@ sibyl crawl documents list
 `crawl add` registers the site, and `crawl ingest` starts the crawl on the server. You need the
 owner, admin or member role in the organization.
 
-Crawled pages are on the **Search** page of the web app and in the MCP `search` tool.
-`sibyl context` does not search them. It finds what they say only through the graph entities they
-are linked to, as described below.
+Crawled pages are on the search page of the web app and in the MCP `search` tool. `sibyl context`
+does not search them. It finds what they say only through the graph entities they are linked to, as
+described below.
 
 - A page is crawled when its path matches any `--pattern`.
 - `crawl ingest` takes its own `--depth` and does not use the one given to `crawl add`.

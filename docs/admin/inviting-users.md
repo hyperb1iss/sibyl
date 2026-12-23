@@ -20,7 +20,8 @@ hash of its token. If you lose it, delete the invitation and create a new one.
 
 To invite someone:
 
-- **Web UI:** open Settings, Teams, enter the person's email and a role, then copy the invite link.
+- **Web UI:** open **settings**, **teams**, enter the person's email and a role, then copy the
+  invite link.
 - **API:** `POST /api/orgs/{slug}/invitations` with a JSON body of `email`, `role`, and optional
   `expires_days` (1 to 30, default 7). The response holds the link in `invitation.accept_url`.
 

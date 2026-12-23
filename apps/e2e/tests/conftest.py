@@ -505,12 +505,12 @@ def authenticated_browser_storage(
 
     page.goto("/login", wait_until="domcontentloaded")
     login_form = page.locator('form[action="/api/auth/local/login"]')
-    login_form.get_by_label("Email", exact=True).fill(E2E_TEST_EMAIL)
-    login_form.get_by_label("Password", exact=True).fill(E2E_TEST_PASSWORD)
-    login_form.get_by_role("button", name="Sign In", exact=True).click()
+    login_form.get_by_label("email", exact=True).fill(E2E_TEST_EMAIL)
+    login_form.get_by_label("password", exact=True).fill(E2E_TEST_PASSWORD)
+    login_form.get_by_role("button", name="sign in", exact=True).click()
     page.wait_for_url(f"{FRONTEND_URL}/", wait_until="domcontentloaded")
 
-    skip_onboarding = page.get_by_role("button", name="Skip for now", exact=True)
+    skip_onboarding = page.get_by_role("button", name="skip for now", exact=True)
     try:
         skip_onboarding.wait_for(state="visible", timeout=2_000)
     except PlaywrightTimeoutError:

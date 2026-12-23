@@ -50,14 +50,15 @@ Sibyl can also run as a plain process with a built-in database. That version has
 
 The first time you open the web UI, a short wizard runs:
 
-1. **Welcome.** Shows which AI providers are ready.
-2. **API keys.** Appears if a provider that Sibyl needs has no key yet. Sibyl needs a language model
-   and an embedding provider, and
+1. **Welcome.** Lists the steps left on this server.
+2. **Model keys.** Appears if a provider that Sibyl needs has no key yet. Sibyl needs a language
+   model and an embedding provider, and
    [Environment Variables](../deployment/environment.md#llm-configuration) lists the choices. Keys
    you enter here are stored encrypted in your local database.
 3. **Your account.** The first account is the owner. After that, new people can only join by
    invitation, unless you turn on public signup.
-4. **Connect.** Shows the command that connects a terminal, and a sentence to give your agent.
+4. **Connect your tools.** Shows the command that connects a terminal, and a sentence to give your
+   agent.
 
 ## Step 3: Connect This Machine
 

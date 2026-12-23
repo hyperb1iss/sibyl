@@ -85,8 +85,9 @@ document, with `remember=True` to save it, and `synthesis_verify` for the gaps. 
 
 ## Synthesis in the Web UI
 
-Open **Memory** and click **Synthesize**. You plan the outline, edit its sections, and then draft.
-Turn on **Remember draft** to save the result.
+Open **memory**, then **activity**, and choose **write a document**. Say what you want written,
+click **plan it**, change the sections, and have it written. To save the result, use **keep it in
+memory** below it.
 
 ## Next Steps
 

@@ -11,25 +11,28 @@ it. Everyone else gets HTTP 403.
 
 ## Open The Audit Log
 
-In the web UI, open Settings, Audit Log. The filters are:
+In the web UI, open **settings**, **audit log**. The filters are:
 
-- **Action:** the exact action name, such as `memory.recall`.
-- **User:** the user's ID (a UUID), not a name or email.
-- **Resource:** text to look for in the event details, such as a project or source ID.
-- **Time range:** start and end time, both inclusive.
+- **Person:** who did it. For someone who has left the organization, enter their user ID (a UUID)
+  under **more filters**, **person ID**.
+- **Action:** what they did. Each choice stands for one exact action name, such as `memory.recall`.
+  You can also enter that name under **more filters**, **action name**.
+- **from** and **until**, under **more filters:** start and end time, both inclusive.
+- **done to**, under **more filters:** text to look for in the event details, such as a project or
+  source ID.
 
-The resource filter searches only the most recent events that match the other filters, at least 200
-and at most 5,000 of them. To look for a resource further back, narrow the time range first.
+The **done to** filter searches only the most recent events that match the other filters, at least
+200 and at most 5,000 of them. To look for a resource further back, narrow the time range first.
 
 The API is `GET /api/admin/audit`. It takes `action`, `user_id`, `resource`, `start_time`,
 `end_time`, `limit` (at most 200), and `offset`, and returns `events`, `total`, and `has_more`.
 
 ## Export Events
 
-The CSV and JSON buttons export the newest 50 events that match the filters.
-`GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when `limit`
-asks for more. A CSV file does not say that events are missing. A JSON file does: check `has_more`
-and `total` in it.
+The **download CSV** and **download JSON** buttons export the newest 50 events that match the
+filters. `GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when
+`limit` asks for more. A CSV file does not say that events are missing. A JSON file does: check
+`has_more` and `total` in it.
 
 ::: warning Export a complete record through the paged API
 

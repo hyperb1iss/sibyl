@@ -5,74 +5,80 @@ description: The web surface for captures, imports, and synthesis
 
 # Memory Workspace
 
-The memory workspace is the **Memory** section of the web UI. Use it to see what has been saved, fix
-or remove a memory, follow imports, and build documents from memory.
+The memory workspace is the **memory** section of the web UI. Use it to read what has been saved,
+fix or remove a memory, follow imports, and build documents from memory.
 
 You never have to work through it. Sibyl processes new memories on its own, and nothing waits there
 for your approval.
 
 ## What's in the Workspace
 
-| Page           | Address                | Use it to                                        |
-| -------------- | ---------------------- | ------------------------------------------------ |
-| **Overview**   | `/memory`              | See recent captures, imports, and activity       |
-| **Captures**   | `/memory/captures`     | Browse saved memories, and correct or remove one |
-| **Imports**    | `/memory/imports`      | Start and follow imports                         |
-| **Sources**    | `/memory/sources/<id>` | Inspect one memory's source and history          |
-| **Synthesize** | `/memory/synthesize`   | Build a document from memory                     |
+| Page                 | Address              | Use it to                                                    |
+| -------------------- | -------------------- | ------------------------------------------------------------ |
+| **latest**           | `/memory`            | Read what was saved most recently                            |
+| **browse**           | `/entities`          | Look through every memory, by kind                           |
+| **captures**         | `/memory/captures`   | Read the original text of a memory, and correct or remove it |
+| **activity**         | `/memory/activity`   | See what came in, who read it, and what changed              |
+| **import**           | `/memory/imports`    | Start and follow imports                                     |
+| **write a document** | `/memory/synthesize` | Build a document from memory                                 |
+
+The first four are tabs. **import** and **write a document** open from **activity**. Each capture
+also has a page of its own at `/memory/sources/<id>`, with its history.
 
 You need to be signed in, and you see only the memories your [scopes](../users/sharing-memory.md)
 allow in the current [organization](./multi-tenancy.md).
 
-## Overview
+## Activity
 
-The overview lists the latest captures and imports, and the candidates that reflection found. You
-can filter it by scope.
+The activity page lists the latest captures and imports, day by day. You can narrow it by who can
+read them.
 
 Owners and admins also see activity from the [audit log](../admin/audit-log.md): recent recalls,
-inspections, synthesis runs, and which agents have read memory. For everyone else those panels stay
-empty, and a notice says that some panels are not available for their role.
+inspections, synthesis runs, and which agents have read memory.
 
 ## Captures
 
 A **capture** is the original text of something saved with `sibyl remember`, an agent, or an import.
-Open one to read it, see where it came from, and see which entities it is linked to.
+Open one to read it and see where it came from. The page calls them raw notes.
 
-An **unlinked** capture has no entity in the graph. It is still saved, and search still finds it.
-The unlinked count is not a list of work to do. The
+Some captures have not become a memory in the graph yet; the filter calls these **not yet**. They
+are still saved, and search still finds them. They are not work to do. The
 [dream cycle](./memory-loop.md#the-reflection-dream-cycle) picks out what is worth promoting to the
 graph.
 
 ### Correcting a Memory
 
-When a memory is wrong, open the capture, choose **Inspect source or make a correction**, and pick
-an action. Sibyl first shows what the change will affect. Every action below except **Restore**
-stops the memory from being recalled.
+When a memory is wrong, open the capture, choose **correct or hide it**, and say what should change.
+Sibyl first shows what the change will affect. Every choice below except **bring it back** stops the
+memory from being recalled.
 
-| Correction                      | Use it when                                   |
-| ------------------------------- | --------------------------------------------- |
-| Mark wrong, stale, or duplicate | It is not true, not current, or already saved |
-| Supersede                       | Another memory replaces it                    |
-| Hide                            | It is true, but gets in the way               |
-| Mark sensitive                  | It should not be shown                        |
-| Redact                          | Nobody should be able to read its text        |
-| Delete                          | It should be gone from recall, text included  |
-| Restore                         | You want to take back an earlier correction   |
+| Choice                   | Action in `sibyl correct` | Use it when                                  |
+| ------------------------ | ------------------------- | -------------------------------------------- |
+| it's wrong               | `wrong`                   | It is not true                               |
+| it's out of date         | `stale`                   | It is not current                            |
+| it repeats another note  | `duplicate`               | It is already saved                          |
+| another note replaces it | `superseded`              | A newer memory says it better                |
+| it's sensitive           | `mark_sensitive`          | It should not be shown                       |
+| hide it from agents      | `hide`                    | It is true, but gets in the way              |
+| black out the words      | `redact`                  | Nobody should be able to read its text       |
+| delete it                | `delete`                  | It should be gone from recall, text included |
+| bring it back            | `restore`                 | You want to take back an earlier correction  |
 
-Redact and Delete hide the text from everyone, but the server keeps it, so Restore can bring it
-back. If a memory holds a password or a key, change that password or key.
+**Black out the words** and **delete it** hide the text from everyone, but the server keeps it, so
+you can still bring it back. If a memory holds a password or a key, change that password or key.
 
 [Memory governance](../cli/memory.md) describes the same corrections on the command line.
 
 ## Imports
 
-Choose the kind of source, give its location, and pick the scope the memories should have. The page
-then shows progress, and lets you resume or cancel the import.
+Choose what you are bringing in, say where it is, and pick who can read it. The page then shows
+progress, and lets you call the import off or carry on from where it stopped.
 [Source Import](./sources.md#source-import) explains what you can import and who may do it.
 
-## Synthesize
+## Write a Document
 
-Set a goal, adjust the outline, and draft. See [Source-Grounded Synthesis](./synthesis.md).
+Say what you want written, change the outline, and have it written. See
+[Source-Grounded Synthesis](./synthesis.md).
 
 ## Preview What an Agent Can Recall
 

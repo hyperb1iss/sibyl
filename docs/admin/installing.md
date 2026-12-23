@@ -344,8 +344,8 @@ when the expiry has passed, or when it is more than four hours out.
 ## Connect Machines
 
 Once the owner can sign in, each person connects their machine with one line. The web app shows it
-on the Connect card, in the setup wizard's last step, and in each user's onboarding, with your
-server's URL filled in:
+under **connect an agent** on its home page, in the setup wizard's last step, and in each user's
+onboarding, with your server's URL filled in:
 
 ```bash
 # macOS
@@ -357,7 +357,7 @@ uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
 
 [`sibyl setup`](../cli/setup.md) signs the user in through the browser (with your OIDC provider when
 SSO is on), installs the Sibyl skill, and adds the Claude Code SessionStart hook. People can also
-hand the job to an agent with the sentence on the Connect card, such as
+hand the job to an agent with the sentence shown there, such as
 `Set up Sibyl on this machine by following https://sibyl.example.com/agent`. The web app serves
 `/agent`; the API serves the same document at `/api/setup/agent.md`. When the web app and API have
 separate origins (`SIBYL_FRONTEND_URL` differs from the server URL), the card points agents at the

@@ -11,14 +11,14 @@ through, how to get better results, and what to do when something is missing.
 
 ## Which Command to Use
 
-| You want to                                        | Use                                           |
-| -------------------------------------------------- | --------------------------------------------- |
-| Load what matters for the work you are about to do | `sibyl context "<goal>"`                      |
-| Get a short list of matches                        | `sibyl search "<words>"`                      |
-| Include crawled documentation                      | The web UI's **Search** page, or MCP `search` |
-| List everything of one type or status              | `sibyl entity list`, `sibyl task list`        |
-| Follow connections from something you have found   | `sibyl explore`                               |
-| Read one result in full                            | `sibyl show <id>`                             |
+| You want to                                        | Use                                       |
+| -------------------------------------------------- | ----------------------------------------- |
+| Load what matters for the work you are about to do | `sibyl context "<goal>"`                  |
+| Get a short list of matches                        | `sibyl search "<words>"`                  |
+| Include crawled documentation                      | The web UI's search page, or MCP `search` |
+| List everything of one type or status              | `sibyl entity list`, `sibyl task list`    |
+| Follow connections from something you have found   | `sibyl explore`                           |
+| Read one result in full                            | `sibyl show <id>`                         |
 
 `sibyl search` is the same as `sibyl context --compact`.
 
@@ -72,7 +72,7 @@ choose one.
 ## Document Search
 
 `sibyl context` and `sibyl search` do not search pages from [crawled sources](./sources.md). For
-those, use the **Search** page in the web UI, or the MCP `search` tool:
+those, use the search page in the web UI, or the MCP `search` tool:
 
 ```python
 # Only crawled documentation

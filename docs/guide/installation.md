@@ -17,8 +17,8 @@ already runs a server. Pick the section that matches what you want:
 
 ## Connect to a Sibyl Server
 
-Install the CLI, then run [`sibyl setup`](../cli/setup.md) with your server's URL. The web app's
-Connect card shows the same line with your server's URL filled in:
+Install the CLI, then run [`sibyl setup`](../cli/setup.md) with your server's URL. The web app shows
+the same line under **connect an agent** on its home page, with your server's URL filled in:
 
 ```bash
 # macOS
@@ -47,9 +47,10 @@ To let an agent do it instead, give it this sentence:
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
 ```
 
-Copy the exact sentence from the web app's Connect card: `/agent` is served by the web app, so on a
-deployment where the web app and API have separate origins the card points at `/api/setup/agent.md`
-on the API instead. See [Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
+Copy the exact sentence from **connect an agent** on the web app's home page: `/agent` is served by
+the web app, so on a deployment where the web app and API have separate origins that sentence points
+at `/api/setup/agent.md` on the API instead. See
+[Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
 
 ## Run a Server
 

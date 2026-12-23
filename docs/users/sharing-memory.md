@@ -68,10 +68,10 @@ sibyl project update proj_oncall --default-scope project
 sibyl show proj_oncall    # prints the current default
 ```
 
-The web app has the same switch under **Memory sharing** on the project page. With the project
-shared, a contributor's unscoped capture lands in project scope. A viewer's capture still lands
-private, because only contributors may write project memory. The receipt reports where each capture
-landed and why, and an explicit `--scope` always wins.
+The web app has the same switch under **new memories** on the project page. With the project shared,
+a contributor's unscoped capture lands in project scope. A viewer's capture still lands private,
+because only contributors may write project memory. The receipt reports where each capture landed
+and why, and an explicit `--scope` always wins.
 
 An API key follows its own limits first. A key that may write to the project but not to your private
 memories saves to the project, even when the default is private. A key without access to the

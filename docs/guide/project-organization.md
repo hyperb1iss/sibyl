@@ -89,7 +89,7 @@ sibyl project update proj_abc123 --default-scope project
 ```
 
 You can still pass `--scope private` on a single `sibyl remember`. The web UI has the same setting
-under **Memory sharing** on the project page. See
+under **new memories** on the project page. See
 [Sharing Memory](../users/sharing-memory.md#project-default-scope).
 
 ## Epics

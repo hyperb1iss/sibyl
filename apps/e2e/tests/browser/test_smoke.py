@@ -35,20 +35,19 @@ class TestFrontendBrowserContracts:
         actual = urlparse(unauthenticated_page.url)
         assert actual.path == "/login"
         assert parse_qs(actual.query) == {"next": ["/tasks"]}
-        expect(
-            unauthenticated_page.locator('form[action="/api/auth/local/login"]')
-        ).to_be_visible()
+        expect(unauthenticated_page.locator('form[action="/api/auth/local/login"]')).to_be_visible()
 
     def test_authenticated_dashboard_renders(self, authenticated_page: Page) -> None:
-        """An authenticated session renders dashboard content instead of login."""
+        """An authenticated session renders home instead of login."""
         authenticated_page.goto("/", wait_until="domcontentloaded")
         assert_path(authenticated_page, "/")
 
         expect(authenticated_page.get_by_role("main")).to_be_visible()
-        expect(authenticated_page.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
-        expect(authenticated_page.get_by_role("main")).to_contain_text(
-            re.compile(r"Welcome to Sibyl|memories")
-        )
+        # The headline depends on what the org holds; a page has exactly one.
+        expect(authenticated_page.get_by_role("link", name="Home", exact=True)).to_be_visible()
+        expect(
+            authenticated_page.get_by_role("main").get_by_role("heading", level=1)
+        ).to_be_visible(timeout=20_000)
 
     def test_graph_renders_seeded_knowledge(
         self,
@@ -70,15 +69,14 @@ class TestFrontendBrowserContracts:
         assert_path(authenticated_page, "/graph")
 
         expect(authenticated_page.locator("canvas")).to_be_visible(timeout=20_000)
-        # Zoom drives the level of detail; the toolbar buttons jump between
-        # levels. Which level a seeded graph lands on depends on whether it is
-        # big enough to form domains, so the stable contract is that jumping
-        # to entities leaves the domain map behind.
-        entities_jump = authenticated_page.get_by_role("button", name="Entities", exact=True)
-        domains_jump = authenticated_page.get_by_role("button", name="Domains", exact=True)
-        entities_jump.click()
-        expect(domains_jump).to_have_attribute("aria-pressed", "false")
-        expect(authenticated_page.get_by_placeholder("Search nodes...")).to_be_visible()
+        # The canvas has no text to read, so finding the seeded task by name is
+        # what shows that its record reached the map.
+        authenticated_page.get_by_label("Find on the map", exact=True).fill(test_task_title)
+        expect(
+            authenticated_page.get_by_role(
+                "heading", level=1, name=re.compile(r"^one thing called")
+            )
+        ).to_be_visible()
 
     def test_global_search_renders_seeded_result(
         self,
@@ -104,7 +102,7 @@ class TestFrontendBrowserContracts:
         assert_path(authenticated_page, "/search")
         search_form = authenticated_page.get_by_role("main").locator("form").first
         search_form.get_by_label("Search", exact=True).fill(query)
-        search_form.get_by_role("button", name="Search", exact=True).click()
+        search_form.get_by_role("button", name="search", exact=True).click()
         expect(authenticated_page).to_have_url(re.compile(r"/search\?q="), timeout=30_000)
         assert_path(authenticated_page, "/search")
 
@@ -125,7 +123,7 @@ class TestFrontendBrowserContracts:
         authenticated_page.goto("/tasks", wait_until="domcontentloaded")
         assert_path(authenticated_page, "/tasks")
 
-        authenticated_page.get_by_role("button", name=re.compile(r"^New Task")).click()
+        authenticated_page.get_by_role("link", name="New task", exact=True).click()
         expect(authenticated_page.get_by_role("dialog", name="Quick Task")).to_be_visible()
         authenticated_page.get_by_label("Task title", exact=True).fill(test_task_title)
         authenticated_page.get_by_role("combobox", name="Project", exact=True).click()
@@ -145,4 +143,6 @@ class TestFrontendBrowserContracts:
         task_heading.click()
         expect(authenticated_page).to_have_url(re.compile(r"/tasks/[^/?#]+$"), timeout=30_000)
         assert urlparse(authenticated_page.url).path.startswith("/tasks/")
-        expect(authenticated_page.get_by_role("heading", name=test_task_title, exact=True)).to_be_visible()
+        expect(
+            authenticated_page.get_by_role("heading", name=test_task_title, exact=True)
+        ).to_be_visible()

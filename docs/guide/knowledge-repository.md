@@ -102,8 +102,8 @@ sibyl docs add - --title "Architecture guidance" \
 If you run the server yourself, it can read a checked-out copy of the repository:
 
 1. Put the copy inside the server's import folder, which `SIBYL_SOURCE_IMPORT_DIR` sets.
-2. In the web UI, open **Sources**, click **Add Source**, and choose the **Local** tab.
-3. Enter the folder's path on the server, and start the sync.
+2. In the web UI, open **sources**, click **add a source**, and choose **a folder**.
+3. Enter the folder's path on the server, and click **read it**.
 
 Sibyl stores each `.md` and `.template` file as a document, and creates a `guide` entity for it that
 `sibyl context` can find.

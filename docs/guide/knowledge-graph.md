@@ -85,8 +85,8 @@ sibyl explore dependencies task_xyz
 sibyl entity history pattern_abc --as-of 2026-03-01
 ```
 
-The web UI draws the same graph on its **Graph** page, and groups closely connected entities into
-clusters. Agents use the MCP `explore` tool.
+The web UI draws the same graph on its **graph** page, and groups closely connected entities into
+areas, named after the projects in them. Agents use the MCP `explore` tool.
 
 ## How Search Uses the Graph
 

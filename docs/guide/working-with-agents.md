@@ -21,7 +21,8 @@ learned and decided, and save what this one finds. Your part is to ask for both.
    sibyl setup https://sibyl.example.com
    ```
 
-   You can also give your agent the sentence on the web app's Connect card, and it does this step.
+   You can also give your agent the sentence under **connect an agent** on the web app's home page,
+   and it does this step.
 
 2. **Tell your agents to use Sibyl.** Add Sibyl's block to your global instruction file:
 

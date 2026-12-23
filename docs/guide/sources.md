@@ -55,9 +55,10 @@ Choose how much to crawl with `crawl ingest`:
 
 ### Via Web UI
 
-Open **Sources** and click **Add Source**. Enter the URL, choose a depth, and click **Start Crawl**.
-The same dialog can read a folder of Markdown files on the server. See
-[Local Folders](#local-folders).
+Open **sources** and click **add a source**. Enter the site's address and click **read it**. Under
+**more** you can name it, choose how many links deep to go, and limit which pages it reads. The web
+UI reads the first 50 pages of a site; use `sibyl crawl ingest` with `--max-pages` for more. The
+same dialog can read a folder of Markdown files on the server. See [Local Folders](#local-folders).
 
 ![Managing Sources](/screenshots/web-sources.png)
 
@@ -72,9 +73,9 @@ stores a note about the site and crawls nothing.
 
 ### Local Folders
 
-In the **Add Source** dialog, open the **Local** tab and enter a path on the server. Sibyl reads the
-`.md` and `.template` files in that folder, and creates a `guide` entity for each one so that
-`sibyl context` can find it.
+In the same dialog, choose **a folder** and enter a path on the server. Sibyl reads the `.md` and
+`.template` files in that folder, and creates a `guide` entity for each one so that `sibyl context`
+can find it.
 
 The folder must be inside the server's import folder, which `SIBYL_SOURCE_IMPORT_DIR` sets
 (`./source-imports` by default). Symlinks are refused.
@@ -111,7 +112,8 @@ Each extra level can multiply the number of pages. Sibyl does not read the crawl
 
 ## Searching Documents
 
-Crawled pages appear on the **Search** page in the web UI and in the MCP `search` tool:
+Crawled pages appear on the search page in the web UI, under **docs** and **code**, and in the MCP
+`search` tool:
 
 ```python
 # Only this source
@@ -189,14 +191,14 @@ Importing brings records you already have into raw memory. Pick the command for 
 | A document, a web page, or text                       | [`sibyl docs`](../cli/sources.md#docs)                    |
 | Claude Code or Codex transcripts                      | [`sibyl ingest claude-code` or `codex`](../cli/ingest.md) |
 | The memory files those agents keep on your machine    | [`sibyl ingest memories`](../cli/ingest.md)               |
-| A mailbox (mbox file, Maildir folder, or IMAP server) | **Memory > Imports** in the web UI                        |
+| A mailbox (mbox file, Maildir folder, or IMAP server) | **import** on the memory page in the web UI               |
 
 Each email, document, memory file, or transcript turn becomes one raw memory that keeps its text and
 where it came from.
 
 Except for memory files, which the CLI sends itself, imports run in the background and save their
 progress after every batch, so a large one can stop and resume without storing anything twice.
-Follow one on the **Imports** page of the [memory workspace](./memory-workspace.md).
+Follow one on the import page of the [memory workspace](./memory-workspace.md).
 
 The server reads files from its own disk, and only inside the folder that `SIBYL_SOURCE_IMPORT_DIR`
 names. Put a mailbox archive there first.
@@ -224,8 +226,9 @@ more is written.
 ### The Crawl Does Not Finish
 
 Run `sibyl crawl status source_abc123` to see whether it is still running. You can cancel a running
-crawl from the **Sources** page. If the status is wrong after a server restart, the source's
-**Refresh** action works it out again from the stored pages.
+crawl with **stop** on the **sources** page. If the status is wrong after a server restart, open
+**more** on the source and choose **count pages again** (**count files again** for a folder), which
+works it out from the stored pages.
 
 ### No Documents After a Crawl
 
