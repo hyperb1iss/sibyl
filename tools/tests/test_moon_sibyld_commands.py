@@ -1,12 +1,13 @@
-"""Every moon task that runs ``sibyld <subcommand>`` must name a real command.
+"""Every moon task must name ``sibyld`` commands and pytest tests that exist.
 
-A task that points at a removed subcommand keeps passing every static gate
-and only fails when an operator runs it, so resolve each invocation against
-the live Typer tree instead of trusting the YAML.
+A task that points at a removed subcommand or a renamed test keeps passing
+every static gate and only fails when an operator or a release gate runs it, so
+resolve each one against the live code instead of trusting the YAML.
 """
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from typer.core import TyperGroup
 from sibyl.cli.main import app as sibyld_app
 
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")", "\n"})
+_TEST_ID = re.compile(r"(?P<file>[\w./-]*tests/[\w/]+\.py)(?P<names>(?:::\w+)*)")
 # uv flags whose value is a package name, not the program to run.
 _PACKAGE_VALUE_FLAGS = frozenset({"--package", "--from", "--with"})
 
@@ -161,3 +163,45 @@ def test_every_moon_sibyld_invocation_names_a_real_subcommand() -> None:
     ]
 
     assert not broken, "moon tasks invoke missing sibyld subcommands:\n" + "\n".join(broken)
+
+
+def _missing_tests(directory: Path, text: str) -> list[str]:
+    """The test files, classes and functions this command names that do not exist."""
+    missing = []
+    for match in _TEST_ID.finditer(text):
+        path = directory / match["file"]
+        names = match["names"].split("::")[1:]
+        source = path.read_text(encoding="utf-8") if path.is_file() else None
+        if source is None or not all(
+            re.search(rf"^\s*(?:async )?(?:def|class) {name}\b", source, re.MULTILINE)
+            for name in names
+        ):
+            missing.append(match[0])
+    return missing
+
+
+def test_a_missing_test_is_reported() -> None:
+    here = f"tools/tests/{Path(__file__).name}"
+    text = (
+        f"uv run pytest {here} {here}::test_a_missing_test_is_reported "
+        f"{here}::test_renamed_away tools/tests/test_deleted.py -v"
+    )
+
+    assert _missing_tests(REPO_ROOT, text) == [
+        f"{here}::test_renamed_away",
+        "tools/tests/test_deleted.py",
+    ]
+
+
+def test_every_moon_task_names_tests_that_exist() -> None:
+    broken = []
+    for path in _moon_config_paths():
+        tasks = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("tasks") or {}
+        for name, task in cast(dict[str, dict[str, object]], tasks).items():
+            directory = path.parent if path.name == "moon.yml" else REPO_ROOT
+            broken += [
+                f"{path.relative_to(REPO_ROOT)} {name}: {test}"
+                for test in _missing_tests(directory, _task_shell_text(task))
+            ]
+
+    assert not broken, "moon tasks name missing tests:\n" + "\n".join(broken)

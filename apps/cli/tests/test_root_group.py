@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from click import Command
+from typer._click import Command
 from typer.main import get_command
 from typer.testing import CliRunner
 

@@ -43,49 +43,49 @@ tasks:
   memory-trust-test:
     command:
       uv run pytest tests/test_main_capture.py tests/test_main_search.py
-      tests/test_context_pack.py tests/test_session.py -v
+      tests/test_recall_compact.py tests/test_session.py -v
     inputs:
     - '@group(sources)'
     - tests/test_main_capture.py
     - tests/test_main_search.py
-    - tests/test_context_pack.py
+    - tests/test_recall_compact.py
     - tests/test_session.py
   context-quality-test:
     command:
-      uv run pytest tests/test_context_pack.py tests/test_session.py
+      uv run pytest tests/test_recall_compact.py tests/test_session.py
       tests/test_main_capture.py::test_recall_command_outputs_markdown_context
       tests/test_main_capture.py::test_recall_command_accepts_review_intent
       tests/test_main_capture.py::test_recall_command_can_request_agent_diary_context
       -v
     inputs:
     - '@group(sources)'
-    - tests/test_context_pack.py
+    - tests/test_recall_compact.py
     - tests/test_session.py
     - tests/test_main_capture.py
   workspace-trust-test:
     command:
       uv run pytest
-      tests/test_main_capture.py::test_memory_inspect_command_renders_source_summary
+      tests/test_main_capture.py::test_correct_command_renders_revision_and_lineage_history
       tests/test_main_capture.py::test_memory_import_status_command_renders_import_receipts
       tests/test_main_capture.py::test_memory_promote_preview_command_renders_decision
       tests/test_main_capture.py::test_memory_review_status_renders_runs_and_receipts
-      tests/test_main_capture.py::test_synthesis_plan_command_outputs_section_summary
-      tests/test_main_capture.py::test_synthesis_remember_command_requests_artifact_persistence
+      tests/test_main_capture.py::test_synthesis_outline_lists_section_summary
+      tests/test_main_capture.py::test_synthesis_save_requests_artifact_persistence
       -v
     inputs:
     - '@group(sources)'
     - tests/test_main_capture.py
   trust-control-test:
     command:
-      uv run pytest tests/test_main_capture.py tests/test_context_pack.py -v
+      uv run pytest tests/test_main_capture.py tests/test_recall_compact.py -v
     inputs:
     - '@group(sources)'
     - tests/test_main_capture.py
-    - tests/test_context_pack.py
+    - tests/test_recall_compact.py
   autonomy-test:
     command:
       uv run pytest
-      tests/test_main_capture.py::test_memory_promote_auto_command_renders_decision
+      tests/test_main_capture.py::test_memory_review_drain_command_renders_summary
       -v
     inputs:
     - '@group(sources)'
@@ -93,9 +93,8 @@ tasks:
   reflection-quality-test:
     command:
       uv run pytest
-      tests/test_main_capture.py::test_memory_inspect_command_outputs_json
+      tests/test_main_capture.py::test_memory_audit_command_lists_events
       tests/test_main_capture.py::test_memory_promote_preview_command_renders_decision
-      tests/test_main_capture.py::test_memory_promote_auto_command_renders_decision
       tests/test_main_capture.py::test_memory_review_drain_command_renders_summary
       tests/test_main_capture.py::test_reflection_dream_client_posts_query_contract
       tests/test_main_capture.py::test_jobs_client_lists_function_filter
