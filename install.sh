@@ -17,18 +17,14 @@ set -eu
 # Colors (SilkCircuit palette)
 # ============================================================================
 init_output() {
-    PURPLE='' CYAN='' CORAL='' GREEN='' YELLOW='' RED=''
-    DIM='' BOLD='' RESET='' GRAD_2='' GRAD_3='' GRAD_4=''
+    PURPLE='' CYAN='' GREEN='' YELLOW='' RED=''
+    DIM='' BOLD='' RESET=''
     if [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
         PURPLE=$(printf '\033[38;2;225;53;255m')
         CYAN=$(printf '\033[38;2;128;255;234m')
-        CORAL=$(printf '\033[38;2;255;106;193m')
         GREEN=$(printf '\033[38;2;80;250;123m')
         YELLOW=$(printf '\033[38;2;241;250;140m')
         RED=$(printf '\033[38;2;255;99;99m')
-        GRAD_2=$(printf '\033[38;2;201;88;247m')
-        GRAD_3=$(printf '\033[38;2;176;130;241m')
-        GRAD_4=$(printf '\033[38;2;152;172;238m')
         DIM=$(printf '\033[2m')
         BOLD=$(printf '\033[1m')
         RESET=$(printf '\033[0m')
@@ -77,13 +73,18 @@ EOF
 banner() {
     echo
     if [ -n "$PURPLE" ]; then
-        printf '%s\n' "         ${CORAL}✦${RESET}"
-        printf '%s\n' "      ${PURPLE}╔═╗${GRAD_2}╦${GRAD_3}╔╗ ${GRAD_4}╦ ╦${CYAN}╦${RESET}"
-        printf '%s\n' "      ${PURPLE}╚═╗${GRAD_2}║${GRAD_3}╠╩╗${GRAD_4}╚╦╝${CYAN}║${RESET}"
-        printf '%s\n' "      ${PURPLE}╚═╝${GRAD_2}╩${GRAD_3}╚═╝ ${GRAD_4}╩ ${CYAN}╩═╝${RESET}"
-        printf '%s\n' "      ${DIM}${CYAN}collective intelligence runtime${RESET}"
+        printf '%s\n' "     ${PURPLE}▄▄███▄▄     ${RESET}███  ███                       ███"
+        printf '%s\n' "  ▄▄${PURPLE}█████████▄▄       ${RESET}███                       ███"
+        printf '%s\n' "  █████▄▄  ${PURPLE}▀███  ${RESET}███  ████████▄▄   ███     ███  ███"
+        printf '%s\n' "    ▀▀█████▄▄    ███  ███▀   ▀███  ███     ███  ███"
+        printf '%s\n' "  ${CYAN}███▄  ${RESET}▀▀█████  ███  ███     ███  ███     ███  ███"
+        printf '%s\n' "  ${CYAN}▀▀█████████${RESET}▀▀  ███  ███▄   ▄███  ███▄    ███  ███"
+        printf '%s\n' "     ${CYAN}▀▀███▀▀     ${RESET}███   ▀▀█████▀▀    ▀▀████████  ███"
+        printf '%s\n' "                                          ▄███"
+        printf '%s\n' "                                     ███████▀▀"
+        printf '%s\n' "  collective intelligence"
     else
-        printf '%s\n' 'SIBYL' 'collective intelligence runtime'
+        printf '%s\n' 'Sibyl' 'collective intelligence'
     fi
     echo
     printf '%s\n' "${DIM}Install mode:${RESET} ${BOLD}${MODE}${RESET}"

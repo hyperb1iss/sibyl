@@ -26,16 +26,16 @@ def show_welcome() -> None:
     """Display welcome banner."""
     console.print()
     console.print(
-        f"  [{ELECTRIC_PURPLE}]◈[/{ELECTRIC_PURPLE}] Welcome to [bold {ELECTRIC_PURPLE}]Sibyl[/bold {ELECTRIC_PURPLE}]"
+        f"  [{ELECTRIC_PURPLE}]⬢[/{ELECTRIC_PURPLE}] Welcome to [bold {ELECTRIC_PURPLE}]Sibyl[/bold {ELECTRIC_PURPLE}]"
     )
-    console.print("    [dim]Cross-agent memory for every coding tool you use[/dim]")
+    console.print("    [dim]collective intelligence for your whole team of agents[/dim]")
     console.print()
 
 
 def prompt_server_url() -> str:
     """Prompt user for server URL."""
     console.print()
-    console.print(f"  [{ELECTRIC_PURPLE}]◈[/{ELECTRIC_PURPLE}] [bold]Server Connection[/bold]")
+    console.print(f"  [{ELECTRIC_PURPLE}]⬢[/{ELECTRIC_PURPLE}] [bold]Server Connection[/bold]")
     console.print()
     console.print(
         f"    [{NEON_CYAN}]1[/{NEON_CYAN}] Local [dim]localhost:3334[/dim] [dim]← default[/dim]"
@@ -72,7 +72,7 @@ def prompt_server_url() -> str:
 def test_connection(url: str) -> bool:
     """Test connection to server."""
     console.print()
-    console.print(f"  [{ELECTRIC_PURPLE}]◈[/{ELECTRIC_PURPLE}] [bold]Quick Start[/bold]")
+    console.print(f"  [{ELECTRIC_PURPLE}]⬢[/{ELECTRIC_PURPLE}] [bold]Quick Start[/bold]")
     console.print()
     console.print(
         f"    Run [bold {NEON_CYAN}]sibyl up[/bold {NEON_CYAN}] to start the server locally,"

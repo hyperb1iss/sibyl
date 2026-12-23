@@ -299,29 +299,49 @@ async def debug_graph(
     }
 
 
-# SilkCircuit color palette for entity types
+# The hues the web app gives each kind (ENTITY_HUES in apps/web/src/lib/constants/entities.ts).
+# Kinds that do the same job share one.
 ENTITY_COLORS: dict[EntityType, str] = {
-    EntityType.PATTERN: "#e135ff",  # Electric Purple
-    EntityType.RULE: "#ff6363",  # Error Red
-    EntityType.TEMPLATE: "#80ffea",  # Neon Cyan
-    EntityType.TOOL: "#f1fa8c",  # Electric Yellow
-    EntityType.LANGUAGE: "#ff6ac1",  # Coral
-    EntityType.TOPIC: "#ff00ff",  # Pure Magenta
-    EntityType.EPISODE: "#50fa7b",  # Success Green
-    EntityType.KNOWLEDGE_SOURCE: "#8b85a0",  # Muted
-    EntityType.CONFIG_FILE: "#f1fa8c",  # Electric Yellow
-    EntityType.SLASH_COMMAND: "#80ffea",  # Neon Cyan
-    EntityType.TASK: "#ff9580",  # Warm orange
-    EntityType.PROJECT: "#bd93f9",  # Soft purple
-    EntityType.DOCUMENT: "#8be9fd",  # Light cyan - docs stand out
-    EntityType.COMMUNITY: "#ffb86c",  # Orange for clusters
+    EntityType.PATTERN: "#9d78ff",
+    EntityType.RULE: "#ff6ac1",
+    EntityType.ERROR_PATTERN: "#ff6ac1",
+    EntityType.TEMPLATE: "#3aa9f5",
+    EntityType.GUIDE: "#3aa9f5",
+    EntityType.SLASH_COMMAND: "#3aa9f5",
+    EntityType.PROCEDURE: "#3aa9f5",
+    EntityType.PLAN: "#3aa9f5",
+    EntityType.TOOL: "#ffd166",
+    EntityType.LANGUAGE: "#ffd166",
+    EntityType.IDEA: "#ffd166",
+    EntityType.PREFERENCE: "#ffd166",
+    EntityType.TOPIC: "#d3c6ff",
+    EntityType.EPISODE: "#d3c6ff",
+    EntityType.NOTE: "#d3c6ff",
+    EntityType.DOMAIN: "#d3c6ff",
+    EntityType.CLAIM: "#d3c6ff",
+    EntityType.SESSION: "#d3c6ff",
+    EntityType.KNOWLEDGE_SOURCE: "#50fa7b",
+    EntityType.CONFIG_FILE: "#50fa7b",
+    EntityType.SOURCE: "#50fa7b",
+    EntityType.DOCUMENT: "#50fa7b",
+    EntityType.ARTIFACT: "#50fa7b",
+    EntityType.TASK: "#f1fa8c",
+    EntityType.MILESTONE: "#f1fa8c",
+    EntityType.EVENT: "#f1fa8c",
+    EntityType.PROJECT: "#80ffea",
+    EntityType.DECISION: "#80ffea",
+    EntityType.EPIC: "#ffb86c",
+    EntityType.TEAM: "#ffb86c",
+    EntityType.PERSON: "#ffb86c",
+    EntityType.PLACE: "#ffb86c",
+    EntityType.COMMUNITY: "#ffb86c",
 }
 
-DEFAULT_COLOR = "#8b85a0"  # Muted for unknown types
+DEFAULT_COLOR = "#d3c6ff"
 
 
 def get_entity_color(entity_type: EntityType) -> str:
-    """Get the SilkCircuit color for an entity type."""
+    """The color a kind of entity is drawn in."""
     return ENTITY_COLORS.get(entity_type, DEFAULT_COLOR)
 
 

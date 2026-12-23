@@ -1,8 +1,8 @@
 # sibyl-core
 
-The library behind [Sibyl](https://github.com/hyperb1iss/sibyl), shared memory for AI coding tools.
-It has the data models, the SurrealDB knowledge graph, search, and the code that calls language
-models. The Sibyl server and command line are built on it.
+The library behind [Sibyl](https://github.com/hyperb1iss/sibyl), cross-agent memory for a team. It
+has the data models, the SurrealDB knowledge graph, search, and the code that calls language models.
+The Sibyl server and command line are built on it.
 
 **Do you need this package?** To use Sibyl, no. Follow
 [Installation](https://hyperb1iss.github.io/sibyl/guide/installation.html), which installs

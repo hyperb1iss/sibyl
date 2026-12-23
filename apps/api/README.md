@@ -1,7 +1,7 @@
 # Sibyl API Server
 
-`sibyld` is the server behind [Sibyl](https://github.com/hyperb1iss/sibyl), shared memory for AI
-coding tools. It stores what people and agents learn (decisions, fixes, plans, tasks) in a knowledge
+`sibyld` is the server behind [Sibyl](https://github.com/hyperb1iss/sibyl), cross-agent memory for a
+whole team. It stores what people and agents learn (decisions, fixes, plans, tasks) in a knowledge
 graph, and gives it back when someone works on something related.
 
 AI tools talk to the server over MCP (Model Context Protocol). Applications, the web app, and the

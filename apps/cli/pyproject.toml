@@ -12,7 +12,7 @@ pattern = "(?P<version>.+)"
 [project]
 name = "sibyl-dev"
 dynamic = ["version"]
-description = "The sibyl command: shared memory and tasks for AI coding tools"
+description = "The sibyl command: cross-agent memory, tasks and messages for a whole team"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"

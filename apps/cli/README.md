@@ -40,8 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh |
 ```
 
 You can also let an agent do it. Paste this into Claude Code, Codex, or another agent. If the web
-app and the API of your server have different addresses, copy the sentence from the web app's
-Connect card instead:
+app and the API of your server have different addresses, copy the sentence from **connect an agent**
+on the web app's home page instead:
 
 ```text
 Set up Sibyl on this machine by following https://sibyl.example.com/agent

@@ -1,6 +1,7 @@
 apiVersion: v2
 name: sibyl
-description: Shared, self-hosted memory for AI coding tools
+description: Self-hosted, cross-agent memory for a whole team
+icon: https://hyperb1iss.github.io/sibyl/brand/favicon.svg
 type: application
 version: 1.6.0
 appVersion: "1.6.0"
