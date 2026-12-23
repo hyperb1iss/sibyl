@@ -26,7 +26,7 @@ Revision = Annotated[str, typer.Option("--revision", "-r", help="Exact subject r
 Project = Annotated[
     str | None, typer.Option("--project", "-p", help="Project ID or name (default: linked project)")
 ]
-JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")]
+JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Print JSON")]
 
 
 def _link(value: str | None) -> str | None:
@@ -131,7 +131,9 @@ async def _continuity(
         resolve_project_from_cwd() if method == "POST" else get_effective_project()
     )
     if not reference:
-        raise typer.BadParameter("Pass --project or link this directory with sibyl project link.")
+        raise typer.BadParameter(
+            "Pass --project or link this directory: sibyl project link <project_id>"
+        )
     try:
         async with get_client() as client:
             try:
@@ -191,7 +193,10 @@ async def _continuity(
 def track(
     subject: Subject,
     revision: Revision,
-    source_url: Annotated[str, typer.Option("--source-url", "--source", callback=_link)],
+    source_url: Annotated[
+        str,
+        typer.Option("--source-url", "--source", callback=_link, help="HTTPS link to the source"),
+    ],
     expected_revision: Annotated[
         str | None, typer.Option("--expected-revision", help="Current head, required to change it")
     ] = None,
@@ -242,7 +247,12 @@ def settle(
     subject: Subject,
     reason_id: ReasonId,
     revision: Revision,
-    evidence_url: Annotated[str, typer.Option("--evidence-url", "--evidence", callback=_link)],
+    evidence_url: Annotated[
+        str,
+        typer.Option(
+            "--evidence-url", "--evidence", callback=_link, help="HTTPS link that proves it"
+        ),
+    ],
     project: Project = None,
     json_output: JsonOption = False,
 ) -> None:
@@ -275,7 +285,8 @@ def brief(
 @app.command("subjects")
 def subjects(
     source_url: Annotated[
-        str | None, typer.Option("--source-url", "--source", callback=_link)
+        str | None,
+        typer.Option("--source-url", "--source", callback=_link, help="HTTPS link to the source"),
     ] = None,
     after: Annotated[str | None, typer.Option("--after", help="Continue from next_after")] = None,
     project: Project = None,

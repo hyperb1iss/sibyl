@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from sibyl_cli import task
 from sibyl_cli.client import SibylClientError
-from sibyl_cli.common import console, handle_client_error
+from sibyl_cli.common import console, err_console, handle_client_error
 from sibyl_cli.config_store import Context
 from sibyl_cli.main import app
 from sibyl_cli.memory_display import print_memory_source_inspect
@@ -87,44 +87,11 @@ def test_root_context_prints_bracket_text_verbatim(
     client.context_pack = AsyncMock(return_value=_pack())
     mock_get_client.return_value = _FakeClientContext(client)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--intent", "build"])
+    result = CliRunner().invoke(app, ["context", "goal", "--intent", "build", "--full"])
 
     assert result.exception is None, result.output
     assert result.exit_code == 0, result.output
     assert f"- **Memory** {BRACKETS}" in result.stdout
-
-
-@patch("sibyl_cli.context.resolve_project_from_cwd", return_value="project_default")
-@patch("sibyl_cli.context.get_client")
-def test_context_pack_markdown_prints_bracket_text_verbatim(
-    mock_get_client: MagicMock,
-    _mock_cwd: MagicMock,
-) -> None:
-    client = MagicMock()
-    client.context_pack = AsyncMock(return_value=_pack())
-    mock_get_client.return_value = _FakeClientContext(client)
-
-    result = CliRunner().invoke(app, ["config", "context", "pack", "goal", "--markdown"])
-
-    assert result.exception is None, result.output
-    assert f"- **Memory** {BRACKETS}" in result.stdout
-
-
-@patch("sibyl_cli.context.resolve_project_from_cwd", return_value="project_default")
-@patch("sibyl_cli.context.get_client")
-def test_context_pack_view_escapes_every_stored_field(
-    mock_get_client: MagicMock,
-    _mock_cwd: MagicMock,
-) -> None:
-    client = MagicMock()
-    client.context_pack = AsyncMock(return_value=_pack())
-    mock_get_client.return_value = _FakeClientContext(client)
-
-    result = CliRunner().invoke(app, ["config", "context", "pack", "goal"])
-
-    assert result.exception is None, result.output
-    for label in ("goal", "domain", "Section", "Name", "Reason", "Content", "Related", "Hint"):
-        assert f"{label} {BRACKETS}" in result.stdout
 
 
 @patch("sibyl_cli.memory.get_client")
@@ -171,14 +138,13 @@ def _task_client() -> MagicMock:
     return client
 
 
-@patch("sibyl_cli.task.get_client")
+@patch("sibyl_cli.main.get_client")
 def test_task_show_escapes_stored_text(mock_get_client: MagicMock) -> None:
-    mock_get_client.return_value = _task_client()
+    mock_get_client.return_value = _FakeClientContext(_task_client())
 
     result = CliRunner().invoke(task.app, ["show", "task_123456789abc"])
 
     assert result.exception is None, result.output
-    # The panel wraps long lines, so check each stored fragment on its own.
     for fragment in ("[/preview]", "[bold]x[/bold]", "feature [/x]", "branch [/y]"):
         assert fragment in result.stdout
 
@@ -197,7 +163,7 @@ def test_task_notes_escape_author_and_content(mock_get_client: MagicMock) -> Non
 def test_client_error_detail_prints_verbatim() -> None:
     err = SibylClientError("rejected", status_code=400, detail=f"bad input {BRACKETS}")
 
-    with console.capture() as captured, pytest.raises(typer.Exit):
+    with err_console.capture() as captured, pytest.raises(typer.Exit):
         handle_client_error(err)
 
     assert f"bad input {BRACKETS}" in captured.get()
@@ -210,8 +176,7 @@ def test_raw_memory_inspect_prints_content_verbatim() -> None:
                 "id": "raw_memory_1",
                 "title": "Title [/t]",
                 "raw_content": f"Content {BRACKETS}",
-            },
-            full_content=True,
+            }
         )
 
     output = captured.get()

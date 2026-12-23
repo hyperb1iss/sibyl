@@ -19,19 +19,20 @@ from typing import Annotated
 import typer
 from packaging.version import Version
 from rich.markup import escape
-from rich.panel import Panel
 from rich.table import Table
 
 from sibyl_cli import docker as docker_runtime
 from sibyl_cli import local as local_runtime
 from sibyl_cli.common import (
-    ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
     SUCCESS_GREEN,
     console,
+    create_panel,
+    err_console,
     error,
     info,
+    notice,
     success,
     warn,
 )
@@ -401,14 +402,14 @@ def update_cli() -> bool:
     else:
         error("Failed to update CLI")
         if result.stderr:
-            console.print(f"[dim]{escape(result.stderr.strip())}[/dim]")
+            err_console.print(f"[dim]{escape(result.stderr.strip())}[/dim]")
         return False
 
 
 def sync_skills_after_cli_update() -> bool:
     """Refresh skills by invoking the upgraded CLI entrypoint."""
     result = subprocess.run(
-        ["sibyl", "skill", "--install", "--quiet"],
+        ["sibyl", "skill", "install", "--quiet"],
         capture_output=True,
         text=True,
         check=False,
@@ -449,7 +450,7 @@ def upgrade_container_runtime(plan: ContainerPlan) -> bool:
         # `docker upgrade` does not wait for health, so an API that exits right
         # after `up -d` only shows up here.
         error(f"{shown} finished, but no {name} API container is running {target}.")
-        info(f"Inspect it with: sibyl {name} logs")
+        notice(f"Inspect it with: sibyl {name} logs")
         return False
     if result.returncode == 0:
         found = running_tag if running_tag != target else pinned
@@ -464,11 +465,11 @@ def upgrade_container_runtime(plan: ContainerPlan) -> bool:
     # `docker upgrade` pulls before it touches the pin, so an unchanged pin
     # means the pull failed and a moved one means the start did.
     if pinned != target:
-        info(f"Nothing changed; the {name} runtime still pins {pinned}.")
+        notice(f"Nothing changed; the {name} runtime still pins {pinned}.")
         return False
-    warn(f"The {target} images are pulled and pinned, but the {name} runtime did not start.")
-    info("Start it with: sibyl docker up")
-    info("Inspect the failure with: sibyl docker logs")
+    notice(f"The {target} images are pulled and pinned, but the {name} runtime did not start.")
+    notice("Start it with: sibyl docker up")
+    notice("Inspect the failure with: sibyl docker logs")
     return False
 
 
@@ -604,21 +605,7 @@ def update(
         table.add_row("Skills", "[dim]Will refresh[/dim]")
 
     # Display results
-    if has_updates:
-        panel = Panel(
-            table,
-            title=f"[{ELECTRIC_PURPLE}][bold]Updates Available[/bold][/{ELECTRIC_PURPLE}]",
-            border_style=ELECTRIC_PURPLE,
-            padding=(1, 2),
-        )
-    else:
-        panel = Panel(
-            table,
-            title=f"[{SUCCESS_GREEN}][bold]Status[/bold][/{SUCCESS_GREEN}]",
-            border_style=SUCCESS_GREEN,
-            padding=(1, 2),
-        )
-
+    panel = create_panel(table, title="Updates available" if has_updates else "Status")
     console.print(panel)
     console.print()
 

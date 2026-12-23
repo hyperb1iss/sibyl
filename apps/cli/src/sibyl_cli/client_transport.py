@@ -9,6 +9,7 @@ from typing import Any, Self, cast
 
 import httpx
 
+from sibyl_cli import state
 from sibyl_cli.auth_store import (
     async_auth_file_lock,
     cache_pending_replay_identity,
@@ -54,7 +55,7 @@ AUTO_REPLAY_GRACE_SECONDS = 30.0
 AUTO_REPLAY_BACKOFF_BASE_SECONDS = 2.0
 AUTO_REPLAY_BACKOFF_MAX_SECONDS = 300.0
 PENDING_WRITE_REMEDIATION = (
-    "Sign in to the same server, user, and organization, then run 'sibyl pending-writes flush'. "
+    "Sign in to the same server, user, and organization, then run 'sibyl pending-writes retry'. "
     "Use 'sibyl pending-writes list' to inspect writes needing attention or legacy ownership."
 )
 RENEW_OUTSIDE_SANDBOX = "Run 'sibyl auth status' outside the sandbox, then retry."
@@ -351,7 +352,7 @@ def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
 def _resolve_pending_write(write_id: str | None, outcome: PendingMetric | None) -> None:
     """Drop a buffered write from the queue and record why it left.
 
-    A replay is accounted by the flush command that drives it, so it resolves
+    A replay is accounted by the `retry` command that drives it, so it resolves
     with no outcome of its own here.
     """
     if write_id is None:
@@ -687,12 +688,17 @@ class ClientTransportMixin:
         pending_write_id = _pending_write_id
         pending_write_created = _pending_write_created
         idempotency_key = _idempotency_key
-        if (
-            _buffer_pending
-            and self.buffer_writes
-            and pending_write_id is None
-            and _should_buffer_request(method, path)
-        ):
+        # A preview changes nothing, so there is nothing to queue or report.
+        body = json or {}
+        is_preview = bool(
+            body.get("dry_run") or not body.get("persist", True) or not body.get("remember", True)
+        )
+        is_write = (
+            pending_write_id is None and not is_preview and _should_buffer_request(method, path)
+        )
+        if is_write:
+            state.record_write()
+        if is_write and _buffer_pending and self.buffer_writes:
             identity_failure: SibylClientError | None = None
             try:
                 await self._ensure_pending_identity()

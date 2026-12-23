@@ -80,7 +80,7 @@ def test_recall_command_can_render_raw_memories(
         scope_key=None,
         diary=False,
         agent_id=None,
-        project_id=None,
+        project_id="project_123",
         limit=5,
     )
     assert "Context packs" in result.stdout
@@ -128,7 +128,7 @@ def test_recall_command_forwards_raw_metadata_filters(
         scope_key=None,
         diary=False,
         agent_id=None,
-        project_id=None,
+        project_id="project_123",
         limit=12,
         participants=["nova@example.com"],
         labels=["email"],
@@ -198,6 +198,6 @@ def test_recall_command_diary_requires_agent(
     result = runner.invoke(app, ["context", "implementation state", "--diary"])
 
     assert result.exit_code == 1
-    assert "Provide --agent" in result.stdout
+    assert "Provide --agent" in result.output
     mock_client.recall_raw_memory.assert_not_awaited()
     mock_resolve_project_from_cwd.assert_called_once_with()

@@ -21,16 +21,14 @@ from sibyl_cli.common import (
     success,
 )
 from sibyl_cli.config_store import resolve_project_from_cwd
+from sibyl_cli.entity import print_raw_memory
 from sibyl_cli.id_resolution import resolve_raw_memory_id_prefix
 from sibyl_cli.memory_display import (
-    inspect_raw_memory_source,
-    print_memory_source_blame,
-    print_memory_source_inspect,
+    print_memory_history,
     raw_memory_lookup_value,
 )
 from sibyl_cli.memory_views import (
     print_memory_audit_events,
-    print_promotion_autonomy,
     print_promotion_preview,
     print_promotion_result,
     print_share_preview,
@@ -38,7 +36,7 @@ from sibyl_cli.memory_views import (
     print_source_import_status,
 )
 
-app = typer.Typer(help="Memory administration commands")
+app = typer.Typer(help="Audit, promote and share memory")
 
 
 def _parse_policy_filter(value: str | None) -> bool | None:
@@ -63,9 +61,9 @@ def memory_audit(
     project_id: str | None = typer.Option(None, "--project", "-p", help="Filter by project ID"),
     policy: str | None = typer.Option(None, "--policy", help="Filter: allowed or denied"),
     limit: int = typer.Option(50, "--limit", "-l", min=1, max=200, help="Maximum events"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect memory audit receipts."""
+    """List who read, wrote or changed which memories."""
     policy_allowed = _parse_policy_filter(policy)
 
     @run_async
@@ -97,7 +95,7 @@ def cite_memories(
     cited_ids: Annotated[
         list[str],
         typer.Argument(
-            help="Context/search item IDs that materially informed the answer",
+            help="IDs of the memories you used",
         ),
     ],
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID for citation"),
@@ -105,16 +103,16 @@ def cite_memories(
         False,
         "--all",
         "-a",
-        help="Do not attach the current directory project",
+        help="Leave the linked project out",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
     misled: bool = typer.Option(
         False,
         "--misled",
-        help="Mark these memories as having materially led the answer astray",
+        help="These memories led you astray",
     ),
 ) -> None:
-    """Record positive citation or negative misleading usage feedback."""
+    """Say which memories helped you, or misled you with --misled."""
     parsed_ids = command_support.parse_id_args(cited_ids)
     if not parsed_ids:
         error("Provide at least one cited memory ID")
@@ -149,28 +147,6 @@ def cite_memories(
     run_cite_memories()
 
 
-@app.command("inspect")
-def memory_inspect(
-    source_id: str = typer.Argument(..., help="Raw memory source ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
-) -> None:
-    """Inspect a memory source and its audit trail."""
-
-    @run_async
-    async def run_memory_inspect() -> None:
-        try:
-            async with get_client() as client:
-                data = await inspect_raw_memory_source(client, source_id)
-            if json_output:
-                print_json(data)
-                return
-            print_memory_source_inspect(data)
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    run_memory_inspect()
-
-
 async def _load_memory_blame(client: Any, source_id: str) -> dict[str, Any]:
     resolved_source_id = await resolve_raw_memory_id_prefix(
         client,
@@ -202,7 +178,7 @@ CORRECTION_ALIASES: dict[str, str] = {
 # Lifecycle moves are previewed on the server before they apply, so the
 # operator sees the state and flags that will change first.
 PREVIEWED_CORRECTIONS = frozenset({"restore", "hide", "mark_sensitive", "redact", "delete"})
-IRREVERSIBLE_CORRECTIONS = frozenset({"redact", "delete"})
+HIDING_CORRECTIONS = frozenset({"redact", "delete"})
 _CORRECTION_ACTION_HELP = (
     "Correction: wrong, stale, duplicate, superseded, revise, restore (or active, undo), "
     "hide, mark_sensitive (or sensitive), redact, or delete"
@@ -229,7 +205,6 @@ def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
     state = str(planned.get("target_lifecycle_state") or "unchanged")
     flags = [str(flag) for flag in planned.get("target_lifecycle_flags") or []]
     derived = len(planned.get("affected_derived_ids") or [])
-    reversible = "reversible" if planned.get("reversible") else "irreversible"
     impact = f"{derived} derived record{'s' if derived != 1 else ''} affected"
     if (planned.get("metadata") or {}).get("derived_lookup_complete") is False:
         impact = (
@@ -237,14 +212,11 @@ def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
             if derived
             else "derived impact unknown; lookup incomplete"
         )
-    return (
-        f"{action}: state → {state}, flags → {', '.join(flags) if flags else 'none'}; "
-        f"{impact}; {reversible}"
-    )
+    return f"{action}: state → {state}, flags → {', '.join(flags) if flags else 'none'}; {impact}"
 
 
 def correct_memory(
-    source_id: str = typer.Argument(..., help="Raw memory source ID"),
+    source_id: str = typer.Argument(..., help="Memory ID, as `context` or `show` prints it"),
     action: str | None = typer.Option(
         None,
         "--action",
@@ -254,29 +226,18 @@ def correct_memory(
     replacement: str | None = typer.Option(
         None,
         "--replacement",
-        help="Replacement raw memory ID for --action superseded",
+        help="ID of the memory that replaces it, for --action superseded",
     ),
     duplicate_of: str | None = typer.Option(
         None,
         "--duplicate-of",
-        help="Canonical raw memory ID for --action duplicate",
+        help="ID of the memory to keep, for --action duplicate",
     ),
     content: str | None = typer.Option(None, "--content", help="Canonical body for revise"),
     content_file: str | None = typer.Option(
         None,
         "--content-file",
-        help="Read revised canonical body from file",
-    ),
-    max_size: int = typer.Option(
-        1_048_576,
-        "--max-size",
-        min=1,
-        help="Maximum revised content size in bytes",
-    ),
-    follow_symlinks: bool = typer.Option(
-        False,
-        "--follow-symlinks",
-        help="Allow --content-file to read through symlinks",
+        help="Read the revised text from a file",
     ),
     expected_revision: int | None = typer.Option(
         None,
@@ -289,17 +250,17 @@ def correct_memory(
         False,
         "--yes",
         "-y",
-        help="Apply redact or delete without asking; both are irreversible",
+        help="Apply redact or delete without asking",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect, correct, or revise a raw memory with a durable receipt.
+    """Fix a memory: revise it, or mark it wrong, stale, duplicate or superseded.
 
     Actions: wrong, stale, duplicate, superseded and revise correct what a
     memory says; restore (or active, undo) reverses a correction; hide,
-    mark_sensitive, redact and delete change who sees it. Lifecycle actions
-    print a server preview first, and redact and delete ask before applying
-    unless --yes is given.
+    mark_sensitive, redact and delete change who sees it. Redact and delete
+    withhold the text from everyone and ask first unless --yes is given. The
+    server keeps the stored text, so restore can bring it back.
     """
     if action is None:
         mutation_inputs = (
@@ -322,7 +283,9 @@ def correct_memory(
                 if json_output:
                     print_json(data)
                     return
-                print_memory_source_blame(cast("dict[str, object]", data))
+                print_raw_memory(cast("dict[str, object]", data.get("source") or {}), preview=True)
+                print_memory_history(cast("dict[str, object]", data))
+                info(f"To change it, add --reason and --action: {', '.join(CORRECTION_ACTIONS)}")
             except SibylClientError as e:
                 handle_client_error(e)
 
@@ -341,17 +304,18 @@ def correct_memory(
         raise typer.Exit(code=1)
     normalized_action = resolved_action
     api_action = CORRECTION_ACTIONS[normalized_action]
-    if normalized_action in IRREVERSIBLE_CORRECTIONS and not preview and not yes:
+    if normalized_action in HIDING_CORRECTIONS and not preview and not yes:
         if json_output:
             error(
-                f"--action {normalized_action} is irreversible; pass --yes to apply it with --json"
+                f"--action {normalized_action} withholds the text from everyone; "
+                "pass --yes to apply it with --json"
             )
             raise typer.Exit(code=1)
         if not stdin_is_interactive():
             # Nobody can answer the confirmation, and an idle open pipe would
             # wait on it forever, so refuse before sending anything.
             error(
-                f"--action {normalized_action} is irreversible and needs confirmation, but "
+                f"--action {normalized_action} needs confirmation, but "
                 "stdin is not a terminal; pass --yes to apply it"
             )
             raise typer.Exit(code=1)
@@ -374,8 +338,6 @@ def correct_memory(
             revised_content = resolve_content_input(
                 content,
                 content_file=content_file,
-                max_size=max_size,
-                follow_symlinks=follow_symlinks,
             )
         except ValueError as e:
             error(escape(str(e)))
@@ -442,9 +404,11 @@ def correct_memory(
                         correction["expected_revision"] = observed
                         pinned_to_preview = True
                     if (
-                        normalized_action in IRREVERSIBLE_CORRECTIONS
+                        normalized_action in HIDING_CORRECTIONS
                         and not yes
-                        and not typer.confirm(f"Apply {normalized_action}? This cannot be undone.")
+                        and not typer.confirm(
+                            f"Apply {normalized_action}? Nobody can read the text until it is restored."
+                        )
                     ):
                         error("Correction not applied.")
                         raise typer.Exit(code=1)
@@ -505,7 +469,7 @@ def correct_memory(
                 else:
                     error(
                         f"The memory is at revision {actual}, not the expected {expected}; "
-                        "rerun without --expected-revision to preview the current state."
+                        f"read it again with: sibyl correct {source_id}"
                     )
                 raise typer.Exit(code=1) from e
             handle_client_error(e)
@@ -516,9 +480,9 @@ def correct_memory(
 @app.command("import-status")
 def memory_import_status(
     import_id: str = typer.Argument(..., help="Source import ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Inspect a source import receipt and its published raw memory IDs."""
+    """Show an import and the memories it created."""
 
     @run_async
     async def run_memory_import_status() -> None:
@@ -538,83 +502,40 @@ def memory_import_status(
 @app.command("promote")
 def memory_promote(
     candidate_id: str = typer.Argument(..., help="Raw memory or reflection candidate ID"),
-    preview: bool = typer.Option(False, "--preview", help="Preview without promoting"),
     apply_changes: bool = typer.Option(False, "--apply", help="Apply the promotion"),
-    auto: bool = typer.Option(False, "--auto", help="Auto-review and promote when safe"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Evaluate auto-review without applying"),
-    confidence_threshold: float | None = typer.Option(
-        None,
-        "--confidence-threshold",
-        min=0.0,
-        max=1.0,
-        help="Override the auto-review confidence threshold",
-    ),
     promote_to_scope: str | None = typer.Option(None, "--scope", help="Target memory scope"),
     promote_to_scope_key: str | None = typer.Option(None, "--scope-key", help="Target scope key"),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
     related_to: str | None = typer.Option(
         None,
         "--related-to",
         help="Comma-separated graph IDs to relate after promotion",
     ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to relate after promotion",
-    ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Preview or apply memory promotion."""
-    selected_modes = sum(1 for selected in (preview, apply_changes, auto) if selected)
-    if selected_modes > 1:
-        error("Choose only one of --preview, --apply, or --auto.")
-        raise typer.Exit(code=1)
-    if dry_run and not auto:
-        error("--dry-run is only available with --auto.")
-        raise typer.Exit(code=1)
-    if confidence_threshold is not None and not auto:
-        error("--confidence-threshold is only available with --auto.")
-        raise typer.Exit(code=1)
-    if selected_modes == 0:
-        error("memory-promote requires --preview, --apply, or --auto.")
-        raise typer.Exit(code=1)
-
+    """Promote a memory candidate to a wider scope. Previews unless --apply."""
     effective_project = project or (None if all_projects else resolve_project_from_cwd())
     target_scope_key = promote_to_scope_key
     if promote_to_scope == "project" and target_scope_key is None:
         target_scope_key = effective_project
-    related_ids = command_support.append_unique_ids(
-        command_support.parse_csv_ids(related_to), command_support.parse_csv_ids(task)
-    )
+    related_ids = command_support.parse_csv_ids(related_to)
 
     @run_async
     async def run_memory_promote() -> None:
         try:
             async with get_client() as client:
                 resolved_candidate_id = await resolve_raw_memory_id_prefix(client, candidate_id)
-                if auto:
-                    data = await client.auto_review_reflection_promotion(
-                        candidate_id=resolved_candidate_id,
-                        promote_to_scope=promote_to_scope,
-                        promote_to_scope_key=target_scope_key,
-                        domain=domain,
-                        project=effective_project,
-                        related_to=related_ids,
-                        dry_run=dry_run,
-                        confidence_threshold=confidence_threshold,
-                    )
-                elif apply_changes:
+                if apply_changes:
                     data = await client.promote_memory(
                         candidate_id=resolved_candidate_id,
                         promote_to_scope=promote_to_scope,
                         promote_to_scope_key=target_scope_key,
-                        domain=domain,
                         project=effective_project,
                         related_to=related_ids,
                     )
@@ -623,7 +544,6 @@ def memory_promote(
                         candidate_id=resolved_candidate_id,
                         promote_to_scope=promote_to_scope,
                         promote_to_scope_key=target_scope_key,
-                        domain=domain,
                         project=effective_project,
                         related_to=related_ids,
                     )
@@ -631,9 +551,7 @@ def memory_promote(
                 print_json(data)
                 return
             payload = cast("dict[str, object]", data)
-            if auto:
-                print_promotion_autonomy(payload)
-            elif apply_changes:
+            if apply_changes:
                 print_promotion_result(payload)
             else:
                 print_promotion_preview(payload)
@@ -647,33 +565,25 @@ def memory_promote(
 def memory_share(
     source_ids: Annotated[
         list[str],
-        typer.Argument(help="Raw memory IDs to share-preview"),
+        typer.Argument(help="IDs of the memories to share"),
     ],
     apply: bool = typer.Option(False, "--apply", help="Apply sharing writes"),
-    preview: bool = typer.Option(False, "--preview", help="Preview without sharing"),
-    target_scope: str | None = typer.Option(None, "--target-scope", help="Intended target scope"),
-    target_scope_key: str | None = typer.Option(None, "--target-key", help="Target scope key"),
-    recipient_organization_id: str | None = typer.Option(
-        None,
-        "--recipient-org",
-        help="Future recipient organization ID",
+    target_scope: str = typer.Option(
+        ..., "--scope", help="Who should be able to read them: project, team or shared"
+    ),
+    target_scope_key: str | None = typer.Option(
+        None, "--scope-key", help="Project, team or shared scope key"
     ),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Preview or apply promotion-backed memory sharing."""
-    if not target_scope:
-        error("Provide --target-scope for memory share.")
-        raise typer.Exit(code=1)
-    if apply and preview:
-        error("Use either --apply or --preview, not both.")
-        raise typer.Exit(code=1)
-
+    """Share memories with a wider scope. Previews unless --apply."""
     parsed_source_ids = command_support.parse_id_args(source_ids)
     if not parsed_source_ids:
         error("Provide at least one raw memory ID.")
@@ -700,7 +610,6 @@ def memory_share(
                         source_ids=resolved_source_ids,
                         target_scope=target_scope,
                         target_scope_key=resolved_target_key,
-                        recipient_organization_id=recipient_organization_id,
                         project_id=project_id,
                     )
                 else:
@@ -708,7 +617,6 @@ def memory_share(
                         source_ids=resolved_source_ids,
                         target_scope=target_scope,
                         target_scope_key=resolved_target_key,
-                        recipient_organization_id=recipient_organization_id,
                         project_id=project_id,
                     )
             if json_output:
@@ -728,7 +636,7 @@ app.add_typer(memory_space.app, name="space")
 app.add_typer(memory_review.app, name="review")
 
 
-def register_root_commands(root: typer.Typer) -> None:
+def register_root_commands(root: typer.Typer, panel: str) -> None:
     """Register the memory verbs agents run at the root."""
-    root.command("cite")(cite_memories)
-    root.command("correct")(correct_memory)
+    root.command("cite", rich_help_panel=panel)(cite_memories)
+    root.command("correct", rich_help_panel=panel)(correct_memory)

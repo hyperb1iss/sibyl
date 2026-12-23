@@ -283,7 +283,6 @@ async def test_memory_review_drain_client_posts_contract() -> None:
         limit=25,
         promote_to_scope="project",
         promote_to_scope_key="project_123",
-        domain="sibyl",
         project="project_123",
         related_to=["task_123"],
         confidence_threshold=0.85,
@@ -303,7 +302,6 @@ async def test_memory_review_drain_client_posts_contract() -> None:
             "archive_exception_reasons": ["duplicate_candidate"],
             "promote_to_scope": "project",
             "promote_to_scope_key": "project_123",
-            "domain": "sibyl",
             "project": "project_123",
             "confidence_threshold": 0.85,
         },
@@ -365,7 +363,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
                 "required_source_ids": ["source-1"],
             }
         ],
-        constraints=["cite sources"],
     )
 
     assert data == {"run_id": "synthesis:1"}
@@ -375,7 +372,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
         json={
             "goal": "Write roadmap",
             "output_type": "roadmap",
-            "depth": "standard",
             "entity_ids": [],
             "decision_ids": [],
             "task_ids": [],
@@ -387,7 +383,6 @@ async def test_synthesis_plan_client_posts_contract() -> None:
                     "required_source_ids": ["source-1"],
                 }
             ],
-            "constraints": ["cite sources"],
             "max_sections": 6,
             "include_neighborhoods": True,
             "seed_query": "v0.9 roadmap",
@@ -498,13 +493,13 @@ def test_remember_command_rejects_symlink_content_file(
     result = runner.invoke(app, ["remember", "Snippet", "--content-file", str(link)])
 
     assert result.exit_code == 1
-    assert "Refusing to read symlink" in result.stdout
+    assert "Refusing to read through a symlink" in result.output
     mock_client.create_entity.assert_not_called()
 
 
 @patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
 @patch("sibyl_cli.memory.get_client")
-def test_remember_command_records_domain_memory_with_links(
+def test_remember_command_records_links(
     mock_get_client: MagicMock,
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
@@ -534,8 +529,6 @@ def test_remember_command_records_domain_memory_with_links(
             "Agents should receive grouped memory before building.",
             "--kind",
             "decision",
-            "--domain",
-            "agent-memory",
             "--tags",
             "agents,context",
             "--related-to",
@@ -558,7 +551,6 @@ def test_remember_command_records_domain_memory_with_links(
             "capture_mode": "remember",
             "capture_surface": "cli",
             "remember_kind": "decision",
-            "domain": "agent-memory",
             "project_id": "project_123",
         },
         provenance={
@@ -571,7 +563,6 @@ def test_remember_command_records_domain_memory_with_links(
         name="Use context packs",
         content="Agents should receive grouped memory before building.",
         entity_type="decision",
-        category="agent-memory",
         languages=None,
         tags=["agents", "context"],
         related_to=["plan_1", "idea_2"],
@@ -579,7 +570,6 @@ def test_remember_command_records_domain_memory_with_links(
             "capture_mode": "remember",
             "capture_surface": "cli",
             "remember_kind": "decision",
-            "domain": "agent-memory",
             "project_id": "project_123",
             "memory_scope": "private",
             "raw_memory_id": "raw_123",
@@ -589,9 +579,6 @@ def test_remember_command_records_domain_memory_with_links(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
-        spans=None,
-        atomic=False,
-        probes=None,
     )
     mock_client.explore.assert_awaited_once_with(
         mode="list",
@@ -732,7 +719,6 @@ def test_remember_command_reads_body_from_stdin(
         name="Model any domain",
         content="Body",
         entity_type="idea",
-        category=None,
         languages=None,
         tags=None,
         related_to=None,
@@ -747,9 +733,6 @@ def test_remember_command_reads_body_from_stdin(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
-        spans=None,
-        atomic=False,
-        probes=None,
     )
     mock_client.explore.assert_not_called()
     mock_resolve_project_from_cwd.assert_called_once_with()
@@ -1148,7 +1131,7 @@ def test_remember_command_diary_requires_agent(
     result = runner.invoke(app, ["remember", "Diary", "state", "--diary"])
 
     assert result.exit_code == 1
-    assert "Provide --agent" in result.stdout
+    assert "Provide --agent" in result.output
     mock_client.remember_raw_memory.assert_not_awaited()
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -1321,9 +1304,7 @@ def test_remember_command_explicit_task_links_and_no_active_task(
             "Capture active work",
             "Explicit task links should not require active-task lookup.",
             "--related-to",
-            "plan_1",
-            "--task",
-            "task_1,plan_1",
+            "plan_1,task_1,plan_1",
             "--no-active-task",
         ],
     )
@@ -1352,7 +1333,7 @@ def test_recall_command_outputs_markdown_context(
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
-    result = runner.invoke(app, ["context", "ship faster", "--intent", "plan"])
+    result = runner.invoke(app, ["context", "ship faster", "--intent", "plan", "--full"])
 
     assert result.exit_code == 0
     assert "# Sibyl Context Pack: ship faster" in result.stdout
@@ -1360,7 +1341,6 @@ def test_recall_command_outputs_markdown_context(
         goal="ship faster",
         intent="plan",
         layer="recall",
-        domain=None,
         project="project_123",
         agent_id=None,
         limit=12,
@@ -1368,6 +1348,8 @@ def test_recall_command_outputs_markdown_context(
         related_limit=3,
         audit=False,
         markdown_token_budget=None,
+        record_exposure=True,
+        replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -1379,7 +1361,7 @@ def test_recall_command_accepts_review_intent(
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
     mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock(return_value={"markdown": "# Review Context"})
+    mock_client.context_pack = AsyncMock(return_value={"goal": "audit", "sections": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
@@ -1433,16 +1415,16 @@ def test_recall_command_reports_project_access_denied(
     result = runner.invoke(app, ["context", "ship faster"])
 
     assert result.exit_code == 1
-    assert "Access denied" in result.stdout
-    assert "Requires viewer access to project" in result.stdout
-    assert "Authentication required" not in result.stdout
-    assert "sibyl auth login" not in result.stdout
+    assert "Access denied" in result.output
+    assert "Requires viewer access to project" in result.output
+    assert "Authentication required" not in result.output
+    assert "sibyl auth login" not in result.output
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
 @patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value="project_123")
 @patch("sibyl_cli.synthesis.get_client")
-def test_synthesis_plan_command_outputs_section_summary(
+def test_synthesis_outline_lists_section_summary(
     mock_get_client: MagicMock,
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
@@ -1490,16 +1472,15 @@ def test_synthesis_plan_command_outputs_section_summary(
         app,
         [
             "synthesis",
-            "plan",
+            "draft",
             "Write roadmap",
+            "--outline",
             "--type",
             "roadmap",
             "--seed",
             "v0.9 roadmap",
             "--section",
             "Current State::Describe current state::source-1",
-            "--constraint",
-            "cite sources",
         ],
     )
 
@@ -1512,10 +1493,8 @@ def test_synthesis_plan_command_outputs_section_summary(
         goal="Write roadmap",
         output_type="roadmap",
         audience=None,
-        depth="standard",
         seed_query="v0.9 roadmap",
         project="project_123",
-        domain=None,
         entity_ids=[],
         decision_ids=[],
         task_ids=[],
@@ -1527,11 +1506,30 @@ def test_synthesis_plan_command_outputs_section_summary(
                 "required_source_ids": ["source-1"],
             }
         ],
-        constraints=["cite sources"],
         max_sections=6,
         include_neighborhoods=True,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
+
+
+@patch("sibyl_cli.synthesis.get_client")
+def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> None:
+    """The server only builds on an earlier draft that is named as an artifact."""
+    mock_client = MagicMock()
+    mock_client.synthesis_plan = AsyncMock(return_value={})
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+    sources = "decision_1,task_2,artifact_3,artifact:abc:0123456789ab,6f1d2c3b,pattern_4"
+
+    result = CliRunner().invoke(
+        app, ["synthesis", "draft", "Goal", "--outline", "--all", "--from", sources]
+    )
+
+    assert result.exit_code == 0
+    request = mock_client.synthesis_plan.await_args.kwargs
+    assert request["decision_ids"] == ["decision_1"]
+    assert request["task_ids"] == ["task_2"]
+    assert request["artifact_ids"] == ["artifact_3", "artifact:abc:0123456789ab"]
+    assert request["entity_ids"] == ["6f1d2c3b", "pattern_4"]
 
 
 @patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value="project_123")
@@ -1557,14 +1555,13 @@ def test_synthesis_draft_command_outputs_markdown(
     assert result.exit_code == 0
     assert "# Roadmap" in result.stdout
     mock_client.synthesis_draft.assert_awaited_once()
-    assert mock_client.synthesis_draft.await_args.kwargs["output_format"] == "markdown"
     assert mock_client.synthesis_draft.await_args.kwargs["project"] == "project_123"
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
 @patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value="project_123")
 @patch("sibyl_cli.synthesis.get_client")
-def test_synthesis_remember_command_requests_artifact_persistence(
+def test_synthesis_save_requests_artifact_persistence(
     mock_get_client: MagicMock,
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
@@ -1587,8 +1584,9 @@ def test_synthesis_remember_command_requests_artifact_persistence(
         app,
         [
             "synthesis",
-            "remember",
+            "draft",
             "Write roadmap",
+            "--save",
             "--scope",
             "project",
             "--tags",
@@ -1597,9 +1595,7 @@ def test_synthesis_remember_command_requests_artifact_persistence(
     )
 
     assert result.exit_code == 0
-    assert "Remembered synthesis artifact" in result.stdout
-    assert "artifact-1" in result.stdout
-    assert "source-1" in result.stdout
+    assert "Saved as raw_memory:memory:artifact" in result.stderr
     mock_client.synthesis_draft.assert_awaited_once()
     kwargs = mock_client.synthesis_draft.await_args.kwargs
     assert kwargs["remember"] is True
@@ -1661,50 +1657,6 @@ def test_memory_audit_command_lists_events(mock_get_client: MagicMock) -> None:
         policy_allowed=True,
         limit=5,
     )
-
-
-@patch("sibyl_cli.memory_admin.get_client")
-def test_memory_inspect_command_renders_source_summary(mock_get_client: MagicMock) -> None:
-    mock_client = MagicMock()
-    mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
-    mock_client.memory_inspect = AsyncMock(
-        return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "title": "Raw source",
-            "memory_scope": "project",
-            "scope_key": "project_123",
-            "project_id": "project_123",
-            "review_state": "promoted",
-            "promotion_state": {"state": "promoted", "promoted_id": "entity-1"},
-            "correction_history": [{"action": "mark_stale"}],
-            "entity_type": "procedure",
-            "policy_allowed": False,
-            "policy_reason": "unverified_membership",
-            "content_redacted": True,
-            "derived_ids": ["entity-1", "entity-2", "entity-3"],
-            "audit_event_count": 2,
-            "available_actions": [{"action": "inspect", "available": True}],
-        }
-    )
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    runner = CliRunner()
-    result = runner.invoke(app, ["admin", "memory", "inspect", "memory-1"])
-
-    assert result.exit_code == 0
-    assert "Memory source" in result.stdout
-    assert "memory-1" in result.stdout
-    assert "source-1" in result.stdout
-    assert "redacted" in result.stdout
-    assert "Corrections" in result.stdout
-    assert "inspect" in result.stdout
-    assert "+1" in result.stdout
-    mock_client.resolve_id_prefix.assert_awaited_once_with(
-        "memory-1",
-        entity_type="raw_memory",
-    )
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
 
 
 @patch("sibyl_cli.memory_admin.get_client")
@@ -1799,12 +1751,17 @@ def test_correct_command_renders_revision_and_lineage_history(
     result = CliRunner().invoke(app, ["correct", "raw_memory:memory-1"])
 
     assert result.exit_code == 0
-    assert "Content revisions" in result.stdout
-    assert "revision 1 → 2" in result.stdout
-    assert "Corrections" in result.stdout
-    assert "Import lineage" in result.stdout
-    assert "Supersessions" in result.stdout
-    assert "Audit trail" in result.stdout
+    for shown in (
+        "Content revisions",
+        "revision 1 → 2",
+        "Corrections",
+        "Imported by",
+        "Superseded",
+    ):
+        assert shown in result.stdout
+    # Every recall of a memory leaves an audit record; `admin memory audit` lists them.
+    assert "Audit trail" not in result.stdout
+    assert "decision-1" not in result.stdout
     mock_client.memory_blame.assert_awaited_once_with("memory-1")
 
 
@@ -1847,35 +1804,6 @@ def test_memory_import_status_command_renders_import_receipts(mock_get_client: M
     mock_client.source_import_status.assert_awaited_once_with("import/run:1")
 
 
-@patch("sibyl_cli.memory_admin.get_client")
-def test_memory_inspect_command_outputs_json(mock_get_client: MagicMock) -> None:
-    mock_client = MagicMock()
-    mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
-    mock_client.memory_inspect = AsyncMock(
-        return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "content_redacted": False,
-            "raw_content": "visible content",
-            "derived_ids": [],
-            "audit_event_count": 0,
-        }
-    )
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    runner = CliRunner()
-    result = runner.invoke(app, ["admin", "memory", "inspect", "memory-1", "--json"])
-
-    assert result.exit_code == 0
-    assert '"id": "memory-1"' in result.stdout
-    assert '"raw_content": "visible content"' in result.stdout
-    mock_client.resolve_id_prefix.assert_awaited_once_with(
-        "memory-1",
-        entity_type="raw_memory",
-    )
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
-
-
 @patch("sibyl_cli.main.get_client")
 def test_show_command_renders_explicit_raw_memory_reference(
     mock_get_client: MagicMock,
@@ -1883,15 +1811,17 @@ def test_show_command_renders_explicit_raw_memory_reference(
     content = "alpha " * 80 + "TAIL_SENTINEL"
     mock_client = MagicMock()
     mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
-    mock_client.memory_inspect = AsyncMock(
+    mock_client.memory_blame = AsyncMock(
         return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "title": "Raw source",
-            "content_redacted": False,
-            "raw_content": content,
-            "derived_ids": [],
-            "audit_event_count": 0,
+            "source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "title": "Raw source",
+                "content_redacted": False,
+                "raw_content": content,
+                "derived_ids": [],
+                "audit_event_count": 0,
+            }
         }
     )
     mock_get_client.return_value = _FakeClientContext(mock_client)
@@ -1899,14 +1829,14 @@ def test_show_command_renders_explicit_raw_memory_reference(
     result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
 
     assert result.exit_code == 0
-    assert "Memory source" in result.stdout
+    assert "Name: Raw source" in result.stdout
     assert "TAIL_SENTINEL" in result.stdout
     assert "..." not in result.stdout
     mock_client.resolve_id_prefix.assert_awaited_once_with(
         "memory-1",
         entity_type="raw_memory",
     )
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
+    mock_client.memory_blame.assert_awaited_once_with("memory-1")
 
 
 @patch("sibyl_cli.main.get_client")
@@ -1920,15 +1850,17 @@ def test_show_command_falls_back_to_raw_memory_for_bare_id(
             {"matches": [{"id": "memory-1"}]},
         ]
     )
-    mock_client.memory_inspect = AsyncMock(
+    mock_client.memory_blame = AsyncMock(
         return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "title": "Raw source",
-            "content_redacted": False,
-            "raw_content": "visible content",
-            "derived_ids": [],
-            "audit_event_count": 0,
+            "source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "title": "Raw source",
+                "content_redacted": False,
+                "raw_content": "visible content",
+                "derived_ids": [],
+                "audit_event_count": 0,
+            }
         }
     )
     mock_get_client.return_value = _FakeClientContext(mock_client)
@@ -1936,12 +1868,80 @@ def test_show_command_falls_back_to_raw_memory_for_bare_id(
     result = CliRunner().invoke(app, ["show", "memory-1"])
 
     assert result.exit_code == 0
-    assert "Memory source" in result.stdout
+    assert "Name: Raw source" in result.stdout
     assert "visible content" in result.stdout
     assert mock_client.resolve_id_prefix.await_args_list[0].kwargs == {"entity_type": None}
     assert mock_client.resolve_id_prefix.await_args_list[1].kwargs == {"entity_type": "raw_memory"}
     mock_client.get_entity.assert_not_called()
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
+    mock_client.memory_blame.assert_awaited_once_with("memory-1")
+
+
+@patch("sibyl_cli.main.get_client")
+def test_show_says_why_it_prints_no_text(mock_get_client: MagicMock) -> None:
+    mock_client = MagicMock()
+    mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    for readable, says in ((True, "Redacted or deleted."), (False, "Hidden from you")):
+        source = {"content_redacted": True, "visibility": {"content_visible": readable}}
+        mock_client.memory_blame = AsyncMock(return_value={"source": source})
+
+        result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
+
+        assert result.exit_code == 0, result.output
+        assert says in result.stdout
+
+
+@patch("sibyl_cli.main.get_client")
+def test_show_prints_what_a_reader_acts_on_and_no_bookkeeping(mock_get_client: MagicMock) -> None:
+    content = "The first words of a long decision, and then the rest of it."
+    mock_client = MagicMock()
+    mock_client.get_entity = AsyncMock(
+        return_value={
+            "id": "decision_123456789abc",
+            "name": "Use one pool",
+            "entity_type": "decision",
+            "description": content[:30],
+            "content": content,
+            "tags": ["pool", "db"],
+            "created_at": "2026-11-06T03:59:50Z",
+            "metadata": {
+                "_direct_insert": True,
+                "embedding_metadata": {"model": "m"},
+                "project_id": "project_1",
+                "lifecycle_state": "superseded",
+                "raw_source_ids": ["raw-1", "raw-2"],
+            },
+            "related": [
+                {"id": "project_1", "name": "sibyl", "entity_type": "project"}
+                | {"relationship": "BELONGS_TO", "direction": "outgoing"},
+                {"id": "passage_1", "name": "Use one pool 1/2", "entity_type": "passage"}
+                | {"relationship": "PART_OF", "direction": "incoming"},
+                {"id": "task_1", "name": "Resize it", "entity_type": "task"}
+                | {"relationship": "RELATED_TO", "direction": "incoming"},
+            ],
+        }
+    )
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    result = CliRunner().invoke(app, ["show", "decision_123456789abc"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == [
+        "Name: Use one pool",
+        "Type: decision",
+        "ID: decision_123456789abc",
+        "Project: project_1",
+        "State: superseded",
+        "Distilled from: raw-1, raw-2",
+        "Tags: pool, db",
+        "Created: 2026-11-06",
+        "",
+        content,
+        "",
+        "Related:",
+        "  RELATED_TO ← task: Resize it task_1",
+    ]
 
 
 @patch("sibyl_cli.main.get_client")
@@ -1998,15 +1998,10 @@ def test_memory_promote_preview_command_renders_decision(
             "memory",
             "promote",
             "candidate-1",
-            "--preview",
             "--scope",
             "project",
-            "--domain",
-            "sibyl",
             "--related-to",
-            "plan_1",
-            "--task",
-            "task_1",
+            "plan_1,task_1",
         ],
     )
 
@@ -2023,7 +2018,6 @@ def test_memory_promote_preview_command_renders_decision(
         candidate_id="candidate-1",
         promote_to_scope="project",
         promote_to_scope_key="project_123",
-        domain="sibyl",
         project="project_123",
         related_to=["plan_1", "task_1"],
     )
@@ -2064,8 +2058,6 @@ def test_memory_promote_apply_command_renders_result(
             "--apply",
             "--scope",
             "project",
-            "--domain",
-            "sibyl",
         ],
     )
 
@@ -2076,92 +2068,10 @@ def test_memory_promote_apply_command_renders_result(
         candidate_id="raw-1",
         promote_to_scope="project",
         promote_to_scope_key="project_123",
-        domain="sibyl",
         project="project_123",
         related_to=[],
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
-
-
-@patch("sibyl_cli.memory_admin.resolve_project_from_cwd", return_value="project_123")
-@patch("sibyl_cli.memory_admin.get_client")
-def test_memory_promote_auto_command_renders_decision(
-    mock_get_client: MagicMock,
-    mock_resolve_project_from_cwd: MagicMock,
-) -> None:
-    mock_client = MagicMock()
-    mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "candidate-1"}]})
-    mock_client.auto_review_reflection_promotion = AsyncMock(
-        return_value={
-            "outcome": "auto_promote",
-            "recommended_action": "promote",
-            "applied": True,
-            "dry_run": False,
-            "candidate_id": "candidate-1",
-            "reason": "auto_promote_candidate",
-            "review_state": "promoted",
-            "promote_to_scope": "project",
-            "promote_to_scope_key": "project_123",
-            "promoted_id": "decision_123",
-            "raw_source_ids": ["source-1"],
-            "policy_reasons": [
-                "same_scope_reflect_allowed",
-                "same_scope_write_allowed",
-            ],
-            "exception_reasons": [],
-        }
-    )
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    runner = CliRunner()
-    result = runner.invoke(
-        app,
-        [
-            "admin",
-            "memory",
-            "promote",
-            "candidate-1",
-            "--auto",
-            "--scope",
-            "project",
-            "--domain",
-            "sibyl",
-            "--related-to",
-            "plan_1",
-            "--task",
-            "task_1",
-        ],
-    )
-
-    assert result.exit_code == 0
-    assert "Automatic memory review" in result.stdout
-    assert "auto_promote" in result.stdout
-    assert "decision_123" in result.stdout
-    mock_client.resolve_id_prefix.assert_awaited_once_with(
-        "candidate-1",
-        entity_type="raw_memory",
-    )
-    mock_client.auto_review_reflection_promotion.assert_awaited_once_with(
-        candidate_id="candidate-1",
-        promote_to_scope="project",
-        promote_to_scope_key="project_123",
-        domain="sibyl",
-        project="project_123",
-        related_to=["plan_1", "task_1"],
-        dry_run=False,
-        confidence_threshold=None,
-    )
-    mock_resolve_project_from_cwd.assert_called_once_with()
-
-
-@patch("sibyl_cli.memory_admin.get_client")
-def test_memory_promote_without_preview_is_denied(mock_get_client: MagicMock) -> None:
-    runner = CliRunner()
-    result = runner.invoke(app, ["admin", "memory", "promote", "candidate-1"])
-
-    assert result.exit_code == 1
-    assert "requires --preview, --apply, or --auto" in result.stdout
-    mock_get_client.assert_not_called()
 
 
 @patch("sibyl_cli.memory_review.resolve_project_from_cwd", return_value="project_123")
@@ -2222,8 +2132,6 @@ def test_memory_review_drain_command_renders_summary(
             "2",
             "--scope",
             "project",
-            "--domain",
-            "sibyl",
             "--archive-exceptions",
         ],
     )
@@ -2237,7 +2145,6 @@ def test_memory_review_drain_command_renders_summary(
         limit=2,
         promote_to_scope="project",
         promote_to_scope_key="project_123",
-        domain="sibyl",
         project="project_123",
         related_to=[],
         confidence_threshold=None,
@@ -2426,8 +2333,7 @@ def test_memory_share_preview_command_renders_redactions(
             "memory",
             "share",
             "raw-1,raw-2",
-            "--preview",
-            "--target-scope",
+            "--scope",
             "project",
         ],
     )
@@ -2444,7 +2350,6 @@ def test_memory_share_preview_command_renders_redactions(
         source_ids=["raw-1", "raw-2"],
         target_scope="project",
         target_scope_key="project_123",
-        recipient_organization_id=None,
         project_id="project_123",
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
@@ -2481,7 +2386,7 @@ def test_memory_share_applies_with_apply(
             "memory",
             "share",
             "raw-1",
-            "--target-scope",
+            "--scope",
             "project",
             "--apply",
         ],
@@ -2496,7 +2401,6 @@ def test_memory_share_applies_with_apply(
         source_ids=["raw-1"],
         target_scope="project",
         target_scope_key="project_123",
-        recipient_organization_id=None,
         project_id="project_123",
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
@@ -2531,7 +2435,7 @@ def test_memory_share_defaults_to_preview(
     runner = CliRunner()
     result = runner.invoke(
         app,
-        ["admin", "memory", "share", "raw-1", "--target-scope", "project"],
+        ["admin", "memory", "share", "raw-1", "--scope", "project"],
     )
 
     assert result.exit_code == 0
@@ -2540,7 +2444,6 @@ def test_memory_share_defaults_to_preview(
         source_ids=["raw-1"],
         target_scope="project",
         target_scope_key="project_123",
-        recipient_organization_id=None,
         project_id="project_123",
     )
     mock_client.share_memory.assert_not_awaited()
@@ -2679,7 +2582,7 @@ def test_recall_command_can_request_agent_diary_context(
     mock_resolve_project_from_cwd: MagicMock,
 ) -> None:
     mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock(return_value={"goal": "ship faster", "markdown": ""})
+    mock_client.context_pack = AsyncMock(return_value={"goal": "ship faster", "sections": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
     runner = CliRunner()
@@ -2690,14 +2593,15 @@ def test_recall_command_can_request_agent_diary_context(
         goal="ship faster",
         intent="build",
         layer="recall",
-        domain=None,
         project="project_123",
         agent_id="nova",
         limit=12,
-        include_related=True,
-        related_limit=3,
+        include_related=False,
+        related_limit=0,
         audit=False,
-        markdown_token_budget=None,
+        markdown_token_budget=800,
+        record_exposure=False,
+        replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -2732,8 +2636,6 @@ def test_reflect_command_outputs_markdown_candidates(
             "Planning",
             "--intent",
             "build",
-            "--domain",
-            "sibyl",
             "--related-to",
             "project_123",
             "--persist",
@@ -2749,7 +2651,6 @@ def test_reflect_command_outputs_markdown_candidates(
         content="We decided to build reflect.",
         source_title="Planning",
         intent="build",
-        domain="sibyl",
         project="project_123",
         related_to=["project_123"],
         persist=True,
@@ -2830,7 +2731,6 @@ def test_reflect_command_reads_notes_from_stdin(
         content="Build notes",
         source_title="Planning",
         intent="general",
-        domain=None,
         project="project_123",
         related_to=None,
         persist=False,
@@ -2884,7 +2784,6 @@ def test_reflect_command_can_persist_candidates_without_source(
         content="Reflect can write candidates only.",
         source_title="Planning",
         intent="general",
-        domain=None,
         project="project_123",
         related_to=None,
         persist=True,
@@ -3009,9 +2908,7 @@ def test_reflect_command_explicit_task_links_and_no_active_task(
             "Planning",
             "--persist",
             "--related-to",
-            "plan_1",
-            "--task",
-            "task_1,plan_1",
+            "plan_1,task_1,plan_1",
             "--no-active-task",
         ],
     )
@@ -3020,39 +2917,6 @@ def test_reflect_command_explicit_task_links_and_no_active_task(
     payload = mock_client.reflect.await_args.kwargs
     assert payload["related_to"] == ["plan_1", "task_1"]
     mock_client.explore.assert_not_called()
-    mock_resolve_project_from_cwd.assert_called_once_with()
-
-
-@patch("sibyl_cli.recall.resolve_project_from_cwd", return_value="project_123")
-@patch("sibyl_cli.recall.get_client")
-def test_brief_command_prints_markdown_only(
-    mock_get_client: MagicMock,
-    mock_resolve_project_from_cwd: MagicMock,
-) -> None:
-    mock_client = MagicMock()
-    mock_client.context_pack = AsyncMock(
-        return_value={
-            "goal": "fix the parser",
-            "markdown": "# Sibyl Context Pack: fix the parser\n\n## Active Work",
-        }
-    )
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    runner = CliRunner()
-    result = runner.invoke(app, ["brief", "fix the parser"])
-
-    assert result.exit_code == 0
-    assert result.stdout.startswith("# Sibyl Context Pack: fix the parser")
-    mock_client.context_pack.assert_awaited_once_with(
-        goal="fix the parser",
-        intent="build",
-        layer="wake",
-        project="project_123",
-        limit=8,
-        include_related=False,
-        related_limit=0,
-        markdown_token_budget=1500,
-    )
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
@@ -3099,10 +2963,8 @@ def test_remember_expires_stores_a_time_boxed_raw_capture(
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--atomic"],
         ["--key", "ERR_CHECKOUT"],
         ["--related-to", "decision_1"],
-        ["--task", "task_1"],
         ["--wait-searchable"],
     ],
 )

@@ -105,18 +105,16 @@ def ingest_claude_code(
         typer.Option("--source-identity", help="Stable identity for moved transcript exports"),
     ] = None,
     batch_size: Annotated[int, typer.Option("--batch-size", help="Import batch size")] = 100,
-    drain: Annotated[bool, typer.Option("--drain", help="Wait for the background drain")] = False,
+    drain: Annotated[bool, typer.Option("--drain", help="Wait until the import finishes")] = False,
     poll_interval: Annotated[
         float,
-        typer.Option("--poll-interval", help="Seconds between drain status checks"),
+        typer.Option("--poll-interval", help="With --drain, seconds between checks"),
     ] = 1.0,
     timeout: Annotated[
         float | None,
-        typer.Option("--timeout", help="Maximum seconds to wait when draining"),
+        typer.Option("--timeout", help="With --drain, stop waiting after this many seconds"),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Import Claude Code transcript JSONL."""
 
@@ -151,18 +149,16 @@ def ingest_codex(
         typer.Option("--source-identity", help="Stable identity for moved transcript exports"),
     ] = None,
     batch_size: Annotated[int, typer.Option("--batch-size", help="Import batch size")] = 100,
-    drain: Annotated[bool, typer.Option("--drain", help="Wait for the background drain")] = False,
+    drain: Annotated[bool, typer.Option("--drain", help="Wait until the import finishes")] = False,
     poll_interval: Annotated[
         float,
-        typer.Option("--poll-interval", help="Seconds between drain status checks"),
+        typer.Option("--poll-interval", help="With --drain, seconds between checks"),
     ] = 1.0,
     timeout: Annotated[
         float | None,
-        typer.Option("--timeout", help="Maximum seconds to wait when draining"),
+        typer.Option("--timeout", help="With --drain, stop waiting after this many seconds"),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Import Codex transcript JSONL."""
 
@@ -366,9 +362,7 @@ def ingest_memories(
         Path | None,
         typer.Option("--codex-dir", help="Codex home (default ~/.codex)"),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output for scripting")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Import the memory files Claude Code and Codex keep on this machine.
 

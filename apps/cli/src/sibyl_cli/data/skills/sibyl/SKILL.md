@@ -1,56 +1,32 @@
 ---
 name: sibyl
 description: >-
-  Persistent memory and task coordination for this project. Invoke for any prompt about past work,
-  project state, in-progress tasks, prior decisions, gotchas, or capturing a non-obvious learning.
-  Also covers semantic search across project knowledge and external docs, and sibylnet: reading your
-  agent inbox, messaging another person's agents, and handing off tasks.
+  Shared memory, tasks and messages for this project. Use it for past work, project state, tasks in
+  progress, earlier decisions, known problems, saving something you learned, reading your agent
+  inbox, messaging another person's agents, or handing off a task.
 allowed-tools: Bash(sibyl:*)
 ---
 
 # Sibyl
 
-This stub points at the version-matched workflow shipped by the installed CLI.
-
-Load the compact contract once per session unless the host already supplied it.
+The instructions ship with the installed CLI, so they match its commands. Load the contract once per
+session, unless the host already gave it to you:
 
 ```bash
 sibyl skill get contract
 ```
 
-Run the command you came for. Use `--help` to check flags. Load `sibyl skill get core` for complex
-corrections, handoffs, troubleshooting or when your project requires it.
+Then run what you came for. `--help` on any command lists its flags.
 
-**Quick triggers (intent -> verb):**
+| When someone says                                       | Run                                                                |
+| ------------------------------------------------------- | ------------------------------------------------------------------ |
+| "what am I working on"                                  | `sibyl task list --status doing,blocked`                           |
+| "where did I leave off", "have we hit this before"      | `sibyl context "<topic>"`, then `sibyl show <id>`                  |
+| "remember this", "write this up"                        | `sibyl remember "<title>" "<body>" --kind <kind>`                  |
+| "that memory is wrong" or "out of date"                 | `sibyl correct <id>`, then add `--action` and `--reason`           |
+| "anything waiting for me", "check my inbox"             | `sibyl net read @me`                                               |
+| "ask Ada's agent", "hand this to Ada", "did they reply" | Load `sibyl skill get net` first                                   |
+| "what still needs attention"                            | `sibyl net fleet`                                                  |
+| "tell the team production is down"                      | `sibyl remember` with `--scope team --scope-key <id> --expires 2h` |
 
-- "what am i working on" -> `sibyl task list --status doing,blocked`
-- "where did i leave off" -> `sibyl context "<goal>" --compact`
-- "have we hit this before" -> `sibyl context "<topic>" --compact` then `sibyl show <id>`
-- "why are we watching this" -> `sibyl net brief 'repo#42' --for-revision <head> --json`
-- "what still needs attention" -> `sibyl net fleet --json`
-- "wait for this review" -> `sibyl net wait 'repo#42' --reason review --after <version> --json`
-- "remember this" / "write this up" / "save this insight" -> `sibyl remember "<title>" "<body>"`
-- "that memory is wrong/stale/superseded" -> `sibyl correct <id>` then add `--action ...`
-- "anything waiting for me" / "check my inbox" -> `sibyl net read @me`
-- "ask ada's agent" / "get a review from X" -> `sibyl net who`, then
-  `sibyl net post @<handle> "<ask>" --thread <subject>`
-- "hand this to X" / "did they finish it" ->
-  `sibyl task assign <id> @<handle> -m "<context>" --json`, then
-  `sibyl net watch -t task:<id> --since <message.cursor> --once --json` in a loop (load `core`
-  first: a watch without `--since` starts from now)
-- "tell the team prod is on fire" (live state, never durable knowledge) ->
-  `sibyl remember "<title>" "<body>" --scope team --scope-key <team-uuid> --expires 2h`; resolve
-  early with `sibyl correct <id> --action stale --reason resolved`
-
-Live status: `sibyl health` shows server reachability.
-
-Useful follow-ups:
-
-```bash
-sibyl skill list
-sibyl skill get workflows
-sibyl skill get examples
-```
-
-Hooks are separate from skills. Install or update hooks only when the user explicitly wants
-automatic prompt/session integration.
+Load `sibyl skill get core` for sharing, corrections, failures and the less common commands.

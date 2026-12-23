@@ -49,16 +49,7 @@ class TestProjectCRUD:
         assert create_result.success
         project_id = create_result.json().get("id")
 
-        # Show - may not be implemented, so we verify via list instead
-        show_result = cli.run("project", "show", project_id, "--json")
-        if show_result.success:
-            data = show_result.json()
-            assert data.get("name") == test_project_name
-        else:
-            # Fallback: verify via list
-            list_result = cli.project_list()
-            assert list_result.success
-            projects = list_result.json()
-            found = [p for p in projects if p.get("id") == project_id]
-            assert len(found) == 1
-            assert found[0].get("name") == test_project_name
+        # Show
+        show_result = cli.run("show", project_id, "--json")
+        assert show_result.success, show_result.stderr
+        assert show_result.json().get("name") == test_project_name

@@ -23,7 +23,7 @@ class TestEntityOperations:
         title = f"E2E Pattern {unique_id}"
         content = "This is a test pattern for e2e testing"
 
-        result = cli.remember(title, content, kind="pattern", domain="testing")
+        result = cli.remember(title, content, kind="pattern")
         assert result.success, f"Remember pattern failed: {result.stderr}"
 
         data = result.json()
@@ -31,7 +31,7 @@ class TestEntityOperations:
         assert "id" in data
 
     def test_remember_pattern_with_tags(self, cli, unique_id) -> None:
-        """Remember a pattern with domain and tags."""
+        """Remember a pattern with tags."""
         title = f"E2E Tagged Pattern {unique_id}"
         content = "Pattern with metadata for e2e testing"
 
@@ -39,7 +39,6 @@ class TestEntityOperations:
             title,
             content,
             kind="pattern",
-            domain="testing",
             tags="python,e2e",
         )
         assert result.success, f"Remember pattern failed: {result.stderr}"

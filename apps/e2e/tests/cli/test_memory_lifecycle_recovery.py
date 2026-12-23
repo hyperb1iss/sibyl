@@ -97,7 +97,7 @@ def test_capture_correction_delete_restore_recall_after_restart(
             "--scope",
             scope,
             "--json",
-            "--all-projects",
+            "--no-project",
         ]
         scope_args = ["--scope", scope]
         if scope == "project":
@@ -124,7 +124,7 @@ def test_capture_correction_delete_restore_recall_after_restart(
             old_pid = runtime.process.pid
             runtime.restart()
             assert runtime.process.pid != old_pid
-            flushed = cli.run("pending-writes", "flush", pending["id"])
+            flushed = cli.run("pending-writes", "retry", pending["id"])
             assert flushed.success, flushed.stdout + flushed.stderr
             assert runtime.pending() == []
             responses = [
@@ -191,7 +191,7 @@ def test_capture_correction_delete_restore_recall_after_restart(
                 "--scope",
                 scope,
                 "--json",
-                "--all-projects",
+                "--no-project",
                 *(["--project", project, "--scope-key", project] if scope == "project" else []),
             )
         )

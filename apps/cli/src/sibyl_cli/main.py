@@ -6,34 +6,27 @@ All commands communicate with the REST API.
 Server commands (serve, dev, db, generate, etc.) are in sibyl-server.
 """
 
-import sys
 from importlib.metadata import version as pkg_version
-from os import environ
 from typing import Annotated, Any, cast
 
 import typer
 from rich.markup import escape
-from typer.core import TyperGroup
 
 from sibyl_cli import config_store, memory_admin, root_commands, state
-from sibyl_cli.archive import app as archive_app
 from sibyl_cli.artifact import app as artifact_app
 from sibyl_cli.artifact import publish
 from sibyl_cli.auth import app as auth_app
-from sibyl_cli.auth import clear_token_cmd as logout_cmd
-from sibyl_cli.auth import login_cmd
-from sibyl_cli.auth import status_cmd as whoami_cmd
 from sibyl_cli.bot import app as bot_app
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     NEON_CYAN,
     console,
-    create_table,
     current_pending_write_triage,
     error,
     handle_client_error,
     info,
     mark_pending_writes_reported,
+    notice,
     notify_pending_writes,
     pending_writes_headline,
     pending_writes_notice_lines,
@@ -53,7 +46,7 @@ from sibyl_cli.docker import app as docker_app
 from sibyl_cli.doctor import doctor as doctor_cmd
 from sibyl_cli.document import docs_app
 from sibyl_cli.entity import app as entity_app
-from sibyl_cli.entity import print_entity_details
+from sibyl_cli.entity import print_entity_details, print_raw_memory
 from sibyl_cli.epic import app as epic_app
 from sibyl_cli.explore import app as explore_app
 from sibyl_cli.export import app as export_app
@@ -62,23 +55,31 @@ from sibyl_cli.host import serve as serve_cmd
 from sibyl_cli.host import service_app
 from sibyl_cli.host import start as start_cmd
 from sibyl_cli.host import stop as stop_cmd
-from sibyl_cli.id_resolution import resolve_id_prefix
+from sibyl_cli.id_resolution import resolve_id_prefix, resolve_raw_memory_id_prefix
 from sibyl_cli.ingest import app as ingest_app
 from sibyl_cli.local import app as local_app
 from sibyl_cli.local import start as up_cmd
 from sibyl_cli.local import stop as down_cmd
 from sibyl_cli.logs import app as logs_app
-from sibyl_cli.memory_display import (
-    inspect_raw_memory_source,
-    is_raw_memory_reference,
-    print_memory_source_inspect,
-)
+from sibyl_cli.memory_display import is_raw_memory_reference, raw_memory_lookup_value
 from sibyl_cli.migrate import app as migrate_app
 from sibyl_cli.net import app as net_app
 from sibyl_cli.org import app as org_app
 from sibyl_cli.pending import app as pending_writes_app
 from sibyl_cli.pending_writes import pending_write_count, pending_write_status
+from sibyl_cli.project import DEFAULT_SCOPE_LABELS, default_memory_scope
 from sibyl_cli.project import app as project_app
+from sibyl_cli.root_group import (
+    AGENTS,
+    CONNECT,
+    HOST,
+    MARKUP_MODE,
+    MEMORY,
+    OPERATE,
+    SOURCES,
+    WORK,
+    SibylRootGroup,
+)
 from sibyl_cli.session import app as session_app
 from sibyl_cli.skill import app as skill_app
 from sibyl_cli.state import set_context_override
@@ -103,130 +104,77 @@ def version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-def _resolve_command_path(group: Any, ctx: Any, args: list[str]) -> tuple[str, ...]:
-    """Walk the command tree as far as the arguments unambiguously reach.
-
-    Resolution stops at the first token that is not a subcommand of the group
-    reached so far, which leaves an option-interleaved invocation with a short
-    path. Callers treat a short path as unrecognized, so the ambiguity fails
-    closed rather than granting a leaf's privileges to its group.
-    """
-    path: list[str] = []
-    command = group
-    for arg in args:
-        lookup = getattr(command, "get_command", None)
-        if lookup is None:
-            break
-        sub = lookup(ctx, arg)
-        if sub is None:
-            break
-        path.append(getattr(sub, "name", None) or arg)
-        command = sub
-    return tuple(path)
-
-
-class SibylRootGroup(TyperGroup):
-    """Records the resolved subcommand path before any callback runs."""
-
-    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
-        rest = super().parse_args(ctx, args)
-        protected = getattr(ctx, "_protected_args", None)
-        if protected is None:
-            protected = getattr(ctx, "protected_args", [])
-        state.set_command_path(_resolve_command_path(self, ctx, [*protected, *ctx.args]))
-        return rest
-
-
-# Main app
 app = typer.Typer(
     name="sibyl",
     cls=SibylRootGroup,
-    help="Sibyl - Oracle of Development Wisdom (CLI Client)",
+    help="Shared memory, tasks and messages for you and your coding agents.",
     add_completion=False,
     no_args_is_help=False,
+    rich_markup_mode=MARKUP_MODE,
+    context_settings={"help_option_names": ["--help", "-h"], "max_content_width": 100},
 )
-admin_app = typer.Typer(help="Administrative commands")
-QUIET_ENV_VALUES = {"1", "true", "yes", "on"}
+admin_app = typer.Typer(help="Review, promote and audit memory")
 
-
-# Register subcommand groups
-app.add_typer(task_app, name="task")
-app.add_typer(epic_app, name="epic")
-app.add_typer(project_app, name="project")
-app.add_typer(archive_app, name="archive")
-app.add_typer(session_app, name="session")
-app.add_typer(entity_app, name="entity")
-app.add_typer(explore_app, name="explore")
-app.add_typer(migrate_app, name="migrate")
-app.add_typer(export_app, name="export")
-app.add_typer(crawl_app, name="crawl")
-app.add_typer(docs_app, name="docs")
-app.add_typer(debug_app, name="debug")
-app.add_typer(auth_app, name="auth")
-app.add_typer(org_app, name="org")
-config_app.add_typer(context_app, name="context")
-app.add_typer(config_app, name="config")
-app.add_typer(docker_app, name="docker")
-app.add_typer(service_app, name="service")
-app.add_typer(local_app, name="local")
-app.add_typer(logs_app, name="logs")
-app.add_typer(update_app, name="update")
-app.add_typer(skill_app, name="skill")
-app.add_typer(ingest_app, name="ingest")
-app.add_typer(pending_writes_app, name="pending-writes")
-admin_app.add_typer(memory_admin.app, name="memory")
-app.add_typer(admin_app, name="admin")
-memory_admin.register_root_commands(app)
-app.add_typer(synthesis_app, name="synthesis")
-app.add_typer(team_app, name="team")
-app.add_typer(bot_app, name="bot")
+root_commands.register_commands(app, MEMORY)
+memory_admin.register_root_commands(app, MEMORY)
+app.add_typer(task_app, name="task", rich_help_panel=WORK)
+app.add_typer(epic_app, name="epic", rich_help_panel=WORK)
+app.add_typer(project_app, name="project", rich_help_panel=WORK)
+# The session-start hook runs it; a person wants `context` and `task list`.
+app.add_typer(session_app, name="session", hidden=True)
 net_app.add_typer(continuity_app)
 net_app.command("fleet")(fleet)
-app.add_typer(net_app, name="net", help="Agent channels, tracked subjects and reasons")
-app.add_typer(artifact_app, name="artifact")
-app.command("publish")(publish)
-app.command("setup")(setup_cmd)
-app.command("doctor")(doctor_cmd)
-app.command("login")(login_cmd)
-app.command("logout")(logout_cmd)
-app.command("serve")(serve_cmd)
-app.command("start")(start_cmd)
-app.command("stop")(stop_cmd)
-app.command("up")(up_cmd)
-app.command("down")(down_cmd)
-app.command("whoami")(whoami_cmd)
+app.add_typer(
+    net_app,
+    name="net",
+    help="Message other agents and follow what still needs attention",
+    rich_help_panel=AGENTS,
+)
+app.command("publish", rich_help_panel=AGENTS)(publish)
+app.add_typer(artifact_app, name="artifact", rich_help_panel=AGENTS)
+app.add_typer(ingest_app, name="ingest", rich_help_panel=SOURCES)
+app.add_typer(docs_app, name="docs", rich_help_panel=SOURCES)
+app.add_typer(crawl_app, name="crawl", rich_help_panel=SOURCES)
+app.add_typer(synthesis_app, name="synthesis", rich_help_panel=SOURCES)
+app.add_typer(export_app, name="export", rich_help_panel=SOURCES)
+app.add_typer(explore_app, name="explore", rich_help_panel=SOURCES)
+app.add_typer(entity_app, name="entity", rich_help_panel=SOURCES)
+app.command("setup", rich_help_panel=CONNECT)(setup_cmd)
+app.add_typer(auth_app, name="auth", rich_help_panel=CONNECT)
+config_app.add_typer(context_app, name="context")
+app.add_typer(config_app, name="config", rich_help_panel=CONNECT)
+app.command("doctor", rich_help_panel=CONNECT)(doctor_cmd)
+app.add_typer(pending_writes_app, name="pending-writes", rich_help_panel=CONNECT)
+app.add_typer(skill_app, name="skill", rich_help_panel=CONNECT)
+app.add_typer(update_app, name="update", rich_help_panel=CONNECT)
+app.command("up", rich_help_panel=HOST)(up_cmd)
+app.command("down", rich_help_panel=HOST)(down_cmd)
+app.add_typer(local_app, name="local", rich_help_panel=HOST)
+app.add_typer(docker_app, name="docker", rich_help_panel=HOST)
+app.command("serve", rich_help_panel=HOST)(serve_cmd)
+app.command("start", rich_help_panel=HOST)(start_cmd)
+app.command("stop", rich_help_panel=HOST)(stop_cmd)
+app.add_typer(service_app, name="service", rich_help_panel=HOST)
+app.add_typer(org_app, name="org", rich_help_panel=OPERATE)
+app.add_typer(team_app, name="team", rich_help_panel=OPERATE)
+app.add_typer(bot_app, name="bot", rich_help_panel=OPERATE)
+admin_app.add_typer(memory_admin.app, name="memory")
+app.add_typer(admin_app, name="admin", rich_help_panel=OPERATE)
+app.add_typer(migrate_app, name="migrate", rich_help_panel=OPERATE)
+app.add_typer(logs_app, name="logs", rich_help_panel=OPERATE)
+app.add_typer(debug_app, name="debug", rich_help_panel=OPERATE)
 
 
-def _should_emit_command_marker(ctx: typer.Context) -> bool:
-    if environ.get("SIBYL_QUIET", "").lower() in QUIET_ENV_VALUES:
-        return False
-    if ctx.invoked_subcommand in {None, "health", "brief"}:
-        return False
-    return not any(arg in {"--json", "-j", "--help"} for arg in sys.argv[1:])
-
-
-def _emit_command_marker(ctx: typer.Context) -> None:
-    if not _should_emit_command_marker(ctx):
-        return
-    sys.stderr.write(f"→ sibyl {ctx.invoked_subcommand}...\n")
-    sys.stderr.flush()
-
-
-# `sibyl config context pack` fetches a pack, while `sibyl config context list`
-# reads a TOML file, so the privilege belongs to the leaf and not to the name
-# it shares with a group.
 _LOCAL_CONTEXT_LEAVES = (
     "list",
-    "show",
     "create",
     "use",
     "update",
     "delete",
     "link",
     "unlink",
-    "clear",
 )
-_LOCAL_CONFIG_LEAVES = ("init", "show", "get", "set", "path", "reset", "edit")
+_LOCAL_CONFIG_LEAVES = ("show", "set")
 _CONTEXT_REPAIR_COMMANDS = frozenset(
     [
         ("init",),
@@ -266,18 +214,18 @@ def _reject_unknown_context() -> None:
         # resolver still refuses to fall through if a name is used later.
         return
     if state.command_path() in _CONTEXT_REPAIR_COMMANDS:
-        warn(f"Selected context '{escape(name)}' ({source}) does not exist; ignoring it.")
+        notice(f"Selected context '{escape(name)}' ({source}) does not exist; ignoring it.")
         state.ignore_context_selection()
         return
 
     known = [c.name for c in config_store.list_contexts()]
     error(f"Unknown context '{escape(name)}' selected by {source}.")
     if known:
-        info(f"Known contexts: {escape(', '.join(known))}")
+        notice(f"Known contexts: {escape(', '.join(known))}")
     else:
-        info("No contexts are configured. Create one with: sibyl init")
+        notice("No contexts are configured. Create one with: sibyl init")
     if remedy := _SELECTION_REMEDIES.get(source):
-        info(remedy)
+        notice(remedy)
     raise typer.Exit(1)
 
 
@@ -309,11 +257,10 @@ def main_callback(
         set_context_override(context)
 
     _reject_unknown_context()
-    _emit_command_marker(ctx)
 
     # Show help if no command
     if ctx.invoked_subcommand is None:
-        console.print(ctx.get_help())
+        typer.echo(ctx.get_help())
 
 
 # ============================================================================
@@ -321,13 +268,21 @@ def main_callback(
 # ============================================================================
 
 
-async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[str, object]]:
+async def _load_raw_memory(client: Any, reference: str) -> dict[str, object]:
+    """A raw memory, from the route that every reader of it may use."""
+    raw_id = await resolve_raw_memory_id_prefix(client, raw_memory_lookup_value(reference))
+    return cast("dict[str, object]", (await client.memory_blame(raw_id))["source"])
+
+
+async def _load_show_reference(
+    client: Any, reference: str, entity_type: str | None = None
+) -> tuple[str, dict[str, object]]:
     if is_raw_memory_reference(reference):
-        return "raw_memory", await inspect_raw_memory_source(client, reference)
+        return "raw_memory", await _load_raw_memory(client, reference)
 
     entity_error: SibylClientError | None = None
     try:
-        resolved_id = await resolve_id_prefix(client, reference)
+        resolved_id = await resolve_id_prefix(client, reference, entity_type=entity_type)
         entity = await client.get_entity(resolved_id)
         return "entity", cast("dict[str, object]", entity)
     except SibylClientError as e:
@@ -336,7 +291,7 @@ async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[s
         entity_error = e
 
     try:
-        return "raw_memory", await inspect_raw_memory_source(client, reference)
+        return "raw_memory", await _load_raw_memory(client, reference)
     except SibylClientError as e:
         if e.status_code == 404:
             detail = f"No entity or raw memory matches: {reference}"
@@ -344,33 +299,47 @@ async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[s
         raise
 
 
-@app.command("show")
-def show_reference(
-    reference: Annotated[str, typer.Argument(help="Entity or raw memory ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show an entity or raw memory by ID."""
-
+def _show_reference(reference: str, *, json_out: bool, entity_type: str | None = None) -> None:
     @run_async
     async def _show() -> None:
         try:
             async with get_client() as client:
-                kind, data = await _load_show_reference(client, reference)
-
-            if json_out:
-                print_json(data)
-                return
-
-            if kind == "raw_memory":
-                print_memory_source_inspect(data, full_content=True)
-            else:
+                kind, data = await _load_show_reference(client, reference, entity_type)
+                if json_out:
+                    print_json(data)
+                    return
+                if kind == "raw_memory":
+                    print_raw_memory(data)
+                    return
+                if data.get("entity_type") == "project":
+                    scope = await default_memory_scope(client, str(data.get("id")))
+                    metadata = cast("dict[str, object]", data.get("metadata") or {})
+                    label = DEFAULT_SCOPE_LABELS.get(str(scope), scope)
+                    data["metadata"] = {**metadata, "default_scope": label}
                 print_entity_details(data)
         except SibylClientError as e:
             handle_client_error(e)
 
     _show()
+
+
+@app.command("show", rich_help_panel=MEMORY)
+def show_reference(
+    reference: Annotated[str, typer.Argument(help="Entity or raw memory ID")],
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
+) -> None:
+    """Show one memory, task or other entity by ID."""
+    _show_reference(reference, json_out=json_out)
+
+
+# Agents type this one constantly. Help lists only `show`.
+@task_app.command("show", hidden=True)
+def show_task(
+    reference: Annotated[str, typer.Argument(help="Task ID")],
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
+) -> None:
+    """Show one task by ID."""
+    _show_reference(reference, json_out=json_out, entity_type="task")
 
 
 def _print_version_lines(data: dict[str, object]) -> None:
@@ -412,9 +381,9 @@ def _print_pending_write_health() -> None:
         console.print(f"  [dim]{escape(line)}[/dim]")
 
 
-@app.command()
+@app.command(rich_help_panel=CONNECT)
 def health(
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Check Sibyl server health."""
 
@@ -472,7 +441,7 @@ def health(
     check_health()
 
 
-@app.command("init")
+@app.command("init", rich_help_panel=HOST)
 def init_cmd(
     remote: Annotated[
         str | None,
@@ -494,9 +463,9 @@ def init_cmd(
     force: Annotated[
         bool, typer.Option("--force", "-f", help="Update an existing context")
     ] = False,
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Create an explicit local or remote context for first-run setup."""
+    """Create a context for a local or remote server."""
     if remote and local:
         error("--remote and --local cannot be combined")
         raise typer.Exit(1)
@@ -559,52 +528,6 @@ def init_cmd(
         info("Next: sibyl auth login && sibyl doctor")
     else:
         info("Next: sibyl serve, then sibyl doctor")
-
-
-root_commands.register_commands(app)
-
-
-@app.command()
-def stats(
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
-) -> None:
-    """Show knowledge graph statistics."""
-
-    @run_async
-    async def get_stats() -> None:
-        try:
-            async with get_client() as client:
-                data = await client.get("/admin/stats")
-
-                if json_output:
-                    print_json(data)
-                    return
-
-                console.print("\n[bold]Knowledge Graph Statistics[/bold]\n")
-
-                if counts := data.get("entity_counts"):
-                    table = create_table("Entity Type", "Count")
-                    for etype, count in sorted(counts.items()):
-                        table.add_row(etype, str(count))
-                    console.print(table)
-                    console.print()
-
-                if rel_counts := data.get("relationship_counts"):
-                    table = create_table("Relationship Type", "Count")
-                    for rtype, count in sorted(rel_counts.items()):
-                        table.add_row(rtype, str(count))
-                    console.print(table)
-                console.print()
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    get_stats()
-
-
-@app.command()
-def version() -> None:
-    """Show version information."""
-    console.print(f"sibyl {get_version()}")
 
 
 def main() -> None:

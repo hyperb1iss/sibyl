@@ -17,7 +17,6 @@ from datetime import datetime
 from pathlib import Path
 
 from rich.markup import escape
-from rich.panel import Panel
 
 from sibyl_cli.common import (
     CORAL,
@@ -25,6 +24,8 @@ from sibyl_cli.common import (
     NEON_CYAN,
     SUCCESS_GREEN,
     console,
+    create_panel,
+    err_console,
     error,
     info,
     success,
@@ -528,9 +529,9 @@ def setup_agent_integration(verbose: bool = True) -> bool:
     else:
         if verbose:
             error("Could not find skill/hook source files")
-            console.print()
-            console.print("Run this command from the Sibyl repository directory,")
-            console.print("or ensure the package includes embedded data.")
+            err_console.print()
+            err_console.print("Run this command from the Sibyl repository directory,")
+            err_console.print("or ensure the package includes embedded data.")
         return False
 
     if verbose:
@@ -567,13 +568,7 @@ def print_prompt_snippet() -> None:
     )
     console.print()
 
-    panel = Panel(
-        AGENT_PROMPT_SNIPPET,
-        title="[bold]Sibyl Integration[/bold]",
-        border_style=NEON_CYAN,
-        padding=(1, 2),
-    )
-    console.print(panel)
+    console.print(create_panel(AGENT_PROMPT_SNIPPET, title="Sibyl Integration"))
 
 
 def get_installation_status() -> dict:

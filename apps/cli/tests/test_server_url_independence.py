@@ -3,7 +3,7 @@
 `sibyl` imports sibyl-core, whose config loads at import. A SurrealDB URL
 that only the server would open (a `surreal start` argument, an in-memory
 store in production, a file store without the single-writer opt-in) must not
-stop `sibyl --help` or `sibyl version`, or every agent hook on that machine
+stop `sibyl --help` or `sibyl --version`, or every agent hook on that machine
 fails with it. The server's own Settings refuse those URLs at startup.
 """
 
@@ -53,7 +53,7 @@ def _run_sibyl(
     ],
     ids=["rocksdb", "tikv", "prod-default", "prod-mem", "prod-file", "prod-data-dir", "both"],
 )
-@pytest.mark.parametrize("args", [("--help",), ("version",)], ids=["help", "version"])
+@pytest.mark.parametrize("args", [("--help",), ("--version",)], ids=["help", "version"])
 def test_cli_starts_with_a_server_url_it_does_not_open(
     tmp_path: Path, env_overrides: dict[str, str], args: tuple[str, ...]
 ) -> None:

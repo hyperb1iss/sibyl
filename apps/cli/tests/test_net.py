@@ -324,7 +324,7 @@ def test_a_decision_scopes_to_the_linked_project_like_remember(mock_resolve: Any
     client = FakeNetClient()
 
     linked = _invoke(client, ["post", "@ada", "--decision", "Ship it"])
-    unscoped = _invoke(client, ["post", "@ada", "--decision", "--all-projects", "Ship it"])
+    unscoped = _invoke(client, ["post", "@ada", "--decision", "--no-project", "Ship it"])
     chosen = _invoke(client, ["post", "@ada", "--decision", "-p", "project_xyz", "Ship it"])
 
     assert (linked.exit_code, unscoped.exit_code, chosen.exit_code) == (0, 0, 0)
@@ -334,7 +334,7 @@ def test_a_decision_scopes_to_the_linked_project_like_remember(mock_resolve: Any
 
 
 @patch("sibyl_cli.net.resolve_project_from_cwd", return_value="project_abc")
-def test_post_all_projects_skips_the_link_and_flags_override_env(
+def test_post_no_project_skips_the_link_and_flags_override_env(
     mock_resolve: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SIBYL_AGENT", "from-env")
@@ -342,7 +342,7 @@ def test_post_all_projects_skips_the_link_and_flags_override_env(
 
     result = _invoke(
         client,
-        ["post", "@ada", "ping", "--all-projects", "--agent", "codex", "--session", "s-1"],
+        ["post", "@ada", "ping", "--no-project", "--agent", "codex", "--session", "s-1"],
     )
 
     assert result.exit_code == 0, result.stdout
@@ -370,7 +370,7 @@ def test_post_refuses_an_empty_body(_mock_resolve: Any) -> None:
     result = _invoke(client, ["post", "#reviews"], stdin="   \n")
 
     assert result.exit_code == 1
-    assert "✗" in result.stdout
+    assert "✗" in result.output
     client.post_net_message.assert_not_awaited()
 
 
@@ -409,7 +409,7 @@ def test_post_refusal_is_a_cross_line_and_nonzero_exit(_mock_resolve: Any) -> No
     result = _invoke(client, ["post", "#reviews", "--decision", "Ship it"])
 
     assert result.exit_code == 1
-    assert "✗ Access denied: Contributor role required" in _plain(result.stdout)
+    assert "✗ Access denied: Contributor role required" in _plain(result.output)
 
 
 # ---------------------------------------------------------------------------
@@ -688,7 +688,7 @@ def test_watch_explicit_since_rejection_is_an_error() -> None:
     result = _invoke(client, ["watch", "--since", "garbage", "--once"])
 
     assert result.exit_code == 1
-    assert "✗" in result.stdout
+    assert "✗" in result.output
     assert client.net_feed.await_count == 1
 
 

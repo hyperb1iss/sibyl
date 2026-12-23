@@ -130,7 +130,7 @@ def test_expired_login_in_a_read_only_home_fails_with_one_actionable_line(
     result = CliRunner().invoke(app, ["context", "goal", "--all"])
 
     assert result.exit_code == 1
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "token_refresh_failed" in message
     assert "is read-only here" in message
     assert "Run 'sibyl auth status' outside the sandbox, then retry." in message
@@ -167,7 +167,7 @@ def test_refresh_token_is_not_spent_when_only_the_lock_is_writable(
     result = CliRunner().invoke(app, ["context", "goal", "--all"])
 
     assert result.exit_code == 1
-    assert "outside the sandbox" in " ".join(result.stdout.split())
+    assert "outside the sandbox" in " ".join(result.output.split())
     assert server.requests == []
     assert store.read_bytes() == before
 
@@ -181,7 +181,7 @@ def test_auth_status_explains_a_login_that_cannot_be_renewed_here(
     result = CliRunner().invoke(app, ["auth", "status"])
 
     assert result.exit_code == 1
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "is read-only here" in message
     assert "outside the sandbox" in message
     assert server.requests == []
@@ -226,7 +226,7 @@ def test_login_that_cannot_be_saved_says_so_and_stops(
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "The login could not be saved" in message
     assert "is read-only here" in message
     assert "unavailable" not in message
@@ -237,7 +237,7 @@ def test_login_that_cannot_be_saved_says_so_and_stops(
 def test_writable_home_still_renews_and_saves_the_replacement(server: Server) -> None:
     store = _sign_in(expires_in=-10)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+    result = CliRunner().invoke(app, ["context", "goal", "--all", "--full"])
 
     assert result.exit_code == 0
     assert "# Pack" in result.stdout
@@ -255,7 +255,7 @@ def test_unexpired_login_recalls_from_a_read_only_home(
     store = _sign_in(expires_in=expires_in)
     make_read_only(store.parent.parent)
 
-    result = CliRunner().invoke(app, ["context", "goal", "--all"])
+    result = CliRunner().invoke(app, ["context", "goal", "--all", "--full"])
 
     assert result.exit_code == 0
     assert "# Pack" in result.stdout
@@ -402,7 +402,7 @@ async def test_write_is_sent_once_when_its_metrics_cannot_be_saved(
     assert pending_writes.list_pending_writes() == []
 
 
-@pytest.mark.parametrize("command", ["flush", "discard"])
+@pytest.mark.parametrize("command", ["retry", "discard"])
 @pytest.mark.parametrize(
     "break_metrics", [_metrics_path_is_a_directory, _metrics_file_is_malformed]
 )
@@ -424,7 +424,7 @@ def test_queued_write_leaves_the_queue_when_its_metrics_cannot_be_saved(
     result = CliRunner().invoke(app, ["pending-writes", command, str(queued["id"])])
 
     assert result.exit_code == 0, result.output
-    assert ("Flushed" if command == "flush" else "Discarded 1") in result.output
+    assert ("Sent" if command == "retry" else "Discarded 1") in result.output
     assert pending_writes.list_pending_writes() == []
 
 

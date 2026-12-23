@@ -43,29 +43,6 @@ class ClientGraphMixin:
             },
         )
 
-    async def list_raw_captures(
-        self,
-        *,
-        entity_type: str | None = None,
-        capture_surface: str | None = None,
-        review_state: str | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> dict[str, Any]:
-        """List archived raw quick captures."""
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
-        if entity_type:
-            params["entity_type"] = entity_type
-        if capture_surface:
-            params["capture_surface"] = capture_surface
-        if review_state:
-            params["review_state"] = review_state
-        return await self._request("GET", "/entities/captures", params=params)
-
-    async def get_raw_capture(self, capture_id: str) -> dict[str, Any]:
-        """Get a single archived raw quick capture."""
-        return await self._request("GET", f"/entities/captures/{capture_id}")
-
     async def create_entity(
         self,
         name: str,
@@ -80,9 +57,6 @@ class ClientGraphMixin:
         sync: bool = False,
         skip_conflicts: bool = False,
         retrieval_keys: list[str] | None = None,
-        spans: list[dict[str, Any]] | None = None,
-        atomic: bool = False,
-        probes: list[str] | None = None,
     ) -> dict[str, Any]:
         """Create a new entity.
 
@@ -90,21 +64,12 @@ class ClientGraphMixin:
             sync: If True, wait for entity creation to complete (slower but
                   entity is immediately available for operations like task start).
             retrieval_keys: Exact-match identifiers this entity answers to.
-            spans: Agent-authored cut plan tiling the stored content exactly.
-            atomic: Declare the body one retrievable unit that must not be cut.
-            probes: Questions the memory must answer, rehearsed at write time.
         """
         data: dict[str, Any] = {
             "name": name,
             "content": content,
             "entity_type": entity_type,
         }
-        if spans is not None:
-            data["spans"] = spans
-        if atomic:
-            data["atomic"] = True
-        if probes is not None:
-            data["probes"] = probes
         if description:
             data["description"] = description
         if category:
@@ -268,25 +233,6 @@ class ClientGraphMixin:
 
         return await self._request("POST", "/search/temporal", json=data)
 
-    async def add_knowledge(
-        self,
-        title: str,
-        content: str,
-        entity_type: str = "episode",
-        category: str | None = None,
-        languages: list[str] | None = None,
-        tags: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Add knowledge to the graph (via create_entity with knowledge semantics)."""
-        return await self.create_entity(
-            name=title,
-            content=content,
-            entity_type=entity_type,
-            category=category,
-            languages=languages,
-            tags=tags,
-        )
-
     async def link_graph(
         self,
         source_id: str | None = None,
@@ -313,11 +259,3 @@ class ClientGraphMixin:
         if source_id:
             return await self._request("POST", f"/sources/{source_id}/link-graph", json=data)
         return await self._request("POST", "/sources/link-graph", json=data)
-
-    async def link_graph_status(self) -> dict[str, Any]:
-        """Get status of pending graph linking work.
-
-        Returns:
-            LinkGraphStatusResponse with pending chunk counts per source
-        """
-        return await self._request("GET", "/sources/link-graph/status")

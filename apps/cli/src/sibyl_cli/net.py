@@ -363,9 +363,9 @@ def post_message(
             ),
         ),
     ] = None,
-    all_projects: Annotated[
+    no_project: Annotated[
         bool,
-        typer.Option("--all-projects", help="Do not scope a decision to the linked project"),
+        typer.Option("--no-project", help="Do not file a decision under the linked project"),
     ] = False,
     agent: Annotated[
         str | None,
@@ -379,7 +379,7 @@ def post_message(
             "--session", help="Session id. Default: $SIBYL_SESSION, else the harness session"
         ),
     ] = None,
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Post a message to a channel.
 
@@ -400,7 +400,7 @@ def post_message(
     # project, like remember. A plain message names a project when asked to:
     # naming one takes contributor access and pins the thread it starts.
     effective_project = project
-    if decision and project is None and not all_projects:
+    if decision and project is None and not no_project:
         effective_project = resolve_project_from_cwd()
     agent_label = agent or detect_agent()
     session_id = session or detect_session()
@@ -480,7 +480,7 @@ def read_messages(
             help="Name of the place --new remembers; different names keep separate places",
         ),
     ] = "read",
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Show a channel's newest messages, oldest first.
 
@@ -715,7 +715,7 @@ def watch_messages(
 
 @app.command("channels")
 def list_channels(
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List channels by most recent activity."""
 
@@ -774,7 +774,7 @@ def who(
         str | None,
         typer.Argument(help="Channel to ask about. Default: everyone in the organization"),
     ] = None,
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Find people and see who is listening.
 
@@ -905,7 +905,7 @@ def open_net(
 @app.command("threads")
 def list_threads(
     channel: Annotated[str, typer.Argument(help=CHANNEL_HELP)],
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """List a channel's threads and whether each is distilled into memory."""
 

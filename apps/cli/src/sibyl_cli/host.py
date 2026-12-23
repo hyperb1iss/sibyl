@@ -19,7 +19,7 @@ import typer
 from rich.markup import escape
 
 from sibyl_cli import config_store
-from sibyl_cli.common import NEON_CYAN, console, error, info, success
+from sibyl_cli.common import NEON_CYAN, console, error, info, notice, success
 from sibyl_cli.state import get_context_override
 
 SIBYL_RUN_DIR = Path.home() / ".sibyl" / "run"
@@ -28,7 +28,7 @@ SIBYLD_LOG_FILE = SIBYL_RUN_DIR / "sibyld.log"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 SERVICE_LABEL = "tech.hyperbliss.sibyl"
 
-service_app = typer.Typer(help="Install local daemon service files")
+service_app = typer.Typer(help="Run the local server as a system service")
 
 
 @dataclass(frozen=True)
@@ -70,11 +70,11 @@ def require_local_context() -> HostContext:
     ctx = resolve_host_context()
     if ctx is None:
         error("No active context is configured.")
-        info("Run 'sibyl init --local' before starting the local daemon.")
+        notice("Run 'sibyl init --local' before starting the local daemon.")
         raise typer.Exit(1)
     if not is_local_server(ctx.server_url):
         error(f"Context '{escape(ctx.name)}' points to {escape(ctx.server_url)}.")
-        info("Switch to a local context with 'sibyl config context use local'.")
+        notice("Switch to a local context with 'sibyl config context use local'.")
         raise typer.Exit(1)
     return ctx
 
@@ -175,7 +175,7 @@ def serve(
     ctx = require_local_context()
     if web:
         error("The web UI is not bundled into the host install yet.")
-        info("Use 'sibyl docker up' for the full API + web stack.")
+        notice("Use 'sibyl docker up' for the full API + web stack.")
         raise typer.Exit(1)
 
     cmd = daemon_command(host, port, transport)

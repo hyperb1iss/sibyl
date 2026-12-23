@@ -29,7 +29,7 @@ from sibyl_cli.pending_writes import pending_write_status
 
 app = typer.Typer(
     name="debug",
-    help="Debug tools for development (requires OWNER role)",
+    help="Inspect the running server (requires OWNER role)",
     no_args_is_help=True,
 )
 
@@ -42,14 +42,14 @@ def query(
     ],
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
     explain: Annotated[
         bool,
         typer.Option("--explain", help="Run EXPLAIN ANALYZE FORMAT JSON"),
     ] = False,
 ) -> None:
-    """Execute a read-only graph query against the active runtime.
+    """Run a read-only SurrealQL query.
 
     Use SurrealQL when running the Surreal runtime. Only read-only queries are
     permitted.
@@ -258,7 +258,7 @@ def _format_value(value: object) -> str:
 def schema(
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
 ) -> None:
     """Show entity types and counts in the graph.
@@ -393,10 +393,10 @@ def _embedding_sweep_lines(sweep: object) -> list[str]:
 def status(
     json_output: Annotated[
         bool,
-        typer.Option("--json", "-j", help="Output as JSON"),
+        typer.Option("--json", "-j", help="Print JSON"),
     ] = False,
 ) -> None:
-    """Show comprehensive dev status dashboard.
+    """Show API, worker, graph and queue health with recent errors.
 
     Aggregates health from all system components:
     - API server

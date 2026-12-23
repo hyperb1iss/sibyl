@@ -78,7 +78,7 @@ class TestConfigStore:
             config_store.set_value("server.url", "https://new.example.com")
 
         assert exc_info.value.path == config_path
-        assert "sibyl config reset" in str(exc_info.value)
+        assert "move it away" in str(exc_info.value)
         assert config_path.read_bytes() == corrupt
 
     def test_non_utf8_config_is_a_typed_failure_without_overwrite(
@@ -212,27 +212,6 @@ config_store.update_config(append)
             assert config_store.config_path().read_bytes() == before
             assert config_store.get_default_project() == "project_concurrent"
 
-    def test_config_edit_uses_locked_file_creation(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        from typer.testing import CliRunner
-
-        from sibyl_cli import config_cmd
-
-        path = tmp_path / "config.toml"
-        with (
-            patch.object(config_store, "config_path", return_value=path),
-            patch.object(config_store, "ensure_config_file", return_value=True) as ensure,
-            patch("subprocess.run") as run,
-        ):
-            result = CliRunner().invoke(config_cmd.app, ["edit"])
-
-        assert result.exit_code == 0
-        ensure.assert_called_once_with()
-        run.assert_called_once()
-        assert "Created default config" in result.stdout
-
     def test_cli_renders_corruption_without_a_traceback(
         self,
         tmp_path: Path,
@@ -252,9 +231,9 @@ config_store.update_config(append)
 
         captured = capsys.readouterr()
         assert exc_info.value.code == 1
-        assert "invalid" in captured.out
-        assert "TOML" in captured.out
-        assert "sibyl config reset" in captured.out
+        assert "invalid" in captured.err
+        assert "TOML" in captured.err
+        assert "move it away" in " ".join(captured.err.split())
         assert "Traceback" not in captured.out + captured.err
 
 

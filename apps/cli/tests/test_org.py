@@ -106,8 +106,8 @@ def test_org_list_table_fails_on_a_malformed_listing(listing: object) -> None:
         result = CliRunner().invoke(app, ["list"])
 
     assert result.exit_code == 1, result.output
-    assert "Server returned a malformed organization listing" in result.stdout
-    assert "No organizations found" not in result.stdout
+    assert "Server returned a malformed organization listing" in result.output
+    assert "No organizations found" not in result.output
 
 
 def test_org_list_json_passes_a_malformed_listing_through_unchanged() -> None:
@@ -127,7 +127,7 @@ def test_org_list_json_passes_a_malformed_listing_through_unchanged() -> None:
         ("switch_org", ["switch", "hypercolor"]),
         ("list_org_members", ["members", "list", "hypercolor"]),
         ("add_org_member", ["members", "add", "hypercolor", "user_1"]),
-        ("remove_org_member", ["members", "remove", "hypercolor", "user_1", "--force"]),
+        ("remove_org_member", ["members", "remove", "hypercolor", "user_1", "--yes"]),
         ("update_org_member_role", ["members", "role", "hypercolor", "user_1", "admin"]),
     ],
 )
@@ -142,7 +142,7 @@ def test_org_commands_exit_non_zero_when_the_api_rejects_them(
         result = CliRunner().invoke(app, argv)
 
     assert result.exit_code == 1
-    assert "✗ API error: forbidden" in result.stdout
+    assert "✗ API error: forbidden" in result.output
 
 
 def test_switch_pins_the_context_to_the_org_it_switched_to(

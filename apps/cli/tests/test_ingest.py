@@ -180,8 +180,8 @@ def test_ingest_drain_fails_when_import_fails(
     )
 
     assert result.exit_code == 1
-    assert "Import failed" in result.stdout
-    assert "Import queued" not in result.stdout
+    assert "Import failed" in result.output
+    assert "Import queued" not in result.output
 
 
 @patch("sibyl_cli.ingest.get_client")
@@ -229,5 +229,5 @@ def test_ingest_rejects_symlink_source(
     result = CliRunner().invoke(app, ["ingest", "claude-code", str(source)])
 
     assert result.exit_code == 1
-    assert "cannot be a symlink" in result.stdout
+    assert "cannot be a symlink" in result.output
     mock_get_client.assert_not_called()

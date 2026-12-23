@@ -69,10 +69,7 @@ _INVALID_INVITATION_DETAIL = "Invitation is not valid for this account"
 
 
 def _project_not_found_detail(project_id: str) -> str:
-    return (
-        f"Project not found: {project_id}. Run 'sibyl project relink' or use "
-        "--all-projects for an unscoped write."
-    )
+    return f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
 
 
 async def ensure_graph_indexes(group_id: str) -> None:

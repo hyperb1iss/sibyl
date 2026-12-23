@@ -172,9 +172,9 @@ def test_api_key_list_fails_on_a_malformed_listing(listing: object, flags: list[
         result = CliRunner().invoke(app, ["api-key", "list", *flags])
 
     assert result.exit_code == 1, result.output
-    assert "Server returned a malformed API key listing" in result.stdout
-    assert '"keys"' not in result.stdout
-    assert "No API keys found" not in result.stdout
+    assert "Server returned a malformed API key listing" in result.output
+    assert '"keys"' not in result.output
+    assert "No API keys found" not in result.output
 
 
 def test_api_key_list_says_so_when_there_are_no_keys() -> None:
@@ -195,4 +195,4 @@ def test_api_key_list_exits_non_zero_when_the_api_rejects_it(argv: list[str]) ->
         result = CliRunner().invoke(app, argv)
 
     assert result.exit_code == 1
-    assert "API error: forbidden" in result.stdout
+    assert "API error: forbidden" in result.output

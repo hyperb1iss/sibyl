@@ -651,8 +651,8 @@ async def get_project_metrics(
         raise HTTPException(
             status_code=404,
             detail=(
-                f"Project not found: {project_id}. Run 'sibyl project relink' or use "
-                "--all-projects for an unscoped write."
+                f"Project not found: {project_id}. Run 'sibyl project link' or "
+                "leave the project out."
             ),
         )
 

@@ -12,16 +12,10 @@ from collections.abc import Callable
 
 import typer
 
-from sibyl_cli.common import NEON_CYAN, err_console, error, info
+from sibyl_cli.common import error, notice
 from sibyl_cli.config_store import Context, get_default_project
 
 ALL_PROJECTS_SCOPE = "all_projects"
-
-
-def _notice(message: str) -> None:
-    # stderr, like the command marker in main.py, so --json and brief output
-    # stay machine-readable when a default project stands in for a link.
-    err_console.print(f"[{NEON_CYAN}]→[/{NEON_CYAN}] {message}")
 
 
 def resolve_recall_project(
@@ -52,16 +46,16 @@ def resolve_recall_project(
     context = resolve_context()
     default_project = context.default_project if context else None
     if default_project:
-        _notice(f"No project is linked here; using the context default {default_project}")
+        notice(f"No project is linked here; using the context default {default_project}")
         return default_project
     legacy_default = get_default_project()
     if legacy_default:
-        _notice(f"No project is linked here; using the configured default {legacy_default}")
+        notice(f"No project is linked here; using the configured default {legacy_default}")
         return legacy_default
     if not refuse:
         return None
     error("No project for this directory, so nothing was read.")
-    info("Find a project id with: sibyl project list")
-    info("Scope it: --project <id>, or link the directory with: sibyl project link <id>")
-    info("Or read every project you can access on purpose: --all")
+    notice("Find a project id with: sibyl project list")
+    notice("Scope it: --project <id>, or link the directory with: sibyl project link <id>")
+    notice("Or read every project you can access on purpose: --all")
     raise typer.Exit(1)

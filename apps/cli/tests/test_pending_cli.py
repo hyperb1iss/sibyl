@@ -78,7 +78,7 @@ def test_pending_writes_list_keeps_corrupt_entry_visible_in_json(
     assert "Invalid JSON" in item["error"]
 
 
-def test_pending_writes_flush_refuses_corrupt_entry_with_remediation(
+def test_pending_writes_retry_refuses_corrupt_entry_with_remediation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -89,17 +89,17 @@ def test_pending_writes_flush_refuses_corrupt_entry_with_remediation(
     path = root / f"{write_id}.json"
     path.write_text("{", encoding="utf-8")
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
-    assert f"Cannot replay {write_id}.json" in result.stdout
-    assert "Repair" in result.stdout
-    assert f"sibyl pending-writes discard {write_id}" in result.stdout
+    assert f"Cannot replay {write_id}.json" in result.output
+    assert "Repair" in result.output
+    assert f"sibyl pending-writes discard {write_id}" in result.output
     assert path.exists()
     assert pending_writes.pending_write_count() == 1
 
 
-def test_pending_writes_flush_replays_valid_entries_but_keeps_corrupt_ones(
+def test_pending_writes_retry_replays_valid_entries_but_keeps_corrupt_ones(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -133,7 +133,7 @@ def test_pending_writes_flush_replays_valid_entries_but_keeps_corrupt_ones(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
     assert calls == ["/memory/raw"]
@@ -147,7 +147,7 @@ def test_pending_writes_flush_replays_valid_entries_but_keeps_corrupt_ones(
 
 
 @pytest.mark.parametrize(("field", "value"), [("json", []), ("params", {"nested": {}})])
-def test_pending_writes_flush_never_sends_an_invalid_request_body(
+def test_pending_writes_retry_never_sends_an_invalid_request_body(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     field: str,
@@ -167,12 +167,12 @@ def test_pending_writes_flush_never_sends_an_invalid_request_body(
 
     monkeypatch.setattr(pending, "SibylClient", ForbiddenClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
     assert result.exception is not None
     assert not isinstance(result.exception, AssertionError)
-    assert "Cannot replay" in result.stdout
+    assert "Cannot replay" in result.output
     assert path.read_bytes() == hostile
 
 
@@ -186,12 +186,12 @@ def test_noncanonical_queue_filename_gets_manual_exact_path_remediation(
     path = root / "not-a-queue-id.json"
     path.write_text("{", encoding="utf-8")
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
-    assert "Inspect and remove this exact file manually" in result.stdout
-    assert str(path) in "".join(result.stdout.split())
-    assert "pending-writes discard not-a-queue-id" not in result.stdout
+    assert "Inspect and remove this exact file manually" in result.output
+    assert str(path) in "".join(result.output.split())
+    assert "pending-writes discard not-a-queue-id" not in result.output
     assert path.exists()
 
 
@@ -332,7 +332,7 @@ def test_pending_writes_claim_fails_when_replay_lock_is_busy(
     result = CliRunner().invoke(pending.app, ["adopt", "--yes"])
 
     assert result.exit_code == 1
-    assert "claim did not run" in result.stdout
+    assert "claim did not run" in result.output
     assert pending_writes.read_pending_write(str(item["id"]))["replay_scope"] is None
 
 
@@ -393,12 +393,12 @@ def test_pending_writes_claim_reports_a_concurrent_queue_change(
     result = CliRunner().invoke(pending.app, ["adopt", "--yes"])
 
     assert result.exit_code == 1
-    assert "Could not claim" in result.stdout
-    assert "Traceback" not in result.stdout
+    assert "Could not claim" in result.output
+    assert "Traceback" not in result.output
     assert pending_writes.resolve_pending_write_path(str(item["id"])).exists()
 
 
-def test_pending_writes_flush_refuses_an_unclaimed_legacy_entry(
+def test_pending_writes_retry_refuses_an_unclaimed_legacy_entry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -433,14 +433,14 @@ def test_pending_writes_flush_refuses_an_unclaimed_legacy_entry(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
-    assert "no verified matching owner is signed in" in result.stdout
+    assert "no verified matching owner is signed in" in result.output
     assert pending_writes.pending_write_count() == 1
 
 
-def test_pending_writes_flush_replays_and_deletes(
+def test_pending_writes_retry_replays_and_deletes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -471,7 +471,7 @@ def test_pending_writes_flush_replays_and_deletes(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush", item["id"][:8]])
+    result = CliRunner().invoke(pending.app, ["retry", item["id"][:8]])
 
     assert result.exit_code == 0
     assert calls[0]["method"] == "POST"
@@ -482,7 +482,7 @@ def test_pending_writes_flush_replays_and_deletes(
     assert pending_writes.read_pending_metrics()["replayed"] == 1
 
 
-def test_pending_writes_flush_replays_writes_and_drops_queued_reads(
+def test_pending_writes_retry_replays_writes_and_drops_queued_reads(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -514,7 +514,7 @@ def test_pending_writes_flush_replays_writes_and_drops_queued_reads(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 0
     assert calls == ["/memory/raw"]
@@ -522,7 +522,7 @@ def test_pending_writes_flush_replays_writes_and_drops_queued_reads(
     assert read_like["id"] != durable["id"]
 
 
-def test_pending_writes_flush_reuses_client_per_base_url(
+def test_pending_writes_retry_reuses_client_per_base_url(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -556,14 +556,14 @@ def test_pending_writes_flush_reuses_client_per_base_url(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 0
     assert len(instances) == 1
     assert sorted(calls) == ["/memory/raw", "/tasks"]
 
 
-def test_pending_writes_flush_retains_writes_after_auth_refresh_failure(
+def test_pending_writes_retry_retains_writes_after_auth_refresh_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -599,7 +599,7 @@ def test_pending_writes_flush_retains_writes_after_auth_refresh_failure(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
     assert sorted(calls) == ["/memory/raw", "/tasks"]
@@ -607,7 +607,7 @@ def test_pending_writes_flush_retains_writes_after_auth_refresh_failure(
     assert "2 unresolved; payloads remain local" in result.stdout
 
 
-def test_pending_writes_flush_failure_summary_names_both_classes(
+def test_pending_writes_retry_failure_summary_names_both_classes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -643,7 +643,7 @@ def test_pending_writes_flush_failure_summary_names_both_classes(
 
     monkeypatch.setattr(pending, "SibylClient", FakeClient)
 
-    result = CliRunner().invoke(pending.app, ["flush"])
+    result = CliRunner().invoke(pending.app, ["retry"])
 
     assert result.exit_code == 1
     remaining = pending_writes.list_pending_writes()
@@ -706,8 +706,8 @@ def test_pending_writes_discard_reports_what_it_removed_on_a_partial_match(
     result = CliRunner().invoke(pending.app, ["discard", str(item["id"]), "deadbeef"])
 
     assert result.exit_code == 1
-    assert "Discarded 1 pending write" in result.stdout
-    assert "No pending write matched 1" in result.stdout
+    assert "Discarded 1 pending write" in result.output
+    assert "No pending write matched 1" in result.output
 
 
 def _mock_authenticated_client(monkeypatch: pytest.MonkeyPatch, calls: list[httpx.Request]) -> None:
@@ -748,7 +748,7 @@ def test_unverified_adoption_requires_explicit_ids(
     item = _create_pending()
     result = CliRunner().invoke(pending.app, ["adopt", "--unverified", "--yes"])
     assert result.exit_code == 1
-    assert "explicit write IDs" in result.stdout
+    assert "explicit write IDs" in result.output
     assert pending_writes.read_pending_write(item["id"])["replay_scope"] == TEST_REPLAY_SCOPE
 
 
@@ -813,7 +813,7 @@ def test_retry_reenables_attention_and_preserves_original_key(
     assert pending_writes.list_pending_writes() == []
 
 
-def test_selected_flush_cannot_bypass_earlier_related_attention(
+def test_selected_retry_cannot_bypass_earlier_related_attention(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
@@ -837,7 +837,7 @@ def test_selected_flush_cannot_bypass_earlier_related_attention(
     pending_writes.record_pending_failure(earlier["id"], category="rejected", status_code=404)
     calls: list[httpx.Request] = []
     _mock_authenticated_client(monkeypatch, calls)
-    result = CliRunner().invoke(pending.app, ["flush", later["id"]])
+    result = CliRunner().invoke(pending.app, ["retry", later["id"]])
     assert result.exit_code == 1, result.stdout
     assert all(request.method == "GET" for request in calls)
     assert pending_writes.read_pending_write(later["id"])["attempts"] == 0
@@ -867,7 +867,7 @@ def test_unverified_adoption_requires_server_identity(
     monkeypatch.setattr("sibyl_cli.config_store.resolve_context_name", lambda: None)
     result = CliRunner().invoke(pending.app, ["adopt", item["id"], "--unverified", "--yes"])
     assert result.exit_code == 1
-    assert "Upgrade the server" in result.stdout
+    assert "Upgrade the server" in result.output
     assert pending_writes.resolve_pending_write_path(item["id"]).read_bytes() == original
 
 

@@ -163,8 +163,8 @@ def test_whoami_json_names_both_identities_in_one_organization(
         saved = cli.run("auth", "set-token", str(cli.auth_token), env_token=False)
         assert saved.returncode == 0, saved.stdout + saved.stderr
 
-    mine = ok_json(ada.run("whoami", "--json", env_token=False))
-    theirs = ok_json(grace.run("whoami", "--json", env_token=False))
+    mine = ok_json(ada.run("auth", "status", "--json", env_token=False))
+    theirs = ok_json(grace.run("auth", "status", "--json", env_token=False))
 
     for me in (mine, theirs):
         assert {"id", "email"} <= set(me["user"]), me
@@ -190,7 +190,7 @@ def test_whoami_json_answers_for_the_automation_token_net_commands_use(
     _, grace, slug = pair
     fresh = HomeCLI(str(grace.auth_token), tmp_path, "e2e-dispatcher")
 
-    me = ok_json(fresh.run("whoami", "--json"))
+    me = ok_json(fresh.run("auth", "status", "--json"))
 
     assert me["organization"]["slug"] == slug
     assert me["user"]["name"] == "Sibylnet Teammate"
@@ -286,7 +286,7 @@ def test_a_marked_decision_is_recallable_by_its_author_only(
             "post",
             "#reviews",
             "--decision",
-            "--all-projects",
+            "--no-project",
             "-t",
             "gh:acme/app#42",
             statement,

@@ -12,7 +12,7 @@ import typer
 
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
-    DEFAULT_CONTENT_FILE_MAX_SIZE,
+    CONTENT_FILE_MAX_SIZE,
     handle_client_error,
     print_json,
     read_content_file,
@@ -31,7 +31,7 @@ class Visibility(StrEnum):
 
 
 Revision = Annotated[int, typer.Argument(min=1, help="Snapshot revision")]
-JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")]
+JsonOption = Annotated[bool, typer.Option("--json", "-j", help="Print JSON")]
 IdempotencyKey = Annotated[
     str | None,
     typer.Option(
@@ -110,28 +110,36 @@ async def _artifact(
 def publish(
     title: Annotated[str, typer.Option("--title", "-t", help="Snapshot title")],
     file: Annotated[str | None, typer.Argument(help="UTF-8 file, '-' or omit for stdin")] = None,
-    visibility: Annotated[Visibility, typer.Option("--visibility")] = Visibility.PRIVATE,
-    artifact_id: Annotated[UUID | None, typer.Option("--artifact-id")] = None,
-    expected_revision: Annotated[int | None, typer.Option("--expected-revision", min=1)] = None,
-    follow_symlinks: Annotated[bool, typer.Option("--follow-symlinks")] = False,
+    visibility: Annotated[
+        Visibility, typer.Option("--visibility", help="private or org")
+    ] = Visibility.PRIVATE,
+    artifact_id: Annotated[
+        UUID | None, typer.Option("--artifact-id", help="Publish a new revision of this artifact")
+    ] = None,
+    expected_revision: Annotated[
+        int | None,
+        typer.Option(
+            "--expected-revision", min=1, help="Fail if the artifact has moved past this revision"
+        ),
+    ] = None,
     idempotency_key: IdempotencyKey = None,
     json_output: JsonOption = False,
 ) -> None:
-    """Publish Markdown or plain text as a private snapshot unless shared with the org."""
+    """Publish Markdown or plain text as a page with a link. Private unless shared with the org."""
     if expected_revision is not None and artifact_id is None:
         raise typer.BadParameter("--expected-revision requires --artifact-id")
     try:
         if file is None or file == "-":
             if file is None and sys.stdin.isatty():
                 raise typer.BadParameter("Pass a file or pipe UTF-8 text to stdin.")
-            raw = sys.stdin.buffer.read(DEFAULT_CONTENT_FILE_MAX_SIZE + 1)
-            if len(raw) > DEFAULT_CONTENT_FILE_MAX_SIZE:
+            raw = sys.stdin.buffer.read(CONTENT_FILE_MAX_SIZE + 1)
+            if len(raw) > CONTENT_FILE_MAX_SIZE:
                 raise typer.BadParameter(
-                    f"Stdin is too large: more than {DEFAULT_CONTENT_FILE_MAX_SIZE} bytes."
+                    f"Stdin is too large: more than {CONTENT_FILE_MAX_SIZE} bytes."
                 )
             content = raw.decode("utf-8")
         else:
-            content = read_content_file(file, follow_symlinks=follow_symlinks)
+            content = read_content_file(file)
     except UnicodeDecodeError as exc:
         raise typer.BadParameter("Expected UTF-8 text on stdin.") from exc
     except ValueError as exc:

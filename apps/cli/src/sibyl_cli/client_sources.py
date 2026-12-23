@@ -46,7 +46,6 @@ class ClientSourcesMixin:
         target_scope_key: str,
         batch_size: int = 100,
         promotion_preview_approved: bool = False,
-        allow_private_network: bool = False,
     ) -> dict[str, Any]:
         """Create a document import run through the ingestion surface."""
         data: dict[str, Any] = {
@@ -58,37 +57,12 @@ class ClientSourcesMixin:
             "target_scope_key": target_scope_key,
             "batch_size": batch_size,
             "promotion_preview_approved": promotion_preview_approved,
-            "allow_private_network": allow_private_network,
         }
         return await self._request("POST", "/ingestion/documents", json=data)
 
     async def list_document_collections(self) -> dict[str, Any]:
         """List accessible document import collections."""
         return await self._request("GET", "/ingestion/collections")
-
-    async def resume_source_import(
-        self,
-        import_id: str,
-        *,
-        batch_size: int | None = None,
-        promotion_preview_approved: bool | None = None,
-    ) -> dict[str, Any]:
-        """Resume a source import drain through the ingestion surface."""
-        encoded_import_id = quote(import_id, safe="")
-        data: dict[str, Any] = {
-            "batch_size": batch_size,
-            "promotion_preview_approved": promotion_preview_approved,
-        }
-        return await self._request(
-            "POST",
-            f"/ingestion/imports/{encoded_import_id}/resume",
-            json=data,
-        )
-
-    async def cancel_source_import(self, import_id: str) -> dict[str, Any]:
-        """Cancel a source import drain through the ingestion surface."""
-        encoded_import_id = quote(import_id, safe="")
-        return await self._request("POST", f"/ingestion/imports/{encoded_import_id}/cancel")
 
     async def create_crawl_source(
         self,
@@ -169,11 +143,3 @@ class ClientSourcesMixin:
     async def get_crawl_document(self, document_id: str) -> dict[str, Any]:
         """Get a crawled document by ID."""
         return await self._request("GET", f"/sources/documents/{document_id}")
-
-    async def crawler_stats(self) -> dict[str, Any]:
-        """Get crawler statistics."""
-        return await self._request("GET", "/sources/stats")
-
-    async def crawler_health(self) -> dict[str, Any]:
-        """Get crawler health status."""
-        return await self._request("GET", "/sources/health")

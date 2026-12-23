@@ -849,6 +849,9 @@ tasks:
       - tools/tests/conftest.py
       - tools/tests/test_dev_scripts.py
       - tools/tests/test_moon_sibyld_commands.py
+      - tools/tests/**/*.py
+      - apps/*/tests/**/*.py
+      - packages/python/*/tests/**/*.py
       - apps/api/src/sibyl/cli/**/*.py
       - .moon/workspace.yml
       - .moon/tasks/*.yml
@@ -920,10 +923,10 @@ tasks:
       wheel = next(Path("dist").glob("sibyl_dev-*.whl"))
       required = {
           "sibyl_cli/data/skills/sibyl/SKILL.md",
+          "sibyl_cli/data/skill-packs/contract.md",
           "sibyl_cli/data/skill-packs/core.md",
-          "sibyl_cli/data/skill-packs/examples.md",
           "sibyl_cli/data/skill-packs/migration.md",
-          "sibyl_cli/data/skill-packs/workflows.md",
+          "sibyl_cli/data/skill-packs/net.md",
       }
       with ZipFile(wheel) as archive:
           missing = sorted(required - set(archive.namelist()))

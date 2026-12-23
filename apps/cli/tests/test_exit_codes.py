@@ -72,16 +72,9 @@ def test_task_create_exits_nonzero_when_the_write_is_refused() -> None:
     assert result.exit_code == 1
 
 
-def test_epic_start_exits_nonzero_when_the_write_is_refused(resolved_ids: None) -> None:
+def test_epic_update_exits_nonzero_when_the_write_is_refused(resolved_ids: None) -> None:
     with patch("sibyl_cli.epic.get_client", return_value=_client(update_entity=REFUSED)):
-        result = CliRunner().invoke(epic.app, ["start", "epic_123"])
-
-    assert result.exit_code == 1
-
-
-def test_entity_create_exits_nonzero_when_the_write_is_refused() -> None:
-    with patch("sibyl_cli.entity.get_client", return_value=_client(create_entity={})):
-        result = CliRunner().invoke(entity.app, ["create", "--name", "Refused", "--type", "note"])
+        result = CliRunner().invoke(epic.app, ["update", "epic_123", "--status", "blocked"])
 
     assert result.exit_code == 1
 
@@ -146,10 +139,10 @@ def test_local_stop_exits_nonzero_when_compose_fails(tmp_path: Path) -> None:
         patch("sibyl_cli.local.is_running", return_value=True),
         patch("sibyl_cli.local.run_compose", return_value=failed),
     ):
-        result = CliRunner().invoke(local.app, ["stop"])
+        result = CliRunner().invoke(main_app, ["down"])
 
     assert result.exit_code == 1
-    assert "Failed to stop Sibyl" in result.stdout
+    assert "Failed to stop Sibyl" in result.output
 
 
 def test_an_empty_result_set_still_exits_zero() -> None:
@@ -178,7 +171,7 @@ def test_the_401_remediation_names_commands_that_exist() -> None:
     assert result.exit_code == 1
     suggested = {
         line.split("sibyl auth ", 1)[1].split()[0]
-        for line in result.stdout.splitlines()
+        for line in result.output.splitlines()
         if "sibyl auth " in line
     }
     registered = {command.name for command in auth.app.registered_commands if command.name} | {
@@ -237,7 +230,7 @@ def test_crawl_ingest_exits_nonzero_when_the_crawl_is_refused() -> None:
         result = CliRunner().invoke(crawl.app, ["ingest", "source_123"])
 
     assert result.exit_code == 1
-    assert "Crawl failed" in result.stdout
+    assert "Crawl failed" in result.output
 
 
 def test_crawl_ingest_json_exits_nonzero_when_the_crawl_is_refused() -> None:
@@ -294,13 +287,7 @@ def test_entity_list_exits_nonzero_on_an_invalid_type() -> None:
     result = CliRunner().invoke(entity.app, ["list", "--type", "not-a-real-type"])
 
     assert result.exit_code == 1
-    assert "Invalid entity type" in result.stdout
-
-
-def test_entity_create_exits_nonzero_on_an_invalid_type() -> None:
-    result = CliRunner().invoke(entity.app, ["create", "--name", "x", "--type", "not-a-real-type"])
-
-    assert result.exit_code == 1
+    assert "Invalid entity type" in result.output
 
 
 def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) -> None:
@@ -308,7 +295,7 @@ def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
         result = CliRunner().invoke(task.app, ["update", TASK_ID])
 
     assert result.exit_code == 1
-    assert "No fields to update" in result.stdout
+    assert "No fields to update" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
@@ -322,6 +309,24 @@ def test_crawl_link_graph_agrees_across_renderers_on_an_error(json_flag: list[st
         result = CliRunner().invoke(crawl.app, ["link-graph", "src_1", *json_flag])
 
     assert result.exit_code == 1
+
+
+def test_a_crawl_link_dry_run_says_how_much_is_left() -> None:
+    """One run takes ten batches of a source, so its own count is not the backlog."""
+    from sibyl_cli import crawl
+
+    plan = {
+        "status": "dry_run",
+        "sources_processed": ["Docs"],
+        "chunks_processed": 500,
+        "chunks_remaining": 2000,
+    }
+
+    with patch("sibyl_cli.crawl.get_client", return_value=_client(link_graph=plan)):
+        result = CliRunner().invoke(crawl.app, ["link-graph", "--dry-run"])
+
+    assert result.exit_code == 0
+    assert "500 of 2000 chunks" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
@@ -342,42 +347,25 @@ def test_epic_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
         result = CliRunner().invoke(epic.app, ["update", "epic_123"])
 
     assert result.exit_code == 1
-    assert "No fields to update" in result.stdout
-
-
-def test_explore_traverse_exits_nonzero_on_an_out_of_range_depth() -> None:
-    from sibyl_cli import explore
-
-    result = CliRunner().invoke(explore.app, ["traverse", "entity_1", "--depth", "9"])
-
-    assert result.exit_code == 1
-    assert "Depth must be between 1 and 3" in result.stdout
-
-
-def test_explore_dependencies_exits_nonzero_without_a_target() -> None:
-    from sibyl_cli import explore
-
-    result = CliRunner().invoke(explore.app, ["dependencies"])
-
-    assert result.exit_code == 1
-    assert "Must specify either" in result.stdout
+    assert "No fields to update" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_synthesis_remember_exits_nonzero_when_nothing_was_remembered(
+def test_synthesis_save_exits_nonzero_when_nothing_was_saved(
     json_flag: list[str],
 ) -> None:
-    """The command's whole job is to remember; a run that did not is a failure."""
     drafted = {"artifact": {"title": "x", "remembered_memory_id": None}}
 
     with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=drafted)):
-        result = CliRunner().invoke(main_app, ["synthesis", "remember", "a goal", *json_flag])
+        result = CliRunner().invoke(
+            main_app, ["synthesis", "draft", "a goal", "--save", *json_flag]
+        )
 
     assert result.exit_code == 1
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_synthesis_remember_exits_zero_when_it_lands(json_flag: list[str]) -> None:
+def test_synthesis_save_exits_zero_when_it_lands(json_flag: list[str]) -> None:
     remembered = {
         "artifact": {
             "title": "x",
@@ -388,7 +376,9 @@ def test_synthesis_remember_exits_zero_when_it_lands(json_flag: list[str]) -> No
     }
 
     with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=remembered)):
-        result = CliRunner().invoke(main_app, ["synthesis", "remember", "a goal", *json_flag])
+        result = CliRunner().invoke(
+            main_app, ["synthesis", "draft", "a goal", "--save", *json_flag]
+        )
 
     assert result.exit_code == 0
 
@@ -444,8 +434,7 @@ def test_update_cli_reports_a_failed_skill_sync(monkeypatch: pytest.MonkeyPatch)
         assert update_module.update_cli() is False
 
 
-def test_project_relink_exits_nonzero_when_nothing_matches() -> None:
-    """relink exists to repair a link; repairing nothing is a refusal."""
+def test_project_link_exits_nonzero_when_nothing_matches() -> None:
     from sibyl_cli import project as project_module
 
     client = _client(list_projects={"projects": []})
@@ -454,7 +443,7 @@ def test_project_relink_exits_nonzero_when_nothing_matches() -> None:
         patch("sibyl_cli.project.get_client", return_value=client),
         patch("sibyl_cli.project.set_path_mapping"),
     ):
-        result = CliRunner().invoke(project_module.app, ["relink"])
+        result = CliRunner().invoke(project_module.app, ["link"])
 
     assert result.exit_code == 1
 
@@ -486,11 +475,11 @@ def test_a_misspelled_context_flag_never_falls_back_to_the_active_one(
         )
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
-    assert "production" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
+    assert "production" in result.output
     # The flag outranks the active context, so switching it would not help.
-    assert "Pass a known name to --context." in result.stdout
-    assert "context use" not in result.stdout
+    assert "Pass a known name to --context." in result.output
+    assert "context use" not in result.output
     get.assert_not_called()
     _ = task_module
 
@@ -505,8 +494,8 @@ def test_a_misspelled_context_env_var_is_also_a_hard_error(
     result = CliRunner().invoke(main_app, ["task", "list"])
 
     assert result.exit_code == 1
-    assert "SIBYL_CONTEXT" in result.stdout
-    assert "Point SIBYL_CONTEXT at a known name, or unset it." in result.stdout
+    assert "SIBYL_CONTEXT" in result.output
+    assert "Point SIBYL_CONTEXT at a known name, or unset it." in result.output
 
 
 def test_a_directory_pin_at_a_deleted_context_is_a_hard_error(
@@ -521,8 +510,8 @@ def test_a_directory_pin_at_a_deleted_context_is_a_hard_error(
     result = CliRunner().invoke(main_app, ["task", "list"])
 
     assert result.exit_code == 1
-    assert "directory pin" in result.stdout
-    assert "sibyl config context link <name>" in result.stdout
+    assert "directory pin" in result.output
+    assert "sibyl config context link <name>" in result.output
 
 
 def test_a_broken_selection_still_lets_you_repair_it(
@@ -540,8 +529,8 @@ def test_a_broken_selection_still_lets_you_repair_it(
 
     # The repair command runs; the broken selection is dropped, not enforced.
     assert result.exit_code == 0
-    assert "does not exist; ignoring it" in result.stdout
-    assert "Unknown context" not in result.stdout
+    assert "does not exist; ignoring it" in result.output
+    assert "Unknown context" not in result.output
     assert state.context_selection_ignored()
     # Recovery reads the config file. It must never reach a server, because the
     # only server left to reach is the one the user did not select.
@@ -562,27 +551,9 @@ def test_the_recall_command_is_not_a_repair_command(
         result = CliRunner().invoke(main_app, ["-C", "stagingg", "context", "list"])
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
     get.assert_not_called()
     assert not state.context_selection_ignored()
-
-
-def test_pack_is_not_a_repair_command_either(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The context group holds one networked leaf, and it does not inherit recovery."""
-    from sibyl_cli import state
-
-    _contexts(tmp_path, monkeypatch)
-    monkeypatch.setattr(state, "_ignore_selection", False)
-
-    with patch("sibyl_cli.context.get_client") as get:
-        result = CliRunner().invoke(main_app, ["-C", "stagingg", "config", "context", "pack"])
-
-    assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
-    get.assert_not_called()
 
 
 def test_doctor_drops_to_local_checks_when_the_selection_is_broken(
@@ -670,7 +641,7 @@ def test_an_option_before_a_repair_leaf_fails_closed(
     result = CliRunner().invoke(main_app, ["-C", "stagingg", "config", "context", "--json", "list"])
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
 
 
 def test_the_resolver_itself_refuses_to_fall_through(
@@ -701,24 +672,29 @@ def test_an_unknown_context_never_inherits_the_active_tls_setting(
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_synthesis_verify_exits_nonzero_when_verification_fails(json_flag: list[str]) -> None:
-    """Five sweep rounds passed over this one; it reports a verdict AND a failure."""
-    failed = {"verification": {"status": "gaps", "gap_count": 3, "gaps": []}}
+@pytest.mark.parametrize(
+    ("status", "strict", "exit_code"),
+    [("gaps", ["--strict"], 1), ("pass", ["--strict"], 0), ("gaps", [], 0)],
+)
+def test_a_strict_synthesis_draft_fails_on_gaps(
+    status: str, strict: list[str], exit_code: int, json_flag: list[str]
+) -> None:
+    """It reports a verdict AND a failure, so a script can stop on one."""
+    draft = {"verification": {"status": status, "gap_count": 3, "gaps": []}}
 
-    with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=failed)):
-        result = CliRunner().invoke(main_app, ["synthesis", "verify", "a goal", *json_flag])
+    with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=draft)):
+        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", *strict, *json_flag])
+
+    assert result.exit_code == exit_code
+
+
+@pytest.mark.parametrize("flag", ["--save", "--strict"])
+def test_a_synthesis_outline_refuses_what_it_cannot_do(flag: str) -> None:
+    with patch("sibyl_cli.synthesis.get_client") as get_client:
+        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", "--outline", flag])
 
     assert result.exit_code == 1
-
-
-@pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_synthesis_verify_exits_zero_when_verification_passes(json_flag: list[str]) -> None:
-    passed = {"verification": {"status": "pass", "source_count": 4, "gaps": []}}
-
-    with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=passed)):
-        result = CliRunner().invoke(main_app, ["synthesis", "verify", "a goal", *json_flag])
-
-    assert result.exit_code == 0
+    get_client.assert_not_called()
 
 
 def test_setup_reports_failure_when_hooks_cannot_be_configured(

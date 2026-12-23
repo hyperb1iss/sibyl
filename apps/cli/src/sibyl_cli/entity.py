@@ -20,24 +20,18 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
+    notice,
     print_json,
-    print_json_result,
     run_async,
     success,
     truncate,
 )
-from sibyl_cli.id_resolution import resolve_id_prefix
-from sibyl_cli.memory_display import (
-    RAW_MEMORY_REFERENCE_PREFIX,
-    inspect_raw_memory_source,
-    is_raw_memory_reference,
-    print_memory_source_inspect,
-)
+from sibyl_cli.memory_display import RAW_MEMORY_REFERENCE_PREFIX, format_memory_preview
 from sibyl_core.models.entities import EntityType
 
 app = typer.Typer(
     name="entity",
-    help="Generic entity CRUD operations",
+    help="List, delete and trace graph entities",
     no_args_is_help=True,
 )
 
@@ -45,52 +39,122 @@ app = typer.Typer(
 ENTITY_TYPES = [e.value for e in EntityType]
 
 
+# What a reader acts on. The rest of an entity's metadata is bookkeeping, which
+# --json still carries.
+_DETAIL_FIELDS = (
+    ("Status", "status"),
+    ("Tasks", "task_summary"),
+    ("Priority", "priority"),
+    ("Project", "project_id"),
+    ("Epic", "epic_id"),
+    ("Assignees", "assignees"),
+    ("Feature", "feature"),
+    ("Branch", "branch_name"),
+    ("New memories", "default_scope"),
+    ("Scope", "memory_scope"),
+    ("Basis", "basis"),
+    ("State", "lifecycle_state"),
+    ("Revision", "raw_revision"),
+    ("Expires", "expires_at"),
+    ("Superseded by", "superseded_by_raw_memory_id"),
+    ("Distilled from", "raw_source_ids"),
+)
+
+
+def _detail_lines(entity: dict[str, object]) -> list[str]:
+    metadata = cast("dict[str, object]", entity.get("metadata") or {})
+    metadata = {**metadata, "task_summary": _task_summary(metadata)}
+    fields = [(label, metadata.get(key)) for label, key in _DETAIL_FIELDS]
+    fields += [("Tags", entity.get("tags")), ("Created", str(entity.get("created_at") or "")[:10])]
+    lines = []
+    for label, value in fields:
+        text = ", ".join(map(str, value[:5])) if isinstance(value, list) else str(value or "")
+        if text and (label, text) != ("State", "active"):
+            lines.append(f"[{ELECTRIC_PURPLE}]{label}:[/{ELECTRIC_PURPLE}] {escape(text)}")
+    return lines
+
+
+def _task_summary(metadata: dict[str, object]) -> str:
+    """How far along a project or an epic is."""
+    if isinstance(counts := metadata.get("status_counts"), dict):
+        return ", ".join(f"{count} {status}" for status, count in counts.items() if count)
+    if total := metadata.get("total_tasks"):
+        return f"{metadata.get('completed_tasks') or 0} of {total} done"
+    return ""
+
+
+def _body_text(entity: dict[str, object]) -> str:
+    """The content, after the description unless that is only its opening words."""
+    description, content = str(entity.get("description") or ""), str(entity.get("content") or "")
+    if " ".join(description.split()) in " ".join(content.split()):
+        description = ""
+    metadata = cast("dict[str, object]", entity.get("metadata") or {})
+    learnings = f"Learnings: {metadata['learnings']}" if metadata.get("learnings") else ""
+    return "\n\n".join(text for text in (description, content, learnings) if text)
+
+
+def _links(entity: dict[str, object]) -> list[dict[str, object]]:
+    """Links worth following: not the project named above, nor a long memory's own passages."""
+    related = entity.get("related")
+    if not isinstance(related, list):
+        return []
+    links = [cast("dict[str, object]", item) for item in related if isinstance(item, dict)]
+    return [
+        link
+        for link in links
+        if link.get("entity_type") != "passage"
+        and (link.get("entity_type"), link.get("direction")) != ("project", "outgoing")
+    ]
+
+
 def print_entity_details(entity: dict[str, object]) -> None:
     lines = [
         f"[{ELECTRIC_PURPLE}]Name:[/{ELECTRIC_PURPLE}] {escape(str(entity.get('name', '')))}",
         f"[{ELECTRIC_PURPLE}]Type:[/{ELECTRIC_PURPLE}] {entity.get('entity_type', '')}",
         f"[{ELECTRIC_PURPLE}]ID:[/{ELECTRIC_PURPLE}] {entity.get('id', '')}",
+        *_detail_lines(entity),
         "",
-        f"[{NEON_CYAN}]Description:[/{NEON_CYAN}]",
-        escape(str(entity.get("description") or "")) or "[dim]No description[/dim]",
+        escape(_body_text(entity)) or "[dim]No content[/dim]",
     ]
 
-    content = entity.get("content", "")
-    if content and content != entity.get("description"):
-        lines.extend(
-            [
-                "",
-                f"[{NEON_CYAN}]Content:[/{NEON_CYAN}]",
-                escape(str(content)),
-            ]
+    if links := _links(entity):
+        lines.extend(["", f"[{NEON_CYAN}]Related:[/{NEON_CYAN}]"])
+    for link in links:
+        direction = "→" if link.get("direction") == "outgoing" else "←"
+        lines.append(
+            f"  [{CORAL}]{link.get('relationship', '')}[/{CORAL}] {direction} "
+            f"[{ELECTRIC_PURPLE}]{link.get('entity_type', '')}[/{ELECTRIC_PURPLE}]: "
+            f"{escape(str(link.get('name', '')))} [{CORAL}]{link.get('id', '')}[/{CORAL}]"
         )
 
-    meta = entity.get("metadata", {})
-    if isinstance(meta, dict) and meta:
-        lines.extend(["", f"[{CORAL}]Metadata:[/{CORAL}]"])
-        for k, v in list(meta.items())[:10]:
-            lines.append(f"  {escape(str(k))}: {escape(truncate(str(v), 60))}")
+    console.print(create_panel("\n".join(str(line) for line in lines)))
 
-    related_entities = entity.get("related", [])
-    if isinstance(related_entities, list) and related_entities:
-        lines.extend(["", f"[{NEON_CYAN}]Related:[/{NEON_CYAN}]"])
-        for item in related_entities:
-            if not isinstance(item, dict):
-                continue
-            rel = cast("dict[str, object]", item)
-            direction = "→" if rel.get("direction") == "outgoing" else "←"
-            lines.append(
-                f"  [{CORAL}]{rel.get('relationship', '')}[/{CORAL}] {direction} "
-                f"[{ELECTRIC_PURPLE}]{rel.get('entity_type', '')}[/{ELECTRIC_PURPLE}]: "
-                f"{escape(str(rel.get('name', '')))} [{CORAL}]{rel.get('id', '')}[/{CORAL}]"
-            )
 
-    entity_type = entity.get("entity_type", "entity")
-    panel = create_panel(
-        "\n".join(str(line) for line in lines),
-        title=f"{entity_type.title()} Details",
+def print_raw_memory(memory: dict[str, object], *, preview: bool = False) -> None:
+    """A raw memory, laid out like the graph entity made from it."""
+    lifecycle = cast("dict[str, object]", memory.get("lifecycle") or {})
+    metadata = cast("dict[str, object]", memory.get("metadata") or {})
+    content = str(memory.get("raw_content") or "")
+    if memory.get("content_redacted"):
+        visibility = cast("dict[str, object]", memory.get("visibility") or {})
+        content = (
+            "Redacted or deleted."
+            if visibility.get("content_visible")
+            else "Hidden from you by its scope."
+        )
+    print_entity_details(
+        {
+            **memory,
+            "name": memory.get("title"),
+            "content": format_memory_preview(content) if preview else content,
+            "metadata": {
+                **metadata,
+                **memory,
+                "lifecycle_state": lifecycle.get("state"),
+                "raw_revision": memory.get("revision"),
+            },
+        }
     )
-    console.print(panel)
 
 
 @app.command("list")
@@ -105,16 +169,14 @@ def list_entities(
         str | None, typer.Option("--category", "-c", help="Filter by category")
     ] = None,
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 50,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
     csv_out: Annotated[bool, typer.Option("--csv", help="CSV output")] = False,
 ) -> None:
-    """List entities by type with optional filters. Default: table output."""
+    """List entities by type with optional filters."""
     format_ = "json" if json_out else ("csv" if csv_out else "table")
     if entity_type not in ENTITY_TYPES:
         error(f"Invalid entity type: {escape(entity_type)}")
-        info(f"Valid types: {', '.join(ENTITY_TYPES)}")
+        notice(f"Valid types: {', '.join(ENTITY_TYPES)}")
         raise typer.Exit(1)
 
     @run_async
@@ -173,104 +235,6 @@ def list_entities(
     _list()
 
 
-@app.command("show")
-def show_entity(
-    entity_id: Annotated[str, typer.Argument(help="Entity ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show detailed entity information with related context. Default: table output."""
-
-    @run_async
-    async def _show() -> None:
-        client = get_client()
-
-        try:
-            if is_raw_memory_reference(entity_id):
-                data = await inspect_raw_memory_source(client, entity_id)
-                if json_out:
-                    print_json(data)
-                    return
-                print_memory_source_inspect(data, full_content=True)
-                return
-
-            resolved_id = await resolve_id_prefix(client, entity_id)
-            entity = await client.get_entity(resolved_id)
-
-            # JSON output (default)
-            if json_out:
-                print_json(entity)
-                return
-
-            print_entity_details(entity)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _show()
-
-
-@app.command("create")
-def create_entity(
-    entity_type: Annotated[str, typer.Option("--type", "-T", help="Entity type (required)")],
-    name: Annotated[str, typer.Option("--name", "-n", help="Entity name (required)")],
-    content: Annotated[str | None, typer.Option("--content", "-c", help="Entity content")] = None,
-    category: Annotated[str | None, typer.Option("--category", help="Category")] = None,
-    languages: Annotated[
-        str | None, typer.Option("--languages", "-l", help="Comma-separated languages")
-    ] = None,
-    tags: Annotated[
-        str | None,
-        typer.Option("--tags", help="Comma-separated browse-only metadata tags"),
-    ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Create a new entity. Default: table output."""
-    if entity_type not in ENTITY_TYPES:
-        error(f"Invalid entity type: {escape(entity_type)}")
-        info(f"Valid types: {', '.join(ENTITY_TYPES)}")
-        raise typer.Exit(1)
-
-    @run_async
-    async def _create() -> None:
-        client = get_client()
-
-        try:
-            lang_list = [lang.strip() for lang in languages.split(",")] if languages else None
-            tag_list = [tag.strip() for tag in tags.split(",")] if tags else None
-
-            response = await client.create_entity(
-                name=name,
-                content=content or f"{entity_type}: {name}",
-                entity_type=entity_type
-                if entity_type in ["episode", "pattern", "task", "project"]
-                else "episode",
-                category=category,
-                languages=lang_list,
-                tags=tag_list,
-            )
-
-            # JSON output (default)
-            if json_out:
-                print_json_result(response, succeeded=bool(response.get("id")))
-                return
-
-            # Table output
-            if response.get("id"):
-                success(f"Entity created: {response['id']}")
-            else:
-                error("Failed to create entity")
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _create()
-
-
 def _raw_delete_hint(raw_id: str) -> str:
     return (
         "Delete it through the correction lifecycle, which records a reason and a receipt: "
@@ -279,11 +243,11 @@ def _raw_delete_hint(raw_id: str) -> str:
 
 
 async def _is_raw_memory(client: object, raw_id: str) -> bool:
-    inspect = getattr(client, "memory_inspect", None)
-    if inspect is None:
+    blame = getattr(client, "memory_blame", None)
+    if blame is None:
         return False
     try:
-        await inspect(raw_id)
+        await blame(raw_id)
     except SibylClientError:
         return False
     return True
@@ -292,19 +256,17 @@ async def _is_raw_memory(client: object, raw_id: str) -> bool:
 @app.command("delete")
 def delete_entity(
     entity_id: Annotated[str, typer.Argument(help="Entity ID to delete")],
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation")] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    _yes: Annotated[bool, typer.Option("--yes", "-y", hidden=True)] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Delete an entity. Default: table output."""
+    """Delete an entity."""
     candidate = entity_id.strip()
     if candidate.lower().startswith(RAW_MEMORY_REFERENCE_PREFIX):
         # A raw memory is not a graph entity. Sending it here can only fail, and
         # a failed write is buffered for replay, so refuse before any request.
         raw_id = candidate[len(RAW_MEMORY_REFERENCE_PREFIX) :]
         error(f"{entity_id} is a raw memory, not a graph entity; entity delete cannot remove it.")
-        info(_raw_delete_hint(raw_id))
+        notice(_raw_delete_hint(raw_id))
         raise typer.Exit(code=1)
 
     @run_async
@@ -323,7 +285,7 @@ def delete_entity(
                         f"{entity_id} is a raw memory, not a graph entity; "
                         "entity delete cannot remove it."
                     )
-                    info(_raw_delete_hint(candidate))
+                    notice(_raw_delete_hint(candidate))
                     raise typer.Exit(code=1) from exc
                 raise
 
@@ -342,58 +304,6 @@ def delete_entity(
     _delete()
 
 
-@app.command("related")
-def related_entities(
-    entity_id: Annotated[str, typer.Argument(help="Entity ID")],
-    limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show entities related to the given entity (1-hop). Default: table output."""
-
-    @run_async
-    async def _related() -> None:
-        client = get_client()
-
-        try:
-            response = await client.explore(
-                mode="related",
-                entity_id=entity_id,
-                limit=limit,
-            )
-            entities = response.get("entities", [])
-
-            # JSON output (default)
-            if json_out:
-                print_json(entities)
-                return
-
-            # Table output
-            if not entities:
-                info("No related entities found")
-                return
-
-            table = create_table("Related Entities", "ID", "Name", "Type", "Relationship")
-            for e in entities:
-                meta = e.get("metadata", {})
-                rel_type = meta.get("relationship_type", "-") if meta else "-"
-                table.add_row(
-                    e.get("id", ""),
-                    escape(truncate(e.get("name", ""), 30)),
-                    e.get("type", ""),
-                    rel_type,
-                )
-
-            console.print(table)
-            console.print(f"\n[dim]Found {len(entities)} related entity(ies)[/dim]")
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _related()
-
-
 @app.command("history")
 def entity_history(
     entity_id: Annotated[str, typer.Argument(help="Entity ID")],
@@ -409,11 +319,9 @@ def entity_history(
         bool, typer.Option("--include-expired", "-e", help="Include expired edges")
     ] = False,
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 50,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Query bi-temporal history for an entity.
+    """Show how an entity and its links changed over time.
 
     Modes:
       history  - Edges as they existed at a point in time (use --as-of)

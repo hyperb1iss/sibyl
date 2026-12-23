@@ -40,6 +40,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     info,
+    notice,
     print_json,
     run_async,
     success,
@@ -131,7 +132,7 @@ def _context_for_server(api_url: str) -> str | None:
             f"{escape(api_url)} is configured by more than one context: "
             f"{escape(', '.join(sorted(matches)))}."
         )
-        info("Name the one to log in to: sibyl -C <name> auth login")
+        notice("Name the one you mean: sibyl -C <name> auth ...")
         raise typer.Exit(1)
     return matches[0]
 
@@ -161,6 +162,14 @@ def _scope_for_login_target(
             f"'{escape(ambient)}'. Storing the credential for "
             f"{escape(matched or 'this server')}."
         )
+    return _current_credential_scope(matched) if matched else None
+
+
+def _scope_for_server(api_url: str, server: str | None) -> str | None:
+    """The scope a command's --server names, or the selected context's without one."""
+    if not server:
+        return _current_credential_scope()
+    matched = _context_for_server(api_url)
     return _current_credential_scope(matched) if matched else None
 
 
@@ -328,10 +337,6 @@ class _DeviceLoginError(RuntimeError):
         self.payload = payload
 
 
-class _NoBrowserLoginPrinted(RuntimeError):
-    pass
-
-
 def _start_device_flow(*, api_url: str, insecure: bool = False) -> tuple[str, str, str, int, int]:
     import httpx
 
@@ -376,14 +381,14 @@ def _poll_device_token(
     import httpx
 
     poll_interval = max(1, interval)
-    while time.monotonic() < deadline:
+    while (remaining := deadline - time.monotonic()) > 0:
         token_resp = httpx.post(
             token_url,
             data={
                 "device_code": device_code,
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
             },
-            timeout=15,
+            timeout=min(15, max(1, remaining)),
             verify=not insecure,
         )
         data = token_resp.json()
@@ -392,12 +397,10 @@ def _poll_device_token(
             return data
 
         err = str(data.get("error", "")).strip() if isinstance(data, dict) else ""
-        if err in {"authorization_pending", ""}:
-            time.sleep(poll_interval)
-            continue
-        if err == "slow_down":
-            poll_interval = min(60, poll_interval + 2)
-            time.sleep(poll_interval)
+        if err in {"authorization_pending", "slow_down", ""}:
+            if err == "slow_down":
+                poll_interval = min(60, poll_interval + 2)
+            time.sleep(max(0, min(poll_interval, deadline - time.monotonic())))
             continue
 
         raise _DeviceLoginError(
@@ -466,15 +469,12 @@ def _oauth_pkce_login(
     )
 
     if no_browser:
-        print(auth_url)
-        httpd.shutdown()
-        raise _NoBrowserLoginPrinted(
-            "Login URL printed; approval polling skipped for --no-browser."
-        )
+        console.print("Open this URL on this machine to log in:")
+        typer.echo(auth_url)
     else:
         webbrowser.open(auth_url, new=1, autoraise=True)
 
-    if not done.wait(timeout=max(10, timeout_seconds)):
+    if not done.wait(timeout=timeout_seconds):
         httpd.shutdown()
         raise TimeoutError("Timed out waiting for browser login")
 
@@ -553,15 +553,13 @@ def _login_via_device_flow(
 
     info(f"User code: {escape(user_code)}")
     if no_browser:
-        print(verify)
-        raise _NoBrowserLoginPrinted(
-            "Login URL printed; approval polling skipped for --no-browser."
-        )
+        console.print("Open this URL in any browser to approve:")
+        typer.echo(verify)
     else:
         webbrowser.open(verify, new=1, autoraise=True)
         info(f"Opened browser to approve: {escape(verify)}")
 
-    deadline = time.monotonic() + max(30, timeout_seconds, expires_in)
+    deadline = time.monotonic() + min(timeout_seconds, expires_in)
     tok = _poll_device_token(
         token_url=token_url,
         device_code=device_code,
@@ -628,11 +626,8 @@ def _login_auto(
     break_glass_reason: str | None = None,
     insecure: bool = False,
     credential_scope_name: str | None = None,
-) -> bool:
-    """Single login entrypoint.
-
-    Returns True when credentials were saved, False when a no-browser login
-    only printed its approval URL.
+) -> None:
+    """Log in and save the credentials, or exit.
 
     Preference order:
     1) Local password login when email/password are provided
@@ -671,9 +666,10 @@ def _login_auto(
         )
         _warn_if_env_token_overrides_login()
         success(f"Login complete (saved credentials for {escape(api_url)})")
-        return True
+        return
 
     # 2) Device flow (preferred for browser-based login)
+    started = time.monotonic()
     try:
         tok = _login_via_device_flow(
             api_url=api_url,
@@ -690,10 +686,7 @@ def _login_auto(
         )
         _warn_if_env_token_overrides_login()
         success(f"Login complete (saved credentials for {escape(api_url)})")
-        return True
-    except _NoBrowserLoginPrinted as e:
-        success(str(e))
-        return False
+        return
     except TimeoutError as e:
         error("Timed out waiting for approval")
         raise typer.Exit(1) from e
@@ -720,7 +713,7 @@ def _login_auto(
         tok = _login_via_oauth(
             api_url=api_url,
             no_browser=no_browser,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=max(1, timeout_seconds - int(time.monotonic() - started)),
             insecure=insecure,
             credential_scope_name=credential_scope_name,
         )
@@ -733,10 +726,7 @@ def _login_auto(
         )
         _warn_if_env_token_overrides_login()
         success(f"Login complete (saved credentials for {escape(api_url)})")
-        return True
-    except _NoBrowserLoginPrinted as e:
-        success(str(e))
-        return False
+        return
     except TimeoutError as e:
         error("Timed out waiting for browser login")
         raise typer.Exit(1) from e
@@ -957,13 +947,13 @@ def set_token_cmd(
     _persist_tokens(
         api_url=api_url,
         access_token=token.strip(),
-        credential_scope_name=_current_credential_scope(),
+        credential_scope_name=_scope_for_server(api_url, server),
     )
     success(f"Auth token saved for {escape(api_url)}; refresh credentials cleared")
 
 
-@app.command("clear-token")
-def clear_token_cmd(
+@app.command("logout")
+def logout_cmd(
     server: str | None = typer.Option(
         None,
         "--server",
@@ -977,7 +967,7 @@ def clear_token_cmd(
         help="Clear tokens for ALL servers",
     ),
 ) -> None:
-    """Clear auth tokens for a server."""
+    """Log out: clear the saved tokens for a server."""
     from sibyl_cli.auth_store import clear_all_tokens
 
     if all_servers:
@@ -985,7 +975,7 @@ def clear_token_cmd(
         success("All auth tokens cleared")
     else:
         api_url = _compute_api_url(server)
-        clear_tokens(api_url, credential_scope=_current_credential_scope())
+        clear_tokens(api_url, credential_scope=_scope_for_server(api_url, server))
         success(f"Auth tokens cleared for {escape(api_url)}")
 
 
@@ -1005,22 +995,22 @@ def login_cmd(
         None,
         "--context",
         "-c",
-        help="Create/update a named context for this server",
+        help="Name of the context to create or update for this server",
     ),
     no_browser: bool = typer.Option(
-        False, "--no-browser", help="Print URL instead of opening browser"
+        False, "--no-browser", help="Print the login URL and wait, without opening a browser"
     ),
-    timeout_seconds: int = typer.Option(180, "--timeout", help="Time to wait for approval/auth"),
-    email: str | None = typer.Option(
-        None, "--email", "-e", help="Email for local login (method=local)"
+    timeout_seconds: int = typer.Option(
+        600, "--timeout", min=1, help="Seconds to wait for approval"
     ),
+    email: str | None = typer.Option(None, "--email", "-e", help="Email, for password login"),
     password: str | None = typer.Option(
-        None, "--password", "-p", help="Password for local login (method=local)"
+        None, "--password", "-p", help="Password, for password login"
     ),
     break_glass_reason: str | None = typer.Option(
         None,
         "--break-glass-reason",
-        help="Incident reason for emergency local login",
+        help="Reason, when the server allows password login only in an emergency",
     ),
     insecure: bool = typer.Option(
         False,
@@ -1056,7 +1046,7 @@ def login_cmd(
     )
 
     # Perform login
-    logged_in = _login_auto(
+    _login_auto(
         api_url=api_url,
         no_browser=no_browser,
         timeout_seconds=timeout_seconds,
@@ -1105,12 +1095,11 @@ def login_cmd(
 
         clear_client_cache()
 
-    if logged_in:
-        _settle_login_org(
-            api_url,
-            context or _login_target_context(api_url, bool(effective_server)),
-            scope,
-        )
+    _settle_login_org(
+        api_url,
+        context or _login_target_context(api_url, bool(effective_server)),
+        scope,
+    )
 
 
 @app.command("local-signup")
@@ -1144,7 +1133,7 @@ def local_signup_cmd(
         raise typer.Exit(1) from e
 
 
-api_key_app = typer.Typer(help="API key management")
+api_key_app = typer.Typer(help="API keys")
 app.add_typer(api_key_app, name="api-key")
 
 
@@ -1223,9 +1212,9 @@ def _api_key_status(key: Mapping[str, object], now: datetime) -> str:
 
 @api_key_app.command("list")
 def api_key_list(
-    json_output: bool = typer.Option(False, "--json", "-j", help="JSON output (for scripting)"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """List your API keys in the active organization. Default: table output."""
+    """List your API keys in the active organization."""
     client = get_client()
 
     @run_async
@@ -1304,6 +1293,7 @@ def api_key_create(
         max=365,
     ),
 ) -> None:
+    """Create an API key. The secret prints once."""
     client = get_client()
 
     @run_async
@@ -1338,6 +1328,7 @@ def api_key_create(
 
 @api_key_app.command("revoke")
 def api_key_revoke(api_key_id: str) -> None:
+    """Revoke an API key. It stops working at once."""
     client = get_client()
 
     @run_async

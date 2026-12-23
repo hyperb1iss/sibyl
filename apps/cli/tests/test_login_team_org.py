@@ -187,18 +187,6 @@ def test_a_single_user_server_with_only_a_personal_org_is_left_alone(
     assert not any(path.endswith("/switch") for _method, path in calls)
 
 
-def test_no_browser_login_that_saved_nothing_skips_the_org_check(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls = _fake_server(monkeypatch, current=PERSONAL, orgs=[PERSONAL, TEAM])
-    monkeypatch.setattr(auth, "_login_auto", lambda **_kwargs: False)
-
-    result = _login(TEAM_SERVER, "--context", "team", "--no-browser")
-
-    assert result.exit_code == 0, result.stdout
-    assert calls == []
-
-
 def test_an_unreachable_org_listing_warns_without_failing_the_login(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

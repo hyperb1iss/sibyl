@@ -773,7 +773,7 @@ class TestUpdateFunctions:
         ):
             assert upgrade_container_runtime(plan) is False
 
-        output = capsys.readouterr().out
+        output = capsys.readouterr().err
         for fragment in expected:
             assert fragment in output
         # No downgrade advice: after a start failure the data may be on the new version.
@@ -791,7 +791,7 @@ class TestUpdateFunctions:
         ):
             assert upgrade_container_runtime(plan) is False
 
-        output = capsys.readouterr().out
+        output = capsys.readouterr().err
         assert "sibyl local upgrade --tag 1.5.0 failed" in output
         assert "Nothing changed" not in output
 
@@ -824,7 +824,7 @@ class TestUpdateFunctions:
         with patch("sibyl_cli.update.subprocess.run", side_effect=_upgrader(calls, running=None)):
             assert upgrade_container_runtime(plan) is False
 
-        output = capsys.readouterr().out
+        output = capsys.readouterr().err
         assert "no docker API container is running 1.5.0" in output
         assert "sibyl docker logs" in output
 

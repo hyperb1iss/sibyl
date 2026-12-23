@@ -11,12 +11,12 @@ from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import handle_client_error, print_json, run_async, success
 from sibyl_cli.memory_views import print_team, print_team_list
 
-app = typer.Typer(help="Team memory management commands")
+app = typer.Typer(help="Teams, their members and their projects")
 
 
 @app.command("list")
 def list_teams_cmd(
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """List teams in the active organization."""
 
@@ -40,7 +40,7 @@ def create_team_cmd(
     name: str = typer.Argument(..., help="Team name"),
     slug: str | None = typer.Option(None, "--slug", help="Stable team slug"),
     description: str | None = typer.Option(None, "--description", "-d", help="Team description"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Create a team and its team memory space."""
 
@@ -69,7 +69,7 @@ def add_team_member_cmd(
     team_id: str = typer.Argument(..., help="Team ID or slug"),
     user_id: str = typer.Argument(..., help="User UUID"),
     role: str = typer.Option("member", "--role", "-r", help="Team role"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Add or update a team member."""
 
@@ -96,7 +96,7 @@ def add_team_member_cmd(
 def remove_team_member_cmd(
     team_id: str = typer.Argument(..., help="Team ID or slug"),
     user_id: str = typer.Argument(..., help="User UUID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Remove a team member."""
 
@@ -125,7 +125,7 @@ def link_team_project_cmd(
         "-r",
         help="Project role granted to the team",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Grant a team access to a project."""
 
@@ -155,7 +155,7 @@ def link_team_project_cmd(
 def unlink_team_project_cmd(
     team_id: str = typer.Argument(..., help="Team ID or slug"),
     project_id: str = typer.Argument(..., help="Project UUID or graph project ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Remove a team's project access."""
 

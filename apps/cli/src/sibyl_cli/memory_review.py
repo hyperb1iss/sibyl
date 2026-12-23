@@ -17,7 +17,7 @@ from sibyl_cli.memory_views import (
     print_reflection_dream_status,
 )
 
-app = typer.Typer(help="Memory review queue automation commands")
+app = typer.Typer(help="The queue of memory candidates and the dream cycle")
 
 
 @app.command("drain")
@@ -37,22 +37,17 @@ def memory_review_drain(
     ),
     promote_to_scope: str | None = typer.Option(None, "--scope", help="Target memory scope"),
     promote_to_scope_key: str | None = typer.Option(None, "--scope-key", help="Target scope key"),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
     related_to: str | None = typer.Option(
         None,
         "--related-to",
         help="Comma-separated graph IDs to relate after promotion",
-    ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to relate after promotion",
     ),
     archive_exceptions: bool = typer.Option(
         False,
@@ -64,16 +59,14 @@ def memory_review_drain(
         "--archive-reasons",
         help="Comma-separated exception reasons eligible for archive",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Drain pending reflection candidates through automatic review."""
+    """Review waiting memory candidates. Previews unless --apply."""
     effective_project = project or (None if all_projects else resolve_project_from_cwd())
     target_scope_key = promote_to_scope_key
     if promote_to_scope == "project" and target_scope_key is None:
         target_scope_key = effective_project
-    related_ids = command_support.append_unique_ids(
-        command_support.parse_csv_ids(related_to), command_support.parse_csv_ids(task)
-    )
+    related_ids = command_support.parse_csv_ids(related_to)
     archive_reason_ids = command_support.parse_csv_ids(archive_reasons)
 
     @run_async
@@ -85,7 +78,6 @@ def memory_review_drain(
                     limit=limit,
                     promote_to_scope=promote_to_scope,
                     promote_to_scope_key=target_scope_key,
-                    domain=domain,
                     project=effective_project,
                     related_to=related_ids,
                     confidence_threshold=confidence_threshold,
@@ -117,9 +109,9 @@ def memory_review_dream(
         max=200,
         help="Pending reflection candidates",
     ),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Queue the automatic reflection dream-cycle maintenance job."""
+    """Queue a dream cycle, the job that distills and tidies memory."""
     dry_run = not apply_changes
 
     @run_async
@@ -144,9 +136,9 @@ def memory_review_dream(
 @app.command("status")
 def memory_review_status(
     limit: int = typer.Option(10, "--limit", "-l", min=1, max=50, help="Maximum runs/events"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Output as JSON"),
+    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Show reflection dream-cycle runs and automatic decision receipts."""
+    """Show past dream cycles and what they decided."""
 
     @run_async
     async def run_memory_review_status() -> None:

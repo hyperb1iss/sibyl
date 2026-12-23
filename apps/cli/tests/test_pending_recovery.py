@@ -370,9 +370,9 @@ async def test_transient_lock_retries_original_request(identity: dict, error_cod
             return httpx.Response(200, json=identity)
         writes.append(request)
         if len(writes) == 1:
-            return httpx.Response(409, json={"detail": {
-                "error": error_code, "message": "Still running"
-            }})
+            return httpx.Response(
+                409, json={"detail": {"error": error_code, "message": "Still running"}}
+            )
         return httpx.Response(200, json={"ok": True})
 
     client = attach(SibylClient(base_url=BASE_URL, auth_token="synthetic"), handler)
@@ -388,7 +388,9 @@ async def test_transient_lock_retries_original_request(identity: dict, error_cod
 
 
 @pytest.mark.asyncio
-async def test_new_write_uses_fresh_identity_without_reassigning_older_write(identity: dict) -> None:
+async def test_new_write_uses_fresh_identity_without_reassigning_older_write(
+    identity: dict,
+) -> None:
     auth_store.set_tokens(BASE_URL, "synthetic", "refresh")
     auth_store.cache_pending_replay_identity(BASE_URL, "synthetic", identity)
     older = queued(identity)

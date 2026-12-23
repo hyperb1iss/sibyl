@@ -1,4 +1,4 @@
-"""Lightweight local status helpers for `sibyl context --quick`."""
+"""Lightweight local status helpers for `sibyl config context --quick`."""
 
 from __future__ import annotations
 

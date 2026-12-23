@@ -59,8 +59,6 @@ PUBLIC_METHOD_OWNERS = {
     ClientGraphMixin: {
         "list_entities",
         "get_entity",
-        "list_raw_captures",
-        "get_raw_capture",
         "create_entity",
         "update_entity",
         "delete_entity",
@@ -68,9 +66,7 @@ PUBLIC_METHOD_OWNERS = {
         "search",
         "explore",
         "temporal_query",
-        "add_knowledge",
         "link_graph",
-        "link_graph_status",
     },
     ClientWorkMixin: {
         "start_task",
@@ -95,10 +91,8 @@ PUBLIC_METHOD_OWNERS = {
         "list_agent_memories",
         "memory_blame",
         "correct_memory",
-        "preview_reflection_promotion",
         "preview_memory_promotion",
         "promote_memory",
-        "auto_review_reflection_promotion",
         "drain_reflection_review",
         "enqueue_reflection_dream_cycle",
         "preview_memory_share",
@@ -122,8 +116,6 @@ PUBLIC_METHOD_OWNERS = {
         "start_source_import",
         "start_document_import",
         "list_document_collections",
-        "resume_source_import",
-        "cancel_source_import",
         "create_crawl_source",
         "list_crawl_sources",
         "get_crawl_source",
@@ -132,8 +124,6 @@ PUBLIC_METHOD_OWNERS = {
         "get_crawl_status",
         "list_crawl_documents",
         "get_crawl_document",
-        "crawler_stats",
-        "crawler_health",
     },
     ClientAdminMixin: {
         "list_jobs",
@@ -151,7 +141,7 @@ def test_public_methods_resolve_directly_to_one_canonical_owner() -> None:
         if not name.startswith("_")
     }
 
-    assert len(expected) == 108
+    assert len(expected) == 98
     assert actual == expected
     assert {
         name
@@ -219,7 +209,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
         priority="high",
         complexity="low",
         status="doing",
-        assignees=["nova"],
         epic_id="epic:1",
         feature="harmony",
         tags=["cli"],
@@ -237,7 +226,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
             "complexity": "low",
             "status": "doing",
             "description": "Ready",
-            "assignees": ["nova"],
             "epic_id": "epic:1",
             "feature": "harmony",
             "tags": ["cli"],
@@ -251,7 +239,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
         "session notes",
         source_title="Review",
         intent="build",
-        domain="cli",
         project="sibyl",
         related_to=["task:1"],
         persist=True,
@@ -272,7 +259,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
             "persist_source": False,
             "persist_review": True,
             "limit": 6,
-            "domain": "cli",
             "project": "sibyl",
             "related_to": ["task:1"],
             "cited_ids": ["memory:1"],
@@ -288,7 +274,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
         target_scope_key="project:1",
         batch_size=32,
         promotion_preview_approved=True,
-        allow_private_network=True,
     )
     assert result is response
     request.assert_awaited_once_with(
@@ -303,7 +288,6 @@ async def test_owner_mixins_preserve_representative_wire_contracts() -> None:
             "target_scope_key": "project:1",
             "batch_size": 32,
             "promotion_preview_approved": True,
-            "allow_private_network": True,
         },
     )
     request.reset_mock()

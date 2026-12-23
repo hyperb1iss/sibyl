@@ -512,7 +512,11 @@ def clear_tokens(
     *,
     credential_scope: str | None = None,
 ) -> None:
-    """Clear tokens for a server or a specific credential scope."""
+    """Clear the tokens a server or a credential scope logs in with.
+
+    A scope with no login of its own reads the server's, so that one goes too:
+    after a logout nothing may still answer for the scope.
+    """
     path, credential_scope = _split_path_and_scope(path, credential_scope)
     with auth_file_lock(path):
         data = read_auth_data(path)
@@ -524,11 +528,11 @@ def clear_tokens(
             return
         if credential_scope and isinstance(servers[key], dict):
             scopes = servers[key].get(SCOPES_KEY)
-            if isinstance(scopes, dict):
-                scopes.pop(credential_scope, None)
-                servers[key][SCOPES_KEY] = scopes
-                data["servers"] = servers
-                write_auth_data(data, path)
+            kept = dict(scopes) if isinstance(scopes, dict) else {}
+            kept.pop(credential_scope, None)
+            servers[key] = {SCOPES_KEY: kept}
+            data["servers"] = servers
+            write_auth_data(data, path)
             return
         del servers[key]
         data["servers"] = servers

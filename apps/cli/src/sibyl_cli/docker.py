@@ -16,7 +16,7 @@ import yaml
 from rich.markup import escape
 
 from sibyl_cli import config_store
-from sibyl_cli.common import NEON_CYAN, console, error, info, success, warn
+from sibyl_cli.common import NEON_CYAN, console, error, info, notice, success, warn
 from sibyl_cli.docker_storage import (
     MANAGED_SURREAL_IMAGE,
     SURREAL_IMAGE,
@@ -416,7 +416,7 @@ def ensure_env_settings_key() -> None:
         key, has_container = _existing_api_settings_key()
     except SettingsKeyUnreadableError as exc:
         error(f"Could not read the settings key the API container holds: {escape(str(exc))}")
-        info(
+        notice(
             "Nothing was changed. Copy it into the env file yourself, as "
             f"SIBYL_SETTINGS_KEY=<contents of {API_SETTINGS_KEY_PATH} in the API "
             f"container> in {SIBYL_DOCKER_ENV}, then run the upgrade again."
@@ -471,7 +471,7 @@ def wait_for_api(timeout: int) -> bool:
 def require_configured() -> None:
     if not SIBYL_DOCKER_COMPOSE.exists() or not SIBYL_DOCKER_ENV.exists():
         error("Docker runtime is not initialized.")
-        info("Run 'sibyl docker init' first.")
+        notice("Run 'sibyl docker init' first.")
         raise typer.Exit(1)
 
 
@@ -501,7 +501,7 @@ def init_docker(
     ] = (True),
     force: Annotated[bool, typer.Option("--force", "-f", help="Overwrite existing files")] = False,
 ) -> None:
-    """Generate pinned Docker compose files under ~/.sibyl/docker."""
+    """Write Docker Compose files to ~/.sibyl/docker."""
     if (SIBYL_DOCKER_ENV.exists() or SIBYL_DOCKER_COMPOSE.exists()) and not force:
         error("Docker runtime already exists. Use --force to overwrite it.")
         raise typer.Exit(1)
@@ -600,7 +600,7 @@ def upgrade(
         bool, typer.Option("--yes", "-y", help="Skip the --surreal-major confirmation")
     ] = False,
 ) -> None:
-    """Pull current images and recreate containers."""
+    """Pull this version's images and recreate the containers."""
     require_configured()
     require_docker()
     if surreal_major:

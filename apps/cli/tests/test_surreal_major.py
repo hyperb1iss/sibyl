@@ -457,8 +457,9 @@ def test_a_conversion_timeout_prints_the_rollback_and_deletes_nothing(
     assert stack.api_waits == []
     assert _surreal(stack.compose_file)["environment"] == CONVERT_ENV
     assert stack.held_compose_file.exists()
-    output = " ".join(result.output.split())
-    assert "Still converting after" in output
+    # One stream, so whoever keeps only the errors keeps the way back.
+    assert "Still converting after" in result.stdout
+    output = " ".join(result.stderr.split())
     assert "did not finish converting within 10 min" in output
     assert f"sibyl {stack.runtime} logs surrealdb" in output
     assert f"cp {stack.held_compose_file} {stack.compose_file}" in output

@@ -16,7 +16,7 @@ from rich.markup import escape
 from sibyl_cli.common import NEON_CYAN, console, error, info, print_json, success, warn
 
 app = typer.Typer(
-    help="Install the loader skill and print bundled markdown packs",
+    help="Install the agent skill and print its packs",
     invoke_without_command=True,
 )
 
@@ -33,37 +33,18 @@ class SkillPack:
 
 
 SKILL_PACKS = {
-    "contract": SkillPack(
-        name="contract",
-        filename="contract.md",
-        description="Default five-verb agent contract (~1k tokens)",
-    ),
-    "core": SkillPack(
-        name="core",
-        filename="core.md",
-        description="Core Sibyl workflow, command contract, and agent rules",
-    ),
-    "quick": SkillPack(
-        name="quick",
-        filename="quick.md",
-        description="Minimal agent rules and verb table for subagents (~500 tokens)",
-    ),
-    "workflows": SkillPack(
-        name="workflows",
-        filename="workflows.md",
-        description="Longer task, project, memory, and debugging workflows",
-    ),
-    "examples": SkillPack(
-        name="examples",
-        filename="examples.md",
-        description="Concrete CLI examples for search, tasks, memory, and projects",
-    ),
-    "migration": SkillPack(
-        name="migration",
-        filename="migration.md",
-        description="Consolidating instances and replaying project memory into a team server",
-    ),
+    pack.name: pack
+    for pack in (
+        SkillPack("contract", "contract.md", "Everything a normal session needs"),
+        SkillPack(
+            "core", "core.md", "Who sees a memory, corrections, tasks, and what failures mean"
+        ),
+        SkillPack("net", "net.md", "Messages, handoffs and waiting on other people's agents"),
+        SkillPack("migration", "migration.md", "Moving memories between Sibyl servers"),
+    )
 }
+# Older skill files on a machine still ask for these.
+RENAMED_PACKS = {"quick": "contract", "workflows": "core", "examples": "core"}
 
 
 def canonical_skill_dir() -> Path:
@@ -81,14 +62,14 @@ def skill_pack_dir() -> Path:
 
 
 def available_skill_packs() -> list[SkillPack]:
-    return [SKILL_PACKS[name] for name in sorted(SKILL_PACKS)]
+    return list(SKILL_PACKS.values())
 
 
 def skill_pack_markdown(name: str) -> str:
     normalized = name.strip().lower()
-    pack = SKILL_PACKS.get(normalized)
+    pack = SKILL_PACKS.get(RENAMED_PACKS.get(normalized, normalized))
     if pack is None:
-        choices = ", ".join(sorted(SKILL_PACKS))
+        choices = ", ".join(SKILL_PACKS)
         raise KeyError(f"Unknown skill pack: {name}. Available packs: {choices}")
 
     path = skill_pack_dir() / pack.filename
@@ -175,18 +156,13 @@ def skill(
     ctx: typer.Context,
     install: Annotated[
         bool,
-        typer.Option("--install", help="Install the loader skill into assistant skill roots"),
+        # `sibyl update` up to 1.6.0 upgrades this CLI, then runs it with these.
+        typer.Option("--install", hidden=True),
     ] = False,
-    force: Annotated[
-        bool,
-        typer.Option("--force", help="Replace existing symlink or non-directory skill targets"),
-    ] = False,
-    quiet: Annotated[
-        bool,
-        typer.Option("--quiet", "-q", help="Suppress install status output"),
-    ] = False,
+    force: Annotated[bool, typer.Option("--force", hidden=True)] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", hidden=True)] = False,
 ) -> None:
-    """Print the loader skill markdown, or install it with --install."""
+    """Print the loader skill markdown."""
     if ctx.invoked_subcommand is not None:
         return
 
@@ -208,17 +184,15 @@ def install_skill(
         typer.Option("--quiet", "-q", help="Suppress install status output"),
     ] = False,
 ) -> None:
-    """Install the stable Sibyl skill stub into assistant skill roots."""
+    """Install the Sibyl skill for Claude Code and Codex."""
     run_install(force=force, quiet=quiet)
 
 
 @app.command("list")
 def list_skill_packs(
-    json_output: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List skill packs available from this installed CLI version."""
+    """List the skill packs in this CLI."""
     packs = available_skill_packs()
     if json_output:
         print_json([{"name": pack.name, "description": pack.description} for pack in packs])
@@ -232,9 +206,9 @@ def get_skill_pack(
     name: Annotated[
         str,
         typer.Argument(help="Skill pack to print. Run `sibyl skill list` for choices."),
-    ] = "core",
+    ] = "contract",
 ) -> None:
-    """Print a version-matched markdown skill pack from the CLI bundle."""
+    """Print a skill pack that matches this CLI version."""
     try:
         sys.stdout.write(skill_pack_markdown(name))
     except KeyError as exc:

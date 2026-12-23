@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import typer
@@ -117,10 +116,9 @@ async def resolve_capture_links(
     client: Any,
     project: str | None,
     related_ids: list[str],
-    task_ids: list[str],
     active_task: bool,
 ) -> list[str] | None:
-    links = command_support.append_unique_ids(related_ids, task_ids)
+    links = command_support.append_unique_ids([], related_ids)
     if not active_task or not project:
         return links or None
 
@@ -152,14 +150,11 @@ async def write_memory_capture(
     title: str,
     content: str,
     kind: str,
-    domain: str | None,
     tags: list[str] | None,
     related_ids: list[str],
-    task_ids: list[str],
     active_task: bool,
     effective_project: str | None,
     capture_mode: str,
-    surface: str,
     wait_searchable: bool,
     memory_scope: str | None = None,
     scope_key: str | None = None,
@@ -168,17 +163,12 @@ async def write_memory_capture(
     languages: list[str] | None = None,
     retrieval_keys: list[str] | None = None,
     capture_metadata: Mapping[str, Any] | None = None,
-    spans: list[dict[str, Any]] | None = None,
-    atomic: bool = False,
-    probes: list[str] | None = None,
 ) -> dict[str, Any]:
     metadata: dict[str, Any] = {
         "capture_mode": capture_mode,
-        "capture_surface": surface,
+        "capture_surface": "cli",
         "remember_kind": kind,
     }
-    if domain:
-        metadata["domain"] = domain
     if languages:
         metadata["languages"] = languages
     metadata.update(capture_metadata or {})
@@ -193,7 +183,6 @@ async def write_memory_capture(
         client=client,
         project=resolved_project,
         related_ids=related_ids,
-        task_ids=task_ids,
         active_task=active_task,
     )
     raw_scope_key = scope_key
@@ -204,7 +193,6 @@ async def write_memory_capture(
         title=title,
         content=content,
         entity_type=kind,
-        domain=domain,
         tags=tags,
         related_to=resolved_links,
         languages=languages,
@@ -217,12 +205,9 @@ async def write_memory_capture(
         source_id=source_id,
         memory_scope=memory_scope,
         scope_key=raw_scope_key,
-        capture_surface=surface,
+        capture_surface="cli",
         wait_searchable=wait_searchable,
         skip_conflicts=skip_conflicts,
-        spans=spans,
-        atomic=atomic,
-        probes=probes,
     )
 
     async def remember_raw_memory(capture: MemoryCaptureRequest) -> dict[str, Any]:
@@ -249,7 +234,6 @@ async def write_memory_capture(
             name=capture.title,
             content=capture.content,
             entity_type=capture.entity_type,
-            category=capture.domain,
             languages=list(capture.languages) if capture.languages is not None else None,
             tags=list(capture.tags) if capture.tags is not None else None,
             related_to=list(capture.related_to) if capture.related_to is not None else None,
@@ -259,9 +243,6 @@ async def write_memory_capture(
             retrieval_keys=list(capture.retrieval_keys)
             if capture.retrieval_keys is not None
             else None,
-            spans=[dict(span) for span in capture.spans] if capture.spans is not None else None,
-            atomic=capture.atomic,
-            probes=list(capture.probes) if capture.probes is not None else None,
         )
 
     service = MemoryCaptureService(
@@ -270,40 +251,6 @@ async def write_memory_capture(
     )
     result = await service.capture(request)
     return result.to_payload()
-
-
-# Repeatable, so its annotation is a container and the option object has to live
-# at module scope for the default to be a name rather than a call.
-PROBE_OPTION = typer.Option(
-    None,
-    "--probe",
-    help="Question this memory must answer; repeatable, rehearsed against live search",
-)
-
-
-def parse_spans_json(raw: str | None) -> list[dict[str, Any]] | None:
-    """Decode a --spans-json payload, faulting on anything that is not a plan.
-
-    Only the JSON shape is checked here. The tiling rules belong to the server,
-    which is the only place that knows the exact body the offsets address.
-    """
-    if raw is None:
-        return None
-    try:
-        decoded = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        msg = f"--spans-json is not valid JSON: {exc.msg}"
-        raise ValueError(msg) from exc
-    if not isinstance(decoded, list) or not decoded:
-        msg = '--spans-json must be a non-empty JSON array of {"start":…,"end":…} objects'
-        raise ValueError(msg)
-    spans: list[dict[str, Any]] = []
-    for position, entry in enumerate(decoded):
-        if not isinstance(entry, dict) or "start" not in entry or "end" not in entry:
-            msg = f"--spans-json[{position}] must be an object with start and end"
-            raise ValueError(msg)
-        spans.append(cast("dict[str, Any]", entry))
-    return spans
 
 
 # ============================================================================

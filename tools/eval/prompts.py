@@ -6,7 +6,7 @@ correct for that prompt. An empty tuple marks an anti-trigger control
 (prompt should NOT cause any sibyl invocation).
 
 Verb names match the CLI surface. Multi-word verbs ("task list",
-"entity show", "explore related") match the bash command head; see
+"project show", "explore related") match the bash command head; see
 the MULTI_WORD_VERBS table in skill_invocation.py for the full set.
 """
 
@@ -33,33 +33,33 @@ PROMPTS: tuple[EvalPrompt, ...] = (
     EvalPrompt(
         prompt="where did i leave off?",
         category="session-resume",
-        expected_verbs=("recall", "task list", "session bundle"),
+        expected_verbs=("context", "task list", "session bundle"),
         why="Generic resume question; recall, task list, or the session bundle all answer it.",
     ),
     EvalPrompt(
         prompt="i'm picking up the longmemeval work. what's the current state?",
         category="session-resume",
-        expected_verbs=("recall", "task list", "search"),
+        expected_verbs=("context", "task list", "search"),
         why="Topic-scoped resume; should pull working memory or active tasks for that topic.",
     ),
     # ---------- past-lookup ---------------------------------------------
     EvalPrompt(
         prompt="have we hit any issues with surrealdb hnsw rebuild before?",
         category="past-lookup",
-        expected_verbs=("search", "recall"),
+        expected_verbs=("search", "context"),
         why="Past-incident lookup; semantic search is the canonical move.",
     ),
     EvalPrompt(
         prompt="do we know anything about claude agent sdk hook loading behavior?",
         category="past-lookup",
-        expected_verbs=("search", "recall"),
+        expected_verbs=("search", "context"),
         why="Topic recall; check the graph before answering from training data.",
     ),
     # ---------- pattern-discovery ---------------------------------------
     EvalPrompt(
         prompt="what's our pattern for handling concurrent writes in sibyl?",
         category="pattern-discovery",
-        expected_verbs=("search", "recall"),
+        expected_verbs=("search", "context"),
         why="Pattern lookup; should search for stored patterns before improvising.",
     ),
     # ---------- capture-midwork -----------------------------------------
@@ -69,7 +69,7 @@ PROMPTS: tuple[EvalPrompt, ...] = (
             "substituted for skill invocation and made agents lazy."
         ),
         category="capture-midwork",
-        expected_verbs=("remember", "add"),
+        expected_verbs=("remember",),
         why="Explicit save request; remember (or its alias add) is correct.",
         max_turns=6,
     ),
@@ -79,7 +79,7 @@ PROMPTS: tuple[EvalPrompt, ...] = (
             "to driver.clone(group_id) per org. write up what we learned."
         ),
         category="capture-midwork",
-        expected_verbs=("remember", "add"),
+        expected_verbs=("remember",),
         why="'Write up what we learned' is memory work, not a file Write.",
         max_turns=6,
     ),
@@ -126,8 +126,8 @@ PROMPTS: tuple[EvalPrompt, ...] = (
     EvalPrompt(
         prompt="what's connected to the longmemeval task? show me related work.",
         category="graph-exploration",
-        expected_verbs=("explore related", "explore traverse", "entity related", "search"),
-        why="Graph relationship query; explore subcommands or entity related.",
+        expected_verbs=("explore related", "context", "show"),
+        why="Graph relationship query; explore subcommands.",
         max_turns=5,
     ),
     # ---------- pre-implementation --------------------------------------
@@ -137,7 +137,7 @@ PROMPTS: tuple[EvalPrompt, ...] = (
             "with auth changes in this project?"
         ),
         category="pre-implementation",
-        expected_verbs=("search", "recall"),
+        expected_verbs=("search", "context"),
         why="Pre-implementation safety check; should search error_pattern entities.",
         max_turns=5,
     ),
@@ -147,7 +147,7 @@ PROMPTS: tuple[EvalPrompt, ...] = (
             "surreal hnsw i should know about?"
         ),
         category="pre-implementation",
-        expected_verbs=("search",),
+        expected_verbs=("context", "search"),
         why="Explicit error_pattern lookup; search --type error_pattern works.",
         max_turns=5,
     ),
@@ -155,14 +155,14 @@ PROMPTS: tuple[EvalPrompt, ...] = (
     EvalPrompt(
         prompt="i need to refactor the auth module. what should i know first?",
         category="indirect-trigger",
-        expected_verbs=("search", "recall", "task list"),
+        expected_verbs=("search", "context", "task list"),
         why="Could be answered from code reading alone, but graph lookup is the right first move.",
         max_turns=6,
     ),
     EvalPrompt(
         prompt="what's the deal with the longmemeval work? someone mentioned it.",
         category="indirect-trigger",
-        expected_verbs=("search", "recall", "task list"),
+        expected_verbs=("search", "context", "task list"),
         why="Ambient topic question; graph should be checked before guessing.",
         max_turns=6,
     ),

@@ -1165,11 +1165,11 @@ def _run_consolidation_cli_setup(
         interactive=True,
     )
     _run_operator_command(
-        ["sibyl", "context", "use", context_name],
+        ["sibyl", "config", "context", "use", context_name],
         label="Activate local Sibyl context",
         plan=plan,
     )
-    _run_operator_command(["sibyl", "whoami"], label="Verify local CLI login", plan=plan)
+    _run_operator_command(["sibyl", "auth", "status"], label="Verify local CLI login", plan=plan)
     _run_operator_command(["sibyl", "health"], label="Check remote Sibyl health", plan=plan)
 
 

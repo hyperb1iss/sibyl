@@ -12,9 +12,9 @@ from rich.markup import escape
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     CORAL,
-    ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
+    PIPED,
     SUCCESS_GREEN,
     console,
     create_table,
@@ -29,7 +29,6 @@ from sibyl_cli.common import (
 )
 from sibyl_cli.crawl_shared import (
     add_crawl_source,
-    show_crawl_source,
     show_source_status,
     start_crawl_source,
 )
@@ -37,7 +36,7 @@ from sibyl_cli.document import app as document_app
 
 app = typer.Typer(
     name="crawl",
-    help="Web crawling and documentation ingestion",
+    help="Crawl websites and read what they returned",
     no_args_is_help=True,
 )
 app.add_typer(document_app, name="documents")
@@ -47,11 +46,9 @@ app.add_typer(document_app, name="documents")
 def list_sources(
     status: Annotated[str | None, typer.Option("--status", "-s", help="Filter by status")] = None,
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List crawl sources. Default: table output."""
+    """List crawl sources."""
 
     @run_async
     async def _list() -> None:
@@ -86,7 +83,7 @@ def list_sources(
                 table.add_row(
                     src.get("id", ""),
                     escape(truncate(src.get("name", ""), 20)),
-                    escape(truncate(src.get("url", ""), 30)),
+                    escape(src.get("url", "") if PIPED else truncate(src.get("url", ""), 30)),
                     f"[{status_color}]{status_val}[/{status_color}]",
                     str(src.get("document_count", 0)),
                     str(src.get("chunk_count", 0)),
@@ -118,11 +115,9 @@ def add_source(
             help="URL patterns to include",
         ),
     ] = None,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Add a new documentation source. Default: table output."""
+    """Add a new documentation source."""
     add_crawl_source(
         url,
         name=name,
@@ -142,11 +137,9 @@ def ingest(
     ] = 50,
     max_depth: Annotated[int, typer.Option("--depth", "-d", help="Maximum link depth")] = 3,
     no_embed: Annotated[bool, typer.Option("--no-embed", help="Skip embedding generation")] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Start crawling a documentation source. Default: table output.
+    """Start crawling a documentation source.
 
     Examples:
         sibyl crawl ingest abc123 --max-pages 100
@@ -166,117 +159,21 @@ def ingest(
 @app.command("status")
 def crawl_status(
     source_id: Annotated[str, typer.Argument(help="Source ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Get status of a crawl source using the current source-status contract."""
+    """Show how far a source's crawl has got."""
     show_source_status(
         source_id,
         json_out=json_out,
     )
 
 
-@app.command("show")
-def show_source(
-    source_id: Annotated[str, typer.Argument(help="Source ID")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show crawl source details. Default: table output."""
-    show_crawl_source(
-        source_id,
-        json_out=json_out,
-    )
-
-
-@app.command("stats")
-def stats(
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show crawling statistics. Default: table output."""
-
-    @run_async
-    async def _stats() -> None:
-        client = get_client()
-
-        try:
-            response = await client.crawler_stats()
-
-            # JSON output (default)
-            if json_out:
-                print_json(response)
-                return
-
-            # Table output
-            console.print(f"\n[{ELECTRIC_PURPLE}]Crawl Statistics[/{ELECTRIC_PURPLE}]\n")
-            console.print(f"  Sources: [{CORAL}]{response.get('total_sources', 0)}[/{CORAL}]")
-            console.print(f"  Documents: [{CORAL}]{response.get('total_documents', 0)}[/{CORAL}]")
-            console.print(f"  Chunks: [{CORAL}]{response.get('total_chunks', 0)}[/{CORAL}]")
-            console.print(
-                f"  With embeddings: [{CORAL}]{response.get('chunks_with_embeddings', 0)}[/{CORAL}]"
-            )
-
-            if sources_by_status := response.get("sources_by_status"):
-                console.print(f"\n[{NEON_CYAN}]Sources by Status:[/{NEON_CYAN}]")
-                for status_name, count in sources_by_status.items():
-                    console.print(f"    {status_name}: {count}")
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _stats()
-
-
-@app.command("health")
-def health(
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Check crawl system health. Default: table output."""
-
-    @run_async
-    async def _health() -> None:
-        client = get_client()
-
-        try:
-            response = await client.crawler_health()
-
-            available = bool(response.get("crawl4ai_available"))
-
-            # JSON output (default)
-            if json_out:
-                print_json_result(response, succeeded=available)
-                return
-
-            # Table output
-            console.print(f"\n[{ELECTRIC_PURPLE}]Crawl System Health[/{ELECTRIC_PURPLE}]\n")
-
-            # Check Crawl4AI
-            if available:
-                success("Crawl4AI: Ready")
-            else:
-                error("Crawl4AI: Not available")
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _health()
-
-
 @app.command("delete")
 def delete_source(
     source_id: Annotated[str, typer.Argument(help="Source ID to delete")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Delete a crawl source and all its documents. Default: table output."""
+    """Delete a crawl source and all its documents."""
 
     @run_async
     async def _delete() -> None:
@@ -303,51 +200,6 @@ def delete_source(
     _delete()
 
 
-@app.command("link-status")
-def link_status(
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show pending graph linking work per source."""
-
-    @run_async
-    async def _status() -> None:
-        client = get_client()
-
-        try:
-            response = await client.link_graph_status()
-        except SibylClientError as e:
-            handle_client_error(e)
-            return
-
-        if json_out:
-            print_json(response)
-            return
-
-        total = response.get("total_chunks", 0)
-        linked = response.get("chunks_with_entities", 0)
-        pending = response.get("chunks_pending", 0)
-
-        console.print(f"\n[{ELECTRIC_PURPLE}]Graph Link Status[/{ELECTRIC_PURPLE}]\n")
-        console.print(f"  Total chunks:  [{NEON_CYAN}]{total}[/{NEON_CYAN}]")
-        console.print(f"  With entities: [{NEON_CYAN}]{linked}[/{NEON_CYAN}]")
-        console.print(f"  Pending:       [{CORAL}]{pending}[/{CORAL}]")
-
-        sources = response.get("sources", [])
-        if sources:
-            console.print(f"\n[{ELECTRIC_PURPLE}]Pending by Source[/{ELECTRIC_PURPLE}]\n")
-            table = create_table("Source", "Source Name", "Pending Chunks")
-            for src in sources:
-                table.add_row(
-                    escape(src.get("name") or ""),
-                    str(src.get("pending", 0)),
-                )
-            console.print(table)
-
-    _status()
-
-
 @app.command("link-graph")
 def link_graph(
     source_id: Annotated[
@@ -361,9 +213,7 @@ def link_graph(
         bool,
         typer.Option("--create-new", help="Create graph entities for unlinked extractions"),
     ] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Link crawled chunks into the graph."""
 
@@ -392,11 +242,15 @@ def link_graph(
         if status == "dry_run":
             sources_processed = response.get("sources_processed", [])
             chunks = response.get("chunks_processed", 0)
+            waiting = response.get("chunks_remaining", chunks)
             for src in sources_processed:
                 console.print(
                     f"Would process chunks from [{NEON_CYAN}]{escape(str(src))}[/{NEON_CYAN}]"
                 )
-            console.print(f"\nTotal: [{CORAL}]{chunks}[/{CORAL}] chunks")
+            console.print(
+                f"\nThis run: [{CORAL}]{chunks}[/{CORAL}] of "
+                f"[{CORAL}]{waiting}[/{CORAL}] chunks not linked yet"
+            )
             return
 
         if status == "no_chunks":

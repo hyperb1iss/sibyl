@@ -58,7 +58,6 @@ async def test_start_document_import_client_posts_ingestion_payload() -> None:
         target_scope_key="project_123",
         batch_size=50,
         promotion_preview_approved=True,
-        allow_private_network=True,
     )
 
     assert data == {"import_id": "import-1"}
@@ -74,7 +73,6 @@ async def test_start_document_import_client_posts_ingestion_payload() -> None:
             "target_scope_key": "project_123",
             "batch_size": 50,
             "promotion_preview_approved": True,
-            "allow_private_network": True,
         },
     )
 
@@ -108,7 +106,6 @@ def test_docs_add_url_starts_project_import(
             "https://docs.example.com/page",
             "--collection",
             "docs",
-            "--allow-private-network",
         ],
     )
 
@@ -122,32 +119,6 @@ def test_docs_add_url_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=True,
-    )
-
-
-@patch("sibyl_cli.document.get_client")
-@patch("sibyl_cli.document.resolve_project_from_cwd", return_value="project_123")
-def test_docs_add_url_defaults_private_network_disallowed(
-    mock_resolve_project: MagicMock,
-    mock_get_client: MagicMock,
-) -> None:
-    mock_client = MagicMock()
-    mock_client.start_document_import = AsyncMock(return_value=_import_status())
-    mock_get_client.return_value = _FakeClientContext(mock_client)
-
-    result = CliRunner().invoke(app, ["docs", "add", "https://docs.example.com/page"])
-
-    assert result.exit_code == 0
-    mock_resolve_project.assert_called_once()
-    mock_client.start_document_import.assert_awaited_once_with(
-        kind="url",
-        source_uri="https://docs.example.com/page",
-        collection=None,
-        target_scope_key="project_123",
-        batch_size=100,
-        promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 
@@ -180,7 +151,6 @@ def test_docs_add_file_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 
@@ -217,7 +187,6 @@ def test_docs_add_recursive_folder_starts_project_import(
         target_scope_key="project_123",
         batch_size=100,
         promotion_preview_approved=False,
-        allow_private_network=False,
     )
 
 
@@ -298,7 +267,7 @@ def test_docs_add_drain_failure_statuses_return_nonzero(
     )
 
     assert result.exit_code == 1
-    assert f"Document import {terminal_status}" in result.stdout
+    assert f"Document import {terminal_status}" in result.output
     mock_resolve_project.assert_called_once()
 
 
@@ -346,7 +315,7 @@ def test_docs_add_directory_requires_recursive(
     result = CliRunner().invoke(app, ["docs", "add", str(tmp_path)])
 
     assert result.exit_code == 1
-    assert "require --recursive" in result.stdout
+    assert "require --recursive" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -363,7 +332,7 @@ def test_docs_add_rejects_direct_symlink(
     result = CliRunner().invoke(app, ["docs", "add", str(source)])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -381,7 +350,7 @@ def test_docs_add_rejects_parent_symlink(
     result = CliRunner().invoke(app, ["docs", "add", str(source)])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -399,19 +368,16 @@ def test_docs_add_rejects_folder_symlink_entries(
     result = CliRunner().invoke(app, ["docs", "add", str(source), "--recursive"])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
 @patch("sibyl_cli.document.get_client")
 @patch("sibyl_cli.document.resolve_project_reference", new_callable=AsyncMock)
-def test_docs_paste_reads_file_and_project_option(
+def test_docs_add_reads_text_from_stdin(
     mock_resolve_project: AsyncMock,
     mock_get_client: MagicMock,
-    tmp_path: Path,
 ) -> None:
-    source = tmp_path / "note.md"
-    source.write_text("Launch notes", encoding="utf-8")
     mock_resolve_project.return_value = "project_abc"
     mock_client = MagicMock()
     mock_client.start_document_import = AsyncMock(
@@ -423,15 +389,15 @@ def test_docs_paste_reads_file_and_project_option(
         app,
         [
             "docs",
-            "paste",
-            "--file",
-            str(source),
+            "add",
+            "-",
             "--title",
             "Launch notes",
             "--project",
             "sibyl",
             "--json",
         ],
+        input="Launch notes",
     )
 
     assert result.exit_code == 0
@@ -449,16 +415,11 @@ def test_docs_paste_reads_file_and_project_option(
 
 
 @patch("sibyl_cli.document.get_client")
-def test_docs_paste_reports_file_read_errors(
-    mock_get_client: MagicMock,
-    tmp_path: Path,
-) -> None:
-    missing = tmp_path / "missing.md"
-
-    result = CliRunner().invoke(app, ["docs", "paste", "--file", str(missing)])
+def test_docs_add_refuses_an_empty_stdin(mock_get_client: MagicMock) -> None:
+    result = CliRunner().invoke(app, ["docs", "add", "-"], input="\n")
 
     assert result.exit_code == 1
-    assert "Content file not found" in result.stdout
+    assert "Nothing arrived on stdin" in result.output
     mock_get_client.assert_not_called()
 
 

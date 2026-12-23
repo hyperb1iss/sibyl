@@ -19,7 +19,6 @@ class TestCLIRunner:
                 "Title",
                 "Content",
                 kind="pattern",
-                domain="testing",
                 tags="python,e2e",
                 wait_searchable=True,
             )
@@ -31,8 +30,6 @@ class TestCLIRunner:
             "--kind",
             "pattern",
             "--json",
-            "--domain",
-            "testing",
             "--tags",
             "python,e2e",
             "--wait-searchable",
@@ -53,7 +50,7 @@ class TestCLIRunner:
             "--kind",
             "pattern",
             "--json",
-            "--all-projects",
+            "--no-project",
             timeout=30,
         )
 
@@ -61,7 +58,7 @@ class TestCLIRunner:
         runner = CLIRunner()
 
         with patch.object(runner, "run") as mock_run:
-            runner.context("Goal", limit=10, domain="testing")
+            runner.context("Goal", limit=10)
 
         mock_run.assert_called_once_with(
             "context",
@@ -69,8 +66,6 @@ class TestCLIRunner:
             "--limit",
             "10",
             "--json",
-            "--domain",
-            "testing",
             "--all",
         )
 

@@ -32,7 +32,7 @@ async def inspect_raw_memory_source(client: Any, value: str) -> dict[str, object
     return cast("dict[str, object]", data)
 
 
-def _format_memory_preview(content: str, max_chars: int = 220) -> str:
+def format_memory_preview(content: str, max_chars: int = 220) -> str:
     preview = " ".join(content.strip().split())
     if len(preview) <= max_chars:
         return preview
@@ -84,7 +84,7 @@ def _inspect_action_summary(value: object) -> str:
     return ", ".join(names) if names else "-"
 
 
-def print_memory_source_inspect(data: dict[str, object], *, full_content: bool = False) -> None:
+def print_memory_source_inspect(data: dict[str, object]) -> None:
     console.print("\n[bold]Memory source[/bold]\n")
     scope = str(data.get("memory_scope") or "")
     if scope_key := data.get("scope_key"):
@@ -118,8 +118,12 @@ def print_memory_source_inspect(data: dict[str, object], *, full_content: bool =
     raw_content = data.get("raw_content")
     if isinstance(raw_content, str) and raw_content:
         console.print()
-        content = raw_content if full_content else _format_memory_preview(raw_content)
-        console.print(content, markup=False, soft_wrap=True)
+        console.print(format_memory_preview(raw_content), markup=False, soft_wrap=True)
+    _print_table(
+        "Audit trail",
+        _dict_items(data.get("recent_audit_events")),
+        (("Created", "created_at"), ("Action", "action"), ("Policy", "policy_reason")),
+    )
 
 
 def _dict_items(value: object) -> list[dict[str, object]]:
@@ -136,13 +140,11 @@ def _revision_number(value: object) -> int:
     return 0
 
 
-def _print_blame_revisions(
+def _print_revisions(
     revisions: list[dict[str, object]],
     source: dict[str, object],
 ) -> None:
     current_content = source.get("raw_content")
-    if not revisions and not isinstance(current_content, str):
-        return
     console.print("\n[bold]Content revisions[/bold]\n")
     table = create_table(None, "Revision", "Changed", "Reason", expand=False)
     ordered = sorted(
@@ -155,7 +157,7 @@ def _print_blame_revisions(
             str(item.get("created_at") or ""),
             escape(str(item.get("reason") or "")),
         )
-    table.add_row(str(source.get("revision") or "current"), "current", "canonical body")
+    table.add_row(str(source.get("revision") or "current"), "current", "")
     console.print(table)
 
     versions = [
@@ -182,7 +184,7 @@ def _print_blame_revisions(
             console.print(f"[dim]… {len(lines) - 200} diff lines omitted[/dim]")
 
 
-def _print_blame_table(
+def _print_table(
     title: str,
     rows: list[dict[str, object]],
     columns: tuple[tuple[str, str], ...],
@@ -196,39 +198,27 @@ def _print_blame_table(
     console.print(table)
 
 
-def print_memory_source_blame(data: dict[str, object]) -> None:
-    source_value = data.get("source")
-    if not isinstance(source_value, dict):
-        return
-    source = cast("dict[str, object]", source_value)
-    print_memory_source_inspect(source)
-    _print_blame_revisions(_dict_items(data.get("content_revisions")), source)
-    _print_blame_table(
+def print_memory_history(data: dict[str, object]) -> None:
+    """What a memory said before, and what was changed about it."""
+    source = cast("dict[str, object]", data.get("source") or {})
+    if revisions := _dict_items(data.get("content_revisions")):
+        _print_revisions(revisions, source)
+    _print_table(
         "Corrections",
         _dict_items(source.get("correction_history")),
         (("Action", "action"), ("Revision", "prior_revision"), ("Reason", "reason")),
     )
-    _print_blame_table(
-        "Import lineage",
+    _print_table(
+        "Imported by",
         _dict_items(data.get("derived_from")),
         (("Import", "source_import_id"), ("Memory", "raw_memory_id"), ("Created", "created_at")),
     )
-    _print_blame_table(
-        "Supersessions",
+    _print_table(
+        "Superseded",
         _dict_items(data.get("supersessions")),
         (
             ("Replacement", "raw_memory_id"),
             ("Superseded", "superseded_raw_memory_id"),
             ("Created", "created_at"),
         ),
-    )
-    _print_blame_table(
-        "Derived records",
-        _dict_items(source.get("derived_records")),
-        (("ID", "id"), ("Type", "record_type"), ("Action", "source_action")),
-    )
-    _print_blame_table(
-        "Audit trail",
-        _dict_items(source.get("recent_audit_events")),
-        (("Created", "created_at"), ("Action", "action"), ("Policy", "policy_reason")),
     )

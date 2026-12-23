@@ -20,8 +20,8 @@ from sibyl_cli.common import (
     console,
     create_table,
     error,
-    handle_client_error,
     info,
+    notice,
     print_json,
     run_async,
     success,
@@ -31,7 +31,6 @@ from sibyl_cli.config_store import (
     Context,
     create_context,
     delete_context,
-    get_active_context,
     get_active_context_name,
     get_context,
     get_current_context,
@@ -52,7 +51,6 @@ from sibyl_cli.project_refs import (
     list_accessible_projects,
     matching_project_refs,
 )
-from sibyl_cli.project_scope import ALL_PROJECTS_SCOPE, resolve_recall_project
 
 CONTEXT_PACK_PREVIEW_CHARS = 320
 
@@ -66,9 +64,7 @@ app = typer.Typer(
 @app.callback()
 def callback(
     ctx: typer.Context,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
     quick: Annotated[
         bool,
         typer.Option(
@@ -94,8 +90,8 @@ def callback(
     # If no named context and no path mapping, show helpful message
     if not active and not linked_project:
         error("No active context")
-        info("Link this directory: sibyl project link")
-        info("Or create a context: sibyl config context create local --use")
+        notice("Link this directory: sibyl project link <project_id>")
+        notice("Or create a context: sibyl config context create local --use")
         raise typer.Exit(1)
 
     # If no named context but we have a path mapping, show that
@@ -414,174 +410,11 @@ def _format_context_pack_preview(content: str, max_chars: int = CONTEXT_PACK_PRE
     return preview[:cutoff].rstrip() + "…"
 
 
-@app.command("pack")
-def pack_cmd(
-    goal: Annotated[str, typer.Argument(help="Agent goal or user task")],
-    intent: Annotated[
-        str,
-        typer.Option(
-            "--intent",
-            "-i",
-            help="Agent intent: build, plan, ideate, research, debug, decide, learn, general",
-        ),
-    ] = "build",
-    layer: Annotated[
-        str,
-        typer.Option(
-            "--layer",
-            help="Context depth: wake, recall, deep_search",
-        ),
-    ] = "recall",
-    domain: Annotated[
-        str | None,
-        typer.Option("--domain", "-d", help="Domain/category to bias retrieval"),
-    ] = None,
-    project: Annotated[
-        str | None,
-        typer.Option("--project", "-p", help="Project ID to scope context"),
-    ] = None,
-    agent: Annotated[
-        str | None,
-        typer.Option("--agent", help="Agent diary identity to include"),
-    ] = None,
-    all_projects: Annotated[
-        bool,
-        typer.Option("--all", "-a", help="Use all accessible projects"),
-    ] = False,
-    limit: Annotated[
-        int,
-        typer.Option("--limit", "-l", min=1, max=50, help="Maximum total context items"),
-    ] = 24,
-    related: Annotated[
-        bool,
-        typer.Option("--related/--no-related", help="Include one-hop related graph context"),
-    ] = True,
-    related_limit: Annotated[
-        int,
-        typer.Option("--related-limit", min=0, max=5, help="Related items per context item"),
-    ] = 3,
-    markdown: Annotated[
-        bool,
-        typer.Option("--markdown", "-m", help="Output compact Markdown for agent injection"),
-    ] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-    audit: Annotated[
-        bool,
-        typer.Option(
-            "--audit",
-            help="Include full retrieval metadata per item (for auditing noisy packs)",
-        ),
-    ] = False,
-    budget: Annotated[
-        int | None,
-        typer.Option(
-            "--budget",
-            min=100,
-            max=32_000,
-            help="Size rendered markdown to roughly this many tokens",
-        ),
-    ] = None,
-) -> None:
-    """Compile a precise context pack for an agent."""
-    effective_project = resolve_recall_project(
-        project,
-        all_projects,
-        resolve_linked=resolve_project_from_cwd,
-        resolve_context=resolve_effective_context,
-    )
-
-    @run_async
-    async def _run() -> None:
-        try:
-            async with get_client() as client:
-                pack = await client.context_pack(
-                    goal=goal,
-                    intent=intent,
-                    layer=layer,
-                    domain=domain,
-                    project=effective_project,
-                    agent_id=agent,
-                    limit=limit,
-                    include_related=related,
-                    related_limit=related_limit,
-                    audit=audit,
-                    markdown_token_budget=budget,
-                )
-        except SibylClientError as e:
-            handle_client_error(e)
-            raise typer.Exit(1) from e
-
-        if json_out:
-            print_json(pack)
-            return
-        if markdown:
-            console.print(pack.get("markdown") or "", markup=False, soft_wrap=True)
-            return
-
-        console.print()
-        console.print(f"  [{ELECTRIC_PURPLE}]Context Pack[/{ELECTRIC_PURPLE}]")
-        console.print(f"  [{NEON_CYAN}]Goal:[/{NEON_CYAN}] {escape(str(pack.get('goal', goal)))}")
-        console.print(f"  [{NEON_CYAN}]Intent:[/{NEON_CYAN}] {pack.get('intent', intent)}")
-        console.print(f"  [{NEON_CYAN}]Layer:[/{NEON_CYAN}] {pack.get('layer', layer)}")
-        if pack.get("domain"):
-            console.print(f"  [{NEON_CYAN}]Domain:[/{NEON_CYAN}] {escape(str(pack['domain']))}")
-        if pack.get("project"):
-            console.print(f"  [{NEON_CYAN}]Project:[/{NEON_CYAN}] {pack['project']}")
-        elif pack.get("scope") == ALL_PROJECTS_SCOPE:
-            console.print(f"  [{CORAL}]Scope:[/{CORAL}] all accessible projects")
-        console.print(f"  [dim]{pack.get('total_items', 0)} item(s)[/dim]")
-        console.print()
-
-        sections = pack.get("sections", [])
-        if not sections:
-            info("No context found")
-            return
-
-        for section in sections:
-            console.print(
-                f"  [{ELECTRIC_PURPLE}]{escape(str(section.get('title', 'Context')))}[/{ELECTRIC_PURPLE}]"
-            )
-            for item in section.get("items", []):
-                name = item.get("name", "Untitled")
-                item_type = item.get("type", "memory")
-                item_id = item.get("id", "")
-                console.print(
-                    f"    [{NEON_CYAN}]{escape(str(name))}[/{NEON_CYAN}] "
-                    f"[dim]({item_type})[/dim] [{CORAL}]{item_id}[/{CORAL}]"
-                )
-                reason = item.get("reason")
-                if reason:
-                    console.print(f"      [dim]{escape(str(reason))}[/dim]")
-                content = item.get("content")
-                if content:
-                    console.print(
-                        f"      {escape(_format_context_pack_preview(content))}", soft_wrap=True
-                    )
-                related_items = item.get("related") or []
-                if related_items:
-                    labels = [
-                        f"{related.get('relationship', 'RELATED_TO')} "
-                        f"{escape(str(related.get('name', related.get('id', ''))))}"
-                        for related in related_items[:related_limit]
-                    ]
-                    console.print(f"      [dim]Related: {'; '.join(labels)}[/dim]")
-            console.print()
-
-        if hint := pack.get("usage_hint"):
-            console.print(f"  [dim]{escape(str(hint))}[/dim]")
-
-    _run()
-
-
 @app.command("list")
 def list_cmd(
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List all configured contexts. Default: table output."""
+    """List all configured contexts."""
     contexts = list_contexts()
     active_name = get_active_context_name()
 
@@ -618,55 +451,6 @@ def list_cmd(
         console.print("\n[dim]* = active context[/dim]")
 
 
-@app.command("show")
-def show_cmd(
-    name: Annotated[str, typer.Argument(help="Context name (omit for active context)")] = "",
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
-) -> None:
-    """Show context details. Default: table output."""
-    if name:
-        ctx = get_context(name)
-        if not ctx:
-            error(f"Context '{escape(name)}' not found")
-            raise typer.Exit(1)
-    else:
-        ctx = get_active_context()
-        if not ctx:
-            error("No active context")
-            info("Set one with: sibyl config context use <name>")
-            raise typer.Exit(1)
-
-    active_name = get_active_context_name()
-    is_active = ctx.name == active_name
-
-    if json_out:
-        result = _context_to_dict(ctx)
-        result["active"] = is_active
-        print_json(result)
-        return
-
-    # Table output
-    console.print()
-    console.print(
-        f"  [{ELECTRIC_PURPLE}]Context:[/{ELECTRIC_PURPLE}] [bold]{escape(ctx.name)}[/bold]"
-    )
-    if is_active:
-        console.print(f"  [{SUCCESS_GREEN}](active)[/{SUCCESS_GREEN}]")
-    console.print()
-    console.print(f"  [{NEON_CYAN}]Server:[/{NEON_CYAN}]   {escape(ctx.server_url)}")
-    console.print(f"  [{NEON_CYAN}]Org:[/{NEON_CYAN}]      {_org_label(ctx.org_slug)}")
-    console.print(
-        f"  [{NEON_CYAN}]Project:[/{NEON_CYAN}]  {ctx.default_project or '[dim]none[/dim]'}"
-    )
-    if ctx.insecure:
-        console.print(
-            f"  [{ELECTRIC_YELLOW}]Insecure:[/{ELECTRIC_YELLOW}] SSL verification disabled"
-        )
-    console.print()
-
-
 @app.command("create")
 def create_cmd(
     name: Annotated[str, typer.Argument(help="Context name (e.g., 'prod', 'local')")],
@@ -681,9 +465,7 @@ def create_cmd(
     insecure: Annotated[
         bool, typer.Option("--insecure", "-k", help="Skip SSL verification (self-signed certs)")
     ] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Create a new context."""
     try:
@@ -721,9 +503,7 @@ def create_cmd(
 @app.command("use")
 def use_cmd(
     name: Annotated[str, typer.Argument(help="Context name to activate")],
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Set the active context."""
     ctx = get_context(name)
@@ -731,7 +511,7 @@ def use_cmd(
         error(f"Context '{escape(name)}' not found")
         contexts = list_contexts()
         if contexts:
-            info(f"Available: {escape(', '.join(c.name for c in contexts))}")
+            notice(f"Available: {escape(', '.join(c.name for c in contexts))}")
         raise typer.Exit(1)
 
     set_active_context(name)
@@ -761,9 +541,7 @@ def update_cmd(
         bool, typer.Option("--insecure", "-k", help="Skip SSL verification (self-signed certs)")
     ] = False,
     secure: Annotated[bool, typer.Option("--secure", help="Re-enable SSL verification")] = False,
-    json_out: Annotated[
-        bool, typer.Option("--json", "-j", help="JSON output (for scripting)")
-    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Update an existing context."""
     # Determine what to update
@@ -852,7 +630,7 @@ def link_cmd(
         error(f"Context '{escape(name)}' not found")
         contexts = list_contexts()
         if contexts:
-            info(f"Available: {escape(', '.join(c.name for c in contexts))}")
+            notice(f"Available: {escape(', '.join(c.name for c in contexts))}")
         raise typer.Exit(1)
 
     link_target = resolve_link_target(path, this_worktree=this_worktree, fields=("context",))
@@ -885,12 +663,3 @@ def unlink_cmd(
         success(f"Unpinned context from [{NEON_CYAN}]{escape(str(target_path))}[/{NEON_CYAN}]")
     else:
         info(f"No context pin found for {escape(str(target_path))}")
-
-
-@app.command("clear")
-def clear_cmd() -> None:
-    """Clear the active context (use legacy mode)."""
-    set_active_context(None)
-    clear_client_cache()  # Ensure new connections use legacy config
-    success("Cleared active context")
-    info("Using legacy server.url from config")
