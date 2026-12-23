@@ -217,18 +217,20 @@ export function useGraphPageState() {
 
   // Another set of projects is another world, so neither the cached layout nor what was open
   // in it describes the new one. The first world keeps what its link asked for.
-  const drawnKeyRef = useRef(graphRenderKey);
+  // Other kinds are the same world drawn again, so the open memory stays open.
+  const drawnRef = useRef({ graphRenderKey, projectKey });
   useEffect(() => {
-    if (drawnKeyRef.current === graphRenderKey) return;
-    drawnKeyRef.current = graphRenderKey;
+    const drawn = drawnRef.current;
+    if (drawn.graphRenderKey === graphRenderKey) return;
+    drawnRef.current = { graphRenderKey, projectKey };
     nodeCacheRef.current = new Map();
-    select(null);
+    if (drawn.projectKey !== projectKey) select(null);
     setRevealId(null);
     setSelectedCluster(null);
     setExpandedClusters(new Set());
     setSatelliteHosts(new Set());
     pinnedRef.current = new Set();
-  }, [graphRenderKey, select]);
+  }, [graphRenderKey, projectKey, select]);
 
   // Mirrors for the viewport handler, which runs on every zoom tick and must
   // read the current sets without queuing a state updater to get at them.

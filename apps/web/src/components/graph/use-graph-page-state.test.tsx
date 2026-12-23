@@ -305,9 +305,11 @@ describe('useGraphPageState', () => {
     }));
     const { result } = renderHook(() => useGraphPageState());
     const wholeKey = result.current.graphRenderKey;
+    act(() => result.current.handleNodeClick(response.nodes[0]));
 
     act(() => result.current.setSelectedTypes(['task']));
 
+    expect(result.current.selectedNodeId).toBe('node-a');
     expect(mocks.useHierarchicalGraph).toHaveBeenLastCalledWith(
       expect.objectContaining({ types: ['task'] }),
       { enabled: true }
