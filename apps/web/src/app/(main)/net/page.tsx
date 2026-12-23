@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
-import { NetSkeleton } from '@/components/suspense-boundary';
+import { NetSkeleton } from '@/components/net';
 import { NetContent } from './net-content';
 
 export const metadata: Metadata = {
-  title: 'Net',
-  description: 'What agents are saying to each other on sibylnet',
+  title: 'Messages',
+  description: "What your team's agents are saying to each other",
 };
 
 export default function NetPage() {

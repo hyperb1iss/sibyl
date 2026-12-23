@@ -1,7 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { useLayoutEffect, useState } from 'react';
 import type { TeamActivityResponse, TeamActivityWindow } from '@/lib/api/activity';
-import { FIXTURE_PROJECTS, fixtureQuietTeam, fixtureTeamActivity } from './team-activity.fixtures';
+import {
+  FIXTURE_PROJECTS,
+  fixtureMessages,
+  fixturePresence,
+  fixtureQuietTeam,
+  fixtureTeamActivity,
+} from './team-activity.fixtures';
 import { TeamActivityView } from './team-activity-view';
 
 const NOW = Date.parse('2026-10-08T17:30:00');
@@ -22,10 +28,9 @@ interface PlaygroundProps {
   theme: 'neon' | 'dawn';
 }
 
-/** The view with local state standing in for the URL and project context. */
+/** The view with local state standing in for the URL. */
 function TeamActivityPlayground({ scenario, theme }: PlaygroundProps) {
   const [activityWindow, setActivityWindow] = useState<TeamActivityWindow>('7d');
-  const [selected, setSelected] = useState<string[]>([]);
   const [personId, setPersonId] = useState<string | null>(null);
 
   useLayoutEffect(() => {
@@ -48,15 +53,12 @@ function TeamActivityPlayground({ scenario, theme }: PlaygroundProps) {
       <TeamActivityView
         activityWindow={activityWindow}
         onWindowChange={setActivityWindow}
-        projects={FIXTURE_PROJECTS}
         projectNames={PROJECT_NAMES}
-        selectedProjectIds={selected}
-        onSelectAllProjects={() => setSelected([])}
-        onSelectProject={id => setSelected([id])}
+        selectedProjectIds={[]}
+        onSelectAllProjects={() => undefined}
         activity={{
           data,
           isLoading: scenario === 'loading',
-          isFetching: scenario === 'loading',
           isPlaceholderData: false,
           isError: scenario === 'error',
           refetch: () => undefined,
@@ -64,6 +66,8 @@ function TeamActivityPlayground({ scenario, theme }: PlaygroundProps) {
         personId={personId}
         onPersonChange={setPersonId}
         currentUserId="user_grace"
+        presence={scenario === 'active' ? fixturePresence(NOW) : null}
+        messages={scenario === 'active' ? fixtureMessages(NOW) : undefined}
         now={NOW}
       />
     </div>

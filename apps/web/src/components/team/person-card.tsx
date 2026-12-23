@@ -1,191 +1,223 @@
 'use client';
 
 import Link from 'next/link';
-import type { TeamActivityCounts, TeamActivityPerson } from '@/lib/api/activity';
-import {
-  formatActivityTime,
-  TEAM_ACTIVITY_COUNT_CONFIG,
-  TEAM_ACTIVITY_COUNT_KEYS,
-  TEAM_BOT_BADGE,
-  teamActivityTotal,
-  teamRoleConfig,
-} from '@/lib/constants/activity';
-import { PersonAvatar } from './person-avatar';
+import { netHref, visibleText } from '@/components/net/net-format';
+import { ChannelName, RelativeTime, SafeText } from '@/components/net/net-primitives';
+import type { TeamActivityPerson } from '@/lib/api/activity';
+import type { NetMessage } from '@/lib/api/net';
+import { roleWords } from '@/lib/constants/activity';
+import { PersonAvatar, personFill } from './person-avatar';
+import { didWords, type RoomAgent, type RoomPerson } from './team-format';
 
-interface PersonCardProps {
-  person: TeamActivityPerson;
-  /** The busiest teammate's total, so bar lengths compare across cards. */
-  maxTotal: number;
-  /** "the last 7 days" */
-  windowPhrase: string;
+/** Agents named on a card before the rest become a count. */
+const AGENTS_SHOWN = 3;
+
+interface CardProps {
+  entry: RoomPerson;
   selected: boolean;
   isYou: boolean;
   onToggle: (userId: string) => void;
-  /** Their sibylnet inbox, such as `@ada`, once the directory has loaded. */
+  /** Their address for other agents, such as `@ada`, once the directory has loaded. */
   inbox?: string;
-  now?: number;
+  /** Who sponsors a bot. */
+  sponsorName?: string;
 }
 
-function ActivityBar({
-  counts,
-  total,
-  maxTotal,
-}: {
-  counts: TeamActivityCounts;
-  total: number;
-  maxTotal: number;
-}) {
-  const width = maxTotal > 0 ? Math.max(6, (total / maxTotal) * 100) : 0;
+/** "you, owner", "Alan's bot": only what sets this person apart. */
+function whoWords(person: TeamActivityPerson, isYou: boolean, sponsorName?: string): string {
+  return [
+    isYou ? 'you' : null,
+    person.kind === 'service' ? (sponsorName ? `${sponsorName}'s bot` : 'bot') : null,
+    roleWords(person.role),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function AgentLine({ agent, selected }: { agent: RoomAgent; selected: boolean }) {
   return (
-    <div
-      className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-sc-bg-dark"
-      aria-hidden="true"
+    <li>
+      with <SafeText text={agent.name} />
+      {agent.listening ? (
+        <>
+          {', '}
+          <strong className={`font-semibold ${selected ? '' : 'text-sc-green'}`}>
+            listening now
+          </strong>
+        </>
+      ) : (
+        agent.lastPostAt && (
+          <>
+            , talked <RelativeTime iso={agent.lastPostAt} />
+          </>
+        )
+      )}
+    </li>
+  );
+}
+
+function Agents({ entry, selected }: { entry: RoomPerson; selected: boolean }) {
+  const { agents, listening, lastPostAt } = entry;
+  const rest = agents.slice(AGENTS_SHOWN);
+  // Agents do not have to name themselves.
+  const unnamed = listening && !agents.some(agent => agent.listening);
+  return (
+    <ul
+      aria-label={`${entry.person.name}'s agents`}
+      className={`mt-1 text-lg leading-snug ${selected ? '' : 'text-sc-fg-muted'}`}
     >
-      <div className="flex h-full overflow-hidden rounded-full" style={{ width: `${width}%` }}>
-        {TEAM_ACTIVITY_COUNT_KEYS.filter(key => counts[key] > 0).map(key => (
-          <div
-            key={key}
-            className={TEAM_ACTIVITY_COUNT_CONFIG[key].fill}
-            style={{ width: `${(counts[key] / total) * 100}%` }}
-          />
-        ))}
-      </div>
-    </div>
+      {agents.slice(0, AGENTS_SHOWN).map(agent => (
+        <AgentLine key={agent.name} agent={agent} selected={selected} />
+      ))}
+      {rest.length > 0 && (
+        <li title={rest.map(agent => visibleText(agent.name)).join('\n')}>
+          and {rest.length} more
+        </li>
+      )}
+      {unnamed && (
+        <li className={`font-semibold ${selected ? '' : 'text-sc-green'}`}>listening now</li>
+      )}
+      {agents.length === 0 && !listening && lastPostAt && (
+        <li>
+          talked <RelativeTime iso={lastPostAt} />
+        </li>
+      )}
+    </ul>
+  );
+}
+
+function LastSaid({ message, selected }: { message: NetMessage; selected: boolean }) {
+  return (
+    // Above the card-wide name button, so it opens the conversation instead.
+    <Link href={netHref(message.channel, message.thread)} className="group relative z-10 block">
+      <span className="line-clamp-3 text-xl leading-snug break-words group-hover:underline group-hover:underline-offset-4">
+        {message.kind === 'decision' && (
+          <span
+            className={`mr-2 px-2 font-semibold ${selected ? 'bg-fill-ink text-fill-paper' : 'bg-fill-cyan text-fill-ink'}`}
+          >
+            decided
+          </span>
+        )}
+        <SafeText text={message.body} />
+      </span>
+      <span className={`mt-1 flex gap-1 ${selected ? '' : 'text-sc-fg-muted'}`}>
+        in <ChannelName channel={message.channel} />
+        <RelativeTime iso={message.created_at} className="shrink-0" />
+      </span>
+    </Link>
   );
 }
 
 /**
- * One teammate's window at a glance. The whole card toggles the feed filter;
- * the name is the button, stretched over the card, so screen readers hear a
- * short name and the counts stay readable content.
+ * Someone who has been around: who their agents are, what they got done and
+ * the last thing said for them. The whole card toggles the feed below; the
+ * name is the button, stretched over the card, so a screen reader hears a
+ * short name and the rest stays readable content.
  */
-export function PersonCard({
-  person,
-  maxTotal,
-  windowPhrase,
-  selected,
-  isYou,
-  onToggle,
-  inbox,
-  now,
-}: PersonCardProps) {
-  const total = teamActivityTotal(person.counts);
-  const quiet = total === 0;
-  const role = teamRoleConfig(person.role);
-  const RoleIcon = role.icon;
-  const lastActive = person.last_active_at
-    ? `Last active ${formatActivityTime(person.last_active_at, now)}`
-    : 'No activity yet';
+export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorName }: CardProps) {
+  const { person, said } = entry;
+  const did = didWords(person.counts);
+  const who = whoWords(person, isYou, sponsorName);
 
   return (
     <article
-      data-quiet={quiet ? '' : undefined}
-      className={`relative rounded-xl p-4 transition-all duration-200 ${
+      className={`@container relative flex w-full min-w-0 flex-col gap-6 px-5 py-6 transition-colors duration-100 sm:px-7 sm:py-7 ${
         selected
-          ? 'bg-sc-bg-elevated'
-          : quiet
-            ? 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
-            : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+          ? // A hidden-character mark has to stand out on the fill too.
+            `${personFill(person.user_id)} text-fill-ink [&_abbr]:bg-fill-ink [&_abbr]:text-fill-yellow`
+          : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-5 @md:gap-7">
         <PersonAvatar
-          size="md"
+          size="lg"
           name={person.name}
           seed={person.user_id}
           avatarUrl={person.avatar_url}
-          muted={quiet}
+          onFill={selected}
+          className="self-center"
         />
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="text-2xl leading-none font-extrabold font-widest hyphens-auto [overflow-wrap:anywhere] @md:text-3xl">
             <button
               type="button"
               aria-pressed={selected}
               onClick={() => onToggle(person.user_id)}
-              title={
-                selected ? 'Show everyone in the feed' : `Show only ${person.name} in the feed`
-              }
-              className={`min-w-0 truncate text-left text-sm font-semibold transition-colors after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-sc-cyan focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-sc-bg-dark ${
-                quiet ? 'text-sc-fg-secondary' : 'text-sc-fg-primary'
-              }`}
+              title={selected ? 'Show everyone again' : `Show only ${person.name} below`}
+              className={`text-left after:absolute after:inset-0 after:content-[''] ${selected ? 'outline-fill-ink' : ''}`}
             >
               {person.name}
             </button>
-            {isYou && <span className="shrink-0 text-xs text-sc-violet">(you)</span>}
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-sc-fg-muted">
-            <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${role.badge}`}
-            >
-              <RoleIcon width={10} height={10} aria-hidden="true" />
-              {role.label}
-            </span>
-            {person.kind === 'service' && (
-              <span
-                title={TEAM_BOT_BADGE.title}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${TEAM_BOT_BADGE.badge}`}
-              >
-                <TEAM_BOT_BADGE.icon width={10} height={10} aria-hidden="true" />
-                {TEAM_BOT_BADGE.label}
-              </span>
-            )}
-            <span>{lastActive}</span>
-            {inbox && (
-              // Above the card-wide name button, so it opens their inbox instead.
-              <Link
-                href={`/net?${new URLSearchParams({ channel: inbox }).toString()}`}
-                title={`Their inbox: agents reach ${person.name} at ${inbox}`}
-                className="relative z-10 rounded font-mono text-xs text-sc-fg-muted hover:text-sc-cyan hover:underline"
-              >
-                {inbox}
-              </Link>
-            )}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <p
-            className={`text-2xl font-bold leading-none tabular-nums ${
-              quiet ? 'text-sc-fg-muted' : 'text-sc-fg-primary'
-            }`}
-          >
-            {total}
-          </p>
-          <p className="mt-1 text-xs text-sc-fg-muted">{total === 1 ? 'update' : 'updates'}</p>
+          </h3>
+          <Agents entry={entry} selected={selected} />
+          {(who || inbox) && (
+            <p className={selected ? '' : 'text-sc-fg-muted'}>
+              {who}
+              {inbox && (
+                <>
+                  {who && ', '}
+                  <Link
+                    href={netHref(inbox)}
+                    title={`Agents reach ${person.name} at ${visibleText(inbox)}`}
+                    className="relative z-10 hover:underline"
+                  >
+                    <SafeText text={inbox} />
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
         </div>
       </div>
-
-      {quiet ? (
-        <p className="mt-4 text-xs text-sc-fg-muted">No activity in {windowPhrase}</p>
-      ) : (
-        <>
-          <ActivityBar counts={person.counts} total={total} maxTotal={maxTotal} />
-          <ul className="mt-3 flex flex-wrap gap-1.5" aria-label={`${person.name}'s activity`}>
-            {TEAM_ACTIVITY_COUNT_KEYS.filter(key => person.counts[key] > 0).map(key => {
-              const config = TEAM_ACTIVITY_COUNT_CONFIG[key];
-              const Icon = config.icon;
-              const count = person.counts[key];
-              return (
-                <li
-                  key={key}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs ${config.chip}`}
-                >
-                  <Icon width={11} height={11} className={config.text} aria-hidden="true" />
-                  <span className="font-semibold tabular-nums text-sc-fg-primary">{count}</span>
-                  <span className="text-sc-fg-muted">
-                    {count === 1 ? config.singular : config.label}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-
-      {selected && (
-        <span className="pointer-events-none absolute -top-2 right-3 bg-fill-magenta px-2 py-0.5 text-xs font-semibold text-fill-ink">
-          Filtering feed
-        </span>
-      )}
+      {did && <p className="text-lg font-semibold">{did}</p>}
+      {said && <LastSaid message={said} selected={selected} />}
     </article>
+  );
+}
+
+/** Someone with nothing to show for the window, small, still a way to filter the feed. */
+export function QuietPerson({
+  entry: { person },
+  selected,
+  isYou,
+  onToggle,
+  sponsorName,
+}: Omit<CardProps, 'inbox'>) {
+  const who = whoWords(person, isYou, sponsorName);
+  return (
+    <li>
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={() => onToggle(person.user_id)}
+        className={`flex min-h-16 max-w-full items-center gap-4 py-2 pr-6 pl-4 text-left transition-colors duration-100 ${
+          selected
+            ? `${personFill(person.user_id)} text-fill-ink outline-fill-ink`
+            : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+        }`}
+      >
+        <PersonAvatar
+          name={person.name}
+          seed={person.user_id}
+          avatarUrl={person.avatar_url}
+          muted={!selected}
+          onFill={selected}
+          className="self-center"
+        />
+        <span className="min-w-0 leading-snug">
+          <span className="block font-semibold break-words">{person.name}</span>
+          <span className={`block text-sm ${selected ? '' : 'text-sc-fg-muted'}`}>
+            {who && `${who}, `}
+            {person.last_active_at ? (
+              <>
+                last here <RelativeTime iso={person.last_active_at} />
+              </>
+            ) : (
+              'nothing yet'
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
   );
 }

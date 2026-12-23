@@ -1,20 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo } from 'react';
-import { EnhancedEmptyState } from '@/components/ui/empty-state';
-import { Activity, Folder, InfoCircle, Users, X } from '@/components/ui/icons';
+import { type ReactNode, useId, useMemo, useState } from 'react';
+import { countWord } from '@/components/home/home-format';
+import { ChevronDown } from '@/components/ui/icons';
 import type { TeamActivityItem, TeamActivityPerson } from '@/lib/api/activity';
 import {
-  activityDayKey,
+  activityLook,
   formatActivityDay,
   formatActivityTime,
   TEAM_ACTIVITY_RECENT_LIMIT,
-  TEAM_BOT_BADGE,
-  teamActivityKindConfig,
 } from '@/lib/constants/activity';
 import { formatDateTime } from '@/lib/constants/formatting';
+import { useNow } from '@/lib/hooks/now';
 import { PersonAvatar } from './person-avatar';
+import { counted, type FeedEntry, feedDays, inWords } from './team-format';
 
 interface ActivityFeedProps {
   /** Items to show, newest first, already narrowed to `person` when set. */
@@ -23,7 +23,7 @@ interface ActivityFeedProps {
   people: Map<string, TeamActivityPerson>;
   /** Fallback names for items that arrive without a project name. */
   projectNames: Record<string, string>;
-  /** The page is scoped to this one project, so its badge would repeat. */
+  /** The page is scoped to this one project, so naming it would repeat. */
   scopedProjectId?: string;
   truncated: boolean;
   windowPhrase: string;
@@ -37,102 +37,194 @@ interface ActivityFeedProps {
   now?: number;
 }
 
-interface DayGroup {
-  key: string;
-  label: string;
-  items: TeamActivityItem[];
-}
+const TEXT_LINK = 'inline-flex min-h-11 items-center text-lg underline underline-offset-4';
 
-function groupByDay(items: TeamActivityItem[], now?: number): DayGroup[] {
-  const groups: DayGroup[] = [];
-  for (const item of items) {
-    const key = activityDayKey(item.at);
-    const last = groups[groups.length - 1];
-    if (last && last.key === key) {
-      last.items.push(item);
-    } else {
-      groups.push({ key, label: formatActivityDay(item.at, now), items: [item] });
-    }
-  }
-  return groups;
-}
-
-function kindLabel(item: TeamActivityItem): string {
-  if (item.kind === 'entity' && item.entity_type) {
-    return `Added ${item.entity_type.replace(/_/g, ' ')}`;
-  }
-  return teamActivityKindConfig(item.kind).label;
-}
-
-function FeedRow({
-  item,
-  actor,
-  projectName,
-  now,
-}: {
-  item: TeamActivityItem;
-  actor?: TeamActivityPerson;
-  projectName?: string;
-  now?: number;
-}) {
-  const config = teamActivityKindConfig(item.kind);
-  const Icon = config.icon;
-  // The item names its actor; the people list covers older answers.
-  const actorName = item.actor_name ?? actor?.name ?? 'Unknown member';
-  const actorAvatar = item.actor_avatar_url ?? actor?.avatar_url;
-
+function Time({ iso, now }: { iso: string; now: number }) {
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3 transition-colors hover:bg-sc-bg-surface">
+    <time dateTime={iso} title={formatDateTime(iso)}>
+      {formatActivityTime(iso, now)}
+    </time>
+  );
+}
+
+/** A block of the kind's color down the side, and whatever happened beside it. */
+function Row({ fill, label, children }: { fill: string; label: string; children: ReactNode }) {
+  return (
+    <li className="flex flex-col sm:flex-row">
       <span
-        className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg ${config.chip} ${config.text}`}
-        aria-hidden="true"
+        className={`shrink-0 px-4.5 py-1.5 text-lg font-bold font-wide break-words sm:w-32 sm:py-4 ${fill}`}
       >
-        <Icon width={15} height={15} />
+        {label}
       </span>
-      <div className="min-w-0">
-        <Link
-          href={item.href}
-          className="line-clamp-2 rounded text-sm font-medium break-words text-sc-fg-primary transition-colors hover:text-sc-fg-primary"
-        >
-          {item.title || 'Untitled'}
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-sc-fg-muted">
-          <span className={`font-medium ${config.text}`}>{kindLabel(item)}</span>
-          <span aria-hidden="true" className="text-sc-fg-subtle">
-            ·
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <PersonAvatar size="xs" name={actorName} seed={item.actor_id} avatarUrl={actorAvatar} />
-            <span className="truncate">{actorName}</span>
-            {item.actor_kind === 'service' && (
-              <span
-                title={TEAM_BOT_BADGE.title}
-                className={`shrink-0 rounded px-1 text-xs font-medium ${TEAM_BOT_BADGE.badge}`}
-              >
-                {TEAM_BOT_BADGE.label}
-              </span>
-            )}
-          </span>
-          {projectName && (
-            <span className="inline-flex max-w-[12rem] items-center gap-1 rounded bg-sc-bg-highlight px-1.5 py-0.5 text-xs text-sc-fg-secondary">
-              <Folder width={10} height={10} aria-hidden="true" className="shrink-0" />
-              <span className="truncate">{projectName}</span>
-            </span>
-          )}
-        </div>
-      </div>
-      <time
-        dateTime={item.at}
-        title={formatDateTime(item.at)}
-        className="pt-0.5 text-xs whitespace-nowrap text-sc-fg-muted tabular-nums"
-      >
-        {formatActivityTime(item.at, now)}
-      </time>
+      {children}
     </li>
   );
 }
 
-/** The team's recent work, newest first, one block per day. */
+const ROW_BODY =
+  'flex min-w-0 flex-1 flex-wrap items-start gap-x-8 gap-y-2 bg-sc-bg-elevated px-5.5 py-4 text-left transition-colors duration-100 hover:bg-sc-bg-surface';
+
+interface Actor {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  isBot: boolean;
+}
+
+/** Where it happened, who did it and when. */
+function Facts({
+  actor,
+  where,
+  at,
+  now,
+}: {
+  /** Left out while the feed shows one person. */
+  actor?: Actor;
+  where?: string;
+  at: string;
+  now: number;
+}) {
+  return (
+    <span className="flex min-w-0 flex-[1_1_12rem] items-center gap-3.5">
+      {actor && (
+        <PersonAvatar
+          name={actor.name}
+          seed={actor.id}
+          avatarUrl={actor.avatarUrl}
+          className="self-center"
+        />
+      )}
+      <span className="min-w-0 text-sc-fg-muted">
+        {where && <span className="block font-semibold text-sc-fg-primary">{where}</span>}
+        {actor && (
+          <>
+            <span>{actor.name}</span>
+            {actor.isBot && ' (bot)'}
+            {', '}
+          </>
+        )}
+        <Time iso={at} now={now} />
+      </span>
+    </span>
+  );
+}
+
+/** "Orders", "Orders and Mobile", "Orders and four more". */
+function projectWords(names: string[]): string | undefined {
+  const unique = [...new Set(names)];
+  if (unique.length === 0) return undefined;
+  return unique.length > 2
+    ? inWords([unique[0], `${countWord(unique.length - 1)} more`])
+    : inWords(unique);
+}
+
+interface EntryProps {
+  entry: FeedEntry;
+  actor: Actor;
+  showActor: boolean;
+  projectOf: (item: TeamActivityItem) => string | undefined;
+  now: number;
+}
+
+function SingleRow({ entry, actor, showActor, projectOf, now }: EntryProps) {
+  const [item] = entry.items;
+  const { label, fill } = activityLook(item);
+  return (
+    <Row label={label} fill={fill}>
+      <div className={`relative ${ROW_BODY}`}>
+        <Link
+          href={item.href}
+          className="min-w-0 flex-[3_1_20rem] text-xl leading-snug font-semibold font-wide break-words after:absolute after:inset-0 after:content-['']"
+        >
+          {item.title || 'Untitled'}
+        </Link>
+        <Facts
+          actor={showActor ? actor : undefined}
+          where={projectOf(item)}
+          at={item.at}
+          now={now}
+        />
+      </div>
+    </Row>
+  );
+}
+
+function FoldedRow({ entry, actor, showActor, projectOf, now }: EntryProps) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const { items } = entry;
+  const { label, fill, verb, noun } = activityLook(items[0]);
+  const names = items.map(projectOf).filter((name): name is string => name !== undefined);
+  return (
+    <Row label={label} fill={fill}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen(value => !value)}
+          className={ROW_BODY}
+        >
+          <span className="min-w-0 flex-[3_1_20rem]">
+            <span className="block text-xl leading-snug font-semibold font-wide">
+              {actor.name} {verb} {counted(items.length, noun)}
+            </span>
+            {!open && (
+              <span className="mt-0.5 line-clamp-2 text-sc-fg-muted">
+                {items.map(item => item.title || 'Untitled').join(', ')}
+              </span>
+            )}
+          </span>
+          <span className="flex min-w-0 flex-[1_1_12rem] items-center justify-between gap-4">
+            <Facts
+              actor={showActor ? actor : undefined}
+              where={projectWords(names)}
+              at={items[0].at}
+              now={now}
+            />
+            <ChevronDown
+              width={22}
+              height={22}
+              aria-hidden="true"
+              className={`shrink-0 ${open ? 'rotate-180' : ''}`}
+            />
+          </span>
+        </button>
+        {open && (
+          <ul id={listId} className="flex flex-col gap-1">
+            {items.map(item => (
+              <li key={item.id} className={`relative ${ROW_BODY} py-3!`}>
+                <Link
+                  href={item.href}
+                  className="min-w-0 flex-[3_1_20rem] text-lg leading-snug font-semibold break-words after:absolute after:inset-0 after:content-['']"
+                >
+                  {item.title || 'Untitled'}
+                </Link>
+                <span className="min-w-0 flex-[1_1_12rem] text-sc-fg-muted">
+                  {[projectOf(item)].filter(Boolean).map(name => (
+                    <span key={name}>{name}, </span>
+                  ))}
+                  <Time iso={item.at} now={now} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+function EmptyFeed({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col items-start gap-3 bg-sc-bg-elevated px-6.5 py-9">
+      <p className="text-2xl font-bold font-wide">{title}</p>
+      <p className="max-w-2xl text-lg text-sc-fg-muted">{children}</p>
+    </div>
+  );
+}
+
+/** What everyone has been doing, newest first, one block per day. */
 export function ActivityFeed({
   items,
   people,
@@ -143,115 +235,85 @@ export function ActivityFeed({
   person,
   personScoped,
   onClearPerson,
-  now,
+  now: pinnedNow,
 }: ActivityFeedProps) {
-  const lookFurther = scopedProjectId
-    ? ''
-    : ' Pick one project to look further back in its history.';
-  const groups = useMemo(() => groupByDay(items, now), [items, now]);
+  const clock = useNow();
+  const now = pinnedNow ?? clock;
+  const days = useMemo(() => feedDays(items), [items]);
+
+  // The item names its actor; the people list covers older answers.
+  const actorOf = (item: TeamActivityItem): Actor => ({
+    id: item.actor_id,
+    name: item.actor_name ?? people.get(item.actor_id)?.name ?? 'Someone who left',
+    avatarUrl: item.actor_avatar_url ?? people.get(item.actor_id)?.avatar_url,
+    isBot: item.actor_kind === 'service',
+  });
+  // A project is not in itself.
+  const projectOf = (item: TeamActivityItem) =>
+    item.project_id && item.project_id !== scopedProjectId && item.entity_type !== 'project'
+      ? (item.project_name ?? projectNames[item.project_id])
+      : undefined;
 
   return (
-    <section aria-labelledby="team-activity-feed-heading" className="rounded-xl bg-sc-bg-elevated">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-sc-bg-dark px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sc-bg-highlight">
-            <Activity width={16} height={16} className="text-sc-cyan" aria-hidden="true" />
-          </span>
-          <h2
-            id="team-activity-feed-heading"
-            className="text-base font-semibold text-sc-fg-primary"
-          >
-            Activity
-          </h2>
-          <span className="bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted tabular-nums">
-            {items.length}
-          </span>
-        </div>
-        {person && (
-          <button
-            type="button"
-            onClick={onClearPerson}
-            className="inline-flex max-w-full items-center gap-2 rounded-full bg-fill-magenta py-1 pr-2 pl-1 text-xs font-medium text-fill-ink transition-colors"
-            aria-label={`Show everyone, not only ${person.name}`}
-          >
-            <PersonAvatar
-              size="xs"
-              name={person.name}
-              seed={person.user_id}
-              avatarUrl={person.avatar_url}
-            />
-            <span className="truncate">Only {person.name}</span>
-            <X width={12} height={12} aria-hidden="true" className="shrink-0" />
+    <section aria-labelledby="team-activity-feed-heading">
+      <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1">
+        <h2 id="team-activity-feed-heading" className="text-title">
+          {person ? `what ${person.name} has been doing` : "what everyone's been doing"}
+        </h2>
+        {person ? (
+          <button type="button" onClick={onClearPerson} className={TEXT_LINK}>
+            show everyone
           </button>
+        ) : (
+          items.length > 0 && (
+            <p className="text-lg text-sc-fg-muted">pick a person to see only theirs</p>
+          )
         )}
       </div>
 
-      {items.length === 0 ? (
-        person ? (
-          personScoped ? (
-            <EnhancedEmptyState
-              icon={<Users width={40} height={40} className="text-sc-yellow" />}
-              title={`Nothing from ${person.name} in ${windowPhrase}`}
-              description="Their captures, tasks, decisions, and notes land here as they happen."
-              variant="filtered"
-              actions={[{ label: 'Show everyone', onClick: onClearPerson, variant: 'secondary' }]}
-            />
-          ) : (
-            <EnhancedEmptyState
-              icon={<Users width={40} height={40} className="text-sc-cyan" />}
-              title={`Looking for ${person.name}'s work`}
-              description={`Checking ${windowPhrase} past the team's latest ${TEAM_ACTIVITY_RECENT_LIMIT} updates.`}
-            />
-          )
-        ) : (
-          <EnhancedEmptyState
-            icon={<Activity width={40} height={40} className="text-sc-fg-subtle" />}
-            title={`No team activity in ${windowPhrase}`}
-            description="Captures, tasks, decisions, and notes from everyone on the team show up here as they happen."
-          />
-        )
-      ) : (
-        <div className="divide-y-4 divide-sc-bg-dark">
-          {groups.map(group => (
-            <section key={group.key} aria-label={group.label}>
-              <h3 className="flex items-center justify-between bg-sc-bg-highlight px-4 py-1.5 text-xs font-semibold text-sc-fg-muted">
-                <span>{group.label}</span>
-                <span className="font-medium tabular-nums">{group.items.length}</span>
-              </h3>
-              <ul className="divide-y-4 divide-sc-bg-dark">
-                {group.items.map(item => (
-                  <FeedRow
-                    key={`${item.kind}:${item.id}`}
-                    item={item}
-                    actor={people.get(item.actor_id)}
-                    projectName={
-                      item.project_id && item.project_id !== scopedProjectId
-                        ? (item.project_name ?? projectNames[item.project_id])
-                        : undefined
-                    }
-                    now={now}
-                  />
-                ))}
+      {items.length > 0 ? (
+        <div className="flex flex-col gap-8">
+          {days.map(day => (
+            <section key={day.key} aria-label={formatActivityDay(day.sample, now)}>
+              <h3 className="mb-3 text-xl lowercase">{formatActivityDay(day.sample, now)}</h3>
+              <ul className="flex flex-col gap-1">
+                {day.entries.map(entry => {
+                  const EntryRow = entry.items.length > 1 ? FoldedRow : SingleRow;
+                  return (
+                    <EntryRow
+                      key={entry.key}
+                      entry={entry}
+                      actor={actorOf(entry.items[0])}
+                      showActor={!person}
+                      projectOf={projectOf}
+                      now={now}
+                    />
+                  );
+                })}
               </ul>
             </section>
           ))}
         </div>
+      ) : person && !personScoped ? (
+        <EmptyFeed title={`looking for what ${person.name} did.`}>
+          It isn't in the team's latest {TEAM_ACTIVITY_RECENT_LIMIT}, so Sibyl is checking the rest
+          of {windowPhrase}.
+        </EmptyFeed>
+      ) : person ? (
+        <EmptyFeed title={`nothing from ${person.name} in ${windowPhrase}.`}>
+          What they save and the tasks they finish land here as they happen.
+        </EmptyFeed>
+      ) : (
+        <EmptyFeed title={`nothing in ${windowPhrase}.`}>
+          Decisions, how-tos and finished tasks from everyone on the team land here as they happen.
+        </EmptyFeed>
       )}
 
       {truncated && (!person || (personScoped && items.length > 0)) && (
-        <p className="flex items-start gap-2 border-t-4 border-sc-bg-dark px-4 py-3 text-xs text-sc-fg-muted">
-          <InfoCircle
-            width={14}
-            height={14}
-            aria-hidden="true"
-            className="mt-px shrink-0 text-sc-cyan"
-          />
-          <span>
-            {person
-              ? `Showing the latest ${TEAM_ACTIVITY_RECENT_LIMIT} updates from ${person.name}.`
-              : `Showing the latest ${TEAM_ACTIVITY_RECENT_LIMIT} team updates.`}
-            {lookFurther}
-          </span>
+        <p className="mt-6 text-lg text-sc-fg-muted">
+          That's the latest {TEAM_ACTIVITY_RECENT_LIMIT}
+          {person && ` from ${person.name}`}.
+          {!scopedProjectId && ' Pick one project at the top to look further back.'}
         </p>
       )}
     </section>

@@ -329,11 +329,11 @@ describe('NetContent', () => {
     delete (window as { __pwned?: boolean }).__pwned;
   });
 
-  it('lists channels and shows every channel newest first, read only', async () => {
+  it('lists channels and shows every conversation, latest to speak first, read only', async () => {
     renderNet();
 
     const nav = await screen.findByRole('navigation', { name: 'Channels' });
-    expect(within(nav).getByRole('link', { name: /All channels/ })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: /every conversation/ })).toHaveAttribute(
       'aria-current',
       'page'
     );
@@ -342,14 +342,16 @@ describe('NetContent', () => {
       '/net?channel=%40ada'
     );
 
-    const stream = await screen.findByRole('region', { name: 'All channels' });
+    const stream = await screen.findByRole('region', { name: 'every conversation' });
     const rows = await within(stream).findAllByRole('article');
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
+      // What Ada left in the inbox last, then Grace's thread there, then the
+      // review from its first message to its decision.
+      'Message from Ada Lovelace',
+      'Message from Grace Hopper',
       'Message from Ada Lovelace',
       'Message from Grace Hopper',
       'Decision from Ada Lovelace',
-      'Message from Grace Hopper',
-      'Message from Ada Lovelace',
     ]);
     // Nowhere to type: the page reads, agents write from the CLI.
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -413,11 +415,11 @@ describe('NetContent', () => {
   it('opens a long body collapsed and expands it on request', async () => {
     const { user } = renderNet('channel=%40ada');
 
-    const toggle = await screen.findByRole('button', { name: 'Show all 30 lines' });
+    const toggle = await screen.findByRole('button', { name: 'show all 30 lines' });
     expect(screen.queryByText(/release note item 30/)).toBeNull();
     await user.click(toggle);
     expect(screen.getByText(/release note item 30/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'show less' })).toHaveAttribute(
       'aria-expanded',
       'true'
     );
@@ -427,16 +429,13 @@ describe('NetContent', () => {
     renderNet('channel=%23reviews');
 
     const decision = await screen.findByRole('article', { name: 'Decision from Ada Lovelace' });
-    expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
-      'href',
-      '/net/continuity'
-    );
-    expect(within(decision).getByText('Decision')).toBeInTheDocument();
-    expect(within(decision).getByRole('link', { name: /Saved to memory/ })).toHaveAttribute(
+    expect(within(decision).getByText('decided')).toBeInTheDocument();
+    expect(within(decision).getByRole('link', { name: 'saved to memory' })).toHaveAttribute(
       'href',
       '/memory/captures?id=raw_decision_1'
     );
-    expect(within(decision).getByRole('link', { name: 'gh:acme/app#42' })).toHaveAttribute(
+    const conversation = screen.getByRole('region', { name: 'gh:acme/app#42' });
+    expect(within(conversation).getByRole('link', { name: 'gh:acme/app#42' })).toHaveAttribute(
       'href',
       '/net?channel=%23reviews&thread=gh%3Aacme%2Fapp%2342'
     );
@@ -446,20 +445,20 @@ describe('NetContent', () => {
     ).toBeInTheDocument();
   });
 
-  it('omits Continuity when the selected thread is missing from the channel listing', async () => {
+  it('omits handoffs when the selected thread is missing from the channel listing', async () => {
     renderNet('channel=%40ada&thread=probe%3Arender');
 
     await screen.findByRole('article', { name: /Message from Grace/ });
-    expect(screen.queryByRole('link', { name: 'Continuity' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^handoffs/ })).toBeNull();
   });
 
-  it('reads a thread oldest first with distillation behind a disclosure', async () => {
+  it('reads a thread oldest first with what was saved behind a disclosure', async () => {
     const { user } = renderNet('channel=%23reviews&thread=gh%3Aacme%2Fapp%2342');
-    expect(screen.queryByRole('link', { name: 'Continuity' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^handoffs/ })).toBeNull();
 
     const thread = await screen.findByRole('region', { name: 'gh:acme/app#42' });
     await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
+      expect(screen.getByRole('link', { name: /^handoffs/ })).toHaveAttribute(
         'href',
         '/net/continuity?project_id=project_acme'
       )
@@ -475,11 +474,11 @@ describe('NetContent', () => {
         /3 messages between Ada Lovelace and Grace Hopper over 6 minutes/
       )
     ).toBeInTheDocument();
-    expect(within(thread).getByText('Remembered')).toBeInTheDocument();
+    expect(within(thread).getByText('All of it is in memory.')).toBeInTheDocument();
     expect(await within(thread).findByText('acme/app')).toBeInTheDocument();
 
     expect(within(thread).queryByText(/api key revoked/)).toBeNull();
-    await user.click(within(thread).getByRole('button', { name: 'Details' }));
+    await user.click(within(thread).getByRole('button', { name: 'details' }));
     expect(within(thread).getByText('u-grace: api key revoked')).toBeInTheDocument();
 
     const feedRequest = requests('/api/net/feed').at(-1);
@@ -497,18 +496,15 @@ describe('NetContent', () => {
       await screen.findByRole('article', { name: 'Decision from Ada Lovelace' })
     ).toBeVisible();
     expect(screen.queryByText(/listening/i)).toBeNull();
-    expect(screen.queryByText(/reading this channel/)).toBeNull();
   });
 
   it('says plainly when no agent is listening', async () => {
     renderNet('channel=%23reviews');
 
-    expect(
-      await screen.findByText('No agent is reading this channel right now.')
-    ).toBeInTheDocument();
+    expect(await screen.findByText('No agent is listening here right now.')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Channels' });
     expect(within(nav).queryByText(/listening/)).toBeNull();
-    expect(screen.getByText('listening', { selector: 'dt' }).nextSibling).toHaveTextContent('0');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('quiet right now.');
   });
 
   it('shows who is listening and who posted, counting readers of every channel', async () => {
@@ -529,13 +525,12 @@ describe('NetContent', () => {
 
     const stream = screen.getByRole('region', { name: '#reviews' });
     const header = stream.querySelector('header') as HTMLElement;
-    const listening = within(header).getByText('Listening').nextElementSibling as HTMLElement;
+    const listening = within(header).getByText('listening now').closest('div') as HTMLElement;
     expect(within(listening).getByText('Grace Hopper')).toBeInTheDocument();
     expect(within(listening).getByText('herald')).toBeInTheDocument();
-    const posted = within(header).getByText('Posted in the last hour')
-      .nextElementSibling as HTMLElement;
-    expect(within(posted).getByText('claude-code')).toBeInTheDocument();
-    expect(screen.getByText('listening', { selector: 'dt' })).toBeInTheDocument();
+    const talked = within(header).getByText('talked in the last hour').closest('div');
+    expect(within(talked as HTMLElement).getByText('claude-code')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one agent talking.');
     // No status vocabulary and no plumbing.
     expect(document.body.textContent).not.toMatch(/online|away|session-/i);
   });
@@ -545,35 +540,32 @@ describe('NetContent', () => {
     renderNet('channel=%23reviews&thread=gh%3Aacme%2Fapp%2342');
 
     const thread = await screen.findByRole('region', { name: 'gh:acme/app#42' });
-    expect(await within(thread).findByText('Listening')).toBeInTheDocument();
-    expect(within(thread).getByText('Posted in the last hour')).toBeInTheDocument();
+    expect(await within(thread).findByText('listening now')).toBeInTheDocument();
+    expect(within(thread).getByText('talked in the last hour')).toBeInTheDocument();
   });
 
-  it('folds a run of repeats into one quiet row that expands to each message', async () => {
+  it('folds a run of repeats into one row that expands to each message', async () => {
     const { user } = renderNet('channel=%40grace');
 
     const stream = await screen.findByRole('region', { name: '@grace' });
     const rows = await within(stream).findAllByRole('article');
-    // Newest first: Ada once more, Grace cutting in, then Ada's six folded.
+    // Ada's six folded, Grace cutting in, then Ada once more.
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
-      'Message from Ada Lovelace',
-      'Message from Grace Hopper',
       'Ada Lovelace repeated a message 6 times',
+      'Message from Grace Hopper',
+      'Message from Ada Lovelace',
     ]);
-    const run = rows[2];
-    expect(within(run).getByText('×6')).toBeInTheDocument();
-    expect(within(run).getByText('Same message 6 times in 5 seconds')).toBeInTheDocument();
+    const run = rows[0];
+    expect(within(run).getByText('said 6 times in 5 seconds')).toBeInTheDocument();
     expect(within(run).getAllByText(/Deploy check still red/)).toHaveLength(1);
 
-    await user.click(within(run).getByRole('button', { name: 'Show each' }));
+    await user.click(within(run).getByRole('button', { name: 'show each one' }));
     const each = within(run).getByRole('list', { name: '6 messages from Ada Lovelace' });
     expect(within(each).getAllByRole('listitem')).toHaveLength(6);
-    expect(within(run).getByRole('button', { name: 'Fold' })).toHaveAttribute(
+    expect(within(run).getByRole('button', { name: 'fold them' })).toHaveAttribute(
       'aria-expanded',
       'true'
     );
-    // The day still counts every message.
-    expect(within(stream).getByRole('heading', { name: /8$/ })).toBeInTheDocument();
   });
 
   it('shows a spoofed thread key, name and agent as written, marks and all', async () => {
@@ -605,17 +597,55 @@ describe('NetContent', () => {
 
     // The thread list folds past eight; its toggle says whether it is open.
     const nav = screen.getByRole('navigation', { name: 'Channels' });
-    const more = await within(nav).findByRole('button', { name: /Show .* more thread/ });
+    const more = await within(nav).findByRole('button', { name: /^show \d+ more$/ });
     expect(more).toHaveAttribute('aria-expanded', 'false');
     expect(within(nav).getByRole('link', { name: /emca:hg/ })).toHaveAttribute(
       'title',
       '[RLO]24#ppa/emca:hg'
     );
     await user.click(more);
-    expect(within(nav).getByRole('button', { name: 'Show fewer threads' })).toHaveAttribute(
+    expect(within(nav).getByRole('button', { name: 'show fewer threads' })).toHaveAttribute(
       'aria-expanded',
       'true'
     );
+  });
+
+  it('shows the end of a long thread in a list, with the way to its start', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/net/channels') return json(CHANNELS);
+      if (url.pathname === '/api/net/feed')
+        return json(
+          feed([
+            ...Array.from({ length: 9 }, (_, n) =>
+              message({
+                thread: 'gh:acme/app#42',
+                body: `step ${n + 1}`,
+                created_at: `2026-11-05T10:0${n}:00Z`,
+              })
+            ),
+            ...Array.from({ length: 9 }, (_, n) =>
+              message({ body: `aside ${n + 1}`, created_at: `2026-11-05T10:1${n}:00Z` })
+            ),
+          ])
+        );
+      if (url.pathname === '/api/auth/me') return json(NO_ORG_ME);
+      if (url.pathname === '/api/net/threads') return json({ threads: [] });
+      return json({ detail: 'Not Found' }, 404);
+    });
+    renderNet('channel=%23reviews');
+
+    const thread = await screen.findByRole('region', { name: 'gh:acme/app#42' });
+    expect(within(thread).getByText('step 9')).toBeInTheDocument();
+    expect(within(thread).queryByText('step 1')).toBeNull();
+    expect(within(thread).getByRole('link', { name: 'read it from the start' })).toHaveAttribute(
+      'href',
+      '/net?channel=%23reviews&thread=gh%3Aacme%2Fapp%2342'
+    );
+    // Nothing else opens what was said outside a thread, so it is all here.
+    const outside = screen.getByRole('region', { name: 'outside a thread' });
+    expect(within(outside).getAllByRole('article')).toHaveLength(9);
+    expect(within(outside).queryByRole('link', { name: /from the start/ })).toBeNull();
   });
 
   it('reads a channel named in any case as the lowercase channel it is', async () => {
@@ -678,11 +708,20 @@ describe('NetContent', () => {
       preferences = { net_inbox_seen: { 'org-1:@ada': '2026-11-05T10:08:00Z' } };
       renderNet();
 
-      expect(await screen.findByRole('region', { name: 'All channels' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'every conversation' })).toBeInTheDocument();
       const nav = screen.getByRole('navigation', { name: 'Channels' });
-      const yours = within(nav).getByRole('link', { name: /Your inbox/ });
+      const yours = within(nav).getByRole('link', { name: /your inbox/ });
       expect(yours).toHaveAttribute('href', '/net?channel=%40ada');
       expect(within(yours).queryByText(/new$/)).toBeNull();
+      expect(navigation.router.replace).not.toHaveBeenCalled();
+    });
+
+    it('stays on every conversation when the address asks for it', async () => {
+      renderNet('all=1');
+
+      expect(await screen.findByRole('region', { name: 'every conversation' })).toBeInTheDocument();
+      const nav = screen.getByRole('navigation', { name: 'Channels' });
+      expect(await within(nav).findByText('1 new')).toBeInTheDocument();
       expect(navigation.router.replace).not.toHaveBeenCalled();
     });
 
@@ -692,9 +731,9 @@ describe('NetContent', () => {
 
       const nav = await screen.findByRole('navigation', { name: 'Channels' });
       const links = within(nav).getAllByRole('link');
-      expect(links[0]).toHaveTextContent('Your inbox');
+      expect(links[0]).toHaveTextContent('your inbox');
       expect(links[0]).toHaveTextContent('nothing yet');
-      expect(await screen.findByText('Nothing in your inbox yet')).toBeInTheDocument();
+      expect(await screen.findByText('nothing in your inbox yet.')).toBeInTheDocument();
       expect(screen.getByText(/sibyl net post @hedy/)).toBeInTheDocument();
     });
 
@@ -712,7 +751,7 @@ describe('NetContent', () => {
       renderNet('channel=%40ada');
 
       expect(
-        await screen.findByRole('heading', { level: 2, name: /Your inbox/ })
+        await screen.findByRole('heading', { level: 2, name: 'your inbox' })
       ).toBeInTheDocument();
       await waitFor(() =>
         expect(preferenceWrites.at(-1)).toEqual({
@@ -724,14 +763,13 @@ describe('NetContent', () => {
       );
     });
 
-    it("shows each author's handle beside their name, linking to their inbox", async () => {
+    it("opens an author's inbox from their name", async () => {
       renderNet('channel=%23reviews');
 
       const row = await screen.findByRole('article', { name: 'Decision from Ada Lovelace' });
-      expect(await within(row).findByRole('link', { name: '@ada' })).toHaveAttribute(
-        'href',
-        '/net?channel=%40ada'
-      );
+      const name = await within(row).findByRole('link', { name: 'Ada Lovelace' });
+      expect(name).toHaveAttribute('href', '/net?channel=%40ada');
+      expect(name).toHaveAttribute('title', 'Their inbox: agents reach them at @ada');
     });
 
     it("turns @me in a shared link into the reader's own inbox", async () => {
@@ -748,9 +786,9 @@ describe('NetContent', () => {
   it('gives a viewer with no active organization no inbox, and every channel', async () => {
     renderNet();
 
-    expect(await screen.findByRole('region', { name: 'All channels' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'every conversation' })).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Channels' });
-    expect(within(nav).queryByText('Your inbox')).toBeNull();
+    expect(within(nav).queryByText('your inbox')).toBeNull();
     expect(navigation.router.replace).not.toHaveBeenCalled();
   });
 
@@ -766,21 +804,17 @@ describe('NetContent', () => {
 
     const row = await screen.findByRole('article', { name: 'Decision from Ada Lovelace' });
     await waitFor(() => expect(requests('/api/net/directory').length).toBeGreaterThan(0));
-    expect(within(row).queryByRole('link', { name: '@ada' })).toBeNull();
+    expect(within(row).queryByRole('link', { name: 'Ada Lovelace' })).toBeNull();
     // The viewer's own inbox comes from /auth/me, so it still leads the list.
     const nav = screen.getByRole('navigation', { name: 'Channels' });
-    expect(within(nav).getAllByRole('link')[0]).toHaveTextContent('Your inbox');
+    expect(within(nav).getAllByRole('link')[0]).toHaveTextContent('your inbox');
   });
 
   it('teaches the CLI when the organization has no traffic', async () => {
     channels = { channels: [] };
     renderNet();
 
-    expect(await screen.findByText('No agent traffic yet')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Continuity' })).toHaveAttribute(
-      'href',
-      '/net/continuity'
-    );
+    expect(await screen.findByText('start the first conversation.')).toBeInTheDocument();
     expect(screen.getByText(/sibyl net post @ada/)).toBeInTheDocument();
     expect(screen.getByText('sibyl net watch -c @ada')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Channels' })).toBeNull();
@@ -789,7 +823,7 @@ describe('NetContent', () => {
   it('teaches the CLI in a channel nobody has posted to', async () => {
     renderNet('channel=%40bob');
 
-    expect(await screen.findByText('Nothing in @bob yet')).toBeInTheDocument();
+    expect(await screen.findByText('nothing in @bob yet.')).toBeInTheDocument();
     expect(screen.getByText(/sibyl net post @bob/)).toBeInTheDocument();
   });
 });
