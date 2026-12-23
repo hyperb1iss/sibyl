@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/sibyl-logo.png" alt="Sibyl" width="400">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/sibyl-logo-dark.svg">
+    <img src="docs/public/brand/sibyl-logo-light.svg" alt="Sibyl" width="400">
+  </picture>
 </p>
 
 <p align="center">

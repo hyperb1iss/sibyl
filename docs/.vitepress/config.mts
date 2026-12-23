@@ -33,7 +33,7 @@ export default defineConfig({
   ],
 
   head: [
-    ["meta", { name: "theme-color", content: "#e135ff" }],
+    ["meta", { name: "theme-color", content: "#07050d" }],
     ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:site_name", content: "Sibyl" }],
     ["meta", { property: "og:title", content: SOCIAL_TITLE }],
@@ -48,7 +48,7 @@ export default defineConfig({
     ["meta", { name: "twitter:description", content: SOCIAL_DESCRIPTION }],
     ["meta", { name: "twitter:image", content: SOCIAL_IMAGE }],
     ["meta", { name: "twitter:image:alt", content: SOCIAL_IMAGE_ALT }],
-    ["link", { rel: "icon", type: "image/png", href: "/sibyl/favicon.png" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/sibyl/brand/favicon.svg" }],
   ],
 
   // og:url has to name the page being shared, so it is set per page rather than in `head`.
@@ -59,7 +59,11 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: "/sibyl-logo.png",
+    logo: {
+      light: "/brand/sibyl-logo-light.svg",
+      dark: "/brand/sibyl-logo-dark.svg",
+      alt: "Sibyl",
+    },
     siteTitle: false,
 
     nav: [
