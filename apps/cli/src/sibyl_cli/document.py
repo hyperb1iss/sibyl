@@ -94,7 +94,9 @@ async def _resolve_target_project(client: Any, project: str | None) -> str:
 
 @docs_app.command("add")
 def add_document_source(
-    source: Annotated[str, typer.Argument(help="File, directory or URL, or '-' for text on stdin")],
+    source: Annotated[
+        str, typer.Argument(help="URL, '-' for text on stdin, or a path that the server can read")
+    ],
     title: Annotated[
         str | None, typer.Option("--title", "-t", help="Document title, for text on stdin")
     ] = None,
@@ -119,7 +121,7 @@ def add_document_source(
     ] = None,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Import a document: a file, a directory, a URL, or text on stdin."""
+    """Import a web page, text on stdin, or a file or directory on the server."""
 
     @run_async
     async def _run() -> None:

@@ -161,7 +161,7 @@ The server's administrator can read its log with `sibyl logs tail -l error`.
 | `sibyl export memory`                        | Writes a project's memories to files you can grep                                                                                                      |
 | `sibyl publish report.md --title "<title>"`  | Publishes a page with a link, private unless `--visibility org`                                                                                        |
 | `sibyl ingest memories`                      | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start, if `sibyl setup` installed the hook |
-| `sibyl docs add <file-or-url>`               | Imports a document, or text with `-`                                                                                                                   |
+| `sibyl docs add <url>`                       | Imports a web page. For a local file: `sibyl docs add - --title "<title>" < <file>`                                                                    |
 | `sibyl crawl add <url>`, `crawl ingest <id>` | Registers a website, then crawls it                                                                                                                    |
 | `sibyl explore related <id>`                 | Shows what an entity is linked to                                                                                                                      |
 | `sibyl entity history <id>`                  | Shows how an entity changed over time                                                                                                                  |
