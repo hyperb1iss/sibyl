@@ -23,10 +23,11 @@ from sibyl_core.services.content_raw_persistence import (
 
 
 class _Provider:
-    """Embeds instantly, or hangs for `delay` seconds first."""
+    """Embeds instantly, hangs for `delay` seconds first, or raises `error`."""
 
-    def __init__(self, *, delay: float = 0.0) -> None:
+    def __init__(self, *, delay: float = 0.0, error: Exception | None = None) -> None:
         self.delay = delay
+        self.error = error
         self.calls = 0
         self.metadata = EmbeddingMetadata(
             provider="openai",
@@ -40,6 +41,8 @@ class _Provider:
         self.calls += 1
         if self.delay:
             await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
         return [[0.5, 0.5] for _ in texts]
 
 
@@ -67,6 +70,22 @@ async def test_a_slow_provider_stores_the_raw_memory_without_a_vector() -> None:
     assert time.perf_counter() - started < 1.0, "the write path must not wait on the provider"
     assert provider.calls == 1
     assert stored.embedding is None
+    assert "embedding_metadata" not in stored.metadata
+
+
+@pytest.mark.asyncio
+async def test_a_refusing_provider_stores_raw_memories_without_a_vector() -> None:
+    """A wrong key, a rate limit or an outage must not cost anyone a memory."""
+    provider = _Provider(error=RuntimeError("401: incorrect API key"))
+
+    stored = await _raw_memory_with_embedding(_memory("raw-one"), provider, timeout_seconds=1.0)
+    batch = await _raw_memories_with_embeddings(
+        [_memory("raw-a"), _memory("raw-b")], provider, timeout_seconds=1.0
+    )
+
+    assert provider.calls == 2
+    assert [memory.id for memory in [stored, *batch]] == ["raw-one", "raw-a", "raw-b"]
+    assert all(memory.embedding is None for memory in [stored, *batch])
     assert "embedding_metadata" not in stored.metadata
 
 

@@ -1001,7 +1001,9 @@ async def _embed_isolating(memories: list[RawMemory], run: _Pass) -> _Embedded:
             outcome.unattempted.extend(batch)
             break
         try:
-            embedded = await run.provider_call(_raw_memories_with_embeddings(batch, run.provider))
+            embedded = await run.provider_call(
+                _raw_memories_with_embeddings(batch, run.provider, raise_failures=True)
+            )
         except Exception as exc:
             verdict = await _judge_failure(exc, batch, run)
             if verdict == _SPLIT:

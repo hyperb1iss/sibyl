@@ -261,15 +261,18 @@ async def _embed_raw_texts(
     texts: Sequence[str],
     *,
     timeout_seconds: float | None,
+    raise_failures: bool = False,
 ) -> list[list[float]] | None:
-    """Embed raw capture text, or return None when the provider ran past its budget.
+    """Embed raw capture text, or return None when the provider gives no vectors.
 
     The graph write path bounds its provider call; the raw path held the
     request, the idempotency lease and a content socket for as long as the
     provider felt like taking (the SDK default is minutes). A capture stored
     without a vector is still lexically searchable and is exactly what the
-    embedding repair sweep walks, so a timeout degrades to that instead of
-    failing the remember.
+    embedding repair sweep walks, so a provider that is slow, unreachable or
+    refuses the key degrades to that instead of failing the remember. The sweep
+    itself passes ``raise_failures``, because it reads the error to tell a row
+    the provider rejects from a provider that is down.
     """
     started = time.perf_counter()
     try:
@@ -279,14 +282,17 @@ async def _embed_raw_texts(
                 timeout=timeout_seconds,
             )
         return await embedding_provider.embed_texts(texts, input_kind="document")
-    except TimeoutError:
+    except Exception as exc:
+        if raise_failures:
+            raise
         log.warning(
-            "raw_memory_embedding_timeout",
+            "raw_memory_embedding_failed",
             provider=embedding_provider.metadata.provider,
             model=embedding_provider.metadata.model,
             items=len(texts),
             timeout_seconds=timeout_seconds,
             elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+            error_type=type(exc).__name__,
         )
         return None
 
@@ -332,6 +338,7 @@ async def _raw_memories_with_embeddings(
     embedding_provider: EmbeddingProvider | None,
     *,
     timeout_seconds: float | None = None,
+    raise_failures: bool = False,
 ) -> list[RawMemory]:
     if embedding_provider is None:
         return list(memories)
@@ -353,6 +360,7 @@ async def _raw_memories_with_embeddings(
             for memory in pending
         ],
         timeout_seconds=timeout_seconds,
+        raise_failures=raise_failures,
     )
     if embeddings is None:
         return list(memories)

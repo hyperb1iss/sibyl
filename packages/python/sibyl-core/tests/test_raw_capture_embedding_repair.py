@@ -126,12 +126,12 @@ async def test_repair_leaves_a_row_that_moved_under_it_pending(content_store, mo
     memory = await remember(org, "moving")
     embed = repair_module._raw_memories_with_embeddings
 
-    async def embed_after_a_concurrent_write(memories, embedding_provider):
+    async def embed_after_a_concurrent_write(memories, embedding_provider, **options):
         async with content_client.surreal_content_client() as client:
             await client.execute_query(
                 "UPDATE raw_captures SET revision = revision + 1 WHERE uuid = $id;", id=memory.id
             )
-        return await embed(memories, embedding_provider)
+        return await embed(memories, embedding_provider, **options)
 
     monkeypatch.setattr(
         repair_module, "_raw_memories_with_embeddings", embed_after_a_concurrent_write
