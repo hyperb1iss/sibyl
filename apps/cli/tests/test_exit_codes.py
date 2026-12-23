@@ -311,6 +311,24 @@ def test_crawl_link_graph_agrees_across_renderers_on_an_error(json_flag: list[st
     assert result.exit_code == 1
 
 
+def test_a_crawl_link_dry_run_says_how_much_is_left() -> None:
+    """One run takes ten batches of a source, so its own count is not the backlog."""
+    from sibyl_cli import crawl
+
+    plan = {
+        "status": "dry_run",
+        "sources_processed": ["Docs"],
+        "chunks_processed": 500,
+        "chunks_remaining": 2000,
+    }
+
+    with patch("sibyl_cli.crawl.get_client", return_value=_client(link_graph=plan)):
+        result = CliRunner().invoke(crawl.app, ["link-graph", "--dry-run"])
+
+    assert result.exit_code == 0
+    assert "500 of 2000 chunks" in result.output
+
+
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
 def test_crawl_link_graph_exits_zero_when_it_completes(json_flag: list[str]) -> None:
     from sibyl_cli import crawl
@@ -651,6 +669,32 @@ def test_an_unknown_context_never_inherits_the_active_tls_setting(
 
     with pytest.raises(config_store.UnknownContextError):
         SibylClient(context_name="stagingg")
+
+
+@pytest.mark.parametrize("json_flag", [[], ["--json"]])
+@pytest.mark.parametrize(
+    ("status", "strict", "exit_code"),
+    [("gaps", ["--strict"], 1), ("pass", ["--strict"], 0), ("gaps", [], 0)],
+)
+def test_a_strict_synthesis_draft_fails_on_gaps(
+    status: str, strict: list[str], exit_code: int, json_flag: list[str]
+) -> None:
+    """It reports a verdict AND a failure, so a script can stop on one."""
+    draft = {"verification": {"status": status, "gap_count": 3, "gaps": []}}
+
+    with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=draft)):
+        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", *strict, *json_flag])
+
+    assert result.exit_code == exit_code
+
+
+@pytest.mark.parametrize("flag", ["--save", "--strict"])
+def test_a_synthesis_outline_refuses_what_it_cannot_do(flag: str) -> None:
+    with patch("sibyl_cli.synthesis.get_client") as get_client:
+        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", "--outline", flag])
+
+    assert result.exit_code == 1
+    get_client.assert_not_called()
 
 
 def test_setup_reports_failure_when_hooks_cannot_be_configured(

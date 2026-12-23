@@ -274,13 +274,15 @@ async def _load_raw_memory(client: Any, reference: str) -> dict[str, object]:
     return cast("dict[str, object]", (await client.memory_blame(raw_id))["source"])
 
 
-async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[str, object]]:
+async def _load_show_reference(
+    client: Any, reference: str, entity_type: str | None = None
+) -> tuple[str, dict[str, object]]:
     if is_raw_memory_reference(reference):
         return "raw_memory", await _load_raw_memory(client, reference)
 
     entity_error: SibylClientError | None = None
     try:
-        resolved_id = await resolve_id_prefix(client, reference)
+        resolved_id = await resolve_id_prefix(client, reference, entity_type=entity_type)
         entity = await client.get_entity(resolved_id)
         return "entity", cast("dict[str, object]", entity)
     except SibylClientError as e:
@@ -297,18 +299,12 @@ async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[s
         raise
 
 
-@app.command("show", rich_help_panel=MEMORY)
-def show_reference(
-    reference: Annotated[str, typer.Argument(help="Entity or raw memory ID")],
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show one memory, task or other entity by ID."""
-
+def _show_reference(reference: str, *, json_out: bool, entity_type: str | None = None) -> None:
     @run_async
     async def _show() -> None:
         try:
             async with get_client() as client:
-                kind, data = await _load_show_reference(client, reference)
+                kind, data = await _load_show_reference(client, reference, entity_type)
                 if json_out:
                     print_json(data)
                     return
@@ -327,8 +323,23 @@ def show_reference(
     _show()
 
 
-# Agents type this one constantly; it is `show`, and help lists only that.
-task_app.command("show", hidden=True)(show_reference)
+@app.command("show", rich_help_panel=MEMORY)
+def show_reference(
+    reference: Annotated[str, typer.Argument(help="Entity or raw memory ID")],
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
+) -> None:
+    """Show one memory, task or other entity by ID."""
+    _show_reference(reference, json_out=json_out)
+
+
+# Agents type this one constantly. Help lists only `show`.
+@task_app.command("show", hidden=True)
+def show_task(
+    reference: Annotated[str, typer.Argument(help="Task ID")],
+    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
+) -> None:
+    """Show one task by ID."""
+    _show_reference(reference, json_out=json_out, entity_type="task")
 
 
 def _print_version_lines(data: dict[str, object]) -> None:

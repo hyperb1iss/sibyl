@@ -242,11 +242,15 @@ def link_graph(
         if status == "dry_run":
             sources_processed = response.get("sources_processed", [])
             chunks = response.get("chunks_processed", 0)
+            waiting = response.get("chunks_remaining", chunks)
             for src in sources_processed:
                 console.print(
                     f"Would process chunks from [{NEON_CYAN}]{escape(str(src))}[/{NEON_CYAN}]"
                 )
-            console.print(f"\nTotal: [{CORAL}]{chunks}[/{CORAL}] chunks")
+            console.print(
+                f"\nThis run: [{CORAL}]{chunks}[/{CORAL}] of "
+                f"[{CORAL}]{waiting}[/{CORAL}] chunks not linked yet"
+            )
             return
 
         if status == "no_chunks":

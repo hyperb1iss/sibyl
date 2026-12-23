@@ -1,5 +1,6 @@
 """Tests that packaged CLI assets stay in sync with repo-local sources."""
 
+import ast
 import re
 import shlex
 from pathlib import Path
@@ -10,6 +11,7 @@ import yaml
 from typer._click import exceptions as click_errors
 
 from sibyl_cli.main import app
+from sibyl_cli.root_group import MOVED
 from sibyl_cli.skill import SKILL_PACKS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -193,6 +195,32 @@ def test_agent_guidance_only_teaches_commands_that_exist(path: Path) -> None:
 
     assert len(taught) >= 5
     assert [problem for command in taught if (problem := _problem(command))] == []
+
+
+def _commands_the_end_to_end_tests_run() -> list[str]:
+    """Those tests need a running server, so a pull request does not run them."""
+    commands = []
+    for path in sorted((REPO_ROOT / "apps/e2e/tests").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "run":
+                arguments = node.args
+            elif isinstance(node, ast.List):
+                arguments = node.elts
+            else:
+                continue
+            words = [str(getattr(item, "value", "VALUE")) for item in arguments]
+            if words and (words[0] in _ROOT.commands or words[0] in MOVED):
+                commands.append(shlex.join(["sibyl", *words]))
+    return commands
+
+
+def test_the_end_to_end_tests_only_run_commands_that_exist() -> None:
+    commands = _commands_the_end_to_end_tests_run()
+
+    assert len(commands) >= 30
+    problems = [problem for command in commands if (problem := _problem(command))]
+    # A starred argument is one word here and may be several options there.
+    assert [problem for problem in problems if ": no " in problem] == []
 
 
 def test_a_command_that_does_not_exist_is_caught() -> None:

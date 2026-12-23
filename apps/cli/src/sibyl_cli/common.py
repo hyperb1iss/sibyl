@@ -336,7 +336,7 @@ _pending_writes_reported = False
 def mark_pending_writes_reported() -> None:
     """Claim the queue report for a command that already made it.
 
-    `sibyl health`, `sibyl doctor`, `pending-writes list` and `flush` all render
+    `sibyl health`, `sibyl doctor`, `pending-writes list` and `retry` all render
     the queue themselves, so the end-of-command notice would repeat them
     verbatim. `discard` deliberately does not claim it, because it can leave the
     queue untouched and the notice is then the only thing that says so.

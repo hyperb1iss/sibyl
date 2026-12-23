@@ -18,7 +18,7 @@ def _is_full_uuid(value: str) -> bool:
 
 def _is_full_prefixed_id(value: str, entity_type: str | None) -> bool:
     if not entity_type:
-        return "_" in value and len(value) >= 12
+        return "_" in value and len(value.rpartition("_")[2]) >= 12
     return value.startswith(f"{entity_type}_") and len(value) >= len(entity_type) + 13
 
 

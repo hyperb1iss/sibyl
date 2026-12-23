@@ -286,7 +286,7 @@ def test_a_marked_decision_is_recallable_by_its_author_only(
             "post",
             "#reviews",
             "--decision",
-            "--all-projects",
+            "--no-project",
             "-t",
             "gh:acme/app#42",
             statement,

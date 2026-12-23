@@ -111,3 +111,21 @@ async def test_a_graph_id_without_an_original_says_what_to_do(
         await resolve_raw_memory_id_prefix(_graph_memory(metadata), GRAPH_ID)
 
     assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shortened", ["task_1234567", "error_pattern_123456"])
+async def test_a_shortened_graph_id_is_looked_up_even_when_it_is_long(shortened: str) -> None:
+    client = MagicMock()
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": f"{shortened}89abc"}]})
+
+    assert await resolve_id_prefix(client, shortened) == f"{shortened}89abc"
+
+
+@pytest.mark.asyncio
+async def test_a_whole_graph_id_is_not_looked_up() -> None:
+    client = MagicMock()
+    client.resolve_id_prefix = AsyncMock()
+
+    assert await resolve_id_prefix(client, "error_pattern_123456789abc")
+    client.resolve_id_prefix.assert_not_awaited()

@@ -352,7 +352,7 @@ def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
 def _resolve_pending_write(write_id: str | None, outcome: PendingMetric | None) -> None:
     """Drop a buffered write from the queue and record why it left.
 
-    A replay is accounted by the flush command that drives it, so it resolves
+    A replay is accounted by the `retry` command that drives it, so it resolves
     with no outcome of its own here.
     """
     if write_id is None:

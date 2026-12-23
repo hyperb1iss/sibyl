@@ -40,7 +40,9 @@ def _parse_section_specs(value: str | None) -> list[dict[str, object]]:
 def _sources(value: str | None) -> dict[str, list[str]]:
     """The request lists sources by kind, which an ID already says."""
     ids = command_support.parse_csv_ids(value)
-    kinds = {kind: [i for i in ids if i.startswith(f"{kind}_")] for kind in _SOURCE_KINDS}
+    kinds = {
+        kind: [i for i in ids if i.startswith((f"{kind}_", f"{kind}:"))] for kind in _SOURCE_KINDS
+    }
     named = {f"{kind}_ids": found for kind, found in kinds.items()}
     known = {source_id for found in kinds.values() for source_id in found}
     return {**named, "entity_ids": [i for i in ids if i not in known]}
@@ -71,6 +73,9 @@ def draft_document(
     outline: bool = typer.Option(
         False, "--outline", help="Only list the sections and the sources of each"
     ),
+    strict: bool = typer.Option(
+        False, "--strict", help="Exit 1 when a section has no source or a doubtful one"
+    ),
     save: bool = typer.Option(False, "--save", help="Save the draft as a memory"),
     memory_scope: str = typer.Option("private", "--scope", help="With --save, who can read it"),
     scope_key: str | None = typer.Option(None, "--scope-key", help="With --save, the scope's key"),
@@ -78,8 +83,8 @@ def draft_document(
     json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Write a document from stored memories, with a source for each part."""
-    if outline and save:
-        error("--outline has nothing to save")
+    if outline and (save or strict):
+        error("--outline only lists the sections: leave out --save and --strict")
         raise typer.Exit(1)
     options: dict[str, Any] = {
         "goal": goal,
@@ -113,16 +118,18 @@ def draft_document(
             handle_client_error(e)
             return
         artifact = cast("dict[str, object]", data.get("artifact") or {})
+        verification = cast("dict[str, object]", data.get("verification") or {})
+        verified = not strict or verification.get("status") == "pass"
         saved = not save or bool(artifact.get("remembered_memory_id"))
         if json_output:
-            print_json_result(data, succeeded=saved)
+            print_json_result(data, succeeded=saved and verified)
         elif outline:
             print_synthesis_plan(cast("dict[str, object]", data))
         else:
             print_synthesis_draft(cast("dict[str, object]", data))
             if save:
                 print_synthesis_saved(cast("dict[str, object]", data))
-            if not saved:
+            if not (saved and verified):
                 raise typer.Exit(1)
 
     run_draft()

@@ -282,18 +282,17 @@ def link_project(
         context_name = client.context_name
         try:
             projects = await list_accessible_projects(client)
-            if reference:
-                project_id = await resolve_project_reference(client, reference)
-                matches = matching_project_refs(projects, project_id)
-                if not matches:
-                    raise ValueError(f"Project not found: {reference}")
-            else:
-                matches = [
-                    item for item in projects if project_matches_path_hint(item, target_path)
-                ]
-                if len(matches) != 1:
-                    found = "More than one project matches" if matches else "No project matches"
-                    raise ValueError(f"{found} this directory. Name one")
+            wanted = f"'{reference}'" if reference else "this directory"
+            matches = (
+                matching_project_refs(projects, reference)
+                if reference
+                else [item for item in projects if project_matches_path_hint(item, target_path)]
+            )
+            if not matches:
+                raise ValueError(f"No project matches {wanted}")
+            if len(matches) > 1:
+                ids = ", ".join(str(item["id"]) for item in matches[:5])
+                raise ValueError(f"More than one project matches {wanted}: {ids}")
         except (SibylClientError, ValueError) as exc:
             error(escape(str(exc)))
             notice("List them with: sibyl project list")

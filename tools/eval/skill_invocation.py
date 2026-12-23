@@ -114,7 +114,7 @@ def extract_sibyl_verb(command: str) -> str | None:
     """Return the sibyl verb invoked by a bash command, or None.
 
     Handles both single-word verbs (`sibyl context`) and the multi-word verbs
-    listed in MULTI_WORD_VERBS (`sibyl task list`, `sibyl project show`).
+    listed in MULTI_WORD_VERBS (`sibyl task list`, `sibyl project list`).
     """
     tokens = command.lstrip().split()
     if len(tokens) < 2 or tokens[0] != "sibyl":

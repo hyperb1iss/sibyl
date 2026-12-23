@@ -136,6 +136,21 @@ class TestEpicUpdateMetadata:
         assert call_kwargs.kwargs["metadata"]["status"] == "completed"
         assert call_kwargs.kwargs["metadata"]["learnings"] == "Key insight"
 
+    @patch("sibyl_cli.epic.get_client")
+    def test_an_epic_is_archived_with_its_reason(self, mock_get_client: MagicMock) -> None:
+        mock_client = MagicMock()
+        mock_client.update_entity = AsyncMock(return_value={"id": "epic_123456789abc"})
+        mock_get_client.return_value = mock_client
+
+        from typer.testing import CliRunner
+
+        arguments = ["--status", "archived", "--learnings", "Replaced by SSO"]
+        result = CliRunner().invoke(epic.app, ["update", "epic_123456789abc", *arguments])
+
+        assert result.exit_code == 0
+        metadata = mock_client.update_entity.await_args.kwargs["metadata"]
+        assert metadata == {"status": "archived", "learnings": "Replaced by SSO"}
+
 
 class TestEpicIdValidation:
     """Test epic ID validation."""

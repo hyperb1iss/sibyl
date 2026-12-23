@@ -192,19 +192,16 @@ class CLIRunner:
         title: str,
         content: str,
         kind: str = "pattern",
-        domain: str | None = None,
         tags: str | None = None,
         wait_searchable: bool = False,
         all_projects: bool = False,
     ) -> CLIResult:
         """Remember knowledge in the graph."""
         args = ["remember", title, content, "--kind", kind, "--json"]
-        if domain:
-            args.extend(["--domain", domain])
         if tags:
             args.extend(["--tags", tags])
         if all_projects:
-            args.append("--all-projects")
+            args.append("--no-project")
         if wait_searchable:
             args.append("--wait-searchable")
         timeout = WAIT_SEARCHABLE_COMMAND_TIMEOUT if wait_searchable else 30
@@ -215,7 +212,6 @@ class CLIRunner:
         goal: str,
         limit: int = 5,
         all_projects: bool = True,
-        domain: str | None = None,
     ) -> CLIResult:
         """Recall a context pack.
 
@@ -224,8 +220,6 @@ class CLIRunner:
                           Defaults to True for E2E tests to avoid picking up host machine's project.
         """
         args = ["context", goal, "--limit", str(limit), "--json"]
-        if domain:
-            args.extend(["--domain", domain])
         if all_projects:
             args.append("--all")
         return self.run(*args)
@@ -236,7 +230,6 @@ class CLIRunner:
         *,
         limit: int = 10,
         all_projects: bool = True,
-        domain: str | None = None,
         timeout: float = EVENTUAL_TIMEOUT,
         interval: float = 0.25,
         match: Callable[[dict], bool] | None = None,
@@ -267,7 +260,6 @@ class CLIRunner:
                 goal,
                 limit=limit,
                 all_projects=all_projects,
-                domain=domain,
             )
             last_output = result.stdout or result.stderr
             if result.success and result.is_json:
