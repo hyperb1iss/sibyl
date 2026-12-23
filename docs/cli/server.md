@@ -1,4 +1,9 @@
-# Run a server
+---
+title: Run a Server
+description: Start, stop, upgrade and convert a Sibyl server on your own machine
+---
+
+# Run a Server
 
 There are two ways to run a Sibyl server on your own machine:
 
@@ -130,7 +135,13 @@ uv tool install sibyld   # the server program, once
 sibyl serve
 ```
 
-Runs the server in this terminal until you press Ctrl+C. Its data is in `~/.sibyl/data/surreal`.
+Runs the server in this terminal until you press Ctrl+C. Its data is in `~/.sibyl/data/surreal`. It
+needs macOS or Linux. On Windows, use [`sibyl up`](#up).
+
+There is no web app to enter provider keys in. Set `SIBYL_ANTHROPIC_API_KEY` and
+`SIBYL_OPENAI_API_KEY`, or
+[the ones for your provider](../deployment/environment.md#llm-configuration), in the shell before
+you start it.
 
 | Option               | Description                                         |
 | -------------------- | --------------------------------------------------- |
@@ -140,6 +151,20 @@ Runs the server in this terminal until you press Ctrl+C. Its data is in `~/.siby
 | `--port`, `-p`       | Port to listen on (default: 3334)                   |
 | `--host`             | Address to listen on (default: `127.0.0.1`)         |
 
-`--install` writes a launchd agent on macOS or a systemd user unit on Linux, and prints the command
-that starts it. A background server logs to `~/.sibyl/run/sibyld.log`, and the service to
+`--install` writes one of these files, and prints the command that starts the service. It does not
+start it.
+
+| System | File                                                 | Where provider keys go                          |
+| ------ | ---------------------------------------------------- | ----------------------------------------------- |
+| macOS  | `~/Library/LaunchAgents/tech.hyperbliss.sibyl.plist` | A dictionary named `EnvironmentVariables`       |
+| Linux  | `~/.config/systemd/user/sibyl.service`               | `Environment=` lines in the `[Service]` section |
+
+::: warning A service does not get your shell's provider keys
+
+Add them to the service file before you start it. `--install --force` writes the file again without
+them.
+
+:::
+
+A background server logs to `~/.sibyl/run/sibyld.log`, and the service to
 `~/.sibyl/run/sibyld.service.log`.

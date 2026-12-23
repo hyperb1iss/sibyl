@@ -1,47 +1,342 @@
 ---
-title: Backup And Restore
-description: SurrealDB snapshots, logical exports, and restore drills
+title: Back Up and Restore
+description: Make a backup, restore one, schedule both, and prove that they work
 ---
 
-# Backup And Restore
+# Back Up and Restore
 
-There are three ways to back up a Sibyl deployment, and each restores something different:
+Something is broken, or is about to change? The first two sections make a backup and restore one, a
+few commands each. The rest of the page sets up scheduled backups for a team server and explains
+what each kind contains.
 
-- **Volume snapshots** copy the SurrealDB volume (its persistent volume claim, or PVC) through your
-  storage provider. They are the fastest way back, and the only copy taken at one moment.
-- **Logical exports** write every namespace and database on the SurrealDB server to files. They can
-  be restored anywhere, and the restore drill checks them.
-- **API backups** hold one organization in one archive, made from the web settings or on a schedule.
-  They leave out passwords, sessions, and API keys. See
-  [Restore an API backup](#restore-an-api-backup).
+## Make a Backup Now
 
-The `sibyl-surrealdb` chart (`charts/surrealdb`) provides the snapshot, export, and restore-drill
-jobs. All three are off until you enable them. For a personal instance, see
-[Run Sibyl for Yourself](../guide/self-hosting.md).
+**One organization, on any server.** As an owner or admin, open **Settings**, **Backups** in the web
+app, choose **Create backup**, then **Start Backup**. When the entry says **Completed**, download it
+and keep the file somewhere else. It holds everything except
+[sign-in secrets](#what-each-kind-contains).
 
-## Snapshot CronJob
+**The whole database, on Kubernetes.** With [scheduled exports](#schedule-exports) enabled, start
+one now:
 
-Enable snapshots when your cluster has a `VolumeSnapshotClass` for the SurrealDB PVC:
-
-```yaml
-snapshot:
-  enabled: true
-  # Empty uses the PVC this chart created.
-  persistentVolumeClaimName: ""
-  volumeSnapshotClassName: premium-block-snapshots
-  retention:
-    enabled: true
-    keep: 7
+```bash
+kubectl create job -n sibyl export-now --from=cronjob/sibyl-surrealdb-export
+kubectl logs -n sibyl job/export-now --follow --pod-running-timeout=5m
 ```
 
-Snapshots are useful for fast rollback, but they are tied to the storage provider and do not replace
-logical exports.
+With [volume snapshots](#schedule-volume-snapshots) enabled, use
+`--from=cronjob/sibyl-surrealdb-snapshot` instead.
 
-## Export CronJob
+**Check:** the export's log ends with a line like this one, and its directory is in your bucket or
+on your backup volume. A log that ends differently names the reason.
 
-Enable the logical export and say where it goes:
+```text
+export complete: /backups/sibyl-20261010023000
+```
+
+A backup of the database needs two more things to be useful: the **`SIBYL_SETTINGS_KEY`**, without
+which the provider keys saved in the web app cannot be read, and the names of the chart and image
+versions that wrote it. Keep both outside the server.
+
+## Restore Now
+
+Choose by what you lost:
+
+| What happened                                      | Restore                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| One organization's memory was deleted or damaged   | [An API backup](#restore-an-api-backup) of that organization                   |
+| The database volume is damaged, the cluster is not | [A volume snapshot](#restore-a-volume-snapshot), or an export if you have none |
+| The cluster or the volume is gone                  | [An export](#restore-an-export) into a new database                            |
+
+Two rules hold for all three:
+
+- **Stop Sibyl first,** so that nothing writes during the restore.
+- **Keep the same `SIBYL_SETTINGS_KEY`.** With another key, the provider keys stored in the database
+  cannot be read.
+
+### Restore an API Backup
+
+First stop Sibyl and open a shell that has `sibyld` and the server's own settings. An archive holds
+everything the organization stores in plain text, so delete the copies you make here afterwards.
+
+::: code-group
+
+```bash [Kubernetes]
+# A pod with the backend's image, settings, and volumes, but without the server
+kubectl get deployment sibyl-backend -n sibyl -o json | jq '
+  {apiVersion: "v1", kind: "Pod", metadata: {name: "sibyl-restore"},
+   spec: (.spec.template.spec | .restartPolicy = "Never"
+     | .containers[0] |= (del(.args, .ports, .startupProbe, .livenessProbe, .readinessProbe)
+       | .command = ["sleep", "infinity"]))}' > sibyl-restore.json
+
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=0
+kubectl apply -n sibyl -f sibyl-restore.json
+kubectl wait -n sibyl --for=condition=Ready pod/sibyl-restore --timeout=5m
+
+kubectl exec -n sibyl -i sibyl-restore -- sh -c 'cat > /tmp/backup.tar.gz' < sibyl_BACKUP_ID.tar.gz
+kubectl exec -n sibyl -it sibyl-restore -- sh
+export ARCHIVE=/tmp/backup.tar.gz
+```
+
+```bash [One host (Ansible)]
+cd /opt/sibyl
+sudo docker compose stop backend
+sudo ls state/backups
+sudo docker compose run --rm --no-deps backend sh
+export ARCHIVE=/home/sibyl/.sibyl/backups/sibyl_BACKUP_ID.tar.gz
+```
+
+```bash [Your own machine]
+cd ~/.sibyl/docker
+docker compose stop api    # and "worker", if you started one
+docker compose run --rm --no-deps -v ~/Downloads:/restore:ro api sh
+export ARCHIVE=/restore/sibyl_BACKUP_ID.tar.gz
+```
+
+:::
+
+In that shell, check the archive, see what the restore would do, and then run it:
+
+```bash
+# 1. Verify the archive's files, checksums, and organization
+sibyld migrate check "$ARCHIVE"
+
+# 2. Print what the restore would do. This writes nothing
+sibyld migrate import "$ARCHIVE" \
+  --source-type surreal-archive --target-mode surreal --clean --dry-run
+
+# 3. Restore. It asks before it starts
+sibyld migrate import "$ARCHIVE" \
+  --source-type surreal-archive --target-mode surreal --clean
+
+# 4. Compare the restored graph with the archive
+sibyld migrate verify "$ARCHIVE"
+```
+
+::: danger `--clean` deletes the organization's current data
+
+With `--clean`, the import first removes what the server holds for that organization. Anything newer
+than the backup is lost, and so are the organization's API keys, sessions, and audit log. The backup
+cannot bring the API keys and sessions back, so clients need new keys and everyone signs in again.
+Make a fresh backup of the current state first. Without `--clean`, the archive is merged into what
+is there.
+
+:::
+
+**Check:** step 3 ends with `Archive import complete` and step 4 with `Archive verification passed`.
+Step 4 can report lower counts than the archive when the server
+[held records back](#what-an-api-restore-does), and higher ones after a merge.
+
+Leave the shell with `exit` and start Sibyl again:
+
+::: code-group
+
+```bash [Kubernetes]
+kubectl delete pod -n sibyl sibyl-restore
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
+kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
+```
+
+```bash [One host (Ansible)]
+sudo docker compose up -d
+```
+
+```bash [Your own machine]
+sibyl up
+```
+
+:::
+
+If you run more than one replica, run your usual `helm upgrade` afterwards, which sets the counts
+again. If a stage of the restore failed, read [what an API restore does](#what-an-api-restore-does)
+before you repeat it.
+
+### Restore a Volume Snapshot
+
+A snapshot brings back the whole database as it was at one moment. A volume claim (PVC) cannot
+change its contents, so you replace the claim with a new one that starts from the snapshot. The old
+volume is kept.
+
+```bash
+kubectl get volumesnapshot -n sibyl --sort-by=.metadata.creationTimestamp
+SNAPSHOT=sibyl-surrealdb-20261010020000
+
+# Stop Sibyl and the database
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=0
+kubectl scale deployment -n sibyl sibyl-surrealdb --replicas=0
+
+# Keep the old volume when its claim is deleted
+VOLUME=$(kubectl get pvc sibyl-surrealdb -n sibyl -o jsonpath='{.spec.volumeName}')
+kubectl patch pv "$VOLUME" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+
+# The same claim again, filled from the snapshot
+kubectl get pvc sibyl-surrealdb -n sibyl -o json | jq --arg snapshot "$SNAPSHOT" '
+  {apiVersion, kind,
+   metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: .metadata.labels,
+     annotations: (.metadata.annotations // {}
+       | with_entries(select(.key | startswith("meta.helm.sh/") or startswith("helm.sh/"))))},
+   spec: ((.spec | {accessModes, resources, storageClassName})
+     + {dataSource: {apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: $snapshot}})}
+' > sibyl-surrealdb-pvc.json
+
+kubectl delete pvc sibyl-surrealdb -n sibyl
+kubectl apply -f sibyl-surrealdb-pvc.json
+
+kubectl scale deployment -n sibyl sibyl-surrealdb --replicas=1
+kubectl rollout status deployment/sibyl-surrealdb -n sibyl --timeout=30m
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
+```
+
+**Check:** `kubectl rollout status deployment/sibyl-backend -n sibyl` succeeds, and a search in the
+web app finds a memory you know. Delete the old volume (`kubectl delete pv`, and the disk behind it)
+only when you are sure you no longer need it.
+
+### Restore an Export
+
+An export goes into an empty database. On a new cluster, follow steps 1 and 2 of
+[Run Sibyl on Kubernetes](../deployment/kubernetes.md#_1-create-the-namespace-and-secrets) with your
+saved `SIBYL_SETTINGS_KEY`, and stop there. On a cluster that still runs, leave the old database
+alone and install a second one beside it:
+
+```bash
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=0
+
+helm install restored sibyl/sibyl-surrealdb -n sibyl -f values-surrealdb.yaml \
+  --set serviceAccount.name=restored-surrealdb-jobs \
+  --set export.enabled=false --set restoreDrill.enabled=false --set snapshot.enabled=false \
+  --timeout 35m
+```
+
+Copy the export run to your machine and connect to the new database. Its service is
+`sibyl-surrealdb` on a new cluster, and `restored-surrealdb` beside an old one:
+
+```bash
+aws s3 cp --recursive s3://example-sibyl-backups/prod/sibyl-20261010023000 \
+  ./sibyl-20261010023000
+
+kubectl port-forward -n sibyl service/restored-surrealdb 8000:8000 &
+export SURREAL_URL=http://localhost:8000
+export SURREAL_PASS=$(kubectl get secret sibyl-surreal -n sibyl -o jsonpath='{.data.password}' | base64 -d)
+```
+
+If the run is encrypted, decrypt every file first, keeping the names. Then save this as `import.sh`
+and run it with `bash import.sh`. It needs `curl`, `jq`, and `sha256sum`. It checks the files
+against the manifest and imports every database the manifest lists:
+
+```bash
+set -euo pipefail
+run=./sibyl-20261010023000
+sql() {
+  curl -fsS -u "root:$SURREAL_PASS" -H "Accept: application/json" --data-binary "$1" \
+    "$SURREAL_URL/sql" | jq -e 'all(.[]; .status == "OK")' >/dev/null
+}
+(cd "$run" && jq -r '.databases[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum --strict -c -)
+count="$(jq '.databases | length' "$run/manifest.json")"
+for i in $(seq 0 $((count - 1))); do
+  entry="$(jq -c ".databases[$i]" "$run/manifest.json")"
+  ns="$(jq -r .namespace <<<"$entry")"
+  db="$(jq -r .database <<<"$entry")"
+  file="$(jq -r .file <<<"$entry")"
+  sql "$(jq -r 'def ident: "`" + (gsub("\\\\"; "\\\\") | gsub("`"; "\\`")) + "`";
+    "DEFINE NAMESPACE IF NOT EXISTS \(.namespace | ident); USE NS \(.namespace | ident);
+     DEFINE DATABASE IF NOT EXISTS \(.database | ident);"' <<<"$entry")"
+  response="$(curl -sS -w '\n%{http_code}' -u "root:$SURREAL_PASS" -H "Accept: application/json" \
+    -H "surreal-ns: $ns" -H "surreal-db: $db" -X POST -T "$run/$file" "$SURREAL_URL/import")"
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  if [ "$status" != 200 ] || ! jq -e 'type == "array" and all(.[]; .status == "OK")' \
+    <<<"$body" >/dev/null; then
+    printf 'import of %s/%s failed (HTTP %s): %s\n' "$ns" "$db" "$status" "$body" >&2
+    exit 1
+  fi
+done
+sql 'USE NS sibyl_auth; DEFINE DATABASE OVERWRITE auth STRICT;
+     USE NS sibyl_content; DEFINE DATABASE OVERWRITE content STRICT;'
+```
+
+**Check:** the script prints `OK` for every file and exits without an error. Then point Sibyl at the
+new database and start it. Beside an old database, set `backend.surreal.url` in `values-sibyl.yaml`
+to `ws://restored-surrealdb:8000/rpc` first. Either way, continue with
+[step 4](../deployment/kubernetes.md#_4-install-sibyl) of the walkthrough, and search for a memory
+you know. The release named `restored` is your database from then on: use that name when you upgrade
+it, and enable its exports again.
+
+What to know about this import:
+
+- **When an import fails,** the script stops and prints the statements SurrealDB refused. SurrealDB
+  has applied every other statement by then, so remove that database (`REMOVE DATABASE`) and import
+  its file again. Never import over a partial copy.
+- **When the manifest lists `failures`,** those databases are not in the run. A newer run from the
+  Job's retry may hold them. Otherwise take them from a snapshot or an older run.
+- **The last statement of the script** makes the auth and content databases STRICT again, which an
+  export does not record. It keeps the rows. Add any other entries of your chart's `databases`
+  value, or run `helm upgrade` on the database chart, whose setup job does the same.
+- **Sibyl processes every imported capture once more** after it starts, because the import arrives
+  as one new change set. Expect model calls for that.
+
+After any restore, write down the backup you used, the snapshot or run name, what you checked, who
+did it, and when.
+
+## What Each Kind Contains
+
+| Kind                | Contains                                                        | Leaves out                                                 | Good for                                            |
+| ------------------- | --------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------- |
+| **Volume snapshot** | The whole database volume at one moment                         | Everything outside the database                            | The fastest way back. Tied to your storage provider |
+| **Export**          | Every database on the server, as files                          | Root users, validation receipts, one common moment         | A copy outside the cluster that restores anywhere   |
+| **API backup**      | One organization: accounts, content, graph, validation receipts | Passwords, sessions, API keys, and the other organizations | Undoing damage to one organization, or moving it    |
+
+An export writes these databases, with their tables, fields, indexes, analyzers, events, and
+records:
+
+- `sibyl_auth/auth`: users, organizations, memberships, API keys, and other sign-in data.
+- `sibyl_content/content`: crawled documents and chunks, raw captures, validation executions, and
+  the other content tables.
+- `org_<uuid>/graph`: the knowledge graph of each organization.
+- Any other namespace on the server, including SurrealDB's own empty `main/main`.
+
+What an export leaves out, in detail:
+
+- **Validation receipts.** These encrypted copies of finished model results live on the receipts
+  volume or in the receipts bucket. A receipt the database could not store exists only there. An API
+  backup carries them; see [Validation Receipts](#validation-receipts).
+- **Root and namespace users.** Their credentials come from your secret store.
+- **One moment for all databases.** Each database is exported on its own, seconds apart, so a write
+  that touches two of them during the run can be in one file and not in the other. Use a snapshot
+  when you need every database at the same moment. An API backup has the same limit.
+
+Keep, at least:
+
+- Daily exports, each a complete directory with its `manifest.json`.
+- Daily volume snapshots, if your storage driver supports them.
+- API backups, which carry the validation receipts that an export cannot.
+- The receipt of each weekly [restore drill](#restore-drill).
+- The chart and image versions that wrote each backup, and the version of the secret that holds
+  `SIBYL_SETTINGS_KEY`.
+
+## Schedule API Backups
+
+The server backs up every organization each night at 02:00 UTC and keeps the archives for 30 days,
+without any setup. Three settings change that for the whole server: `SIBYL_BACKUP_SCHEDULE` (a cron
+expression), `SIBYL_BACKUP_RETENTION_DAYS`, and `SIBYL_BACKUP_ENABLED`. An organization's owner or
+admin can opt out under **Settings**, **Backups**, with **Auto Backup**. The schedule and retention
+chosen on that page do not change what the server does.
+
+The archives go to one place that every API and worker process shares: an S3 prefix or a directory.
+In the Helm chart they share the validation receipts volume until you give them
+[a bucket or a volume of their own](../deployment/helm-chart.md#backup-archives). Any API replica
+can then list and download an archive, whichever process wrote it. With Redis and no shared store,
+scheduled backups are off, and a manual one is refused with `backup_archive_store_not_shared`.
+
+An operator who can read the S3 prefix can also take `sibyl_<backup id>.tar.gz` from the bucket
+directly.
+
+## Schedule Exports
+
+The `sibyl-surrealdb` chart has a job that exports every database each night at 02:30. It is off
+until you enable it and say where the files go:
 
 ```yaml
+# values-surrealdb.yaml
 export:
   enabled: true
   destination:
@@ -49,6 +344,9 @@ export:
     uri: s3://example-sibyl-backups/prod
   syncCommand: "aws s3 sync /backups s3://example-sibyl-backups/prod"
 ```
+
+Apply it with your usual `helm upgrade`, then [start one export](#make-a-backup-now) to see it work.
+The [S3 example](#s3-example-with-irsa) is a complete setup with encryption and a weekly drill.
 
 ::: warning Without storage, exports are deleted with the pod
 
@@ -60,56 +358,13 @@ alone copies nothing; it is only passed to your hooks.
 
 :::
 
-Each run asks the server what exists (`INFO FOR ROOT`, then `INFO FOR NS` for every namespace) and
-exports every database it finds, so nobody maintains a list. An organization created yesterday is in
-tonight's export. Discovery needs root credentials, which is the chart default
-(`connection.authLevel: root`).
+Nobody maintains a list of databases. Each run asks the server what exists and exports all of it, so
+an organization created yesterday is in tonight's export. That needs root credentials, which is the
+chart's default (`connection.authLevel: root`). A server without the databases in the chart's
+`databases` list (`sibyl_auth/auth` and `sibyl_content/content`) is the wrong server or an empty
+one, and fails the job before it writes anything.
 
-Discovery must also find something worth keeping. SurrealDB always has its own `main/main` database,
-so that one does not count, and every entry in the chart's `databases` list (`sibyl_auth/auth` and
-`sibyl_content/content` by default) must exist. An empty server, or the wrong one, fails the job
-before it writes anything.
-
-Every request is bounded by `jobDefaults.http.connectTimeoutSeconds` (10) and
-`jobDefaults.http.maxTimeSeconds` (3600), and each Job by `activeDeadlineSeconds` (6 hours), so a
-hung server cannot hold one run, and with it every later run under `concurrencyPolicy: Forbid`.
-
-### What the export captures
-
-Every database in every namespace that exists when the job runs:
-
-- `sibyl_auth/auth`: users, organizations, memberships, API keys and other sign-in data.
-- `sibyl_content/content`: crawled documents and chunks, raw captures, validation executions and the
-  other content tables.
-- `org_<uuid>/graph` for each organization: that organization's knowledge graph.
-- Any other namespace on the server, including SurrealDB's empty `main/main` default.
-
-Each file holds the database's tables, fields, indexes, analyzers and events along with its records.
-
-The export does not capture:
-
-- Validation receipt journal files. Completed validation receipts live outside SurrealDB, in the
-  private receipt directory (`SIBYL_VALIDATION_RECEIPT_DIR`, the `validationReceipts` claim in the
-  Sibyl chart) or in an S3 receipt store where the deployment uses one. A receipt the database could
-  not retain exists only there. The API backup archive carries those receipts (see
-  [Completed validation receipts](#completed-validation-receipts)), as does the bucket of an S3
-  receipt store. The `.surql` export never contains them.
-- Root and namespace definitions, such as root users and namespace-level users or accesses.
-  Credentials come from your secret store.
-- One consistent moment across databases. Each database is exported on its own, seconds apart, so a
-  write that touches auth and a graph during the run can land in one file and not the other. Use PVC
-  snapshots when you need every database at the same moment.
-
-The API backup archive is written once to the deployment's archive store: an S3 prefix
-(`SIBYL_BACKUP_ARCHIVE_URL`, the chart's `backend.backupArchives.url`) or a directory every API and
-worker process mounts (`SIBYL_BACKUP_DIR`, default `~/.sibyl/backups`). The Sibyl chart keeps
-archives on the validation receipts claim unless `backend.backupArchives` names a bucket or claim of
-their own; see [Backup Archives](../deployment/helm-chart.md#backup-archives). Any API replica lists
-and downloads an archive whichever process wrote it.
-
-### Layout and manifest
-
-Each run writes one directory:
+### The Files of a Run
 
 ```text
 /backups/sibyl-20261010023000/
@@ -119,154 +374,86 @@ Each run writes one directory:
   org_0b8e5a3c1f2d4e6a9b7c8d9e0f1a2b3c.graph.surql
 ```
 
-`manifest.json` (format version 2) lists every database with its file name, byte size, sha256 and
-per-table row counts, plus the SurrealDB server version, the UTC time of the run, and a `failures`
-list whose entries carry a `kind` and a `reason`. The job writes it after every file, so a directory
-without one belongs to a failed or interrupted run. A run that fails before its manifest removes its
-own directory, the next run prunes any directory without a manifest that is over a day old, and the
-restore drill skips them. Sizes and checksums describe the plaintext files.
+`manifest.json` lists every database with its file name, size, sha256, and row counts per table. It
+also holds the SurrealDB version, the UTC time of the run, a `failures` list, and `organizations`,
+the organizations that had no graph database at that moment. Sizes and checksums always describe the
+unencrypted files.
 
-A database whose names are plain identifiers is stored as `<namespace>.<database>.surql`. Any other
-name SurrealDB allows, such as `legacy-tenant` or one with spaces or quotes, is exported too, under
-a file-safe spelling plus a digest, for example `legacy_tenant.graph.53081ce23912.surql`, and the
-drill restores it with the identifier escaped.
+- **The manifest is written last.** A directory without one belongs to a run that failed or was
+  interrupted. A failing run removes its own directory, the next run removes any that is over a day
+  old, and the restore drill skips them.
+- **File names are `<namespace>.<database>.surql`** for plain names. Any other name gets a file-safe
+  spelling and a digest, for example `legacy_tenant.graph.53081ce23912.surql` for `legacy-tenant`.
+- **An organization without a graph is normal** until it first uses one, so it does not fail the
+  export. The log names the first ten, the manifest all of them. If you changed
+  `SIBYL_SURREAL_NAMESPACE_PREFIX` or `SIBYL_SURREAL_DATABASE`, set `export.organizationCheck` to
+  match.
 
-One database the job cannot export does not cost the others. A name outside printable ASCII (which
-the `surreal-ns` and `surreal-db` headers cannot carry), a refused namespace listing, a refused row
-count before or after the export, a failed or empty `/export`: each is recorded in the manifest's
-`failures` with a kind and a reason, the rest of the run is exported and synced, and the job then
-fails. The restore drill fails on a run with recorded failures as well, after restoring everything
-else, and names each failure's kind.
+### When an Export Fails
 
-The kind decides whether the Job tries again. A name the headers cannot carry is `deterministic`:
-every attempt would record it again, so a run whose failures are all deterministic exits 111, and
-the export Job's `podFailurePolicy` fails the Job at once. Every other recorded failure is
-`transient`, such as a refused query or an `/export` that timed out or failed on the server. A run
-with any transient failure exits 1 and is retried like an unreachable server or a timeout, up to
-`export.backoffLimit`, and each retry exports everything again into a new run directory. A pod lost
-to a node drain or eviction (the `DisruptionTarget` condition) is replaced without spending a retry,
-for the export and for the restore drill. `podFailurePolicy` requires `restartPolicy: Never`, so
-each retry starts from a fresh pod.
+One database that cannot be exported does not cost you the others. The job records it in `failures`
+with a kind and a reason, exports and uploads the rest, and then fails. The restore drill fails on
+such a run too, after it has restored everything else.
 
-The chart requires Kubernetes 1.29 or later (`kubeVersion: ">=1.29.0-0"` in `Chart.yaml`): the
-restore drill runs its scratch SurrealDB as a native sidecar, on by default from 1.29, and
-`podFailurePolicy` needs 1.26. On an older cluster Helm refuses the install with that requirement
-instead of failing later on a schema error.
+| Kind            | Cause                                                                                | What the job does                                                    |
+| --------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `deterministic` | A database name outside printable ASCII, which SurrealDB's HTTP headers cannot carry | Exits 111 and is not retried, because every attempt would fail alike |
+| `transient`     | Anything else, such as a refused query or an export that timed out                   | Exits 1 and is retried, up to `export.backoffLimit` times            |
 
-The manifest's `organizations` entry lists organizations in the auth database that have no graph
-database at export time, by organization ID and the `org_<uuid>/graph` it would live in. The export
-still succeeds because a new organization has no graph until it first uses one. Only the expected
-database counts, so an org namespace holding some other database is still listed. The job log names
-the first ten and the count; the manifest and the restore drill's receipt carry the full list. Set
-`export.organizationCheck` to match Sibyl's `SIBYL_SURREAL_NAMESPACE_PREFIX` and
-`SIBYL_SURREAL_DATABASE` if you changed them; if the query fails, the entry records the error
-instead.
+Each retry exports everything again into a new directory. A pod lost to a node drain or an eviction
+is replaced without using up a retry. A server that hangs cannot block the next night's run: each
+request ends after an hour (`jobDefaults.http.maxTimeSeconds`) and each job after six
+(`export.activeDeadlineSeconds`).
 
-### Encryption and sync hooks
+### Encrypt and Upload
 
-`export.encryption.command` runs once per exported file, after the file's checksum is recorded, and
-for `manifest.json` last. It runs in its own `sh -ec`, reads `$SIBYL_EXPORT_FILE`, and writes the
-ciphertext to `$SIBYL_EXPORT_ENCRYPTED_FILE`. With encryption on, each export is written to scratch
-space under `/tmp` first, so plaintext never reaches the destination, even when a hook fails. The
-job then moves the ciphertext to the file's final name, so names never change and the drill finds
-encrypted runs by `manifest.json` like any other. A hook that fails, writes nothing, or writes the
-plaintext unchanged stops the export. The manifest's sizes and checksums stay those of the
-plaintext, and the drill checks them after decrypting, so a decrypt step that returns the wrong
-bytes fails the drill too.
+Two commands of yours run during an export. Each runs in `sh`:
 
-`export.syncCommand` runs once after the manifest is encrypted, with the run directory in
-`$SIBYL_EXPORT_RUN_DIR` and `export.destination.uri` in `$SIBYL_EXPORT_DESTINATION_URI`. Upload the
-manifest last, as the [S3 example](#s3-example-with-irsa) does, so a reader never sees a manifest
-before its files.
+| Value                       | Runs                                              | Reads                                                                                                  | Writes                           |
+| --------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------- |
+| `export.encryption.command` | Once per file, `manifest.json` last               | `$SIBYL_EXPORT_FILE`                                                                                   | `$SIBYL_EXPORT_ENCRYPTED_FILE`   |
+| `export.syncCommand`        | Once, after the manifest is written and encrypted | The directory `$SIBYL_EXPORT_RUN_DIR`, and `export.destination.uri` as `$SIBYL_EXPORT_DESTINATION_URI` | To wherever you keep the backups |
 
-The ops image ships the AWS CLI but no encryption tool. Bring one through `opsImage`, such as an
-image built from `alpine/k8s` with `apk add age`, or through `export.extraVolumes`.
+- **Encryption needs `export.encryption.enabled: true`.** Each file is then exported to scratch
+  space under `/tmp`, and only the encrypted file reaches the destination, under the same name. A
+  command that fails, writes nothing, or copies the file unchanged stops the export.
+- **Upload the manifest last,** as the [S3 example](#s3-example-with-irsa) does. A reader then never
+  sees a manifest before its files.
+- **The default ops image has the AWS CLI and no encryption tool.** Bring one with `opsImage`, for
+  example an image built from `alpine/k8s` with `apk add age`, or mount it with
+  `export.extraVolumes`.
+- **Write the commands as plain shell.** The chart escapes every `$` for Kubernetes, so the shell
+  gets exactly what is in your values.
 
-Write hooks as plain shell. The kubelet expands `$(NAME)` and collapses `$$` in container args and
-env values, so the chart doubles every `$` in a hook when it renders, and the hook reaches the shell
-exactly as written in your values.
+The export never deletes old runs from a bucket or a volume you mount. Expire them there.
 
-### Upgrading from 1.4.9 or earlier
+## Schedule Volume Snapshots
 
-Two export changes need action before the upgrade:
-
-- Exports moved from flat files, `<filePrefix>-<namespace>-<database>-<timestamp>.surql` directly
-  under `destination.path`, to one run directory per export with a manifest. Point retention and
-  sync scripts at the run directories. The drill ignores the old flat files, so take one new export
-  before the first drill after upgrading.
-- The encryption hook contract changed. A 1.4.9 command that encrypted `$SIBYL_EXPORT_FILE` however
-  it liked now fails every export with `wrote nothing to $SIBYL_EXPORT_ENCRYPTED_FILE`, so every
-  encrypting deployment stops getting backups until the command is rewritten:
+If your cluster has a `VolumeSnapshotClass` for the database's storage, the chart takes a snapshot
+every night at 02:00 and keeps the newest seven:
 
 ```yaml
-# Before (1.4.9): renames the file, which the drill can no longer find.
-export:
-  encryption:
-    command:
-      age -r "$AGE_RECIPIENT" -o "$SIBYL_EXPORT_FILE.age" "$SIBYL_EXPORT_FILE" && rm
-      "$SIBYL_EXPORT_FILE"
-
-# After: write the ciphertext to the path the job gives you.
-export:
-  encryption:
-    command: age -r "$AGE_RECIPIENT" -o "$SIBYL_EXPORT_ENCRYPTED_FILE" "$SIBYL_EXPORT_FILE"
+# values-surrealdb.yaml
+snapshot:
+  enabled: true
+  volumeSnapshotClassName: premium-block-snapshots
+  retention:
+    enabled: true
+    keep: 7
 ```
+
+Snapshots depend on the storage provider and often live beside the original disk. They do not
+replace exports.
 
 ## Restore Drill
 
-The restore drill runs `restoreDrill.fetchCommand` when one is set, then picks the newest run
-directory under `source.path` that has a `manifest.json`. Only exact `<filePrefix>-<14 digits>`
-names count, so a sibling prefix such as `sibyl-staging-...` never matches `sibyl`, and every newer
-run without a manifest is logged as skipped. The manifest must list the chart's `databases` entries.
-The drill fails when the run is older than `restoreDrill.maxExportAgeHours` (36 by default, `0`
-turns the check off), so a stalled export pipeline pages instead of the drill passing on the last
-run that completed. With `restoreDrill.decryption.enabled`, it decrypts the manifest and then each
-file into scratch space, one file at a time, and never modifies the files under `source.path`.
-
-For a one-off drill set `restoreDrill.source.run` to the exact directory name, for example
-`sibyl-20261010023000`. A missing or incomplete run fails the drill. The age check still applies.
-Keep the scheduled drill's run empty so it continues to check fresh exports.
-
-The drill checks each organization listed without a graph against the preceding complete manifest's
-database inventory. It fails if that namespace and database previously existed. When the export
-could not query its organizations, the drill compares the two inventories instead. It fails if an
-organization graph is gone, because it cannot tell a deleted organization from a lost graph. With no
-earlier manifest the drill logs that it skipped comparison. A loss that predates both exports can go
-undetected, particularly when exports run more frequently than drills.
-
-The drill checks every plaintext file's size and sha256 against the manifest and imports every
-database into a scratch SurrealDB sidecar, the `databases` entries STRICT as the bootstrap Job
-defines them in production. It then counts the rows in every table and compares them with the counts
-the export recorded.
-
-The export counts each table twice, just before and just after its `/export` streams, and records
-both (`tables` and `tables_after` in the manifest, `exported` and `exported_after` in the receipt).
-The snapshot lies between the two counts, so the drill judges each table against the lower one. A
-database fails when its file is missing or altered, when the import is refused, when a table that
-still existed after the export is missing, or when any table restores more than
-`max(restoreDrill.rowDrift.rows, restoreDrill.rowDrift.percent% of the lower count)` fewer rows (2
-rows and 1% by default). The allowance applies to each table on its own, so one emptied table cannot
-hide behind the others.
-
-A table restored empty fails whatever its size when both counts saw rows. Sibyl hard-deletes rows
-from small tables such as `user_sessions`, `device_authorization_requests`,
-`organization_invitations` and `telemetry_rollups`, and a long content export can stream for minutes
-after its first count, so a table can legitimately empty during the export window; then the second
-count is zero and the drill does not page. A row that is deleted and re-created while its own
-database streams can still make a table look emptied. Manifests written before the second count
-existed are judged by the first count alone.
-
-The drill reports every failing database and every failure the export recorded, runs
-`failureNotification.command`, and exits non-zero. It makes one attempt
-(`restoreDrill.backoffLimit: 0`), so one failing drill sends one notification.
-
-After the databases pass, the drill runs the configured fixture checks and the optional recall
-check. It writes a structured receipt to disk and emits the same JSON between
-`SIBYL_RESTORE_RECEIPT_JSON_BEGIN` / `SIBYL_RESTORE_RECEIPT_JSON_END` markers in the job logs. The
-receipt names the manifest it restored, its age and the age limit, and whether it was decrypted, and
-lists every database with its exported and restored row counts per table.
+A restore that nobody has rehearsed is not a backup strategy. The drill takes the newest export,
+restores it into a scratch database, compares every table with the manifest, and fails when
+something is missing. Keep it on for a production server, and send its failures to whoever is on
+call:
 
 ```yaml
+# values-surrealdb.yaml
 restoreDrill:
   enabled: true
   source:
@@ -276,29 +463,71 @@ restoreDrill:
       database: auth
       table: users
       minRows: 1
-  receipt:
-    path: /tmp/restore-drill-receipt.json
 ```
 
-The drill reads `source.path`, which defaults to an empty `emptyDir`. Fill it with `fetchCommand`,
-or mount the export destination there: set `restoreDrill.workspace.emptyDir: false` and add the
-volume through `restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`.
+It runs every Sunday at 04:00. **Give it the exports:** `source.path` is an empty directory by
+default. Fill it with `restoreDrill.fetchCommand`, as the [S3 example](#s3-example-with-irsa) does,
+or mount the exports there: set `restoreDrill.workspace.emptyDir: false` and add the volume through
+`restoreDrill.extraVolumes` and `restoreDrill.extraVolumeMounts`. The node also needs ephemeral disk
+for a full copy of the data, because the scratch database lives under the pod's `/tmp`.
 
-`restoreDrill.fetchCommand` runs once, in its own `sh -ec`, before the drill picks a run. It sees
-`$SIBYL_RESTORE_SOURCE_PATH`, `$SIBYL_EXPORT_DESTINATION_URI` and `$SIBYL_EXPORT_FILE_PREFIX`. Copy
-the run named by `$SIBYL_RESTORE_RUN`, or the newest complete run when empty. Copy files first and
-the manifest last. Copy the preceding complete manifest to
-`$SIBYL_RESTORE_SOURCE_PATH/previous.json` as well, so the drill can compare the two. Leave it as
-stored: the drill decrypts it only when it is not already plaintext. The drill deletes any
-`previous.json` already there before it runs the command, so reused staging cannot supply a stale
-one. `restoreDrill.decryption.command` mirrors the export hook: it runs once per file, manifest
-first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to `$SIBYL_RESTORE_FILE`.
+Run one now:
 
-The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
-(`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.
+```bash
+kubectl create job -n sibyl drill-now --from=cronjob/sibyl-surrealdb-restore-drill
+kubectl logs -n sibyl job/drill-now -c restore-drill --follow --pod-running-timeout=5m
+```
 
-The optional recall check runs a command of yours that searches for a known memory and writes the
-result as JSON to `$SIBYL_RESTORE_RECALL_SAMPLE_PATH`:
+**Check:** the log lists each database as `restored <namespace>/<database>: <n> rows`, and ends with
+the receipt as JSON between `SIBYL_RESTORE_RECEIPT_JSON_BEGIN` and `SIBYL_RESTORE_RECEIPT_JSON_END`.
+The receipt names the export, its age, and the exported and restored rows of every table.
+
+### What Makes the Drill Fail
+
+- **The newest complete export is too old:** more than `restoreDrill.maxExportAgeHours` (36). A
+  stalled export pipeline therefore pages you. `0` turns the check off.
+- **A file is missing or altered,** by its size or sha256, or a database does not import.
+- **A table is missing,** or was restored empty although it had rows.
+- **A table lost too many rows:** more than 2 rows or 1%, whichever is larger. The export counts
+  each table before and after it writes it, and the drill compares with the lower count, because
+  Sibyl keeps writing meanwhile. Set the allowance with `restoreDrill.rowDrift.rows` and
+  `restoreDrill.rowDrift.percent`. It applies to each table on its own.
+- **An organization's graph is gone** although the export before this one had it. If the export
+  could not list its organizations, any missing graph fails the drill, because a deleted
+  organization then looks the same as a lost graph. Without an earlier manifest, the drill skips
+  this check and says so. A loss that predates both exports goes unnoticed.
+- **The export recorded failures,** or its manifest lacks a database from the chart's `databases`
+  list.
+- **A check of your own fails:** `restoreDrill.fixtureChecks` or the recall check.
+
+A row that is deleted and created again during a long export can make a small table look emptied.
+The drill reports every failing database, runs `restoreDrill.failureNotification.command`, and
+exits. It makes one attempt, so one failing drill sends one notification.
+
+### Drill One Particular Export
+
+Set `restoreDrill.source.run` to the directory name, for example `sibyl-20261010023000`. A missing
+or incomplete run fails the drill, and the age limit still applies. Leave the value empty for the
+scheduled drill, so that it keeps checking fresh exports.
+
+### Commands for Encrypted or Remote Exports
+
+| Value                              | Runs                                     | Reads                                                                                                     | Writes                                      |
+| ---------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `restoreDrill.fetchCommand`        | Once, before the drill chooses an export | `$SIBYL_EXPORT_DESTINATION_URI`, `$SIBYL_EXPORT_FILE_PREFIX`, `$SIBYL_RESTORE_RUN` (empty for the newest) | Under `$SIBYL_RESTORE_SOURCE_PATH`          |
+| `restoreDrill.decryption.command`  | Once per file, the manifest first        | `$SIBYL_RESTORE_ENCRYPTED_FILE`                                                                           | `$SIBYL_RESTORE_FILE`                       |
+| `restoreDrill.recallCheck.command` | Once, after the databases passed         | A server you choose                                                                                       | JSON to `$SIBYL_RESTORE_RECALL_SAMPLE_PATH` |
+
+- **Fetch the files first and the manifest last.** Also copy the manifest of the complete run before
+  it to `$SIBYL_RESTORE_SOURCE_PATH/previous.json`, unchanged. The drill needs it to notice a lost
+  graph, and decrypts it when necessary.
+- **Decryption needs `restoreDrill.decryption.enabled: true`.** It writes to scratch space and never
+  changes the files under `source.path`.
+- **Directory names must match exactly:** `<filePrefix>-` and 14 digits. An export with the prefix
+  `sibyl-staging` is never taken for one with the prefix `sibyl`.
+
+The optional recall check searches for a memory you know. It passes when the file holds a non-empty
+`query` and a `result_count` above zero:
 
 ```yaml
 restoreDrill:
@@ -311,21 +540,17 @@ restoreDrill:
         > "$SIBYL_RESTORE_RECALL_SAMPLE_PATH"
 ```
 
-The drill passes this check when the file holds a non-empty `query` and a `result_count` above zero.
-The ops image has no `sibyl` command, so this example needs an `opsImage` of your own that includes
-the CLI and is signed in to a server. It also asks that server, not the scratch database the drill
-restored. To test the restored data itself, query the scratch server from the command, or add
-`fixtureChecks`.
+This example needs an `opsImage` of your own with the `sibyl` command, signed in to a server. It
+asks that server, not the scratch database. To test the restored data itself, query the scratch
+server from the command, or add `fixtureChecks`.
 
-A restore process that has not been rehearsed is not a backup strategy. Keep the weekly drill
-enabled for production and page on failure.
+### Save the Receipt as Evidence
 
-To save a completed drill's receipt as evidence for an enterprise review, run this in a source
-checkout with the name of the finished Job:
+For an enterprise review, run this in a source checkout, with the name of the finished job:
 
 ```bash
 moon run enterprise-readiness-evidence -- \
-  --capture-kubernetes-restore-drill sibyl-surrealdb-restore-drill-manual \
+  --capture-kubernetes-restore-drill drill-now \
   --kubernetes-context <kubectl-context> \
   --kubernetes-namespace sibyl \
   --manual-captured-by "$(whoami)"
@@ -334,12 +559,15 @@ moon run enterprise-readiness-evidence -- \
 ## S3 Example With IRSA
 
 This setup exports daily to a versioned S3 bucket with age encryption, and runs a weekly drill that
-fetches the newest complete run, decrypts it, and pages on failure. Both jobs run under the chart's
-ServiceAccount, so one IAM role through IRSA covers them. S3 keeps `prod//run` and `prod/run` apart,
-so both hooks drop a trailing slash from the destination before they build a key.
+fetches the newest complete run, decrypts it, and pages on failure. Both jobs run under one
+ServiceAccount, so one IAM role covers them through IRSA (AWS's IAM roles for service accounts). S3
+keeps `prod//run` and `prod/run` apart, so both commands drop a trailing slash from the destination
+before they build a key.
 
 ```yaml
+# The account of the chart's jobs, not the database's own.
 serviceAccount:
+  name: sibyl-surrealdb-jobs
   annotations:
     eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/sibyl-surrealdb-backups
 
@@ -436,197 +664,99 @@ The role needs to list the prefix and read and write objects under it:
 }
 ```
 
-Enable versioning on the bucket so an overwritten or deleted object keeps its previous version, and
-add a lifecycle rule that expires old runs and noncurrent versions on your retention schedule; the
-export never deletes anything. The export needs only the age public key. Keep the identity in the
-secret the drill mounts and wherever a restore operator can reach it.
+Three things around it:
 
-## Manual Restore
+- **The role's trust policy** names the account of the chart's jobs,
+  `system:serviceaccount:sibyl:sibyl-surrealdb-jobs`.
+- **Turn on versioning for the bucket,** so that an overwritten or deleted object keeps its previous
+  version, and add a lifecycle rule that expires old runs and old versions on your schedule.
+- **The export needs only the public age key.** Keep the private one in the secret the drill mounts,
+  and somewhere a person can reach it during a restore.
 
-1. Stop writes: scale the Sibyl backend and worker to zero.
-2. Choose a snapshot, or an export run directory that has a `manifest.json`.
-3. Restore storage from a PVC snapshot, or start a fresh SurrealDB server and import every database
-   the manifest lists (below).
-4. Run fixture checks and a sampled recall query.
-5. Point Sibyl at the restored endpoint. Keep the same `SIBYL_SETTINGS_KEY`, or the provider keys
-   stored in the database cannot be read.
-6. Start the backend and worker again once the checks pass.
+## What an API Restore Does
 
-To import an export run into a fresh server, decrypt every file first if the run is encrypted (the
-manifest's checksums describe the plaintext), check the files against the manifest, then define each
-namespace and database, quoted, before importing its file. `/sql` answers HTTP 200 with a status per
-statement, so its `jq` check is what catches a refused statement. `/import` answers HTTP 422 on
-SurrealDB 4.0 when any statement fails, with only the failed statements in the body, after applying
-every statement that did succeed. The loop keeps that body so a failure names its statements, and
-stops there: remove that database (`REMOVE DATABASE`) and import its file again rather than
-importing over a partial copy. The last statement puts STRICT back:
+- **The archive must belong to the organization you restore.** The import checks its files,
+  checksums, and organization before it writes. It cannot move an organization's memory into another
+  one. It accepts API backups and archives from `sibyld migrate export`, as they are: do not unpack
+  or rename anything.
+- **Nobody's password, session, API key, or signed-in machine comes back,** and neither do the
+  scopes of API keys. The command reports the rows it skips for that reason. Invitations come back
+  without a working link. On a new server, people with a local account set a password through a
+  password reset.
+- **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
+  hidden on the server since. The command reports the records it held back, so its counts can be
+  lower than the archive's.
+- **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
-```bash
-set -euo pipefail
-run=/backups/sibyl-20261010023000
-sql() {
-  curl -fsS -u "root:$SURREAL_PASS" -H "Accept: application/json" --data-binary "$1" \
-    "$SURREAL_URL/sql" | jq -e 'all(.[]; .status == "OK")' >/dev/null
-}
-(cd "$run" && jq -r '.databases[] | "\(.sha256)  \(.file)"' manifest.json | sha256sum --strict -c -)
-count="$(jq '.databases | length' "$run/manifest.json")"
-for i in $(seq 0 $((count - 1))); do
-  entry="$(jq -c ".databases[$i]" "$run/manifest.json")"
-  ns="$(jq -r .namespace <<<"$entry")"
-  db="$(jq -r .database <<<"$entry")"
-  file="$(jq -r .file <<<"$entry")"
-  sql "$(jq -r 'def ident: "`" + (gsub("\\\\"; "\\\\") | gsub("`"; "\\`")) + "`";
-    "DEFINE NAMESPACE IF NOT EXISTS \(.namespace | ident); USE NS \(.namespace | ident);
-     DEFINE DATABASE IF NOT EXISTS \(.database | ident);"' <<<"$entry")"
-  response="$(curl -sS -w '\n%{http_code}' -u "root:$SURREAL_PASS" -H "Accept: application/json" \
-    -H "surreal-ns: $ns" -H "surreal-db: $db" -X POST -T "$run/$file" "$SURREAL_URL/import")"
-  status="${response##*$'\n'}"
-  body="${response%$'\n'*}"
-  if [ "$status" != 200 ] || ! jq -e 'type == "array" and all(.[]; .status == "OK")' \
-    <<<"$body" >/dev/null; then
-    printf 'import of %s/%s failed (HTTP %s): %s\n' "$ns" "$db" "$status" "$body" >&2
-    exit 1
-  fi
-done
-sql 'USE NS sibyl_auth; DEFINE DATABASE OVERWRITE auth STRICT;
-     USE NS sibyl_content; DEFINE DATABASE OVERWRITE content STRICT;'
-```
+Accounts, content, and graph are restored in that order. Content and graph are each checked in full
+before anything is written, so an archive that conflicts with the server's current state is refused
+with nothing changed. If a stage fails after it began, the stages before it stay written, and the
+failed one leaves whole sources behind, never a row without its history. Then:
 
-STRICT belongs to the database definition, which a database export does not carry, so an imported
-database comes back non-strict. `DEFINE DATABASE OVERWRITE ... STRICT` restores it and keeps the
-rows; add any other entries from your `databases` value, or run `helm upgrade` on the surrealdb
-chart so its strict-bootstrap hook does the same. If the manifest lists `failures`, those databases
-are not in the run; a newer run from the Job's retry may hold them, or recover them from a PVC
-snapshot or an older run.
+1. Keep the archive and the server as they are, and read which stage failed.
+2. After a lost connection or a concurrent change, run the same import again. It recognizes what is
+   already there and finishes the rest.
+3. After a refusal, such as a validation record whose source was revoked on the server, correct the
+   reported conflict first. The same import fails the same way until you do.
 
-A logical restore also replays the `raw_captures` changefeed once. The import lands as a single
-change set with a newer versionstamp, so Sibyl's enrichment runs again for every imported capture
-after the restored server comes back.
+### sibylnet Channels
 
-Record the restore receipt: export run, snapshot name, fixture counts, sampled query, operator, and
-timestamp.
+A backup carries every message and thread of the organization's sibylnet channels, with their
+original times, authors, and links. Agents continue to read where they left off, and settled threads
+are not summarized again.
 
-## What To Keep
+- **With `--clean`,** the channels return to the state in the backup, pins included. If someone
+  posts while the restore runs, it stops before it deletes any message.
+- **Without `--clean`,** everything posted since the backup is kept.
+- **Backups with content format 2.3 or older** hold no channels, so restoring one leaves the
+  channels as they are.
+- **Importing a personal archive** into another organization does not bring its channels.
 
-- Daily logical exports, each a complete run directory with its manifest.
-- Daily PVC snapshots when the storage driver supports them.
-- Weekly restore-drill receipts.
-- API backup archives, which carry validation receipts the export cannot.
-- The exact chart and image versions used for the backup and restore.
-- The secret-store version or sealed secret revision needed to decrypt settings.
+### Validation Receipts
 
-## Restore an API backup
+A finished validation can exist only as an encrypted receipt, outside the database, when the
+database could not store its result. A backup carries those receipts (content format 2.3 and later),
+so a restore on a new server needs neither the old volume or bucket nor another call to the model
+provider. They land in whichever store the new server uses, a volume or S3.
 
-A backup downloaded from the web settings or `/api/backups/{id}/download` contains `metadata.json`
-and JSON files for the organization's accounts, content and graph. Any API replica serves the
-download. With archives in S3, an operator holding read access to the prefix can also fetch
-`sibyl_<backup id>.tar.gz` from the bucket directly. The migration CLI accepts this version 2.0
-backup format directly, as well as its own manifest archives. Do not unpack or rename the metadata
-file.
+::: warning Treat a backup as a secret
 
-Stop the backend and worker, and give `sibyld` the destination server's settings: the same
-`SIBYL_SURREAL_*` values, and the same validation receipt store. Check the archive, then review the
-restore without writing anything, then run it:
-
-```bash
-# 1. Verify the archive's files, checksums, and organization.
-sibyld migrate check ./sibyl_backup.tar.gz
-
-# 2. Print what the restore would do.
-sibyld migrate import ./sibyl_backup.tar.gz \
-  --source-type surreal-archive --target-mode surreal \
-  --org-id YOUR_ORGANIZATION_UUID --clean --dry-run
-
-# 3. Restore.
-sibyld migrate import ./sibyl_backup.tar.gz \
-  --source-type surreal-archive --target-mode surreal \
-  --org-id YOUR_ORGANIZATION_UUID --clean
-```
-
-::: danger `--clean` deletes the organization's current data
-
-With `--clean`, the import first removes what the destination holds for that organization. Anything
-newer than the backup is lost, and so are the organization's API keys, sessions, and audit log. The
-backup cannot bring the API keys and sessions back, so clients need new keys and everyone signs in
-again. Take a fresh backup of the destination first. Without `--clean`, the archive is merged into
-what is there.
+The archive contains the keys that decrypt its receipts, and it is not encrypted as a whole. Store
+it encrypted.
 
 :::
 
-The import verifies the archive's file list, checksums and organization before it writes. The
-organization must be the one the backup came from; this command does not move protected memory into
-another organization.
+- **The archive lists each execution** under `validation_receipts.executions` as `journal`,
+  `database`, `purged`, or `unresolved`. An unresolved one has no saved result: what the provider
+  answered, and what it cost, may stay unknown. A restore does not run it again.
+- **A backup fails when a validation finishes or is purged while it reads the receipts.** Make the
+  backup again.
+- **Receipts are written before the content.** If the content then fails, receipts can remain that
+  nothing refers to. Keep the archive and the receipt volume or bucket, resolve the reported
+  conflict, and run the same import again. An import never replaces a receipt that differs, and
+  never restores a key that was erased on the server.
 
-An organization backup excludes reusable authentication secrets. Restoring one does not restore
-passwords, sessions, API keys, device authorizations or API key scope grants. The command reports
-the rows it skips for that reason, including rows from older backups. Invitations are restored
-without their tokens, so their links no longer work. On a new server, people with local accounts set
-a password through a password reset. Memory that was deleted or hidden at the destination stays that
-way: an older backup cannot make it readable again. The command reports the records it held back, so
-its output can list fewer rows than the archive.
+## Upgrading From 1.4.9 or Earlier
 
-Accounts, content and graph are restored in that order, as separate stages. If one fails, the stages
-before it stay written. Keep the archive and the destination as they are, read which stage failed,
-and run the import again only after you correct the cause. The loader accepts only Sibyl archives
-and API backups; it does not read raw database dumps or archives from other memory systems.
+Two changes to exports need action before the upgrade:
 
-The content and graph stages each plan before they write, then write in bounded transactions, so no
-request or transaction grows with the organization. An archive the destination refuses from its
-current state (a foreign record at a source's key, a row whose identity another organization holds,
-a row that conflicts with retained operation, validation or dream history, a row that would
-duplicate a destination row on any unique index, a relationship or mention whose endpoint is
-missing) fails before anything is written. Raw captures land before the auxiliary rows that refer to
-them, and the validation and dream checks that read those captures run as their rows are written.
-The graph stage writes entities with their source history, then episodes, relationships and
-mentions. A clean restore deletes only the rows it planned to delete, so a row written in the
-destination after planning is kept.
+- **Exports are directories with a manifest,** not flat files directly under `destination.path`.
+  Point your retention and upload scripts at the directories. The drill ignores the old flat files,
+  so make one new export before the first drill.
+- **The encryption command must write to `$SIBYL_EXPORT_ENCRYPTED_FILE`.** An old command fails
+  every export with `wrote nothing to $SIBYL_EXPORT_ENCRYPTED_FILE`, so you have no new backups
+  until you change it:
 
-A failure partway leaves whole sources behind, never a row without its history. After a lost
-connection or a concurrent change, running the same import again finishes the restore: sources
-already restored are recognized and skipped. A refusal partway, such as a validation record whose
-source the destination revoked, repeats until the reported conflict is resolved.
+```yaml
+# 1.4.9: renames the file, which the drill can no longer find.
+export:
+  encryption:
+    command:
+      age -r "$AGE_RECIPIENT" -o "$SIBYL_EXPORT_FILE.age" "$SIBYL_EXPORT_FILE" && rm
+      "$SIBYL_EXPORT_FILE"
 
-### sibylnet channel history
-
-Content archive 2.4 carries every sibylnet message and thread of the organization, verbatim: ids,
-times to the nanosecond, authors, project pins, decision links and each thread's distillation
-watermark. A restore brings them back unchanged, so cursors agents hold keep reading where they left
-off and settled threads are not distilled again. A merge restore keeps anything posted since the
-backup and never moves a thread's distillation back or changes its project pin; each thread is
-recounted from the messages it then holds. A clean restore of a 2.4 archive returns the
-organization's channels, pins included, to the archive's moment. One that is refused partway, for
-instance by a post landing while it runs, is refused before it deletes any message, so the channels
-stay exactly as they were. An older archive has no channel history to restore, so restoring one,
-clean or not, leaves the channels as they are. Importing a personal archive into another
-organization does not bring channel history across; it stays in the source organization's backups.
-
-### Completed validation receipts
-
-Content archive 2.3 includes encrypted completion receipts for the archived validation executions. A
-completed validation can remain in its private journal when the database cannot retain its result.
-Public backup and import preserve those ciphertext bytes, so recovery on a fresh host does not
-require the old receipt volume or bucket, or another provider request. Import publishes into
-whichever receipt store the destination server is configured with, so a backup from a volume
-deployment restores pending receipts into S3 and the reverse.
-
-The `validation_receipts.executions` inventory identifies each execution as `journal`, `database`,
-`purged`, or `unresolved`. An unresolved execution has no retained completed result in that
-snapshot. Its provider outcome and cost may remain unknown; restoring the archive does not authorize
-redispatch.
-
-Export fails if execution history changes while receipts are captured. Retry the backup after the
-concurrent completion or purge settles. Import authenticates receipt bytes against the archived
-request and key before any content writes. Existing destination history, source revocation, and
-purge rules still apply. Older content archives remain supported but cannot supply omitted journal
-files.
-
-Receipts are published privately and create-only before the content writes. If those writes fail,
-ciphertext may remain without an authorized execution row. Preserve the failed archive and the
-receipt directory or bucket, then retry the same import after resolving the reported conflict.
-Import never replaces conflicting receipt bytes or restores an erased recovery key over current
-destination history.
-
-Protect the complete backup as secret material: the content payload includes the recovery keys
-needed to decrypt its receipts. The archive is not encrypted as a whole. Continue using encrypted
-backup storage and the configured private receipt store. Like the logical export, an API backup does
-not capture all databases at one moment.
+# After 1.4.9: writes the encrypted file to the path the job gives it.
+export:
+  encryption:
+    command: age -r "$AGE_RECIPIENT" -o "$SIBYL_EXPORT_ENCRYPTED_FILE" "$SIBYL_EXPORT_FILE"
+```

@@ -5,28 +5,24 @@ description: How Sibyl runs LongMemEval-S on the live API path, and what a resul
 
 # LongMemEval-S
 
+This page explains how Sibyl runs LongMemEval-S, what the metrics mean, what a result may claim, and
+how to run it or check a result yourself.
+
 LongMemEval-S is a public benchmark of 500 questions. Each question comes with a set of past chat
-sessions, called its haystack, and one or more of those sessions hold the answer. Sibyl runs the
-benchmark as a retrieval test against its live API: store the haystack, search with the question,
-and check whether the right sessions come back. No LLM extracts or reranks memories in this run.
-
-This page records how the eval works, what its metrics mean, and what a result is allowed to claim.
-
-## Current Status
+sessions, called its haystack, and one or more of those sessions hold the answer. Sibyl runs it as a
+retrieval test against its live API: store the haystack, search with the question, and check whether
+the right sessions come back. No LLM extracts or reranks memories in this run.
 
 ::: warning No citable retrieval number
 
 Sibyl does not currently publish a LongMemEval-S retrieval number. The earlier headline run predates
 1.0 and has been withdrawn as a public claim. A new number appears here only after a live full run
 on a current release passes `moon run bench-gate` and `benchmarks/results/ai-memory/manifest.json`
-lists its artifact as citable.
+lists its artifact as citable. The same rule covers the README, release notes, and the project site.
 
 :::
 
-The same rule covers the README, these docs, release notes, and the project site: they cite a
-LongMemEval-S number only when the manifest does.
-
-## How The Eval Runs
+## How the Eval Runs
 
 The GitHub workflow starts a temporary stack (SurrealDB, the API server, and the worker). For each
 question, the eval driver then calls the same HTTP API a client would:
@@ -35,32 +31,32 @@ question, the eval driver then calls the same HTTP API a client would:
    namespace, separate from every other question.
 2. Writes the haystack as `session` entities through `POST /api/entities/bulk`, in batches of 128.
    Embeddings are generated during the request.
-3. Lets the server's follow-up jobs run in the background. These jobs derive smaller linked records
-   from each session without an LLM (Sibyl calls this memory projection). By default the run does
-   not wait for them.
+3. Lets the server's follow-up jobs run in the background. They derive smaller linked records from
+   each session without an LLM (Sibyl calls this memory projection). By default the run does not
+   wait for them.
 4. Polls `/api/search` until the new namespace is ready.
 5. Searches `/api/search` with the LongMemEval question.
+   [How Recall Works](../architecture/retrieval-system.md) explains what happens there.
 6. Maps the returned `session` entities back to LongMemEval session IDs by metadata.
 7. Scores `hit@k`, strict `recall@k`, and `nDCG@k` against the answer key.
 
 The workflow uploads the per-question results and the stack diagnostics when the run ends.
 
-The full eval always runs with `SIBYL_AUTO_EXTRACT_ENTITIES=false`. LLM extraction is an optional
-background feature, so the full benchmark measures retrieval without it. Only the 25-question smoke
-job can turn extraction on.
+The full eval always runs with `SIBYL_AUTO_EXTRACT_ENTITIES=false`, so it measures retrieval without
+the optional LLM extraction. Only the 25-question smoke job can turn extraction on.
 
-## What The Metrics Mean
+## What the Metrics Mean
 
 - **`hit@k`** means at least one correct answer session appears in the top `k`.
 - **Strict `recall@k`** is the multi-answer metric. When a question has several correct sessions, it
-  measures the fraction surfaced, not just whether any of them appeared. A two-answer question
+  measures the fraction surfaced, not only whether any of them appeared. A two-answer question
   scored 1/2 contributes 0.5 to strict recall but 1.0 to hit.
 - **`nDCG@k`** rewards ranking the correct sessions higher inside the top `k`.
 
 Many LongMemEval-S questions have multiple correct sessions, so `hit@k` and strict `recall@k`
 measure different things. Any published Sibyl result reports both.
 
-## Claim Boundary
+## What a Result May Claim
 
 LongMemEval scores are easy to overstate. A LongMemEval-S result from this harness is:
 
@@ -76,22 +72,9 @@ LongMemEval scores are easy to overstate. A LongMemEval-S result from this harne
 
 ## Reproducibility
 
-The eval is defined in `.github/workflows/eval.yml`. A manual dispatch accepts these inputs, among
-others. The values shown are the defaults, except `run_longmemeval_full`, which you must set to
-`true`:
+### Check a Published Run
 
-```yaml
-longmemeval_concurrency: 1
-longmemeval_corpus_text_policy: user-and-assistant-turns-v1
-longmemeval_wait_for_memory_extraction: false
-longmemeval_wait_for_memory_projection: false
-longmemeval_graph_hnsw_efc: 150
-longmemeval_graph_hnsw_m: 12
-longmemeval_graph_knn_ef: 40
-run_longmemeval_full: true
-```
-
-To inspect a run from your shell:
+Download the artifacts of the run and read the metrics from the report:
 
 ```bash
 # Inspect run metadata
@@ -109,17 +92,43 @@ jq '{completion_status,total_questions,completed_questions,elapsed_seconds,
   /tmp/sibyl-eval-<run-id>/longmemeval-live-full-*/longmemeval_live_full.json
 ```
 
-To rerun the eval from a fork against your own ephemeral stack, fork the repo and dispatch the "Live
-Runtime Eval" workflow with `run_longmemeval_full=true`. The job starts its own SurrealDB, API
-server, and worker, then removes them at the end. If you run the eval driver yourself, it refuses to
-write to localhost unless you pass `--allow-localhost`.
-
 Gate a downloaded artifact before treating it as evidence:
 
 ```bash
 moon run bench-gate -- /tmp/sibyl-eval-<run-id>/longmemeval-live-full-*/longmemeval_live_full.json \
   --profile ai-memory
 ```
+
+### Run It Yourself
+
+Fork the repository and dispatch the "Live Runtime Eval" workflow (`.github/workflows/eval.yml`)
+with `run_longmemeval_full` set to `true`. The job starts its own SurrealDB, API server, and worker,
+and removes them at the end. These are its other main inputs, with their defaults:
+
+```yaml
+longmemeval_concurrency: 1
+longmemeval_corpus_text_policy: user-and-assistant-turns-v1
+longmemeval_wait_for_memory_extraction: false
+longmemeval_wait_for_memory_projection: false
+longmemeval_graph_hnsw_efc: 150
+longmemeval_graph_hnsw_m: 12
+longmemeval_graph_knn_ef: 40
+```
+
+If you run the eval driver yourself, it refuses to write to localhost unless you pass
+`--allow-localhost`.
+
+### Try a Ranking Change Without a Full Run
+
+Replay a saved 500-question report with another ranking strategy:
+
+```bash
+moon run bench-longmemeval-replay -- /path/to/longmemeval_live_full.json --strategy heuristic
+```
+
+The other strategies are `identity`, `coverage`, `learned`, and `oracle`. A replay catches
+regressions cheaply, but its result is never a public score. Only a full live API run can produce a
+citable number.
 
 ## QA-Accuracy Lane
 
@@ -168,20 +177,7 @@ moon run bench-gate -- .moon/cache/evals/longmemeval_live_full.json \
 Once `benchmarks/results/ai-memory/pinned-longmemeval-s-qa.json` exists, the same gate also compares
 `qa_accuracy` against that baseline and fails on a regression larger than 1.0 percentage point.
 
-## Replay Quality Gate
-
-A ranking change can be tried against a saved 500-question artifact before you dispatch another full
-live run:
-
-```bash
-moon run bench-longmemeval-replay -- /path/to/longmemeval_live_full.json --strategy heuristic
-```
-
-The other strategies are `identity`, `coverage`, `learned`, and `oracle`. A replay catches
-regressions cheaply, but its result is never a public score. Only a full live API run can produce a
-citable number.
-
-## Why The Eval Looks Like This
+## Why the Eval Looks Like This
 
 Four choices make these results hard to compare directly with some other published numbers:
 
@@ -196,21 +192,12 @@ Four choices make these results hard to compare directly with some other publish
    extraction in the background, but the retrieval baseline must not depend on either. A reranker
    can raise scores, and it adds time and cost to every query.
 4. **Strict recall, reported alongside hit.** Some published results label `hit@k` as `recall@k`,
-   which overstates quality. Sibyl's own first offline runner did the same. Reports carry both
-   metrics under their own names.
+   which overstates quality. Sibyl's reports carry both metrics under their own names.
 
-## Open Items
+## What Is Not Covered
 
 - LongMemEval-S is 500 questions. LongMemEval-M is not covered, and
   [LongMemEval-V2](./longmemeval-v2.md) has its own harness and claim rules.
-- No QA-accuracy score is public until a pinned model-backed artifact is published.
 - The full live eval uses OpenAI embeddings. CI also runs a small smoke test with the local
   `all-MiniLM-L6-v2` model, but there is no published full run with local embeddings to compare with
   systems that report local-embedding numbers.
-
-## Related
-
-- [AI Memory Landscape](./ai-memory-landscape.md): how Sibyl compares with other memory systems
-- [Retrieval System Architecture](../architecture/retrieval-system.md): how the retrieval path works
-- [Benchmark Methodology](./benchmark-methodology.md): the broader eval ladder, gates, and reporting
-  rules

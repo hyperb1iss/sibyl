@@ -1,32 +1,25 @@
-# Authorization: Roles & Permissions
+# Roles and Permissions
 
-Who can read and change what in Sibyl, and the REST endpoints that manage it.
+What someone may read and change in Sibyl depends on three things: the organization their credential
+works in, their role there and on each project, and the scope of each memory. This page explains the
+roles, and lists the endpoints that manage members, teams, and organizations.
 
-## Overview
+To see your own organization role, call [`GET /api/auth/me`](./auth-jwt.md#who-is-signed-in). An
+[API key](./auth-api-keys.md) can narrow what follows, and never widens it.
 
-Three questions decide every request:
+## Organization Roles
 
-1. **Which organization?** A credential works in one organization at a time and reaches nothing
-   outside it.
-2. **What role?** Everyone has one organization role, and an effective role on each project.
-3. **What scope?** Each memory is private, or shared with a project or a team. Sharing a project
-   does not share the private memories inside it. See
-   [memory scopes](./rest-memory.md#memory-scopes).
+| Role     | Can do                                                                              |
+| -------- | ----------------------------------------------------------------------------------- |
+| `owner`  | Everything an admin can. Only owners delete the organization or manage other owners |
+| `admin`  | Manage members, teams, invitations, and settings. Full access to every project      |
+| `member` | Read and write in the projects they have access to, and create projects             |
+| `viewer` | Read only, even with a higher role on a project                                     |
 
-An [API key](./auth-api-keys.md) can narrow the answers further. It never widens them.
+`is_admin` in the answer of `/api/auth/me` is something else: it marks an administrator of the whole
+server, who can also read its logs over REST.
 
-## Role Hierarchy
-
-### Organization Roles
-
-| Role     | Can do                                                                                                          |
-| -------- | --------------------------------------------------------------------------------------------------------------- |
-| `owner`  | Everything an admin can. Only owners delete the organization, manage other owners, or read server logs over MCP |
-| `admin`  | Manage members, teams, invitations, and settings. Full access to every project                                  |
-| `member` | Read and write in the projects they have access to, and create projects                                         |
-| `viewer` | Read only                                                                                                       |
-
-### Project Roles
+## Project Roles
 
 Each role includes everything below it:
 
@@ -37,87 +30,46 @@ Each role includes everything below it:
 | `project_contributor` | Create and update entities, tasks, and project memory   |
 | `project_viewer`      | Read                                                    |
 
-An organization viewer stays read-only, even with a higher role on a project.
-
-## Access Control
-
-### Effective Role Calculation
-
 A person's role on a project is the highest of:
 
 1. `project_owner`, for organization owners and admins, and for the project's own owner
 2. the role given to them directly on the project
-3. the highest role any of their teams has on the project
+3. the highest role any of their teams has there
 4. the project's default role, which every organization member gets
 
-New projects have `project_viewer` as the default role, so **every member of the organization can
-read a new project**. Memories saved in it are still private to their author unless the project's
-[default memory scope](#project-settings) says otherwise.
+::: warning Every member can read a new project
 
-A [bot](./auth-api-keys.md#bot-accounts) is also capped by its sponsor's role, and never goes above
-`project_contributor`.
+New projects have `project_viewer` as their default role. Memories saved in the project are still
+private to their author, unless the project [shares new memories](#project-settings).
 
-### Permission Dependencies
+:::
+
+A [bot](../guide/bot-accounts.md#what-a-bot-can-reach) is also limited by its sponsor's role, and
+never goes above `project_contributor`.
+
+### What Each Action Needs
 
 | Action                                      | Minimum role                                                                  |
 | ------------------------------------------- | ----------------------------------------------------------------------------- |
 | Read a project, its entities, and its tasks | `project_viewer`                                                              |
 | Create or update entities and tasks         | `project_contributor`                                                         |
-| Write project-scoped memory                 | `project_contributor`                                                         |
-| Correct your own project memory             | `project_contributor`                                                         |
+| Save or correct your own project memory     | `project_contributor`                                                         |
 | Correct someone else's project memory       | `project_maintainer`                                                          |
 | Complete or archive an epic                 | `project_maintainer`                                                          |
 | Delete an entity or the project             | `project_maintainer`                                                          |
 | Change project settings                     | Organization admin, or a direct `project_maintainer` or `project_owner` role  |
 | Manage project members                      | The project's owner, or a direct `project_maintainer` or `project_owner` role |
 
-"Direct" means the role was given to that person on that project. A role that comes from a team does
-not count for these two actions. Organization admins need a direct role before they can manage a
+"Direct" means that the role was given to that person on that project. A role that comes from a team
+does not count for the last two. Organization admins need a direct role before they can manage a
 project's members through this API.
 
-### Error Response (403 Forbidden)
+Who can read a single memory depends on its [scope](./rest-memory.md#memory-scopes) as well. Access
+to a project does not show you the private memories inside it.
 
-A project role that is too low names the role you have and the one you need:
+## Project Members
 
-```json
-{
-  "error": "project_access_denied",
-  "message": "Requires project_contributor access to project",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Check your project permissions or switch context.",
-  "details": {
-    "expected": "project_contributor",
-    "actual": "project_viewer"
-  }
-}
-```
-
-| Status | Code                    | Cause                                                                                    |
-| ------ | ----------------------- | ---------------------------------------------------------------------------------------- |
-| 403    | `project_access_denied` | The caller's project role is too low                                                     |
-| 403    | `forbidden`             | The organization role is too low, or an API key's binding excludes the project or memory |
-| 404    | `not_found`             | The project does not exist, or the caller may not know that it does                      |
-
-## Organization Isolation
-
-### Namespace-Per-Org
-
-Each organization's knowledge graph lives in its own SurrealDB namespace, named `org_<uuid_hex>`. A
-graph query runs inside one namespace and cannot see another.
-
-### Shared Runtime Namespaces
-
-Raw memories, imported documents, accounts, and credentials live in tables shared by every
-organization on the server: `sibyl_content/content` and `sibyl_auth/auth`. Each record carries its
-organization, and the server filters every query by it. This separation depends on the server's own
-checks, so it is weaker than the graph's.
-
-If you need full physical separation between two groups, run two servers.
-
-## Project Members API
-
-`{project_id}` is the project's ID as the API returns it. A key bound to projects or memory spaces
-has [extra limits](./auth-api-keys.md#project-and-memory-space-bindings) here.
+A key with bindings has [extra limits](./auth-api-keys.md#projects-and-memory-spaces) here.
 
 ### List Members
 
@@ -125,25 +77,34 @@ has [extra limits](./auth-api-keys.md#project-and-memory-space-bindings) here.
 GET /api/projects/{project_id}/members
 ```
 
-Any member of the organization can list them.
+Any member of the organization can call it.
+
+**Response** (`200`):
 
 ```json
 {
   "members": [
     {
-      "user": { "id": "user_uuid", "name": "Alice", "email": "alice@example.com" },
-      "role": "project_contributor",
-      "is_owner": false,
-      "created_at": "2026-05-16T12:00:00Z"
+      "user": {
+        "id": "4f4b1383-db51-4548-a2e7-b5d69a78d196",
+        "email": "ada@example.com",
+        "name": "Ada",
+        "avatar_url": null,
+        "kind": "user",
+        "sponsor_user_id": null
+      },
+      "role": "project_owner",
+      "is_owner": true,
+      "created_at": "2026-12-23T07:17:45.212605"
     }
   ],
   "can_manage": true
 }
 ```
 
-`can_manage` says whether the caller may change the list.
+`can_manage` says whether you may change the list.
 
-### Add Member
+### Add a Member
 
 ```http
 POST /api/projects/{project_id}/members
@@ -151,44 +112,26 @@ POST /api/projects/{project_id}/members
 
 ```json
 {
-  "user_id": "user_uuid",
+  "user_id": "9b0c5f0e-6d4e-4d0c-8f5b-1f8f1f0f3a11",
   "role": "project_contributor"
 }
 ```
 
-`role` defaults to `project_contributor`. The response holds `user_id` and `role`.
+`role` defaults to `project_contributor`. The person must already belong to the organization, or you
+get `400`. If they are on the project already, you get `409`.
 
-| Status | Cause                               |
-| ------ | ----------------------------------- |
-| 400    | The user is not in the organization |
-| 404    | No such user or project             |
-| 409    | The user is already a member        |
+### Change or Remove a Member
 
-### Update Member Role
+| Method | Path                                           | Purpose                                                |
+| ------ | ---------------------------------------------- | ------------------------------------------------------ |
+| PATCH  | `/api/projects/{project_id}/members/{user_id}` | Change the role. Send `{"role": "project_maintainer"}` |
+| DELETE | `/api/projects/{project_id}/members/{user_id}` | Remove the person. Members can also remove themselves  |
 
-```http
-PATCH /api/projects/{project_id}/members/{user_id}
-```
-
-```json
-{
-  "role": "project_maintainer"
-}
-```
-
-### Remove Member
-
-```http
-DELETE /api/projects/{project_id}/members/{user_id}
-```
-
-Members can remove themselves. The project owner's role cannot be changed or removed, and the
-attempt returns 400.
+The project owner cannot be changed or removed. Trying to gets `400`.
 
 ## Project Settings
 
 ```http
-GET /api/projects/{project_id}/settings
 PATCH /api/projects/{project_id}/settings
 ```
 
@@ -204,81 +147,107 @@ scope:
 - `private` (default for new projects): only the writer.
 - `project`: everyone with access to the project.
 
-Changing it affects later writes only. `GET` also returns `can_manage`. See
-[Sharing Memory](../users/sharing-memory.md).
+Changing it affects only later writes. [Sharing Memory](../guide/sharing-memory.md) helps you
+choose. `GET` on the same path, open to everyone who can read the project, returns the same.
+
+**Response** (`200`):
+
+```json
+{
+  "project_id": "project_ff36e7926972",
+  "default_memory_scope": "project",
+  "can_manage": true
+}
+```
 
 ## Teams
 
-A team is a group of people in an organization. Linking a team to a project gives every member of
-the team a role there. Someone in several teams gets the highest role any of them has:
+A team is a group of people in an organization. Link it to a project, and every member of the team
+gets a role there. Someone in several teams gets the highest role any of them has. A team also has a
+memory space of its own, which its members share.
 
-```
-Alice -> Team Alpha (project_contributor) -> Project X
-      -> Team Beta  (project_maintainer)  -> Project X
+Every endpoint needs the organization role `owner` or `admin`, and a key with bindings has
+[extra limits](./auth-api-keys.md#projects-and-memory-spaces):
 
-Alice is project_maintainer on Project X
-```
+| Method | Path                                         | Purpose                                                                               |
+| ------ | -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| GET    | `/api/teams`                                 | List teams                                                                            |
+| POST   | `/api/teams`                                 | Create a team and its memory space. Send `name`, and optionally `slug`, `description` |
+| GET    | `/api/teams/{team_id}`                       | Read a team, its members, and its projects                                            |
+| PATCH  | `/api/teams/{team_id}`                       | Change its name or description                                                        |
+| DELETE | `/api/teams/{team_id}`                       | Delete it                                                                             |
+| POST   | `/api/teams/{team_id}/members`               | Add a member, or change their role. Send `user_id`, and `role` (default `member`)     |
+| DELETE | `/api/teams/{team_id}/members/{user_id}`     | Remove a member                                                                       |
+| POST   | `/api/teams/{team_id}/projects`              | Link a project. Send `project_id`, and `role` (default `project_contributor`)         |
+| DELETE | `/api/teams/{team_id}/projects/{project_id}` | Remove the link                                                                       |
 
-A team also has its own memory space, which its members share.
+A role inside a team uses the organization role names.
 
-### Teams API
+## Organizations and Invitations
 
-Every endpoint needs the organization `owner` or `admin` role. Bound API keys have
-[extra limits](./auth-api-keys.md#project-and-memory-space-bindings).
+These need a signed-in session, or an API key with no bindings:
 
-| Method | Path                                         | Purpose                             |
-| ------ | -------------------------------------------- | ----------------------------------- |
-| GET    | `/api/teams`                                 | List teams                          |
-| POST   | `/api/teams`                                 | Create a team and its memory space  |
-| GET    | `/api/teams/{team_id}`                       | Read a team, its members, and links |
-| PATCH  | `/api/teams/{team_id}`                       | Update a team's name or description |
-| DELETE | `/api/teams/{team_id}`                       | Delete a team                       |
-| POST   | `/api/teams/{team_id}/members`               | Add a member, or change their role  |
-| DELETE | `/api/teams/{team_id}/members/{user_id}`     | Remove a member                     |
-| POST   | `/api/teams/{team_id}/projects`              | Give the team a role on a project   |
-| DELETE | `/api/teams/{team_id}/projects/{project_id}` | Remove that role                    |
+| Method | Path                                           | Purpose                                                                    | Who can call it                                 |
+| ------ | ---------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------- |
+| GET    | `/api/orgs`                                    | List your organizations                                                    | Anyone signed in                                |
+| POST   | `/api/orgs`                                    | Create an organization                                                     | Anyone signed in                                |
+| GET    | `/api/orgs/{slug}`                             | Read one                                                                   | Its members                                     |
+| PATCH  | `/api/orgs/{slug}`                             | Change its name or slug                                                    | Owner or admin                                  |
+| DELETE | `/api/orgs/{slug}`                             | Delete it                                                                  | Owner. Personal organizations cannot be deleted |
+| POST   | `/api/orgs/{slug}/switch`                      | [Work in it](./auth-jwt.md#switch-organizations)                           | Its members                                     |
+| GET    | `/api/orgs/{slug}/members`                     | List members                                                               | Its members                                     |
+| POST   | `/api/orgs/{slug}/members`                     | Add someone who has an account                                             | Owner or admin                                  |
+| PATCH  | `/api/orgs/{slug}/members/{user_id}`           | Change a role                                                              | Owner or admin                                  |
+| DELETE | `/api/orgs/{slug}/members/{user_id}`           | Remove a member                                                            | Owner or admin                                  |
+| GET    | `/api/orgs/{slug}/invitations`                 | List invitations                                                           | Owner or admin                                  |
+| POST   | `/api/orgs/{slug}/invitations`                 | [Invite someone](../admin/inviting-users.md), for 1 to 30 days (default 7) | Owner or admin                                  |
+| DELETE | `/api/orgs/{slug}/invitations/{invitation_id}` | Withdraw an invitation                                                     | Owner or admin                                  |
+| POST   | `/api/invitations/{token}/accept`              | Join, with the token from the invitation's link                            | The person who was invited                      |
 
-A member's role in a team uses the organization role names. A project link's role defaults to
-`project_contributor`.
+::: warning Do not send people the `accept_url`
 
-## Organizations, Members, and Invitations
+The answer to a new invitation has an `accept_url`, which is the address of the accept endpoint and
+does not open in a browser. Send `https://sibyl.example.com/login?invite=<token>` instead, with the
+token from that address. The token is shown only this once.
 
-These endpoints need a signed-in session, or an API key with no bindings.
-
-| Method | Path                                           | Purpose                                      | Who can call it                                 |
-| ------ | ---------------------------------------------- | -------------------------------------------- | ----------------------------------------------- |
-| GET    | `/api/orgs`                                    | List your organizations                      | Anyone signed in                                |
-| POST   | `/api/orgs`                                    | Create an organization                       | Anyone signed in                                |
-| GET    | `/api/orgs/{slug}`                             | Read one                                     | Its members                                     |
-| PATCH  | `/api/orgs/{slug}`                             | Change its name or slug                      | Owner or admin                                  |
-| DELETE | `/api/orgs/{slug}`                             | Delete it                                    | Owner. Personal organizations cannot be deleted |
-| POST   | `/api/orgs/{slug}/switch`                      | Work in it                                   | Its members                                     |
-| GET    | `/api/orgs/{slug}/members`                     | List members                                 | Its members                                     |
-| POST   | `/api/orgs/{slug}/members`                     | Add a member                                 | Owner or admin                                  |
-| PATCH  | `/api/orgs/{slug}/members/{user_id}`           | Change a role                                | Owner or admin                                  |
-| DELETE | `/api/orgs/{slug}/members/{user_id}`           | Remove a member                              | Owner or admin                                  |
-| GET    | `/api/orgs/{slug}/invitations`                 | List invitations                             | Owner or admin                                  |
-| POST   | `/api/orgs/{slug}/invitations`                 | Invite someone, for 1 to 30 days (default 7) | Owner or admin                                  |
-| DELETE | `/api/orgs/{slug}/invitations/{invitation_id}` | Withdraw an invitation                       | Owner or admin                                  |
+:::
 
 Only an owner can grant or remove the `owner` role, and the API refuses to demote or remove the last
-owner.
+owner. With [single sign-on](../deployment/single-sign-on.md#role-claims), the company's provider
+sets the role at every sign-in, and it can demote even the last owner.
 
-## OIDC and Enterprise SSO
+Every change to members, roles, projects, settings, and keys is recorded, and owners and admins can
+[read the audit log](../admin/audit-log.md).
 
-When people sign in through a corporate identity provider, the provider's role claim sets their
-organization role at every sign-in, including a demotion of the last owner. See
-[OIDC sign-in](./auth-jwt.md#oidc-enterprise-sso) and [Inviting Users](../admin/inviting-users.md).
+## How Organizations Are Kept Apart
 
-## Audit Logging
+Each organization's knowledge graph has a SurrealDB namespace of its own, `org_<uuid_hex>`, and a
+graph query cannot see another one.
 
-Every change to members, roles, projects, settings, and keys is recorded with the person who made
-it. The project events are `project.create`, `project.update`, `project.delete`,
-`project.settings.update`, `project.member.add`, `project.member.update_role`, and
-`project.member.remove`. Owners and admins can [read and export the log](../admin/audit-log.md).
+Raw memories, imported documents, accounts, and credentials are in tables that all organizations on
+the server share: `sibyl_content/content` and `sibyl_auth/auth`. Each record names its organization,
+and the server filters every query by it. That separation depends on the server's own checks, so it
+is weaker than the graph's. If two groups must be separated completely, run two servers.
 
-## Related
+## Errors
 
-- [auth-jwt.md](./auth-jwt.md) - Sessions and sign-in
-- [auth-api-keys.md](./auth-api-keys.md) - API keys and bots
-- [index.md](./index.md) - API overview
+A project role that is too low names the one you have and the one you need:
+
+```json
+{
+  "error": "project_access_denied",
+  "message": "Requires project_contributor access to project",
+  "request_id": "req_a1b2c3d4e5f6",
+  "remediation": "Check your project permissions or switch context.",
+  "details": {
+    "expected": "project_contributor",
+    "actual": "project_viewer"
+  }
+}
+```
+
+| Status | Code                    | Cause                                                                                      |
+| ------ | ----------------------- | ------------------------------------------------------------------------------------------ |
+| 403    | `project_access_denied` | Your project role is too low                                                               |
+| 403    | `forbidden`             | Your organization role is too low, or a key's bindings leave out the project or the memory |
+| 404    | `not_found`             | The project does not exist, or you may not know that it does                               |

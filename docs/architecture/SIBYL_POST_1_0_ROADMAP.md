@@ -5,7 +5,7 @@
 - Revised: 2026-07-03 — usage-feedback loop, distillation/projection layers, and agents-first
   coalescence added after a cross-system comparison against a production memory system surfaced the
   open-loop finding (see §2).
-- Current release floor: v1.0.2 (1.0 shipped)
+- Current release: v1.6.0
 - The product truth remains [`SIBYL_NORTHSTAR.md`](SIBYL_NORTHSTAR.md).
 - On 2026-07-24 v1.2 was re-scoped to "Retrieve It"; coalescence W1 to W3 and TeamMemBench slid to
   v1.3.
@@ -57,6 +57,10 @@ hope, delivered as a governed, self-hostable product: the one layer the frontier
 and the benchmarks say no one has solved._
 
 ## 2. Verified starting point
+
+This section describes the code on 2026-07-03, before v1.1. Since then, Sibyl records what agents
+recall and cite (`last_recalled_at`, `last_used_at`, `sibyl cite`), and team memory and team
+management work.
 
 - **LongMemEval-S retrieval:** the pre-1.0 live run this plan started from has been withdrawn as a
   public claim, so no retrieval number is citable until a current run passes the gate. Context-pack:
@@ -397,8 +401,7 @@ bundles; one re-extraction replay executed end-to-end with a scored, gated delta
   citation signal correlated with v1.2 outcome grounding), the strongest form of "unused = dead".
 - **Platform reach:** be the MCP-native, OKF-speaking backend behind Claude's `/memories` and other
   agents; SurrealDB live queries → reactive UI (awaits a patched Surreal); SurrealDB Cloud managed
-  multi-tenant; the Haven lighthouse integration; the adjacent Rust high-throughput runtime
-  (`docs/research/rust-port/`).
+  multi-tenant; the Haven lighthouse integration; the adjacent Rust high-throughput runtime.
 - **Interchange:** an OKF importer (needs LLM edge-inference from prose links); watch the W3C
   "DataBook" RDF/SPARQL profile as a better typed round-trip target than plain OKF. Keep
   `graph.json` as the lossless internal archive; OKF is the portable public projection.

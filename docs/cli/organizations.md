@@ -6,6 +6,7 @@ description: Manage members, teams, bots and API keys
 # Organizations
 
 An organization has its own members, projects and memories. Nothing in one can be read from another.
+[Organizations and Teams](../guide/multi-tenancy.md) helps you decide what to separate.
 
 ```bash
 sibyl org list
@@ -64,11 +65,12 @@ sibyl bot key create oncall --name pager
   days.
 - Name a bot by its ID or its full name.
 
-[Bot Accounts](../users/bot-accounts.md) has the full rules.
+[Bot Accounts](../guide/bot-accounts.md) has the full rules.
 
 ## API keys {#api-keys}
 
-An API key lets an MCP client or a script connect as you.
+An API key lets an MCP client or a script connect as you. Creating one takes an organization owner
+or admin. A member can create a [bot](#bots) instead, and make keys for it.
 
 ```bash
 sibyl auth api-key create --name "ci" --scopes api:read,api:write --expires-days 90
@@ -77,7 +79,7 @@ sibyl auth api-key revoke <key-id>
 ```
 
 The key is printed once, so save it then. `--projects` and `--memory-spaces` limit what it can
-reach, and can change [who reads what it saves](../users/sharing-memory.md#project-default-scope).
+reach, and can change [who reads what it saves](../guide/sharing-memory.md#project-default-scope).
 
 | Scopes               | What the key can do                          |
 | -------------------- | -------------------------------------------- |

@@ -1,292 +1,236 @@
 ---
 title: Installation
-description: Install the Sibyl CLI, run a server, or set up the monorepo
+description: Install, run, update, move and remove Sibyl on macOS, Linux and Windows
 ---
 
 # Installation
 
-Sibyl has a server and a command line client. Most people only need the client, because their team
-already runs a server. Pick the section that matches what you want:
+Use this page to install Sibyl on any system it supports, and later to update it, move it to a team
+server or remove it. For your first ten minutes, the [Quick Start](./quick-start.md) is shorter.
 
-| You want to                              | Go to                                                   |
-| ---------------------------------------- | ------------------------------------------------------- |
-| Connect to a server someone already runs | [Connect to a Sibyl Server](#connect-to-a-sibyl-server) |
-| Run a server on your own machine         | [Run a Server](#run-a-server)                           |
-| Change Sibyl's code                      | [Monorepo Development](#monorepo-development)           |
-| Run a server for a team                  | [Deployment](../deployment/index.md)                    |
+| You want to                       | Go to                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| Use a server someone else runs    | [Install the command line tool](#install-the-command-line-tool)            |
+| Run a server on your own computer | [Run a server](#run-a-server)                                              |
+| Run a server for a team           | [Deployment](../deployment/index.md)                                       |
+| Update, move or remove Sibyl      | [Update](#update), [move](#move-to-a-team-server), [remove](#remove-sibyl) |
 
-## Connect to a Sibyl Server
+## Install the command line tool
 
-Install the CLI, then run [`sibyl setup`](../cli/setup.md) with your server's URL. The web app's
-Connect card shows the same line with your server's URL filled in:
+The `sibyl` command line tool (CLI) is all you need to use a server that already exists. Each line
+installs it and connects this machine. Put your server's address in place of
+`https://sibyl.example.com`:
 
 ```bash
 # macOS
 brew install hyperb1iss/tap/sibyl && sibyl setup https://sibyl.example.com
 
-# Linux
+# Linux, or anywhere with uv
 uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
 
 # Windows (PowerShell)
 uv tool install --upgrade sibyl-dev; sibyl setup 'https://sibyl.example.com'
+```
 
-# macOS or Linux without uv: the installer adds it, then runs sibyl setup
+[uv](https://docs.astral.sh/uv/) installs Python tools, and brings the Python they need. Keep
+`--upgrade`: without it, uv leaves an older version in place. If you have no uv, macOS and Linux can
+use Sibyl's installer, which adds it first:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --remote https://sibyl.example.com
 ```
 
-[uv](https://docs.astral.sh/uv/) is a Python tool installer. Keep `--upgrade` on the uv line: a
-plain `uv tool install` leaves an older CLI in place.
+On Windows, install uv with `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`, then open
+a new terminal.
 
-`sibyl setup` signs you in through the browser, installs the Sibyl skill for Claude Code, Codex, and
-other agents, and adds the Claude Code SessionStart hook. Connecting needs no provider API keys and
-no MCP config; the server's operator configures the models once.
+Check the result:
 
-To let an agent do it instead, give it this sentence:
-
-```text
-Set up Sibyl on this machine by following https://sibyl.example.com/agent
+```console
+$ sibyl health
+✓ sibyl is healthy
+  Server:  1.6.0
+  Client:  1.6.0
+  Entities: 0
+  Relationships: 0
 ```
 
-Copy the exact sentence from the web app's Connect card: `/agent` is served by the web app, so on a
-deployment where the web app and API have separate origins the card points at `/api/setup/agent.md`
-on the API instead. See [Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
+`sibyl doctor` goes further, and checks your sign-in and the [agent setup](./skills.md) too.
 
-## Run a Server
+## Run a server
 
-| Option                              | Runs in | Web app | Data directory or bundle  | Choose it for                     |
-| ----------------------------------- | ------- | ------- | ------------------------- | --------------------------------- |
-| [`sibyl up`](#local-server)         | Docker  | Yes     | `~/.sibyl/docker`         | Your own machine                  |
-| [`sibyl serve`](#local-host-mode)   | Host    | No      | `~/.sibyl/data/surreal`   | An API-only server without Docker |
-| [`moon run dev`](#development-mode) | Host    | Yes     | `.moon/cache/surreal-dev` | Working on Sibyl's code           |
+There are two ways to run one on your own computer. Both listen only on this computer, use port 3334
+for the API, and keep their data apart, so run one at a time.
 
-Every option uses port 3334 for the API unless you change it, so run one at a time. Each keeps its
-own data.
+|              | [With Docker](#with-docker)   | [Without Docker](#without-docker) |
+| ------------ | ----------------------------- | --------------------------------- |
+| **Systems**  | macOS, Linux, Windows         | macOS, Linux                      |
+| **Web app**  | Yes, on port 3337             | No                                |
+| **Database** | SurrealDB, on port 8000       | Built in                          |
+| **Data**     | Docker volume `sibyl_surreal` | `~/.sibyl/data/surreal`           |
+| **Settings** | `~/.sibyl/docker`             | Environment variables             |
 
-A server needs two model services before it can extract and search knowledge:
+A server needs access to two kinds of model. A **language model** finds the people, tools and
+problems in what you save. An **embedding model** lets Sibyl search by meaning. By default these are
+Anthropic and OpenAI. [Environment Variables](../deployment/environment.md#llm-configuration) lists
+the other choices, including Gemini and Amazon Bedrock.
 
-- **A language model**: Anthropic, OpenAI, Gemini, or Claude through Amazon Bedrock. It extracts
-  entities from what you save and writes synthesis drafts.
-- **An embedding provider**: OpenAI, Gemini, or Cohere Embed v4 through Amazon Bedrock. It turns
-  text into the vectors that search compares.
+### With Docker
 
-You can enter API keys in the web app's setup wizard, or set them in the environment.
+Install [Docker](https://docs.docker.com/get-docker/), start it, and run:
 
-### Local Server
+```bash
+sibyl up
+```
 
-Install Docker and start it. The shell installer (macOS and Linux) then installs the CLI, starts the
-API, web app and SurrealDB in Docker, and opens the web app when it is ready:
+On macOS and Linux, the installer does the same and installs the CLI first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh
 ```
 
-With Homebrew, install the CLI and start the same server yourself:
+The first start takes your `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` from the shell
+when they are set. It ends like this, and opens the web app:
 
-```bash
-brew install hyperb1iss/tap/sibyl
-sibyl up
+```console
+✓ Sibyl 1.6.0 is running
+  Web app:  http://localhost:3337
+  API:      http://localhost:3334
+→ Connect this machine's CLI and agents: sibyl setup http://localhost:3334
 ```
 
-Add `--no-browser` on a machine without a desktop. Add `--with-worker` the first time to run
-background jobs in a container of their own, with Valkey (a Redis-compatible store) between it and
-the API.
+Finish the setup page. It asks for keys the server does not have, and creates your account, which
+owns the server. After that, others can join only by [invitation](../admin/inviting-users.md). Then
+run the `sibyl setup` line, while the browser is still signed in.
 
-The compose file and generated secrets are in `~/.sibyl/docker`. Your edits to the compose file stay
-in place across starts and upgrades. To move to another release, name its tag:
+Docker starts Sibyl again whenever Docker itself starts. [Run a Server](../cli/server.md) has every
+option, such as other ports, `--no-browser` for a machine without a desktop, and `--with-worker` to
+run background jobs in their own container.
 
-```bash
-sibyl docker upgrade --tag 1.6.0
-```
+### Without Docker
 
-See [Run a Server](../cli/server.md) for the other commands.
-
-When the setup wizard finishes, run `sibyl setup` to connect this machine. Without a URL it connects
-the server the CLI already talks to, `http://localhost:3334` on a fresh install.
-
-### Local Host Mode
-
-The embedded daemon runs `sibyld` directly on your machine with a database in its own process. It
-needs no Docker and has no web app. The installer sets it up and starts it:
+This runs the API and a built-in database as one process on macOS or Linux. There is no web app to
+enter keys in, so set them in the shell first:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --daemon
+export SIBYL_ANTHROPIC_API_KEY=...
+export SIBYL_OPENAI_API_KEY=...
+
+uv tool install --upgrade sibyl-dev
+uv tool install --upgrade sibyld
+sibyl serve --background
 ```
 
-Afterwards, control it with the CLI:
+On a new server, create the first account from the terminal, then connect. Your shell may keep the
+password in its history:
 
 ```bash
-sibyl doctor               # check the connection, sign-in, skill and hook
-sibyl down                 # stop it
-sibyl serve --background   # start it again
+sibyl auth local-signup --email ada@example.com --name Ada --password 'a long password'
+sibyl setup http://localhost:3334
 ```
 
-`sibyl serve` needs the `sibyld` program, which the installer adds in `--daemon` mode. Homebrew and
-`uv tool install sibyl-dev` install only the `sibyl` client; `uv tool install sibyld` adds the
-server.
+`sibyl down` stops it. To start it whenever you log in, run `sibyl serve --install`. That writes a
+launchd or systemd file and prints the command that starts it.
 
-`sibyl serve --install` writes a file that starts the server when you log in. See
-[Run a Server](../cli/server.md#serve).
+**A service does not see your shell's variables.** Add the provider keys to that file before you
+start it: under `EnvironmentVariables` for launchd, or as `Environment=` lines in the `[Service]`
+section for systemd. [Run a Server](../cli/server.md#serve) says where the logs are.
 
-### Monorepo Development
+### From source
 
-Running from source requires:
-
-- **Python 3.13** and **Node.js 24**. [proto](https://moonrepo.dev/proto) installs the versions
-  pinned in `.prototools`.
-- **Docker or Podman**, for the local SurrealDB.
-
-Clone the repository and run the setup script, which installs the toolchain and dependencies:
+To change Sibyl itself, clone the repository and run the setup script. You need Docker or Podman for
+the database; the script installs the rest:
 
 ```bash
 git clone https://github.com/hyperb1iss/sibyl.git
 cd sibyl
-
-./setup-dev.sh              # macOS / Linux
-pwsh -File .\setup-dev.ps1  # Windows (PowerShell 7+)
-```
-
-Or do the same by hand:
-
-```bash
-curl -fsSL https://moonrepo.dev/install/proto.sh | bash
-proto use
-proto install moon
-uv sync --all-groups
-pnpm install
-
-# Optional: put the repository's own CLIs on your PATH
-moon run cli:install-dev
-moon run api:install-dev
-```
-
-## Development Mode
-
-Start the whole development stack from the repository:
-
-```bash
+./setup-dev.sh              # macOS or Linux
+pwsh -File .\setup-dev.ps1  # Windows, with PowerShell 7 or later
 moon run dev
 ```
 
-This starts SurrealDB, the API on port 3334 with background jobs in the same process, and the web
-app on port 3337.
+The development server uses the same ports and keeps its data in `.moon/cache/surreal-dev`.
+[CONTRIBUTING.md](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md) covers the rest of
+the workflow, and [Docker Compose](../deployment/docker-compose.md) the individual services.
 
-### Individual Services
-
-```bash
-# SurrealDB only
-moon run docker-up
-
-# API server only
-moon run dev-api
-
-# Web app only
-moon run dev-web
-
-# Background worker (only when SIBYL_COORDINATION_BACKEND=redis)
-moon run api:worker
-```
-
-To develop against Redis and a separate worker, start both data services:
+## Look after your server
 
 ```bash
-docker compose --env-file /dev/null --profile redis up -d surrealdb redis
+sibyl docker status   # is it running?
+sibyl docker logs     # what it logged
+sibyl down            # stop it. Your data stays
+sibyl up              # start it again
 ```
 
-## Configuration
+Two things need a backup. The database is the first: owners and admins can make and download one in
+the web app, under Settings, Backups. The second is `~/.sibyl/docker/.env`, which holds the database
+password and the key that protects your saved provider keys, and cannot be recreated.
+[Back Up and Restore](../admin/backup-restore.md) explains how to bring them back.
 
-A development server needs only provider keys, and it also accepts those in the setup wizard:
+## Update
 
 ```bash
-export SIBYL_OPENAI_API_KEY=sk-...
-export SIBYL_ANTHROPIC_API_KEY=...
+sibyl update --check   # show what would change
+sibyl update           # change it, after asking
 ```
 
-These are the settings people change most often:
+This updates the CLI, a running Docker server on this machine, and the skill and hook of your
+agents. With Homebrew, run `brew upgrade hyperb1iss/tap/sibyl` first. For a server without Docker,
+run `sibyl down`, `uv tool install --upgrade sibyld` and `sibyl serve --background`.
+[Setup](../cli/setup.md#update) explains what `sibyl update` leaves alone, such as a new major
+version of the database.
 
-| Variable                     | Default                  | Description                                        |
-| ---------------------------- | ------------------------ | -------------------------------------------------- |
-| `SIBYL_OPENAI_API_KEY`       | -                        | OpenAI key, used by the default embedding provider |
-| `SIBYL_ANTHROPIC_API_KEY`    | -                        | Anthropic key, for extraction and synthesis        |
-| `SIBYL_GEMINI_API_KEY`       | -                        | Gemini key, for embeddings or the language model   |
-| `SIBYL_JWT_SECRET`           | generated in development | Signs sessions; set it yourself in production      |
-| `SIBYL_SURREAL_URL`          | -                        | Address of a SurrealDB server                      |
-| `SIBYL_COORDINATION_BACKEND` | `auto`                   | `local` or `redis`, for jobs and locks             |
-| `SIBYL_PUBLIC_URL`           | `http://localhost:3337`  | The address people use to reach the web app        |
-| `SIBYL_EMBEDDING_MODEL`      | `text-embedding-3-small` | Embedding model                                    |
-| `SIBYL_LOG_LEVEL`            | `INFO`                   | Logging level                                      |
+## Move to a team server
 
-[Environment Variables](../deployment/environment.md) lists every setting, including
-[Amazon Bedrock](../deployment/environment.md#amazon-bedrock), which needs no API key. A running
-server that already holds data needs care before its embedding model changes; see
-[Changing the Embedding Model](../deployment/environment.md#changing-the-embedding-model).
+When your team gets a server, or you want yours on more than one computer, your projects can move
+along:
 
-## Verify Installation
+1. Set up the server. [Ansible](../deployment/ansible.md) prepares one Ubuntu host with TLS, and can
+   keep it on a private Tailscale network. [Kubernetes](../deployment/kubernetes.md) suits larger
+   teams.
+2. Connect each computer with `sibyl setup https://sibyl.example.com`.
+3. Copy your projects over, one at a time, with [`sibyl migrate to-team`](../cli/migrate.md). It
+   reads the database that `sibyl up` runs, so leave that server on. Your own server keeps its copy,
+   and private memories stay private.
+
+## Remove Sibyl
+
+::: danger The first command deletes your memories
+
+`sibyl down --destroy` removes the database and its settings for good. It asks first. Make a backup
+before you confirm, or skip this command to keep the data.
+
+:::
 
 ```bash
-sibyl --version
-sibyl health
-sibyl doctor
+sibyl down --destroy                       # the Docker server, with its data
+brew uninstall hyperb1iss/tap/sibyl        # the CLI, from Homebrew
+uv tool uninstall sibyl-dev                # the CLI, from uv
+uv tool uninstall sibyld                   # the server without Docker
 ```
 
-`sibyl doctor` prints one row per check. A `FAIL` row names what to fix; a `WARN` row needs no
-action if you recognise the reason. Without the CLI, ask the server directly:
+Then delete what is left, if you want it gone:
 
-```bash
-curl http://localhost:3334/api/health
-```
+- **`~/.sibyl`:** your sign-in, settings and links, and the data of a server without Docker
+- **`~/.config/sibyl`:** writes that never reached a server; look with `sibyl pending-writes list`
+  before you uninstall
+- **The skill, the hook and the instruction block:** see
+  [Remove them](./skills.md#change-or-remove-them)
+- **The service file** from `sibyl serve --install`, after you stop the service
 
-Then open the web app at [http://localhost:3337](http://localhost:3337).
+## If something fails
 
-## Ports Reference
+| Message                                                                       | What to do                                                                                                                                    |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Unsupported OS"                                                              | The installer runs on macOS and Linux. On Windows, use the PowerShell line above                                                              |
+| "Docker is not installed" or "The Docker daemon is not running"               | Install or start Docker, then run the command again                                                                                           |
+| "Sibyl did not come up."                                                      | Read `sibyl docker logs`. If another program uses port 3334, 3337 or 8000, stop it or change the port in `~/.sibyl/docker/docker-compose.yml` |
+| "A sibyl-api container that `sibyl up` did not start is already running."     | Stop it with the Compose file that started it                                                                                                 |
+| "The Docker volume sibyl_surreal holds a database, but its password is gone." | Put your copy of `~/.sibyl/docker` back. The message also shows how to delete the data and start over                                         |
+| "Sibyl is already set up in ..., so those options do nothing."                | Edit the `docker-compose.yml` in that folder and run `sibyl up`                                                                               |
+| "The server program, sibyld, is not installed."                               | `uv tool install sibyld`                                                                                                                      |
+| "needs sibyl ...+, this CLI is ..."                                           | Run the upgrade command that `sibyl setup` prints                                                                                             |
+| "Local sign-in is disabled for this instance."                                | Update the CLI, then run `sibyl docker upgrade`. See [Signing In](./signing-in.md)                                                            |
 
-| Service   | Port |
-| --------- | ---- |
-| API + MCP | 3334 |
-| Web app   | 3337 |
-| SurrealDB | 8000 |
-
-## Troubleshooting
-
-### SurrealDB Connection Failed
-
-```bash
-# Is SurrealDB running?
-docker ps | grep surreal
-
-# Does it answer?
-curl http://localhost:8000/health
-```
-
-### Provider Errors
-
-If extraction or search reports a provider error, check the key in the web app's settings or in the
-server's environment, and check that the provider account has credit.
-
-### Local Graph Reset
-
-Resetting deletes data and cannot be undone. If the graph on a disposable server is damaged, stop
-Sibyl and remove its SurrealDB data directory, or remove one organization's namespace with
-SurrealQL:
-
-```surql
-REMOVE NAMESPACE org_<uuid_hex>;
-```
-
-### Archive Restore Errors
-
-Restore accepts only Sibyl's own archives (from `sibyld migrate export`, `merge`, or `consolidate`)
-and API backups. Check the archive before restoring it:
-
-```bash
-sibyld migrate check <archive>
-sibyld migrate import <archive> --source-type surreal-archive --target-mode surreal
-```
-
-See [Backup and Restore](../admin/backup-restore.md) for the full procedure.
-
-## Next Steps
-
-- [Quick Start](./quick-start.md): run your first memory loop
-- [Run Sibyl for Yourself](./self-hosting.md): the full solo path, including backups and upgrades
-- [`sibyl setup`](../cli/setup.md): connect a machine and its agents
-- [MCP Setup](../users/mcp-setup.md): connect a client that only speaks MCP
+When extraction or search reports a provider error, check the key in the web app's settings and the
+credit on your provider account. For a server with other trouble, see
+[Troubleshooting](../deployment/troubleshooting.md).

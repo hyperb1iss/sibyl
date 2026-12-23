@@ -1,295 +1,154 @@
 ---
 title: Capturing Knowledge
-description: How to effectively capture learnings in Sibyl
+description: Write a memory that somebody finds and understands months later
 ---
 
 # Capturing Knowledge
 
-This page covers what is worth saving in Sibyl, how to save it, how to write it so a later search
-finds it, and what the server does with it afterwards. Capture is the **remember** step of the
+This page shows how to write a memory that comes back when it is needed. It is for anyone who saves
+to Sibyl, and for anyone who tells an agent what to save. Saving is the third step of the
 [memory loop](./memory-loop.md).
 
-## The Basics
-
-Save something with a title and a body:
-
 ```bash
-sibyl remember "Embedded SurrealDB is single-writer" "Fine for local dev, not for shared servers"
+sibyl remember "<what is true>" "<why, and what to do about it>" --kind decision
 ```
 
-That stores an `episode`, the default kind. Pass `--kind` when the memory is something more
-specific:
+## A Weak Memory and a Strong One
+
+Two people fix the same problem in a shop called Storefront. The first saves this:
 
 ```bash
-sibyl remember "Chose SurrealDB" "One engine replaces three backends" --kind decision
-sibyl remember "Never commit .env" "Environment files must be gitignored" --kind rule
+sibyl remember "Fixed the checkout bug" "It works now. See my PR."
 ```
 
-You can also capture without writing a memory yourself:
-
-- **Finish a task with learnings.** `sibyl task complete task_xyz --learnings "..."` saves the
-  learnings as their own memory.
-- **Reflect on notes.** `sibyl reflect` picks likely memories out of a longer set of raw notes. See
-  [The Memory Loop](./memory-loop.md).
-- **Import what already exists.** `sibyl ingest` imports past Claude Code and Codex sessions and the
-  memory files those tools keep. `sibyl docs` imports documents. [Crawling](./sources.md) brings in
-  documentation sites.
-
-## Who Can See It
-
-A new memory is private to you, unless its project has been set to
-[share captures by default](./project-organization.md#where-captures-land). To share one, name the
-scope:
+The second saves this:
 
 ```bash
-sibyl remember "API response format" "Every endpoint returns data, error, and meta" \
-  --kind pattern --scope project
-```
-
-`--scope` accepts `private`, `project`, or `team`. Team scope also needs the team's ID in
-`--scope-key`. [Sharing Memory](../users/sharing-memory.md) explains who can read each one.
-
-## What to Capture
-
-**Always capture:**
-
-- Solutions that took debugging to find
-- Settings or requirements that surprised you
-- Recurring errors and their fixes
-- Decisions, with the reasons behind them
-- How two systems connect
-
-**Consider capturing:**
-
-- Code structures that work well
-- Performance findings
-- Useful flags and library features
-- Workarounds, with the reason they are needed
-
-**Skip:**
-
-- Anything the official documentation already explains well
-- Progress updates on a task. Use `sibyl task note` for those
-- Secrets, tokens, and passwords
-
-If something is only true for a while, such as an ongoing incident, add `--expires 2h`. Sibyl
-retires the memory after that time, up to 30 days.
-
-## Quality Guidelines
-
-A useful memory still makes sense to someone who was not there. Cover:
-
-1. **What** happened or was discovered
-2. **Why**: the root cause or reasoning
-3. **How** you fixed it or what to do
-4. **When** it applies
-5. **Caveats**: edge cases and limits
-
-### Examples
-
-**Bad:**
-
-```bash
-sibyl remember "Fixed the bug" "It works now"
-```
-
-**Good:**
-
-```bash
-sibyl remember "JWT refresh fails when the Redis key expires" \
-  "Root cause: the token service does not handle the WRONGTYPE error Redis returns when the
-refresh key has expired and been reused for another type.
-
-Fix: catch the error when reading the key, and issue a new token.
-
-Affects: every service that refreshes tokens through the shared auth client." \
+sibyl remember "Checkout returns 502 when the payment worker starts before its queue" \
+  "The worker connects once at startup and never retries, so every payment fails until it is
+restarted. Fix: start the queue first, or set WORKER_RETRY=true. The worker log says
+'connection refused: queue:5672'." \
   --kind error_pattern
 ```
 
-For a longer memory, write it in a file and pass `--content-file ./notes.md`.
+Months later, somebody meets the problem again. Here is what each memory gives them, on a server
+that searches by words only:
 
-### Template
+| They ask `sibyl context`                  | The weak one          | The strong one |
+| ----------------------------------------- | --------------------- | -------------- |
+| `"payments fail after a deploy"`          | No matching memories. | Found          |
+| `"connection refused: queue:5672"`        | No matching memories. | Found          |
+| `"WORKER_RETRY"`                          | No matching memories. | Found          |
+| `"make the payment worker more reliable"` | No matching memories. | Found          |
+| `"why does checkout return 502"`          | Found, but no help    | Found          |
+
+The last row shows the real difference. The weak memory shares the word "checkout", so it comes
+back:
 
 ```
-**Problem or discovery:**
-[What you encountered]
-
-**Root cause:**
-[Why it happened]
-
-**Solution:**
-[How to fix or implement it]
-
-**Context:**
-[When this applies]
-
-**Caveats:**
-[Edge cases, limitations]
+episode_4be1c07a9d2f episode … | Fixed the checkout bug | It works now. See my PR.
 ```
 
-## Search-Friendly Content
+A reader learns nothing from it. The strong one answers the question in the preview, before anyone
+opens it:
 
-Search matches both meaning and exact words, so include the words someone would search for.
-
-**Name the technology and the synonyms:**
-
-```bash
-sibyl remember "Connection pool exhaustion" \
-  "Also known as pool starvation or a connection leak. In SQLAlchemy, it happens when..."
+```
+error_pattern_9c2f61d0a7e4 error_pattern … | Checkout returns 502 when the payment worker starts
+before its queue | The worker connects once at startup and never retries, so every payment fails
+until it is restarted. Fix: start the queue first, or set WORKER_RETRY=true. The worker log says …
 ```
 
-**Quote error messages exactly:**
+A server with an [embedding provider](../deployment/environment.md#embeddings) also matches by
+meaning, which forgives other words. It cannot add what the memory never said.
 
-```bash
-sibyl remember "Redis WRONGTYPE error on key reuse" \
-  "WRONGTYPE Operation against a key holding the wrong kind of value. This happens when..." \
-  --kind error_pattern
-```
+## How to Write One
 
-**Add an exact key** for a string that should always find this memory, such as an error code, a
-config flag, or a function name. `--key` can be repeated up to 16 times:
+**State the finding in the title.** "Checkout returns 502 when the payment worker starts before its
+queue" is an answer. "Checkout bug" is a topic. A preview shows about 100 characters of the title.
+
+**Put the most important sentence first.** A preview shows at most 240 characters of the body, so
+that is what an agent reads before it decides to open the memory.
+
+**Say why.** A rule with its reason still helps when the situation changes. For a problem, give the
+symptom, the cause and the fix. For a decision, name what you rejected.
+
+**Quote what people will paste.** Put error messages, settings and function names in the text
+exactly as they appear. To make a string find this memory every time, add it as a key, up to 16 of
+them:
 
 ```bash
 sibyl remember "Rebuild the search index after changing dimensions" "..." \
   --key SIBYL_GRAPH_EMBEDDING_DIMENSIONS
 ```
 
-**Check that it can be found** by asking for it the way somebody else would:
+**Say when it applies, and when it does not.** Versions, environments and exceptions belong in the
+memory. "Seen on staging only" can save the next person an hour.
+
+**Keep one finding per memory.** Two findings are two memories. For a long one, write a file and
+pass `--content-file notes.md`.
+
+Then ask for it the way somebody else would, and see whether it comes back:
 
 ```bash
-sibyl context "why do requests hang under load"
+sibyl context "why do payments fail"
 ```
 
-## Task Learnings
+## What to Save, and What Not To
 
-When you complete a task, record what the next person would want to know:
+| Save                                          | Leave out                                                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The cause of a problem that took time to find | What the code, the diff or the official documentation says                                   |
+| A decision and its reason                     | Progress on a task. That is a [note](./projects-and-tasks.md#leave-a-note)                   |
+| A setting or a requirement that surprised you | A guess you have not checked, unless you mark it with `--basis inferred`                     |
+| A workaround, and why it is needed            | Passwords, tokens and keys, [not even privately](./sharing-memory.md#who-can-read-what)      |
+| Steps you will want to repeat                 | News that is over tomorrow. Give it [an expiry](./sharing-memory.md#time-boxed-team-notices) |
+
+## Pick a Kind
+
+The kind tells a reader what they are looking at, and `--intent` uses it to rank results. Without
+`--kind`, a memory is an `episode`. If none fits, that is fine too.
+
+| You want to save                              | Kind                                     |
+| --------------------------------------------- | ---------------------------------------- |
+| A choice between options, and why             | `decision`                               |
+| An error that can come back, and its fix      | `error_pattern`                          |
+| Steps to repeat, in order                     | `procedure`                              |
+| Something everyone must or must not do        | `rule`                                   |
+| What you intend to do                         | `plan`                                   |
+| Something worth trying                        | `idea`                                   |
+| A statement you believe but cannot prove yet  | `claim`                                  |
+| Anything else that happened or that you noted | `episode`, `note`, `session`, `artifact` |
+
+A procedure is the only kind that a preview prints whole, so its steps are never cut in half.
+[The Knowledge Graph](./knowledge-graph.md#entity-types) lists every type.
+
+## Replace, Do Not Repeat
+
+When something changes, say what the new memory does to the old one. Otherwise both come back, and
+the reader has to guess:
 
 ```bash
-sibyl task complete task_xyz --learnings "OAuth redirect URIs must match exactly, including
-trailing slashes. The provider returns a generic error on a mismatch, so test with the exact
-production URL."
+sibyl remember "Storefront sessions last 14 days again" "30 days failed the security review." \
+  --kind decision --related-to supersedes:decision_7be2140c55d8
 ```
 
-Good things to include are what was harder than expected, what you would do differently, and which
-documentation helped.
+The words are `supersedes:`, `contradicts:`, `requires:`, `supports:` and `decides:`, each followed
+by a whole ID. An ID alone makes a general link. A superseded or contradicted memory leaves recall,
+if you are allowed to change it. To fix or retire a memory without a new one, use
+[`sibyl correct`](../cli/memory.md#correct).
 
-Use task learnings for what the task taught you. Use `sibyl remember` for a discovery that stands on
-its own, or when you want to choose its kind.
+You do not need to link everything by hand. Sibyl links each new memory to the task you have in
+progress, and to up to five close matches among your patterns, rules, templates, guides and topics.
 
-## Auto-Linking
+## Other Ways to Save
 
-When you save a memory, Sibyl looks for similar patterns, rules, templates, guides, and topics, and
-links up to five close matches to it.
+- **Finish a task** with `sibyl task complete <id> --learnings "..."`. See
+  [Finish With a Lesson](./projects-and-tasks.md#finish-with-a-lesson).
+- **Split a page of notes** with [`sibyl reflect`](./memory-loop.md#reflect-sort-the-loose-notes).
+- **From an MCP client**, call [`remember`](../api/mcp-remember.md). The project decides who can
+  read it, because the tool takes no scope.
+- **Import** what you have: [agent memories](../cli/ingest.md), or
+  [documents and websites](./sources.md).
 
-You can also link memories yourself, and say how they relate:
-
-```bash
-sibyl remember "Use rotating refresh tokens" "..." --kind decision \
-  --related-to supersedes:decision_abc,supports:plan_xyz
-```
-
-The prefixes are `supersedes:`, `contradicts:`, `requires:`, `supports:`, and `decides:`. An ID
-without a prefix creates a general link. Search stops returning a memory once another one supersedes
-it, so use `supersedes:` when you replace something. MCP tools take the same values in `related_to`.
-
-## Choosing a Kind
-
-| Situation                       | Kind            | Example                          |
-| ------------------------------- | --------------- | -------------------------------- |
-| Figured out why something broke | `episode`       | "Redis WRONGTYPE on TTL expiry"  |
-| Found a reusable approach       | `pattern`       | "Retry with exponential backoff" |
-| Chose between options           | `decision`      | "Chose SurrealDB"                |
-| Discovered a constraint         | `rule`          | "Never store PII in logs"        |
-| Hit a recurring error           | `error_pattern` | "CORS preflight fails on POST"   |
-| Wrote down repeatable steps     | `procedure`     | "Rotate the signing key"         |
-
-[Entity Types](./entity-types.md) lists the rest.
-
-## Tags
-
-`--tags` adds comma-separated labels for browsing and filtering. Tags do not affect how search ranks
-a memory, so put important words in the title or body too.
-
-## Capturing Through MCP
-
-Agents connected over MCP use `remember` for memories:
-
-```python
-remember(
-    title="Chose SurrealDB for the runtime",
-    content="One engine replaces three backends...",
-    kind="decision",
-    project="proj_abc",
-)
-```
-
-`reflect` picks likely memories out of raw notes. Without `persist` it only returns them:
-
-```python
-# Save the results to the graph
-reflect(content="Long session notes...", project="proj_abc", persist=True)
-
-# Or hold them for review first
-reflect(content="Long session notes...", project="proj_abc", persist=True, persist_review=True)
-```
-
-Completing a task records its learnings:
-
-```python
-manage(
-    action="complete_task",
-    entity_id="task_xyz",
-    data={"learnings": "Key insight about the OAuth implementation..."},
-)
-```
-
-## What Happens After a Capture
-
-You do not need to do anything after saving a memory. The server does the rest:
-
-**Right away,** it links the memory to related ones, cuts a long text into searchable passages, and
-checks for near-duplicates. If it finds a close match or a possible contradiction, it stores the
-memory anyway and returns a warning.
-
-**Every night at 03:30,** a job called the dream cycle looks through each organization's memories:
-
-1. It reads recent raw memories that have not been processed and drafts candidate memories from
-   them.
-2. It checks each candidate against the sources it came from.
-3. It adds the ones that pass to the graph, and archives the ones that fail with the reason.
-   Candidates it is unsure about stay pending for a later run.
-
-The dream cycle promotes memories only within private, delegated, or project scope. It never shares
-anything with a team or the organization. It also refuses candidates that look sensitive, duplicate
-or contradict something already known, or have lost their source.
-
-Combining related memories and checking candidates use the language model configured on the server.
-
-Organization owners and admins can see what each run did, and run one by hand:
-
-```bash
-# Recent runs and the decisions they made
-sibyl admin memory review status
-
-# Preview a run, then run it for real
-sibyl admin memory review dream
-sibyl admin memory review dream --apply
-```
-
-[The Memory Loop](./memory-loop.md#the-reflection-dream-cycle) has more on reflection and review.
-
-## Review Checklist
-
-- [ ] The title says what the memory is about
-- [ ] The body explains why as well as what
-- [ ] The kind fits
-- [ ] The scope lets the right people see it
-- [ ] It contains the words someone would search for
-- [ ] It links to anything it replaces
-
-## Next Steps
-
-- [The Memory Loop](./memory-loop.md): where capture fits in daily work
-- [Entity Types](./entity-types.md): choosing the right kind
-- [Semantic Search](./semantic-search.md): finding what you saved
-- [Task Management](./task-management.md): recording learnings on tasks
+`--tags` adds labels for browsing. They do not change how a memory ranks, so put the words that
+matter in the text.

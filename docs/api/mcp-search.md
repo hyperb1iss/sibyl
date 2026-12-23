@@ -1,17 +1,24 @@
 # MCP Tool: search
 
-Searches by meaning across everything the caller can read: memories and tasks in the knowledge
-graph, imported documentation, and the caller's own raw captures.
+Searches by meaning across everything you can read: memories and tasks, imported documentation, and
+your own raw memories. It returns short previews. To read one result in full, pass its `id` to
+[`fetch_slice`](./mcp-traverse.md#fetch-slice).
 
-## Overview
-
-`search` returns short previews ranked by relevance. To read one result in full, pass its `id` to
-[`fetch_slice`](./mcp-traverse.md).
+```json
+{
+  "name": "search",
+  "arguments": {
+    "query": "database pool",
+    "project": "project_ff36e7926972"
+  }
+}
+```
 
 Every search names its reach. Pass `project` to search one project, or `all_projects: true` to
-search every project you can access. A call with neither, or with both, is refused.
+search every project you can access. A call with neither, or with both, is refused. If you do not
+know the project's ID, find it with `explore(mode="list", types=["project"])`.
 
-## Input Schema
+## Arguments
 
 ```typescript
 interface SearchInput {
@@ -36,7 +43,7 @@ interface SearchInput {
   source_name?: string; // Documents whose source name contains this
 
   // Time
-  since?: string; // ISO timestamp with a timezone, e.g. 2026-01-01T00:00:00Z
+  since?: string; // An age ("24h", "7d", "2w"), or an ISO date or time
   temporal_decay_days?: number; // Half-life, in days, of the boost for recent items
   boost_recent?: boolean; // Rank recent items higher (default true)
 
@@ -52,37 +59,28 @@ interface SearchInput {
 }
 ```
 
-::: warning Write `since` with a time and a timezone
+- `types` takes any [entity type](../guide/knowledge-graph.md#entity-types). Unknown ones are
+  ignored.
+- `status` takes `backlog`, `todo`, `doing`, `blocked`, `review`, `done`, and `archived`.
+- There is no `offset`. To page through results, use
+  [`POST /api/search`](./rest-search.md#search-by-meaning).
 
-`2026-01-01T00:00:00Z` works. A date alone (`2026-01-01`) or a relative value (`7d`) is ignored
-without an error, and the results are not filtered.
+Open work about a subject, for example:
 
-:::
-
-### Entity Types
-
-Any [entity type](../guide/entity-types.md) works in `types`. Common ones:
-
-| Type         | What it holds                                 |
-| ------------ | --------------------------------------------- |
-| `episode`    | Something learned or observed                 |
-| `decision`   | A choice and its reasons                      |
-| `pattern`    | A reusable approach                           |
-| `rule`       | Something that must always or never be done   |
-| `procedure`  | Steps to follow                               |
-| `task`       | Work with a status                            |
-| `document`   | A passage from an imported documentation site |
-| `raw_memory` | Text saved word for word                      |
-
-Unknown types are ignored.
-
-### Task Status Values
-
-```
-backlog, todo, doing, blocked, review, done, archived
+```json
+{
+  "name": "search",
+  "arguments": {
+    "query": "sign-in",
+    "types": ["task"],
+    "status": "todo,doing",
+    "since": "7d",
+    "all_projects": true
+  }
+}
 ```
 
-## Response Schema
+## Result
 
 ```typescript
 interface SearchResponse {
@@ -90,9 +88,9 @@ interface SearchResponse {
   total: number; // Candidates found for this request, not a count of everything stored
   query: string;
   filters: Record<string, any>; // Filters that applied, and details about how the search ran
-  graph_count: number; // Results on this page from the knowledge graph
-  document_count: number; // Results on this page from imported documents
-  raw_memory_count: number; // Results on this page from raw memories
+  graph_count: number; // Results from the knowledge graph
+  document_count: number; // Results from imported documents
+  raw_memory_count: number; // Results from raw memories
   limit: number;
   offset: number; // Always 0 over MCP
   has_more: boolean;
@@ -104,7 +102,7 @@ interface SearchResult {
   type: string;
   name: string;
   content: string; // Cut to content_max_chars
-  score: number; // Orders the results of this search. Do not compare it across searches
+  score: number; // Orders the results of this search. It has no fixed range
   source?: string; // Where the item came from
   url?: string; // For documents
   result_origin: "graph" | "document" | "raw_memory";
@@ -113,122 +111,26 @@ interface SearchResult {
 }
 ```
 
-## Usage Examples
-
-### Search One Project
-
-```json
-{
-  "name": "search",
-  "arguments": {
-    "query": "OAuth implementation patterns",
-    "project": "project_abc123"
-  }
-}
-```
-
-**Response:**
-
-```json
-{
-  "results": [
-    {
-      "id": "pattern_abc123",
-      "type": "pattern",
-      "name": "OAuth 2.0 PKCE Flow",
-      "content": "The recommended OAuth flow for SPAs and mobile apps uses PKCE...",
-      "score": 0.92,
-      "result_origin": "graph",
-      "metadata": {
-        "category": "authentication",
-        "languages": ["typescript", "python"]
-      }
-    }
-  ],
-  "total": 1,
-  "query": "OAuth implementation patterns",
-  "filters": { "scope": "project", "project": "project_abc123" },
-  "graph_count": 1,
-  "document_count": 0,
-  "raw_memory_count": 0,
-  "limit": 10,
-  "offset": 0,
-  "has_more": false,
-  "usage_hint": "Results show previews. To get full content, use: sibyl show <id>"
-}
-```
-
-### Search Tasks by Status
-
-```json
-{
-  "name": "search",
-  "arguments": {
-    "query": "authentication",
-    "types": ["task"],
-    "project": "project_abc123",
-    "status": "todo,doing"
-  }
-}
-```
-
-If you do not know the project's ID, find it with `explore(mode="list", types=["project"])`.
-
-### Search Documentation Only
-
-```json
-{
-  "name": "search",
-  "arguments": {
-    "query": "Next.js middleware configuration",
-    "types": ["document"],
-    "source_name": "next-docs",
-    "all_projects": true
-  }
-}
-```
-
-### Search Recent Knowledge
-
-```json
-{
-  "name": "search",
-  "arguments": {
-    "query": "debugging insights",
-    "types": ["episode"],
-    "all_projects": true,
-    "since": "2026-12-01T00:00:00Z"
-  }
-}
-```
+[The REST page](./rest-search.md#search-by-meaning) has a real response.
 
 ## What Gets Searched
 
 - **Knowledge graph:** entities in the projects you named.
-- **Documents:** pages imported into the organization. Documents belong to the whole organization,
-  so `project` does not narrow them. When you filter by `category`, `status`, `project`, `assignee`,
+- **Documents:** pages imported into the organization. They belong to the whole organization, so
+  `project` does not narrow them. When you filter by `category`, `status`, `project`, `assignee`,
   `source`, or `since`, documents are left out unless `types` includes `document` or you name a
   document source.
-- **Raw memories:** your own private captures. They are searched when you give no `types`, or when
+- **Raw memories:** your own private ones. They are searched when you give no `types`, or when
   `types` includes `raw_memory`. The REST endpoint can search
   [other scopes and imported mail](./rest-search.md#raw-memory-filters).
 
 If one of the three fails or runs out of time, the others still answer, and `filters` records the
 failure.
 
-## Error Handling
+## Errors
 
-| Message                                                     | What to do                             |
+| [Reason](./index.md#errors-over-mcp)                        | What to do                             |
 | ----------------------------------------------------------- | -------------------------------------- |
 | `Memory retrieval reads one project. Pass project=<id> ...` | Add `project`, or `all_projects: true` |
 | `Choose project or all_projects, not both.`                 | Remove one                             |
-
-`search` has no `offset`. To page through results, use
-[`POST /api/search`](./rest-search.md#pagination).
-
-## Related
-
-- [mcp-context.md](./mcp-context.md) - Gather context for a goal in one call
-- [mcp-explore.md](./mcp-explore.md) - Browse without a query
-- [mcp-traverse.md](./mcp-traverse.md) - Read a result in full, or find what surrounds it
-- [rest-search.md](./rest-search.md) - The REST endpoints
+| `since must be a date such as 2026-03-15, or an age...`     | Write `since` as in the example above  |

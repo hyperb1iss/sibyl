@@ -1,17 +1,17 @@
 ---
 title: Audit Log
-description: Reading and exporting Sibyl audit events
+description: Find out who signed in, read, or changed something, and export the record
 ---
 
 # Audit Log
 
-The audit log records security-relevant activity in one organization: sign-ins, API keys, membership
-changes, and who read or changed which memories. Only owners and admins of the organization can open
-it. Everyone else gets HTTP 403.
+The audit log shows who did what in one organization: sign-ins, API keys, membership changes, and
+who read or changed which memories. Only owners and admins of the organization can open it. Everyone
+else gets HTTP 403.
 
-## Open The Audit Log
+## Open the Audit Log
 
-In the web UI, open Settings, Audit Log. The filters are:
+In the web app, open **Settings**, **Audit Log**. The filters are:
 
 - **Action:** the exact action name, such as `memory.recall`.
 - **User:** the user's ID (a UUID), not a name or email.
@@ -53,17 +53,17 @@ Set an `end_time` in the past, so that new events do not shift the pages while y
 
 :::
 
-## Events To Expect
+## Events to Expect
 
-| Event family   | Examples                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------- |
-| Authentication | `auth.oidc.login`, `auth.local.login`, `auth.break_glass.login`, `auth.token.refresh`, `auth.logout` |
-| API keys       | `auth.api_key.create`, `auth.api_key.revoke`                                                         |
-| Memory         | `memory.remember`, `memory.recall`, `memory.context_pack`, `memory.promote`, `memory.delete`         |
-| Denied reads   | `memory.policy_deny`                                                                                 |
-| Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.update_role` |
-| Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                      |
-| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                |
+| Event family   | Examples                                                                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authentication | `auth.oidc.login`, `auth.local.login`, `auth.break_glass.login`, `auth.token.refresh`, `auth.logout`                                                |
+| API keys       | `auth.api_key.create`, `auth.api_key.revoke`                                                                                                        |
+| Memory         | `memory.remember`, `memory.recall`, `memory.context_pack`, `memory.promote`, `memory.delete`                                                        |
+| Denied reads   | `memory.policy_deny`                                                                                                                                |
+| Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.add`, `project.member.update_role`, `project.member.remove` |
+| Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                                                                     |
+| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                                                               |
 
 These are not recorded:
 
@@ -74,11 +74,12 @@ These are not recorded:
 Each event names its actor and marks whether that actor is a person (`user`) or a bot (`service`),
 in the `actor_kind` field of the JSON and a column of the CSV. Changes a person makes to a bot are
 recorded under that person, with the bot in `details.bot_user_id`; a key issued to a bot names the
-bot in `details.owner_user_id`. See [Bot Accounts](/users/bot-accounts).
+bot in `details.owner_user_id`. See [Bot Accounts](../guide/bot-accounts.md).
 
-Treat exported rows as sensitive operational data.
+**Treat an export as sensitive.** It holds IP addresses, user agents, and which records people
+opened.
 
-## Which Organization Holds A Sign-In
+## Which Organization Holds a Sign-In
 
 Each event belongs to one organization, and the audit log shows only the organization you are
 working in.
@@ -89,7 +90,7 @@ working in.
   shared organization, `org.switch` shows when a user switched to it.
 
 For what a break-glass event contains and where to find it, see
-[Break-Glass Access](break-glass.md#audit-expectations).
+[Break-Glass Access](./break-glass.md#audit-expectations).
 
 ## Retention
 

@@ -1,6 +1,19 @@
-# Monitoring and Observability
+---
+title: Monitoring
+description: Health checks, logs, metrics, and alerts for a Sibyl server
+---
 
-Health checks, logs, and metrics for Sibyl deployments.
+# Monitoring
+
+How to see whether a Sibyl server is healthy, and what to watch. The shortest useful setup has three
+parts: point your uptime check at `/api/health/ready`, scrape [`/metrics`](#runtime-telemetry), and
+set the [alerts](#alerts) below.
+
+```bash
+curl -s https://sibyl.example.com/api/health/ready
+```
+
+A healthy server answers `200` with `{"status":"ready"`.
 
 ## Health Check Endpoints
 
@@ -111,7 +124,35 @@ The Helm chart sets all three probes on the backend:
 
 See [Health Probes](./helm-chart.md#health-probes) for the values.
 
-## Logging
+## Logs
+
+### Read the Logs
+
+Sibyl writes its logs to standard output, and the container runtime keeps them:
+
+```bash
+# Kubernetes: add -f to follow, --previous for the time before the last restart
+kubectl logs -n sibyl deploy/sibyl-backend
+kubectl logs -n sibyl deploy/sibyl-worker
+kubectl logs -n sibyl -l app.kubernetes.io/name=sibyl --all-containers --timestamps
+
+# One host (Ansible), in /opt/sibyl
+sudo docker compose logs backend
+
+# Your own machine
+sibyl docker logs
+```
+
+Without access to the machine, two commands show a part of them through the API:
+
+| Command              | Shows                                                            | Who may run it                                                                |
+| -------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `sibyl logs tail`    | The newest lines, of the last 1,000 since the API started        | The server's administrator. An organization owner gets `403`                  |
+| `sibyl debug status` | The health of the API, the worker, and the graph, and new errors | An owner of the organization. Only the server's administrator sees the errors |
+
+The **server's administrator** is the account created during setup, or the one that the Helm chart's
+bootstrap job creates. Both commands read the memory of the API process that answers. They do not
+show the log of a separate worker, and with several replicas they show only one of them.
 
 ### Log Format
 
@@ -148,6 +189,22 @@ Every HTTP request is logged as a `request` event with `request_id`, `method`, `
 `duration_ms`, and `client`. If `client` shows a proxy's address instead of the user's, set
 [trusted proxies](./environment.md#trusted-proxies).
 
+### Collect Them
+
+In Loki, filter on the level column of the text. The label names depend on your collector:
+
+```
+{namespace="sibyl", container="backend"} |~ "\\| error +\\|"
+```
+
+For Datadog, tag the container's logs with an annotation:
+
+```yaml
+backend:
+  podAnnotations:
+    ad.datadoghq.com/backend.logs: '[{"source": "python", "service": "sibyl-api"}]'
+```
+
 ## Error Tracking
 
 When a request fails unexpectedly, the client gets a safe message and a request ID:
@@ -173,11 +230,11 @@ kubectl logs -n sibyl deploy/sibyl-backend | grep req_a1b2c3d4
 
 ### Runtime Telemetry
 
-| Endpoint                    | Who can read it                                                       | Format     |
-| --------------------------- | --------------------------------------------------------------------- | ---------- |
-| `/metrics`                  | Anyone with `SIBYL_METRICS_SCRAPE_TOKEN`                              | Prometheus |
-| `/api/telemetry/prometheus` | A server-wide admin (the account created at setup, or by break-glass) | Prometheus |
-| `/api/telemetry/summary`    | A server-wide admin                                                   | JSON       |
+| Endpoint                    | Who can read it                              | Format     |
+| --------------------------- | -------------------------------------------- | ---------- |
+| `/metrics`                  | Anyone with `SIBYL_METRICS_SCRAPE_TOKEN`     | Prometheus |
+| `/api/telemetry/prometheus` | The [server's administrator](#read-the-logs) | Prometheus |
+| `/api/telemetry/summary`    | The server's administrator                   | JSON       |
 
 `/metrics` is at the root of the backend, on port 3334, not under `/api`. Set
 `SIBYL_METRICS_SCRAPE_TOKEN` and send it as a bearer token or in the `X-Sibyl-Metrics-Token` header.
@@ -259,39 +316,7 @@ spec:
 
 If you enable `networkPolicy`, add the Prometheus pods to `networkPolicy.ingress.from`.
 
-## Log Aggregation
-
-Logs go to standard output, where the container runtime collects them:
-
-```bash
-# All backend logs
-kubectl logs -n sibyl -l app.kubernetes.io/component=backend -f
-
-# Worker logs
-kubectl logs -n sibyl -l app.kubernetes.io/component=worker -f
-
-# All Sibyl logs
-kubectl logs -n sibyl -l app.kubernetes.io/name=sibyl -f
-
-# Logs from before the last restart
-kubectl logs -n sibyl deploy/sibyl-backend --previous
-```
-
-In Loki, filter on the level column of the text. The label names depend on your collector:
-
-```
-{namespace="sibyl", container="backend"} |~ "\\| error +\\|"
-```
-
-For Datadog, tag the container's logs with an annotation:
-
-```yaml
-backend:
-  podAnnotations:
-    ad.datadoghq.com/backend.logs: '[{"source": "python", "service": "sibyl-api"}]'
-```
-
-## Alerting Recommendations
+## Alerts
 
 Sibyl ships no alert rules. These are starting points; adjust the numbers to your own traffic.
 
@@ -302,7 +327,7 @@ Sibyl ships no alert rules. These are starting points; adjust the numbers to you
 | Slow requests (95th percentile) | Over 5 s   | `max by (route) (sibyl_api_request_duration_ms{quantile="0.95"})`                                        |
 | No healthy worker               | 5 minutes  | `max(sibyl_worker_healthy) == 0`                                                                         |
 | Jobs piling up                  | Growing    | `max(sibyl_queue_depth)`                                                                                 |
-| Restore drill failed            | Any        | See [Restore Drill](../admin/backup-restore.md#restore-drill)                                            |
+| Backup or restore drill failed  | Any        | Failed Jobs in Kubernetes. See [Restore Drill](../admin/backup-restore.md#restore-drill)                 |
 
 ## Startup Messages
 

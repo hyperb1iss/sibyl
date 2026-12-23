@@ -1,43 +1,62 @@
-# REST API: Memory
+# Memory
 
-Save memories, bring them back for a task, correct them, share them, and manage who can read them.
+Save memories, collect the ones that matter for a task, correct them, and share them. A **raw
+memory** is the exact text someone saved, with who saved it and when. Sibyl builds entries in the
+knowledge graph from raw memories, and search and context read both.
 
-## Overview
+```bash
+SERVER=http://localhost:3334
+TOKEN=sk_live_replace_me
+AUTH="Authorization: Bearer $TOKEN"
+JSON="Content-Type: application/json"
 
-| You want to                                   | Use                                                                     |
-| --------------------------------------------- | ----------------------------------------------------------------------- |
-| Save something, word for word                 | [`POST /api/memory/raw`](#remember-raw-memory)                          |
-| Find saved memories                           | [`POST /api/memory/raw/recall`](#recall-raw-memory)                     |
-| Collect everything that matters for a goal    | [`POST /api/context/pack`](#compile-context-pack)                       |
-| Turn session notes into proposed memories     | [`POST /api/context/reflect`](#reflect-into-memory-candidates)          |
-| Mark a memory wrong, replace it, or delete it | [`POST /api/memory/inspect/{source_id}/corrections`](#correct-a-memory) |
-| Say which memories helped                     | [`POST /api/memory/cite`](#cite-memories)                               |
-| Let other people read a memory                | [`POST /api/memory/share`](#share-memories)                             |
-| Record an agent's run with its evidence       | [`POST /api/memory/experience`](#operational-experience-capture)        |
+# Save a memory, and keep its ID
+MEMORY=$(curl -s "$SERVER/api/memory/raw" -H "$AUTH" -H "$JSON" \
+  -d '{
+    "title": "Session cookies must stay SameSite=Lax",
+    "raw_content": "SameSite=Strict broke the return from single sign-on."
+  }' | jq -r .id)
 
-A **raw memory** is the exact text someone saved, with who saved it and when. Sibyl builds entities
-in the knowledge graph from raw memories, and search and context read both.
+# Collect what matters for a goal, as Markdown you can put in a prompt
+curl -s "$SERVER/api/context/pack" -H "$AUTH" -H "$JSON" \
+  -d '{"goal": "Change how session cookies work"}' | jq -r .markdown
 
-## Authentication
+# Say that the memory helped
+curl -s "$SERVER/api/memory/cite" -H "$AUTH" -H "$JSON" \
+  -d "{\"cited_ids\": [\"raw_memory:$MEMORY\"]}"
 
-Send an access token or an [API key](./auth-api-keys.md). A key needs `api:write` for every `POST`
-and `PATCH` here. That includes recall, context packs, and reflect, although they only read. A key
-with only `api:read` can use the `GET` endpoints.
+# Mark it out of date
+curl -s "$SERVER/api/memory/inspect/$MEMORY/corrections" -H "$AUTH" -H "$JSON" \
+  -d '{"action": "mark_stale", "reason": "We moved to tokens"}'
+```
 
-## Role Requirements
+| You want to                                   | Use                                                                     | Organization role          |
+| --------------------------------------------- | ----------------------------------------------------------------------- | -------------------------- |
+| Save something, word for word                 | [`POST /api/memory/raw`](#remember-raw-memory)                          | Owner, admin, member       |
+| Find saved memories                           | [`POST /api/memory/raw/recall`](#recall-raw-memory)                     | Any                        |
+| Collect everything that matters for a goal    | [`POST /api/context/pack`](#compile-context-pack)                       | Any                        |
+| Turn session notes into proposed memories     | [`POST /api/context/reflect`](#reflect-into-memory-candidates)          | Any. Saving needs a writer |
+| Mark a memory wrong, replace it, or delete it | [`POST /api/memory/inspect/{source_id}/corrections`](#correct-a-memory) | Owner, admin, member       |
+| Say which memories helped                     | [`POST /api/memory/cite`](#cite-memories)                               | Owner, admin, member       |
+| Let other people read a memory                | [`POST /api/memory/share`](#share-memories)                             | Owner, admin, member       |
+| See a memory's history, or who used it        | [Inspection and audit](#inspection-and-audit)                           | Owner, admin, mostly       |
+| Record an agent's run with its evidence       | [`POST /api/memory/experience`](#operational-experience-capture)        | Owner, admin, member       |
 
-| Operation                                                            | Organization role            |
-| -------------------------------------------------------------------- | ---------------------------- |
-| Recall, context pack, reflect without saving, history, import status | Owner, admin, member, viewer |
-| Remember, cite, correct, share, promote, record an experience        | Owner, admin, member         |
-| Memory spaces, audit events, inspect, background jobs                | Owner, admin                 |
+An [API key](./auth-api-keys.md) needs `api:write` for every `POST` and `PATCH` here, including
+recall, context, and reflect, which only read. Work inside a project also needs `project_viewer` to
+read and `project_contributor` to write.
 
-Work inside a project also needs a project role: `project_viewer` to read and `project_contributor`
-to write. See [Authorization](./auth-authorization.md).
+::: warning Check the answer, not only the status
+
+Correct, share, and promote answer `200` even when they refuse. Look at `applied` or `success`, and
+at `reason`.
+
+:::
 
 ## Memory Scopes
 
-The scope of a memory decides who can read it:
+The scope of a memory decides who can read it. [Sharing Memory](../guide/sharing-memory.md) helps
+you choose.
 
 | Scope       | Who can read it                                  | `scope_key`    |
 | ----------- | ------------------------------------------------ | -------------- |
@@ -46,24 +65,20 @@ The scope of a memory decides who can read it:
 | `team`      | Members of the team                              | Team ID        |
 | `delegated` | People and agents who were given that delegation | Delegation key |
 
-The schema also lists `organization`, `shared`, and `public`. Writing to them is refused with
-`scope_not_enabled`. [Sharing Memory](../users/sharing-memory.md) helps you choose.
+A shared scope without its key gets `400` `missing_scope_key`. The schema also lists `organization`,
+`shared`, and `public`. They are refused with `403` `scope_not_enabled`.
 
-## Raw Memory Endpoints
-
-### Remember Raw Memory
+## Remember Raw Memory
 
 ```http
 POST /api/memory/raw
 ```
 
-**Request Body:**
-
 ```json
 {
   "title": "Session cookies must stay SameSite=Lax",
-  "raw_content": "SameSite=Strict broke the return from single sign-on, because the identity provider redirects back from another site.",
-  "project_id": "project_abc123",
+  "raw_content": "SameSite=Strict broke the return from single sign-on.",
+  "project_id": "project_ff36e7926972",
   "tags": ["auth", "sso"]
 }
 ```
@@ -76,7 +91,7 @@ POST /api/memory/raw
 | `memory_scope`    | string   | The project's default scope | See above. Without a project, `private`                                                |
 | `scope_key`       | string   | -                           | Needed for `project`, `team`, and `delegated`. Only valid together with `memory_scope` |
 | `tags`            | string[] | `[]`                        | For browsing. Tags do not affect ranking                                               |
-| `expires_in`      | string   | -                           | Stop using it after a time, such as `30m`, `2h`, or `1d`                               |
+| `expires_in`      | string   | -                           | Stop using it after a time, such as `30m`, `2h`, `1d`, or `1w`                         |
 | `expires_at`      | datetime | -                           | The same, as a point in time with a UTC offset                                         |
 | `diary`           | boolean  | false                       | Save as an [agent diary](#agent-diary-memory) entry                                    |
 | `agent_id`        | string   | -                           | The agent whose diary it is                                                            |
@@ -87,42 +102,49 @@ POST /api/memory/raw
 
 Give `expires_in` or `expires_at`, not both. The time must be from 1 minute to 30 days away. When it
 passes, Sibyl marks the memory out of date with the reason `expired`. See
-[time-boxed notices](../users/sharing-memory.md#time-boxed-team-notices).
+[time-boxed notices](../guide/sharing-memory.md#time-boxed-team-notices).
 
-To retry safely, send an [`Idempotency-Key`](./index.md#idempotent-requests) header.
-
-**Response:**
+**Response** (`200`):
 
 ```json
 {
-  "id": "5fa59b2f-1c1e-4a53-9a0f-3f6b2f7f0a11",
-  "organization_id": "b7e2...",
+  "id": "ceff30f0-0f5b-4bee-a097-0130d01cc7bc",
+  "organization_id": "3d334a3b-dcee-4c80-93cc-1b81d9377182",
   "source_id": "api:manual",
-  "principal_id": "8c1f...",
-  "memory_scope": "project",
-  "scope_key": "project_abc123",
+  "principal_id": "dc3f92ac-0bd0-4cdf-b884-27a179d16825",
+  "memory_scope": "private",
+  "scope_key": null,
   "title": "Session cookies must stay SameSite=Lax",
-  "raw_content": "SameSite=Strict broke the return from single sign-on...",
+  "raw_content": "SameSite=Strict broke the return from single sign-on.",
   "tags": ["auth", "sso"],
   "metadata": {},
   "provenance": {},
   "capture_surface": "api",
-  "captured_at": "2026-12-16T10:00:00Z",
-  "created_at": "2026-12-16T10:00:00Z",
+  "captured_at": "2026-12-23T07:14:50.356084Z",
+  "created_at": "2026-12-23T07:14:50.356084Z",
   "score": 0.0,
-  "snippet": null,
-  "policy_reason": "project_access_verified",
-  "scope_resolution": "default_scope_project",
-  "revision": 1
+  "snippet": "SameSite=Strict broke the return from single sign-on.",
+  "policy_reason": "same_scope_write_allowed",
+  "scope_resolution": "default_scope_project_private",
+  "revision": 1,
+  "mutation_receipt": { "applied": true, "revision": 1, ... }
 }
 ```
 
 - `principal_id` is the user who saved it.
-- `scope_resolution` says why this scope was used when you did not name one.
+- `scope_resolution` says why this scope was used when you did not name one. Here, the project's
+  default scope is private.
 - `policy_reason` is the rule that allowed the write.
-- `mutation_receipt`, left out here, records the write.
 
-### Recall Raw Memory
+To retry safely, send an [`Idempotency-Key`](./index.md#retries) header.
+
+### Agent Diary Memory
+
+A diary is a series of private notes that one agent keeps between sessions. Send `diary: true` and
+an `agent_id` to write one, and the same two fields to recall it. Diary entries are always `private`
+to the user the agent works for. Without an `agent_id`, a diary entry gets `400`.
+
+## Recall Raw Memory
 
 ```http
 POST /api/memory/raw/recall
@@ -131,14 +153,11 @@ POST /api/memory/raw/recall
 Searches the raw memories in one scope. To search everything you can read, use
 [Search](./rest-search.md).
 
-**Request Body:**
-
 ```json
 {
-  "query": "sso cookie",
+  "query": "single sign-on",
   "memory_scope": "project",
-  "scope_key": "project_abc123",
-  "limit": 10
+  "scope_key": "project_ff36e7926972"
 }
 ```
 
@@ -156,19 +175,21 @@ Searches the raw memories in one scope. To search everything you can read, use
 | `occurred_after`, `occurred_before` | datetime | -         | When the event happened               |
 | `as_of`                             | datetime | -         | What was known at that time           |
 
-**Response:**
+**Response** (`200`), where each memory has every field from [remember](#remember-raw-memory):
 
 ```json
 {
-  "query": "sso cookie",
-  "limit": 10,
+  "query": "single sign-on",
   "memories": [
     {
-      "id": "5fa59b2f-1c1e-4a53-9a0f-3f6b2f7f0a11",
+      "id": "ceff30f0-0f5b-4bee-a097-0130d01cc7bc",
       "title": "Session cookies must stay SameSite=Lax",
-      "score": 0.88
+      "score": 0.4,
+      "snippet": "SameSite=Strict broke the return from <mark>single</mark> sign-on.",
+      ...
     }
   ],
+  "limit": 10,
   "policy_reason": "project_access_verified",
   "source_degraded": false,
   "source_failure_count": 0,
@@ -176,33 +197,22 @@ Searches the raw memories in one scope. To search everything you can read, use
 }
 ```
 
-Each memory has every field from the remember response. This example is shortened.
-`source_degraded: true` means part of the search failed, and the list may be incomplete.
+`source_degraded: true` means that part of the search failed, and the list may be incomplete.
 
-### Agent Diary Memory
-
-A diary is a series of private notes that one agent keeps between sessions. Send `diary: true` and
-an `agent_id` to write one, and the same two fields to recall it. Diary entries are always `private`
-to the user the agent works for.
-
-## Context Pack Endpoints
-
-### Compile Context Pack
+## Compile Context Pack
 
 ```http
 POST /api/context/pack
 ```
 
 Collects what matters for a goal, sorted into sections. [The MCP page](./mcp-context.md) explains
-intents, layers, and the response.
-
-**Request Body:**
+the intents and layers.
 
 ```json
 {
-  "goal": "Add refresh-token rotation to the auth service",
+  "goal": "Change how session cookies work",
   "intent": "build",
-  "project": "project_abc123"
+  "project": "project_ff36e7926972"
 }
 ```
 
@@ -220,49 +230,80 @@ intents, layers, and the response.
 | `markdown_token_budget` | integer | 4000     | Rough size of `markdown`, 100 to 32,000 tokens. `null` removes the limit |
 | `audit`                 | boolean | false    | Return all metadata for each item                                        |
 | `record_exposure`       | boolean | true     | Remember that these items were shown. Sibyl uses this when it ranks      |
+| `knn_type_overfetch`    | integer | 0        | Tuning for vector search, 0 to 32. Leave at 0 unless you are measuring   |
 | `evidence`              | object  | -        | Also run a search for source passages. See below                         |
 
-#### Evidence Controls
+**Response** (`200`):
+
+```json
+{
+  "goal": "Change how session cookies work",
+  "intent": "build",
+  "layer": "recall",
+  "query": "Change how session cookies work",
+  "domain": null,
+  "project": "project_ff36e7926972",
+  "scope": "project",
+  "sections": [
+    {
+      "facet": "recent_memory",
+      "title": "Recent Memory",
+      "items": [
+        {
+          "id": "raw_memory:ceff30f0-0f5b-4bee-a097-0130d01cc7bc",
+          "type": "raw_memory",
+          "name": "Session cookies must stay SameSite=Lax",
+          "content": "SameSite=Strict broke the return from single sign-on.",
+          "score": 0.03,
+          "facet": "recent_memory",
+          "reason": "raw memory matched the goal and preserves verbatim source context",
+          "source": "api:manual",
+          "related": [],
+          "source_revision": 1,
+          ...
+        }
+      ]
+    }
+  ],
+  "total_items": 1,
+  "markdown": "# Sibyl Context Pack: Change how session cookies work\nIntent: build\n...",
+  "evidence": null,
+  ...
+}
+```
+
+`markdown` holds the whole pack, ready for a prompt. `render_receipt`, left out here, lists which
+items made it into the text and where each one starts.
+
+### Evidence Controls
 
 `evidence` runs a second search and returns its results next to the pack, in an `evidence` field
-shaped like a [search response](./rest-search.md). Use it when you need long passages of the
-original text. The pack's own sections then leave out documents.
+shaped like a [search response](./rest-search.md#search-by-meaning). Use it when you need long
+passages of the original text. The pack's own sections then leave out documents.
 
-| Field                           | Type     | Default       | Description                                                                           |
-| ------------------------------- | -------- | ------------- | ------------------------------------------------------------------------------------- |
-| `types`                         | string[] | `["session"]` | Entity types to search                                                                |
-| `limit`                         | integer  | 24            | 1 to 50 results                                                                       |
-| `content_max_chars`             | integer  | 500           | Text per result, up to 50,000 characters                                              |
-| `char_budget`                   | integer  | -             | Limit the total text instead of the number of results (1 to 500,000 characters)       |
-| `include_retrieval_diagnostics` | boolean  | false         | Explain the ranking                                                                   |
-| `reserve_distilled_notes`       | boolean  | true          | Keep room for notes made from [recorded experiences](#operational-experience-capture) |
-| `operational_note_dedupe_mode`  | string   | `source`      | One note per `source`, or per `source_kind`: one of each kind                         |
-| `operational_note_lane_mode`    | string   | `reserved`    | `additive` adds the notes on top of the results. Needs `char_budget`                  |
-| `retrieval_mode`                | string   | `fast`        | `fast`, or `naive` for measurements                                                   |
-| `knn_type_overfetch`            | integer  | 0             | 0 to 32. Look at more candidates when `types` finds too few                           |
+| Field               | Type     | Default       | Description                                                    |
+| ------------------- | -------- | ------------- | -------------------------------------------------------------- |
+| `types`             | string[] | `["session"]` | Entity types to search                                         |
+| `limit`             | integer  | 24            | 1 to 50 results                                                |
+| `content_max_chars` | integer  | 500           | Text per result, up to 50,000 characters                       |
+| `char_budget`       | integer  | -             | Limit the total text, not the number of results (1 to 500,000) |
 
-`retrieval_mode: "naive"` is for experiments. It runs a plain keyword and vector search for the
-whole pack, so you can measure what Sibyl's ranking adds. It may change or disappear. It does not
-work with `knn_type_overfetch` or the two `operational_note` fields.
+The other fields tune the ranking or measure it, and `/api/docs` describes them. One of them,
+`retrieval_mode: "naive"`, is an experiment that may change or disappear.
 
-`retrieval_mode: "accurate"` was removed in Sibyl 1.4 and returns `422`. Use `fast`.
-
-### Reflect into Memory Candidates
+## Reflect into Memory Candidates
 
 ```http
 POST /api/context/reflect
 ```
 
-Splits session notes into proposed memories. [The MCP page](./mcp-reflect.md) explains how, and
-defines the response.
-
-**Request Body:**
+Splits session notes into proposed memories. [The MCP page](./mcp-reflect.md) explains how.
 
 ```json
 {
-  "content": "Decided to store sessions in SurrealDB. Next: migrate the cache.",
-  "source_title": "Storage session",
-  "project": "project_abc123",
+  "content": "We decided to keep SameSite=Lax. Next: write a test for the redirect.",
+  "source_title": "Cookie session",
+  "project": "project_ff36e7926972",
   "persist": true,
   "persist_review": true
 }
@@ -284,28 +325,83 @@ defines the response.
 | `active_task`    | boolean  | true                 | When saving, link the project's one task in `doing`     |
 | `cited_ids`      | string[] | `[]`                 | Up to 100 memories that helped                          |
 
-## Reflection Promotion Endpoints
+**Response** (`200`):
 
-Saved proposals wait in a review queue. Promoting one makes it a finished memory that search can
-find. A nightly job, the [dream cycle](../guide/memory-loop.md#the-reflection-dream-cycle), promotes
-the ones it is confident about. These endpoints do the same by hand:
+```json
+{
+  "source_title": "Cookie session",
+  "source_id": "706d3c9f-53d8-4636-a2dd-23f160de078f",
+  "intent": "general",
+  "project": "project_ff36e7926972",
+  "candidates": [
+    {
+      "kind": "decision",
+      "title": "Decision: We decided to keep SameSite=Lax.",
+      "content": "We decided to keep SameSite=Lax.",
+      "reason": "captures a choice or direction future agents should preserve",
+      "confidence": 0.86,
+      "tags": ["reflection", "decision"],
+      "review_state": "pending",
+      "persisted_id": "cf89144e-d957-46c7-b6bc-9c84e2abca1b",
+      ...
+    }
+  ],
+  "total_candidates": 1,
+  "persisted_count": 1,
+  "markdown": "# Sibyl Reflection: Cookie session\n...",
+  ...
+}
+```
 
-| Method | Path                                     | Does                                                           |
-| ------ | ---------------------------------------- | -------------------------------------------------------------- |
-| POST   | `/api/memory/reflection/promote/preview` | Shows what promoting one would do                              |
-| POST   | `/api/memory/reflection/promote`         | Promotes one                                                   |
-| POST   | `/api/memory/reflection/review/auto`     | Promotes one if it passes the automatic checks                 |
-| POST   | `/api/memory/reflection/review/drain`    | Runs the automatic checks on many                              |
-| POST   | `/api/memory/promote/preview`            | Shows what promoting a proposal or an imported memory would do |
-| POST   | `/api/memory/promote`                    | Promotes a proposal or an imported memory                      |
+### Promote a Proposal
 
-The first three and the last two take a `candidate_id`, which is the ID of the proposal or imported
-memory. All of them accept `promote_to_scope`, `promote_to_scope_key`, `project`, `domain`, and
+```http
+POST /api/memory/reflection/promote
+```
+
+Proposals saved with `persist_review` wait in a review queue. Promoting one makes it a finished
+memory that search can find. A nightly job, the [dream cycle](../guide/memory-loop.md), promotes the
+ones it is confident about, and this endpoint does the same by hand.
+
+```json
+{
+  "candidate_id": "cf89144e-d957-46c7-b6bc-9c84e2abca1b",
+  "promote_to_scope": "project",
+  "promote_to_scope_key": "project_ff36e7926972"
+}
+```
+
+`candidate_id` is the proposal's `persisted_id`. Always send `promote_to_scope`, or the promotion is
+refused with the reason `missing_promote_to_scope`. You can also send `project`, `domain`, and
 `related_to`.
+
+**Response** (`200`):
+
+```json
+{
+  "success": true,
+  "candidate_id": "cf89144e-d957-46c7-b6bc-9c84e2abca1b",
+  "promoted_id": "decision_v3_bf4ce29485a15aac1b3685139289892cb40327aeb241fe906a5970e1ed223f59",
+  "reason": "promoted",
+  "review_state": "promoted",
+  "memory_scope": "project",
+  "scope_key": "project_ff36e7926972",
+  ...
+}
+```
+
+These take the same fields:
+
+| Endpoint                                      | Does                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------- |
+| `POST /api/memory/reflection/promote/preview` | Shows what promoting would do                                    |
+| `POST /api/memory/reflection/review/auto`     | Promotes one if it passes the automatic checks                   |
+| `POST /api/memory/reflection/review/drain`    | Runs the automatic checks on many. Takes no `candidate_id`       |
+| `POST /api/memory/promote`                    | Promotes a proposal or an imported memory. Also has a `/preview` |
 
 `auto` and `drain` also accept `dry_run` and `confidence_threshold` (0 to 1). `drain` starts with
 `dry_run: true`, so send `false` to change anything. It takes a `limit` of 1 to 200 (default 50),
-and `archive_exceptions: true` archives the proposals that fail the checks.
+and `archive_exceptions: true` archives the duplicate and outdated proposals it finds.
 
 ## Correct a Memory
 
@@ -318,7 +414,8 @@ POST /api/memory/inspect/{source_id}/corrections
 ```json
 {
   "action": "mark_stale",
-  "reason": "We moved to PKCE in December"
+  "reason": "We moved to tokens",
+  "expected_revision": 1
 }
 ```
 
@@ -335,19 +432,40 @@ POST /api/memory/inspect/{source_id}/corrections
 | `redact`         | Hides the text from everyone. The server keeps it, and `restore` brings it back              |
 | `delete`         | Takes it out of recall and hides the text. The server keeps it, and `restore` brings it back |
 
-`reason` can have up to 2,000 characters. Send `expected_revision` to refuse the change with `409`
-if the memory has changed since you read it. An `Idempotency-Key` header makes a retry safe.
+`reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
+optional.
 
-**Who can correct what:**
+**Response** (`200`):
+
+```json
+{
+  "allowed": true,
+  "applied": true,
+  "source_id": "ceff30f0-0f5b-4bee-a097-0130d01cc7bc",
+  "action": "mark_stale",
+  "reason": "We moved to tokens",
+  "target_lifecycle_state": "contested",
+  "affected_source_ids": ["ceff30f0-0f5b-4bee-a097-0130d01cc7bc"],
+  "affected_derived_ids": [],
+  "reversible": true,
+  "recall_impact": { "excluded_from_recall": true, ... },
+  "revision": 2,
+  ...
+}
+```
+
+Who can correct what:
 
 - A private memory: only the person who saved it.
 - A project memory you saved: you need `project_contributor`.
 - A project memory someone else saved: you need `project_maintainer`. Organization owners and admins
   have it on every project.
 
-A refused correction answers `200` with `applied: false` and a `reason` such as
-`project_maintainer_required`, so check `applied`. The response also lists `affected_source_ids` and
-`affected_derived_ids`, and says whether the change is `reversible`.
+| Answer                          | Cause                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| `200` with `applied: false`     | Refused. `reason` says why, such as `project_maintainer_required`              |
+| `404` `memory_source_not_found` | No such memory, or you may not see it                                          |
+| `409` `revision_conflict`       | It has changed since `expected_revision`. `details.actual` is the new revision |
 
 ## Cite Memories
 
@@ -360,13 +478,26 @@ later, and misleading ones lower.
 
 ```json
 {
-  "cited_ids": ["decision_abc123"],
-  "project_id": "project_abc123",
+  "cited_ids": ["raw_memory:ceff30f0-0f5b-4bee-a097-0130d01cc7bc", "decision_1f7b35da8d5d"],
+  "project_id": "project_ff36e7926972",
   "misled": false
 }
 ```
 
-`cited_ids` takes 1 to 100 IDs. Set `misled` to `true` when they led you wrong.
+`cited_ids` takes 1 to 100 IDs, as search and context return them. A raw memory needs `raw_memory:`
+in front of its ID. Set `misled` to `true` when they led you wrong.
+
+**Response** (`200`):
+
+```json
+{
+  "cited_ids": ["raw_memory:ceff30f0-0f5b-4bee-a097-0130d01cc7bc", "decision_1f7b35da8d5d"],
+  "usage": { "cited_count": 2, "stamped_count": 2, "excluded_count": 0, "exclusions": [], ... }
+}
+```
+
+An ID that Sibyl cannot find is not an error. It is listed in `exclusions` with the reason
+`stamp_target_missing`.
 
 ## Share Memories
 
@@ -378,28 +509,44 @@ Copies memories into a wider scope. The originals stay as they are.
 
 ```json
 {
-  "source_ids": ["5fa59b2f-1c1e-4a53-9a0f-3f6b2f7f0a11"],
+  "source_ids": ["ceff30f0-0f5b-4bee-a097-0130d01cc7bc"],
   "target_scope": "project",
-  "target_scope_key": "project_abc123"
+  "target_scope_key": "project_ff36e7926972"
 }
 ```
 
-The response has `applied`, `reason`, and `promoted_ids`, the IDs of the shared copies. It sorts
-your `source_ids` into visible, denied, and missing. `POST /api/memory/share/preview` takes the same
-body and changes nothing.
+**Response** (`200`):
+
+```json
+{
+  "applied": true,
+  "reason": "shared",
+  "target_scope": "project",
+  "target_scope_key": "project_ff36e7926972",
+  "source_ids": ["ceff30f0-0f5b-4bee-a097-0130d01cc7bc"],
+  "visible_source_ids": ["ceff30f0-0f5b-4bee-a097-0130d01cc7bc"],
+  "denied_source_ids": [],
+  "missing_source_ids": [],
+  "promoted_ids": ["episode_v3_1d93f7d7ba32fe7a04a1db679a6961d5d3254eeb6d02f272c7d09829022f57f4"],
+  ...
+}
+```
+
+`promoted_ids` has the IDs of the shared copies. `POST /api/memory/share/preview` takes the same
+body and changes nothing. Read its `visible_source_ids`, `denied_source_ids`, and
+`missing_source_ids`. Its `allowed` is `false` even for a share that will work.
 
 ## Inspection and Audit
 
-| Method | Path                                     | Does                                                                 |
-| ------ | ---------------------------------------- | -------------------------------------------------------------------- |
-| GET    | `/api/memory/inspect/{source_id}`        | One raw memory: its state, corrections, and what was made from it    |
-| GET    | `/api/memory/blame/{source_id}`          | Its history: every revision, what it came from, and what replaced it |
-| GET    | `/api/memory/audit`                      | Who read, wrote, or changed memories                                 |
-| GET    | `/api/memory/source-imports/{import_id}` | Progress of an import, without its content                           |
-| GET    | `/api/memory/agent-memories`             | The agent memory files you imported                                  |
+| Method | Path                                     | Who          | Returns                                                              |
+| ------ | ---------------------------------------- | ------------ | -------------------------------------------------------------------- |
+| GET    | `/api/memory/blame/{source_id}`          | Its readers  | Its history: every revision, what it came from, and what replaced it |
+| GET    | `/api/memory/inspect/{source_id}`        | Owner, admin | One raw memory: its state, corrections, and what was made from it    |
+| GET    | `/api/memory/audit`                      | Owner, admin | Who read, wrote, or changed memories                                 |
+| GET    | `/api/memory/source-imports/{import_id}` | Any role     | Progress of an import, without its content                           |
+| GET    | `/api/memory/agent-memories`             | Any role     | The agent memory files you imported                                  |
 
-`inspect` and `audit` need the owner or admin role. `inspect` hides the text of a memory you may not
-read. Anyone who can read a memory can ask for its `blame`.
+`inspect` hides the text of a memory you may not read.
 
 `audit` filters by `action`, `actor_user_id`, `source_id`, `derived_id`, `memory_scope`,
 `project_id`, and `policy_allowed`, with a `limit` of 1 to 200 (default 50).
@@ -407,16 +554,21 @@ read. Anyone who can read a memory can ask for its `blame`.
 ### Imported Agent Memories
 
 [`sibyl ingest memories`](../cli/ingest.md) copies the memory files that coding agents keep on your
-machine into Sibyl. It calls `GET /api/memory/agent-memories` first, to see what is already there.
-The endpoint lists only what you imported in this organization:
+machine into Sibyl. It asks for this list first, to see what is already there.
+
+```http
+GET /api/memory/agent-memories
+```
+
+**Response** (`200`):
 
 ```json
 {
-  "user_id": "8c1f...",
-  "organization_id": "b7e2...",
+  "user_id": "dc3f92ac-0bd0-4cdf-b884-27a179d16825",
+  "organization_id": "3d334a3b-dcee-4c80-93cc-1b81d9377182",
   "copies": [
     {
-      "id": "5fa59b2f-...",
+      "id": "5fa59b2f-1c1e-4a53-9a0f-3f6b2f7f0a11",
       "source_id": "agent-memory:4f2a91c03b7e:codex:176d94022feeec7d:unlinked",
       "revision": 3,
       "memory_scope": "private",
@@ -452,7 +604,7 @@ POST /api/memory/experience
 ```
 
 Records one run of an agent: its goal, each thing it observed, what it did, and how it ended. Sibyl
-keeps the original and builds searchable entities from it. Tools that run agents use this endpoint.
+keeps the original and builds searchable entries from it. Tools that run agents use this endpoint.
 To save a lesson yourself, use [remember](#remember-raw-memory).
 
 You need `project_contributor` on the project.
@@ -461,7 +613,7 @@ You need `project_contributor` on the project.
 {
   "experience": {
     "source_id": "run-2026-12-16-001",
-    "project_id": "project_abc123",
+    "project_id": "project_ff36e7926972",
     "goal": "Find why the nightly import stalls",
     "outcome": "Fixed by adding resumable jobs",
     "observations": [
@@ -479,21 +631,41 @@ You need `project_contributor` on the project.
 | Field               | Type    | Default  | Description                                                                 |
 | ------------------- | ------- | -------- | --------------------------------------------------------------------------- |
 | `experience`        | object  | Required | The run. `source_id`, `project_id`, `goal`, and `observations` are required |
-| `defer_embeddings`  | boolean | true     | Return before search by meaning is ready. Search by word works at once      |
+| `defer_embeddings`  | boolean | true     | Answer before search by meaning is ready. Search by word works at once      |
 | `note_distillation` | boolean | true     | Also write short notes about the run, in the background                     |
 
 A run can have up to 1,024 observations. Each needs an `id`, an `ordinal` that gives its place in
-the order, and at least one piece of `evidence`. `/api/openapi.json` has every field and limit.
+the order, and at least one piece of `evidence`. `/api/docs` has every field and limit.
 
-**Response:** `201 Created` with `source_id`, `manifest_id`, `content_hash`, the IDs of the entities
-and relationships, counts of what was written, deleted, and retired, and `background_jobs`.
+**Response** (`201`):
+
+```json
+{
+  "source_id": "run-2026-12-16-001",
+  "manifest_id": "artifact_df7349a1b11da90d",
+  "content_hash": "ad526d6c280828a85a9086961867bdd4db555ca0076f6a590a2d0792b0b7027a",
+  "written_entities": 3,
+  "written_relationships": 3,
+  "deleted_entities": 0,
+  "deleted_relationships": 0,
+  "retired_entities": 0,
+  "retired_relationships": 0,
+  "entity_ids": ["session_eba0eb436a076734", ...],
+  "relationship_ids": ["rel_86dbf71369366657", ...],
+  "background_jobs": {
+    "embedding_backfill": { "status": "queued", "job_ids": ["embed_entities:a58d5e58ca66a60b"], ... },
+    ...
+  }
+}
+```
 
 **Sending a run again.** The same `source_id` updates the run:
 
 - Parts you leave out are retired: search stops returning them, and they come back if you send them
   again.
 - You need `project_maintainer` to change a run that someone else recorded.
-- `409` means the `source_id` belongs to another project, or the run is being written right now.
+- `409` means that the `source_id` belongs to another project, or that the run is being written
+  right then.
 - To repeat a request without creating a newer version, send an `Idempotency-Key`.
 
 `outcome` is what the agent reported. Sibyl does not treat it as proof that the run succeeded.
@@ -510,14 +682,16 @@ POST /api/jobs/status
 Checks up to 64 background jobs in one request. You need the owner or admin role.
 
 ```json
-{ "job_ids": ["job_1", "job_2"] }
+{ "job_ids": ["embed_entities:a58d5e58ca66a60b", "job_2"] }
 ```
+
+**Response** (`200`):
 
 ```json
 {
   "jobs": {
-    "job_1": {
-      "job_id": "job_1",
+    "embed_entities:a58d5e58ca66a60b": {
+      "job_id": "embed_entities:a58d5e58ca66a60b",
       "function": "backfill_entity_embeddings",
       "status": "complete",
       "enqueue_time": "2026-12-16T10:00:00Z",
@@ -526,12 +700,12 @@ Checks up to 64 background jobs in one request. You need the owner or admin role
       "result": {},
       "error": null
     },
-    "job_2": { "job_id": "job_2", "status": "not_found" }
+    "job_2": { "job_id": "job_2", "function": "unknown", "status": "not_found", ... }
   }
 }
 ```
 
-A job that does not exist, or belongs to another organization, has the status `not_found`.
+A job that does not exist, or that belongs to another organization, has the status `not_found`.
 `GET /api/jobs/{job_id}` returns one job, and `GET /api/jobs` lists them.
 
 ## Memory Space Administration
@@ -557,24 +731,10 @@ optionally `role` (default `reader`), `permissions`, and `expires_at`.
 To preview, send `target_principal_id` and `target_principal_type` (`user`, `agent`, or
 `delegated`). You can name up to 25 more spaces in `additional_space_ids`.
 
-## Error Responses
+A `space_id` that is not a valid ID gets `400` `invalid_memory_space_id`.
 
-| Status | Cause                                                                                                          |
-| ------ | -------------------------------------------------------------------------------------------------------------- |
-| 400    | The request is invalid: `missing_scope_key`, `invalid_memory_space_id`, or a diary entry without an `agent_id` |
-| 401    | No valid credential, or `principal_mismatch`                                                                   |
-| 403    | You lack a role or access to the scope, or `scope_not_enabled`                                                 |
-| 404    | The memory, import, or proposal does not exist, or you cannot see it                                           |
-| 409    | `revision_conflict`: the memory has changed since `expected_revision`                                          |
-| 422    | A field is missing or invalid                                                                                  |
-| 429    | `recall_concurrency_limit_exceeded`: too many context and recall calls of yours are running                    |
+## Limits
 
-By default you can run three context and recall calls at once. Others wait up to 30 seconds, then
-get `429`. Organization owners have no limit.
-
-## Related
-
-- [mcp-context.md](./mcp-context.md) - Context packs over MCP
-- [mcp-remember.md](./mcp-remember.md) - Saving over MCP
-- [mcp-reflect.md](./mcp-reflect.md) - Reflecting over MCP
-- [rest-search.md](./rest-search.md) - Search everything you can read
+Each user can run three context and recall calls at once. Others wait up to 30 seconds, then get
+`429` `recall_concurrency_limit_exceeded`. Organization owners have no limit. The
+[general errors](./index.md#errors) apply as well.

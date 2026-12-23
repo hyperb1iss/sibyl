@@ -8,21 +8,46 @@ Three tools that build a document out of what Sibyl knows, with a source cited f
 | `synthesis_draft`  | The same, plus the finished document, which you can also save as a memory |
 | `synthesis_verify` | The same as the plan, plus a check for sections that lack sources         |
 
-## Overview
-
 Synthesis collects and arranges. It does not write prose. Sibyl searches for sources that fit each
 section, lists them under the section's heading with a short excerpt and a citation, and reports
 what it could not find. No language model is involved, so the output says only what your memories
 say. To turn it into flowing text, give the draft to an agent.
 
-Start with `synthesis_plan` to see which sections have sources. Then call `synthesis_draft`.
+Start with `synthesis_plan`, to see which sections have sources:
 
-## Shared Request Schema
+```json
+{
+  "name": "synthesis_plan",
+  "arguments": {
+    "goal": "Explain the database pool",
+    "project": "project_ff36e7926972",
+    "required_sections": ["Pool::How the pool is opened", "Limits::How many connections we allow"]
+  }
+}
+```
 
-All three tools take these:
+Then call `synthesis_draft`, here for release notes that everyone in the project can read:
+
+```json
+{
+  "name": "synthesis_draft",
+  "arguments": {
+    "goal": "Release notes for 2.4.0",
+    "output_type": "release_notes",
+    "project": "project_ff36e7926972",
+    "remember": true,
+    "memory_scope": "project"
+  }
+}
+```
+
+A document with no sources cannot be saved. Searches for later documents skip documents saved this
+way, so that Sibyl does not end up quoting itself. To build on one, name it in `artifact_ids`.
+
+## Arguments
 
 ```typescript
-interface SynthesisRequest {
+interface SynthesisPlanInput {
   goal: string; // What the document is about
 
   // The document
@@ -41,7 +66,7 @@ interface SynthesisRequest {
   artifact_ids?: string[];
   include_neighborhoods?: boolean; // Also use what those IDs link to (default true)
 
-  // Saved with the request. They do not change the result
+  // Recorded with the request. They do not change the result
   depth?: "brief" | "standard" | "deep";
   constraints?: string[];
 }
@@ -49,197 +74,124 @@ interface SynthesisRequest {
 interface SectionSpec {
   title: string;
   prompt?: string; // What the section should cover. Used to find sources
-  required_source_ids?: string[]; // Report a gap if these are not found
+  required_source_ids?: string[]; // Report a gap if one is missing
 }
 ```
 
-A section can also be a string, with `::` between the title and the prompt:
-`"Background::Summarize the earlier approach"`.
+A section can also be a string, with `::` between the title and the prompt. An ID in
+`required_source_ids` must also be in one of the `_ids` lists, or it is reported as not found even
+when the search found it.
 
-### Output Types
-
-```
-documentation, report, briefing, roadmap, release_notes, audit_packet, handbook, custom
-```
-
-Each type has a built-in outline, used when you give no `required_sections`. For example,
-`release_notes` has Highlights, Behavior Changes, Verification, and Known Gaps.
-
-## Tool: synthesis_plan
-
-```json
-{
-  "name": "synthesis_plan",
-  "arguments": {
-    "goal": "Document the memory loop for new contributors",
-    "output_type": "documentation",
-    "audience": "engineers new to the codebase",
-    "project": "project_abc123",
-    "required_sections": ["Capture::How memories are saved", "Recall::How memories come back"]
-  }
-}
-```
-
-## Tool: synthesis_draft
-
-Takes the shared request and these:
+`synthesis_verify` takes the same arguments:
 
 ```typescript
-interface SynthesisDraftExtra {
+interface SynthesisVerifyInput {
+  goal: string;
+  output_type?: SynthesisOutputType;
+  audience?: string;
+  required_sections?: (string | SectionSpec)[];
+  max_sections?: number;
+  seed_query?: string;
+  project?: string;
+  domain?: string;
+  entity_ids?: string[];
+  decision_ids?: string[];
+  task_ids?: string[];
+  artifact_ids?: string[];
+  include_neighborhoods?: boolean;
+  depth?: "brief" | "standard" | "deep";
+  constraints?: string[];
+}
+```
+
+`synthesis_draft` adds the format, and where to save the document:
+
+```typescript
+interface SynthesisDraftInput {
+  goal: string;
+  output_type?: SynthesisOutputType;
+  audience?: string;
+  required_sections?: (string | SectionSpec)[];
+  max_sections?: number;
+  seed_query?: string;
+  project?: string;
+  domain?: string;
+  entity_ids?: string[];
+  decision_ids?: string[];
+  task_ids?: string[];
+  artifact_ids?: string[];
+  include_neighborhoods?: boolean;
+  depth?: "brief" | "standard" | "deep";
+  constraints?: string[];
+
+  // Only here
   output_format?: "markdown" | "json"; // Default "markdown"
   remember?: boolean; // Save the document as a memory (default false)
-  memory_scope?: "private" | "project"; // Who can read the saved document (default "private")
+  memory_scope?: "private" | "project"; // Who can read it (default "private")
   scope_key?: string; // Project ID for project scope. Default is `project`
   tags?: string[]; // Tags for the saved document
 }
 ```
 
-```json
-{
-  "name": "synthesis_draft",
-  "arguments": {
-    "goal": "Release notes for 2.4.0",
-    "output_type": "release_notes",
-    "project": "project_abc123",
-    "remember": true,
-    "memory_scope": "project",
-    "tags": ["release"]
-  }
-}
-```
+### Output Types
 
-A document with no sources cannot be saved. Searches for later documents skip documents saved this
-way, so Sibyl does not end up quoting itself. To build on one, name it in `artifact_ids`.
+Each type has an outline of its own, used when you give no `required_sections`:
 
-## Tool: synthesis_verify
+| `output_type`   | Sections                                                                 |
+| --------------- | ------------------------------------------------------------------------ |
+| `documentation` | Overview, Key Decisions, Implementation Notes, Risks And Gaps            |
+| `report`        | Executive Summary, Evidence, Risks And Gaps                              |
+| `briefing`      | Situation, Signals, Next Actions                                         |
+| `roadmap`       | Current State, Completed Work, Next Milestones, Risks And Open Questions |
+| `release_notes` | Highlights, Behavior Changes, Verification, Known Gaps                   |
+| `audit_packet`  | Scope, Findings, Evidence, Gaps And Risks                                |
+| `handbook`      | Orientation, Decisions In Force, Current Work, Gotchas, Key Artifacts    |
+| `custom`        | Overview, Evidence, Gaps                                                 |
 
-Takes the shared request. Use it to check how well your memories cover a subject without producing a
-document.
+## Result
 
-```json
-{
-  "name": "synthesis_verify",
-  "arguments": {
-    "goal": "Audit packet for the auth subsystem",
-    "output_type": "audit_packet",
-    "project": "project_abc123"
-  }
-}
-```
+All three tools return the same shape as REST, and [the REST page](./rest-synthesis.md) has an
+example of each. The fields that need an explanation:
 
-## Response Schema
+| Field                              | Meaning                                                     |
+| ---------------------------------- | ----------------------------------------------------------- |
+| `status`                           | `planned`, or `verified` when every check passed            |
+| `source_packs[]`                   | The sources, one pack for each section                      |
+| `source_packs[].sources[].id`      | `graph_entity:<id>`, or `raw_capture:<id>` for a raw memory |
+| `source_packs[].hidden_count`      | Left out: hidden, or you may not read them                  |
+| `source_packs[].redaction_count`   | Listed without their text, because it was redacted          |
+| `source_packs[].correction_count`  | Left out: corrected, or replaced by something newer         |
+| `source_packs[].freshness`         | When each source was last current                           |
+| `source_packs[].unresolved_claims` | Statements nobody has confirmed                             |
+| `artifact.markdown`                | The document. From `synthesis_draft` only                   |
+| `artifact.json_payload`            | The document as data                                        |
+| `artifact.remembered_memory_id`    | The saved memory, when `remember` was true                  |
 
-```typescript
-interface SynthesisRunResponse {
-  run_id: string;
-  status: "planned" | "verified"; // "verified" only after every check passes
-  request: SynthesisRequest;
-  outline: {
-    title: string; // Your goal
-    output_type: string;
-    audience: string | null;
-    sections: SynthesisOutlineSection[];
-  };
-  source_packs: SynthesisSourcePack[]; // One for each section
-  verification: SynthesisVerification;
-  artifact?: SynthesisArtifact; // synthesis_draft only
-}
+### Checks and Gaps
 
-interface SynthesisOutlineSection {
-  section_id: string;
-  title: string;
-  prompt: string;
-  source_query: string;
-  source_ids: string[];
-  gaps: SynthesisGap[];
-}
+`verification` says how well the sources cover the document:
 
-interface SynthesisSourcePack {
-  section_id: string;
-  title: string;
-  query: string;
-  source_ids: string[];
-  sources: SynthesisSourceReference[];
-  hidden_count: number; // Left out: hidden, or you may not read them
-  redaction_count: number; // Listed without their text, because it was redacted
-  correction_count: number; // Left out: corrected or replaced by something newer
-  correction_reasons: Record<string, number>;
-  freshness: Record<string, string | null>; // When each source was last current
-  unresolved_claims: string[]; // Statements nobody has confirmed
-}
+| `verification.status` | Meaning                                                            |
+| --------------------- | ------------------------------------------------------------------ |
+| `pending`             | Not checked yet. From `synthesis_plan`, when it found every source |
+| `gaps`                | At least one problem. Read `verification.gaps`                     |
+| `pass`                | Every section has dated sources and no unconfirmed statements      |
 
-interface SynthesisSourceReference {
-  id: string; // "graph_entity:<id>" or "raw_capture:<id>"
-  type: string;
-  name: string;
-  content_preview: string; // The excerpt
-  score: number;
-  source: string | null;
-  origin: string;
-  relation: string | null;
-  metadata: Record<string, any>;
-}
+Each gap names its section and a `reason`. One section can have several:
 
-interface SynthesisArtifact {
-  artifact_id: string;
-  format: "markdown" | "json";
-  title: string;
-  markdown: string; // The document
-  json_payload: Record<string, any>; // The document as data
-  source_ids: string[];
-  section_source_ids: Record<string, string[]>;
-  generated_text_hash: string; // SHA-256
-  verification: SynthesisVerification;
-  remembered_memory_id: string | null; // Set when `remember` was true
-  remembered_source_id: string | null;
-}
-```
-
-### Verification
-
-```typescript
-interface SynthesisVerification {
-  status: "pending" | "gaps" | "pass";
-  source_count: number;
-  gap_count: number;
-  gaps: SynthesisGap[];
-}
-
-interface SynthesisGap {
-  section_id: string;
-  title: string;
-  reason: string;
-  query: string;
-  missing_source_ids: string[];
-}
-```
-
-| Status    | Meaning                                                            |
-| --------- | ------------------------------------------------------------------ |
-| `pending` | Not checked yet. From `synthesis_plan`, when it found every source |
-| `gaps`    | At least one problem. Read `gaps`                                  |
-| `pass`    | Every section has dated sources and no unconfirmed statements      |
-
-| Gap reason                                      | Meaning                                               |
-| ----------------------------------------------- | ----------------------------------------------------- |
-| `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                     |
-| `required_source_ids_not_found`                 | An ID you named was not found, or you may not read it |
-| `missing_freshness_metadata`                    | A source has no date                                  |
-| `unresolved_claim`                              | A source contains a statement nobody has confirmed    |
+| `reason`                                                                                | Meaning                                                                                               |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `no_source_supports_requested_section`, `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                                                                     |
+| `required_source_ids_not_found`                                                         | An ID you required is missing. It does not exist, you may not read it, or it is not in an `_ids` list |
+| `missing_freshness_metadata`                                                            | A source has no date                                                                                  |
+| `unresolved_claim`                                                                      | A source contains a statement nobody has confirmed                                                    |
 
 ## Errors
 
-| Message                         | What to do                                                        |
-| ------------------------------- | ----------------------------------------------------------------- |
-| `Project access denied: <id>`   | Use a project you can access                                      |
-| `missing_scope_key`             | You asked to save in project scope. Give `project` or `scope_key` |
-| `principal_id is required`      | Saving needs a credential that belongs to a user                  |
-| `Organization context required` | Sign in to an organization first                                  |
+Saving needs permission to write. Viewers can plan, draft, and verify, but not save.
 
-Saving also needs permission to write. Viewers can plan, draft, and verify, but not save.
-
-## Related
-
-- [mcp-context.md](./mcp-context.md) - Collect memories for a task
-- [mcp-search.md](./mcp-search.md) - Find sources to name
-- [rest-synthesis.md](./rest-synthesis.md) - The REST endpoints, including the project handbook
+| [Reason](./index.md#errors-over-mcp) | What to do                                                        |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `Project access denied: <id>`        | Use a project you can access                                      |
+| `missing_scope_key`                  | You asked to save in project scope. Give `project` or `scope_key` |
+| `Source observation is unavailable.` | There was not one source to cite, so nothing can be saved         |

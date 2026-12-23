@@ -1,218 +1,272 @@
-# Sibyl API Reference
+# Sibyl API
 
-Sibyl is a shared memory for AI agents and the people who work with them. Its server, `sibyld`,
-offers two programming interfaces on one port:
+Build on Sibyl from your own code, or connect an agent to it. This page takes you to a first
+authenticated request, helps you choose between REST and MCP, and explains what all endpoints have
+in common.
 
-- **MCP tools**, for AI assistants and agents that speak the
-  [Model Context Protocol](https://modelcontextprotocol.io).
-- **A REST API**, for applications, scripts, and integrations. The Sibyl web app and the `sibyl`
-  command line are both REST clients.
+Every server describes its complete REST API at `/api/docs`, with a machine-readable version at
+`/api/openapi.json`. The pages here cover the endpoints people build on.
 
-Both read and write the same data, and both apply the same accounts, roles, and project access.
+## Make a First Request
 
-## Architecture Overview
-
-```
-sibyld (port 3334)
-|-- /api/*    --> REST API
-|-- /api/ws   --> WebSocket for live updates
-'-- /mcp      --> MCP server (streamable HTTP, 13 tools, 2 resources)
-```
-
-Background jobs run inside the server process by default. Set `SIBYL_COORDINATION_BACKEND=redis` to
-run them in separate worker processes.
-
-## Base URL
-
-| Environment       | Base URL                                                |
-| ----------------- | ------------------------------------------------------- |
-| Local development | `http://localhost:3334`                                 |
-| Production        | Your server's address, e.g. `https://sibyl.example.com` |
-
-## API Interfaces
-
-### MCP Tools (for Assistant Clients)
-
-| Tool               | Purpose                                                          | Documentation                          |
-| ------------------ | ---------------------------------------------------------------- | -------------------------------------- |
-| `search`           | Search memories, tasks, and imported documents                   | [mcp-search.md](./mcp-search.md)       |
-| `context`          | Gather what an agent should know before it starts on a goal      | [mcp-context.md](./mcp-context.md)     |
-| `explore`          | List entities and follow their links                             | [mcp-explore.md](./mcp-explore.md)     |
-| `expand_neighbors` | Find what surrounds memories you already have                    | [mcp-traverse.md](./mcp-traverse.md)   |
-| `fetch_slice`      | Read one memory in full, or the part of it around a passage      | [mcp-traverse.md](./mcp-traverse.md)   |
-| `remember`         | Save a decision, lesson, or fact as durable memory               | [mcp-remember.md](./mcp-remember.md)   |
-| `add`              | Create any kind of entity, including tasks and epics             | [mcp-add.md](./mcp-add.md)             |
-| `reflect`          | Turn session notes into proposed memories                        | [mcp-reflect.md](./mcp-reflect.md)     |
-| `manage`           | Move tasks through their workflow, correct memories, crawl sites | [mcp-manage.md](./mcp-manage.md)       |
-| `synthesis_plan`   | Outline a document from stored memories                          | [mcp-synthesis.md](./mcp-synthesis.md) |
-| `synthesis_draft`  | Write that document with a citation for each source              | [mcp-synthesis.md](./mcp-synthesis.md) |
-| `synthesis_verify` | Check a draft's citations and report gaps                        | [mcp-synthesis.md](./mcp-synthesis.md) |
-| `logs`             | Read recent server logs (organization owners only)               | [mcp-logs.md](./mcp-logs.md)           |
-
-**MCP endpoint:** `POST /mcp`. The server keeps no session between requests, so `GET /mcp` returns
-405 and any server replica can answer any call. To connect an assistant, see
-[MCP configuration](../guide/mcp-configuration.md).
-
-The MCP server also exposes two resources: `sibyl://health` (connectivity and entity counts) and
-`sibyl://stats` (counts for the caller's organization).
-
-### REST API (for Applications)
-
-These pages cover the most used parts of the REST API:
-
-| Category  | Endpoints                              | Documentation                                   |
-| --------- | -------------------------------------- | ----------------------------------------------- |
-| Entities  | `/api/entities`                        | [rest-entities.md](./rest-entities.md)          |
-| Tasks     | `/api/tasks`, `/api/epics`             | [rest-tasks.md](./rest-tasks.md)                |
-| Projects  | `/api/entities?entity_type=project`    | [rest-projects.md](./rest-projects.md)          |
-| Search    | `/api/search`                          | [rest-search.md](./rest-search.md)              |
-| Memory    | `/api/memory`, `/api/context`          | [rest-memory.md](./rest-memory.md)              |
-| Synthesis | `/api/synthesis`                       | [rest-synthesis.md](./rest-synthesis.md)        |
-| Accounts  | `/api/auth`, `/api/users`, `/api/bots` | [Authentication](#authentication-authorization) |
-
-A running server describes every endpoint at `/api/docs` (Swagger UI), `/api/redoc`, and
-`/api/openapi.json`. Paths in the OpenAPI document leave out the `/api` prefix.
-
-#### Endpoints Without a Page Here
-
-| Paths                                       | What they do                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------- |
-| `/api/net`                                  | Agent messaging and handoffs. See [sibylnet](../guide/sibylnet.md)         |
-| `/api/continuity`                           | Why work is parked and what settles it                                     |
-| `/api/sources`                              | Add, crawl, and link documentation sites                                   |
-| `/api/rag`                                  | Search and read the pages those crawls stored                              |
-| `/api/ingestion`                            | Import mail archives and documents. See [`sibyl ingest`](../cli/ingest.md) |
-| `/api/graph`                                | Nodes, edges, and clusters for drawing the knowledge graph                 |
-| `/api/session/bundle`                       | The starting context the CLI hands an agent                                |
-| `/api/resolve/{prefix}`                     | Turn a shortened ID into a full one                                        |
-| `/api/metrics`, `/api/activity/team`        | Project, organization, and team activity figures                           |
-| `/api/orgs`, `/api/invitations`             | Organizations, members, and invitations                                    |
-| `/api/jobs`                                 | Background job status (owners and admins)                                  |
-| `/api/backups`, `/api/archive-imports`      | Backups and archive checks                                                 |
-| `/api/settings`, `/api/setup`               | Server settings and first-run setup                                        |
-| `/api/admin`, `/api/logs`, `/api/telemetry` | Operations and diagnostics                                                 |
-| `/api/artifacts`                            | Publish, revise, and share reports                                         |
-
-### Health Checks
-
-Neither endpoint needs a credential.
-
-| Endpoint                | Answers                                                                             |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `GET /api/health`       | 200 while the process is up, with the server `version`                              |
-| `GET /api/health/ready` | 200 when the server can reach what it depends on, 503 with the failing check if not |
-
-## Authentication & Authorization
-
-| Topic                | Use it for                                     | Documentation                                       |
-| -------------------- | ---------------------------------------------- | --------------------------------------------------- |
-| Sessions (JWT)       | Browsers and interactive clients               | [auth-jwt.md](./auth-jwt.md)                        |
-| GitHub and SSO login | Signing people in through an identity provider | [auth-jwt.md](./auth-jwt.md)                        |
-| OAuth for MCP        | MCP clients that open a browser to sign in     | [auth-jwt.md](./auth-jwt.md#mcp-authentication)     |
-| API keys             | Scripts, CI, and automation                    | [auth-api-keys.md](./auth-api-keys.md)              |
-| Bot accounts         | Automation that needs its own identity         | [auth-api-keys.md](./auth-api-keys.md#bot-accounts) |
-| Roles and access     | Who can read and change what                   | [auth-authorization.md](./auth-authorization.md)    |
-
-### Quick Start
-
-**REST API**, with an access token from login or an API key in the same header:
+Set the address of your server, and create an API key. You need to be signed in with
+`sibyl auth login`, as an owner or admin of the organization:
 
 ```bash
-curl http://localhost:3334/api/entities \
-  -H "Authorization: Bearer $TOKEN"
+SERVER=http://localhost:3334
+TOKEN=$(sibyl auth api-key create --name "first request" --scopes mcp,api:write | jq -r .api_key)
 ```
 
-An API key needs the `api:read` scope for `GET` requests and `api:write` for everything else.
-Searching is a `POST`, so it needs `api:write` too.
-
-**MCP**, with an API key that has the `mcp` scope:
+A member cannot create a key, but can use the key of a [bot account](../guide/bot-accounts.md) or
+the token from [signing in](./auth-jwt.md#sign-in-with-a-password). Ask the server who you are:
 
 ```bash
-curl -X POST http://localhost:3334/mcp \
-  -H "Authorization: Bearer $SIBYL_API_KEY" \
+curl -s "$SERVER/api/auth/me" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "user": { "id": "4f4b1383-db51-4548-a2e7-b5d69a78d196", "name": "Ada", "is_admin": true, ... },
+  "organization": { "id": "158de1d8-fcde-4bdd-9803-14a12e7e5fd7", "slug": "storefront", ... },
+  "org_role": "owner",
+  "handle": "ada",
+  "inbox": "@ada"
+}
+```
+
+Then search your memories:
+
+```bash
+curl -s "$SERVER/api/search" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "why are session cookies lax", "limit": 3}'
+```
+
+The same search as an MCP tool call:
+
+```bash
+curl -s "$SERVER/mcp" \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  -H "MCP-Protocol-Version: 2025-06-18" \
   -d '{
     "jsonrpc": "2.0",
     "id": 1,
     "method": "tools/call",
     "params": {
       "name": "search",
-      "arguments": {"query": "OAuth patterns", "all_projects": true}
+      "arguments": { "query": "why are session cookies lax", "all_projects": true, "limit": 3 }
     }
   }'
 ```
 
-## Multi-Tenancy
+## REST or MCP?
 
-An organization is Sibyl's outer boundary: no request reads or writes data in two organizations.
+Both work on the same data, with the same accounts, roles, and project access. Use REST when your
+own code decides what to call, and MCP when a model does.
 
-- Each organization's knowledge graph lives in its own SurrealDB namespace, named `org_<uuid_hex>`.
-- Accounts, documents, and raw memories live in shared tables. Every query on them names the
-  organization.
-- A session token carries its organization in the `org` claim. To work in another organization,
-  [switch the session](./auth-jwt.md#organization-context).
-- An API key belongs to one organization for its whole life.
+|                       | REST, under `/api`                                         | MCP, at `/mcp`                                                |
+| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
+| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                                      |
+| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from          |
+| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                             |
+| A refused call        | A status code, an error code, and the reason               | `isError: true`, often [without the reason](#errors-over-mcp) |
+| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                         |
+| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                         |
 
-Inside an organization, [roles, projects, and memory scopes](./auth-authorization.md) decide who
-sees what.
+### MCP Tools
 
-## Rate Limiting
+| Tool                                                        | Purpose                                                          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`context`](./mcp-context.md)                               | Gather what an agent should know before it starts on a goal      |
+| [`remember`](./mcp-remember.md)                             | Save a decision, lesson, or fact                                 |
+| [`reflect`](./mcp-reflect.md)                               | Turn session notes into proposed memories                        |
+| [`search`](./mcp-search.md)                                 | Find memories, tasks, and imported documents                     |
+| [`explore`](./mcp-explore.md)                               | List entries, and see what one links to                          |
+| [`expand_neighbors`, `fetch_slice`](./mcp-traverse.md)      | Find what surrounds an entry, and read one in full               |
+| [`add`](./mcp-add.md)                                       | Create a task, an epic, or another kind of entry                 |
+| [`manage`](./mcp-manage.md)                                 | Move tasks through their workflow, correct memories, crawl sites |
+| [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md) | Build a document from memories, with a source for every line     |
+| [`logs`](./mcp-logs.md)                                     | Read recent server logs, for server administrators               |
 
-Sibyl limits the sign-in endpoints. Other endpoints have no request limit.
+Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and how many entries
+of each type the organization has.
 
-| Endpoint                       | Limit     |
-| ------------------------------ | --------- |
-| `POST /api/auth/local/login`   | 5/minute  |
-| `POST /api/auth/device`        | 10/minute |
-| `POST /api/auth/device/token`  | 60/minute |
-| `GET /api/auth/device/verify`  | 30/minute |
-| `POST /api/auth/device/verify` | 10/minute |
-| `POST /api/auth/refresh`       | 30/minute |
-| `POST /_oauth/login`           | 10/minute |
+[Connect an MCP Client](../guide/mcp.md) covers Claude Code, Cursor, and other clients. For a client
+of your own: `/mcp` speaks streamable HTTP and keeps no session. It accepts only `POST`, the
+`Accept` header has to allow both `application/json` and `text/event-stream`, and each answer
+arrives as one event, on a line that starts with `data: `.
 
-The server counts per signed-in user, or per client IP address when nobody is signed in. A request
-over the limit gets status 429 with the error code `rate_limited`. Responses carry no rate limit
-headers, so wait a minute and retry. Operators can turn the limits off with
-`SIBYL_RATE_LIMIT_ENABLED=false`.
+### REST Endpoints
 
-Memory recall has a separate cap on requests running at the same time. Going over it returns 429
-with the code `recall_concurrency_limit_exceeded`.
+| Page                             | Endpoints                                  |
+| -------------------------------- | ------------------------------------------ |
+| [Memory](./rest-memory.md)       | `/api/memory`, `/api/context`              |
+| [Search](./rest-search.md)       | `/api/search`                              |
+| [Tasks](./rest-tasks.md)         | `/api/tasks`, `/api/epics`                 |
+| [Projects](./rest-projects.md)   | `/api/entities?entity_type=project`        |
+| [Entities](./rest-entities.md)   | `/api/entities`                            |
+| [Synthesis](./rest-synthesis.md) | `/api/synthesis`                           |
+| [Sessions](./auth-jwt.md)        | `/api/auth`, `/api/users`                  |
+| [API Keys](./auth-api-keys.md)   | `/api/auth/api-keys`, `/api/bots`          |
+| [Roles](./auth-authorization.md) | `/api/projects`, `/api/teams`, `/api/orgs` |
 
-## Idempotent Requests
+These have no page here. Read about them at `/api/docs` on your server:
 
-These writes accept an `Idempotency-Key` header of up to 255 characters: creating entities, creating
-and changing tasks, capturing and correcting raw memory, publishing artifacts, and posting sibylnet
-messages. Repeating a request with the same key returns the first response again, so a client can
-retry after a timeout without writing twice. Keys are kept per organization, caller, method, and
-path.
+| Paths                                       | What they do                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------- |
+| `/api/net`                                  | Agent messaging and handoffs. See [sibylnet](../guide/sibylnet.md)     |
+| `/api/continuity`, `/api/artifacts`         | Why work is waiting and what settles it, and reports used as evidence  |
+| `/api/sources`, `/api/rag`                  | Crawl [documentation sites](../guide/sources.md), and read their pages |
+| `/api/ingestion`                            | Import mail archives and documents                                     |
+| `/api/graph`                                | Nodes, edges, and clusters for drawing the knowledge graph             |
+| `/api/session/bundle`                       | The starting context the CLI gives an agent                            |
+| `/api/resolve/{prefix}`                     | Turn a shortened ID into a full one                                    |
+| `/api/metrics`, `/api/activity/team`        | Project, organization, and team activity                               |
+| `/api/jobs`                                 | Background job status, for owners and admins                           |
+| `/api/backups`, `/api/archive-imports`      | Backups and archive checks                                             |
+| `/api/settings`, `/api/setup`               | Server settings and first-run setup                                    |
+| `/api/admin`, `/api/logs`, `/api/telemetry` | Operations and diagnostics                                             |
 
-If the first attempt was cut off before it recorded its response, the retry runs the write again.
-Send `?replay_interrupted=false`, where the endpoint offers it, to be told instead: the server
-answers 409 `idempotency_reconciliation_required`. Look up the record the write was meant to create
-before you go on, and do not switch to a new key.
+## Credentials
 
-Two more 409 answers are possible. `idempotency_in_progress` means the first request is still
-running. `conflict` means the key was already used with a different request body.
+Send any credential in the same header, `Authorization: Bearer <credential>`.
 
-## WebSocket Events
+| You are building                                      | Use                                                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| A script, a CI job, or an agent that works as you     | An [API key](./auth-api-keys.md)                                  |
+| An agent that needs an identity and access of its own | The API key of a [bot account](./auth-api-keys.md#bot-accounts)   |
+| An app where people sign in                           | A [session](./auth-jwt.md), which gives short-lived tokens        |
+| An MCP client that can open a browser                 | Nothing. [It signs in by itself](../guide/mcp.md#browser-sign-in) |
 
-Connect to `/api/ws` to hear about changes in the organization as they happen. Authenticate with the
-`sibyl_access_token` cookie or an `Authorization: Bearer` header holding an access token. API keys
-are not accepted. A connection with no valid session is closed with code 1008.
+Each credential works in one organization, and no request reaches two.
+[Roles and Permissions](./auth-authorization.md) decide the rest.
+
+## IDs
+
+| Entry                           | What its ID looks like                                                      |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| Project, epic, decision, others | The type and 12 characters: `project_ff36e7926972`                          |
+| Task                            | A UUID from `POST /api/tasks`, `task_` and 12 characters from the MCP tools |
+| Raw memory                      | A UUID. Search and context write it as `raw_memory:<uuid>`                  |
+
+`GET /api/resolve/{prefix}` turns the first characters of an entity's ID into the full one.
+
+## Errors
+
+REST errors have one shape:
+
+```json
+{
+  "error": "not_found",
+  "message": "Entity not found: decision_1a2b3c4d5e6f",
+  "request_id": "req_55303bcd5590",
+  "remediation": "Check the ID or prefix and try again."
+}
+```
+
+- `error` is a stable code. Branch on it in your client.
+- `message` is for people. The server puts a general message in its place when the original could
+  reveal a credential, a file path, or a query.
+- `remediation` is a short hint, when there is one.
+- `details` appears when there is more to say, such as `field` on a validation error, or `expected`
+  and `actual` on a role that is too low.
+- `request_id` is also in the `X-Request-ID` response header. Quote it when you report a problem, or
+  send your own `X-Request-ID` to use an ID from your side.
+
+| Status | Usual `error` code        | Meaning                                                   |
+| ------ | ------------------------- | --------------------------------------------------------- |
+| 400    | `invalid_request`         | A parameter is wrong, or two of them conflict             |
+| 401    | `authentication_required` | The credential is missing, invalid, expired, or revoked   |
+| 403    | `forbidden`               | Your role, key scope, or project access does not allow it |
+| 404    | `not_found`               | It does not exist, or you may not see it                  |
+| 409    | `conflict`                | Another write got there first                             |
+| 422    | `validation_error`        | The request has a missing, unknown, or invalid field      |
+| 429    | `rate_limited`            | Too many requests                                         |
+| 500    | `internal_error`          | The server failed                                         |
+| 503    | `internal_error`          | A service the request needs is unavailable                |
+
+Some failures have a code of their own. You will meet two of them on writes, both with status 409:
+
+- `entity_locked`: another request is changing the same entry. Retry it.
+- `revision_conflict`: the entry changed since the `expected_revision` you sent. Read it again, then
+  decide.
+
+Three answers do not have this shape. A path that does not exist and a refused
+`POST /api/auth/refresh` both return `{"detail": "..."}`. `POST /api/auth/device/token` returns
+`{"error": "..."}`, as OAuth device login specifies.
+
+### Errors Over MCP
+
+A tool that cannot do what you asked returns `isError: true`, and most often only this text:
+
+```text
+Error executing tool search
+```
+
+The reason is in the server's log, not in the answer. Each tool's page lists the reasons, so check
+your call against that list. An administrator of the server can also read the log, with
+`sibyl logs tail` or the [`logs`](./mcp-logs.md) tool. You do get the reason when an argument is
+missing or has the wrong type, and from `manage`, which usually answers with `success: false` and a
+`message`.
+
+## Retries
+
+Send an `Idempotency-Key` header, up to 255 characters, and you can repeat a write after a timeout
+without writing twice: the same key returns the first response again. These writes accept it:
+
+- creating entities
+- creating and changing tasks
+- saving and correcting raw memories
+- recording an agent's run
+- publishing artifacts
+- posting sibylnet messages
+
+The server keeps keys apart by organization, caller, method, and path. Three answers, all 409, tell
+you more:
+
+| `error`                               | Meaning                                                                                                                             |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `idempotency_in_progress`             | The first request is still running                                                                                                  |
+| `conflict`                            | The key was already used with a different body                                                                                      |
+| `idempotency_reconciliation_required` | The first request was cut off, and you sent `?replay_interrupted=false`. Look for the entry before you retry, and keep the same key |
+
+Without `replay_interrupted=false`, a retry after a request that was cut off runs the write again.
+
+## Limits
+
+Only the sign-in endpoints limit how often you call them:
+
+| Endpoint                                                                      | Limit     |
+| ----------------------------------------------------------------------------- | --------- |
+| `POST /api/auth/local/login`                                                  | 5/minute  |
+| `POST /api/auth/device`, `POST /api/auth/device/verify`, `POST /_oauth/login` | 10/minute |
+| `GET /api/auth/device/verify`, `POST /api/auth/refresh`                       | 30/minute |
+| `POST /api/auth/device/token`                                                 | 60/minute |
+
+The server counts per signed-in user, or per IP address when nobody is signed in. The answer to a
+request over the limit is 429 `rate_limited`, with no header that says when to retry, so wait a
+minute. An operator can turn the limits off with `SIBYL_RATE_LIMIT_ENABLED=false`.
+
+Search has no request limit, but recall and context requests that run at the same time do. Over that
+limit you get 429 `recall_concurrency_limit_exceeded`. See [Memory](./rest-memory.md#limits).
+
+## Live Updates
+
+Connect a WebSocket to `/api/ws` to hear about changes in the organization as they happen. It
+accepts a session's `sibyl_access_token` cookie or access token, and not an API key. Without a valid
+session, the server closes the connection with code 1008.
 
 ```javascript
-// Browsers send the sibyl_access_token cookie by themselves.
-const ws = new WebSocket("ws://localhost:3334/api/ws");
+// In a browser, the sign-in cookie goes along by itself.
+const ws = new WebSocket("wss://sibyl.example.com/api/ws");
 
 ws.onmessage = (message) => {
   const { event, data } = JSON.parse(message.data);
   if (event === "heartbeat") {
     ws.send(JSON.stringify({ type: "pong" }));
-    return;
-  }
-  if (event === "entity_updated") {
+  } else if (event === "entity_updated") {
     // The event names the entity. Fetch it to read its content.
     console.log(data.id, data.entity_type);
   }
@@ -220,11 +274,11 @@ ws.onmessage = (message) => {
 ```
 
 The server sends a `heartbeat` every 30 seconds and drops a client that does not answer with `pong`
-within 10 seconds. Entity events carry IDs and types but no titles or content, because every
-connection in the organization receives them.
+within 10. Events carry IDs and types but no titles or content, because every connection in the
+organization receives them.
 
 To receive only some events, send `{"type": "subscribe", "topics": ["entity_updated"]}`. The topics
-are the event names:
+are:
 
 - Entities and notes: `entity_created`, `entity_updated`, `entity_deleted`, `entity_pending`,
   `note_created`, `note_pending`, `graph_updated`, `raw_capture_changed`
@@ -234,73 +288,11 @@ are the event names:
 - Other: `search_complete`, `question_answered`, `net_message_posted`, `permission_changed`,
   `health_update`
 
-## Error Responses
+## Health and Version
 
-REST errors share one shape:
+`GET /api/health` returns 200 and the server's `version` while the process is up.
+`GET /api/health/ready` returns 200 when the server can also reach what it depends on, and 503 with
+the failing check when it cannot. Neither needs a credential.
 
-```json
-{
-  "error": "not_found",
-  "message": "The requested resource was not found.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Check the ID or prefix and try again."
-}
-```
-
-- `error` is a stable code. Branch on this field in your client.
-- `message` is for people. The server swaps in a generic message when the original could reveal a
-  credential, a file path, or a query.
-- `remediation` is a short hint, when there is one.
-- `details` appears when there is something structured to say, such as `field` on a validation error
-  or `expected` and `actual` on a refused role.
-- `request_id` is also in the `X-Request-ID` response header. Quote it when you report a problem.
-  Send your own `X-Request-ID` to use an ID from your side.
-
-Two endpoints differ: `POST /api/auth/refresh` returns `{"detail": "..."}`, and
-`POST /api/auth/device/token` returns `{"error": "..."}` as OAuth device login specifies.
-
-| Status | Usual `error` code        | Meaning                                                 |
-| ------ | ------------------------- | ------------------------------------------------------- |
-| 400    | `invalid_request`         | A parameter is wrong or two of them conflict            |
-| 401    | `authentication_required` | The credential is missing, invalid, expired, or revoked |
-| 403    | `forbidden`               | The caller's role, scope, or project access is too low  |
-| 404    | `not_found`               | It does not exist, or the caller may not see it         |
-| 409    | `conflict`                | Another write got there first                           |
-| 422    | `validation_error`        | The request body failed validation                      |
-| 429    | `rate_limited`            | Too many requests                                       |
-| 500    | `internal_error`          | The server failed                                       |
-| 503    | `internal_error`          | A service the request needs is unavailable              |
-
-Some failures have their own code. The two you will meet most on writes are both status 409:
-
-- `entity_locked`: another request is changing the same record. Retry it.
-- `revision_conflict`: the record changed since the `expected_revision` you sent. Read it again,
-  then decide.
-
-## Version Headers
-
-Every REST response carries `X-Sibyl-Version`. When the operator sets a minimum client version, the
-response also carries `X-Sibyl-Min-Client`.
-
-## Configuration
-
-A development server creates its own signing secret, so it can start with no configuration.
-Production needs a secret, and the features that call a model need a provider key.
-
-| Variable                     | Purpose                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------- |
-| `SIBYL_JWT_SECRET`           | Signs access tokens. Required in production, at least 32 bytes            |
-| `SIBYL_OPENAI_API_KEY`       | Embeddings with the default provider. Gemini and Amazon Bedrock also work |
-| `SIBYL_MCP_AUTH_MODE`        | `auto` (default), `on`, or `off`. Production refuses `off`                |
-| `SIBYL_COORDINATION_BACKEND` | `auto` (default), `local`, or `redis`                                     |
-| `SIBYL_LOG_LEVEL`            | `DEBUG`, `INFO`, `WARNING`, or `ERROR`                                    |
-
-The [environment reference](../deployment/environment.md) lists every variable.
-
-## Next Steps
-
-- [MCP Search Tool](./mcp-search.md)
-- [MCP Context Tool](./mcp-context.md)
-- [REST Entities API](./rest-entities.md)
-- [Sessions and sign-in](./auth-jwt.md)
-- [Roles and access](./auth-authorization.md)
+Every REST response has the version in `X-Sibyl-Version`. When the operator requires a minimum
+version of the `sibyl` command, `X-Sibyl-Min-Client` names it.

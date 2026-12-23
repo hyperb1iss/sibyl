@@ -1,430 +1,297 @@
-# Troubleshooting Guide
+---
+title: Troubleshooting
+description: Find out why a Sibyl server does not start, answer, or finish its work, and fix it
+---
 
-Common problems with a Sibyl server and how to fix them.
+# Troubleshooting
 
-The commands use the names from the Helm chart (namespace `sibyl`) and from
-`docker-compose.prod.yml`. For Compose, `sibyl-compose` below stands for your full command:
+For whoever runs a Sibyl server that does not start, does not answer, or refuses people. Start with
+the two commands below; they name the cause of most problems. For trouble while signing in, see
+[Signing In](../guide/signing-in.md#when-sign-in-fails) or, with single sign-on,
+[When Sign-In Fails](./single-sign-on.md#when-sign-in-fails).
+
+## Start Here
+
+**1. Ask the server.** `not_ready` names the part that is missing:
 
 ```bash
-alias sibyl-compose='docker compose --env-file ~/.sibyl/prod.env -f docker-compose.prod.yml'
+curl -s https://sibyl.example.com/api/health/ready
 ```
 
-The backend service is called `backend` there, and `api` in the quickstart and in the files the CLI
-writes. For those, run `sibyl docker logs` or use the matching `-f` file.
+| Not ready            | Go to                                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `surrealdb`          | [The Database Cannot Be Reached](#the-database-cannot-be-reached)                       |
+| `coordination`       | Redis cannot be reached. Check `SIBYL_REDIS_HOST` and the password, and that Redis runs |
+| `schemas`            | [Schema Issues](#schema-issues)                                                         |
+| `cache_invalidation` | The connection to Redis was lost. It comes back by itself; if not, restart the API      |
 
-**To see a setting the server really uses,** ask the container. Your own shell does not have it:
+**2. Read the log.** The last lines before a stop name the reason:
 
-```bash
-sibyl-compose exec backend printenv SIBYL_PUBLIC_URL
-kubectl exec -n sibyl deploy/sibyl-backend -- printenv SIBYL_PUBLIC_URL
+::: code-group
+
+```bash [Kubernetes]
+kubectl logs -n sibyl deploy/sibyl-backend --tail=100
+kubectl logs -n sibyl deploy/sibyl-backend --previous   # before the last restart
 ```
 
-## Connection Issues
+```bash [One host (Ansible)]
+cd /opt/sibyl
+sudo docker compose logs --tail=100 backend
+```
 
-### Cannot Connect to API
+```bash [Your own machine]
+sibyl docker logs api
+```
 
-**Symptoms:**
+:::
 
-- Connection refused on port 3334
-- The web app loads but shows no data
+Commands that start with `sibyld` or `printenv` run inside the server. Put this in front of them:
 
-**Solutions:**
+| Server             | Prefix                                                   |
+| ------------------ | -------------------------------------------------------- |
+| Kubernetes         | `kubectl exec -n sibyl deploy/sibyl-backend --`          |
+| One host (Ansible) | `cd /opt/sibyl`, then `sudo docker compose exec backend` |
+| Your own machine   | `cd ~/.sibyl/docker`, then `docker compose exec api`     |
 
-1. **Check if server is running:**
+For example, `kubectl exec -n sibyl deploy/sibyl-backend -- printenv SIBYL_PUBLIC_URL` shows a
+setting as the server sees it. Your own shell does not have it.
 
-   ```bash
-   # Docker Compose
-   sibyl-compose ps
+## The Server Does Not Start
 
-   # Kubernetes
-   kubectl get pods -n sibyl
-   ```
+The log ends with one of these:
 
-2. **Check server logs:**
+| Message contains                                                     | Fix                                                                                                                     |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `A JWT secret is required in production`                             | Set `SIBYL_JWT_SECRET` to the output of `openssl rand -hex 32`                                                          |
+| `The production JWT secret has leading or trailing whitespace`       | Create the Secret again without a line break at the end                                                                 |
+| `at least 32 are required`                                           | The JWT secret is too short. Generate a new one; everyone signs in again                                                |
+| `SIBYL_SETTINGS_KEY is required when coordination resolves to redis` | Give every API and worker process the same [settings key](./environment.md#settings-key)                                |
+| `is not the key the other API replicas and workers recorded`         | One process has another `SIBYL_SETTINGS_KEY`. Correct it, or [change the key on purpose](./environment.md#settings-key) |
+| `Default SurrealDB credentials are forbidden in production`          | Choose your own database password                                                                                       |
+| `mcp_auth_mode=off is forbidden in production`                       | Remove `SIBYL_MCP_AUTH_MODE`, or set it to `auto`                                                                       |
+| `cookie_secure=False is forbidden in production`                     | Remove `SIBYL_COOKIE_SECURE`                                                                                            |
+| `Configure only one of surreal_url or surreal_data_dir`              | Remove one of the two settings                                                                                          |
+| `Surreal schema bootstrap failed`                                    | See [Schema Issues](#schema-issues)                                                                                     |
 
-   ```bash
-   # Docker Compose
-   sibyl-compose logs backend
+In the database's own log, `holds a RocksDB database written by SurrealDB 3.x` means that the data
+must be converted first: follow the [SurrealDB 4.0 Upgrade](./surrealdb-4-upgrade.md). With Compose
+or Ansible, the `surreal-init` container stops with the reason instead.
 
-   # Kubernetes
-   kubectl logs -n sibyl -l app.kubernetes.io/component=backend
-   ```
+When `helm upgrade` itself stops with an error, see
+[What You Must Set](./helm-chart.md#what-you-must-set).
 
-3. **Verify port binding:**
+## The Server Does Not Answer
 
-   ```bash
-   # Check what's listening
-   lsof -i :3334
-   ```
-
-4. **Ask the server what is missing.** `not_ready` names the dependency that fails; see
-   [Monitoring](./monitoring.md#public-readiness-check):
-
-   ```bash
-   curl http://localhost:3334/api/health/ready
-   ```
-
-5. **Check firewall rules** (if applicable)
-
-### Database Connection Errors
-
-The backend log or `/api/health/ready` says that SurrealDB is unavailable.
-
-**Solutions:**
-
-1. **Verify SurrealDB is running:**
+1. **Check that it runs:** `kubectl get pods -n sibyl`, `sudo docker compose ps` in `/opt/sibyl`, or
+   `sibyl docker status`.
+2. **Ask it directly,** past the ingress or proxy. If this works, the problem is in front of Sibyl:
 
    ```bash
-   sibyl-compose ps surrealdb
-   kubectl get pods -A -l app.kubernetes.io/name=surrealdb
+   kubectl port-forward -n sibyl service/sibyl-backend 8334:3334 &
+   sleep 2
+   curl -s http://localhost:8334/api/health/ready
    ```
 
-   In Compose, if `surrealdb` was never started, read `sibyl-compose logs surreal-init`. It refuses
-   to start a database on data that server would open wrong, and says why. After an upgrade, the
-   usual reason is a store from SurrealDB 3.x: see
-   [SurrealDB 4.0 Upgrade](./surrealdb-4-upgrade.md).
-
-2. **Check connection settings:**
-
-   ```bash
-   sibyl-compose exec backend printenv SIBYL_SURREAL_URL
-   kubectl exec -n sibyl deploy/sibyl-backend -- printenv SIBYL_SURREAL_URL
-   ```
-
-   In a container, `localhost` is the container itself. The URL must name the SurrealDB service.
-
-3. **Test direct connection:**
-
-   ```bash
-   curl http://localhost:8000/health
-   ```
-
-   In Kubernetes, first run `kubectl port-forward -n <ns> svc/<surrealdb-service> 8000:8000`.
-
-## Authentication Issues
-
-### Forbidden After Login
-
-**Symptoms:**
-
-- The API answers `403` with `"error": "forbidden"` and the hint "Check your organization and
-  project permissions."
-- Signing in works, but the next project, search, admin, or MCP request fails.
-
-**What it usually means:**
-
-The session is valid, but the person has no access to that organization, project, or memory space,
-or needs a higher role. The identity provider is not the problem.
-
-If the refusal comes while signing in and says "Local sign-in is disabled for this instance",
-password sign-in is off: see `SIBYL_LOCAL_AUTH_ENABLED` under
-[Authentication](./environment.md#authentication).
-
-**Solutions:**
-
-1. **Check who you are and which organization is active:**
-
-   ```bash
-   sibyl auth status
-   sibyl config context
-   ```
-
-   A common cause is a CLI context that points at another organization or project. Change it with
-   `sibyl config context use <name>`.
-
-2. **Ask an owner or admin** to add you to the project or raise your role.
-
-3. **With single sign-on,** check that the identity provider sends `Sibyl.Member`, `Sibyl.Admin`, or
-   `Sibyl.Owner` in the role claim. A changed role applies at the next sign-in.
-
-4. **On a new server,** finish the setup first. The first account becomes the owner. After that,
-   others need an invitation, unless `SIBYL_PUBLIC_SIGNUPS_ENABLED=true`.
-
-### JWT Token Invalid
-
-**Symptoms:**
-
-- 401 Unauthorized responses
-- "Invalid token" errors
-
-**Solutions:**
-
-1. **Sign in again.** An access token lasts 60 minutes by default. The CLI and the web app renew it
-   by themselves until the session ends:
-
-   ```bash
-   sibyl auth login
-   ```
-
-2. **Check whether the signing secret changed.** Tokens are valid only with the `SIBYL_JWT_SECRET`
-   that made them, so a new secret signs everyone out. The API and the worker must use the same one.
-
-3. **Check the server's clock.** Tokens carry times, and a wrong clock makes them look expired.
-
-### GitHub OAuth Failing
-
-**Symptoms:**
-
-- GitHub shows an error about the redirect or callback URL
-- Signing in ends on an error page
-
-**Solutions:**
-
-1. **Check that both credentials reach the server:** `SIBYL_GITHUB_CLIENT_ID` and
-   `SIBYL_GITHUB_CLIENT_SECRET`.
-
-2. **Check the callback URL in the GitHub OAuth app.** It must be
-   `<server URL>/api/auth/github/callback`, for example
-   `https://sibyl.example.com/api/auth/github/callback`. The server URL is `SIBYL_SERVER_URL`, or
-   `SIBYL_PUBLIC_URL` when that is not set.
-
-## Schema Issues
-
-### "table ... does not exist" on a Fresh Store
-
-**Symptoms:**
-
-- API requests return HTTP 500 `internal_error` with a generic message.
-- Server logs show `NotFoundError: table projects does not exist` (or `team_projects`,
-  `raw_captures`, another core table) against a newly provisioned SurrealDB.
-- The instance was just installed, restored onto an empty database, or pointed at a new
-  `SIBYL_SURREAL_URL`.
-
-**What it usually means:**
-
-The database tables for accounts and content were never created. The server creates them at startup
-and, outside `development`, stops if that fails. If you see this on a running server, it probably
-runs in `development` mode and the step failed at startup.
-
-**Solutions:**
-
-1. **Create the tables.** This is safe to run again: it applies only what is missing and never drops
-   a table.
-
-   ```bash
-   sibyl-compose exec backend sibyld db init
-   kubectl exec -n sibyl deploy/sibyl-backend -- sibyld db init
-   ```
-
-2. **Find out why it failed at startup.** In the backend log, look for
-   `Surreal auth schema bootstrap failed` or `Surreal content schema bootstrap failed`; each names
-   the version and the error.
-
-3. **Check readiness.** `/api/health/ready` lists `schemas` as not ready until this is fixed. A
-   backend that keeps restarting in Compose or Kubernetes is often this same failure.
-
-## Performance Issues
-
-### Slow Queries
-
-**Symptoms:**
-
-- API responses take more than 5 seconds
-- Searches time out
-
-**Solutions:**
-
-1. **Check graph size:**
-
-   ```bash
-   curl -H "Authorization: Bearer $TOKEN" \
-     https://sibyl.example.com/api/admin/stats
-   ```
-
-2. **Look for slow database queries.** Sibyl logs every SurrealDB query slower than 500 ms as a
-   warning. Lower `SIBYL_SURREAL_SLOW_QUERY_MS` to see more of them.
-
-3. **Look for a wait on connections.** If `sibyl_surreal_pool_wait_ms` in the
-   [metrics](./monitoring.md#runtime-telemetry) is high, raise the
-   [pool sizes](./environment.md#connection-pooling).
-
-4. **Ask for less at a time.** Use the `limit` parameter on list endpoints and page through the
-   rest.
-
-### High Memory Usage
-
-**Symptoms:**
-
-- OOMKilled pods in Kubernetes
-- Container restarts
-
-**Solutions:**
-
-1. **Increase resource limits:**
-
-   ```yaml
-   backend:
-     resources:
-       limits:
-         memory: 2Gi
-       requests:
-         memory: 512Mi
-   ```
-
-2. **Watch the memory use:**
-
-   ```bash
-   kubectl top pods -n sibyl
-   ```
-
-3. **Run fewer jobs at once** with `SIBYL_WORKER_MAX_JOBS`. By default a worker runs two per CPU
-   core.
-
-### Worker Queue Backlog
-
-**Symptoms:**
-
-- Jobs not completing
-- Crawl tasks stuck
-
-**Solutions:**
-
-1. **Check worker status:**
-
-   ```bash
-   kubectl logs -n sibyl -l app.kubernetes.io/component=worker -f
-   ```
-
-2. **Scale workers:**
-
-   ```bash
-   kubectl scale deployment sibyl-worker -n sibyl --replicas=3
-   ```
-
-   This lasts only until the next `helm upgrade`, or until the autoscaler changes it. To keep it,
-   set the worker's replica count in the chart values.
-
-3. **Check the queue in Redis** (Redis coordination only). This counts the waiting jobs:
-
-   ```bash
-   sibyl-compose exec redis redis-cli -n 1 ZCARD arq:queue
-   ```
-
-   Without Redis coordination, jobs run inside the backend and wait in its memory, so look at the
-   backend log.
-
-## Port Conflicts
-
-### Local Data-Service Port Conflict
-
-**Error:** SurrealDB or Redis from the development `docker-compose.yml` cannot bind its port
-
-**Solutions:**
-
-1. **Find conflicting process:**
-
-   ```bash
-   lsof -i :8000
-   lsof -i :6381
-   ```
-
-2. **Change port in compose:**
-
-   Set `SIBYL_SURREAL_PORT` or `SIBYL_REDIS_PORT` before starting Docker Compose.
-
-3. **Update environment:**
-   ```bash
-   SIBYL_SURREAL_URL=ws://127.0.0.1:<surreal-port>/rpc
-   ```
-
-## Kubernetes-Specific Issues
-
-### Pods Stuck in Pending
-
-**Solutions:**
-
-1. **Check node resources:**
-
-   ```bash
-   kubectl describe nodes
-   kubectl top nodes
-   ```
-
-2. **Check resource requests:**
-
-   ```bash
-   kubectl describe pod <pod-name> -n sibyl
-   ```
-
-3. **Reduce resource requests:**
-   ```yaml
-   resources:
-     requests:
-       cpu: 50m # Reduce from 100m
-       memory: 128Mi # Reduce from 256Mi
-   ```
-
-### Pods CrashLoopBackOff
-
-**Solutions:**
-
-1. **Check logs:**
-
-   ```bash
-   kubectl logs <pod-name> -n sibyl --previous
-   ```
-
-2. **Check events:**
-
-   ```bash
-   kubectl get events -n sibyl --sort-by='.lastTimestamp'
-   ```
-
-3. **Common causes:**
-   - A required secret is missing, or `SIBYL_JWT_SECRET` is shorter than 32 characters
-   - SurrealDB cannot be reached
-   - A database migration takes longer than the startup probe allows. Raise its `failureThreshold`;
-     see [Health Probes](./helm-chart.md#health-probes)
-   - A setting that production refuses; the last log line names it
-
-### Gateway or Ingress Issues
-
-The pods are healthy, but the site does not answer or some paths fail.
-
-1. **Skip the gateway** to see whether Sibyl itself works:
-
-   ```bash
-   kubectl port-forward -n sibyl svc/sibyl-backend 3334:3334
-   curl http://localhost:3334/api/health/ready
-   ```
-
-2. **Check the routes.** `/api`, `/mcp`, and the OAuth paths go to the backend, and everything else
-   to the frontend. [Kubernetes](./kubernetes.md) lists the paths.
+3. **Check the routes** when only some addresses fail. `/api`, `/mcp`, and the sign-in addresses for
+   MCP clients go to the API, everything else to the web app.
+   [Open It to Your Network](./kubernetes.md#_5-open-it-to-your-network) lists the paths.
 
    ```bash
    kubectl get ingress,httproute -n sibyl
    kubectl describe httproute -n sibyl
    ```
 
-   A route that is not `Accepted` names the reason in its status.
+   A route that is not `Accepted` names the reason in its status. After that, read the log of the
+   ingress controller or gateway in its own namespace.
 
-3. **Check the gateway itself** in its own namespace, with its controller's logs.
+### The Database Cannot Be Reached
 
-## Getting Help
+`/api/health/ready` says `SurrealDB auth storage unavailable`.
 
-If you're still stuck:
-
-1. **Check logs thoroughly:**
-
-   ```bash
-   # All logs with timestamps
-   kubectl logs -n sibyl --all-containers --timestamps -l app.kubernetes.io/name=sibyl
-   ```
-
-2. **Describe resources:**
+1. **Check that SurrealDB runs:**
 
    ```bash
-   kubectl describe pod <pod-name> -n sibyl
-   kubectl describe deployment <deploy-name> -n sibyl
+   kubectl get pods -A -l app.kubernetes.io/name=surrealdb    # Kubernetes
+   sudo docker compose ps -a surrealdb surreal-init           # in /opt/sibyl
    ```
 
-3. **Check events:**
+2. **Check the address** with `printenv SIBYL_SURREAL_URL`. In a container, `localhost` is the
+   container itself, so the address must name the SurrealDB service, such as
+   `ws://sibyl-surrealdb:8000/rpc`.
+3. **Check the password.** The Secret or env file must hold the password the database was first
+   started with. Changing the setting does not change the password inside an existing database.
+
+## People Are Refused
+
+### `403` After a Successful Sign-In
+
+The answer is `Forbidden`, or an error with the hint "Check your organization and project
+permissions." The sign-in works, but the person has no access to that organization, project, or
+memory, or needs a higher role.
+
+- **On the command line,** a saved server or project often points somewhere else.
+  `sibyl auth status` and `sibyl config context` show where; `sibyl config context use <name>`
+  changes it.
+- **Without single sign-on,** an owner or admin
+  [changes the role](../admin/inviting-users.md#change-a-role) or adds the person to the project.
+- **With single sign-on,** the role comes from the identity provider and applies at the next
+  sign-in.
+- **On a new server,** finish the setup first. Until then, nobody has access.
+
+### `401` or "Invalid token"
+
+- **Sign in again** with `sibyl auth login`.
+- **For everyone at once:** `SIBYL_JWT_SECRET` changed, or the API and the worker have different
+  ones. A new secret signs everyone out.
+- **Right after signing in:** check the server's clock. A wrong clock makes tokens look expired.
+
+### GitHub Sign-In Fails
+
+GitHub shows an error about the callback address, or the sign-in ends on an error page. Check that
+`SIBYL_GITHUB_CLIENT_ID` and `SIBYL_GITHUB_CLIENT_SECRET` reach the server, and that the GitHub
+OAuth app has the callback `https://sibyl.example.com/api/auth/github/callback`, with your server's
+address.
+
+## Schema Issues
+
+### "table ... does not exist"
+
+Requests fail with `500` and `internal_error`, and the log shows an error such as
+`table projects does not exist`. The tables for accounts and content were never created, usually on
+a new database, or after a change of `SIBYL_SURREAL_URL`.
+
+1. **Create them.** This is safe to repeat: it applies only what is missing and never drops a table.
 
    ```bash
-   kubectl get events -n sibyl --sort-by='.lastTimestamp' | tail -50
+   kubectl exec -n sibyl deploy/sibyl-backend -- sibyld db init
    ```
 
-4. **File an issue:**
-   - Include logs and error messages, after removing tokens and other secrets
-   - Describe reproduction steps
-   - Include environment details (OS, K8s version, etc.)
+2. **Find out why that failed at startup.** The log has `Surreal auth schema bootstrap failed` or
+   `Surreal content schema bootstrap failed` with the reason. A server outside `development` stops
+   when this happens, so a pod that keeps restarting often has this cause.
+
+**Check:** `/api/health/ready` answers `"status":"ready"`.
+
+### Reset One Organization's Graph
+
+When one organization's graph is damaged beyond repair and you want to start it empty, without
+touching the other organizations.
+
+::: danger This deletes the organization's whole knowledge graph
+
+Its entities, relationships, projects, and tasks are gone, and only a backup brings them back.
+[Make a backup](../admin/backup-restore.md#make-a-backup-now) first. To go back to an earlier state
+instead, [restore a backup](../admin/backup-restore.md#restore-now).
+
+:::
+
+```bash
+sibyld db clear --org-id <organization-uuid>
+```
+
+It asks twice, and keeps the accounts, raw memories, and documents. If it fails because the graph's
+schema is broken too, remove the organization's namespace in SurrealDB. Its name is `org_` and the
+organization's UUID in lower case, without the hyphens:
+
+1. Stop Sibyl's API and worker, and leave the database running. On Kubernetes:
+
+   ```bash
+   kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=0
+   kubectl port-forward -n sibyl service/sibyl-surrealdb 8000:8000 &
+   ```
+
+2. Remove the namespace, as the database's root user. **Read the name twice before you press
+   Enter:**
+
+   ```bash
+   curl -fsS -u "root:$SURREAL_PASSWORD" -H "Accept: application/json" \
+     --data-binary 'REMOVE NAMESPACE org_<uuid_hex>;' http://localhost:8000/sql
+   ```
+
+   The answer contains `"status":"OK"`.
+
+3. Start Sibyl again:
+
+   ```bash
+   kill %1    # the port-forward
+   kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
+   ```
+
+   With more than one replica, run your usual `helm upgrade` instead. The namespace is created
+   again, empty, when somebody next uses the organization.
+
+## Slow or Stuck
+
+### Slow Requests
+
+1. **Look for slow queries.** Every SurrealDB query over 500 ms is in the log as a warning. Lower
+   `SIBYL_SURREAL_SLOW_QUERY_MS` to see more.
+2. **Look for a wait on connections.** When `sibyl_surreal_pool_wait_ms` in the
+   [metrics](./monitoring.md#runtime-telemetry) is high, raise the
+   [pool sizes](./environment.md#connection-pooling).
+3. **After an upgrade,** the first requests of each organization can wait for an index to be
+   rebuilt. This ends by itself; see
+   [Search While Vectors Are Re-Embedded](./environment.md#search-while-vectors-are-re-embedded).
+
+### Search Finds Only Exact Words
+
+The provider that turns text into vectors is refusing requests: its key is wrong or expired, a quota
+is used up, or it is down. Memories still save, and search still finds them by their words, but not
+by their meaning. The log names the error:
+
+```bash
+sibyl logs tail -n 500 | grep -E "raw_memory_embedding_failed|graph_embedding_failed"
+```
+
+Correct the key in the web app, or in the [server's settings](./environment.md#embeddings) and
+restart. Sibyl then adds the missing vectors by itself.
+
+### Out of Memory
+
+Kubernetes shows `OOMKilled` in `kubectl describe pod`. Raise `backend.resources.limits.memory` or
+`worker.resources.limits.memory`, and run fewer jobs at once with `SIBYL_WORKER_MAX_JOBS`. By
+default, a worker runs two per CPU core.
+
+### Jobs Do Not Finish
+
+Crawls, backups, or memory extraction stay unfinished.
+
+- **Without Redis,** jobs run inside the API. Read its log. Jobs that were waiting when it restarted
+  are lost; start them again. [Recovery on Startup](./monitoring.md#recovery-on-startup) says what
+  happens to a crawl.
+- **With Redis,** they run in the worker. Read `kubectl logs -n sibyl deploy/sibyl-worker`, and
+  check `sibyl_queue_depth` and `sibyl_worker_healthy` in the
+  [metrics](./monitoring.md#runtime-telemetry). For more capacity, raise `worker.replicaCount` in
+  your values file. `kubectl scale` lasts only until the next `helm upgrade`.
+
+## Kubernetes
+
+### A Pod Stays Pending
+
+```bash
+kubectl describe pod -n sibyl <pod-name>
+```
+
+The events at the end give the reason:
+
+- `Insufficient cpu` or `Insufficient memory`: add a node, or lower `resources.requests`.
+- `unbound immediate PersistentVolumeClaims`: no storage class made the volume.
+  `kubectl get pvc,storageclass` shows which claim waits.
+
+### A Pod Keeps Restarting
+
+`kubectl logs -n sibyl <pod-name> --previous` shows why the last one stopped:
+
+- **A message from [the table above](#the-server-does-not-start):** correct the setting.
+- **No error, and the pod stops after ten minutes:** a database migration takes longer than the
+  startup probe allows. Raise its `failureThreshold`; see
+  [Health Probes](./helm-chart.md#health-probes).
+- **`CreateContainerConfigError`** in `kubectl get pods`: a Secret or one of its keys is missing.
+  `kubectl describe pod` names it.
+
+## Report a Problem
+
+If none of this helps, [open an issue](https://github.com/hyperb1iss/sibyl/issues) with the version
+from `/api/health`, how you run Sibyl, what you did, and the log lines around the error. **Remove
+tokens and passwords first.** An error that shows a `request_id` can be
+[found in the log](./monitoring.md#error-tracking).
