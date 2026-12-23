@@ -67,6 +67,7 @@ from sibyl_cli.net import app as net_app
 from sibyl_cli.org import app as org_app
 from sibyl_cli.pending import app as pending_writes_app
 from sibyl_cli.pending_writes import pending_write_count, pending_write_status
+from sibyl_cli.project import DEFAULT_SCOPE_LABELS, default_memory_scope
 from sibyl_cli.project import app as project_app
 from sibyl_cli.root_group import (
     AGENTS,
@@ -119,7 +120,8 @@ memory_admin.register_root_commands(app, MEMORY)
 app.add_typer(task_app, name="task", rich_help_panel=WORK)
 app.add_typer(epic_app, name="epic", rich_help_panel=WORK)
 app.add_typer(project_app, name="project", rich_help_panel=WORK)
-app.add_typer(session_app, name="session", rich_help_panel=WORK)
+# The session-start hook runs it; a person wants `context` and `task list`.
+app.add_typer(session_app, name="session", hidden=True)
 net_app.add_typer(continuity_app)
 net_app.command("fleet")(fleet)
 app.add_typer(
@@ -165,16 +167,14 @@ app.add_typer(debug_app, name="debug", rich_help_panel=OPERATE)
 
 _LOCAL_CONTEXT_LEAVES = (
     "list",
-    "show",
     "create",
     "use",
     "update",
     "delete",
     "link",
     "unlink",
-    "clear",
 )
-_LOCAL_CONFIG_LEAVES = ("show", "get", "set", "path", "reset", "edit")
+_LOCAL_CONFIG_LEAVES = ("show", "set")
 _CONTEXT_REPAIR_COMMANDS = frozenset(
     [
         ("init",),
@@ -309,19 +309,26 @@ def show_reference(
         try:
             async with get_client() as client:
                 kind, data = await _load_show_reference(client, reference)
-
-            if json_out:
-                print_json(data)
-                return
-
-            if kind == "raw_memory":
-                print_raw_memory(data)
-            else:
+                if json_out:
+                    print_json(data)
+                    return
+                if kind == "raw_memory":
+                    print_raw_memory(data)
+                    return
+                if data.get("entity_type") == "project":
+                    scope = await default_memory_scope(client, str(data.get("id")))
+                    metadata = cast("dict[str, object]", data.get("metadata") or {})
+                    label = DEFAULT_SCOPE_LABELS.get(str(scope), scope)
+                    data["metadata"] = {**metadata, "default_scope": label}
                 print_entity_details(data)
         except SibylClientError as e:
             handle_client_error(e)
 
     _show()
+
+
+# Agents type this one constantly; it is `show`, and help lists only that.
+task_app.command("show", hidden=True)(show_reference)
 
 
 def _print_version_lines(data: dict[str, object]) -> None:

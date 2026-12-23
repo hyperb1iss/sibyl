@@ -303,10 +303,10 @@ def add_member_cmd(
 def remove_member_cmd(
     slug: Annotated[str, typer.Argument(help="Organization slug")],
     user_id: Annotated[str, typer.Argument(help="User ID to remove")],
-    force: Annotated[bool, typer.Option("--force", "-f", help="Skip confirmation")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation")] = False,
 ) -> None:
     """Remove a member from an organization."""
-    if not force:
+    if not yes:
         confirm = typer.confirm(f"Remove user {user_id} from {slug}?")
         if not confirm:
             raise typer.Abort()

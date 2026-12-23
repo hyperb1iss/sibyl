@@ -36,7 +36,6 @@ ALLOWED_ACTIVE_CONTEXT_READERS = {
     # `sibyl config context ...` reports the stored configuration by design; an
     # effective-context view would hide exactly what these commands exist to show.
     ("context.py", "list_cmd"),
-    ("context.py", "show_cmd"),
     ("context.py", "update_cmd"),
     ("context.py", "delete_cmd"),
     # Maps a buffered write's recorded base_url back to a context name.

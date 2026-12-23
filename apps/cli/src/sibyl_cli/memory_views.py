@@ -13,7 +13,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     info,
-    print_json,
+    notice,
     print_mutation_receipt,
     success,
 )
@@ -296,58 +296,27 @@ def print_synthesis_plan(data: dict[str, object]) -> None:
             _print_source_pack_receipt(pack)
 
 
-def print_synthesis_verification(data: dict[str, object]) -> None:
+def print_synthesis_draft(data: dict[str, object]) -> None:
+    """The document on stdout, and what it could not back up on stderr."""
+    artifact = cast("dict[str, object]", data.get("artifact") or {})
+    console.print(str(artifact.get("markdown") or ""), markup=False, soft_wrap=True)
     verification = cast("dict[str, object]", data.get("verification") or {})
-    status = str(verification.get("status") or "unknown")
-    source_count = verification.get("source_count", 0)
-    gap_count = verification.get("gap_count", 0)
-    if status == "pass":
-        success(f"Synthesis verification passed ({source_count} sources)")
-    else:
-        error(f"Synthesis verification has gaps ({gap_count})")
+    if verification.get("status") == "pass":
+        return
     gaps = verification.get("gaps")
+    notice(f"{verification.get('gap_count', 0)} parts have no source behind them:")
     for gap in gaps if isinstance(gaps, list) else []:
         if isinstance(gap, dict):
             gap_data = cast("dict[str, object]", gap)
-            console.print(
-                f"  [dim]{escape(str(gap_data.get('title')))}: "
-                f"{escape(str(gap_data.get('reason')))}[/dim]"
-            )
-    hidden, redacted, corrected, freshness = _source_pack_receipt_counts(data)
-    if hidden or redacted or corrected or freshness:
-        console.print(
-            f"  [dim]Correction impact: {hidden} hidden · {redacted} redacted · "
-            f"{corrected} corrected · {freshness} freshness[/dim]"
-        )
-    reasons = _source_pack_correction_reasons(data)
-    if reasons:
-        console.print(f"  [dim]Correction reasons: {', '.join(reasons[:5])}[/dim]")
+            notice(escape(f"{gap_data.get('title')}: {gap_data.get('reason')}"))
 
 
-def print_synthesis_artifact(data: dict[str, object], *, output_format: str) -> None:
+def print_synthesis_saved(data: dict[str, object]) -> None:
     artifact = cast("dict[str, object]", data.get("artifact") or {})
-    if output_format == "json":
-        print_json(cast("dict[str, object]", artifact.get("json_payload") or {}))
-        return
-    console.print(str(artifact.get("markdown") or ""), markup=False, soft_wrap=True)
-
-
-def print_synthesis_remember(data: dict[str, object]) -> None:
-    artifact = cast("dict[str, object]", data.get("artifact") or {})
-    remembered_memory_id = artifact.get("remembered_memory_id")
-    remembered_source_id = artifact.get("remembered_source_id")
-    if remembered_memory_id:
-        success(f"Remembered synthesis artifact: {escape(str(artifact.get('title')))}")
-        console.print(f"  [dim]Artifact: {artifact.get('artifact_id', '')}[/dim]")
-        console.print(f"  [dim]Memory: {remembered_memory_id}[/dim]")
-        console.print(f"  [dim]Source: {remembered_source_id}[/dim]")
-        source_ids = artifact.get("source_ids")
-        if isinstance(source_ids, list) and source_ids:
-            console.print(
-                f"  [dim]Source receipts: {', '.join(str(item) for item in source_ids)}[/dim]"
-            )
-        return
-    error("Synthesis artifact was drafted but not remembered.")
+    if memory_id := artifact.get("remembered_memory_id"):
+        notice(f"Saved as raw_memory:{memory_id}")
+    else:
+        error("The draft was not saved.")
 
 
 def _source_import_scope(data: dict[str, object], default_scope: str) -> str:
@@ -555,31 +524,6 @@ def print_promotion_result(data: dict[str, object]) -> None:
     table.add_row("Policy", _preview_id_summary(data.get("policy_reasons")))
     if promoted_id := data.get("promoted_id"):
         table.add_row("Promoted", str(promoted_id))
-    if audit_id := _preview_audit_id(data):
-        table.add_row("Audit", audit_id)
-    console.print(table)
-
-
-def print_promotion_autonomy(data: dict[str, object]) -> None:
-    console.print("\n[bold]Automatic memory review[/bold]\n")
-    table = create_table(None, "Field", "Value", expand=False)
-    table.add_row("Outcome", str(data.get("outcome") or ""))
-    table.add_row("Action", str(data.get("recommended_action") or ""))
-    table.add_row("Applied", "yes" if data.get("applied") is True else "no")
-    table.add_row("Reason", escape(str(data.get("reason") or "")))
-    table.add_row("Candidate", str(data.get("candidate_id") or ""))
-    table.add_row("Review", str(data.get("review_state") or ""))
-    table.add_row(
-        "Target",
-        _preview_target(data.get("promote_to_scope"), data.get("promote_to_scope_key")),
-    )
-    table.add_row("Sources", _preview_id_summary(data.get("raw_source_ids")))
-    table.add_row("Exceptions", _preview_id_summary(data.get("exception_reasons")))
-    table.add_row("Policy", _preview_id_summary(data.get("policy_reasons")))
-    if promoted_id := data.get("promoted_id"):
-        table.add_row("Promoted", str(promoted_id))
-    if data.get("dry_run") is True:
-        table.add_row("Dry run", "yes")
     if audit_id := _preview_audit_id(data):
         table.add_row("Audit", audit_id)
     console.print(table)

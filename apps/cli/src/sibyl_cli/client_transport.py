@@ -55,7 +55,7 @@ AUTO_REPLAY_GRACE_SECONDS = 30.0
 AUTO_REPLAY_BACKOFF_BASE_SECONDS = 2.0
 AUTO_REPLAY_BACKOFF_MAX_SECONDS = 300.0
 PENDING_WRITE_REMEDIATION = (
-    "Sign in to the same server, user, and organization, then run 'sibyl pending-writes flush'. "
+    "Sign in to the same server, user, and organization, then run 'sibyl pending-writes retry'. "
     "Use 'sibyl pending-writes list' to inspect writes needing attention or legacy ownership."
 )
 RENEW_OUTSIDE_SANDBOX = "Run 'sibyl auth status' outside the sandbox, then retry."

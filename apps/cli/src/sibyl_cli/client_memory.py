@@ -201,38 +201,12 @@ class ClientMemoryMixin:
             json=data,
         )
 
-    async def preview_reflection_promotion(
-        self,
-        *,
-        candidate_id: str,
-        promote_to_scope: str | None = None,
-        promote_to_scope_key: str | None = None,
-        domain: str | None = None,
-        project: str | None = None,
-        related_to: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Preview reflection candidate promotion without mutating memory."""
-        data: dict[str, Any] = {
-            "candidate_id": candidate_id,
-            "related_to": related_to or [],
-        }
-        if promote_to_scope:
-            data["promote_to_scope"] = promote_to_scope
-        if promote_to_scope_key:
-            data["promote_to_scope_key"] = promote_to_scope_key
-        if domain:
-            data["domain"] = domain
-        if project:
-            data["project"] = project
-        return await self._request("POST", "/memory/reflection/promote/preview", json=data)
-
     async def preview_memory_promotion(
         self,
         *,
         candidate_id: str,
         promote_to_scope: str | None = None,
         promote_to_scope_key: str | None = None,
-        domain: str | None = None,
         project: str | None = None,
         related_to: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -245,8 +219,6 @@ class ClientMemoryMixin:
             data["promote_to_scope"] = promote_to_scope
         if promote_to_scope_key:
             data["promote_to_scope_key"] = promote_to_scope_key
-        if domain:
-            data["domain"] = domain
         if project:
             data["project"] = project
         return await self._request("POST", "/memory/promote/preview", json=data)
@@ -257,7 +229,6 @@ class ClientMemoryMixin:
         candidate_id: str,
         promote_to_scope: str | None = None,
         promote_to_scope_key: str | None = None,
-        domain: str | None = None,
         project: str | None = None,
         related_to: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -270,41 +241,9 @@ class ClientMemoryMixin:
             data["promote_to_scope"] = promote_to_scope
         if promote_to_scope_key:
             data["promote_to_scope_key"] = promote_to_scope_key
-        if domain:
-            data["domain"] = domain
         if project:
             data["project"] = project
         return await self._request("POST", "/memory/promote", json=data)
-
-    async def auto_review_reflection_promotion(
-        self,
-        *,
-        candidate_id: str,
-        promote_to_scope: str | None = None,
-        promote_to_scope_key: str | None = None,
-        domain: str | None = None,
-        project: str | None = None,
-        related_to: list[str] | None = None,
-        dry_run: bool = False,
-        confidence_threshold: float | None = None,
-    ) -> dict[str, Any]:
-        """Auto-review a reflection candidate and promote it when safe."""
-        data: dict[str, Any] = {
-            "candidate_id": candidate_id,
-            "dry_run": dry_run,
-            "related_to": related_to or [],
-        }
-        if promote_to_scope:
-            data["promote_to_scope"] = promote_to_scope
-        if promote_to_scope_key:
-            data["promote_to_scope_key"] = promote_to_scope_key
-        if domain:
-            data["domain"] = domain
-        if project:
-            data["project"] = project
-        if confidence_threshold is not None:
-            data["confidence_threshold"] = confidence_threshold
-        return await self._request("POST", "/memory/reflection/review/auto", json=data)
 
     async def drain_reflection_review(
         self,
@@ -313,7 +252,6 @@ class ClientMemoryMixin:
         limit: int = 50,
         promote_to_scope: str | None = None,
         promote_to_scope_key: str | None = None,
-        domain: str | None = None,
         project: str | None = None,
         related_to: list[str] | None = None,
         confidence_threshold: float | None = None,
@@ -333,8 +271,6 @@ class ClientMemoryMixin:
             data["promote_to_scope"] = promote_to_scope
         if promote_to_scope_key:
             data["promote_to_scope_key"] = promote_to_scope_key
-        if domain:
-            data["domain"] = domain
         if project:
             data["project"] = project
         if confidence_threshold is not None:
@@ -365,7 +301,6 @@ class ClientMemoryMixin:
         source_ids: list[str],
         target_scope: str,
         target_scope_key: str | None = None,
-        recipient_organization_id: str | None = None,
         project_id: str | None = None,
     ) -> dict[str, Any]:
         """Preview memory sharing without mutating memory."""
@@ -375,8 +310,6 @@ class ClientMemoryMixin:
         }
         if target_scope_key:
             data["target_scope_key"] = target_scope_key
-        if recipient_organization_id:
-            data["recipient_organization_id"] = recipient_organization_id
         if project_id:
             data["project_id"] = project_id
         return await self._request("POST", "/memory/share/preview", json=data)
@@ -387,7 +320,6 @@ class ClientMemoryMixin:
         source_ids: list[str],
         target_scope: str,
         target_scope_key: str | None = None,
-        recipient_organization_id: str | None = None,
         project_id: str | None = None,
     ) -> dict[str, Any]:
         """Apply memory sharing through promotion-backed writes."""
@@ -397,8 +329,6 @@ class ClientMemoryMixin:
         }
         if target_scope_key:
             data["target_scope_key"] = target_scope_key
-        if recipient_organization_id:
-            data["recipient_organization_id"] = recipient_organization_id
         if project_id:
             data["project_id"] = project_id
         return await self._request("POST", "/memory/share", json=data)
@@ -411,7 +341,6 @@ class ClientMemoryMixin:
         audience: str | None = None,
         seed_query: str | None = None,
         project: str | None = None,
-        domain: str | None = None,
         entity_ids: list[str] | None = None,
         decision_ids: list[str] | None = None,
         task_ids: list[str] | None = None,
@@ -437,8 +366,6 @@ class ClientMemoryMixin:
             data["seed_query"] = seed_query
         if project:
             data["project"] = project
-        if domain:
-            data["domain"] = domain
         return data
 
     async def synthesis_plan(
@@ -449,7 +376,6 @@ class ClientMemoryMixin:
         audience: str | None = None,
         seed_query: str | None = None,
         project: str | None = None,
-        domain: str | None = None,
         entity_ids: list[str] | None = None,
         decision_ids: list[str] | None = None,
         task_ids: list[str] | None = None,
@@ -465,7 +391,6 @@ class ClientMemoryMixin:
             audience=audience,
             seed_query=seed_query,
             project=project,
-            domain=domain,
             entity_ids=entity_ids,
             decision_ids=decision_ids,
             task_ids=task_ids,
@@ -484,7 +409,6 @@ class ClientMemoryMixin:
         audience: str | None = None,
         seed_query: str | None = None,
         project: str | None = None,
-        domain: str | None = None,
         entity_ids: list[str] | None = None,
         decision_ids: list[str] | None = None,
         task_ids: list[str] | None = None,
@@ -505,7 +429,6 @@ class ClientMemoryMixin:
             audience=audience,
             seed_query=seed_query,
             project=project,
-            domain=domain,
             entity_ids=entity_ids,
             decision_ids=decision_ids,
             task_ids=task_ids,
@@ -535,7 +458,6 @@ class ClientMemoryMixin:
         goal: str,
         intent: str = "build",
         layer: str = "recall",
-        domain: str | None = None,
         project: str | None = None,
         agent_id: str | None = None,
         limit: int = 24,
@@ -558,8 +480,6 @@ class ClientMemoryMixin:
             "audit": audit,
             "record_exposure": record_exposure,
         }
-        if domain:
-            data["domain"] = domain
         if project:
             data["project"] = project
         if agent_id:
@@ -575,7 +495,6 @@ class ClientMemoryMixin:
         content: str,
         source_title: str = "Session reflection",
         intent: str = "general",
-        domain: str | None = None,
         project: str | None = None,
         related_to: list[str] | None = None,
         persist: bool = False,
@@ -595,8 +514,6 @@ class ClientMemoryMixin:
             "persist_review": persist_review,
             "limit": limit,
         }
-        if domain:
-            data["domain"] = domain
         if project:
             data["project"] = project
         if related_to:

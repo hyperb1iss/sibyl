@@ -13,7 +13,6 @@ from rich.markup import escape
 
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
-    CORAL,
     ELECTRIC_PURPLE,
     NEON_CYAN,
     console,
@@ -166,247 +165,6 @@ def list_epics(
     _list()
 
 
-def _format_task_line(task: dict, include_id: bool = True) -> str:
-    """Format a single task line with priority marker and full details."""
-    meta = task.get("metadata", {})
-    priority = meta.get("priority", "medium")
-    task_id = task.get("id", "")
-    name = escape(str(task.get("name", "")))
-
-    priority_marker = {
-        "critical": "[#ff6363]●[/#ff6363]",
-        "high": f"[{CORAL}]●[/{CORAL}]",
-        "medium": f"[{ELECTRIC_PURPLE}]○[/{ELECTRIC_PURPLE}]",
-        "low": "[dim]○[/dim]",
-        "someday": "[dim]·[/dim]",
-    }.get(priority, "○")
-
-    if include_id:
-        return f"  {priority_marker} [{NEON_CYAN}]{task_id}[/{NEON_CYAN}]  {name}"
-    return f"  {priority_marker} {name}"
-
-
-@app.command("show")
-def show_epic(
-    epic_id: Annotated[str, typer.Argument(help="Epic ID or unambiguous prefix")],
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show an epic with its tasks and related entities."""
-
-    @run_async
-    async def _show() -> None:
-        client = get_client()
-
-        try:
-            resolved_id = await _resolve_epic_id(client, epic_id)
-            entity = await client.get_entity(resolved_id)
-
-            if json_out:
-                print_json(entity)
-                return
-
-            meta = entity.get("metadata", {})
-            total = meta.get("total_tasks", 0)
-            completed = meta.get("completed_tasks", 0)
-            pct = round((completed / total * 100) if total > 0 else 0, 1)
-
-            # ══════════════════════════════════════════════════════════════════
-            # HEADER
-            # ══════════════════════════════════════════════════════════════════
-            console.print()
-            console.print(
-                f"[bold {ELECTRIC_PURPLE}]═══ Epic: {escape(str(entity.get('name', '')))} ═══[/bold {ELECTRIC_PURPLE}]"
-            )
-            console.print()
-            console.print(f"[{NEON_CYAN}]ID:[/{NEON_CYAN}]       {resolved_id}")
-            console.print(
-                f"[{NEON_CYAN}]Status:[/{NEON_CYAN}]   {format_epic_status(meta.get('status', 'planning'))}"
-            )
-            console.print(
-                f"[{NEON_CYAN}]Priority:[/{NEON_CYAN}] {format_priority(meta.get('priority', 'medium'))}"
-            )
-            console.print(
-                f"[{NEON_CYAN}]Progress:[/{NEON_CYAN}] {completed}/{total} tasks ({pct}%)"
-            )
-
-            if meta.get("project_id"):
-                console.print(f"[{NEON_CYAN}]Project:[/{NEON_CYAN}]  {meta['project_id']}")
-
-            if meta.get("assignees"):
-                console.print(
-                    f"[{NEON_CYAN}]Leads:[/{NEON_CYAN}]    {escape(', '.join(meta['assignees']))}"
-                )
-
-            if meta.get("tags"):
-                console.print(
-                    f"[{NEON_CYAN}]Tags:[/{NEON_CYAN}]     {escape(', '.join(meta['tags']))}"
-                )
-
-            # Description
-            console.print()
-            description = entity.get("description")
-            desc = escape(description) if description else "[dim]No description[/dim]"
-            console.print(f"[{CORAL}]Description:[/{CORAL}]")
-            console.print(f"  {desc}")
-
-            if meta.get("learnings"):
-                console.print()
-                console.print(f"[{CORAL}]Learnings:[/{CORAL}]")
-                console.print(f"  {escape(str(meta['learnings']))}")
-
-            # ══════════════════════════════════════════════════════════════════
-            # TASKS - Full list with IDs
-            # ══════════════════════════════════════════════════════════════════
-            tasks_response = await client.explore(
-                mode="list",
-                types=["task"],
-                epic=resolved_id,
-                limit=200,
-            )
-            tasks = tasks_response.get("entities", [])
-
-            if tasks:
-                # Group by status
-                by_status: dict[str, list] = {}
-                for t in tasks:
-                    t_status = t.get("metadata", {}).get("status", "todo")
-                    if t_status not in by_status:
-                        by_status[t_status] = []
-                    by_status[t_status].append(t)
-
-                # Sort each group by priority
-                priority_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "someday": 4}
-                for status_tasks in by_status.values():
-                    status_tasks.sort(
-                        key=lambda t: priority_order.get(
-                            t.get("metadata", {}).get("priority", "medium"), 2
-                        )
-                    )
-
-                # Status display order and labels
-                status_order = ["doing", "blocked", "review", "todo", "done", "archived"]
-                status_labels = {
-                    "doing": f"[bold {ELECTRIC_PURPLE}]🔨 IN PROGRESS[/bold {ELECTRIC_PURPLE}]",
-                    "blocked": "[bold #ff6363]🚫 BLOCKED[/bold #ff6363]",
-                    "review": f"[bold {CORAL}]👀 IN REVIEW[/bold {CORAL}]",
-                    "todo": f"[bold {NEON_CYAN}]📝 TODO[/bold {NEON_CYAN}]",
-                    "done": "[bold #50fa7b]✅ DONE[/bold #50fa7b]",
-                    "archived": "[dim]📦 ARCHIVED[/dim]",
-                }
-
-                console.print()
-                console.print(
-                    f"[bold {ELECTRIC_PURPLE}]═══ Tasks ({len(tasks)} total) ═══[/bold {ELECTRIC_PURPLE}]"
-                )
-
-                for status in status_order:
-                    task_list = by_status.get(status, [])
-                    if not task_list:
-                        continue
-
-                    console.print()
-                    console.print(f"{status_labels.get(status, status)} ({len(task_list)})")
-
-                    # Show all tasks - NO TRUNCATION
-                    for t in task_list:
-                        console.print(_format_task_line(t))
-
-            # ══════════════════════════════════════════════════════════════════
-            # RELATED KNOWLEDGE - Patterns, rules, and learnings from the graph
-            # ══════════════════════════════════════════════════════════════════
-            try:
-                related_response = await client.explore(
-                    mode="related",
-                    entity_id=resolved_id,
-                    depth=2,  # Go deeper to find meaningful connections
-                    limit=100,
-                )
-                related = related_response.get("entities", [])
-
-                # Only show entities with our typed ID prefixes (skip untyped bare-UUID nodes)
-                # Also filter out noise: episodes, tasks (already shown), projects, the epic itself
-                valid_prefixes = ("pattern_", "rule_", "document_", "source_", "template_", "tool_")
-                task_ids = {t.get("id") for t in tasks}
-                project_id = meta.get("project_id")
-
-                filtered = []
-                for r in related:
-                    r_id = r.get("id", "")
-                    r_type = r.get("type", "")
-
-                    # Skip if no valid prefix (untyped archive entities carry bare UUIDs)
-                    if not any(r_id.startswith(p) for p in valid_prefixes):
-                        continue
-
-                    # Skip tasks, episodes, projects, epics, and self
-                    if r_type in ("task", "episode", "project", "epic"):
-                        continue
-                    if r_id == resolved_id or r_id in task_ids:
-                        continue
-
-                    # If we have project context, prefer same-project entities
-                    # (but still show others - they might be cross-project patterns)
-                    r_project = r.get("metadata", {}).get("project_id")
-                    r["_same_project"] = r_project == project_id if project_id else True
-
-                    filtered.append(r)
-
-                # Sort: same-project first, then by type
-                filtered.sort(key=lambda r: (not r.get("_same_project", True), r.get("type", "")))
-
-                if filtered:
-                    console.print()
-                    console.print(
-                        f"[bold {ELECTRIC_PURPLE}]═══ Related Knowledge ═══[/bold {ELECTRIC_PURPLE}]"
-                    )
-
-                    # Group by type
-                    by_type: dict[str, list] = {}
-                    for r in filtered:
-                        r_type = r.get("type", "unknown")
-                        if r_type not in by_type:
-                            by_type[r_type] = []
-                        by_type[r_type].append(r)
-
-                    # Display order: patterns and rules first (most actionable)
-                    type_order = ["pattern", "rule", "template", "tool", "document", "source"]
-                    for r_type in type_order:
-                        entities = by_type.get(r_type, [])
-                        if not entities:
-                            continue
-
-                        console.print()
-                        type_label = r_type.upper() + ("S" if len(entities) > 1 else "")
-                        console.print(f"[{CORAL}]{type_label}[/{CORAL}]")
-
-                        for e in entities[:10]:  # Cap at 10 per type
-                            e_id = e.get("id", "")
-                            e_name = escape(str(e.get("name", "")))
-                            # Show cross-project indicator if relevant
-                            cross_proj = (
-                                ""
-                                if e.get("_same_project", True)
-                                else " [dim](other project)[/dim]"
-                            )
-                            console.print(
-                                f"  [{NEON_CYAN}]{e_id}[/{NEON_CYAN}]  {e_name}{cross_proj}"
-                            )
-
-                        if len(entities) > 10:
-                            console.print(f"  [dim]... and {len(entities) - 10} more[/dim]")
-
-            except Exception:
-                # Related lookup failed - not critical
-                pass
-
-            console.print()
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _show()
-
-
 @app.command("create")
 def create_epic(
     title: Annotated[str, typer.Option("--title", "-n", help="Epic title (required)")],
@@ -492,148 +250,14 @@ def create_epic(
     _create()
 
 
-@app.command("start")
-def start_epic(
-    epic_id: Annotated[str, typer.Argument(help="Epic ID or unambiguous prefix to start")],
-    assignee: Annotated[str | None, typer.Option("--assignee", "-a", help="Epic lead")] = None,
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Start an epic (status 'in_progress')."""
-
-    @run_async
-    async def _start() -> None:
-        client = get_client()
-
-        try:
-            resolved_id = await _resolve_epic_id(client, epic_id)
-
-            # Build update data - status/assignees go in metadata
-            metadata: dict = {"status": "in_progress"}
-            if assignee:
-                metadata["assignees"] = [assignee]
-
-            response = await client.update_entity(resolved_id, metadata=metadata)
-
-            if json_out:
-                print_json_result(
-                    response,
-                    succeeded=bool(response.get("success") or response.get("id")),
-                )
-                return
-
-            if response.get("success") or response.get("id"):
-                success(f"Epic started: {epic_id}")
-            else:
-                error(
-                    f"Failed to start epic: {escape(str(response.get('message', 'Unknown error')))}"
-                )
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _start()
-
-
-@app.command("complete")
-def complete_epic(
-    epic_id: Annotated[str, typer.Argument(help="Epic ID or unambiguous prefix to complete")],
-    learnings: Annotated[
-        str | None, typer.Option("--learnings", "-l", help="Key learnings from the epic")
-    ] = None,
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Complete an epic."""
-
-    @run_async
-    async def _complete() -> None:
-        client = get_client()
-
-        try:
-            resolved_id = await _resolve_epic_id(client, epic_id)
-
-            # Build update data - status/learnings go in metadata
-            metadata: dict = {"status": "completed"}
-            if learnings:
-                metadata["learnings"] = learnings
-
-            response = await client.update_entity(resolved_id, metadata=metadata)
-
-            if json_out:
-                print_json_result(
-                    response,
-                    succeeded=bool(response.get("success") or response.get("id")),
-                )
-                return
-
-            if response.get("success") or response.get("id"):
-                success(f"Epic completed: {epic_id}")
-                if learnings:
-                    info("Learnings captured")
-            else:
-                error(
-                    "Failed to complete epic: "
-                    f"{escape(str(response.get('message', 'Unknown error')))}"
-                )
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _complete()
-
-
-@app.command("archive")
-def archive_epic(
-    epic_id: Annotated[str, typer.Argument(help="Epic ID to archive")],
-    reason: Annotated[str | None, typer.Option("--reason", "-r", help="Archive reason")] = None,
-    _yes: Annotated[bool, typer.Option("--yes", "-y", hidden=True)] = False,
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Archive an epic."""
-
-    @run_async
-    async def _archive() -> None:
-        client = get_client()
-
-        try:
-            resolved_id = await _resolve_epic_id(client, epic_id)
-
-            # Build update data - status/learnings go in metadata
-            metadata: dict = {"status": "archived"}
-            if reason:
-                metadata["learnings"] = f"Archived: {reason}"
-
-            response = await client.update_entity(resolved_id, metadata=metadata)
-
-            if json_out:
-                print_json_result(
-                    response,
-                    succeeded=bool(response.get("success") or response.get("id")),
-                )
-                return
-
-            if response.get("success") or response.get("id"):
-                success(f"Epic archived: {resolved_id}")
-            else:
-                error(
-                    "Failed to archive epic: "
-                    f"{escape(str(response.get('message', 'Unknown error')))}"
-                )
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _archive()
-
-
 @app.command("update")
 def update_epic(
     epic_id: Annotated[str, typer.Argument(help="Epic ID to update")],
     status: Annotated[
         str | None,
-        typer.Option("-s", "--status", help="Status: planning|in_progress|blocked|completed"),
+        typer.Option(
+            "-s", "--status", help="Status: planning|in_progress|blocked|completed|archived"
+        ),
     ] = None,
     priority: Annotated[
         str | None,
@@ -645,9 +269,12 @@ def update_epic(
         str | None,
         typer.Option("--tags", help="Comma-separated tags, for browsing"),
     ] = None,
+    learnings: Annotated[
+        str | None, typer.Option("--learnings", "-l", help="What the epic taught you")
+    ] = None,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Change an epic's fields."""
+    """Change an epic's status or fields."""
 
     @run_async
     async def _update() -> None:
@@ -655,9 +282,10 @@ def update_epic(
 
         try:
             # Check we have something to update
-            if not any([status, priority, title, assignee, tags]):
+            if not any([status, priority, title, assignee, tags, learnings]):
                 error(
-                    "No fields to update. Use --status, --priority, --title, --assignee, or --tags"
+                    "No fields to update. Use --status, --priority, --title, --assignee, --tags "
+                    "or --learnings"
                 )
                 raise typer.Exit(1)
 
@@ -673,6 +301,8 @@ def update_epic(
                 metadata["priority"] = priority
             if assignee:
                 metadata["assignees"] = [assignee]
+            if learnings:
+                metadata["learnings"] = learnings
 
             # Top-level fields supported by EntityUpdate schema
             if title:

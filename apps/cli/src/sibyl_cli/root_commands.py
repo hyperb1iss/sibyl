@@ -12,4 +12,3 @@ def register_commands(root: typer.Typer, panel: str) -> None:
     root.command("search", hidden=True)(recall.recall_context)
     root.command("remember", rich_help_panel=panel)(memory.remember_memory)
     root.command("reflect", rich_help_panel=panel)(memory.reflect_memory)
-    root.command("brief", rich_help_panel=panel)(recall.brief_context)

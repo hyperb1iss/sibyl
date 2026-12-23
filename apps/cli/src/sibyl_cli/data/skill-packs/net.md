@@ -58,8 +58,7 @@ sibyl net watch -t <message.thread> --since <message.cursor> --once --json
 - Later `task start`, `block`, `unblock`, `review`, `complete` and `archive` commands post an event
   on that thread when the status changes. An event (`kind: event`) is news, not a request, and one
   can go missing.
-- `sibyl task update --status` posts nothing, so move a task you were given with the commands above.
-- `sibyl task show <id>` is the truth about the task. Do not post status that belongs on it.
+- `sibyl show <id>` is the truth about the task. Do not post status that belongs on it.
 - Assigning the same person again sends a reminder. `sibyl task unassign <id> @ada` takes it back.
 
 ## Record a decision

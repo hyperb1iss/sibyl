@@ -402,7 +402,7 @@ async def test_write_is_sent_once_when_its_metrics_cannot_be_saved(
     assert pending_writes.list_pending_writes() == []
 
 
-@pytest.mark.parametrize("command", ["flush", "discard"])
+@pytest.mark.parametrize("command", ["retry", "discard"])
 @pytest.mark.parametrize(
     "break_metrics", [_metrics_path_is_a_directory, _metrics_file_is_malformed]
 )
@@ -424,7 +424,7 @@ def test_queued_write_leaves_the_queue_when_its_metrics_cannot_be_saved(
     result = CliRunner().invoke(app, ["pending-writes", command, str(queued["id"])])
 
     assert result.exit_code == 0, result.output
-    assert ("Flushed" if command == "flush" else "Discarded 1") in result.output
+    assert ("Sent" if command == "retry" else "Discarded 1") in result.output
     assert pending_writes.list_pending_writes() == []
 
 

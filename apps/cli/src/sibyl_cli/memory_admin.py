@@ -24,14 +24,11 @@ from sibyl_cli.config_store import resolve_project_from_cwd
 from sibyl_cli.entity import print_raw_memory
 from sibyl_cli.id_resolution import resolve_raw_memory_id_prefix
 from sibyl_cli.memory_display import (
-    inspect_raw_memory_source,
     print_memory_history,
-    print_memory_source_inspect,
     raw_memory_lookup_value,
 )
 from sibyl_cli.memory_views import (
     print_memory_audit_events,
-    print_promotion_autonomy,
     print_promotion_preview,
     print_promotion_result,
     print_share_preview,
@@ -148,28 +145,6 @@ def cite_memories(
             handle_client_error(e)
 
     run_cite_memories()
-
-
-@app.command("inspect")
-def memory_inspect(
-    source_id: str = typer.Argument(..., help="Raw memory source ID"),
-    json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
-) -> None:
-    """Show a memory's origin and everything done to it."""
-
-    @run_async
-    async def run_memory_inspect() -> None:
-        try:
-            async with get_client() as client:
-                data = await inspect_raw_memory_source(client, source_id)
-            if json_output:
-                print_json(data)
-                return
-            print_memory_source_inspect(data)
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    run_memory_inspect()
 
 
 async def _load_memory_blame(client: Any, source_id: str) -> dict[str, Any]:
@@ -527,83 +502,40 @@ def memory_import_status(
 @app.command("promote")
 def memory_promote(
     candidate_id: str = typer.Argument(..., help="Raw memory or reflection candidate ID"),
-    preview: bool = typer.Option(False, "--preview", help="Preview without promoting"),
     apply_changes: bool = typer.Option(False, "--apply", help="Apply the promotion"),
-    auto: bool = typer.Option(False, "--auto", help="Auto-review and promote when safe"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Evaluate auto-review without applying"),
-    confidence_threshold: float | None = typer.Option(
-        None,
-        "--confidence-threshold",
-        min=0.0,
-        max=1.0,
-        help="Override the auto-review confidence threshold",
-    ),
     promote_to_scope: str | None = typer.Option(None, "--scope", help="Target memory scope"),
     promote_to_scope_key: str | None = typer.Option(None, "--scope-key", help="Target scope key"),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
     related_to: str | None = typer.Option(
         None,
         "--related-to",
         help="Comma-separated graph IDs to relate after promotion",
     ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to relate after promotion",
-    ),
     json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
-    """Preview or apply memory promotion."""
-    selected_modes = sum(1 for selected in (preview, apply_changes, auto) if selected)
-    if selected_modes > 1:
-        error("Choose only one of --preview, --apply, or --auto.")
-        raise typer.Exit(code=1)
-    if dry_run and not auto:
-        error("--dry-run is only available with --auto.")
-        raise typer.Exit(code=1)
-    if confidence_threshold is not None and not auto:
-        error("--confidence-threshold is only available with --auto.")
-        raise typer.Exit(code=1)
-    if selected_modes == 0:
-        error("memory-promote requires --preview, --apply, or --auto.")
-        raise typer.Exit(code=1)
-
+    """Promote a memory candidate to a wider scope. Previews unless --apply."""
     effective_project = project or (None if all_projects else resolve_project_from_cwd())
     target_scope_key = promote_to_scope_key
     if promote_to_scope == "project" and target_scope_key is None:
         target_scope_key = effective_project
-    related_ids = command_support.append_unique_ids(
-        command_support.parse_csv_ids(related_to), command_support.parse_csv_ids(task)
-    )
+    related_ids = command_support.parse_csv_ids(related_to)
 
     @run_async
     async def run_memory_promote() -> None:
         try:
             async with get_client() as client:
                 resolved_candidate_id = await resolve_raw_memory_id_prefix(client, candidate_id)
-                if auto:
-                    data = await client.auto_review_reflection_promotion(
-                        candidate_id=resolved_candidate_id,
-                        promote_to_scope=promote_to_scope,
-                        promote_to_scope_key=target_scope_key,
-                        domain=domain,
-                        project=effective_project,
-                        related_to=related_ids,
-                        dry_run=dry_run,
-                        confidence_threshold=confidence_threshold,
-                    )
-                elif apply_changes:
+                if apply_changes:
                     data = await client.promote_memory(
                         candidate_id=resolved_candidate_id,
                         promote_to_scope=promote_to_scope,
                         promote_to_scope_key=target_scope_key,
-                        domain=domain,
                         project=effective_project,
                         related_to=related_ids,
                     )
@@ -612,7 +544,6 @@ def memory_promote(
                         candidate_id=resolved_candidate_id,
                         promote_to_scope=promote_to_scope,
                         promote_to_scope_key=target_scope_key,
-                        domain=domain,
                         project=effective_project,
                         related_to=related_ids,
                     )
@@ -620,9 +551,7 @@ def memory_promote(
                 print_json(data)
                 return
             payload = cast("dict[str, object]", data)
-            if auto:
-                print_promotion_autonomy(payload)
-            elif apply_changes:
+            if apply_changes:
                 print_promotion_result(payload)
             else:
                 print_promotion_preview(payload)
@@ -636,33 +565,25 @@ def memory_promote(
 def memory_share(
     source_ids: Annotated[
         list[str],
-        typer.Argument(help="Raw memory IDs to share-preview"),
+        typer.Argument(help="IDs of the memories to share"),
     ],
     apply: bool = typer.Option(False, "--apply", help="Apply sharing writes"),
-    preview: bool = typer.Option(False, "--preview", help="Preview without sharing"),
-    target_scope: str | None = typer.Option(None, "--target-scope", help="Intended target scope"),
-    target_scope_key: str | None = typer.Option(None, "--target-key", help="Target scope key"),
-    recipient_organization_id: str | None = typer.Option(
-        None,
-        "--recipient-org",
-        help="Future recipient organization ID",
+    target_scope: str = typer.Option(
+        ..., "--scope", help="Who should be able to read them: project, team or shared"
+    ),
+    target_scope_key: str | None = typer.Option(
+        None, "--scope-key", help="Project, team or shared scope key"
     ),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
     json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
     """Share memories with a wider scope. Previews unless --apply."""
-    if not target_scope:
-        error("Provide --target-scope for memory share.")
-        raise typer.Exit(code=1)
-    if apply and preview:
-        error("Use either --apply or --preview, not both.")
-        raise typer.Exit(code=1)
-
     parsed_source_ids = command_support.parse_id_args(source_ids)
     if not parsed_source_ids:
         error("Provide at least one raw memory ID.")
@@ -689,7 +610,6 @@ def memory_share(
                         source_ids=resolved_source_ids,
                         target_scope=target_scope,
                         target_scope_key=resolved_target_key,
-                        recipient_organization_id=recipient_organization_id,
                         project_id=project_id,
                     )
                 else:
@@ -697,7 +617,6 @@ def memory_share(
                         source_ids=resolved_source_ids,
                         target_scope=target_scope,
                         target_scope_key=resolved_target_key,
-                        recipient_organization_id=recipient_organization_id,
                         project_id=project_id,
                     )
             if json_output:

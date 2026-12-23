@@ -116,10 +116,9 @@ async def resolve_capture_links(
     client: Any,
     project: str | None,
     related_ids: list[str],
-    task_ids: list[str],
     active_task: bool,
 ) -> list[str] | None:
-    links = command_support.append_unique_ids(related_ids, task_ids)
+    links = command_support.append_unique_ids([], related_ids)
     if not active_task or not project:
         return links or None
 
@@ -151,10 +150,8 @@ async def write_memory_capture(
     title: str,
     content: str,
     kind: str,
-    domain: str | None,
     tags: list[str] | None,
     related_ids: list[str],
-    task_ids: list[str],
     active_task: bool,
     effective_project: str | None,
     capture_mode: str,
@@ -172,8 +169,6 @@ async def write_memory_capture(
         "capture_surface": "cli",
         "remember_kind": kind,
     }
-    if domain:
-        metadata["domain"] = domain
     if languages:
         metadata["languages"] = languages
     metadata.update(capture_metadata or {})
@@ -188,7 +183,6 @@ async def write_memory_capture(
         client=client,
         project=resolved_project,
         related_ids=related_ids,
-        task_ids=task_ids,
         active_task=active_task,
     )
     raw_scope_key = scope_key
@@ -199,7 +193,6 @@ async def write_memory_capture(
         title=title,
         content=content,
         entity_type=kind,
-        domain=domain,
         tags=tags,
         related_to=resolved_links,
         languages=languages,
@@ -241,7 +234,6 @@ async def write_memory_capture(
             name=capture.title,
             content=capture.content,
             entity_type=capture.entity_type,
-            category=capture.domain,
             languages=list(capture.languages) if capture.languages is not None else None,
             tags=list(capture.tags) if capture.tags is not None else None,
             related_to=list(capture.related_to) if capture.related_to is not None else None,

@@ -363,9 +363,9 @@ def post_message(
             ),
         ),
     ] = None,
-    all_projects: Annotated[
+    no_project: Annotated[
         bool,
-        typer.Option("--all-projects", help="Do not scope a decision to the linked project"),
+        typer.Option("--no-project", help="Do not file a decision under the linked project"),
     ] = False,
     agent: Annotated[
         str | None,
@@ -400,7 +400,7 @@ def post_message(
     # project, like remember. A plain message names a project when asked to:
     # naming one takes contributor access and pins the thread it starts.
     effective_project = project
-    if decision and project is None and not all_projects:
+    if decision and project is None and not no_project:
         effective_project = resolve_project_from_cwd()
     agent_label = agent or detect_agent()
     session_id = session or detect_session()

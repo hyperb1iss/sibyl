@@ -55,7 +55,6 @@ def _runner() -> CliRunner:
 # (argv, client method that must never run when nothing names a project)
 UNLINKED_ENTRY_POINTS = [
     (["context", "goal"], "context_pack"),
-    (["brief", "goal"], "context_pack"),
 ]
 
 
@@ -120,13 +119,13 @@ def test_context_json_stays_parseable_under_the_default_project(
 @patch("sibyl_cli.recall.resolve_effective_context", return_value=DEFAULT_CONTEXT)
 @patch("sibyl_cli.recall.resolve_project_from_cwd", return_value=None)
 @patch("sibyl_cli.recall.get_client")
-def test_brief_stdout_is_only_the_pack_under_the_default_project(
+def test_stdout_is_only_the_pack_under_the_default_project(
     mock_get_client: MagicMock, *_mocks: MagicMock
 ) -> None:
     client = _client()
     mock_get_client.return_value = _FakeClientContext(client)
 
-    result = _runner().invoke(app, ["brief", "goal"])
+    result = _runner().invoke(app, ["context", "goal", "--full"])
 
     assert result.exit_code == 0, result.output
     assert result.stdout == "# Sibyl Context Pack: goal\n"

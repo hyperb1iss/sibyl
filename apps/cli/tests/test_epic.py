@@ -73,8 +73,8 @@ class TestEpicUpdateMetadata:
         assert call_kwargs.kwargs.get("name") == "New Title"
 
     @patch("sibyl_cli.epic.get_client")
-    def test_start_wraps_status_in_metadata(self, mock_get_client: MagicMock) -> None:
-        """Epic start should wrap status in metadata."""
+    def test_update_wraps_status_in_metadata(self, mock_get_client: MagicMock) -> None:
+        """Epic update should wrap status in metadata."""
         mock_client = MagicMock()
         mock_client.update_entity = AsyncMock(return_value={"id": "epic_123456789abc"})
         mock_get_client.return_value = mock_client
@@ -82,15 +82,15 @@ class TestEpicUpdateMetadata:
         from typer.testing import CliRunner
 
         runner = CliRunner()
-        runner.invoke(epic.app, ["start", "epic_123456789abc"])
+        runner.invoke(epic.app, ["update", "epic_123456789abc", "--status", "in_progress"])
 
         mock_client.update_entity.assert_called_once()
         call_kwargs = mock_client.update_entity.call_args
         assert call_kwargs.kwargs["metadata"]["status"] == "in_progress"
 
     @patch("sibyl_cli.epic.get_client")
-    def test_start_accepts_short_prefix(self, mock_get_client: MagicMock) -> None:
-        """Epic start should resolve unambiguous short prefixes."""
+    def test_update_accepts_short_prefix(self, mock_get_client: MagicMock) -> None:
+        """Epic update should resolve unambiguous short prefixes."""
         mock_client = MagicMock()
         mock_client.resolve_id_prefix = AsyncMock(
             return_value={"matches": [{"id": "epic_123456789abc"}]}
@@ -101,15 +101,17 @@ class TestEpicUpdateMetadata:
         from typer.testing import CliRunner
 
         runner = CliRunner()
-        result = runner.invoke(epic.app, ["start", "123456", "--json"])
+        result = runner.invoke(epic.app, ["update", "123456", "--status", "in_progress", "--json"])
 
         assert result.exit_code == 0
         mock_client.resolve_id_prefix.assert_awaited_once_with("123456", entity_type="epic")
         mock_client.update_entity.assert_awaited_once()
 
     @patch("sibyl_cli.epic.get_client")
-    def test_complete_wraps_status_in_metadata(self, mock_get_client: MagicMock) -> None:
-        """Epic complete should wrap status and learnings in metadata."""
+    def test_update_wraps_status_and_learnings_in_metadata(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        """Epic update should wrap status and learnings in metadata."""
         mock_client = MagicMock()
         mock_client.update_entity = AsyncMock(return_value={"id": "epic_123456789abc"})
         mock_get_client.return_value = mock_client
@@ -117,29 +119,22 @@ class TestEpicUpdateMetadata:
         from typer.testing import CliRunner
 
         runner = CliRunner()
-        runner.invoke(epic.app, ["complete", "epic_123456789abc", "--learnings", "Key insight"])
+        runner.invoke(
+            epic.app,
+            [
+                "update",
+                "epic_123456789abc",
+                "--status",
+                "completed",
+                "--learnings",
+                "Key insight",
+            ],
+        )
 
         mock_client.update_entity.assert_called_once()
         call_kwargs = mock_client.update_entity.call_args
         assert call_kwargs.kwargs["metadata"]["status"] == "completed"
         assert call_kwargs.kwargs["metadata"]["learnings"] == "Key insight"
-
-    @patch("sibyl_cli.epic.get_client")
-    def test_archive_wraps_status_in_metadata(self, mock_get_client: MagicMock) -> None:
-        """Epic archive should wrap status and reason in metadata."""
-        mock_client = MagicMock()
-        mock_client.update_entity = AsyncMock(return_value={"id": "epic_123456789abc"})
-        mock_get_client.return_value = mock_client
-
-        from typer.testing import CliRunner
-
-        runner = CliRunner()
-        runner.invoke(epic.app, ["archive", "epic_123456789abc", "--reason", "Superseded"])
-
-        mock_client.update_entity.assert_called_once()
-        call_kwargs = mock_client.update_entity.call_args
-        assert call_kwargs.kwargs["metadata"]["status"] == "archived"
-        assert "Superseded" in call_kwargs.kwargs["metadata"]["learnings"]
 
 
 class TestEpicIdValidation:

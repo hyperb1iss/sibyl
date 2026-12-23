@@ -292,7 +292,7 @@ def pending_writes_notice_lines(triage: PendingWriteTriage) -> list[str]:
         lines.append(
             f"{stale} buffered write{'s' if stale != 1 else ''} {verb} not reached the server "
             f"yet (oldest {age}); {retry} automatically, or run "
-            "'sibyl pending-writes flush' to see why."
+            "'sibyl pending-writes retry' to see why."
         )
     parked = _parked_counts(triage)
     if parked:

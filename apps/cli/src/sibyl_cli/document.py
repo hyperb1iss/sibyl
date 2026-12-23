@@ -5,6 +5,7 @@ Commands for viewing crawled documents and their chunks.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlparse
@@ -21,7 +22,6 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
-    resolve_content_input,
     run_async,
     truncate,
 )
@@ -94,7 +94,10 @@ async def _resolve_target_project(client: Any, project: str | None) -> str:
 
 @docs_app.command("add")
 def add_document_source(
-    source: Annotated[str, typer.Argument(help="Document file, directory, or URL")],
+    source: Annotated[str, typer.Argument(help="File, directory or URL, or '-' for text on stdin")],
+    title: Annotated[
+        str | None, typer.Option("--title", "-t", help="Document title, for text on stdin")
+    ] = None,
     recursive: Annotated[
         bool, typer.Option("--recursive", "-r", help="Import a directory recursively")
     ] = False,
@@ -116,83 +119,25 @@ def add_document_source(
     ] = None,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Import a document file, directory, or URL."""
+    """Import a document: a file, a directory, a URL, or text on stdin."""
 
     @run_async
     async def _run() -> None:
-        kind, source_uri = _document_kind_and_source(source, recursive=recursive)
+        document: dict[str, Any]
+        if source == "-":
+            text = sys.stdin.read()
+            if not text.strip():
+                error("Nothing arrived on stdin")
+                raise typer.Exit(1)
+            document = {"kind": "text", "text": text, "title": title}
+        else:
+            kind, source_uri = _document_kind_and_source(source, recursive=recursive)
+            document = {"kind": kind, "source_uri": source_uri}
         try:
             async with get_client() as client:
                 target_project = await _resolve_target_project(client, project)
                 data = await client.start_document_import(
-                    kind=kind,
-                    source_uri=source_uri,
-                    collection=collection,
-                    target_scope_key=target_project,
-                    batch_size=batch_size,
-                    promotion_preview_approved=False,
-                )
-                await finish_import(
-                    client,
-                    data,
-                    noun="Document import",
-                    title="Document Import",
-                    default_scope="project",
-                    drain=drain,
-                    poll_interval=poll_interval,
-                    timeout=timeout,
-                    json_out=json_out,
-                )
-        except SibylClientError as exc:
-            handle_client_error(exc, invalid_request_label="Document import rejected")
-
-    _run()
-
-
-@docs_app.command("paste")
-def paste_document(
-    text: Annotated[str | None, typer.Argument(help="Document text, or '-' for stdin")] = None,
-    content_file: Annotated[
-        str | None, typer.Option("--file", "-f", help="Read document text from a file")
-    ] = None,
-    title: Annotated[str | None, typer.Option("--title", "-t", help="Document title")] = None,
-    collection: Annotated[
-        str | None, typer.Option("--collection", "-c", help="Collection label")
-    ] = None,
-    project: Annotated[
-        str | None, typer.Option("--project", "-p", help="Target project id or name")
-    ] = None,
-    batch_size: Annotated[int, typer.Option("--batch-size", help="Import batch size")] = 100,
-    drain: Annotated[bool, typer.Option("--drain", help="Wait until the import finishes")] = False,
-    poll_interval: Annotated[
-        float,
-        typer.Option("--poll-interval", help="With --drain, seconds between checks"),
-    ] = 1.0,
-    timeout: Annotated[
-        float | None,
-        typer.Option("--timeout", help="With --drain, stop waiting after this many seconds"),
-    ] = None,
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Import pasted text as a document."""
-
-    @run_async
-    async def _run() -> None:
-        try:
-            content = resolve_content_input(text, content_file=content_file)
-        except ValueError as exc:
-            error(escape(str(exc)))
-            raise typer.Exit(1) from exc
-        if not content or not content.strip():
-            error("Document paste requires text, stdin, or --file")
-            raise typer.Exit(1)
-        try:
-            async with get_client() as client:
-                target_project = await _resolve_target_project(client, project)
-                data = await client.start_document_import(
-                    kind="text",
-                    text=content,
-                    title=title,
+                    **document,
                     collection=collection,
                     target_scope_key=target_project,
                     batch_size=batch_size,

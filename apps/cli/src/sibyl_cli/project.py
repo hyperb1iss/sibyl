@@ -13,11 +13,9 @@ from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     CORAL,
     ELECTRIC_PURPLE,
-    ELECTRIC_YELLOW,
     NEON_CYAN,
     SUCCESS_GREEN,
     console,
-    create_panel,
     create_table,
     error,
     handle_client_error,
@@ -28,7 +26,6 @@ from sibyl_cli.common import (
     run_async,
     success,
     truncate,
-    warn,
 )
 from sibyl_cli.config_store import (
     LinkCleanupConflictError,
@@ -43,7 +40,6 @@ from sibyl_cli.config_store import (
 )
 from sibyl_cli.link_paths import resolve_link_target, resolve_unlink_target
 from sibyl_cli.project_refs import (
-    PROJECT_RELINK_HINT,
     list_accessible_projects,
     matching_project_refs,
     project_matches_path_hint,
@@ -132,13 +128,13 @@ def list_projects(
     _list()
 
 
-_DEFAULT_SCOPE_LABELS = {
+DEFAULT_SCOPE_LABELS = {
     "private": "private (each writer's captures stay their own)",
     "project": "project (captures are shared with the project's readers)",
 }
 
 
-async def _default_memory_scope(client, project_id: str) -> str | None:
+async def default_memory_scope(client, project_id: str) -> str | None:
     try:
         settings = await client.get_project_settings(project_id)
     except SibylClientError:
@@ -146,115 +142,6 @@ async def _default_memory_scope(client, project_id: str) -> str | None:
         return None
     scope = settings.get("default_memory_scope")
     return str(scope) if scope else None
-
-
-@app.command("show")
-def show_project(
-    project_id: Annotated[str, typer.Argument(help="Project ID")],
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show project details with task summary."""
-
-    @run_async
-    async def _show() -> None:
-        client = get_client()
-
-        try:
-            # Entity endpoint now includes enriched project summary
-            entity = await client.get_entity(project_id)
-            meta = entity.get("metadata", {})
-
-            if json_out:
-                print_json(entity)
-                return
-
-            # Use status_counts from enriched metadata (no extra API call needed)
-            status_counts: dict[str, int] = meta.get("status_counts", {})
-            total = meta.get("total_tasks", 0)
-            pct = meta.get("progress_pct", 0.0)
-
-            lines = [
-                f"[{ELECTRIC_PURPLE}]Name:[/{ELECTRIC_PURPLE}] {escape(str(entity.get('name', '')))}",
-                f"[{ELECTRIC_PURPLE}]Status:[/{ELECTRIC_PURPLE}] {meta.get('status', 'active')}",
-                "",
-                f"[{NEON_CYAN}]Description:[/{NEON_CYAN}]",
-                escape(entity.get("description") or "") or "[dim]No description[/dim]",
-                "",
-                f"[{NEON_CYAN}]Task Summary:[/{NEON_CYAN}]",
-            ]
-
-            # Show status counts in priority order
-            status_order = ["doing", "blocked", "review", "todo", "backlog", "done", "archived"]
-            for status in status_order:
-                count = status_counts.get(status, 0)
-                if count > 0:
-                    lines.append(f"  {status}: {count}")
-
-            # Progress bar
-            if total > 0:
-                bar_filled = int(pct / 5)
-                bar = f"[{SUCCESS_GREEN}]{'█' * bar_filled}[/{SUCCESS_GREEN}]{'░' * (20 - bar_filled)}"
-                lines.append(f"\n[{ELECTRIC_PURPLE}]Progress:[/{ELECTRIC_PURPLE}] {bar} {pct:.0f}%")
-
-            if meta.get("tech_stack"):
-                lines.append(
-                    f"\n[{NEON_CYAN}]Tech Stack:[/{NEON_CYAN}] {escape(', '.join(meta['tech_stack']))}"
-                )
-
-            # Show critical tasks first (high priority / CRITICAL in name)
-            critical_tasks = meta.get("critical_tasks", [])
-            if critical_tasks:
-                lines.append("\n[red]⚠ Critical:[/red]")
-                for task in critical_tasks:
-                    status = task.get("status", "")
-                    lines.append(
-                        f"  [red]●[/red] {escape(str(task.get('name', '')))} "
-                        f"[dim]{status}[/dim] [{CORAL}]{task.get('id', '')}[/{CORAL}]"
-                    )
-
-            # Show epics with progress
-            epics = meta.get("epics", [])
-            if epics:
-                lines.append(f"\n[{ELECTRIC_PURPLE}]Epics:[/{ELECTRIC_PURPLE}]")
-                for epic in epics:
-                    epic_pct = epic.get("progress_pct", 0)
-                    epic_total = epic.get("total_tasks", 0)
-                    mini_bar = "█" * int(epic_pct / 10) + "░" * (10 - int(epic_pct / 10))
-                    lines.append(
-                        f"  [{SUCCESS_GREEN}]{mini_bar}[/{SUCCESS_GREEN}] {epic_pct:.0f}% "
-                        f"{escape(str(epic.get('name', '')))} ({epic_total} tasks)"
-                    )
-
-            # Show actionable tasks (doing, blocked, review) - now returned as "related"
-            actionable = entity.get("related", [])
-            if actionable:
-                lines.append(f"\n[{NEON_CYAN}]Actionable:[/{NEON_CYAN}]")
-                for task in actionable:
-                    status = task.get("relationship", "")  # Status is in relationship field
-                    status_color = {
-                        "doing": SUCCESS_GREEN,
-                        "blocked": "red",
-                        "review": ELECTRIC_YELLOW,
-                    }.get(status, CORAL)
-                    lines.append(
-                        f"  [{status_color}]{status}[/{status_color}] "
-                        f"{escape(str(task.get('name', '')))} [{CORAL}]{task.get('id', '')}[/{CORAL}]"
-                    )
-
-            default_scope = await _default_memory_scope(client, str(entity.get("id") or project_id))
-            if default_scope:
-                lines.append(
-                    f"\n[{ELECTRIC_PURPLE}]Default write scope:[/{ELECTRIC_PURPLE}] "
-                    f"{_DEFAULT_SCOPE_LABELS.get(default_scope, default_scope)}"
-                )
-
-            panel = create_panel("\n".join(lines), title=f"Project {entity.get('id', '')}")
-            console.print(panel)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _show()
 
 
 @app.command("create")
@@ -319,7 +206,7 @@ def update_project(
 ) -> None:
     """Change project settings. Requires project owner, maintainer, or org admin."""
     normalized = default_scope.strip().lower()
-    if normalized not in _DEFAULT_SCOPE_LABELS:
+    if normalized not in DEFAULT_SCOPE_LABELS:
         error("--default-scope must be private or project")
         raise typer.Exit(code=1)
 
@@ -338,7 +225,7 @@ def update_project(
             print_json(settings)
             return
         scope = str(settings.get("default_memory_scope") or normalized)
-        success(f"Default write scope: {_DEFAULT_SCOPE_LABELS.get(scope, scope)}")
+        success(f"Default write scope: {DEFAULT_SCOPE_LABELS.get(scope, scope)}")
         if scope == "project":
             info(
                 "Captures here without --scope now reach every project reader. "
@@ -356,7 +243,12 @@ def _retire_shadowing_pin(pin: str | None) -> None:
 
 @app.command("link")
 def link_project(
-    project_id: Annotated[str, typer.Argument(help="Project ID to link (required)")],
+    reference: Annotated[
+        str | None,
+        typer.Argument(
+            metavar="[PROJECT]", help="Project ID or name. Omit to match this directory's name"
+        ),
+    ] = None,
     path: Annotated[
         str | None, typer.Option("--path", "-p", help="Directory path (defaults to cwd)")
     ] = None,
@@ -375,6 +267,7 @@ def link_project(
     worktree of it routes the same way.
 
     Examples:
+        sibyl project link                    # Link cwd to the project of the same name
         sibyl project link project_abc123     # Link cwd to specific project
         sibyl project link project_abc --path ~/dev/myproject
     """
@@ -387,107 +280,40 @@ def link_project(
     async def _link() -> None:
         client = get_client()
         context_name = client.context_name
-
-        # Verify project exists
         try:
-            project = await client.get_entity(project_id)
-            project_name = project.get("name", "Unknown")
-        except SibylClientError as exc:
-            error(f"Project not found: {escape(project_id)}. {PROJECT_RELINK_HINT}.")
+            projects = await list_accessible_projects(client)
+            if reference:
+                project_id = await resolve_project_reference(client, reference)
+                matches = matching_project_refs(projects, project_id)
+                if not matches:
+                    raise ValueError(f"Project not found: {reference}")
+            else:
+                matches = [
+                    item for item in projects if project_matches_path_hint(item, target_path)
+                ]
+                if len(matches) != 1:
+                    found = "More than one project matches" if matches else "No project matches"
+                    raise ValueError(f"{found} this directory. Name one")
+        except (SibylClientError, ValueError) as exc:
+            error(escape(str(exc)))
+            notice("List them with: sibyl project list")
             raise typer.Exit(1) from exc
 
         # Pin the project together with the context it lives on, so this directory
         # always routes to the right server regardless of the active context.
-        assert project_id is not None
+        project_id = str(matches[0]["id"])
         set_path_mapping(target_path, project_id, context=context_name)
         _retire_shadowing_pin(link_target.shadowing_pin)
 
         success(f"Linked [{NEON_CYAN}]{escape(target_path)}[/{NEON_CYAN}]")
         console.print(
-            f"  → [{ELECTRIC_PURPLE}]{escape(str(project_name))}[/{ELECTRIC_PURPLE}] ({project_id})"
+            f"  → [{ELECTRIC_PURPLE}]{escape(str(matches[0].get('name') or project_id))}"
+            f"[/{ELECTRIC_PURPLE}] ({project_id})"
         )
         _print_pinned_context(context_name)
         info("Commands in this directory now route to this project and server")
 
     _link()
-
-
-@app.command("relink")
-def relink_project(
-    project_id: Annotated[
-        str | None,
-        typer.Option("--id", help="Project ID, UUID, name, or slug to relink to"),
-    ] = None,
-    path: Annotated[
-        str | None, typer.Option("--path", "-p", help="Directory path (defaults to cwd)")
-    ] = None,
-    this_worktree: Annotated[
-        bool,
-        typer.Option(
-            "--this-worktree",
-            help="Inside a git worktree, pin only this worktree instead of its repository",
-        ),
-    ] = False,
-) -> None:
-    """Repair the project link for the current directory."""
-    link_target = resolve_link_target(
-        path, this_worktree=this_worktree, fields=("project", "context")
-    )
-    target_path = link_target.path
-
-    @run_async
-    async def _relink() -> None:
-        client = get_client()
-        context_name = client.context_name
-        try:
-            projects = await list_accessible_projects(client)
-            selected_id = None
-            selected_name = None
-
-            if project_id:
-                selected_id = await resolve_project_reference(client, project_id)
-                matches = matching_project_refs(projects, selected_id)
-                if not matches:
-                    raise ValueError(f"Project not found: {project_id}. {PROJECT_RELINK_HINT}.")
-                selected_name = str(matches[0].get("name") or selected_id)
-            else:
-                matches = [
-                    project
-                    for project in projects
-                    if project_matches_path_hint(project, target_path)
-                ]
-                if len(matches) == 1:
-                    selected_id = str(matches[0]["id"])
-                    selected_name = str(matches[0].get("name") or selected_id)
-                elif not matches:
-                    warn("No accessible project matched this directory.")
-                else:
-                    warn("Multiple accessible projects matched this directory.")
-
-                if selected_id is None:
-                    if projects:
-                        console.print("  Candidates:")
-                        for project in projects[:10]:
-                            console.print(
-                                f"  - {project.get('id')}  {escape(str(project.get('name', '')))}"
-                            )
-                    info("Run: sibyl project relink --id <project>")
-                    raise typer.Exit(1)
-
-            set_path_mapping(target_path, selected_id, context=context_name)
-            _retire_shadowing_pin(link_target.shadowing_pin)
-            success(f"Relinked [{NEON_CYAN}]{escape(target_path)}[/{NEON_CYAN}]")
-            console.print(
-                f"  → [{ELECTRIC_PURPLE}]{escape(str(selected_name))}[/{ELECTRIC_PURPLE}] "
-                f"({selected_id})"
-            )
-            _print_pinned_context(context_name)
-        except (SibylClientError, ValueError) as exc:
-            error(escape(str(exc)))
-            notice(PROJECT_RELINK_HINT)
-            raise typer.Exit(1) from exc
-
-    _relink()
 
 
 @app.command("unlink")

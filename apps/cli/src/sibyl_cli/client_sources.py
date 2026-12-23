@@ -64,30 +64,6 @@ class ClientSourcesMixin:
         """List accessible document import collections."""
         return await self._request("GET", "/ingestion/collections")
 
-    async def resume_source_import(
-        self,
-        import_id: str,
-        *,
-        batch_size: int | None = None,
-        promotion_preview_approved: bool | None = None,
-    ) -> dict[str, Any]:
-        """Resume a source import drain through the ingestion surface."""
-        encoded_import_id = quote(import_id, safe="")
-        data: dict[str, Any] = {
-            "batch_size": batch_size,
-            "promotion_preview_approved": promotion_preview_approved,
-        }
-        return await self._request(
-            "POST",
-            f"/ingestion/imports/{encoded_import_id}/resume",
-            json=data,
-        )
-
-    async def cancel_source_import(self, import_id: str) -> dict[str, Any]:
-        """Cancel a source import drain through the ingestion surface."""
-        encoded_import_id = quote(import_id, safe="")
-        return await self._request("POST", f"/ingestion/imports/{encoded_import_id}/cancel")
-
     async def create_crawl_source(
         self,
         name: str,
@@ -167,11 +143,3 @@ class ClientSourcesMixin:
     async def get_crawl_document(self, document_id: str) -> dict[str, Any]:
         """Get a crawled document by ID."""
         return await self._request("GET", f"/sources/documents/{document_id}")
-
-    async def crawler_stats(self) -> dict[str, Any]:
-        """Get crawler statistics."""
-        return await self._request("GET", "/sources/stats")
-
-    async def crawler_health(self) -> dict[str, Any]:
-        """Get crawler health status."""
-        return await self._request("GET", "/sources/health")

@@ -12,7 +12,7 @@ sibyl context "<goal>" --limit 5 --budget 400  # fewer items, or a smaller token
 sibyl context "<goal>" --full                  # the whole pack as Markdown, with linked memories
 sibyl context "<goal>" --json                  # the same as JSON
 sibyl context "<words>" --raw                  # search the original text as it was captured
-sibyl brief "<goal>" --budget 1500             # paste this into a subagent's prompt
+sibyl context "<goal>" --full --budget 1500    # paste this into a subagent's prompt
 sibyl task list -q "<words>"                   # find tasks by meaning
 ```
 
@@ -114,8 +114,8 @@ sibyl task archive <id> --reason "<why it is dropped>"
 ```
 
 - `--learnings` becomes a memory of its own. Leave out what the diff already says.
-- Move a task with these commands. `task update --status` changes the status but tells nobody who is
-  watching the task.
+- `sibyl show <id>` prints a task, a project or an epic like anything else.
+- `sibyl task update <id> --status todo` puts a task back.
 - `--expected-revision <n>` makes a change fail if someone else moved the task first.
 - `sibyl epic` groups tasks inside a project: create one, then pass its `epic_...` ID to
   `task create --epic`. `sibyl task list --epic <id>` lists its tasks. `--complexity epic` is only a
@@ -161,7 +161,7 @@ Organization owners can read the server's log with `sibyl logs tail -l error`.
 | `sibyl export memory`                        | Writes a project's memories to files you can grep                                                                                                      |
 | `sibyl publish report.md --title "<title>"`  | Publishes a page with a link, private unless `--visibility org`                                                                                        |
 | `sibyl ingest memories`                      | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start, if `sibyl setup` installed the hook |
-| `sibyl docs add <file-or-url>`               | Imports a document                                                                                                                                     |
+| `sibyl docs add <file-or-url>`               | Imports a document, or text with `-`                                                                                                                   |
 | `sibyl crawl add <url>`, `crawl ingest <id>` | Registers a website, then crawls it                                                                                                                    |
 | `sibyl explore related <id>`                 | Shows what an entity is linked to                                                                                                                      |
 | `sibyl entity history <id>`                  | Shows how an entity changed over time                                                                                                                  |

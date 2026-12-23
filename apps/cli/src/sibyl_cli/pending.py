@@ -480,30 +480,23 @@ def claim_writes(
 
 @app.command("retry")
 def retry_writes(
-    write_ids: Annotated[list[str], typer.Argument(help="Exact write IDs or prefixes to retry")],
-) -> None:
-    """Try writes again after you fixed what the server refused."""
-    with pending_replay_lock() as acquired:
-        if not acquired:
-            error("Another pending-write replay is already running.")
-            raise typer.Exit(code=1)
-        for write_id in write_ids:
-            try:
-                retry_pending_write(write_id)
-            except (FileNotFoundError, ValueError) as exc:
-                error(escape(str(exc)))
-                raise typer.Exit(code=1) from exc
-    flush_writes(write_ids)
-
-
-@app.command("flush")
-def flush_writes(
     write_ids: Annotated[
         list[str] | None,
-        typer.Argument(help="Pending write IDs or prefixes. Omit to flush all."),
+        typer.Argument(help="Write IDs or prefixes. Omit to send every write that is ready."),
     ] = None,
 ) -> None:
-    """Send waiting writes now."""
+    """Send waiting writes now. Name one that the server refused to try it again."""
+    if write_ids:
+        with pending_replay_lock() as acquired:
+            if not acquired:
+                error("Another pending-write replay is already running.")
+                raise typer.Exit(code=1)
+            for write_id in write_ids:
+                try:
+                    retry_pending_write(write_id)
+                except (FileNotFoundError, ValueError) as exc:
+                    error(escape(str(exc)))
+                    raise typer.Exit(code=1) from exc
     mark_pending_writes_reported()
     try:
         selected = _selected_writes(write_ids or [])
@@ -534,7 +527,7 @@ def flush_writes(
         return
 
     @run_async
-    async def run_flush() -> None:
+    async def send() -> None:
         from sibyl_cli import config_store
 
         failures = len(corrupt)
@@ -611,7 +604,7 @@ def flush_writes(
                     )
                     record_pending_metric("replayed")
                     replayed += 1
-                    success(f"Flushed {write_id}")
+                    success(f"Sent {write_id}")
                 except FileNotFoundError:
                     continue
                 except SibylClientError as exc:
@@ -629,4 +622,4 @@ def flush_writes(
         if not acquired:
             warn("Another pending-write replay is already running.")
             return
-        run_flush()
+        send()

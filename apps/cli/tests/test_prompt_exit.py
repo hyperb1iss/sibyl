@@ -81,7 +81,7 @@ def test_recall_exits_while_the_lookup_is_still_blocked(signed_in_home: Path) ->
 
 def test_unsent_write_is_queued_before_the_prompt_exit(signed_in_home: Path) -> None:
     result = _run_with_blocked_resolver(
-        signed_in_home, "remember", "Kept title", "Kept body", "--all-projects"
+        signed_in_home, "remember", "Kept title", "Kept body", "--no-project"
     )
 
     assert result.returncode == 1

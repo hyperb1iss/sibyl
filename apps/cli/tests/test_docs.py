@@ -374,13 +374,10 @@ def test_docs_add_rejects_folder_symlink_entries(
 
 @patch("sibyl_cli.document.get_client")
 @patch("sibyl_cli.document.resolve_project_reference", new_callable=AsyncMock)
-def test_docs_paste_reads_file_and_project_option(
+def test_docs_add_reads_text_from_stdin(
     mock_resolve_project: AsyncMock,
     mock_get_client: MagicMock,
-    tmp_path: Path,
 ) -> None:
-    source = tmp_path / "note.md"
-    source.write_text("Launch notes", encoding="utf-8")
     mock_resolve_project.return_value = "project_abc"
     mock_client = MagicMock()
     mock_client.start_document_import = AsyncMock(
@@ -392,15 +389,15 @@ def test_docs_paste_reads_file_and_project_option(
         app,
         [
             "docs",
-            "paste",
-            "--file",
-            str(source),
+            "add",
+            "-",
             "--title",
             "Launch notes",
             "--project",
             "sibyl",
             "--json",
         ],
+        input="Launch notes",
     )
 
     assert result.exit_code == 0
@@ -418,16 +415,11 @@ def test_docs_paste_reads_file_and_project_option(
 
 
 @patch("sibyl_cli.document.get_client")
-def test_docs_paste_reports_file_read_errors(
-    mock_get_client: MagicMock,
-    tmp_path: Path,
-) -> None:
-    missing = tmp_path / "missing.md"
-
-    result = CliRunner().invoke(app, ["docs", "paste", "--file", str(missing)])
+def test_docs_add_refuses_an_empty_stdin(mock_get_client: MagicMock) -> None:
+    result = CliRunner().invoke(app, ["docs", "add", "-"], input="\n")
 
     assert result.exit_code == 1
-    assert "Content file not found" in result.output
+    assert "Nothing arrived on stdin" in result.output
     mock_get_client.assert_not_called()
 
 

@@ -43,10 +43,14 @@ ENTITY_TYPES = [e.value for e in EntityType]
 # --json still carries.
 _DETAIL_FIELDS = (
     ("Status", "status"),
+    ("Tasks", "task_summary"),
     ("Priority", "priority"),
     ("Project", "project_id"),
     ("Epic", "epic_id"),
     ("Assignees", "assignees"),
+    ("Feature", "feature"),
+    ("Branch", "branch_name"),
+    ("New memories", "default_scope"),
     ("Scope", "memory_scope"),
     ("Basis", "basis"),
     ("State", "lifecycle_state"),
@@ -59,6 +63,7 @@ _DETAIL_FIELDS = (
 
 def _detail_lines(entity: dict[str, object]) -> list[str]:
     metadata = cast("dict[str, object]", entity.get("metadata") or {})
+    metadata = {**metadata, "task_summary": _task_summary(metadata)}
     fields = [(label, metadata.get(key)) for label, key in _DETAIL_FIELDS]
     fields += [("Tags", entity.get("tags")), ("Created", str(entity.get("created_at") or "")[:10])]
     lines = []
@@ -69,12 +74,23 @@ def _detail_lines(entity: dict[str, object]) -> list[str]:
     return lines
 
 
+def _task_summary(metadata: dict[str, object]) -> str:
+    """How far along a project or an epic is."""
+    if isinstance(counts := metadata.get("status_counts"), dict):
+        return ", ".join(f"{count} {status}" for status, count in counts.items() if count)
+    if total := metadata.get("total_tasks"):
+        return f"{metadata.get('completed_tasks') or 0} of {total} done"
+    return ""
+
+
 def _body_text(entity: dict[str, object]) -> str:
     """The content, after the description unless that is only its opening words."""
     description, content = str(entity.get("description") or ""), str(entity.get("content") or "")
     if " ".join(description.split()) in " ".join(content.split()):
-        return content
-    return "\n\n".join(text for text in (description, content) if text)
+        description = ""
+    metadata = cast("dict[str, object]", entity.get("metadata") or {})
+    learnings = f"Learnings: {metadata['learnings']}" if metadata.get("learnings") else ""
+    return "\n\n".join(text for text in (description, content, learnings) if text)
 
 
 def _links(entity: dict[str, object]) -> list[dict[str, object]]:

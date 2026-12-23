@@ -37,22 +37,17 @@ def memory_review_drain(
     ),
     promote_to_scope: str | None = typer.Option(None, "--scope", help="Target memory scope"),
     promote_to_scope_key: str | None = typer.Option(None, "--scope-key", help="Target scope key"),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--all",
+        "-a",
+        help="Do not limit it to the linked project",
     ),
     related_to: str | None = typer.Option(
         None,
         "--related-to",
         help="Comma-separated graph IDs to relate after promotion",
-    ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to relate after promotion",
     ),
     archive_exceptions: bool = typer.Option(
         False,
@@ -71,9 +66,7 @@ def memory_review_drain(
     target_scope_key = promote_to_scope_key
     if promote_to_scope == "project" and target_scope_key is None:
         target_scope_key = effective_project
-    related_ids = command_support.append_unique_ids(
-        command_support.parse_csv_ids(related_to), command_support.parse_csv_ids(task)
-    )
+    related_ids = command_support.parse_csv_ids(related_to)
     archive_reason_ids = command_support.parse_csv_ids(archive_reasons)
 
     @run_async
@@ -85,7 +78,6 @@ def memory_review_drain(
                     limit=limit,
                     promote_to_scope=promote_to_scope,
                     promote_to_scope_key=target_scope_key,
-                    domain=domain,
                     project=effective_project,
                     related_to=related_ids,
                     confidence_threshold=confidence_threshold,

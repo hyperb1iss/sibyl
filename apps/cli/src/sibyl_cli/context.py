@@ -31,7 +31,6 @@ from sibyl_cli.config_store import (
     Context,
     create_context,
     delete_context,
-    get_active_context,
     get_active_context_name,
     get_context,
     get_current_context,
@@ -452,53 +451,6 @@ def list_cmd(
         console.print("\n[dim]* = active context[/dim]")
 
 
-@app.command("show")
-def show_cmd(
-    name: Annotated[str, typer.Argument(help="Context name (omit for active context)")] = "",
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show context details."""
-    if name:
-        ctx = get_context(name)
-        if not ctx:
-            error(f"Context '{escape(name)}' not found")
-            raise typer.Exit(1)
-    else:
-        ctx = get_active_context()
-        if not ctx:
-            error("No active context")
-            notice("Set one with: sibyl config context use <name>")
-            raise typer.Exit(1)
-
-    active_name = get_active_context_name()
-    is_active = ctx.name == active_name
-
-    if json_out:
-        result = _context_to_dict(ctx)
-        result["active"] = is_active
-        print_json(result)
-        return
-
-    # Table output
-    console.print()
-    console.print(
-        f"  [{ELECTRIC_PURPLE}]Context:[/{ELECTRIC_PURPLE}] [bold]{escape(ctx.name)}[/bold]"
-    )
-    if is_active:
-        console.print(f"  [{SUCCESS_GREEN}](active)[/{SUCCESS_GREEN}]")
-    console.print()
-    console.print(f"  [{NEON_CYAN}]Server:[/{NEON_CYAN}]   {escape(ctx.server_url)}")
-    console.print(f"  [{NEON_CYAN}]Org:[/{NEON_CYAN}]      {_org_label(ctx.org_slug)}")
-    console.print(
-        f"  [{NEON_CYAN}]Project:[/{NEON_CYAN}]  {ctx.default_project or '[dim]none[/dim]'}"
-    )
-    if ctx.insecure:
-        console.print(
-            f"  [{ELECTRIC_YELLOW}]Insecure:[/{ELECTRIC_YELLOW}] SSL verification disabled"
-        )
-    console.print()
-
-
 @app.command("create")
 def create_cmd(
     name: Annotated[str, typer.Argument(help="Context name (e.g., 'prod', 'local')")],
@@ -711,12 +663,3 @@ def unlink_cmd(
         success(f"Unpinned context from [{NEON_CYAN}]{escape(str(target_path))}[/{NEON_CYAN}]")
     else:
         info(f"No context pin found for {escape(str(target_path))}")
-
-
-@app.command("clear")
-def clear_cmd() -> None:
-    """Clear the active context."""
-    set_active_context(None)
-    clear_client_cache()  # Ensure new connections use legacy config
-    success("Cleared active context")
-    info("Using legacy server.url from config")

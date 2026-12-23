@@ -34,7 +34,7 @@ class ConfigCorruptionError(ConfigStoreError):
         self.cause = cause
         super().__init__(
             f"Config file {path} has {problem}: {cause}. "
-            "Repair it or run 'sibyl config reset' to replace it."
+            "Repair it, or move it away and run 'sibyl setup <url>'."
         )
 
 

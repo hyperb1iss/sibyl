@@ -18,6 +18,8 @@ from sibyl_core.models.context import ContextIntent
 from sibyl_core.models.outcome import outcome_context
 
 COMPACT_TOKEN_BUDGET = 800
+# The server answers with at most this many items unless it is asked to look deeper.
+RECALL_LAYER_LIMIT = 24
 CHARS_PER_TOKEN = 4
 CONTEXT_INTENT_VALUES = [intent.value for intent in ContextIntent]
 ADVERTISED_CONTEXT_INTENT_VALUES = ("build", "plan", "review", "debug", "general")
@@ -120,59 +122,6 @@ def _compact_context(pack: dict[str, Any], budget: int) -> str:
     return "".join(lines)
 
 
-def brief_context(
-    goal: str = typer.Argument(..., help="Subagent goal or task"),
-    intent: str = typer.Option(
-        "build",
-        "--intent",
-        "-i",
-        callback=normalize_context_intent,
-        help=CONTEXT_INTENT_HELP,
-    ),
-    project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(False, "--all", "-a", help="Use all accessible projects"),
-    budget: int = typer.Option(
-        1500,
-        "--budget",
-        min=100,
-        max=32_000,
-        help="Token budget for the rendered brief",
-    ),
-) -> None:
-    """Print a short brief about a goal, sized to paste into a subagent's prompt.
-
-    Prints wake-layer markdown only: no skill ceremony, no related-graph
-    expansion, no JSON envelope. Pipe or paste straight into a worker
-    agent's prompt.
-    """
-    effective_project = resolve_recall_project(
-        project,
-        all_projects,
-        resolve_linked=resolve_project_from_cwd,
-        resolve_context=resolve_effective_context,
-    )
-
-    @run_async
-    async def run_brief() -> None:
-        try:
-            async with get_client() as client:
-                pack = await client.context_pack(
-                    goal=goal,
-                    intent=intent,
-                    layer="wake",
-                    project=effective_project,
-                    limit=8,
-                    include_related=False,
-                    related_limit=0,
-                    markdown_token_budget=budget,
-                )
-            sys.stdout.write((pack.get("markdown") or "") + "\n")
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    run_brief()
-
-
 def recall_context(
     goal: str = typer.Argument(..., help="Agent goal or user task"),
     intent: str = typer.Option(
@@ -182,12 +131,6 @@ def recall_context(
         callback=normalize_context_intent,
         help=CONTEXT_INTENT_HELP,
     ),
-    layer: str = typer.Option(
-        "recall",
-        "--layer",
-        help="How deep to look: wake, recall, deep_search",
-    ),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     agent: str | None = typer.Option(None, "--agent", help="Agent diary identity to include"),
     all_projects: bool = typer.Option(False, "--all", "-a", help="Use all accessible projects"),
@@ -304,8 +247,7 @@ def recall_context(
                 pack = await client.context_pack(
                     goal=goal,
                     intent=intent,
-                    layer=layer,
-                    domain=domain,
+                    layer="deep_search" if limit > RECALL_LAYER_LIMIT else "recall",
                     project=effective_project,
                     agent_id=agent,
                     limit=limit,

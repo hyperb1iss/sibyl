@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-PROJECT_RELINK_HINT = "Run: sibyl project relink"
+PROJECT_RELINK_HINT = "Run: sibyl project link <project-id>"
 
 
 def is_project_id(value: str) -> bool:

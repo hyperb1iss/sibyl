@@ -138,14 +138,13 @@ def _task_client() -> MagicMock:
     return client
 
 
-@patch("sibyl_cli.task.get_client")
+@patch("sibyl_cli.main.get_client")
 def test_task_show_escapes_stored_text(mock_get_client: MagicMock) -> None:
-    mock_get_client.return_value = _task_client()
+    mock_get_client.return_value = _FakeClientContext(_task_client())
 
     result = CliRunner().invoke(task.app, ["show", "task_123456789abc"])
 
     assert result.exception is None, result.output
-    # The panel wraps long lines, so check each stored fragment on its own.
     for fragment in ("[/preview]", "[bold]x[/bold]", "feature [/x]", "branch [/y]"):
         assert fragment in result.stdout
 

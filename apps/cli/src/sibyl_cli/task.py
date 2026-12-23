@@ -22,7 +22,6 @@ from sibyl_cli.common import (
     ELECTRIC_PURPLE,
     NEON_CYAN,
     console,
-    create_panel,
     create_table,
     err_console,
     error,
@@ -40,6 +39,7 @@ from sibyl_cli.common import (
     success,
 )
 from sibyl_cli.config_store import resolve_project_from_cwd
+from sibyl_cli.entity import print_entity_details
 from sibyl_cli.id_resolution import resolve_id_prefix
 from sibyl_cli.net import detect_agent, detect_session
 from sibyl_cli.web_links import net_url
@@ -488,84 +488,6 @@ def list_tasks(
     _list()
 
 
-def _display_task_panel(entity: dict) -> None:
-    """Display a task entity as a rich panel with related entities."""
-    meta = entity.get("metadata", {})
-    lines = [
-        f"[{ELECTRIC_PURPLE}]Title:[/{ELECTRIC_PURPLE}] {escape(str(entity.get('name', '')))}",
-        f"[{ELECTRIC_PURPLE}]Status:[/{ELECTRIC_PURPLE}] {format_status(meta.get('status', 'unknown'))}",
-        f"[{ELECTRIC_PURPLE}]Priority:[/{ELECTRIC_PURPLE}] {format_priority(meta.get('priority', 'medium'))}",
-        "",
-        f"[{NEON_CYAN}]Description:[/{NEON_CYAN}]",
-        escape(entity.get("description") or "") or "[dim]No description[/dim]",
-    ]
-
-    if meta.get("project_id"):
-        lines.insert(
-            3,
-            f"[{ELECTRIC_PURPLE}]Project:[/{ELECTRIC_PURPLE}] {meta['project_id']}",
-        )
-
-    if meta.get("assignees"):
-        lines.insert(
-            4,
-            f"[{ELECTRIC_PURPLE}]Assignees:[/{ELECTRIC_PURPLE}] {escape(', '.join(meta['assignees']))}",
-        )
-
-    if meta.get("feature"):
-        lines.append(f"\n[{CORAL}]Feature:[/{CORAL}] {escape(str(meta['feature']))}")
-
-    if meta.get("branch_name"):
-        lines.append(f"[{CORAL}]Branch:[/{CORAL}] {escape(str(meta['branch_name']))}")
-
-    if meta.get("technologies"):
-        lines.append(f"[{CORAL}]Tech:[/{CORAL}] {escape(', '.join(meta['technologies']))}")
-
-    # Show related entities
-    related_entities = entity.get("related", [])
-    if related_entities:
-        lines.append(f"\n[{NEON_CYAN}]Related:[/{NEON_CYAN}]")
-        for rel in related_entities:
-            direction = "→" if rel.get("direction") == "outgoing" else "←"
-            lines.append(
-                f"  [{CORAL}]{rel.get('relationship', '')}[/{CORAL}] {direction} "
-                f"[{ELECTRIC_PURPLE}]{rel.get('entity_type', '')}[/{ELECTRIC_PURPLE}]: "
-                f"{escape(str(rel.get('name', '')))} [{CORAL}]{rel.get('id', '')}[/{CORAL}]"
-            )
-
-    panel = create_panel("\n".join(lines), title=f"Task {entity.get('id', '')}")
-    console.print(panel)
-
-
-@app.command("show")
-def show_task(
-    task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix")],
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show detailed task information with related context."""
-
-    @run_async
-    async def _show() -> None:
-        client = get_client()
-
-        try:
-            resolved_id = await _resolve_task_id(client, task_id)
-
-            entity = await client.get_entity(resolved_id)
-
-            # JSON output (default)
-            if json_out:
-                print_json(entity)
-                return
-
-            _display_task_panel(entity)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _show()
-
-
 @app.command("start")
 def start_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix to start")],
@@ -605,7 +527,7 @@ def start_task(
                 # Fetch and display the task with full context
                 entity = await client.get_entity(resolved_id)
                 console.print()
-                _display_task_panel(entity)
+                print_entity_details(entity)
             else:
                 error(
                     f"Failed to start task: {escape(str(response.get('message', 'Unknown error')))}"
@@ -1076,11 +998,35 @@ def create_task(
     _create()
 
 
+_STATUS_COMMANDS = {
+    "doing": "start <id>",
+    "blocked": 'block <id> --reason "<why>"',
+    "review": "review <id>",
+    "done": 'complete <id> --learnings "<what you learned>"',
+    "archived": "archive <id>",
+}
+
+
+def _status_without_a_command(value: str | None) -> str | None:
+    """The other statuses have a command that also tells whoever watches the task."""
+    if value in {None, "todo", "backlog"}:
+        return value
+    if command := _STATUS_COMMANDS.get(str(value)):
+        raise typer.BadParameter(f"use: sibyl task {command}")
+    raise typer.BadParameter(f"{value} is not todo or backlog")
+
+
 @app.command("update")
 def update_task(
     task_id: Annotated[str, typer.Argument(help="Task ID to update")],
     status: Annotated[
-        str | None, typer.Option("-s", "--status", help="Status: todo|doing|blocked|review|done")
+        str | None,
+        typer.Option(
+            "-s",
+            "--status",
+            callback=_status_without_a_command,
+            help="Put it back to todo or backlog. Other moves have their own commands",
+        ),
     ] = None,
     priority: Annotated[
         str | None,
@@ -1096,7 +1042,6 @@ def update_task(
         typer.Option("--description", "-d", help="Task description, or '-' to read stdin"),
     ] = None,
     content_file: ContentFileOption = None,
-    assignee: Annotated[str | None, typer.Option("-a", "--assignee", help="Assignee")] = None,
     epic: Annotated[str | None, typer.Option("-e", "--epic", help="Epic ID to group under")] = None,
     feature: Annotated[str | None, typer.Option("-f", "--feature", help="Feature area")] = None,
     tags: Annotated[
@@ -1125,7 +1070,7 @@ def update_task(
     ] = None,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Update task fields directly."""
+    """Change what a task says, or put it back to todo."""
     description = _read_description(description, content_file)
 
     @run_async
@@ -1141,7 +1086,6 @@ def update_task(
                     complexity,
                     title,
                     description,
-                    assignee,
                     epic,
                     feature,
                     tags,
@@ -1152,14 +1096,13 @@ def update_task(
             ):
                 error(
                     "No fields to update. Use --status, --priority, --complexity, --title, "
-                    "--description, --assignee, --epic, --feature, --tags, --tech, "
+                    "--description, --epic, --feature, --tags, --tech, "
                     "--add-dep, or --remove-dep"
                 )
                 raise typer.Exit(1)
 
             resolved_id = await _resolve_task_id(client, task_id)
             epic_id = await _resolve_epic_id(client, epic)
-            assignees = [assignee] if assignee else None
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             tech_list = [t.strip() for t in technologies.split(",")] if technologies else None
             add_dep_list = [d.strip() for d in add_dep.split(",")] if add_dep else None
@@ -1175,7 +1118,6 @@ def update_task(
                 complexity=complexity,
                 title=title,
                 description=description,
-                assignees=assignees,
                 epic_id=epic_id,
                 feature=feature,
                 tags=tag_list,

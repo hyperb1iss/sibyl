@@ -12,8 +12,6 @@ from sibyl_cli import config_store
 from sibyl_cli.common import (
     console,
     create_table,
-    error,
-    info,
     success,
 )
 
@@ -61,19 +59,6 @@ def config_show() -> None:
     console.print()
 
 
-@app.command("get")
-def config_get(
-    key: Annotated[str, typer.Argument(help="Config key (e.g., server.url)")],
-) -> None:
-    """Get a configuration value."""
-    value = config_store.get(key)
-    if value is None:
-        error(f"Key '{escape(key)}' not found")
-        raise typer.Exit(1)
-
-    console.print(value, markup=False)
-
-
 @app.command("set")
 def config_set(
     key: Annotated[str, typer.Argument(help="Config key (e.g., server.url)")],
@@ -82,43 +67,3 @@ def config_set(
     """Set a configuration value."""
     config_store.set_value(key, value)
     success(f"Set {escape(key)} = {escape(value)}")
-
-
-@app.command("path")
-def config_path() -> None:
-    """Show config file path."""
-    path = config_store.config_path()
-    exists = "[green]exists[/green]" if path.exists() else "[dim]not created yet[/dim]"
-    console.print(f"{escape(str(path))} ({exists})")
-
-
-@app.command("reset")
-def config_reset() -> None:
-    """Reset configuration to defaults."""
-    config_store.reset_config()
-    success("Config reset to defaults.")
-
-
-@app.command("edit")
-def config_edit() -> None:
-    """Open config file in default editor."""
-    import os
-    import subprocess
-
-    path = config_store.config_path()
-
-    if config_store.ensure_config_file():
-        info(f"Created default config at {escape(str(path))}")
-
-    # Get editor
-    editor = os.environ.get("EDITOR", os.environ.get("VISUAL", "nano"))
-
-    try:
-        subprocess.run([editor, str(path)], check=True)
-        success(f"Config file saved: {escape(str(path))}")
-    except FileNotFoundError:
-        error(f"Editor '{escape(editor)}' not found. Set EDITOR environment variable.")
-        raise typer.Exit(1) from None
-    except subprocess.CalledProcessError:
-        error("Editor exited with error.")
-        raise typer.Exit(1) from None

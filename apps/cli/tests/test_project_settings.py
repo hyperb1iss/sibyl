@@ -10,6 +10,8 @@ from sibyl_cli.main import app
 
 def _client(**methods: AsyncMock) -> MagicMock:
     client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
     for name, method in methods.items():
         setattr(client, name, method)
     return client
@@ -47,37 +49,36 @@ def test_project_update_rejects_scopes_a_project_cannot_default_to(get_client) -
     get_client.assert_not_called()
 
 
-@patch("sibyl_cli.project.get_client")
+@patch("sibyl_cli.main.get_client")
 def test_project_show_prints_the_default_write_scope(get_client) -> None:
     get_client.return_value = _client(
         get_entity=AsyncMock(
-            return_value={"id": "project_oncall", "name": "Oncall", "metadata": {}}
+            return_value={"id": "project_oncall", "name": "Oncall", "entity_type": "project"}
         ),
         get_project_settings=AsyncMock(
             return_value={"project_id": "project_oncall", "default_memory_scope": "project"}
         ),
     )
 
-    result = CliRunner().invoke(app, ["project", "show", "project_oncall"])
+    result = CliRunner().invoke(app, ["show", "project_oncall"])
 
     assert result.exit_code == 0, result.output
-    assert "Default write scope" in result.output
-    assert "shared with the project" in result.output
+    assert "New memories: project (captures are shared" in result.output
 
 
-@patch("sibyl_cli.project.get_client")
+@patch("sibyl_cli.main.get_client")
 def test_project_show_omits_the_default_on_servers_without_settings(get_client) -> None:
     get_client.return_value = _client(
         get_entity=AsyncMock(
-            return_value={"id": "project_oncall", "name": "Oncall", "metadata": {}}
+            return_value={"id": "project_oncall", "name": "Oncall", "entity_type": "project"}
         ),
         get_project_settings=AsyncMock(side_effect=SibylClientError("not found", status_code=404)),
     )
 
-    result = CliRunner().invoke(app, ["project", "show", "project_oncall"])
+    result = CliRunner().invoke(app, ["show", "project_oncall"])
 
     assert result.exit_code == 0, result.output
-    assert "Default write scope" not in result.output
+    assert "New memories" not in result.output
 
 
 @patch("sibyl_cli.memory.get_client")

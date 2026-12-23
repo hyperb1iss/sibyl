@@ -12,7 +12,6 @@ from rich.markup import escape
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     CORAL,
-    ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
     PIPED,
@@ -169,42 +168,6 @@ def crawl_status(
     )
 
 
-@app.command("health")
-def health(
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Check crawl system health."""
-
-    @run_async
-    async def _health() -> None:
-        client = get_client()
-
-        try:
-            response = await client.crawler_health()
-
-            available = bool(response.get("crawl4ai_available"))
-
-            # JSON output (default)
-            if json_out:
-                print_json_result(response, succeeded=available)
-                return
-
-            # Table output
-            console.print(f"\n[{ELECTRIC_PURPLE}]Crawl System Health[/{ELECTRIC_PURPLE}]\n")
-
-            # Check Crawl4AI
-            if available:
-                success("Crawl4AI: Ready")
-            else:
-                error("Crawl4AI: Not available")
-                raise typer.Exit(1)
-
-        except SibylClientError as e:
-            handle_client_error(e)
-
-    _health()
-
-
 @app.command("delete")
 def delete_source(
     source_id: Annotated[str, typer.Argument(help="Source ID to delete")],
@@ -235,49 +198,6 @@ def delete_source(
             handle_client_error(e)
 
     _delete()
-
-
-@app.command("link-status")
-def link_status(
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Show pending graph linking work per source."""
-
-    @run_async
-    async def _status() -> None:
-        client = get_client()
-
-        try:
-            response = await client.link_graph_status()
-        except SibylClientError as e:
-            handle_client_error(e)
-            return
-
-        if json_out:
-            print_json(response)
-            return
-
-        total = response.get("total_chunks", 0)
-        linked = response.get("chunks_with_entities", 0)
-        pending = response.get("chunks_pending", 0)
-
-        console.print(f"\n[{ELECTRIC_PURPLE}]Graph Link Status[/{ELECTRIC_PURPLE}]\n")
-        console.print(f"  Total chunks:  [{NEON_CYAN}]{total}[/{NEON_CYAN}]")
-        console.print(f"  With entities: [{NEON_CYAN}]{linked}[/{NEON_CYAN}]")
-        console.print(f"  Pending:       [{CORAL}]{pending}[/{CORAL}]")
-
-        sources = response.get("sources", [])
-        if sources:
-            console.print(f"\n[{ELECTRIC_PURPLE}]Pending by Source[/{ELECTRIC_PURPLE}]\n")
-            table = create_table("Source", "Source Name", "Pending Chunks")
-            for src in sources:
-                table.add_row(
-                    escape(src.get("name") or ""),
-                    str(src.get("pending", 0)),
-                )
-            console.print(table)
-
-    _status()
 
 
 @app.command("link-graph")

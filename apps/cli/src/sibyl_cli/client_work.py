@@ -151,7 +151,6 @@ class ClientWorkMixin:
         complexity: str | None = None,
         title: str | None = None,
         description: str | None = None,
-        assignees: list[str] | None = None,
         epic_id: str | None = None,
         feature: str | None = None,
         tags: list[str] | None = None,
@@ -172,8 +171,6 @@ class ClientWorkMixin:
             data["title"] = title
         if description:
             data["description"] = description
-        if assignees:
-            data["assignees"] = assignees
         if epic_id:
             data["epic_id"] = epic_id
         if feature:

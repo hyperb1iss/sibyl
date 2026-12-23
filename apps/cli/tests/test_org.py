@@ -127,7 +127,7 @@ def test_org_list_json_passes_a_malformed_listing_through_unchanged() -> None:
         ("switch_org", ["switch", "hypercolor"]),
         ("list_org_members", ["members", "list", "hypercolor"]),
         ("add_org_member", ["members", "add", "hypercolor", "user_1"]),
-        ("remove_org_member", ["members", "remove", "hypercolor", "user_1", "--force"]),
+        ("remove_org_member", ["members", "remove", "hypercolor", "user_1", "--yes"]),
         ("update_org_member_role", ["members", "role", "hypercolor", "user_1", "admin"]),
     ],
 )

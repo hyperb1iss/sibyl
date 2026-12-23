@@ -219,7 +219,7 @@ def test_context_warns_when_linked_project_has_graph_entity_but_no_registry_reco
 
     assert result.exit_code == 0
     assert "Linked project project_missing is missing server-side" in result.stdout
-    assert "sibyl project relink" in result.stdout
+    assert "sibyl project link <project-id>" in result.stdout
     assert "Sibyl" not in result.stdout
     mock_client.get_entity.assert_awaited_once_with("project_missing", related_limit=0)
     mock_list_accessible_projects.assert_awaited_once_with(mock_client)
@@ -252,6 +252,6 @@ def test_context_warns_when_linked_project_is_missing(
 
     assert result.exit_code == 0
     assert "Linked project project_missing is missing server-side" in result.stdout
-    assert "sibyl project relink" in result.stdout
+    assert "sibyl project link <project-id>" in result.stdout
     mock_resolve_effective_context.assert_called_once_with()
     assert mock_resolve_project_from_cwd.call_count == 2

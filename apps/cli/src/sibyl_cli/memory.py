@@ -31,7 +31,8 @@ def remember_memory(
         None,
         help="Memory body. Reads stdin if omitted.",
     ),
-    content_option: str | None = typer.Option(None, "--content", help="Memory body"),
+    # The argument says the same; agents that learned the option keep working.
+    content_option: str | None = typer.Option(None, "--content", hidden=True),
     content_file: str | None = typer.Option(None, "--content-file", help="Read content from file"),
     kind: str | None = typer.Option(
         None,
@@ -41,12 +42,11 @@ def remember_memory(
         help=capture_support.ENTITY_TYPE_HELP,
         show_default="episode",
     ),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(
+    no_project: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--no-project",
+        help="Do not file it under the linked project",
     ),
     tags: str | None = typer.Option(
         None,
@@ -67,16 +67,11 @@ def remember_memory(
         None,
         "--related-to",
         help=(
-            "Comma-separated entity IDs. A bare ID links untyped; prefix an ID "
+            "Comma-separated IDs of tasks, memories or other entities. Prefix an ID "
             "with supersedes:, contradicts:, requires:, supports:, or decides: "
             "to declare what this memory does to that one (this memory is the "
             "subject), which is what retrieval weights when it walks the graph"
         ),
-    ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to link to",
     ),
     active_task: bool = typer.Option(
         True,
@@ -160,16 +155,14 @@ def remember_memory(
     # to declare one.
     parsed_keys = [key.strip() for key in keys or () if key.strip()] or None
     related_ids = command_support.parse_csv_ids(related_to)
-    task_ids = command_support.parse_csv_ids(task)
     # A time-boxed memory is state, not knowledge, so it is stored verbatim:
     # the raw capture is the row the expiry sweep retires.
     raw = raw or bool(expires)
-    if expires and (parsed_keys or related_ids or task_ids or wait_searchable):
+    if expires and (parsed_keys or related_ids or wait_searchable):
         # A time-boxed notice is stored verbatim with no graph row, so there is
         # nothing to key, link, or wait on; refusing beats dropping them silently.
         error(
-            "--key, --related-to, --task, and --wait-searchable need a graph memory; "
-            "drop them or --expires."
+            "--key, --related-to and --wait-searchable need a graph memory; drop them or --expires."
         )
         raise typer.Exit(code=1)
     metadata = {
@@ -190,10 +183,8 @@ def remember_memory(
     if propose_scope_key:
         capture_metadata["suggested_scope_key"] = propose_scope_key
     metadata.update(capture_metadata)
-    if domain:
-        metadata["domain"] = domain
 
-    effective_project = project or (None if all_projects else resolve_project_from_cwd())
+    effective_project = project or (None if no_project else resolve_project_from_cwd())
 
     @run_async
     async def run_remember() -> None:
@@ -255,10 +246,8 @@ def remember_memory(
                     title=title,
                     content=resolved_content,
                     kind=kind,
-                    domain=domain,
                     tags=parsed_tags,
                     related_ids=related_ids,
-                    task_ids=task_ids,
                     active_task=active_task,
                     effective_project=effective_project,
                     capture_mode="remember",
@@ -302,22 +291,16 @@ def reflect_memory(
         callback=recall.normalize_context_intent,
         help=f"Intent: {', '.join(recall.CONTEXT_INTENT_VALUES)}",
     ),
-    domain: str | None = typer.Option(None, "--domain", "-d", help="Domain/category"),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
-    all_projects: bool = typer.Option(
+    no_project: bool = typer.Option(
         False,
-        "--all-projects",
-        help="Do not auto-scope to the linked project",
+        "--no-project",
+        help="Do not file it under the linked project",
     ),
     related_to: str | None = typer.Option(
         None,
         "--related-to",
         help="Comma-separated entity IDs to link persisted candidates to",
-    ),
-    task: str | None = typer.Option(
-        None,
-        "--task",
-        help="Comma-separated task IDs to link persisted output to",
     ),
     active_task: bool = typer.Option(
         True,
@@ -354,9 +337,8 @@ def reflect_memory(
         error("Provide notes as an argument or via stdin.")
         raise typer.Exit(code=1)
 
-    effective_project = project or (None if all_projects else resolve_project_from_cwd())
+    effective_project = project or (None if no_project else resolve_project_from_cwd())
     related_ids = command_support.parse_csv_ids(related_to)
-    task_ids = command_support.parse_csv_ids(task)
     cited_ids = command_support.parse_csv_ids(cited)
 
     @run_async
@@ -367,14 +349,12 @@ def reflect_memory(
                     client=client,
                     project=effective_project,
                     related_ids=related_ids,
-                    task_ids=task_ids,
                     active_task=active_task and persist,
                 )
                 data = await client.reflect(
                     content=resolved_content,
                     source_title=title,
                     intent=intent,
-                    domain=domain,
                     project=effective_project,
                     related_to=resolved_links,
                     persist=persist,

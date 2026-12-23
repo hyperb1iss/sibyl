@@ -117,7 +117,7 @@ def test_project_link_inside_a_worktree_links_the_repository(home: Path) -> None
     main_repo, worktree = _repo_with_worktree(home)
     client = MagicMock()
     client.context_name = "team"
-    client.get_entity = AsyncMock(return_value={"id": "project_v2", "name": "V2"})
+    client.explore = AsyncMock(return_value={"entities": [{"id": "project_v2", "name": "V2"}]})
 
     with (
         patch("sibyl_cli.project.get_client", return_value=client),
@@ -136,7 +136,7 @@ def test_this_worktree_pins_only_the_worktree(home: Path) -> None:
     main_repo, worktree = _repo_with_worktree(home)
     client = MagicMock()
     client.context_name = "team"
-    client.get_entity = AsyncMock(return_value={"id": "project_v2", "name": "V2"})
+    client.explore = AsyncMock(return_value={"entities": [{"id": "project_v2", "name": "V2"}]})
 
     with (
         patch("sibyl_cli.project.get_client", return_value=client),
@@ -317,7 +317,7 @@ def test_linking_from_a_pinned_worktree_retires_the_shadowing_pin(home: Path) ->
     config_store.set_path_mapping(str(worktree), "project_mine", context="personal")
     client = MagicMock()
     client.context_name = "team"
-    client.get_entity = AsyncMock(return_value={"id": "project_v2", "name": "V2"})
+    client.explore = AsyncMock(return_value={"entities": [{"id": "project_v2", "name": "V2"}]})
 
     with (
         patch("sibyl_cli.project.get_client", return_value=client),
@@ -389,7 +389,7 @@ def test_linking_under_a_worktree_root_pin_stores_the_link_where_it_applies(home
     config_store.set_path_mapping(str(worktree), "project_mine", context="team")
     client = MagicMock()
     client.context_name = "team"
-    client.get_entity = AsyncMock(return_value={"id": "project_web", "name": "Web"})
+    client.explore = AsyncMock(return_value={"entities": [{"id": "project_web", "name": "Web"}]})
 
     with (
         patch("sibyl_cli.project.get_client", return_value=client),
