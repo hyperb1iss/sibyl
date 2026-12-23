@@ -425,10 +425,9 @@ function Show-Summary {
     Write-Header "Setup Complete"
 
     Write-Host "${NEON_CYAN}Quick Start:${RESET}"
-    Write-Host "  ${DIM}Start infrastructure:${RESET}  moon run dev"
-    Write-Host "  ${DIM}Stop infrastructure:${RESET}   moon run stop"
-    Write-Host "  ${DIM}Run tests:${RESET}             moon run :test"
-    Write-Host "  ${DIM}Run linting:${RESET}           moon run :lint"
+    Write-Host "  ${DIM}Start Sibyl:${RESET}           moon run dev"
+    Write-Host "  ${DIM}Stop it:${RESET}               moon run stop"
+    Write-Host "  ${DIM}Check your changes:${RESET}    moon run :check"
     Write-Host ""
     Write-Host "${NEON_CYAN}Ports:${RESET}"
     Write-Host "  ${DIM}API + MCP:${RESET}    ${CORAL}3334${RESET}"
