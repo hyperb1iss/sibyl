@@ -32,15 +32,17 @@ Sibyl keeps only a hash of it. If you lose the link, delete the invitation and m
 
 ### Roles
 
-| Role     | Can                                                                       |
-| -------- | ------------------------------------------------------------------------- |
-| `viewer` | Read                                                                      |
-| `member` | Read and write memories, tasks, and projects                              |
-| `admin`  | Also manage members, settings, and the audit log                          |
-| `owner`  | Everything, including managing other owners and deleting the organization |
+| Role     | Can                                                                               |
+| -------- | --------------------------------------------------------------------------------- |
+| `viewer` | Read                                                                              |
+| `member` | Read everything shared with them, save memories, and create projects of their own |
+| `admin`  | Also manage members, settings, and the audit log                                  |
+| `owner`  | Everything, including managing other owners and deleting the organization         |
 
-Only an owner can invite another owner, and only through the API. To share one project rather than
-the organization, see [Sharing Memory](../guide/sharing-memory.md).
+Only an owner can invite another owner, and only through the API.
+
+**A member can read a project that somebody else created, but not change it.** To let them work on
+its tasks, [give them write access](#give-people-write-access-to-a-project).
 
 ### Invite From a Script
 
@@ -58,6 +60,30 @@ curl -fsS -X POST https://sibyl.example.com/api/orgs/storefront/invitations \
 
 This prints the link to send. The `accept_url` in the answer is not that link: it is the API address
 that a program calls with `POST`, signed in as the invited person.
+
+## Give People Write Access to a Project
+
+New projects are readable for every member of the organization. Creating and updating tasks, and
+saving memories in the project, takes the contributor role there. Give it to a team, and add people
+to the team as they join:
+
+```bash
+sibyl org members list storefront --json      # shows user IDs
+sibyl project list                            # shows project IDs
+
+sibyl team create "Platform"
+sibyl team add-member platform <user-id>
+sibyl team link-project platform <project-id> --role project_contributor
+```
+
+You need to be an owner or admin of the organization. Repeat the last line for each project the team
+works on, new ones too.
+
+**Check:** a person in the team can run `sibyl task create --title "Try it" --project <project-id>`.
+
+Owners and admins can change every project without this.
+[Project Roles](../api/auth-authorization.md#project-roles) lists the other roles and what each may
+do.
 
 ## Change a Role
 

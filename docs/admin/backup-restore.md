@@ -279,11 +279,11 @@ did it, and when.
 
 ## What Each Kind Contains
 
-| Kind                | Contains                                                        | Leaves out                                                 | Good for                                            |
-| ------------------- | --------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------- |
-| **Volume snapshot** | The whole database volume at one moment                         | Everything outside the database                            | The fastest way back. Tied to your storage provider |
-| **Export**          | Every database on the server, as files                          | Root users, validation receipts, one common moment         | A copy outside the cluster that restores anywhere   |
-| **API backup**      | One organization: accounts, content, graph, validation receipts | Passwords, sessions, API keys, and the other organizations | Undoing damage to one organization, or moving it    |
+| Kind                | Contains                                                        | Leaves out                                                                            | Good for                                                                              |
+| ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Volume snapshot** | The whole database volume at one moment                         | Everything outside the database                                                       | The fastest way back. Tied to your storage provider                                   |
+| **Export**          | Every database on the server, as files                          | Root users, validation receipts, one common moment                                    | A copy outside the cluster that restores anywhere                                     |
+| **API backup**      | One organization: accounts, content, graph, validation receipts | Passwords, single sign-on identities, sessions, API keys, and the other organizations | Undoing damage to one organization, or moving one whose people sign in with passwords |
 
 An export writes these databases, with their tables, fields, indexes, analyzers, events, and
 records:
@@ -683,6 +683,11 @@ Three things around it:
   scopes of API keys. The command reports the rows it skips for that reason. Invitations come back
   without a working link. On a new server, people with a local account set a password through a
   password reset.
+- **On a new server, single sign-on makes new accounts.** The link between an account and the
+  identity provider is not in the archive, so people who sign in that way start again without their
+  private memories, roles in projects, and teams. Move such a server with
+  [an export](#restore-an-export) or [a snapshot](#restore-a-volume-snapshot). On the server the
+  backup came from, the links are still there and nothing is lost.
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
   hidden on the server since. The command reports the records it held back, so its counts can be
   lower than the archive's.

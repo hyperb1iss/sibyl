@@ -42,15 +42,16 @@ same purpose.
 To bring somebody in, see [Inviting Users](../admin/inviting-users.md). The commands for members,
 teams and API keys are in [the command reference](../cli/organizations.md).
 
-| Role     | Can                                                                          |
-| -------- | ---------------------------------------------------------------------------- |
-| `owner`  | Do everything, including managing other owners and deleting the organization |
-| `admin`  | Manage members, teams, settings and every project                            |
-| `member` | Read and write memories, tasks and projects                                  |
-| `viewer` | Read                                                                         |
+| Role     | Can                                                                               |
+| -------- | --------------------------------------------------------------------------------- |
+| `owner`  | Do everything, including managing other owners and deleting the organization      |
+| `admin`  | Manage members, teams, settings and every project                                 |
+| `member` | Read everything shared with them, save memories, and create projects of their own |
+| `viewer` | Read                                                                              |
 
-[Authorization](../api/auth-authorization.md) lists what each role can do in detail, and the roles
-within a project.
+A member needs [write access](../admin/inviting-users.md#give-people-write-access-to-a-project) to
+work on a project that somebody else created. [Authorization](../api/auth-authorization.md) lists
+what each role can do in detail, and the roles within a project.
 
 ## Several Organizations or Servers
 

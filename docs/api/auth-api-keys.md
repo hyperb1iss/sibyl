@@ -53,7 +53,9 @@ requests, so a key with only `api:read` cannot use them, although they change no
 
 You can bind a key to projects, to memory spaces, or to both:
 
-- **Bound to projects:** the key reaches only those projects.
+- **Bound to projects:** of the organization's projects, the key reaches only those. It still reads
+  and writes the owner's private memories. To keep those out, bind it to memory spaces, or use a
+  [bot account](../guide/bot-accounts.md).
 - **Bound to memory spaces:** the key reads and writes only the memory in those spaces. A
   [memory space](./rest-memory.md#memory-space-administration) is one audience for memory: a
   person's private memory, a project's, or a team's.

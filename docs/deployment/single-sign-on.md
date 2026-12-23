@@ -131,16 +131,19 @@ sign-in in the browser.
 A claim is a named field in the token the provider sends. Sibyl reads the role from the claim that
 `oidc.role_claim` names, `roles` by default. The claim holds one value or a list:
 
-| Value in the claim         | Role in Sibyl | Can                                            |
-| -------------------------- | ------------- | ---------------------------------------------- |
-| `Sibyl.Member` or `member` | `member`      | Read and write memories, tasks, and projects   |
-| `Sibyl.Admin` or `admin`   | `admin`       | Manage members, settings, and the audit log    |
-| `Sibyl.Owner` or `owner`   | `owner`       | Everything, including deleting an organization |
+| Value in the claim         | Role in Sibyl | Can                                                                               |
+| -------------------------- | ------------- | --------------------------------------------------------------------------------- |
+| `Sibyl.Member` or `member` | `member`      | Read everything shared with them, save memories, and create projects of their own |
+| `Sibyl.Admin` or `admin`   | `admin`       | Manage members, settings, and the audit log                                       |
+| `Sibyl.Owner` or `owner`   | `owner`       | Everything, including deleting an organization                                    |
 
 - **The spelling must match exactly.** Other values are ignored, and with several matches the
   highest role wins.
 - **Without one of these values, the sign-in is refused.** There is no default role, and no value
   for the read-only `viewer` role, which only invitations give.
+- **A member can only read the projects others created** until you
+  [give their team write access](../admin/inviting-users.md#give-people-write-access-to-a-project).
+  Teams are managed in Sibyl, not in the identity provider.
 - **Point `role_claim` at a claim that holds only Sibyl's roles.** The short names count too, so a
   general `admin` role from another system would make that person a Sibyl admin.
 - **The provider decides at every sign-in.** It overwrites a role changed in Sibyl, and it can

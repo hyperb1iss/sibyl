@@ -125,6 +125,10 @@ Such a key can read and write everything you can, over MCP only. To allow less:
 | Reach only some projects   | `--projects project_a1b2c3d4e5f6` |
 | Connect for a limited time | `--expires-days 30`               |
 
+A client limited to some projects still reads your private memories.
+[Limit What an Agent Can Read](./sharing-memory.md#limit-what-an-agent-or-a-script-can-read) shows
+how to keep them out.
+
 If you are a member and your client cannot open a browser, create a [bot account](./bot-accounts.md)
 and give the client the bot's key.
 

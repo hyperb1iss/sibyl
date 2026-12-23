@@ -323,8 +323,10 @@ sibyl context "where does our server run" --all
 `sibyl doctor` exits with 0 when the config, the server, your sign-in, and a test write all work.
 
 Now [invite your team](../admin/inviting-users.md). Each person signs up with their invitation and
-runs the same line. The web app shows it, with your address filled in, on its Connect card. People
-can also hand the work to an agent with one sentence:
+runs the same line. The web app shows it, with your address filled in, on its Connect card. Then
+[give them write access](../admin/inviting-users.md#give-people-write-access-to-a-project) to the
+projects they work on, because a new project is read-only for everybody but its creator and the
+organization's owners and admins. People can also hand the setup to an agent with one sentence:
 
 ```text
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
@@ -372,20 +374,28 @@ Running several needs two more things:
 - **Redis or Valkey with a password.** It carries background jobs, locks, live updates between
   replicas, and shared rate limits. Neither chart installs it, and the `sibyl` chart does not render
   without its password.
-- **Shared storage for receipts and archives:** a ReadWriteMany claim, or S3. A ReadWriteOnce claim
-  works only while every pod runs on one node.
+- **Storage that pods on several nodes can use** for receipts and archives. The ReadWriteOnce claim
+  from [step 3](#_3-create-a-volume-for-sibyl-s-files) can be attached to one node only, so a second
+  pod elsewhere stays in `ContainerCreating`. Use a
+  [ReadWriteMany claim](./helm-chart.md#shared-volume) or [S3](./helm-chart.md#amazon-s3). Receipts
+  the old claim holds stay there; copy them over if you need them.
 
 ```bash
 kubectl create secret generic sibyl-redis -n sibyl \
   --from-literal=password="$VALKEY_PASSWORD"
 ```
 
+Merge these into the `values-sibyl.yaml` you have:
+
 ```yaml
-# values-replicas.yaml
+# values-sibyl.yaml
 coordinationBackend: redis
 
 backend:
   replicaCount: 2
+  validationReceipts:
+    # The new ReadWriteMany claim
+    existingClaim: sibyl-shared-files
   redis:
     host: valkey.sibyl.svc.cluster.local
     port: "6379"
@@ -412,8 +422,7 @@ worker:
 ```bash
 helm upgrade --install sibyl sibyl/sibyl \
   -n sibyl \
-  -f values-sibyl.yaml \
-  -f values-replicas.yaml
+  -f values-sibyl.yaml
 ```
 
 Every API and worker pod must hold the same `SIBYL_SETTINGS_KEY`, which the shared Secret takes care
@@ -560,6 +569,8 @@ helm upgrade sibyl sibyl/sibyl -n sibyl -f values-sibyl.yaml
 kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
 ```
 
+- **Pass every values file you installed with.** Helm starts from the chart's defaults and applies
+  only the files you name, so one you leave out is undone.
 - **The chart version decides the image version.** To see or choose one, use
   `helm search repo sibyl --versions` and `--version`.
 - **If you pin the images,** change both tags in the same step, in your values file or with

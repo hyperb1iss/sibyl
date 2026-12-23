@@ -129,11 +129,12 @@ documents or code, and you can narrow it further by type and date.
 
 ## Settings
 
-Everyone can change their profile, theme, password and [API keys](./bot-accounts.md), and see their
-organizations and teams.
+Everyone can change their profile, theme and password, see their organizations and teams, and see
+and revoke their own API keys.
 
 The rest is for owners and admins:
 
+- **[API keys](../api/auth-api-keys.md)**, under Security, to create one
 - **Data** to download the organization's graph as a file, or restore one
 - **AI Services** for model and embedding keys, and which model does what
 - **[Audit Log](../admin/audit-log.md)** for sign-ins and access

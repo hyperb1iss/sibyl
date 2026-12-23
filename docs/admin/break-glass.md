@@ -15,11 +15,13 @@ access: it has no setting for the allowed addresses.
 
 ## Create the Account
 
-Put the owner's email and a long, random password in a Secret:
+Put the owner's email and a long, random password in a Secret. **Use an address that no Sibyl
+account has yet.** For an existing account, such as your own from single sign-on, the Job below
+makes it a server administrator but sets no password, so nobody could sign in with it:
 
 ```bash
 kubectl create secret generic sibyl-break-glass -n sibyl \
-  --from-literal=owner-email=owner@example.com \
+  --from-literal=owner-email=break-glass@example.com \
   --from-literal=owner-password="$(openssl rand -hex 24)"
 ```
 

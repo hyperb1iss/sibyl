@@ -157,4 +157,5 @@ to fix what fails.
 
 - [Working with Agents](./working-with-agents.md): what to say, and what to expect
 - [Capturing Knowledge](./capturing-knowledge.md): what is worth saving
+- [Projects and Tasks](./projects-and-tasks.md): share one task list between people and agents
 - [Installation](./installation.md): keep your server running, update it, or move to a team server

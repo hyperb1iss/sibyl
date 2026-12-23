@@ -157,6 +157,10 @@ you from starting a task whose dependencies are open.
 
 ## Several Agents on One Board
 
+Everybody in the organization can read a project's tasks. To change them, a person and their agents
+need [write access](../admin/inviting-users.md#give-people-write-access-to-a-project), which an
+owner or admin gives.
+
 The task list is how agents that cannot see each other avoid doing the same work twice. Give yours
 these habits. The [Sibyl skill](./skills.md) teaches them:
 

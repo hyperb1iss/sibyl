@@ -133,9 +133,11 @@ memory, or needs a higher role.
   `sibyl auth status` and `sibyl config context` show where; `sibyl config context use <name>`
   changes it.
 - **Without single sign-on,** an owner or admin
-  [changes the role](../admin/inviting-users.md#change-a-role) or adds the person to the project.
+  [changes the role](../admin/inviting-users.md#change-a-role).
 - **With single sign-on,** the role comes from the identity provider and applies at the next
   sign-in.
+- **When only one project refuses changes,** the person can read it but not write to it. An owner or
+  admin [gives them write access](../admin/inviting-users.md#give-people-write-access-to-a-project).
 - **On a new server,** finish the setup first. Until then, nobody has access.
 
 ### `401` or "Invalid token"
@@ -244,13 +246,14 @@ sibyl logs tail -n 500 | grep -E "raw_memory_embedding_failed|graph_embedding_fa
 ```
 
 Correct the key in the web app, or in the [server's settings](./environment.md#embeddings) and
-restart. Sibyl then adds the missing vectors by itself.
+restart. Sibyl then adds the missing vectors by itself, within about an hour.
 
 ### Out of Memory
 
 Kubernetes shows `OOMKilled` in `kubectl describe pod`. Raise `backend.resources.limits.memory` or
 `worker.resources.limits.memory`, and run fewer jobs at once with `SIBYL_WORKER_MAX_JOBS`. By
-default, a worker runs two per CPU core.
+default, a worker runs two per CPU core, at least three, and never more than the
+[content connection pool](./environment.md#connection-pooling) has connections.
 
 ### Jobs Do Not Finish
 
