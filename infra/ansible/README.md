@@ -14,7 +14,7 @@ Install it straight from this repository, pinned to a release tag:
 collections:
   - name: https://github.com/hyperb1iss/sibyl.git#/infra/ansible
     type: git
-    version: v1.6.0
+    version: v1.7.0
 ```
 
 ```bash

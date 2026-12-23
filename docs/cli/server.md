@@ -94,7 +94,7 @@ These commands manage the server that `sibyl up` started.
 
 ```bash
 sibyl docker upgrade
-sibyl docker upgrade --tag 1.6.0
+sibyl docker upgrade --tag 1.7.0
 ```
 
 [`sibyl update`](./setup.md#update) runs this for you after it upgrades the CLI. The new images are

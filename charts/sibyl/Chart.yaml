@@ -3,8 +3,8 @@ name: sibyl
 description: Self-hosted, cross-agent memory for a whole team
 icon: https://hyperb1iss.github.io/sibyl/brand/favicon.svg
 type: application
-version: 1.6.0
-appVersion: "1.6.0"
+version: 1.7.0
+appVersion: "1.7.0"
 keywords:
   - knowledge-graph
   - mcp

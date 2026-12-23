@@ -22,8 +22,8 @@ Both charts carry the version of the Sibyl release they belong to. `helm show ch
 prints it:
 
 ```yaml
-version: 1.6.0
-appVersion: "1.6.0"
+version: 1.7.0
+appVersion: "1.7.0"
 ```
 
 ## What You Must Set
@@ -207,10 +207,10 @@ To run another version than the chart's, for example a fix that was built separa
 ```yaml
 backend:
   image:
-    tag: "1.6.0"
+    tag: "1.7.0"
 frontend:
   image:
-    tag: "1.6.0"
+    tag: "1.7.0"
 ```
 
 ### Autoscaling

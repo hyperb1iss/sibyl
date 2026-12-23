@@ -574,15 +574,15 @@ kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
 - **The chart version decides the image version.** To see or choose one, use
   `helm search repo sibyl --versions` and `--version`.
 - **If you pin the images,** change both tags in the same step, in your values file or with
-  `--set backend.image.tag=1.6.0 --set frontend.image.tag=1.6.0`:
+  `--set backend.image.tag=1.7.0 --set frontend.image.tag=1.7.0`:
 
   ```yaml
   backend:
     image:
-      tag: "1.6.0"
+      tag: "1.7.0"
   frontend:
     image:
-      tag: "1.6.0"
+      tag: "1.7.0"
   ```
 
   The chart's [security contexts](./helm-chart.md#security-contexts) match its own images; older
