@@ -13,7 +13,7 @@ const hooks = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/memory',
+  usePathname: () => '/memory/activity',
   useSearchParams: () => navigationState.searchParams,
 }));
 
@@ -24,7 +24,7 @@ vi.mock('@/lib/project-context', async importOriginal => ({
 
 vi.mock('@/lib/hooks/memory', () => hooks);
 
-import { MemoryContent } from './memory-content';
+import { MemoryActivityContent } from './activity-content';
 
 const baseCapture = {
   entity_id: null,
@@ -208,7 +208,7 @@ const spaces = {
   ],
 };
 
-describe('MemoryContent', () => {
+describe('MemoryActivityContent', () => {
   beforeEach(() => {
     navigationState.searchParams = new URLSearchParams();
     hooks.useRawCaptures.mockClear();
@@ -231,7 +231,7 @@ describe('MemoryContent', () => {
 
   it('scopes captures, imports and reflection candidates to the selected projects', () => {
     hooks.projectContext.selectedProjects = ['a', 'b'];
-    render(<MemoryContent />);
+    render(<MemoryActivityContent />);
     for (const [params, options] of hooks.useRawCaptures.mock.calls) {
       expect(params).toMatchObject({ project_ids: ['a', 'b'] });
       expect(options).toMatchObject({ enabled: true, keepPreviousResults: false });
@@ -241,7 +241,7 @@ describe('MemoryContent', () => {
 
   it('labels an explicit All Projects capture view', () => {
     hooks.projectContext = { selectedProjects: [], isAll: true, scopeReady: true };
-    render(<MemoryContent />);
+    render(<MemoryActivityContent />);
     for (const [params] of hooks.useRawCaptures.mock.calls) {
       expect(params).toMatchObject({ project_ids: undefined });
     }
@@ -249,7 +249,7 @@ describe('MemoryContent', () => {
   });
 
   it('renders the memory workspace home panels', () => {
-    render(<MemoryContent />);
+    render(<MemoryActivityContent />);
 
     expect(screen.getByText('Memory Workspace')).toBeInTheDocument();
     expect(screen.getByText('Recent Captures')).toBeInTheDocument();
@@ -269,7 +269,7 @@ describe('MemoryContent', () => {
   });
 
   it('filters workspace panels by memory scope', async () => {
-    const { user } = render(<MemoryContent />);
+    const { user } = render(<MemoryActivityContent />);
 
     await user.click(screen.getByRole('button', { name: /project/i }));
 

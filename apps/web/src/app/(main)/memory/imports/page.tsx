@@ -144,7 +144,7 @@ export default function MemoryImportsPage() {
       />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
-        <section className="space-y-4 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base p-4 shadow-card">
+        <section className="space-y-4 rounded-lg bg-sc-bg-base p-4">
           <div>
             <h2 className="text-sm font-semibold text-sc-fg-primary">Start Import</h2>
             <p className="mt-1 text-sm text-sc-fg-muted">
@@ -153,7 +153,7 @@ export default function MemoryImportsPage() {
           </div>
 
           {adaptersQuery.error && (
-            <div className="rounded-lg border border-sc-yellow/30 bg-sc-yellow/10 px-3 py-2 text-sm text-sc-yellow">
+            <div className="rounded-lg bg-fill-yellow px-3 py-2 text-sm text-fill-ink">
               Adapter metadata is unavailable. Manual adapter names can still be submitted.
             </div>
           )}
@@ -199,7 +199,7 @@ export default function MemoryImportsPage() {
             </FormField>
 
             {selectedAdapter && (
-              <div className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3 text-sm">
+              <div className="rounded-lg bg-sc-bg-highlight p-3 text-sm">
                 <p className="font-medium text-sc-fg-primary">{selectedAdapter.display_name}</p>
                 <p className="mt-1 text-sc-fg-muted">
                   {selectedAdapter.source_type} · {selectedAdapter.transform_behavior}

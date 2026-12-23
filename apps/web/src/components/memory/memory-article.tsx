@@ -1,0 +1,233 @@
+'use client';
+
+import Link from 'next/link';
+import { type ReactNode, useId, useState } from 'react';
+import { toast } from 'sonner';
+import { RelativeTime } from '@/components/net/net-primitives';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Markdown } from '@/components/ui/markdown';
+import type { Entity } from '@/lib/api';
+import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
+import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks';
+import { descriptionRepeatsContent, memoryText } from '@/lib/memory-text';
+
+const ACTION =
+  'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
+const FIELD =
+  'w-full border-b-3 border-transparent bg-fill-ink px-4 py-3 text-fill-paper focus:border-fill-paper focus:outline-none';
+const CONNECTIONS = 4;
+
+function Edit({
+  memory,
+  onDone,
+  onDelete,
+}: {
+  memory: Entity;
+  onDone: () => void;
+  onDelete: () => void;
+}) {
+  const id = useId();
+  const update = useUpdateEntity();
+  // A memory often holds one text in both fields. Then there is one thing to
+  // fix, and saving it must not leave the old words behind in the other.
+  const oneText =
+    !memory.description?.trim() ||
+    !memory.content?.trim() ||
+    descriptionRepeatsContent(memory.description, memory.content);
+  const [name, setName] = useState(memory.name);
+  const [summary, setSummary] = useState(memory.description ?? '');
+  const [content, setContent] = useState(memory.content || memory.description || '');
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      await update.mutateAsync({
+        id: memory.id,
+        updates: { name: name.trim(), description: oneText ? content : summary, content },
+      });
+      toast.success('Fixed');
+      onDone();
+    } catch {
+      toast.error("That didn't save. Try again.");
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="flex flex-1 flex-col gap-5">
+      <label className="block font-bold" htmlFor={`${id}-name`}>
+        title
+        <input
+          id={`${id}-name`}
+          required
+          value={name}
+          onChange={event => setName(event.target.value)}
+          className={`${FIELD} mt-1.5 text-2xl font-bold font-wide`}
+        />
+      </label>
+      {!oneText && (
+        <label className="block font-bold" htmlFor={`${id}-summary`}>
+          in short
+          <textarea
+            id={`${id}-summary`}
+            rows={3}
+            value={summary}
+            onChange={event => setSummary(event.target.value)}
+            className={`${FIELD} mt-1.5 font-normal`}
+          />
+        </label>
+      )}
+      <label className="flex flex-1 flex-col font-bold" htmlFor={`${id}-content`}>
+        what it says
+        <textarea
+          id={`${id}-content`}
+          rows={10}
+          value={content}
+          onChange={event => setContent(event.target.value)}
+          className={`${FIELD} mt-1.5 flex-1 text-lg font-normal`}
+        />
+      </label>
+      <div className="flex flex-wrap gap-1">
+        <button type="submit" disabled={update.isPending} className={ACTION}>
+          {update.isPending ? 'saving…' : 'save'}
+        </button>
+        <button type="button" onClick={onDone} className={ACTION}>
+          cancel
+        </button>
+        <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
+          delete this memory
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** One memory, set large on the color of its kind. Longer text reads below it. */
+export function MemoryArticle({
+  memory,
+  projectName,
+  authorName,
+  detailHref,
+  onDeleted,
+  children,
+}: {
+  memory: Entity;
+  projectName?: string;
+  authorName?: string;
+  /** Where the memory's own page is, when this is not it. */
+  detailHref?: string;
+  onDeleted: () => void;
+  children?: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const remove = useDeleteEntity();
+  const { lead, body } = memoryText(memory);
+  const savedAt = memory.created_at ?? memory.updated_at;
+  const projectId = memory.metadata?.project_id;
+  // The project is named at the top already.
+  const connected = (memory.related ?? []).filter(item => item.id !== projectId);
+
+  const handleDelete = async () => {
+    try {
+      await remove.mutateAsync(memory.id);
+      toast.success('Deleted');
+      onDeleted();
+    } catch {
+      toast.error("That didn't delete. Try again.");
+      setConfirming(false);
+    }
+  };
+
+  return (
+    <article className="flex min-h-full flex-col gap-1">
+      <div
+        className={`flex flex-1 flex-col gap-6 px-[clamp(1.375rem,3vw,2.75rem)] pt-8 pb-9 ${getEntityFill(memory.entity_type)}`}
+      >
+        <p className="text-lg font-semibold">
+          {getEntityLabel(memory.entity_type)}
+          {projectName && typeof projectId === 'string' && (
+            <>
+              {' in '}
+              <Link href={`/projects/${projectId}`} className="hover:underline">
+                {projectName}
+              </Link>
+            </>
+          )}
+        </p>
+        {editing ? (
+          <Edit
+            memory={memory}
+            onDone={() => setEditing(false)}
+            onDelete={() => setConfirming(true)}
+          />
+        ) : (
+          <>
+            <h1 className="text-[clamp(2.375rem,4.3vw,3.875rem)] leading-[0.98] break-words">
+              {memory.name}
+            </h1>
+            {lead && lead !== memory.name && (
+              <p className="max-w-[26em] text-2xl leading-snug font-medium break-words">{lead}</p>
+            )}
+            <div className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-6">
+              {(authorName || savedAt) && (
+                <div>
+                  <p className="font-bold">saved by</p>
+                  <p>
+                    {authorName ? `${authorName}, ` : ''}
+                    {savedAt && <RelativeTime iso={savedAt} />}
+                  </p>
+                </div>
+              )}
+              {connected.length > 0 && (
+                <div className="min-w-0">
+                  <p className="font-bold">connected to</p>
+                  <ul>
+                    {connected.slice(0, CONNECTIONS).map(item => (
+                      <li key={`${item.relationship}-${item.id}`}>
+                        <Link
+                          href={entityHref(item.id, item.entity_type)}
+                          className="underline underline-offset-4"
+                        >
+                          {item.name}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              <button type="button" onClick={() => setEditing(true)} className={ACTION}>
+                fix this memory
+              </button>
+              <Link href={`/graph?selected=${memory.id}`} className={ACTION}>
+                see it in the graph
+              </Link>
+              {detailHref && (
+                <Link href={detailHref} className={ACTION}>
+                  details
+                </Link>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      {body && !editing && (
+        <div className="bg-sc-bg-elevated px-[clamp(1.375rem,3vw,2.75rem)] py-8 text-lg">
+          <Markdown content={body} className="max-w-[42em]" />
+        </div>
+      )}
+      {children}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Delete this memory?"
+        description="Every agent on the team forgets it. This can't be undone."
+        confirmLabel="Delete"
+        variant="danger"
+        loading={remove.isPending}
+        onConfirm={handleDelete}
+      />
+    </article>
+  );
+}
