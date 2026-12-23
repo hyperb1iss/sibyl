@@ -1,7 +1,9 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useCallback, useState } from 'react';
+import { EntryFrame } from '@/components/entry/entry-frame';
+import { ENTRY_LINK, StepHexes } from '@/components/entry/entry-parts';
 import { ApiKeysStep } from '@/components/setup/steps/api-keys-step';
 import type { SetupStatus } from '@/lib/api/admin';
 import { useSetupStatus } from '@/lib/hooks/admin';
@@ -30,13 +32,6 @@ export function onboardingSteps(
 interface OnboardingWizardProps {
   onComplete: () => void;
 }
-
-const slide = {
-  initial: { opacity: 0, x: 20 },
-  animate: { opacity: 1, x: 0 },
-  exit: { opacity: 0, x: -20 },
-  transition: { duration: 0.2 },
-};
 
 export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [step, setStep] = useState<OnboardingStep>('welcome');
@@ -75,114 +70,58 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
     setStep('task');
   }, []);
 
+  // The welcome screen introduces the steps and is not one of them.
+  const total = steps.length - 1;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      {/* Backdrop */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="absolute inset-0 bg-sc-bg-dark/95"
-      />
-
-      {/* Modal */}
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        transition={{ type: 'spring', duration: 0.5 }}
-        className="relative w-full max-w-2xl mx-4 max-h-dvh overflow-y-auto"
-      >
-        <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
-          {/* Progress indicator */}
-          {step !== 'complete' && (
-            <div className="px-6 pt-5 pb-3 border-b-4 border-sc-bg-dark">
-              <div className="flex items-center justify-between">
-                <div className="flex gap-2">
-                  {steps.map((s, i) => (
-                    <div
-                      key={s}
-                      className={`w-2 h-2 rounded-full transition-colors ${
-                        s === step
-                          ? 'bg-sc-violet'
-                          : i < stepIndex
-                            ? 'bg-sc-bg-highlight'
-                            : 'bg-sc-fg-subtle/30'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span className="text-sc-fg-subtle text-xs">
-                  Step {stepIndex + 1} of {steps.length}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Step content */}
-          <AnimatePresence mode="wait">
-            {step === 'welcome' && (
-              <motion.div key="welcome" {...slide}>
-                <WelcomeStep onNext={goNext} onSkip={handleSkip} />
-              </motion.div>
-            )}
-
-            {step === 'models' && (
-              <motion.div key="models" {...slide}>
-                <ApiKeysStep
-                  initialStatus={setupStatus}
-                  onBack={goBack}
-                  onValidated={valid => valid && goNext()}
-                />
-                <div className="-mt-4 pb-6 text-center">
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
-                  >
-                    Set up models later
+    <DialogPrimitive.Root open>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          // Leaving marks onboarding as done for good, so it takes a button.
+          onEscapeKeyDown={event => event.preventDefault()}
+          className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-sc-bg-dark outline-none"
+        >
+          <DialogPrimitive.Title asChild>
+            <p className="sr-only">Welcome to Sibyl</p>
+          </DialogPrimitive.Title>
+          <EntryFrame as="div" lit={step === 'complete' ? 1 : stepIndex / (total + 1)}>
+            <div key={step} className="animate-fade-in">
+              {stepIndex > 0 && <StepHexes step={stepIndex} total={total} />}
+              {step === 'welcome' && (
+                <WelcomeStep name={me?.user.name} onNext={goNext} onSkip={handleSkip} />
+              )}
+              {step === 'models' && (
+                <>
+                  <ApiKeysStep
+                    initialStatus={setupStatus}
+                    onBack={goBack}
+                    onValidated={valid => valid && goNext()}
+                  />
+                  <button type="button" onClick={goNext} className={ENTRY_LINK}>
+                    set up models later
                   </button>
-                </div>
-              </motion.div>
-            )}
-
-            {step === 'connect' && (
-              <motion.div key="connect" {...slide}>
+                </>
+              )}
+              {step === 'connect' && (
                 <ConnectStep onBack={goBack} onNext={goNext} onSkip={handleSkip} />
-              </motion.div>
-            )}
-
-            {step === 'project' && (
-              <motion.div key="project" {...slide}>
+              )}
+              {step === 'project' && (
                 <ProjectStep onBack={goBack} onNext={handleProjectCreated} onSkip={handleSkip} />
-              </motion.div>
-            )}
-
-            {step === 'task' && (
-              <motion.div key="task" {...slide}>
+              )}
+              {step === 'task' && (
                 <TaskStep
                   projectId={createdProjectId}
                   onBack={goBack}
                   onNext={() => setStep('complete')}
                   onSkip={handleSkip}
                 />
-              </motion.div>
-            )}
-
-            {step === 'complete' && (
-              <motion.div
-                key="complete"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.3 }}
-              >
-                <CompletionStep onFinish={handleComplete} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </motion.div>
-    </div>
+              )}
+              {step === 'complete' && <CompletionStep onFinish={handleComplete} />}
+            </div>
+          </EntryFrame>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

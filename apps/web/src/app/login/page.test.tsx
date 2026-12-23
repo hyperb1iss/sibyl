@@ -81,35 +81,38 @@ describe('LoginPage', () => {
   it('hides account creation when public signups are disabled', () => {
     render(<LoginPage />);
 
-    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create Account' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create an? ?account/ })).not.toBeInTheDocument();
   });
 
-  it('shows account creation when public signups are enabled', () => {
+  it('shows account creation when public signups are enabled', async () => {
     vi.mocked(useSetupStatus).mockReturnValue({
       data: { ...setupStatus, public_signups_enabled: true },
       isLoading: false,
     } as ReturnType<typeof useSetupStatus>);
 
-    render(<LoginPage />);
+    const { container, user } = render(<LoginPage />);
+    await user.type(screen.getByLabelText('email'), 'alice@example.com');
+    await user.click(screen.getByRole('button', { name: 'create an account' }));
 
-    expect(screen.getAllByRole('button', { name: 'Create Account' }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'create account' })).toBeInTheDocument();
+    expect(container.querySelector('form[action="/api/auth/local/signup"]')).toBeInTheDocument();
+    expect(screen.getByLabelText('email')).toHaveValue('alice@example.com');
   });
 
   it('shows account creation for invitation links', async () => {
     searchParams = new URLSearchParams({ invite: 'invite-token' });
     const { container, user } = render(<LoginPage />);
 
-    expect(screen.getAllByRole('button', { name: 'Create Account' }).length).toBeGreaterThan(0);
-    expect(screen.getByText('Invitation ready.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'create account' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: "you're invited." })).toBeInTheDocument();
     expect(
       container.querySelector('form[action="/api/auth/local/signup"] input[name="invite_token"]')
     ).toHaveAttribute('value', 'invite-token');
 
-    const signInTab = screen.getAllByRole('button', { name: 'Sign In' })[0];
-    await user.click(signInTab);
+    await user.click(screen.getByRole('button', { name: 'I have an account' }));
 
-    expect(signInTab).toHaveClass('text-sc-fg-primary');
+    expect(screen.getByRole('heading', { name: 'sign in.' })).toBeInTheDocument();
     expect(
       container.querySelector('form[action="/api/auth/local/login"] input[name="invite_token"]')
     ).toHaveAttribute('value', 'invite-token');
@@ -126,7 +129,7 @@ describe('LoginPage', () => {
 
     const { container } = render(<LoginPage />);
 
-    expect(screen.getByRole('link', { name: 'Entra' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'continue with Entra' })).toHaveAttribute(
       'href',
       '/api/auth/oidc/entra/login'
     );
@@ -148,7 +151,7 @@ describe('LoginPage', () => {
 
     render(<LoginPage />);
 
-    expect(screen.getByRole('link', { name: 'Entra' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'continue with Entra' })).toHaveAttribute(
       'href',
       '/api/auth/oidc/entra/login?redirect=%2Fstudio'
     );
@@ -165,7 +168,25 @@ describe('LoginPage', () => {
 
     render(<LoginPage />);
 
-    expect(screen.getByLabelText('Incident reason')).toHaveAttribute('name', 'break_glass_reason');
+    expect(screen.getByLabelText('incident reason')).toHaveAttribute('name', 'break_glass_reason');
+  });
+
+  it('says what went wrong and never what the server sent', () => {
+    searchParams = new URLSearchParams({ error: 'invalid_credentials' });
+    const { unmount } = render(<LoginPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password.');
+    unmount();
+
+    searchParams = new URLSearchParams({ error: '<b>unknown</b>' });
+    render(<LoginPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
+  });
+
+  it('sends people to a page on this site only', () => {
+    searchParams = new URLSearchParams({ next: '//evil.example' });
+    const { container } = render(<LoginPage />);
+
+    expect(container.querySelector('input[name="redirect"]')).toHaveAttribute('value', '/');
   });
 
   it('requests a password reset from the forgot-password flow', async () => {
@@ -174,11 +195,11 @@ describe('LoginPage', () => {
     });
     const { user } = render(<LoginPage />);
 
-    await user.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    await user.click(screen.getByRole('button', { name: 'forgot your password?' }));
 
     const resetForm = screen.getByRole('form', { name: 'Reset password' });
-    await user.type(within(resetForm).getByLabelText('Email'), 'alice@example.com');
-    await user.click(within(resetForm).getByRole('button', { name: 'Send Link' }));
+    await user.type(within(resetForm).getByLabelText('email'), 'alice@example.com');
+    await user.click(within(resetForm).getByRole('button', { name: 'send the link' }));
 
     expect(apiMocks.requestPasswordReset).toHaveBeenCalledWith({
       email: 'alice@example.com',

@@ -42,15 +42,26 @@ describe('ResetPasswordPage', () => {
     const { user } = render(<ResetPasswordPage />);
 
     const form = screen.getByRole('form', { name: 'Set new password' });
-    await user.type(within(form).getByLabelText('New Password'), 'new-password');
-    await user.type(within(form).getByLabelText('Confirm Password'), 'new-password');
-    await user.click(within(form).getByRole('button', { name: 'Update Password' }));
+    await user.type(within(form).getByLabelText('new password'), 'new-password');
+    await user.type(within(form).getByLabelText('once more'), 'new-password');
+    await user.click(within(form).getByRole('button', { name: 'save password' }));
 
     expect(apiMocks.confirmPasswordReset).toHaveBeenCalledWith({
       token: 'reset-token',
       new_password: 'new-password',
     });
-    expect(await screen.findByText('Password updated.')).toBeInTheDocument();
+    expect(await screen.findByText('password saved.')).toBeInTheDocument();
+  });
+
+  it('sends nothing when the two passwords differ', async () => {
+    const { user } = render(<ResetPasswordPage />);
+
+    await user.type(screen.getByLabelText('new password'), 'new-password');
+    await user.type(screen.getByLabelText('once more'), 'other-password');
+    await user.click(screen.getByRole('button', { name: 'save password' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Passwords do not match.');
+    expect(apiMocks.confirmPasswordReset).not.toHaveBeenCalled();
   });
 
   it('shows a recovery path when the reset token is missing', () => {
@@ -58,7 +69,7 @@ describe('ResetPasswordPage', () => {
 
     render(<ResetPasswordPage />);
 
-    expect(screen.getByText('Reset link is missing or expired.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to Sign In' })).toHaveAttribute('href', '/login');
+    expect(screen.getByText('that link is no good.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'back to sign-in' })).toHaveAttribute('href', '/login');
   });
 });

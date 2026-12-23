@@ -103,12 +103,12 @@ describe('OnboardingWizard', () => {
 
     await startOnboarding();
 
-    expect(await screen.findByText('Connect your tools')).toBeInTheDocument();
+    expect(await screen.findByText('connect your tools.')).toBeInTheDocument();
     expect(
       screen.getByText('uv tool install --upgrade sibyl-dev && sibyl setup http://localhost:3334')
     ).toBeInTheDocument();
-    expect(screen.queryByText('Configure API Keys')).not.toBeInTheDocument();
-    expect(screen.getByText('Step 2 of 4')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
+    expect(screen.getByText('step 1 of 3')).toBeInTheDocument();
   });
 
   it('never shows a team SSO member the keys step, even with nothing configured', async () => {
@@ -122,13 +122,13 @@ describe('OnboardingWizard', () => {
 
     await startOnboarding();
 
-    expect(await screen.findByText('Connect your tools')).toBeInTheDocument();
+    expect(await screen.findByText('connect your tools.')).toBeInTheDocument();
     expect(
       screen.getByText(
         'uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com'
       )
     ).toBeInTheDocument();
-    expect(screen.queryByText('Configure API Keys')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
     expect(screen.queryByText(/api key/i)).not.toBeInTheDocument();
   });
 
@@ -143,12 +143,12 @@ describe('OnboardingWizard', () => {
 
     const user = await startOnboarding();
 
-    expect(await screen.findByText('Configure API Keys')).toBeInTheDocument();
-    expect(screen.getByText('Step 2 of 5')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Anthropic API key')).toBeInTheDocument();
+    expect(screen.getByText('step 1 of 4')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Set up models later' }));
+    await user.click(screen.getByRole('button', { name: 'set up models later' }));
 
-    expect(await screen.findByText('Connect your tools')).toBeInTheDocument();
+    expect(await screen.findByText('connect your tools.')).toBeInTheDocument();
   });
 
   it('keeps an owner moving forward after saving keys refreshes the status', async () => {
@@ -162,17 +162,35 @@ describe('OnboardingWizard', () => {
     const user = userEvent.setup();
     const { rerender } = render(<OnboardingWizard onComplete={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: /get started/i }));
-    expect(await screen.findByText('Configure API Keys')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Anthropic API key')).toBeInTheDocument();
 
     // Saving keys refetches setup status, which now reports providers ready.
     hooks.useSetupStatus.mockReturnValue({ data: setupStatus(true, ['anthropic', 'openai']) });
     rerender(<OnboardingWizard onComplete={vi.fn()} />);
 
-    expect(screen.getByText('Step 2 of 5')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('step 1 of 4')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'continue' }));
 
-    expect(await screen.findByText('Connect your tools')).toBeInTheDocument();
-    expect(screen.getByText('Step 3 of 5')).toBeInTheDocument();
+    expect(await screen.findByText('connect your tools.')).toBeInTheDocument();
+    expect(screen.getByText('step 2 of 4')).toBeInTheDocument();
+  });
+});
+
+describe('leaving onboarding', () => {
+  it('takes a button, not a stray Escape', async () => {
+    signInAs(false);
+    hooks.useSetupStatus.mockReturnValue({ data: setupStatus(true, ['anthropic', 'openai']) });
+    const onComplete = vi.fn();
+    const user = userEvent.setup();
+    render(<OnboardingWizard onComplete={onComplete} />);
+    expect(screen.getByRole('heading', { name: 'hi, Ada.' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Welcome to Sibyl' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'skip for now' }));
+    expect(onComplete).toHaveBeenCalledOnce();
   });
 });
 
@@ -188,14 +206,14 @@ describe('OnboardingWizard with late data', () => {
     const user = userEvent.setup();
     const { rerender } = render(<OnboardingWizard onComplete={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: /get started/i }));
-    expect(await screen.findByText('Connect your tools')).toBeInTheDocument();
+    expect(await screen.findByText('connect your tools.')).toBeInTheDocument();
 
     hooks.useSetupStatus.mockReturnValue({ data: setupStatus(false) });
     rerender(<OnboardingWizard onComplete={vi.fn()} />);
 
-    expect(screen.getByText('Step 3 of 5')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(await screen.findByText('Configure API Keys')).toBeInTheDocument();
+    expect(screen.getByText('step 2 of 4')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'back' }));
+    expect(await screen.findByLabelText('Anthropic API key')).toBeInTheDocument();
   });
 });
 

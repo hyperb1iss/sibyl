@@ -1,8 +1,13 @@
 'use client';
 
 import { type FormEvent, useState } from 'react';
-import { Button } from '@/components/ui';
-import { User } from '@/components/ui/icons';
+import {
+  ENTRY_BUTTON,
+  ENTRY_LINK,
+  EntryField,
+  EntryHeading,
+  EntryNotice,
+} from '@/components/entry/entry-parts';
 
 interface AdminAccountStepProps {
   onBack: () => void;
@@ -26,13 +31,13 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
 
     // Client-side validation
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setError("Those two passwords don't match.");
       setIsSubmitting(false);
       return;
     }
 
     if (password.length < 8) {
-      setError('Password must be at least 8 characters');
+      setError('The password needs at least 8 characters.');
       setIsSubmitting(false);
       return;
     }
@@ -54,115 +59,71 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
       // Account created successfully - tokens are now in cookies
       onAccountCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create account');
+      setError(err instanceof Error ? err.message : "That didn't work. Try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="p-8">
-      {/* Header */}
-      <div className="text-center mb-8">
-        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-sc-bg-elevated flex items-center justify-center">
-          <User aria-hidden="true" width={28} height={28} className="text-sc-violet" />
-        </div>
-        <h2 className="text-xl font-semibold text-sc-fg-primary mb-2">Create Admin Account</h2>
-        <p className="text-sc-fg-muted text-sm max-w-md mx-auto">
-          Set up the first administrator account. This account will have full access to Sibyl.
-        </p>
-      </div>
-
-      {/* Error */}
-      {error && (
-        <div className="mb-6 p-3 rounded-lg bg-fill-red text-fill-ink text-sm">{error}</div>
-      )}
-
-      {/* Form */}
-      <form onSubmit={handleSubmit} className="space-y-4 mb-6">
-        <div className="space-y-1.5">
-          <label htmlFor="name" className="block text-xs font-medium text-sc-fg-muted">
-            Name
-          </label>
-          <input
+    <>
+      <EntryHeading
+        focus
+        lead="The first account runs the server. You can invite everyone else later."
+      >
+        now, you.
+      </EntryHeading>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+        {error && <EntryNotice tone="bad">{error}</EntryNotice>}
+        <div className="grid gap-6 sm:grid-cols-2">
+          <EntryField
             id="name"
             name="name"
+            label="your name"
             type="text"
             required
             autoComplete="name"
-            placeholder="Your name"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="email" className="block text-xs font-medium text-sc-fg-muted">
-            Email
-          </label>
-          <input
+          <EntryField
             id="email"
             name="email"
+            label="email"
             type="email"
             required
             autoComplete="email"
-            placeholder="admin@example.com"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="password" className="block text-xs font-medium text-sc-fg-muted">
-            Password
-          </label>
-          <input
+          <EntryField
             id="password"
             name="password"
+            label="password"
+            hint="At least 8 characters."
             type="password"
             required
             autoComplete="new-password"
             minLength={8}
-            placeholder="At least 8 characters"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="confirmPassword" className="block text-xs font-medium text-sc-fg-muted">
-            Confirm Password
-          </label>
-          <input
+          <EntryField
             id="confirmPassword"
             name="confirmPassword"
+            label="once more"
             type="password"
             required
             autoComplete="new-password"
             minLength={8}
-            placeholder="Repeat password"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
         </div>
-
-        {/* Buttons */}
-        <div className="flex gap-3 pt-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={onBack}
-            disabled={isSubmitting}
-            className="flex-1"
-          >
-            Back
-          </Button>
-          <Button type="submit" variant="primary" loading={isSubmitting} className="flex-1">
-            {isSubmitting ? 'Creating...' : 'Create Account'}
-          </Button>
-        </div>
+        <button type="submit" disabled={isSubmitting} className={ENTRY_BUTTON}>
+          {isSubmitting ? 'making it…' : 'make my account'}
+        </button>
+        <button
+          type="button"
+          onClick={onBack}
+          disabled={isSubmitting}
+          className={`${ENTRY_LINK} self-start`}
+        >
+          back
+        </button>
       </form>
-
-      {/* Note */}
-      <p className="text-xs text-sc-fg-subtle text-center">
-        This will be the first user and will have administrator privileges.
-      </p>
-    </div>
+    </>
   );
 }

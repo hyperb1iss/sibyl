@@ -2,11 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { SibylLockup } from '@/components/brand/sibyl-logo';
+import { EntryFrame } from '@/components/entry/entry-frame';
+import { ENTRY_BUTTON, EntryHeading, EntrySkeleton } from '@/components/entry/entry-parts';
 import { SetupWizard } from '@/components/setup';
-import { Button } from '@/components/ui';
-import { WarningTriangle } from '@/components/ui/icons';
-import { Spinner } from '@/components/ui/spinner';
 import { isSetupAlreadyInitializedError } from '@/lib/api';
 import { useSetupStatus } from '@/lib/hooks';
 
@@ -26,75 +24,38 @@ export default function SetupPage() {
     }
   }, [status, error, router]);
 
-  // Loading state
-  if (isLoading) {
+  if (error && !isSetupAlreadyInitializedError(error)) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-sc-bg-dark">
-        <Spinner size="lg" color="purple" />
-        <p className="mt-4 text-sc-fg-muted text-sm">Checking server status...</p>
-      </div>
+      <EntryFrame lit={0}>
+        <EntryHeading lead="Check that Sibyl's server is running, then try again.">
+          the server isn't answering.
+        </EntryHeading>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className={`${ENTRY_BUTTON} max-w-md`}
+        >
+          try again
+        </button>
+      </EntryFrame>
     );
   }
 
-  // Connection error
-  if (isSetupAlreadyInitializedError(error)) {
+  if (isLoading || !status?.needs_setup) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-sc-bg-dark">
-        <Spinner size="lg" color="purple" />
-        <p className="mt-4 text-sc-fg-muted text-sm">Setup complete. Redirecting to login...</p>
-      </div>
+      <EntryFrame lit={0}>
+        <EntrySkeleton label={isLoading ? 'Checking the server' : 'Opening sign-in'} />
+      </EntryFrame>
     );
   }
 
-  if (error) {
-    return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-sc-bg-dark px-4">
-        <div className="text-center max-w-md">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-sc-bg-highlight flex items-center justify-center">
-            <WarningTriangle aria-hidden="true" width={32} height={32} className="text-sc-red" />
-          </div>
-          <h1 className="text-xl font-semibold text-sc-fg-primary mb-2">
-            Cannot Connect to Server
-          </h1>
-          <p className="text-sc-fg-muted mb-6">
-            Unable to reach the Sibyl API server. Please ensure the server is running and try again.
-          </p>
-          <Button type="button" variant="primary" onClick={() => window.location.reload()}>
-            Retry Connection
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  // Already set up - show loading while redirecting
-  if (status && !status.needs_setup) {
-    return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-sc-bg-dark">
-        <Spinner size="lg" color="purple" />
-        <p className="mt-4 text-sc-fg-muted text-sm">Redirecting to login...</p>
-      </div>
-    );
-  }
-
-  // Fresh install - show setup wizard
   return (
-    <div className="min-h-dvh flex flex-col bg-sc-bg-dark">
-      {/* Header */}
-      <header className="flex items-center justify-center py-8">
-        <SibylLockup />
-      </header>
-
-      {/* Wizard */}
-      <main className="flex-1 flex items-start justify-center px-4 pb-12">
-        <SetupWizard
-          initialStatus={status}
-          onComplete={() => {
-            // Start with the signup cookies and discard pre-setup query caches.
-            window.location.assign('/');
-          }}
-        />
-      </main>
-    </div>
+    <SetupWizard
+      initialStatus={status}
+      onComplete={() => {
+        // Start with the signup cookies and discard pre-setup query caches.
+        window.location.assign('/');
+      }}
+    />
   );
 }
