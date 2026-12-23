@@ -28,6 +28,7 @@ from sibyl_cli.common import (
     notice,
     success,
 )
+from sibyl_cli.containers import ContainerUnreadableError
 from sibyl_core.backends.surreal.server_version import SURREAL_SERVER_IMAGE, SURREAL_STORE_GUARD
 from sibyl_core.backends.surreal.server_version import (
     SURREAL_STORAGE_ENV as SURREAL_STORAGE_ENV,  # the surrealdb service's environment
@@ -350,7 +351,11 @@ def plan_surreal_major_upgrade(
 
 
 def run_surreal_major_upgrade(
-    upgrade: SurrealMajorUpgrade, *, yes: bool, wait_for_api: Callable[[int], bool]
+    upgrade: SurrealMajorUpgrade,
+    *,
+    yes: bool,
+    save_backups: Callable[[], None],
+    wait_for_api: Callable[[int], bool],
 ) -> None:
     """Convert the held store in place on this CLI's SurrealDB, then bring Sibyl back on it.
 
@@ -366,7 +371,7 @@ def run_surreal_major_upgrade(
         default=False,
     ):
         raise typer.Abort()
-    gib = _cold_copy(upgrade) / _KIB_PER_GIB
+    gib = _cold_copy(upgrade, save_backups) / _KIB_PER_GIB
 
     try:
         _write_surreal_service(upgrade, converting=True)
@@ -428,7 +433,7 @@ def run_surreal_major_upgrade(
     _print_rollback(upgrade, "Until then, to go back")
 
 
-def _cold_copy(upgrade: SurrealMajorUpgrade) -> int:
+def _cold_copy(upgrade: SurrealMajorUpgrade, save_backups: Callable[[], None]) -> int:
     """Pull, stop, copy, save, and measure; the KiB the store uses.
 
     The store is untouched until this returns, so a failure brings the held
@@ -455,6 +460,12 @@ def _cold_copy(upgrade: SurrealMajorUpgrade) -> int:
         info(summary)
         if _run(command).returncode != 0:
             _bring_back(upgrade, f"{summary} failed.", copied=index == 2)
+        if index == 1:
+            # The way back starts with `down`, and a stopped API makes no more of them.
+            try:
+                save_backups()
+            except ContainerUnreadableError as exc:
+                _bring_back(upgrade, f"Could not save the backups in the container: {exc}.")
     try:
         write_atomically(
             upgrade.held_compose_file,

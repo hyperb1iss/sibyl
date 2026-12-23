@@ -26,6 +26,10 @@ DOCKER_PROBE_TIMEOUT_SECONDS = 10
 # ============================================================================
 
 
+class ContainerUnreadableError(Exception):
+    """A container exists, but what it holds could not be read."""
+
+
 def image_tag_version(tag: str | None) -> Version | None:
     """A Sibyl image tag as a comparable version (`1.0.0-rc.8` sorts below `1.0.0`)."""
     if not tag:

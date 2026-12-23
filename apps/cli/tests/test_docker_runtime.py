@@ -1165,6 +1165,35 @@ def test_backups_that_cannot_be_saved_stop_the_command(
     assert deployment.running_api() is not None
 
 
+@pytest.mark.parametrize("command", REPLACING)
+def test_containers_that_cannot_be_listed_stop_the_command(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    # With a settings key of its own, only the backups make the CLI look for the container.
+    with deployment.env_file.open("a") as env:
+        env.write("SIBYL_SETTINGS_KEY=a-key\n")
+    docker.ps_error = "yaml: line 3: mapping values are not allowed"
+
+    result = sibyl(*command)
+
+    assert result.exit_code == 1
+    assert "yaml: line 3" in text(result)
+    assert not {"down", "up -d"} & set(docker.calls)
+
+
+@pytest.mark.parametrize("command", [("up", "--pull"), ("docker", "upgrade")])
+def test_a_backup_that_finishes_during_the_pull_is_saved(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    docker.during_pull = lambda: docker.backups.update({"sibyl-api": ["nightly.tar.gz"]})
+
+    assert sibyl(*command).exit_code == 0
+
+    assert saved_backups(deployment) == ["nightly.tar.gz"]
+
+
 def test_a_server_without_backups_leaves_no_empty_folder(docker: FakeDocker) -> None:
     deployment = install(docker)
 

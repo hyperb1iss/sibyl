@@ -568,10 +568,6 @@ API_SETTINGS_KEY_PATH = "/home/sibyl/.sibyl/settings.key"
 _MISSING_PATH_MARKERS = ("could not find the file", "no such container:path")
 
 
-class ContainerUnreadableError(Exception):
-    """A container exists, but what it holds could not be read."""
-
-
 def _env_assignment(line: str) -> tuple[str, str]:
     name, _, value = line.removeprefix("export ").partition("=")
     return name.strip(), value.strip().strip("\"'")
@@ -591,7 +587,9 @@ def _container_ids(deployment: Deployment, *services: str) -> list[str]:
         check=False,
     )
     if result.returncode != 0:
-        raise ContainerUnreadableError(result.stderr.strip() or "docker compose ps failed")
+        raise containers.ContainerUnreadableError(
+            result.stderr.strip() or "docker compose ps failed"
+        )
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -612,16 +610,16 @@ def _own_settings_key(container_id: str) -> str | None:
         detail = result.stderr.decode(errors="replace").strip()
         if any(marker in detail.lower() for marker in _MISSING_PATH_MARKERS):
             return None
-        raise ContainerUnreadableError(detail or f"docker cp exited {result.returncode}")
+        raise containers.ContainerUnreadableError(detail or f"docker cp exited {result.returncode}")
     try:
         with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
             member = next(entry for entry in archive.getmembers() if entry.isfile())
             content = archive.extractfile(member)
             key = content.read().decode().strip() if content is not None else ""
     except (tarfile.TarError, StopIteration, UnicodeDecodeError) as exc:
-        raise ContainerUnreadableError(f"unreadable key file: {exc}") from exc
+        raise containers.ContainerUnreadableError(f"unreadable key file: {exc}") from exc
     if len(key) != 44 or not key.endswith("="):
-        raise ContainerUnreadableError("the key file does not hold a settings key")
+        raise containers.ContainerUnreadableError("the key file does not hold a settings key")
     return key
 
 
@@ -661,7 +659,7 @@ def keep_settings_key(deployment: Deployment, *, stopping: bool = False) -> None
     try:
         container_ids = _container_ids(deployment, "api")
         own = next(filter(None, map(_own_settings_key, container_ids)), None)
-    except ContainerUnreadableError as exc:
+    except containers.ContainerUnreadableError as exc:
         if saved is None:
             error(f"Could not read the settings key the API container holds: {escape(str(exc))}")
             notice(
@@ -733,7 +731,7 @@ def _mount_files(config: dict[str, Any]) -> bool:
     return True
 
 
-def save_container_backups(deployment: Deployment) -> None:
+def _copy_container_backups(deployment: Deployment) -> None:
     """Copy the backups that only a container holds to this machine, before it is removed.
 
     `sibyl up` gave the server no volume for them until 1.7, so stopping or
@@ -759,16 +757,26 @@ def save_container_backups(deployment: Deployment) -> None:
             if result.returncode != 0 and not any(
                 marker in detail.lower() for marker in _MISSING_PATH_MARKERS
             ):
-                raise ContainerUnreadableError(detail or f"docker cp exited {result.returncode}")
-    except (ContainerUnreadableError, OSError) as exc:
-        error(f"Could not save the backups the server's container holds: {escape(str(exc))}")
-        notice("The server was left as it is, because removing its container deletes them.")
-        notice(f"To remove it all the same: docker compose -f {deployment.compose_file} down")
-        raise typer.Exit(1) from exc
+                raise containers.ContainerUnreadableError(
+                    detail or f"docker cp exited {result.returncode}"
+                )
+    except OSError as exc:
+        raise containers.ContainerUnreadableError(str(exc)) from exc
     if saved := set(folder.glob("*")) - before:
         info(f"Saved the backups that only the container held ({len(saved)}) in {folder}")
     elif not had_folder and folder.exists():
         folder.rmdir()
+
+
+def save_container_backups(deployment: Deployment) -> None:
+    """Copy them, or stop the command that is about to remove the container."""
+    try:
+        _copy_container_backups(deployment)
+    except containers.ContainerUnreadableError as exc:
+        error(f"Could not save the backups the server's container holds: {escape(str(exc))}")
+        notice("The server was left as it is. Removing a container deletes the backups in it.")
+        notice(f"To remove it all the same: docker compose -f {deployment.compose_file} down")
+        raise typer.Exit(1) from exc
 
 
 @contextmanager
@@ -973,9 +981,11 @@ def upgrade(
                 deployment.compose_file, deployment.env_file, deployment.compose_command([])
             )
             if planned is not None:
-                save_container_backups(deployment)
                 run_surreal_major_upgrade(
-                    planned, yes=yes, wait_for_api=deployment.wait_until_ready
+                    planned,
+                    yes=yes,
+                    save_backups=lambda: _copy_container_backups(deployment),
+                    wait_for_api=deployment.wait_until_ready,
                 )
             return
         _upgrade_images(deployment, image_tag)
@@ -998,7 +1008,6 @@ def _upgrade_images(deployment: Deployment, image_tag: str | None) -> None:
         raise typer.Exit(1)
 
     keep_settings_key(deployment)
-    save_container_backups(deployment)
     target = upgraded_compose_config(deployment.config(), tag, deployment.env_file)
     staged = deployment.directory / "docker-compose.next.yml"
     try:
@@ -1007,6 +1016,8 @@ def _upgrade_images(deployment: Deployment, image_tag: str | None) -> None:
         if not deployment.compose("pull", "--quiet", compose_file=staged):
             error(f"Could not pull {tag}. The server is unchanged.")
             raise typer.Exit(1)
+        # After the pull, which can take long enough for another backup to finish.
+        save_container_backups(deployment)
         staged.chmod(deployment.compose_file.stat().st_mode & 0o777)
         staged.replace(deployment.compose_file)
     finally:

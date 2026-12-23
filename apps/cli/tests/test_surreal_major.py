@@ -171,7 +171,7 @@ def _writers(stack: Stack) -> str:
 
 
 @pytest.mark.parametrize("fail", [None, "save backups"])
-def test_the_move_first_saves_the_backups_only_the_container_holds(
+def test_the_move_saves_the_backups_only_the_container_holds(
     stack: Stack, monkeypatch: pytest.MonkeyPatch, fail: str | None
 ) -> None:
     """The way back it prints starts with `docker compose down`, which would delete them."""
@@ -179,8 +179,13 @@ def test_the_move_first_saves_the_backups_only_the_container_holds(
 
     result = stack.upgrade("--yes")
 
-    assert docker.calls[0] == "save backups"
-    assert (result.exit_code, len(docker.calls) > 1) == ((1, False) if fail else (0, True))
+    # The API is stopped by then, so it cannot make another one afterwards.
+    assert docker.calls[:3] == ["pull", f"stop {_writers(stack)} surrealdb", "save backups"]
+    if fail:
+        assert (result.exit_code, docker.calls[3:]) == (1, ["up -d"])
+        assert "Could not save the backups in the container" in result.output
+    else:
+        assert (result.exit_code, docker.calls[3]) == (0, "copy")
 
 
 def test_the_move_converts_in_place_then_starts_sibyl_on_it(

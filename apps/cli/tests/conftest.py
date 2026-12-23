@@ -77,6 +77,10 @@ class FakeDocker:
         self.backups_error = "Error: Could not find the file in container"
         # The paths each container has a volume or a host folder on.
         self.mounts: dict[str, list[str]] = {}
+        # What `docker compose ps` fails with.
+        self.ps_error = ""
+        # Called while Compose pulls images, which can take minutes.
+        self.during_pull: Callable[[], None] = lambda: None
         # Called when Compose is about to replace or remove containers.
         self.before_compose: Callable[[], None] = lambda: None
         self.answers = True
@@ -139,6 +143,8 @@ class FakeDocker:
         elif cmd[1:3] == ["compose", "-f"]:
             compose_file, name = Path(cmd[3]), " ".join(cmd[6:])
             assert cmd[4] == "--env-file"
+            if name.startswith("ps --all --quiet ") and self.ps_error:
+                return subprocess.CompletedProcess(cmd, 1, "", self.ps_error)
             if name.startswith("ps --all --quiet "):
                 services = cmd[9:]
                 assert set(services) <= yaml.safe_load(compose_file.read_text())["services"].keys()
@@ -150,6 +156,8 @@ class FakeDocker:
             self.calls.append(name)
             self.files.append(compose_file)
             code = 1 if name in self.fail else 0
+            if name.startswith("pull"):
+                self.during_pull()
             if name == "up -d" or name.startswith("down"):
                 self.before_compose()
             if code == 0 and name == "up -d":
