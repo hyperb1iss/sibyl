@@ -1,8 +1,11 @@
 """Pytest configuration and fixtures."""
 
+import re
 import subprocess
+from collections import defaultdict
 from collections.abc import Generator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -51,6 +54,42 @@ def reset_auth_hot_path_caches() -> None:
     verified_api_key_cache.clear()
     reset_last_used_writes()
     reset_server_instance_id_cache()
+
+
+def _auth_columns() -> dict[str, set[str]]:
+    from sibyl_core.backends.surreal import auth_schema
+
+    definitions = "\n".join(v for v in vars(auth_schema).values() if isinstance(v, str))
+    columns: dict[str, set[str]] = defaultdict(set)
+    for name, table in re.findall(
+        r"DEFINE FIELD\s+(?:IF NOT EXISTS\s+|OVERWRITE\s+)?([\w.*]+)\s+ON\s+(\w+)", definitions
+    ):
+        columns[table].add(name.partition(".")[0])
+    return columns
+
+
+@pytest.fixture(autouse=True)
+def refuse_unknown_auth_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse an auth record with a column its table lacks, as a SurrealDB server does.
+
+    The embedded engine drops such a column without a word and a stubbed client
+    takes anything, so a write that always fails in production passes here.
+    """
+    from sibyl.persistence.surreal.auth_runtime._common import _SurrealRepository
+
+    replace_record = _SurrealRepository.replace_record
+
+    async def strict(
+        self: _SurrealRepository, table: str, *, uuid: UUID, record: dict[str, object]
+    ) -> dict[str, object]:
+        unknown = record.keys() - _AUTH_COLUMNS[table] - {"id"}
+        assert not unknown, f"{table} has no column {sorted(unknown)}"
+        return await replace_record(self, table, uuid=uuid, record=record)
+
+    monkeypatch.setattr(_SurrealRepository, "replace_record", strict)
+
+
+_AUTH_COLUMNS = _auth_columns()
 
 
 # =============================================================================
