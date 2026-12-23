@@ -1,10 +1,13 @@
 import Link from 'next/link';
 import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelativeTime } from '@/components/net/net-primitives';
+import { isNotFound } from '@/lib/api/errors';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { RawCapture } from '@/lib/api/memory';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useEntity } from '@/lib/hooks/graph';
 import { useOrgRole } from '@/lib/permissions';
+import { wasCorrected } from './correction-actions';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
@@ -54,12 +57,12 @@ export function CaptureArticle({
   // This is often a copy that only its writer sees. While its memory exists,
   // correct the note the memory names, because that is what agents recall. A
   // memory without one is the thing to delete, and its own page does that.
-  const {
-    data: memory,
-    isLoading: finding,
-    isError: gone,
-  } = useEntity(capture.entity_type === RAW_NOTE ? '' : (capture.entity_id ?? ''));
-  const note = memory && !capture.content_redacted ? noteBehind(memory) : capture.id;
+  const { metadata, content_redacted: hidden } = capture;
+  const memoryId = capture.entity_type === RAW_NOTE ? null : capture.entity_id;
+  const { data, error, refetch } = useEntity(memoryId ?? '');
+  const gone = !memoryId || isNotFound(error);
+  const memory = gone ? undefined : data;
+  const note = gone || hidden ? capture.id : memory && noteBehind(memory);
   const role = useOrgRole();
   const mayInspect = role === 'owner' || role === 'admin';
 
@@ -99,15 +102,20 @@ export function CaptureArticle({
         </dl>
         {automation && <p className="text-lg font-semibold">{automation}</p>}
         <div className="flex flex-wrap gap-1">
-          {capture.entity_id && !capture.content_redacted && !gone && (
-            <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
+          {!gone && !hidden && (
+            <Link href={`/entities/${memoryId}`} className={ACTION}>
               open the memory it became
             </Link>
           )}
-          {!finding && note && !capture.content_redacted && (
+          {note && (
             <SourceCorrectionDialog
+              key={note}
               sourceId={note}
-              copied={note !== capture.id}
+              corrected={
+                note === capture.id &&
+                wasCorrected(metadata.lifecycle_state, metadata.lifecycle_flags)
+              }
+              copied={note !== capture.id || Boolean(metadata.projected_capture_id)}
               label={captureTitle(capture)}
               className={ACTION}
             />
@@ -117,10 +125,18 @@ export function CaptureArticle({
               href={`/memory/sources/${encodeURIComponent(note ?? capture.id)}`}
               className={ACTION}
             >
-              {capture.content_redacted ? 'see what happened' : 'its history'}
+              {hidden ? 'see what happened' : 'its history'}
             </Link>
           )}
         </div>
+        {error && !gone && !memory && (
+          <div role="alert" className="text-lg font-semibold">
+            <p>The memory it became didn't load. {failureReason(error)}</p>
+            <button type="button" onClick={() => void refetch()} className={`${ACTION} mt-3`}>
+              try again
+            </button>
+          </div>
+        )}
       </div>
       {text && (
         <p

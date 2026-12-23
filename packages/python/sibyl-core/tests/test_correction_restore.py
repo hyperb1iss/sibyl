@@ -22,7 +22,10 @@ from sibyl_core.memory_pipeline.lifecycle import (
 )
 from sibyl_core.models.reflection import MemoryLifecycle, with_memory_lifecycle_metadata
 from sibyl_core.services import content_client, memory_lifecycle
-from sibyl_core.services.memory_correction import apply_memory_correction
+from sibyl_core.services.memory_correction import (
+    apply_memory_correction,
+    preview_memory_correction,
+)
 from sibyl_core.services.surreal_content import (
     RawMemory,
     get_raw_memory,
@@ -74,13 +77,20 @@ async def correct(memory: RawMemory, action: str, **values: str) -> str:
         ("mark_duplicate", "duplicate_of_source_id"),
         ("mark_stale", None),
         ("hide", None),
+        ("redact", None),
+        ("delete", None),
     ],
 )
 async def test_a_restored_memory_is_recalled_and_can_replace_another(
     action: str, reference: str | None
 ) -> None:
     memory, other = await remember("first"), await remember("second")
-    assert await correct(memory, action, **({reference: other.id} if reference else {})) == ""
+    values = {reference: other.id} if reference else {}
+    preview = await preview_memory_correction(
+        organization_id=ORG, source_id=memory.id, principal_id="me", action=action, **values
+    )
+    assert preview.reversible
+    assert await correct(memory, action, **values) == ""
     retired = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
     assert retired is not None
     assert not raw_memory_recallable(retired)

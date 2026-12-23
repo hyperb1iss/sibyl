@@ -28,7 +28,7 @@ describe('previewSentences', () => {
     ).toEqual([
       'Agents stop recalling it, and it stays out of anything written from memory.',
       'So do the 2 things made from it.',
-      'You can bring it back later.',
+      'It can be brought back later.',
     ]);
   });
 

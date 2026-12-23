@@ -58,6 +58,11 @@ const REFUSALS: Record<string, string> = {
   replacement_source_self_reference: 'That is this same note. Name the other one.',
 };
 
+/** Whether an earlier correction can be taken back. A deleted note only says so in its metadata. */
+export function wasCorrected(state: unknown, flags: unknown): boolean {
+  return (state ?? 'active') !== 'active' || (Array.isArray(flags) && flags.length > 0);
+}
+
 export const COPY_IS_LEFT = 'Whoever saved it may still have a private copy in captures.';
 
 /** What a correction would do, one sentence per effect. */
@@ -74,7 +79,7 @@ export function previewSentences(preview: MemoryCorrectionResponse, copied = fal
       ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
     copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
-    preview.reversible ? 'You can bring it back later.' : "This can't be undone.",
+    preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
   ].filter(Boolean);
 }
 

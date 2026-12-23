@@ -104,7 +104,10 @@ describe('RawCaptureReview', () => {
         address.changed();
       });
     }
-    useEntity.mockReturnValue({ data: undefined, isLoading: false });
+    useEntity.mockReturnValue({
+      data: { id: 'episode_123', metadata: { raw_memory_id: 'raw-1' } },
+      error: null,
+    });
     role.mockReturnValue('member');
     preview.mockReset().mockReturnValue(new Promise(() => undefined));
     hooks.useRawCaptures.mockReturnValue(listed(captureList.captures));
@@ -214,8 +217,11 @@ describe('RawCaptureReview', () => {
     });
   });
 
-  it('corrects the copy itself once the memory is gone', async () => {
-    useEntity.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+  it('corrects the copy itself once the memory is gone, though its last words are still cached', async () => {
+    useEntity.mockReturnValue({
+      data: { id: 'episode_123', metadata: { raw_memory_id: 'raw-original' } },
+      error: new Error('{"error":"not_found","message":"Entity not found"}'),
+    });
     const { user } = render(<RawCaptureReview />);
 
     expect(screen.queryByRole('link', { name: 'open the memory it became' })).toBeNull();
@@ -224,6 +230,42 @@ describe('RawCaptureReview', () => {
     await user.click(screen.getByRole('button', { name: 'see what changes' }));
 
     expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: 'raw-1' }));
+  });
+
+  it('offers another try, not the copy, when the memory did not load', async () => {
+    const refetch = vi.fn();
+    const error = new Error('{"error":"internal_error","message":"The server had a problem."}');
+    useEntity.mockReturnValue({ data: undefined, error, refetch });
+    const { user } = render(<RawCaptureReview />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The server had a problem.');
+    expect(screen.queryByRole('button', { name: 'correct or hide it' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'try again' }));
+
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('can bring back a note that was deleted', async () => {
+    const [first] = captureList.captures;
+    hooks.useRawCapture.mockReturnValue({
+      data: {
+        ...first,
+        title: '',
+        raw_content: '',
+        content_redacted: true,
+        metadata: { lifecycle_state: 'deleted', lifecycle_flags: ['hidden'] },
+      },
+    });
+    const { user } = render(<RawCaptureReview />);
+
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'bring it back' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+
+    expect(preview).toHaveBeenCalledExactlyOnceWith({
+      sourceId: 'raw-1',
+      request: expect.objectContaining({ action: 'restore' }),
+    });
   });
 
   it('leaves deleting a memory with no note behind it to its own page', () => {

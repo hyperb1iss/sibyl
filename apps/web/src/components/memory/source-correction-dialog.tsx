@@ -14,7 +14,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input, Label, Textarea } from '@/components/ui/input';
-import type { MemoryCorrectionResponse, MemorySourceInspectResponse } from '@/lib/api/memory';
+import type { MemoryCorrectionResponse } from '@/lib/api/memory';
 import { useApplyMemoryCorrection, usePreviewMemoryCorrection } from '@/lib/hooks/memory';
 import {
   CORRECTIONS,
@@ -25,8 +25,8 @@ import {
 
 interface SourceCorrectionDialogProps {
   sourceId: string;
-  /** What was done to the note before. Without it the note counts as untouched. */
-  lifecycle?: MemorySourceInspectResponse['lifecycle'];
+  /** An earlier correction took the note away, so it can be brought back. */
+  corrected?: boolean;
   /** Its writer has a copy of the words under captures, which this does not reach. */
   copied?: boolean;
   /** What to call the note, which is not its title once its words are hidden. */
@@ -40,7 +40,7 @@ interface SourceCorrectionDialogProps {
 /** Fixing, hiding or removing a raw note: pick what, see what it changes, then do it. */
 export function SourceCorrectionDialog({
   sourceId,
-  lifecycle = {},
+  corrected = false,
   copied = false,
   label,
   trigger = 'correct or hide it',
@@ -56,9 +56,7 @@ export function SourceCorrectionDialog({
 
   const previewCorrection = usePreviewMemoryCorrection();
   const applyCorrection = useApplyMemoryCorrection();
-  const { state, flags } = lifecycle;
-  const untouched = (state ?? 'active') === 'active' && !(Array.isArray(flags) && flags.length > 0);
-  const choices = CORRECTIONS.filter(({ action }) => action !== 'restore' || !untouched);
+  const choices = CORRECTIONS.filter(({ action }) => action !== 'restore' || corrected);
   const missingOther = Boolean(choice?.other) && !noteIdFrom(other);
 
   const requestFor = ({ action, other: needs }: CorrectionChoice) => ({

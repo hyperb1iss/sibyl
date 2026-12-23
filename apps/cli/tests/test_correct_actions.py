@@ -177,7 +177,7 @@ def test_hiding_actions_ask_first_and_a_no_applies_nothing(
 
     output = _flat(result.output)
     assert result.exit_code == 1
-    assert "Nobody can read the text until it is restored" in output
+    assert "The text stays hidden until it is restored" in output
     assert "Correction not applied." in output
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 

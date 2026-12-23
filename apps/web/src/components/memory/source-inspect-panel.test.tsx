@@ -192,6 +192,19 @@ describe('SourceInspectPanel', () => {
     expect(screen.getByRole('radio', { name: 'bring it back' })).toBeInTheDocument();
   });
 
+  it('can bring back a deleted note, whose lifecycle the server withholds', async () => {
+    setupInspect({
+      content_redacted: true,
+      raw_content: null,
+      lifecycle: {},
+      metadata: { lifecycle_state: 'deleted' },
+    });
+    const { user } = render(<SourceInspectPanel sourceId="raw-1" />);
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+
+    expect(screen.getByRole('radio', { name: 'bring it back' })).toBeInTheDocument();
+  });
+
   it('previews before applying a correction', async () => {
     previewMutate.mockResolvedValue({
       allowed: true,

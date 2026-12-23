@@ -26,6 +26,11 @@ export function parseApiError(error: unknown): ApiErrorBody | null {
   }
 }
 
+/** The thing asked for is gone, as opposed to a request that failed. */
+export function isNotFound(error: unknown): boolean {
+  return parseApiError(error)?.error === 'not_found';
+}
+
 function lockedSettings(value: unknown): LockedSetting[] {
   if (!Array.isArray(value)) return [];
   return value.filter(
