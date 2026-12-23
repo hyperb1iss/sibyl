@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CaptureMemoryDialog } from '@/components/dashboard';
 import { AsyncBoundary } from '@/components/error-boundary';
@@ -12,6 +13,7 @@ import { CaptureMemoryProvider, useCaptureMemory } from './capture-memory-contex
 import { CommandPaletteProvider } from './command-palette-context';
 import { GlobalCommandPalette } from './global-command-palette';
 import { Header } from './header';
+import { SectionTabs } from './section-tabs';
 import { Sidebar } from './sidebar';
 
 function MainShellContent({ children }: { children: ReactNode }) {
@@ -20,19 +22,20 @@ function MainShellContent({ children }: { children: ReactNode }) {
   // can see. Hold the page instead; the default resolves after one fetch.
   const { scopeReady, scopeError } = useProjectContext();
   const pageReady = scopeReady !== false;
+  // A top-level page names itself; the trail earns its place one level down.
+  const isDetailPage = usePathname().split('/').filter(Boolean).length > 1;
 
   return (
     <div className="flex h-dvh overflow-hidden">
       <Sidebar />
-      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+      <div
+        className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-sc-bg-dark px-[clamp(16px,3.4vw,48px)] pb-14"
+        style={{ scrollbarGutter: 'stable' }}
+      >
         <Header />
-        <main
-          className="flex-1 overflow-auto bg-sc-bg-dark p-3 sm:p-4 md:p-6"
-          style={{ scrollbarGutter: 'stable' }}
-        >
-          <div className="mb-4">
-            <Breadcrumb />
-          </div>
+        <main className="pt-4 md:pt-6">
+          {isDetailPage && <Breadcrumb className="mb-6" />}
+          <SectionTabs />
           {pageReady ? (
             <AsyncBoundary level="page">{children}</AsyncBoundary>
           ) : scopeError ? (
@@ -43,7 +46,7 @@ function MainShellContent({ children }: { children: ReactNode }) {
             />
           ) : (
             <output
-              className="block min-h-[40vh] animate-pulse rounded-xl bg-sc-bg-elevated/40"
+              className="block min-h-[40vh] animate-pulse bg-sc-bg-elevated"
               aria-busy="true"
               aria-label="Choosing a project"
             />

@@ -4,6 +4,9 @@ import { MobileNavProvider } from './mobile-nav-context';
 import { Sidebar } from './sidebar';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY, setSidebarCollapsed } from './sidebar-collapse';
 
+const counts = vi.hoisted(() => ({ tasks: 15, memory: 48 }) as Record<string, number>);
+vi.mock('./use-nav-counts', () => ({ useNavCounts: () => counts }));
+
 function renderSidebar() {
   return render(
     <MobileNavProvider>
@@ -58,34 +61,24 @@ describe('Sidebar', () => {
     expect(screen.queryByText(/quick capture/i)).not.toBeInTheDocument();
   });
 
-  it('groups navigation into labeled sections', () => {
+  it('lists the areas of the app in order, with counts of what is in them', () => {
     renderSidebar();
-    const rail = within(desktopRail());
+    const nav = within(desktopRail()).getByRole('navigation');
 
-    for (const label of ['Overview', 'Work', 'Memory', 'Explore']) {
-      expect(rail.getByRole('group', { name: label })).toBeInTheDocument();
-    }
-    expect(rail.getByText('Work')).toBeInTheDocument();
     expect(
-      within(rail.getByRole('group', { name: 'Overview' }))
+      within(nav)
         .getAllByRole('link')
         .map(link => link.textContent)
-    ).toEqual(['Dashboard', 'Team', 'Net']);
-    expect(within(rail.getByRole('group', { name: 'Work' })).getAllByRole('link')).toHaveLength(3);
-    expect(
-      within(rail.getByRole('group', { name: 'Memory' }))
-        .getAllByRole('link')
-        .map(link => link.textContent)
-    ).toEqual(['Memory', 'Sources', 'Entities', 'Graph']);
+    ).toEqual(['Home', 'Tasks15', 'Memory48', 'Projects', 'Graph', 'Team', 'Sources']);
   });
 
-  it('puts settings in the footer without project context', () => {
+  it('keeps settings apart from the areas', () => {
     renderSidebar();
     const rail = within(desktopRail());
 
-    const settings = rail.getByRole('link', { name: 'Settings' });
+    const settings = rail.getByRole('link', { name: /settings/i });
     expect(settings).toHaveAttribute('href', '/settings');
-    expect(rail.getByRole('group', { name: 'System' })).toContainElement(settings);
+    expect(rail.getByRole('navigation')).not.toContainElement(settings);
   });
 
   it('collapses to an icon rail, persists, and marks the document as hydrated', async () => {
@@ -100,9 +93,8 @@ describe('Sidebar', () => {
     expect(rail).toHaveAttribute('data-collapsed');
     expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
     expect(document.documentElement).toHaveAttribute('data-sidebar', 'collapsed');
-    // Section labels leave the DOM in rail mode; links keep an accessible name.
-    expect(within(rail).queryByText('Work')).not.toBeInTheDocument();
-    expect(within(rail).getByRole('link', { name: 'Tasks' })).toBeInTheDocument();
+    // Links keep an accessible name when only their icons show.
+    expect(within(rail).getByRole('link', { name: /tasks/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(rail).not.toHaveAttribute('data-collapsed');

@@ -83,7 +83,7 @@ function BreadcrumbInner({ items, className = '' }: BreadcrumbProps) {
   return (
     <nav
       aria-label="Breadcrumb"
-      className={`flex h-6 items-center gap-1.5 overflow-hidden text-sm text-sc-fg-muted ${className}`}
+      className={`flex h-7 items-center gap-2 overflow-hidden text-base text-sc-fg-muted ${className}`}
       style={{ viewTransitionName: 'breadcrumb' }}
     >
       <AnimatePresence initial={false} mode="popLayout">
@@ -107,14 +107,14 @@ function BreadcrumbInner({ items, className = '' }: BreadcrumbProps) {
                 <ChevronRight
                   width={14}
                   height={14}
-                  className="text-sc-fg-subtle/50 shrink-0"
+                  className="shrink-0 text-sc-fg-subtle"
                   aria-hidden="true"
                 />
               )}
               {crumb.href && !isLast ? (
                 <Link
                   href={withContext(crumb.href)}
-                  className="flex items-center gap-1.5 shrink-0 transition-colors hover:text-sc-purple"
+                  className="flex items-center gap-1.5 shrink-0 transition-colors hover:text-sc-fg-primary"
                 >
                   {Icon && <Icon width={14} height={14} />}
                   <span className="hidden xs:inline">{crumb.label}</span>

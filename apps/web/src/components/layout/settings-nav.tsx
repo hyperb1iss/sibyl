@@ -86,20 +86,20 @@ function NavItem({ item, active }: NavItemProps) {
       title={item.hint}
       className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
         active
-          ? 'bg-sc-purple/10 text-sc-purple'
-          : 'text-sc-fg-muted hover:bg-sc-bg-highlight/60 hover:text-sc-fg-primary'
+          ? 'bg-fill-magenta text-fill-ink'
+          : 'text-sc-fg-muted hover:bg-sc-bg-surface hover:text-sc-fg-primary'
       }`}
     >
       {active && (
         <span
           aria-hidden="true"
-          className="absolute -left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-sc-purple shadow-[0_0_8px_color-mix(in_oklch,var(--sc-purple)_60%,transparent)]"
+          className="absolute -left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-sc-violet"
         />
       )}
       <Icon
         width={16}
         height={16}
-        className={active ? 'text-sc-purple' : 'text-sc-cyan/60 group-hover:text-sc-cyan'}
+        className={active ? 'text-sc-violet' : 'text-sc-cyan/60 group-hover:text-sc-cyan'}
       />
       <span>{item.name}</span>
     </Link>
@@ -118,9 +118,7 @@ function NavSection({
   return (
     <div className="space-y-0.5">
       {label && (
-        <div className="px-3 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-sc-fg-subtle">
-          {label}
-        </div>
+        <div className="px-3 pb-1.5 pt-3 text-xs font-semibold text-sc-fg-subtle">{label}</div>
       )}
       {items.map(item => (
         <NavItem
@@ -142,7 +140,7 @@ export function SettingsNav() {
   return (
     <nav aria-label="Settings navigation" className="space-y-2">
       <div className="px-3 pb-2">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-sc-fg-subtle">
+        <div className="flex items-center gap-2 text-xs font-semibold text-sc-fg-subtle">
           <Settings width={12} height={12} />
           Settings
         </div>

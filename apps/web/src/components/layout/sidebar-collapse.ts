@@ -11,11 +11,11 @@ import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
  * rather than a dead toggle. The root layout's inline bootstrap script reads
  * the same key before React runs and stamps `data-sidebar="collapsed"` on
  * <html>; a CSS rule pins the rail to its collapsed width until
- * `data-sidebar-hydrated` lands, which is how the first paint avoids a 256px
+ * `data-sidebar-hydrated` lands, which is how the first paint avoids a 212px
  * to 64px jump.
  */
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'sibyl-sidebar-collapsed';
-export const SIDEBAR_EXPANDED_WIDTH = 256;
+export const SIDEBAR_EXPANDED_WIDTH = 212;
 export const SIDEBAR_COLLAPSED_WIDTH = 64;
 
 let collapsedState = false;

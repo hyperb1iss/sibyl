@@ -1,13 +1,14 @@
 'use client';
 
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
-import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
-import { Database, Github, Heart, NavArrowLeft, X } from '@/components/ui/icons';
+import { SibylLogo, SibylMark } from '@/components/brand/sibyl-logo';
+import { NavArrowLeft, X } from '@/components/ui/icons';
+import { ThemeToggleCompact } from '@/components/ui/theme-toggle';
 import { Tooltip } from '@/components/ui/tooltip';
-import { APP_CONFIG } from '@/lib/constants/app';
-import { NAVIGATION_SECTIONS } from '@/lib/constants/navigation';
+import { isInArea, NAVIGATION_AREAS, SETTINGS_AREA } from '@/lib/constants/navigation';
 import { isEditableTarget, isModifierChord } from '@/lib/keyboard';
 import { useMobileNav } from './mobile-nav-context';
 import { NavLink } from './nav-link';
@@ -16,12 +17,8 @@ import {
   SIDEBAR_EXPANDED_WIDTH,
   useSidebarCollapsed,
 } from './sidebar-collapse';
-
-const PRIMARY_SECTIONS = NAVIGATION_SECTIONS.filter(section => section.id !== 'system');
-const SYSTEM_ITEMS = NAVIGATION_SECTIONS.find(section => section.id === 'system')?.items ?? [];
-
-const FOOTER_ICON_LINK =
-  'rounded-lg p-1.5 text-sc-fg-subtle transition-colors duration-200 hover:bg-sc-bg-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base';
+import { useNavCounts } from './use-nav-counts';
+import { UserMenu } from './user-menu';
 
 interface SidebarContentProps {
   collapsed?: boolean;
@@ -29,142 +26,38 @@ interface SidebarContentProps {
   onToggleCollapse?: () => void;
 }
 
-function SidebarLogo({
-  collapsed,
-  onNavClick,
-}: Pick<SidebarContentProps, 'collapsed' | 'onNavClick'>) {
-  if (collapsed) {
-    return (
-      <div className="flex justify-center border-b border-sc-fg-subtle/10 py-4">
-        <Tooltip content="Sibyl" side="right">
-          <Link
-            href="/"
-            onClick={onNavClick}
-            aria-label="Sibyl home"
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sc-purple via-sc-magenta to-sc-coral animate-logo-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-          >
-            <Database width={18} height={18} className="text-sc-on-accent" />
-          </Link>
-        </Tooltip>
-      </div>
-    );
-  }
-
-  return (
-    <div className="py-4 pr-4 pl-0 md:py-5 md:pr-6 md:pl-0 border-b border-sc-fg-subtle/10">
-      <Link href="/" className="block text-center" onClick={onNavClick}>
-        <Image
-          src="/sibyl-logo.png"
-          alt="Sibyl"
-          width={180}
-          height={52}
-          className="h-12 w-auto mx-auto animate-logo-glow"
-          priority
-        />
-        <div className="mt-1 text-center">
-          <p className="tagline text-[10px] uppercase tracking-[0.08em] font-medium whitespace-nowrap">
-            <span className="tagline-word">Collective</span>
-            <span className="tagline-separator mx-1 opacity-50">·</span>
-            <span className="tagline-word">Intelligence</span>
-          </p>
-        </div>
-      </Link>
-    </div>
-  );
-}
-
 function SidebarContent({ collapsed = false, onNavClick, onToggleCollapse }: SidebarContentProps) {
+  const pathname = usePathname();
+  const counts = useNavCounts();
+
   return (
     <>
-      <SidebarLogo collapsed={collapsed} onNavClick={onNavClick} />
+      <div className={`flex h-23 shrink-0 items-center ${collapsed ? 'justify-center' : 'px-5.5'}`}>
+        <Link href="/" onClick={onNavClick} aria-label="Sibyl home" className="block">
+          {collapsed ? <SibylMark className="h-9" /> : <SibylLogo className="h-11" />}
+        </Link>
+      </div>
 
-      {/* Navigation */}
-      <nav
-        aria-label="Main navigation"
-        className={`flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4 ${collapsed ? 'space-y-3' : 'space-y-4'}`}
-      >
-        {PRIMARY_SECTIONS.map((section, index) => (
-          <div key={section.id} role="group" aria-label={section.label}>
-            {collapsed ? (
-              index > 0 && (
-                <div aria-hidden="true" className="mx-2 mb-3 border-t border-sc-fg-subtle/10" />
-              )
-            ) : (
-              <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-sc-fg-subtle">
-                {section.label}
-              </div>
-            )}
-            <div className="space-y-1">
-              {section.items.map(item => (
-                <NavLink
-                  key={item.href}
-                  href={item.href}
-                  icon={item.icon}
-                  collapsed={collapsed}
-                  onClick={onNavClick}
-                >
-                  {item.name}
-                </NavLink>
-              ))}
-            </div>
-          </div>
+      <nav aria-label="Main navigation" className="flex-1 overflow-y-auto overflow-x-hidden">
+        {NAVIGATION_AREAS.map(area => (
+          <NavLink
+            key={area.id}
+            href={area.href}
+            icon={area.icon}
+            count={counts[area.id]}
+            isActive={isInArea(pathname, area)}
+            collapsed={collapsed}
+            onClick={onNavClick}
+          >
+            {area.name}
+          </NavLink>
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="p-3 md:p-4 border-t border-sc-fg-subtle/10 space-y-2">
-        {SYSTEM_ITEMS.length > 0 && (
-          <div className="space-y-1" role="group" aria-label="System">
-            {SYSTEM_ITEMS.map(item => (
-              <NavLink
-                key={item.href}
-                href={item.href}
-                icon={item.icon}
-                collapsed={collapsed}
-                preserveProjectsContext={false}
-                onClick={onNavClick}
-              >
-                {item.name}
-              </NavLink>
-            ))}
-          </div>
-        )}
-
-        <div className="flex items-center justify-center gap-1">
-          <Tooltip content="GitHub" side={collapsed ? 'right' : 'top'}>
-            <a
-              href={APP_CONFIG.GITHUB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`${FOOTER_ICON_LINK} hover:text-sc-cyan`}
-              aria-label="Sibyl on GitHub"
-            >
-              <Github width={15} height={15} />
-            </a>
-          </Tooltip>
-          <Tooltip content="Sponsor" side={collapsed ? 'right' : 'top'}>
-            <a
-              href={APP_CONFIG.SPONSOR_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`${FOOTER_ICON_LINK} hover:text-sc-coral`}
-              aria-label="Sponsor Sibyl"
-            >
-              <Heart width={15} height={15} />
-            </a>
-          </Tooltip>
-        </div>
-
-        {!collapsed && (
-          <div className="flex items-center justify-center text-[10px] text-sc-fg-muted">
-            <span className="uppercase tracking-wider whitespace-nowrap">
-              {APP_CONFIG.NAME} v{APP_CONFIG.VERSION}
-            </span>
-          </div>
-        )}
-
-        {onToggleCollapse && (
-          <div className={`flex ${collapsed ? 'justify-center' : 'justify-end'}`}>
+      <div className="shrink-0 pb-3">
+        <div className={`flex pb-1 ${collapsed ? 'flex-col items-center' : 'px-3'}`}>
+          <ThemeToggleCompact />
+          {onToggleCollapse && (
             <Tooltip
               content={collapsed ? 'Expand sidebar (⌘B)' : 'Collapse sidebar (⌘B)'}
               side="right"
@@ -175,17 +68,28 @@ function SidebarContent({ collapsed = false, onNavClick, onToggleCollapse }: Sid
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 aria-expanded={!collapsed}
                 aria-controls="app-sidebar"
-                className={`${FOOTER_ICON_LINK} hover:text-sc-purple`}
+                className="flex size-11 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
               >
                 <NavArrowLeft
-                  width={16}
-                  height={16}
+                  width={20}
+                  height={20}
                   className={`transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
                 />
               </button>
             </Tooltip>
-          </div>
-        )}
+          )}
+        </div>
+        <NavLink
+          href={SETTINGS_AREA.href}
+          icon={SETTINGS_AREA.icon}
+          isActive={isInArea(pathname, SETTINGS_AREA)}
+          collapsed={collapsed}
+          preserveProjectsContext={false}
+          onClick={onNavClick}
+        >
+          {SETTINGS_AREA.name}
+        </NavLink>
+        <UserMenu collapsed={collapsed} />
       </div>
     </>
   );
@@ -254,7 +158,7 @@ export function Sidebar() {
         data-sidebar-rail=""
         data-collapsed={collapsed ? '' : undefined}
         style={{ width }}
-        className="hidden md:flex shrink-0 overflow-hidden bg-sc-bg-base border-r border-sc-fg-subtle/10 flex-col shadow-sidebar"
+        className="hidden shrink-0 flex-col overflow-hidden bg-sc-bg-base md:flex"
       >
         <div data-sidebar-content="" className="flex min-h-0 flex-1 flex-col">
           <SidebarContent collapsed={collapsed} onToggleCollapse={toggle} />
@@ -271,7 +175,7 @@ export function Sidebar() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 bg-sc-bg-dark/80 backdrop-blur-sm z-40 md:hidden"
+              className="fixed inset-0 z-40 bg-fill-ink/80 md:hidden"
               onClick={close}
               aria-hidden="true"
             />
@@ -281,14 +185,14 @@ export function Sidebar() {
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="fixed inset-y-0 left-0 w-72 bg-sc-bg-base border-r border-sc-fg-subtle/10 flex flex-col z-50 md:hidden shadow-2xl shadow-black/50"
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-sc-bg-base md:hidden"
             >
               {/* Close button */}
               <button
                 type="button"
                 onClick={close}
-                className="absolute top-4 right-4 p-2 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors"
+                className="absolute top-6 right-3 flex size-11 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
                 aria-label="Close navigation"
               >
                 <X width={20} height={20} />
