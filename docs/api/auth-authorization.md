@@ -17,7 +17,7 @@ To see your own organization role, call [`GET /api/auth/me`](./auth-jwt.md#who-i
 | `viewer` | Read only, even with a higher role on a project                                     |
 
 `is_admin` in the answer of `/api/auth/me` is something else: it marks an administrator of the whole
-server, who can also read its logs over REST.
+server, who alone can read its logs.
 
 ## Project Roles
 
