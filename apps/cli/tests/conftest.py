@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -71,13 +72,13 @@ class FakeDocker:
         # The settings key file inside the API container, as `docker cp` sends it.
         self.key_archive: bytes | None = None
         self.key_error = b"Error: Could not find the file in container"
-        # The backups folder in a container without the files volume, sent the
-        # same way, and what reached that volume.
-        self.backups: bytes | None = None
-        self.backups_error = b"Error: Could not find the file in container"
-        self.stored: list[bytes] = []
+        # The archives in a container, by its name, that no volume holds.
+        self.backups: dict[str, list[str]] = {}
+        self.backups_error = "Error: Could not find the file in container"
         # The paths each container has a volume or a host folder on.
         self.mounts: dict[str, list[str]] = {}
+        # Called when Compose is about to replace or remove containers.
+        self.before_compose: Callable[[], None] = lambda: None
         self.answers = True
 
     def run(self, compose_file: Path) -> None:
@@ -86,8 +87,10 @@ class FakeDocker:
             if service != "surreal-init":
                 name = f"sibyl-{service}"
                 self.environment[f"id-{name}"] = self._environment(compose_file, spec)
-                volumes = [str(volume) for volume in spec.get("volumes") or []]
-                self.mounts[f"id-{name}"] = [volume.split(":")[1] for volume in volumes]
+                self.mounts[f"id-{name}"] = [
+                    volume["target"] if isinstance(volume, dict) else volume.split(":")[1]
+                    for volume in spec.get("volumes") or []
+                ]
                 self.containers.append((compose_file, service, str(spec.get("image")), name))
 
     @staticmethod
@@ -122,28 +125,33 @@ class FakeDocker:
                 stdout = answers.get(cmd[-1], "")
         elif cmd[1] == "volume":
             code = 0 if cmd[-1] in self.volumes else 1
-        elif cmd[1] == "cp" and cmd[2].endswith("/backups"):
-            if self.backups is not None:
-                kwargs["stdout"].write(self.backups)
-            code = 1 if self.backups is None else 0
-            return subprocess.CompletedProcess(cmd, code, None, self.backups_error)
+        elif cmd[1] == "cp" and cmd[3] != "-":
+            container, _, source = cmd[2].partition(":")
+            assert source == "/home/sibyl/.sibyl/backups/."
+            archives = self.backups.get(container.removeprefix("id-"))
+            if archives is None:
+                return subprocess.CompletedProcess(cmd, 1, "", self.backups_error)
+            for name in archives:
+                (Path(cmd[3]) / name).write_text(name)
         elif cmd[1] == "cp":
             code = 1 if self.key_archive is None else 0
             return subprocess.CompletedProcess(cmd, code, self.key_archive or b"", self.key_error)
         elif cmd[1:3] == ["compose", "-f"]:
             compose_file, name = Path(cmd[3]), " ".join(cmd[6:])
             assert cmd[4] == "--env-file"
-            if name == "ps --all --quiet api":
-                ours = [one for one in self.containers if one[:2] == (compose_file, "api")]
+            if name.startswith("ps --all --quiet "):
+                services = cmd[9:]
+                assert set(services) <= yaml.safe_load(compose_file.read_text())["services"].keys()
+                ours = [
+                    one for one in self.containers if one[0] == compose_file and one[1] in services
+                ]
                 stdout = "".join(f"id-{one[3]}\n" for one in ours)
                 return subprocess.CompletedProcess(cmd, 0, stdout, "")
             self.calls.append(name)
             self.files.append(compose_file)
-            if cmd[6] == "run":
-                self.calls[-1] = name = "run"
-                self.stored.append(kwargs["stdin"].read())
-                stderr = b"tar: no space left on device"
             code = 1 if name in self.fail else 0
+            if name == "up -d" or name.startswith("down"):
+                self.before_compose()
             if code == 0 and name == "up -d":
                 self.run(compose_file)
             elif code == 0 and name.startswith("down"):

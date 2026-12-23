@@ -8,7 +8,6 @@ import secrets
 import shutil
 import subprocess
 import tarfile
-import tempfile
 import webbrowser
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
@@ -16,7 +15,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from importlib.metadata import version as package_version
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 
 import typer
 import yaml
@@ -253,8 +252,7 @@ VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
 # the home is in the image.
 FILES_VOLUME = "sibyl_files"
 FILES_MOUNT = f"{FILES_VOLUME}:/home/sibyl"
-SERVER_FILES = "/home/sibyl/.sibyl"
-BACKUPS_PATH = f"{SERVER_FILES}/backups"
+BACKUPS_PATH = "/home/sibyl/.sibyl/backups"
 # Naming the folder tells the API and the worker that they share it.
 BACKUPS_ENV = {"SIBYL_BACKUP_DIR": BACKUPS_PATH}
 API_HEALTHCHECK = {
@@ -570,8 +568,8 @@ API_SETTINGS_KEY_PATH = "/home/sibyl/.sibyl/settings.key"
 _MISSING_PATH_MARKERS = ("could not find the file", "no such container:path")
 
 
-class SettingsKeyUnreadableError(Exception):
-    """An API container exists, but the settings key in it could not be read."""
+class ContainerUnreadableError(Exception):
+    """A container exists, but what it holds could not be read."""
 
 
 def _env_assignment(line: str) -> tuple[str, str]:
@@ -584,16 +582,16 @@ def _env_settings_key(deployment: Deployment) -> str | None:
     return dict(map(_env_assignment, lines)).get("SIBYL_SETTINGS_KEY") or None
 
 
-def _api_container_ids(deployment: Deployment) -> list[str]:
-    """The deployment's API containers, running or stopped."""
+def _container_ids(deployment: Deployment, *services: str) -> list[str]:
+    """The containers of these services, running or stopped."""
     result = subprocess.run(
-        deployment.compose_command(["ps", "--all", "--quiet", "api"]),
+        deployment.compose_command(["ps", "--all", "--quiet", *services]),
         text=True,
         capture_output=True,
         check=False,
     )
     if result.returncode != 0:
-        raise SettingsKeyUnreadableError(result.stderr.strip() or "docker compose ps failed")
+        raise ContainerUnreadableError(result.stderr.strip() or "docker compose ps failed")
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -614,16 +612,16 @@ def _own_settings_key(container_id: str) -> str | None:
         detail = result.stderr.decode(errors="replace").strip()
         if any(marker in detail.lower() for marker in _MISSING_PATH_MARKERS):
             return None
-        raise SettingsKeyUnreadableError(detail or f"docker cp exited {result.returncode}")
+        raise ContainerUnreadableError(detail or f"docker cp exited {result.returncode}")
     try:
         with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
             member = next(entry for entry in archive.getmembers() if entry.isfile())
             content = archive.extractfile(member)
             key = content.read().decode().strip() if content is not None else ""
     except (tarfile.TarError, StopIteration, UnicodeDecodeError) as exc:
-        raise SettingsKeyUnreadableError(f"unreadable key file: {exc}") from exc
+        raise ContainerUnreadableError(f"unreadable key file: {exc}") from exc
     if len(key) != 44 or not key.endswith("="):
-        raise SettingsKeyUnreadableError("the key file does not hold a settings key")
+        raise ContainerUnreadableError("the key file does not hold a settings key")
     return key
 
 
@@ -661,9 +659,9 @@ def keep_settings_key(deployment: Deployment, *, stopping: bool = False) -> None
     """
     saved = _env_settings_key(deployment)
     try:
-        container_ids = _api_container_ids(deployment)
+        container_ids = _container_ids(deployment, "api")
         own = next(filter(None, map(_own_settings_key, container_ids)), None)
-    except SettingsKeyUnreadableError as exc:
+    except ContainerUnreadableError as exc:
         if saved is None:
             error(f"Could not read the settings key the API container holds: {escape(str(exc))}")
             notice(
@@ -711,109 +709,66 @@ def _mount_target(mount: object) -> str:
 def _mount_files(config: dict[str, Any]) -> bool:
     """Give the API and the worker the volume `sibyl up` writes now; whether that changed them.
 
-    A place for backups that someone chose by hand stays.
+    A place for backups that somebody chose by hand stays, and so does a service
+    whose settings are in a form or a file that could hold such a choice.
     """
-    services = {
-        name: service
-        for name, service in config["services"].items()
-        if name in ("api", "worker")
-        and isinstance(service, dict)
-        and isinstance(service.get("environment"), dict)
-    }
-    if "api" not in services or any(
-        {"SIBYL_BACKUP_DIR", "SIBYL_BACKUP_ARCHIVE_URL"} & service["environment"].keys()
-        or _covers_backups(map(_mount_target, service.get("volumes") or []))
-        for service in services.values()
-    ):
-        return False
-    for service in services.values():
+    services = [
+        config["services"][name]
+        for name in ("api", "worker")
+        if isinstance(config["services"].get(name), dict)
+    ]
+    for service in services:
+        environment = service.get("environment")
+        if (
+            not isinstance(environment, dict)
+            or "env_file" in service
+            or {"SIBYL_BACKUP_DIR", "SIBYL_BACKUP_ARCHIVE_URL"} & environment.keys()
+            or _covers_backups(map(_mount_target, service.get("volumes") or []))
+        ):
+            return False
+    for service in services:
         service["volumes"] = [*(service.get("volumes") or []), FILES_MOUNT]
         service["environment"].update(BACKUPS_ENV)
     config["volumes"] = {**(config.get("volumes") or {}), FILES_VOLUME: {"name": FILES_VOLUME}}
     return True
 
 
-def _refuse_to_lose_backups(container_id: str, detail: str) -> NoReturn:
-    error(f"Could not keep the backups the API container holds: {escape(detail)}")
-    notice(f"Nothing changed. Save them: docker cp {container_id[:12]}:{BACKUPS_PATH} .")
-    notice(f"Then remove them: docker exec {container_id[:12]} rm -r {BACKUPS_PATH}")
-    notice("After that, run this again.")
-    raise typer.Exit(1)
+def save_container_backups(deployment: Deployment) -> None:
+    """Copy the backups that only a container holds to this machine, before it is removed.
 
-
-def _save_container_backups(
-    deployment: Deployment, config: dict[str, Any], compose_file: Path
-) -> None:
-    """Copy the backups in an API container without the volume into that volume.
-
-    Replacing the container would delete them. The container decides and not the
-    compose file, `config`: an earlier command can have changed the file and then
-    failed, which leaves the old container running.
+    `sibyl up` gave the server no volume for them until 1.7, so stopping or
+    upgrading it deleted every backup it had made. What the container mounts
+    decides, and not the compose file, which can have been changed since.
     """
-    if FILES_MOUNT not in (config["services"]["api"].get("volumes") or []):
-        return
-    unpack = f"mkdir -p {SERVER_FILES} && tar -x -f - -C {SERVER_FILES}"
-    run = ["run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "api", "-c", unpack]
+    services = [name for name in ("api", "worker") if name in deployment.config()["services"]]
+    folder = deployment.directory / "backups"
+    had_folder = folder.exists()
+    before = set(folder.glob("*"))
     try:
-        container_ids = _api_container_ids(deployment)
-    except SettingsKeyUnreadableError as exc:
-        _refuse_to_lose_backups("sibyl-api", str(exc))
-    for container_id in container_ids:
-        if _covers_backups(containers.mount_targets(container_id)):
-            continue
-        with tempfile.TemporaryFile(dir=deployment.directory) as archive:
-            taken = subprocess.run(
-                ["docker", "cp", f"{container_id}:{BACKUPS_PATH}", "-"],
-                stdout=archive,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-            if taken.returncode != 0:
-                detail = taken.stderr.decode(errors="replace").strip()
-                if any(marker in detail.lower() for marker in _MISSING_PATH_MARKERS):
-                    continue
-                _refuse_to_lose_backups(container_id, detail)
-            archive.seek(0)
-            info(f"Moving the backups in the API container to the volume {FILES_VOLUME}")
-            stored = subprocess.run(
-                deployment.compose_command(run, compose_file),
-                stdin=archive,
+        for container_id in _container_ids(deployment, *services):
+            if _covers_backups(containers.mount_targets(container_id)):
+                continue
+            folder.mkdir(mode=0o700, exist_ok=True)
+            result = subprocess.run(
+                ["docker", "cp", f"{container_id}:{BACKUPS_PATH}/.", str(folder)],
+                text=True,
                 capture_output=True,
                 check=False,
             )
-            if stored.returncode != 0:
-                _refuse_to_lose_backups(
-                    container_id, stored.stderr.decode(errors="replace").strip()
-                )
-
-
-@contextmanager
-def _replacing_compose_file(deployment: Deployment, config: dict[str, Any]) -> Generator[Path]:
-    """A copy with `config` to work with, which takes the file's place if nothing fails."""
-    staged = deployment.directory / "docker-compose.next.yml"
-    try:
-        deployment.write(config, staged)
-        yield staged
-        staged.chmod(deployment.compose_file.stat().st_mode & 0o777)
-        staged.replace(deployment.compose_file)
-    finally:
-        staged.unlink(missing_ok=True)
-
-
-def keep_files(deployment: Deployment) -> None:
-    """Move the server's files out of its container, before that is replaced.
-
-    `sibyl up` gave them no volume until 1.7, so stopping or upgrading the
-    server deleted every backup it had made.
-    """
-    config = deployment.config()
-    if not deployment.runs_published_api:
-        return
-    if _mount_files(config):
-        with _replacing_compose_file(deployment, config) as staged:
-            _save_container_backups(deployment, config, staged)
-    else:
-        _save_container_backups(deployment, config, deployment.compose_file)
+            detail = (result.stderr or "").strip()
+            if result.returncode != 0 and not any(
+                marker in detail.lower() for marker in _MISSING_PATH_MARKERS
+            ):
+                raise ContainerUnreadableError(detail or f"docker cp exited {result.returncode}")
+    except (ContainerUnreadableError, OSError) as exc:
+        error(f"Could not save the backups the server's container holds: {escape(str(exc))}")
+        notice("The server was left as it is, because removing its container deletes them.")
+        notice(f"To remove it all the same: docker compose -f {deployment.compose_file} down")
+        raise typer.Exit(1) from exc
+    if saved := set(folder.glob("*")) - before:
+        info(f"Saved the backups that only the container held ({len(saved)}) in {folder}")
+    elif not had_folder and folder.exists():
+        folder.rmdir()
 
 
 @contextmanager
@@ -891,7 +846,10 @@ def up(
     if pull and not deployment.compose("pull", "--quiet"):
         error("Could not pull the images. Nothing was started.")
         raise typer.Exit(1)
-    keep_files(deployment)
+    save_container_backups(deployment)
+    config = deployment.config()
+    if deployment.runs_published_api and _mount_files(config):
+        deployment.write(config)
     info("Starting Sibyl...")
     if not deployment.compose("up", "-d") or not deployment.wait_until_ready():
         error("Sibyl did not come up.")
@@ -938,7 +896,7 @@ def down(
         typer.confirm("Delete it all?", abort=True)
     if not destroy:
         keep_settings_key(deployment, stopping=True)
-        keep_files(deployment)
+        save_container_backups(deployment)
 
     if not deployment.compose("down", *(("-v", "--remove-orphans") if destroy else ())):
         error("Docker Compose could not stop Sibyl.")
@@ -1015,6 +973,7 @@ def upgrade(
                 deployment.compose_file, deployment.env_file, deployment.compose_command([])
             )
             if planned is not None:
+                save_container_backups(deployment)
                 run_surreal_major_upgrade(
                     planned, yes=yes, wait_for_api=deployment.wait_until_ready
                 )
@@ -1039,13 +998,19 @@ def _upgrade_images(deployment: Deployment, image_tag: str | None) -> None:
         raise typer.Exit(1)
 
     keep_settings_key(deployment)
+    save_container_backups(deployment)
     target = upgraded_compose_config(deployment.config(), tag, deployment.env_file)
-    with _replacing_compose_file(deployment, target) as staged:
+    staged = deployment.directory / "docker-compose.next.yml"
+    try:
+        deployment.write(target, staged)
         info(f"Pulling {tag} while the current server keeps running...")
         if not deployment.compose("pull", "--quiet", compose_file=staged):
             error(f"Could not pull {tag}. The server is unchanged.")
             raise typer.Exit(1)
-        _save_container_backups(deployment, target, staged)
+        staged.chmod(deployment.compose_file.stat().st_mode & 0o777)
+        staged.replace(deployment.compose_file)
+    finally:
+        staged.unlink(missing_ok=True)
 
     info(f"Starting {tag}...")
     # The API waits on a healthy SurrealDB, so Compose recreates that first.
