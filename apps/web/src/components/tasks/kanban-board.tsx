@@ -99,7 +99,7 @@ const KanbanColumn = memo(function KanbanColumn({
   if (collapsed) {
     return (
       <section {...dropTarget} data-collapsed className="w-13 shrink-0">
-        <h3 className={`flex h-23 flex-col items-center gap-1 pt-3 ${bgClass}`}>
+        <h3 className={`flex h-25 flex-col items-center gap-1 pt-3 ${bgClass}`}>
           <span className="text-xl leading-none font-extrabold font-widest">0</span>
           <span className="rotate-180 text-sm font-semibold lowercase [writing-mode:vertical-rl]">
             {label}

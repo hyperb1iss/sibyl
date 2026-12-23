@@ -1,5 +1,1 @@
-import { ProjectsSkeleton } from '@/components/suspense-boundary';
-
-export default function Loading() {
-  return <ProjectsSkeleton />;
-}
+export { ProjectsSkeleton as default } from '@/components/projects/projects-skeleton';

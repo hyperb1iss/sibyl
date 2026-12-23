@@ -1,130 +1,110 @@
 'use client';
 
-import { useState } from 'react';
-import { Button } from '@/components/ui';
-import { Command, EditPencil, Send, User } from '@/components/ui/icons';
-import { formatDistanceToNow } from '@/lib/constants/formatting';
+import { type KeyboardEvent, useId, useState } from 'react';
+import { toast } from 'sonner';
+import { RelativeTime } from '@/components/net/net-primitives';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { Markdown } from '@/components/ui/markdown';
+import { useMe } from '@/lib/hooks/auth';
 import { useAddTaskNote, useTaskNotes } from '@/lib/hooks/work-items';
+import { NamedAvatar } from './named-avatar';
 
-interface TaskNotesSectionProps {
-  taskId: string;
-}
-
-/**
- * Notes section for task detail page.
- * Shows all notes and provides an input to add new notes.
- */
-export function TaskNotesSection({ taskId }: TaskNotesSectionProps) {
-  const [content, setContent] = useState('');
-  const { data, isLoading } = useTaskNotes(taskId);
+/** What people and agents have said about a task, newest first. */
+export function TaskNotesSection({ taskId }: { taskId: string }) {
+  const id = useId();
+  const [draft, setDraft] = useState('');
+  const { data: me } = useMe();
+  const { data, isLoading, error } = useTaskNotes(taskId);
   const addNote = useAddTaskNote();
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!content.trim()) return;
-
-    await addNote.mutateAsync({
-      taskId,
-      data: {
-        content: content.trim(),
-        author_type: 'user',
-        author_name: '',
-      },
-    });
-    setContent('');
-  };
-
   const notes = data?.notes ?? [];
 
+  const send = async () => {
+    const content = draft.trim();
+    if (!content || addNote.isPending) return;
+    try {
+      await addNote.mutateAsync({
+        taskId,
+        data: { content, author_type: 'user', author_name: me?.user?.name ?? '' },
+      });
+      setDraft('');
+    } catch {
+      toast.error("That note wasn't added. Try again.");
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void send();
+  };
+
   return (
-    <div className="bg-sc-bg-elevated rounded-xl p-6">
-      <h2 className="text-sm font-semibold text-sc-fg-secondary mb-4 flex items-center gap-2">
-        <EditPencil width={16} height={16} />
-        Notes
-        {notes.length > 0 && (
-          <span className="text-xs font-normal text-sc-fg-muted bg-sc-bg-highlight px-2 py-0.5">
-            {notes.length}
-          </span>
-        )}
+    <section aria-labelledby={id} className="pt-9">
+      <h2 id={id} className="mb-4 text-title">
+        notes
       </h2>
-
-      {/* Add note form */}
-      <form onSubmit={handleSubmit} className="mb-4">
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={content}
-            onChange={e => setContent(e.target.value)}
-            placeholder="Add a note..."
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          void send();
+        }}
+        className="flex items-end gap-1"
+      >
+        <div className="flex-1">
+          <Textarea
             aria-label="Add a note"
-            title="Add a note"
-            className="flex-1 px-3 py-2 text-sm bg-sc-bg-highlight border-sc-fg-subtle/20 rounded-lg
-                       text-sc-fg-primary placeholder:text-sc-fg-subtle
-                       transition-colors duration-200
-                       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
-            disabled={addNote.isPending}
+            placeholder="add a note"
+            rows={1}
+            value={draft}
+            onChange={event => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+            className="field-sizing-content block max-h-60 min-h-13 bg-sc-bg-elevated! text-lg"
           />
-          <Button
-            type="submit"
-            size="md"
-            disabled={!content.trim() || addNote.isPending}
-            aria-label="Send note"
-            title="Send note"
-            icon={<Send width={14} height={14} />}
-          >
-            Send
-          </Button>
         </div>
+        <Button type="submit" size="lg" loading={addNote.isPending} disabled={!draft.trim()}>
+          add
+        </Button>
       </form>
-
-      {/* Notes list */}
-      {isLoading ? (
-        <div className="text-sm text-sc-fg-muted animate-pulse">Loading notes...</div>
-      ) : notes.length === 0 ? (
-        <p className="text-sm text-sc-fg-muted italic">No notes yet. Add one above!</p>
-      ) : (
-        <div className="space-y-3 max-h-80 overflow-y-auto">
-          {notes.map(note => (
-            <div key={note.id} className="p-3 bg-sc-bg-highlight rounded-lg">
-              <div className="flex items-start gap-2">
-                {/* Author icon */}
-                <div
-                  className={`p-1.5 rounded-full ${
-                    note.author_type === 'agent'
-                      ? 'bg-fill-cyan text-fill-ink'
-                      : 'bg-fill-magenta text-fill-ink'
-                  }`}
-                >
-                  {note.author_type === 'agent' ? (
-                    <Command width={14} height={14} />
-                  ) : (
-                    <User width={14} height={14} />
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  {/* Header */}
-                  <div className="flex items-center gap-2 mb-1">
-                    {note.author_name && (
-                      <span
-                        className={`text-xs font-medium ${
-                          note.author_type === 'agent' ? 'text-sc-cyan' : 'text-sc-violet'
-                        }`}
-                      >
-                        {note.author_name}
-                      </span>
-                    )}
-                    <span className="text-xs text-sc-fg-muted">
-                      {formatDistanceToNow(note.created_at)}
-                    </span>
-                  </div>
-                  {/* Content */}
-                  <p className="text-sm text-sc-fg-primary whitespace-pre-wrap">{note.content}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+      {isLoading && (
+        <div
+          role="status"
+          aria-label="Loading notes"
+          className="mt-1 h-20 animate-pulse bg-sc-bg-elevated"
+        />
       )}
-    </div>
+      {error && (
+        <p className="mt-1 bg-sc-bg-elevated px-5 py-4 text-lg">
+          The notes didn't load. Refresh to try again.
+        </p>
+      )}
+      {notes.length > 0 && (
+        <ul className="mt-1 flex flex-col gap-1">
+          {notes.map(note => {
+            const agent = note.author_type === 'agent';
+            const name = note.author_name || (agent ? 'An agent' : 'Someone');
+            return (
+              <li key={note.id} className="flex gap-4 bg-sc-bg-elevated px-5 py-4">
+                <NamedAvatar name={name} />
+                <div className="min-w-0 flex-1">
+                  <p>
+                    <span className="font-bold">{name}</span>
+                    <span className="text-sc-fg-muted">
+                      {agent && note.author_name && ', an agent'}
+                      {note.created_at && (
+                        <>
+                          , <RelativeTime iso={note.created_at} />
+                        </>
+                      )}
+                    </span>
+                  </p>
+                  <Markdown content={note.content} className="mt-0.5 max-w-[42em] text-lg" />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

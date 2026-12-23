@@ -1,13 +1,13 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { ProjectsSkeleton } from '@/components/suspense-boundary';
+import { ProjectsSkeleton } from '@/components/projects/projects-skeleton';
 import { fetchProjectSummaries, fetchProjects } from '@/lib/api-server';
 import { ProjectsContent } from './projects-content';
 
 export const metadata: Metadata = {
   title: 'Projects',
-  description: 'Manage your Sibyl projects',
+  description: 'What each project needs next',
 };
 
 export default async function ProjectsPage() {

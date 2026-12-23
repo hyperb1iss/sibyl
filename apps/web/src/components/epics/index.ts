@@ -1,2 +1,4 @@
-export { EpicCard, EpicCardSkeleton } from './epic-card';
+export { EpicFilter } from './epic-filter';
 export { EpicList } from './epic-list';
+export { EpicDetailSkeleton, EpicsSkeleton } from './epics-skeleton';
+export { NoEpics } from './no-epics';

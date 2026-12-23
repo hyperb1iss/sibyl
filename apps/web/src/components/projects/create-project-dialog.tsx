@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useId, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { FolderKanban } from '@/components/ui/icons';
+import { Input, Textarea } from '@/components/ui/input';
 import { useCreateEntity } from '@/lib/hooks/graph';
 
 interface CreateProjectDialogProps {
@@ -19,111 +19,82 @@ interface CreateProjectDialogProps {
   onCreated?: (projectId: string) => void;
 }
 
-export function CreateProjectDialog({ isOpen, onClose, onCreated }: CreateProjectDialogProps) {
+function CreateProjectForm({ onClose, onCreated }: Omit<CreateProjectDialogProps, 'isOpen'>) {
+  const id = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
   const createEntity = useCreateEntity();
 
-  // Reset form when opened
-  useEffect(() => {
-    if (isOpen) {
-      setName('');
-      setDescription('');
-      setTimeout(() => inputRef.current?.focus(), 0);
+  const submit = async () => {
+    if (!name.trim() || createEntity.isPending) return;
+    try {
+      const project = await createEntity.mutateAsync({
+        name: name.trim(),
+        description: description.trim() || undefined,
+        entity_type: 'project',
+      });
+      toast.success(`${project.name} is ready`);
+      onClose();
+      onCreated?.(project.id);
+    } catch {
+      toast.error("The project wasn't created. Try again.");
     }
-  }, [isOpen]);
+  };
 
-  const handleSubmit = useCallback(
-    async (e?: React.FormEvent) => {
-      e?.preventDefault();
-      if (!name.trim() || createEntity.isPending) return;
-
-      try {
-        const project = await createEntity.mutateAsync({
-          name: name.trim(),
-          description: description.trim() || undefined,
-          entity_type: 'project',
-        });
-        toast.success(`Project "${project.name}" created`);
-        onClose();
-        onCreated?.(project.id);
-      } catch {
-        toast.error('Failed to create project');
-      }
-    },
-    [name, description, createEntity, onClose, onCreated]
-  );
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        handleSubmit();
-      }
-    },
-    [handleSubmit]
-  );
+  const onKeyDown = (event: KeyboardEvent) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void submit();
+    }
+  };
 
   return (
-    <Dialog open={isOpen} onOpenChange={open => !open && onClose()}>
-      <DialogContent size="md" onKeyDown={handleKeyDown}>
+    <form
+      onSubmit={event => {
+        event.preventDefault();
+        void submit();
+      }}
+      onKeyDown={onKeyDown}
+    >
+      <label htmlFor={`${id}-name`} className="mb-1.5 block font-semibold">
+        name
+      </label>
+      <Input
+        id={`${id}-name`}
+        value={name}
+        onChange={event => setName(event.target.value)}
+        autoComplete="off"
+        className="min-h-16! text-2xl font-bold font-wide"
+      />
+      <label htmlFor={`${id}-description`} className="mt-5 mb-1.5 block font-semibold">
+        what it is, if the name doesn't say
+      </label>
+      <Textarea
+        id={`${id}-description`}
+        rows={3}
+        value={description}
+        onChange={event => setDescription(event.target.value)}
+      />
+      <DialogFooter>
+        <Button type="submit" size="lg" loading={createEntity.isPending} disabled={!name.trim()}>
+          create project
+        </Button>
+        <Button variant="ghost" size="lg" onClick={onClose}>
+          cancel
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export function CreateProjectDialog({ isOpen, ...form }: CreateProjectDialogProps) {
+  return (
+    <Dialog open={isOpen} onOpenChange={open => !open && form.onClose()}>
+      <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FolderKanban width={18} height={18} className="text-sc-cyan" />
-            New Project
-          </DialogTitle>
+          <DialogTitle>new project</DialogTitle>
         </DialogHeader>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Name */}
-          <div>
-            <label htmlFor="create-project-name" className="sr-only">
-              Project name
-            </label>
-            <input
-              ref={inputRef}
-              id="create-project-name"
-              type="text"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="Project name"
-              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
-            />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label htmlFor="create-project-description" className="sr-only">
-              Project description
-            </label>
-            <textarea
-              id="create-project-description"
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-              placeholder="Description (optional)"
-              rows={3}
-              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted resize-none transition-colors duration-200"
-            />
-          </div>
-
-          <DialogFooter className="items-center sm:justify-between">
-            <div className="text-xs text-sc-fg-muted">
-              <kbd className="bg-sc-bg-highlight px-1.5 py-0.5 rounded">⌘</kbd>
-              <span className="mx-1">+</span>
-              <kbd className="bg-sc-bg-highlight px-1.5 py-0.5 rounded">↵</kbd>
-              <span className="ml-1">to submit</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={createEntity.isPending} disabled={!name.trim()}>
-                {createEntity.isPending ? 'Creating...' : 'Create Project'}
-              </Button>
-            </div>
-          </DialogFooter>
-        </form>
+        <CreateProjectForm {...form} />
       </DialogContent>
     </Dialog>
   );
