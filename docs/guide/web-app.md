@@ -101,7 +101,9 @@ recalls and which agents have read memory.
 
 ### Correct a Memory
 
-To change a memory's words, open it and choose **fix this memory**.
+To change a memory's words, open it and choose **fix this memory**. For a memory saved with
+`sibyl remember`, agents can still recall the note it was saved from, with the old words. If those
+were wrong, delete the memory and save it again.
 
 To take it out of use, choose **fix this memory**, then **delete or hide it**, and pick what is the
 matter. Sibyl first shows what the change will affect. Every choice except **bring it back** stops
@@ -121,6 +123,9 @@ the memory from being recalled. **correct or hide it** on a capture does the sam
 
 A memory you saved in the web app has only one choice: **delete this memory**. That cannot be
 undone.
+
+**bring it back** appears on a note that was corrected before. Owners and admins find the note under
+**activity**. Anyone who may correct it can run `sibyl correct <id> --action restore`.
 
 `sibyl correct` makes the same corrections on the [command line](../cli/memory.md).
 

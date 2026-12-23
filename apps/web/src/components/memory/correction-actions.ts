@@ -70,16 +70,17 @@ export function previewSentences(preview: MemoryCorrectionResponse, copied = fal
   if (!preview.allowed) {
     return [REFUSALS[preview.reason] ?? "You don't have the rights to change this note."];
   }
+  const comesBack = preview.recall_impact.excluded_from_recall === false;
   const alsoTouched = preview.affected_derived_ids.filter(id => id !== preview.source_id).length;
   return [
-    preview.recall_impact.excluded_from_recall === false
+    comesBack
       ? 'Agents can recall it again.'
       : 'Agents stop recalling it, and it stays out of anything written from memory.',
     alsoTouched > 0
       ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
     copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
-    preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
+    comesBack ? '' : preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
   ].filter(Boolean);
 }
 

@@ -103,6 +103,12 @@ function Edit({
           className={`${FIELD} mt-1.5 flex-1 text-lg font-normal`}
         />
       </label>
+      {note && (
+        <p className="font-semibold">
+          Agents can still recall the words it was saved with. If those were wrong, delete it and
+          save it again.
+        </p>
+      )}
       <div className="flex flex-wrap gap-1">
         <button type="submit" disabled={update.isPending} className={ACTION}>
           {update.isPending ? 'saving…' : 'save'}
