@@ -115,7 +115,8 @@ def test_setup_connects_signs_in_and_installs_skill_and_hook(
     assert len(_sibyl_session_hooks(home)) == 2  # startup and resume
     assert "ada@example.com" in result.output
     assert "Claude Code SessionStart" in result.output
-    assert 'Try it: sibyl context "what\'s in flight"' in result.output
+    # Setup runs from anywhere, and without --all this fails in an unlinked directory.
+    assert 'Try it: sibyl context "what\'s in flight" --all' in result.output
 
 
 def test_setup_rerun_skips_every_finished_step(home: Path, server: FakeServer) -> None:

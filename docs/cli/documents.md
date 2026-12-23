@@ -25,9 +25,9 @@ For each section, the command recalls the memories that fit it and lists each on
 preview and its ID. No model writes the text. If you want prose, give the result to an agent as its
 source material.
 
-It reads the linked project, or every project you can access when there is none. `--outline` prints
-only the sections and how many sources each has. `--save` also stores the result as a memory;
-`--scope project` needs a linked project or `--project`.
+It reads the project this directory is linked to, or `--project <id>`. `--all` reads every project
+you can access. `--outline` prints only the sections and how many sources each has. `--save` also
+stores the result as a memory; `--scope project` needs a linked project or `--project`.
 
 Gaps are listed at the end of the document and on stderr. A gap is a section without a source, a
 source without a date, or a source that carries an unresolved claim. With `--strict`, a gap makes

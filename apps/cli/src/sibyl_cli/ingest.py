@@ -52,8 +52,6 @@ async def _start_transcript_import(
     *,
     adapter_name: str,
     source: Path,
-    scope: str,
-    scope_key: str | None,
     source_identity: str | None,
     batch_size: int,
     drain: bool,
@@ -71,8 +69,8 @@ async def _start_transcript_import(
             data = await client.start_source_import(
                 source_uri=source_uri,
                 adapter_name=adapter_name,
-                target_memory_scope=scope,
-                target_scope_key=scope_key,
+                target_memory_scope="private",
+                target_scope_key=None,
                 options=options,
                 batch_size=batch_size,
                 promotion_preview_approved=False,
@@ -95,11 +93,6 @@ async def _start_transcript_import(
 @app.command("claude-code")
 def ingest_claude_code(
     source: Annotated[Path, typer.Argument(help="Claude Code JSONL file or directory")],
-    scope: Annotated[str, typer.Option("--scope", help="Target memory scope")] = "private",
-    scope_key: Annotated[
-        str | None,
-        typer.Option("--scope-key", help="Target scope key for project/team/shared scopes"),
-    ] = None,
     source_identity: Annotated[
         str | None,
         typer.Option("--source-identity", help="Stable identity for moved transcript exports"),
@@ -123,8 +116,6 @@ def ingest_claude_code(
         await _start_transcript_import(
             adapter_name="claude_code_jsonl",
             source=source,
-            scope=scope,
-            scope_key=scope_key,
             source_identity=source_identity,
             batch_size=batch_size,
             drain=drain,
@@ -139,11 +130,6 @@ def ingest_claude_code(
 @app.command("codex")
 def ingest_codex(
     source: Annotated[Path, typer.Argument(help="Codex JSONL file or directory")],
-    scope: Annotated[str, typer.Option("--scope", help="Target memory scope")] = "private",
-    scope_key: Annotated[
-        str | None,
-        typer.Option("--scope-key", help="Target scope key for project/team/shared scopes"),
-    ] = None,
     source_identity: Annotated[
         str | None,
         typer.Option("--source-identity", help="Stable identity for moved transcript exports"),
@@ -167,8 +153,6 @@ def ingest_codex(
         await _start_transcript_import(
             adapter_name="codex_jsonl",
             source=source,
-            scope=scope,
-            scope_key=scope_key,
             source_identity=source_identity,
             batch_size=batch_size,
             drain=drain,

@@ -9,12 +9,13 @@ import typer
 from sibyl_cli import command_support
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import error, handle_client_error, print_json_result, run_async
-from sibyl_cli.config_store import resolve_project_from_cwd
+from sibyl_cli.config_store import resolve_effective_context, resolve_project_from_cwd
 from sibyl_cli.memory_views import (
     print_synthesis_draft,
     print_synthesis_plan,
     print_synthesis_saved,
 )
+from sibyl_cli.project_scope import resolve_recall_project
 
 app = typer.Typer(help="Build documents from stored sources")
 
@@ -55,7 +56,7 @@ def draft_document(
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search for this, not the goal"),
     sources: str | None = typer.Option(
-        None, "--from", help="Comma-separated IDs of memories or tasks it must use"
+        None, "--from", help="Comma-separated IDs of memories or tasks to start from"
     ),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
@@ -91,7 +92,12 @@ def draft_document(
         "output_type": output_type,
         "audience": audience,
         "seed_query": seed_query,
-        "project": project or (None if all_projects else resolve_project_from_cwd()),
+        "project": resolve_recall_project(
+            project,
+            all_projects,
+            resolve_linked=resolve_project_from_cwd,
+            resolve_context=resolve_effective_context,
+        ),
         **_sources(sources),
         "required_sections": _parse_section_specs(sections),
         "max_sections": max_sections,

@@ -339,7 +339,7 @@ def test_synthesis_save_exits_nonzero_when_nothing_was_saved(
 
     with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=drafted)):
         result = CliRunner().invoke(
-            main_app, ["synthesis", "draft", "a goal", "--save", *json_flag]
+            main_app, ["synthesis", "draft", "a goal", "--all", "--save", *json_flag]
         )
 
     assert result.exit_code == 1
@@ -358,7 +358,7 @@ def test_synthesis_save_exits_zero_when_it_lands(json_flag: list[str]) -> None:
 
     with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=remembered)):
         result = CliRunner().invoke(
-            main_app, ["synthesis", "draft", "a goal", "--save", *json_flag]
+            main_app, ["synthesis", "draft", "a goal", "--all", "--save", *json_flag]
         )
 
     assert result.exit_code == 0
@@ -613,7 +613,9 @@ def test_a_strict_synthesis_draft_fails_on_gaps(
     draft = {"verification": {"status": status, "gap_count": 3, "gaps": []}}
 
     with patch("sibyl_cli.synthesis.get_client", return_value=_client(synthesis_draft=draft)):
-        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", *strict, *json_flag])
+        result = CliRunner().invoke(
+            main_app, ["synthesis", "draft", "a goal", "--all", *strict, *json_flag]
+        )
 
     assert result.exit_code == exit_code
 
@@ -621,7 +623,9 @@ def test_a_strict_synthesis_draft_fails_on_gaps(
 @pytest.mark.parametrize("flag", ["--save", "--strict"])
 def test_a_synthesis_outline_refuses_what_it_cannot_do(flag: str) -> None:
     with patch("sibyl_cli.synthesis.get_client") as get_client:
-        result = CliRunner().invoke(main_app, ["synthesis", "draft", "a goal", "--outline", flag])
+        result = CliRunner().invoke(
+            main_app, ["synthesis", "draft", "a goal", "--all", "--outline", flag]
+        )
 
     assert result.exit_code == 1
     get_client.assert_not_called()

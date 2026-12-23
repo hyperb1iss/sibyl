@@ -42,9 +42,9 @@ The kinds are `documentation` (the default), `report`, `briefing`, `roadmap`, `r
 sibyl synthesis draft "How our auth system handles token refresh" > token-refresh.md
 ```
 
-The document uses the linked project's memories, or those of `--project`. With `--all`, or with no
-linked project, it uses every project you can read. `--seed` searches with other words than the
-goal, and `--from` names memories or tasks to start from.
+The document uses the memories of the project this directory is linked to, or of `--project`. With
+`--all` it uses every project you can read. `--seed` searches with other words than the goal, and
+`--from` names memories or tasks to start from.
 
 Sibyl only uses memories you can read. It leaves out hidden and corrected ones, and lists a redacted
 one without its text.

@@ -1512,6 +1512,23 @@ def test_synthesis_outline_lists_section_summary(
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
+@patch("sibyl_cli.synthesis.resolve_effective_context", return_value=None)
+@patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value=None)
+@patch("sibyl_cli.synthesis.get_client")
+def test_synthesis_never_reads_every_project_unasked(
+    mock_get_client: MagicMock, _linked: MagicMock, _context: MagicMock
+) -> None:
+    """In an unlinked directory it asks which project, as `context` does."""
+    client = mock_get_client.return_value
+    client.synthesis_draft = AsyncMock()
+
+    result = CliRunner().invoke(app, ["synthesis", "draft", "Goal"])
+
+    assert result.exit_code == 1
+    assert "--all" in result.output
+    client.synthesis_draft.assert_not_awaited()
+
+
 @patch("sibyl_cli.synthesis.get_client")
 def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> None:
     """The server only builds on an earlier draft that is named as an artifact."""

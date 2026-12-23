@@ -32,7 +32,6 @@ SNAPSHOT = {
 @pytest.fixture
 def api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncMock:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SIBYL_QUIET", "1")
     client = SibylClient(base_url="https://example.test/sub/api", auth_token="test")
     request = AsyncMock(return_value=SNAPSHOT)
     monkeypatch.setattr(client, "_request", request)
@@ -195,7 +194,6 @@ def test_retries_reuse_receipts_after_revocation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SIBYL_QUIET", "1")
     replay = AsyncMock()
     monkeypatch.setattr(SibylClient, "_maybe_replay_pending_writes", replay)
     receipts: dict[tuple[str, str, str], tuple[bytes, dict[str, object]]] = {}

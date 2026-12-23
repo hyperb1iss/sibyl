@@ -138,6 +138,11 @@ async def _resolve_task_id(client: Any, task_id: str) -> str:
     return await resolve_id_prefix(client, task_id, entity_type="task")
 
 
+async def _resolve_task_ids(client: Any, value: str | None) -> list[str] | None:
+    """The full IDs in a comma-separated list, or None when there are none."""
+    return [await _resolve_task_id(client, item) for item in _parse_csv_ids(value)] or None
+
+
 async def _resolve_epic_id(client: Any, epic: str | None) -> str | None:
     return await resolve_id_prefix(client, epic, entity_type="epic") if epic else None
 
@@ -940,7 +945,7 @@ def create_task(
             tech_list = [t.strip() for t in technologies.split(",")] if technologies else None
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             assignee_list = [assignee] if assignee else None
-            dep_list = [d.strip() for d in depends_on.split(",")] if depends_on else None
+            dep_list = await _resolve_task_ids(client, depends_on)
             epic_id = await _resolve_epic_id(client, epic)
 
             response = await client.create_task(
@@ -1105,8 +1110,8 @@ def update_task(
             epic_id = await _resolve_epic_id(client, epic)
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             tech_list = [t.strip() for t in technologies.split(",")] if technologies else None
-            add_dep_list = [d.strip() for d in add_dep.split(",")] if add_dep else None
-            remove_dep_list = [d.strip() for d in remove_dep.split(",")] if remove_dep else None
+            add_dep_list = await _resolve_task_ids(client, add_dep)
+            remove_dep_list = await _resolve_task_ids(client, remove_dep)
 
             revision_kwargs = (
                 {"expected_revision": expected_revision} if expected_revision is not None else {}
