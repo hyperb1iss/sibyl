@@ -102,8 +102,8 @@ export function CaptureArticle({
         </dl>
         {automation && <p className="text-lg font-semibold">{automation}</p>}
         <div className="flex flex-wrap gap-1">
-          {!gone && !hidden && (
-            <Link href={`/entities/${memoryId}`} className={ACTION}>
+          {capture.entity_id && !hidden && !isNotFound(error) && (
+            <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
               open the memory it became
             </Link>
           )}

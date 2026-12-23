@@ -276,15 +276,37 @@ describe('RawCaptureReview', () => {
     expect(screen.getByRole('link', { name: 'open the memory it became' })).toBeInTheDocument();
   });
 
-  it('corrects a note that is no copy without asking what became of it', () => {
+  it('corrects a note that is no copy without asking what became of it', async () => {
     const [first] = captureList.captures;
     hooks.useRawCapture.mockReturnValue({
-      data: { ...first, entity_type: 'raw_memory', raw_content: 'an email' },
+      data: {
+        ...first,
+        entity_type: 'raw_memory',
+        raw_content: 'an email',
+        metadata: { projected_capture_id: 'copy-1' },
+      },
     });
-    render(<RawCaptureReview />);
+    preview.mockResolvedValue({
+      allowed: true,
+      action: 'delete',
+      source_id: 'raw-1',
+      reversible: true,
+      recall_impact: { excluded_from_recall: true },
+      affected_derived_ids: [],
+    });
+    const { user } = render(<RawCaptureReview />);
 
     expect(useEntity).toHaveBeenLastCalledWith('');
-    expect(screen.getByRole('button', { name: 'correct or hide it' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'open the memory it became' })).toHaveAttribute(
+      'href',
+      '/entities/episode_123'
+    );
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'delete it' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+
+    expect(await screen.findByText(/may still have a private copy/)).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: 'raw-1' }));
   });
 
   it('waits to know which note that is', () => {
