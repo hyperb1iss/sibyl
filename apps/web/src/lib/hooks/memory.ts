@@ -200,6 +200,9 @@ export function useApplyMemoryCorrection() {
       });
       queryClient.invalidateQueries({ queryKey: queryKeys.memory.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.rawCaptures.all });
+      // What was made from the note goes and comes back with it.
+      queryClient.invalidateQueries({ queryKey: queryKeys.entities.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.graph.all });
     },
   });
 }

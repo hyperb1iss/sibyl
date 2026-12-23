@@ -10,7 +10,7 @@ vi.mock('@/lib/hooks/graph', async original => ({
   useUpdateEntity: () => ({ mutateAsync: update, isPending: false }),
 }));
 
-function form(words: Partial<Entity>, onDone = () => {}) {
+function form(words: Partial<Entity>, onDone = vi.fn()) {
   const task = {
     id: 'task-1',
     entity_type: 'task',

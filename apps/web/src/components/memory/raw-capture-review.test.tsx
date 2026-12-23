@@ -6,6 +6,7 @@ const hooks = vi.hoisted(() => ({
   useRawCaptures: vi.fn(),
   useRawCapture: vi.fn(),
 }));
+const useEntity = vi.hoisted(() => vi.fn());
 
 const address = vi.hoisted(() => ({ changed: () => undefined as unknown }));
 
@@ -28,6 +29,7 @@ vi.mock('@/components/layout/capture-memory-context', () => ({
   useCaptureMemory: () => ({ openCaptureMemory: vi.fn() }),
 }));
 vi.mock('@/lib/hooks/memory', () => hooks);
+vi.mock('@/lib/hooks/graph', () => ({ useEntity }));
 vi.mock('./use-people', () => ({
   usePeople: () => new Map([['user-1', { user_id: 'user-1', name: 'Ada' }]]),
   useProjectNames: () => new Map(),
@@ -95,6 +97,7 @@ describe('RawCaptureReview', () => {
         address.changed();
       });
     }
+    useEntity.mockReturnValue({ data: undefined, isLoading: false });
     hooks.useRawCaptures.mockReturnValue(listed(captureList.captures));
     hooks.useRawCapture.mockImplementation((id: string) => {
       const found = captureList.captures.find(capture => capture.id === id);
@@ -182,6 +185,28 @@ describe('RawCaptureReview', () => {
 
     expect(window.location.search).toBe('?id=raw-2');
     expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
+  });
+
+  it('corrects the note agents recall, not the copy its writer kept', () => {
+    useEntity.mockReturnValue({
+      data: { id: 'episode_123', metadata: { raw_memory_id: 'raw-original' } },
+      isLoading: false,
+    });
+    render(<RawCaptureReview />);
+
+    expect(useEntity).toHaveBeenLastCalledWith('episode_123');
+    expect(screen.getByRole('link', { name: 'correct or hide it' })).toHaveAttribute(
+      'href',
+      '/memory/sources/raw-original'
+    );
+    expect(screen.getByRole('link', { name: 'open the memory it became' })).toBeInTheDocument();
+  });
+
+  it('waits to know which note that is', () => {
+    useEntity.mockReturnValue({ data: undefined, isLoading: true });
+    render(<RawCaptureReview />);
+
+    expect(screen.queryByRole('link', { name: 'correct or hide it' })).toBeNull();
   });
 
   it('asks nothing of anyone, and links to where a note can be corrected', () => {

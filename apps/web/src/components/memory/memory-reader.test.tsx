@@ -54,6 +54,29 @@ describe('MemoryReader', () => {
     });
   });
 
+  it('deletes a memory at the note it was saved from, which agents recall too', async () => {
+    hooks.useEntity.mockReturnValue({
+      data: { ...row, content: whole, description: '', metadata: { raw_memory_id: 'raw 1' } },
+    });
+    const { user } = render(<MemoryReader />);
+    await user.click(screen.getByRole('button', { name: 'fix this memory' }));
+
+    expect(screen.getByRole('link', { name: 'delete or hide it' })).toHaveAttribute(
+      'href',
+      '/memory/sources/raw%201'
+    );
+    expect(screen.queryByRole('button', { name: 'delete this memory' })).toBeNull();
+  });
+
+  it('deletes a memory with no note behind it right there', async () => {
+    hooks.useEntity.mockReturnValue({ data: { ...row, content: whole, description: '' } });
+    const { user } = render(<MemoryReader />);
+    await user.click(screen.getByRole('button', { name: 'fix this memory' }));
+
+    expect(screen.getByRole('button', { name: 'delete this memory' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'delete or hide it' })).toBeNull();
+  });
+
   it('offers another try when the whole memory does not load', async () => {
     const refetch = vi.fn();
     hooks.useEntity.mockReturnValue({ error: new Error('It timed out'), refetch });

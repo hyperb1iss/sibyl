@@ -3,12 +3,14 @@ import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelativeTime } from '@/components/net/net-primitives';
 import type { RawCapture } from '@/lib/api/memory';
 import { formatDateTime } from '@/lib/constants/formatting';
+import { useEntity } from '@/lib/hooks/graph';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
   captureFill,
   captureLabel,
   captureTitle,
+  noteBehind,
   readersOf,
   textAfterTitle,
   utcTime,
@@ -45,6 +47,10 @@ export function CaptureArticle({
   const state = STATE_WORDS[capture.review_state];
   const outcome = capture.metadata.autonomy_outcome;
   const automation = typeof outcome === 'string' ? AUTOMATION[outcome] : undefined;
+  // What a memory was saved from is often a copy only its writer sees. The
+  // memory knows the note that agents recall, and that's the one to correct.
+  const { data: memory, isLoading: finding } = useEntity(capture.entity_id ?? '');
+  const note = (!capture.content_redacted && noteBehind(memory)) || capture.id;
 
   return (
     <article className="flex min-h-full flex-col gap-1">
@@ -87,9 +93,11 @@ export function CaptureArticle({
               open the memory it became
             </Link>
           )}
-          <Link href={`/memory/sources/${encodeURIComponent(capture.id)}`} className={ACTION}>
-            {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
-          </Link>
+          {!finding && (
+            <Link href={`/memory/sources/${encodeURIComponent(note)}`} className={ACTION}>
+              {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
+            </Link>
+          )}
         </div>
       </div>
       {text && (

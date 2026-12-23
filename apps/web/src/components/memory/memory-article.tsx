@@ -11,6 +11,7 @@ import type { Entity } from '@/lib/api';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks';
 import { descriptionRepeatsContent, editedWords, memoryText } from '@/lib/memory-text';
+import { noteBehind } from './memory-words';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
@@ -28,6 +29,7 @@ function Edit({
   onDelete: () => void;
 }) {
   const id = useId();
+  const note = noteBehind(memory);
   const update = useUpdateEntity();
   const nameRef = useRef<HTMLInputElement>(null);
   // The button that opened this form is gone, so the keyboard goes where the work is.
@@ -104,9 +106,18 @@ function Edit({
         <button type="button" onClick={onDone} className={ACTION}>
           cancel
         </button>
-        <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
-          delete this memory
-        </button>
+        {note ? (
+          <Link
+            href={`/memory/sources/${encodeURIComponent(note)}`}
+            className={`${ACTION} ml-auto`}
+          >
+            delete or hide it
+          </Link>
+        ) : (
+          <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
+            delete this memory
+          </button>
+        )}
       </div>
     </form>
   );

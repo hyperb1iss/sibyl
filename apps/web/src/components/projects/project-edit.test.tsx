@@ -19,7 +19,7 @@ function form(project: Partial<TaskSummary>) {
     metadata: { repository_url: 'https://example.com/shop' },
     ...project,
   } as TaskSummary;
-  const nothing = () => {};
+  const nothing = vi.fn();
   return (
     <ProjectEdit
       project={full}
