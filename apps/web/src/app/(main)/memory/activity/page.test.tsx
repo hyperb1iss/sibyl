@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@/test/utils';
+import { render, screen, within } from '@/test/utils';
 
 const navigationState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
@@ -248,33 +248,60 @@ describe('MemoryActivityContent', () => {
     expect(screen.getByText('All Projects')).toBeInTheDocument();
   });
 
-  it('renders the memory workspace home panels', () => {
+  it('tells what came in, what was noticed and who is let in', () => {
     render(<MemoryActivityContent />);
 
-    expect(screen.getByText('Memory Workspace')).toBeInTheDocument();
-    expect(screen.getByText('Recent Captures')).toBeInTheDocument();
-    expect(screen.queryByText('Review Actions')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /inspect captures/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'every raw note' })).toHaveAttribute(
       'href',
       '/memory/captures'
     );
-    expect(screen.getByText('Recent Imports')).toBeInTheDocument();
-    expect(screen.getByText('Reflection Candidates')).toBeInTheDocument();
-    expect(screen.getByText('Agent Access')).toBeInTheDocument();
-    expect(screen.getByText('Terminal capture')).toBeInTheDocument();
-    expect(screen.getByText('Mailbox import')).toBeInTheDocument();
-    expect(screen.getByText('Decision candidate')).toBeInTheDocument();
-    expect(screen.getByText('Automatic promotion')).toBeInTheDocument();
-    expect(screen.getByText('agent:codex')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /write a document/i })).toHaveAttribute(
+      'href',
+      '/memory/synthesize'
+    );
+    expect(screen.getByRole('link', { name: /import a mailbox/i })).toHaveAttribute(
+      'href',
+      '/memory/imports'
+    );
+    expect(screen.getByRole('link', { name: 'Terminal capture' })).toHaveAttribute(
+      'href',
+      '/memory/captures?id=raw-private'
+    );
+    expect(screen.getByRole('link', { name: 'Mailbox import' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Decision candidate' }).length).toBeGreaterThan(0);
+    expect(screen.getByText('Codex')).toBeInTheDocument();
   });
 
-  it('filters workspace panels by memory scope', async () => {
+  it('says it once when a note and the record of saving it both arrive', () => {
+    render(<MemoryActivityContent />);
+
+    expect(screen.getAllByRole('link', { name: 'Terminal capture' })).toHaveLength(1);
+  });
+
+  it('narrows the timeline by who can read it', async () => {
     const { user } = render(<MemoryActivityContent />);
+    const readers = within(screen.getByRole('group', { name: 'who can read it' }));
 
-    await user.click(screen.getByRole('button', { name: /project/i }));
+    await user.click(readers.getByRole('button', { name: /^a project/ }));
 
-    expect(screen.getByText('Project runbook note')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Project runbook note' }).length).toBeGreaterThan(0);
     expect(screen.queryByText('Terminal capture')).not.toBeInTheDocument();
-    expect(screen.getAllByText('Same scope').length).toBeGreaterThan(0);
+  });
+
+  it('keeps showing notes to people who may not see who read them', () => {
+    hooks.useMemoryAudit.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error('403'),
+    });
+    hooks.useMemorySpaces.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error('403'),
+    });
+    render(<MemoryActivityContent />);
+
+    expect(screen.getByRole('link', { name: 'Terminal capture' })).toBeInTheDocument();
+    expect(screen.getByText(/only shown to owners and admins/)).toBeInTheDocument();
   });
 });

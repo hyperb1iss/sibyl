@@ -1,5 +1,5 @@
-import { EntitiesSkeleton } from '@/components/suspense-boundary';
+import { BrowseSkeleton } from '@/components/entities/browse-skeleton';
 
 export default function Loading() {
-  return <EntitiesSkeleton />;
+  return <BrowseSkeleton />;
 }

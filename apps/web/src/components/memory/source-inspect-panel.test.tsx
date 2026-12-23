@@ -9,10 +9,16 @@ const hooks = vi.hoisted(() => ({
 
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock('@/lib/hooks/memory', () => hooks);
 vi.mock('sonner', () => ({ toast }));
+vi.mock('@/components/layout/breadcrumb', () => ({ useSetBreadcrumb: vi.fn() }));
+vi.mock('./use-people', () => ({
+  usePeople: () => new Map([['user-1', { user_id: 'user-1', name: 'Ada', avatar_url: null }]]),
+  useProjectNames: () => new Map([['project-a', 'Shop']]),
+}));
 
 import { SourceInspectPanel } from './source-inspect-panel';
 
@@ -125,6 +131,7 @@ describe('SourceInspectPanel', () => {
     previewMutate.mockReset();
     applyMutate.mockReset();
     toast.success.mockReset();
+    toast.error.mockReset();
     setupInspect();
     hooks.usePreviewMemoryCorrection.mockReturnValue({
       mutateAsync: previewMutate,
@@ -136,39 +143,53 @@ describe('SourceInspectPanel', () => {
     });
   });
 
-  it('renders source metadata, raw content, derived records, and audit receipts', () => {
+  it('shows the words, what came of them and what happened since', () => {
     render(<SourceInspectPanel sourceId="raw-1" />);
 
-    expect(screen.getByText('Decision note')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Decision note');
     expect(screen.getByText('Raw memory body with the exact source text.')).toBeInTheDocument();
-    expect(screen.getByText('Source Metadata')).toBeInTheDocument();
-    expect(screen.getByText('Derived Records')).toBeInTheDocument();
-    expect(screen.getByText('episode-1')).toBeInTheDocument();
-    expect(screen.getByText('Reflection Findings')).toBeInTheDocument();
-    expect(screen.getByText('duplicate')).toBeInTheDocument();
-    expect(screen.getByText('matches an existing project decision')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'source:raw-1' })).toHaveAttribute(
+    expect(screen.getByText('everyone on the project')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /the memory it became/ })).toHaveAttribute(
       'href',
-      '/memory/sources/raw-1'
+      '/entities/episode-1'
     );
-    expect(screen.getByText('Audit Summary')).toBeInTheDocument();
-    expect(screen.getAllByText('same_scope_read_allowed').length).toBeGreaterThan(0);
+    expect(screen.getByText('It repeats another note')).toBeInTheDocument();
+    expect(screen.getByText('matches an existing project decision')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'open the other note' })).toHaveAttribute(
+      'href',
+      '/memory/sources/raw-older'
+    );
+    expect(screen.getByText(/looked something up/)).toBeInTheDocument();
+    expect(screen.getByText(/this note out of date/)).toBeInTheDocument();
+    expect(screen.getAllByText('same scope read allowed').length).toBeGreaterThan(0);
   });
 
-  it('does not render raw text when the API marks content redacted', () => {
+  it('never shows the words, or the title made from them, once they are blacked out', () => {
     setupInspect({
       content_redacted: true,
       policy_allowed: false,
       policy_reason: 'lifecycle_redacted',
+      title: 'SECRET TITLE',
       raw_content: 'SECRET HIDDEN TEXT',
       raw_content_length: 18,
+      lifecycle: { state: 'active', flags: ['redacted'], action: 'redact' },
     });
 
     render(<SourceInspectPanel sourceId="raw-1" />);
 
-    expect(screen.getByText('Raw text hidden')).toBeInTheDocument();
-    expect(screen.getByText('Content hidden by policy or lifecycle state.')).toBeInTheDocument();
-    expect(screen.queryByText('SECRET HIDDEN TEXT')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('the words are hidden.');
+    expect(screen.getByText('Blacked out. Agents no longer see it.')).toBeInTheDocument();
+    expect(screen.queryByText(/SECRET/)).not.toBeInTheDocument();
+  });
+
+  it('offers to bring a note back only once someone took it away', async () => {
+    const { user, rerender } = render(<SourceInspectPanel sourceId="raw-1" />);
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    expect(screen.queryByRole('radio', { name: 'bring it back' })).not.toBeInTheDocument();
+
+    setupInspect({ lifecycle: { state: 'active', flags: ['hidden'], action: 'hide' } });
+    rerender(<SourceInspectPanel sourceId="raw-1" />);
+    expect(screen.getByRole('radio', { name: 'bring it back' })).toBeInTheDocument();
   });
 
   it('previews before applying a correction', async () => {
@@ -211,33 +232,57 @@ describe('SourceInspectPanel', () => {
 
     const { user } = render(<SourceInspectPanel sourceId="raw-1" />);
 
-    await user.click(screen.getByRole('button', { name: /correction/i }));
-    await user.click(screen.getByRole('combobox', { name: /action/i }));
-    await user.click(await screen.findByRole('option', { name: 'Mark stale' }));
-    await user.type(screen.getByRole('textbox', { name: /reason/i }), 'outdated source');
-    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: "it's out of date" }));
+    await user.type(screen.getByRole('textbox', { name: /why/i }), 'outdated source');
+    expect(screen.queryByRole('button', { name: 'mark it out of date' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
 
-    await waitFor(() => {
-      expect(previewMutate).toHaveBeenCalledWith({
-        sourceId: 'raw-1',
-        request: expect.objectContaining({
-          action: 'mark_stale',
-          reason: 'outdated source',
-        }),
-      });
+    const request = {
+      sourceId: 'raw-1',
+      request: expect.objectContaining({ action: 'mark_stale', reason: 'outdated source' }),
+    };
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledWith(request));
+    expect(screen.getByText('So does the one thing made from it.')).toBeInTheDocument();
+    expect(applyMutate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'mark it out of date' }));
+
+    await waitFor(() => expect(applyMutate).toHaveBeenCalledWith(request));
+    expect(toast.success).toHaveBeenCalledWith('Marked out of date');
+  });
+
+  it('asks again when the choice changes after a preview', async () => {
+    previewMutate.mockResolvedValue({
+      allowed: true,
+      source_id: 'raw-1',
+      action: 'delete',
+      reason: 'same_scope_write_allowed',
+      affected_derived_ids: [],
+      reversible: false,
+      recall_impact: { excluded_from_recall: true },
     });
+    const { user } = render(<SourceInspectPanel sourceId="raw-1" />);
 
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'delete it' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+    expect(await screen.findByText("This can't be undone.")).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(applyMutate).toHaveBeenCalledWith({
-        sourceId: 'raw-1',
-        request: expect.objectContaining({
-          action: 'mark_stale',
-          reason: 'outdated source',
-        }),
-      });
-    });
-    expect(toast.success).toHaveBeenCalledWith('Correction applied');
+    await user.click(screen.getByRole('radio', { name: 'hide it from agents' }));
+
+    expect(screen.queryByText("This can't be undone.")).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'see what changes' })).toBeInTheDocument();
+  });
+
+  it('says so when a correction does not save', async () => {
+    previewMutate.mockRejectedValue(new Error('500'));
+    const { user } = render(<SourceInspectPanel sourceId="raw-1" />);
+
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: "it's wrong" }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
   });
 });

@@ -12,6 +12,8 @@ vi.mock('@/lib/project-context', () => ({
   useProjectContext: () => ({ selectedProjects: ['project_1'], isAll: false, scopeReady: true }),
 }));
 
+vi.mock('./use-people', () => ({ usePeople: () => new Map() }));
+
 import { MemoryHome } from './memory-home';
 
 function capture(id: string, memoryScope: string) {
@@ -52,8 +54,8 @@ describe('MemoryHome', () => {
 
     render(<MemoryHome />);
 
-    expect(scopeTab('All', 3)).toBeInTheDocument();
-    expect(scopeTab('Private', 2)).toBeInTheDocument();
-    expect(scopeTab('Project', 1)).toBeInTheDocument();
+    expect(scopeTab('everything', 3)).toBeInTheDocument();
+    expect(scopeTab('only one person', 2)).toBeInTheDocument();
+    expect(scopeTab('a project', 1)).toBeInTheDocument();
   });
 });

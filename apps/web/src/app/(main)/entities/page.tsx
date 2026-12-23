@@ -1,14 +1,15 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { EntitiesSkeleton } from '@/components/suspense-boundary';
+import { BrowseSkeleton } from '@/components/entities/browse-skeleton';
 import type { EntitySortField, SortOrder } from '@/lib/api';
 import { fetchEntities, fetchStats } from '@/lib/api-server';
+import { BROWSE_PAGE_SIZE } from './browse-page-size';
 import { EntitiesContent } from './entities-content';
 
 export const metadata: Metadata = {
-  title: 'Entities',
-  description: 'Browse and search knowledge graph entities',
+  title: 'Browse memories',
+  description: 'Find what your team and its agents have saved',
 };
 
 interface PageProps {
@@ -30,8 +31,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   const typeFilter = params.type;
   const search = params.search || '';
   const projectIds = params.projects ? params.projects.split(',').filter(Boolean) : undefined;
-  const page = parseInt(params.page || '1', 10);
-  const limit = 20;
+  const page = Math.max(1, Number.parseInt(params.page || '1', 10) || 1);
 
   // Validate and default sort params
   const sortBy: EntitySortField = VALID_SORT_FIELDS.includes(params.sort_by as EntitySortField)
@@ -47,7 +47,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
       search: search || undefined,
       project_ids: projectIds,
       page,
-      page_size: limit,
+      page_size: BROWSE_PAGE_SIZE,
       sort_by: sortBy,
       sort_order: sortOrder,
     }).catch(() => undefined),
@@ -55,7 +55,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   ]);
 
   return (
-    <Suspense fallback={<EntitiesSkeleton />}>
+    <Suspense fallback={<BrowseSkeleton />}>
       <EntitiesContent
         initialEntities={entities}
         initialStats={stats}

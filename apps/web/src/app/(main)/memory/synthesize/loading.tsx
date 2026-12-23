@@ -1,5 +1,5 @@
-import { GenericPageSkeleton } from '@/components/suspense-boundary';
+import { FormPageSkeleton } from '@/components/memory/form-page-skeleton';
 
 export default function Loading() {
-  return <GenericPageSkeleton />;
+  return <FormPageSkeleton heading="what do you want written?" />;
 }

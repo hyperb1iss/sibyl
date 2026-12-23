@@ -2,18 +2,17 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import type { SourceImportStatus, SourceImportStatusResponse } from '@/lib/api/memory';
-import { formatDateTime, formatDistanceToNow } from '@/lib/constants/formatting';
+import { RelativeTime } from '@/components/net/net-primitives';
+import type { SourceImportStatusResponse } from '@/lib/api/memory';
+import { formatDateTime } from '@/lib/constants/formatting';
+import { Disclosure, Facts } from './disclosure';
+import { importTitle } from './import-kinds';
+import { importHeadline, importParts } from './import-progress';
+import { readersOf } from './memory-words';
 
-const STATUS_STYLES: Record<SourceImportStatus, string> = {
-  pending: 'bg-sc-fg-subtle/10 text-sc-fg-muted',
-  running: 'bg-fill-yellow text-fill-ink',
-  paused: 'bg-fill-magenta text-fill-ink',
-  completed: 'bg-fill-green text-fill-ink',
-  failed: 'bg-fill-red text-fill-ink',
-  canceled: 'bg-sc-bg-highlight text-sc-fg-muted',
-};
+const SHOWN = 20;
 
+/** Records can carry senders, subjects and message text; only these keys never do. */
 const SAFE_RECORD_KEYS = new Set([
   'adapter_record_id',
   'source_uri',
@@ -24,223 +23,186 @@ const SAFE_RECORD_KEYS = new Set([
   'type',
 ]);
 
-function titleCase(value: string): string {
-  return value
-    .split(/[_\-\s]+/)
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
+const REASONS: Record<string, string> = {
+  duplicate_dedupe_key: 'already here',
+  message_fetch_failed: "couldn't be fetched",
+  message_parse_failed: "couldn't be read",
+  source_record_superseded: 'replaced by a newer copy',
+};
 
-function numberLabel(value: number): string {
-  return Intl.NumberFormat().format(value);
-}
+const NOTES: Partial<Record<SourceImportStatusResponse['status'], string>> = {
+  failed: 'It stopped before the end. You can carry on from there.',
+  paused: 'There is more to read. If this stands still, carry on from here.',
+};
 
-function compactValue(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
-}
-
-function safeRecordEntries(item: Record<string, unknown>): [string, string][] {
-  return Object.entries(item)
-    .filter(([key, value]) => SAFE_RECORD_KEYS.has(key) && typeof value !== 'object')
-    .map(([key, value]) => [key, compactValue(value)]);
-}
-
-function StatusBadge({ status }: { status: SourceImportStatus }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
-    >
-      {titleCase(status)}
-    </span>
+function safeText(item: Record<string, unknown>): { what: string; where: string } {
+  const safe = Object.fromEntries(
+    Object.entries(item).filter(
+      ([key, value]) =>
+        SAFE_RECORD_KEYS.has(key) && (typeof value === 'string' || typeof value === 'number')
+    )
   );
-}
-
-function LabelChip({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
-      {children}
-    </span>
+  const reason = String(
+    safe.reason ?? safe.message ?? safe.error ?? safe.code ?? safe.type ?? 'no reason given'
   );
+  return {
+    what: REASONS[reason] ?? reason.replace(/_/g, ' '),
+    where: String(safe.adapter_record_id ?? safe.source_uri ?? ''),
+  };
 }
 
-function CounterCard({ label, value, hint }: { label: string; value: number; hint: string }) {
+function Records({ items }: { items: Record<string, unknown>[] }) {
   return (
-    <div className="rounded-lg bg-sc-bg-elevated p-3">
-      <p className="text-xs text-sc-fg-subtle">{label}</p>
-      <p className="mt-2 text-xl font-semibold text-sc-fg-primary">{numberLabel(value)}</p>
-      <p className="mt-1 text-xs text-sc-fg-muted">{hint}</p>
-    </div>
-  );
-}
-
-function DetailRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1 rounded-lg bg-sc-bg-highlight px-3 py-2 sm:grid-cols-[150px_minmax(0,1fr)]">
-      <p className="text-xs text-sc-fg-subtle">{label}</p>
-      <div className="min-w-0 text-sm text-sc-fg-primary">{children}</div>
-    </div>
-  );
-}
-
-function ObjectRows({
-  items,
-  emptyLabel,
-}: {
-  items: Record<string, unknown>[];
-  emptyLabel: string;
-}) {
-  if (items.length === 0) {
-    return <p className="text-sm text-sc-fg-muted">{emptyLabel}</p>;
-  }
-
-  return (
-    <div className="space-y-2">
-      {items.slice(0, 6).map((item, index) => {
-        const entries = safeRecordEntries(item);
-
+    <ul className="flex flex-col gap-3">
+      {items.slice(0, SHOWN).map((item, index) => {
+        const { what, where } = safeText(item);
         return (
-          <div
-            key={`${item.adapter_record_id ?? index}`}
-            className="rounded-lg bg-sc-bg-highlight p-3"
-          >
-            {entries.length > 0 ? (
-              <dl className="grid gap-2 text-xs sm:grid-cols-2">
-                {entries.map(([key, value]) => (
-                  <div key={key} className="min-w-0">
-                    <dt className="font-medium text-sc-fg-subtle">{titleCase(key)}</dt>
-                    <dd className="mt-1 truncate text-sc-fg-primary">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : (
-              <p className="text-xs text-sc-fg-muted">No source-safe fields available</p>
-            )}
-          </div>
+          <li key={`${where}-${index}`} className="[overflow-wrap:anywhere]">
+            <span className="font-semibold">{what}</span>
+            {where && <span className="ml-3 font-mono text-sm text-sc-fg-muted">{where}</span>}
+          </li>
         );
       })}
-    </div>
+      {items.length > SHOWN && (
+        <li className="text-sc-fg-muted">
+          and {(items.length - SHOWN).toLocaleString('en-US')} more
+        </li>
+      )}
+    </ul>
   );
 }
 
-export function SourceImportProgress({ status }: { status: SourceImportStatusResponse }) {
-  const progress = status.progress;
+/** How one import is going, with what became of everything it has read. */
+export function SourceImportProgress({
+  status,
+  actions,
+}: {
+  status: SourceImportStatusResponse;
+  actions?: ReactNode;
+}) {
+  const parts = importParts(status);
+  const moving = status.status === 'pending' || status.status === 'running';
+  const waiting = status.progress.extraction_pending_count;
+  const name = status.source_identity?.split(/[\\/]/).filter(Boolean).at(-1);
+  const readers = readersOf(status.target_memory_scope ?? 'private');
 
   return (
-    <section className="space-y-4 rounded-xl bg-sc-bg-elevated p-4">
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold text-sc-fg-primary">Import Progress</h2>
-            <StatusBadge status={status.status} />
-          </div>
-          <p className="mt-1 truncate text-sm text-sc-fg-muted">
-            {status.source_identity ?? status.import_id}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <LabelChip>{status.adapter_name}</LabelChip>
-          {status.target_memory_scope && <LabelChip>{status.target_memory_scope}</LabelChip>}
-        </div>
+    <div>
+      <h1 className="text-display" aria-live="polite">
+        {importHeadline(status)}
+      </h1>
+      <p className="mt-4 mb-8 max-w-[44em] text-lg text-sc-fg-muted [overflow-wrap:anywhere]">
+        From{' '}
+        {name ? (
+          <span className="font-semibold text-sc-fg-primary">{name}</span>
+        ) : (
+          importTitle(status.adapter_name)
+        )}
+        , for {readers} to read. {NOTES[status.status]}
+      </p>
+
+      <div aria-hidden="true" className="flex h-20 gap-1">
+        {parts.map(part => (
+          <span
+            key={part.key}
+            className={`min-w-2 ${part.fill}`}
+            style={{ flexGrow: part.count, flexBasis: 0 }}
+          />
+        ))}
+        {(moving || parts.length === 0) && (
+          <span
+            className={`min-w-14 bg-sc-bg-surface ${moving ? 'animate-pulse' : ''} ${parts.length === 0 ? 'flex-1' : 'flex-[0_0_12%]'}`}
+          />
+        )}
       </div>
+      <ul className="mt-4 flex flex-wrap gap-x-12 gap-y-3">
+        {parts.map(part => (
+          <li key={part.key} className="flex items-baseline gap-2.5 text-lg">
+            <span aria-hidden="true" className={`hex w-4 self-center ${part.fill}`} />
+            <span className="text-2xl font-extrabold font-widest">
+              {part.count.toLocaleString('en-US')}
+            </span>
+            {part.words}
+          </li>
+        ))}
+      </ul>
+      {waiting > 0 && (
+        <p className="mt-4 text-lg text-sc-fg-muted">
+          {waiting === 1
+            ? 'One attachment is still waiting to be read.'
+            : `${waiting.toLocaleString('en-US')} attachments are still waiting to be read.`}
+        </p>
+      )}
 
-      <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <CounterCard label="Imported" value={progress.imported_count} hint="raw memory records" />
-        <CounterCard label="Skipped" value={progress.skipped_count} hint="filtered records" />
-        <CounterCard label="Dedupe" value={progress.dedupe_count} hint="deduped records" />
-        <CounterCard label="Errors" value={progress.error_count} hint="failed records" />
-        <CounterCard
-          label="Attachments"
-          value={progress.attachment_count}
-          hint="preserved references"
-        />
-        <CounterCard
-          label="Extract"
-          value={progress.extraction_pending_count}
-          hint="pending graph extraction"
-        />
+      {actions && <div className="mt-8 flex flex-wrap items-center gap-x-7 gap-y-2">{actions}</div>}
+
+      <div className="mt-12 flex flex-col gap-1">
+        {status.errors.length > 0 && (
+          <Disclosure label="what failed">
+            <Records items={status.errors} />
+          </Disclosure>
+        )}
+        {status.skipped_records.length > 0 && (
+          <Disclosure label="what was left out">
+            <Records items={status.skipped_records} />
+          </Disclosure>
+        )}
+        <Disclosure label="details">
+          <Facts
+            rows={[
+              { label: 'kind', value: importTitle(status.adapter_name) },
+              {
+                label: 'read by',
+                value: [status.adapter_name, status.adapter_version].filter(Boolean).join(' '),
+                mono: true,
+              },
+              { label: 'place', value: status.source_identity, mono: true },
+              { label: 'version', value: status.source_version, mono: true },
+              { label: 'scope key', value: status.target_scope_key, mono: true },
+              { label: 'privacy', value: status.privacy_class },
+              {
+                label: 'attachments kept',
+                value:
+                  status.progress.attachment_count > 0 &&
+                  status.progress.attachment_count.toLocaleString('en-US'),
+              },
+              { label: 'started', value: formatDateTime(status.created_at) },
+              { label: 'last news', value: <RelativeTime iso={status.updated_at} /> },
+              {
+                label: 'finished',
+                value: status.completed_at && formatDateTime(status.completed_at),
+              },
+              { label: 'import ID', value: status.import_id, mono: true },
+              {
+                label: 'repeats',
+                value: status.duplicate_dedupe_keys.slice(0, SHOWN).join(', '),
+                mono: true,
+              },
+              {
+                label: 'notes made',
+                value: status.raw_memory_ids.length > 0 && (
+                  <span className="flex flex-col items-start gap-1">
+                    {status.raw_memory_ids.slice(0, SHOWN).map(id => (
+                      <Link
+                        key={id}
+                        href={`/memory/sources/${encodeURIComponent(id)}`}
+                        className="font-mono text-sm underline underline-offset-4 hover:text-sc-fg-primary"
+                      >
+                        {id}
+                      </Link>
+                    ))}
+                    {status.raw_memory_ids.length > SHOWN && (
+                      <span>
+                        and {(status.raw_memory_ids.length - SHOWN).toLocaleString('en-US')} more
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </Disclosure>
       </div>
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        <div className="space-y-2">
-          <DetailRow label="Import Id">
-            <code className="break-all text-xs text-sc-cyan">{status.import_id}</code>
-          </DetailRow>
-          <DetailRow label="Adapter">
-            {status.adapter_name}
-            {status.adapter_version ? ` ${status.adapter_version}` : ''}
-          </DetailRow>
-          <DetailRow label="Target Scope">
-            {status.target_memory_scope ?? 'private'}
-            {status.target_scope_key ? ` · ${status.target_scope_key}` : ''}
-          </DetailRow>
-          <DetailRow label="Source Version">{status.source_version ?? 'unversioned'}</DetailRow>
-        </div>
-        <div className="space-y-2">
-          <DetailRow label="Created">{formatDateTime(status.created_at)}</DetailRow>
-          <DetailRow label="Updated">{formatDistanceToNow(status.updated_at)}</DetailRow>
-          <DetailRow label="Completed">
-            {status.completed_at ? formatDateTime(status.completed_at) : 'not completed'}
-          </DetailRow>
-          <DetailRow label="Privacy">{status.privacy_class ?? 'default'}</DetailRow>
-        </div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg bg-sc-bg-highlight p-4">
-          <h3 className="text-sm font-semibold text-sc-fg-primary">Raw Memory Records</h3>
-          {status.raw_memory_ids.length === 0 ? (
-            <p className="mt-3 text-sm text-sc-fg-muted">No raw records have been published yet</p>
-          ) : (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {status.raw_memory_ids.slice(0, 18).map(id => (
-                <Link
-                  key={id}
-                  href={`/memory/sources/${encodeURIComponent(id)}`}
-                  title={id}
-                  className="rounded bg-fill-cyan px-2 py-1 font-mono text-xs text-fill-ink transition-colors"
-                >
-                  {id.length > 16 ? `…${id.slice(-12)}` : id}
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-lg bg-sc-bg-highlight p-4">
-          <h3 className="text-sm font-semibold text-sc-fg-primary">Dedupe Keys</h3>
-          {status.duplicate_dedupe_keys.length === 0 ? (
-            <p className="mt-3 text-sm text-sc-fg-muted">No duplicate records reported</p>
-          ) : (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {status.duplicate_dedupe_keys.slice(0, 18).map(key => (
-                <code key={key} className="rounded bg-fill-yellow px-2 py-1 text-xs text-fill-ink">
-                  {key}
-                </code>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg bg-sc-bg-highlight p-4">
-          <h3 className="text-sm font-semibold text-sc-fg-primary">Skipped Records</h3>
-          <div className="mt-3">
-            <ObjectRows items={status.skipped_records} emptyLabel="No skipped records reported" />
-          </div>
-        </section>
-
-        <section className="rounded-lg bg-sc-bg-highlight p-4">
-          <h3 className="text-sm font-semibold text-sc-fg-primary">Errors</h3>
-          <div className="mt-3">
-            <ObjectRows items={status.errors} emptyLabel="No import errors reported" />
-          </div>
-        </section>
-      </div>
-    </section>
+    </div>
   );
 }

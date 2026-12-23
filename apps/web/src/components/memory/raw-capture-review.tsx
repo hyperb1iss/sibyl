@@ -1,708 +1,377 @@
 'use client';
 
-import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSetBreadcrumb } from '@/components/layout/breadcrumb';
-import { PageHeader } from '@/components/layout/page-header';
-import { EntityBadge } from '@/components/ui/badge';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCaptureMemory } from '@/components/layout/capture-memory-context';
+import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
-import { EnhancedEmptyState, ErrorState } from '@/components/ui/empty-state';
-import {
-  Calendar,
-  Command,
-  ExternalLink,
-  FileText,
-  Hash,
-  type IconComponent,
-  LayoutDashboard,
-  Search,
-  User,
-} from '@/components/ui/icons';
+import { ErrorState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { LoadingState } from '@/components/ui/spinner';
-import { formatDateTime, formatDistanceToNow } from '@/lib/constants/formatting';
+import type { RawCaptureSummary } from '@/lib/api/memory';
+import { getEntityColorVar, getEntityFill } from '@/lib/constants/entities';
 import { useRawCapture, useRawCaptures } from '@/lib/hooks/memory';
+import { CaptureArticle } from './capture-article';
+import {
+  type CaptureFilterState,
+  CaptureFilters,
+  type LinkFilter,
+  type StateFilter,
+} from './capture-filters';
+import { captureHeadline } from './capture-headline';
+import { CapturesSkeleton } from './captures-skeleton';
+import { captureKind, captureLabel, utcTime } from './memory-words';
+import { usePeople, useProjectNames } from './use-people';
 
 const MAX_CAPTURE_RESULTS = 200;
-const DEFAULT_TITLE = 'Memory Captures';
-const DEFAULT_DESCRIPTION = 'Inspect saved captures and graph links whenever you need to';
-type LinkFilter = 'all' | 'linked' | 'unlinked';
-type ReviewFilter = 'all' | 'pending' | 'deferred' | 'archived';
+const PAGER =
+  'min-h-14 flex-1 bg-sc-bg-elevated px-5.5 text-lg font-semibold transition-colors duration-100 enabled:hover:bg-sc-bg-surface disabled:text-sc-fg-subtle';
 
-interface BreadcrumbItem {
-  label: string;
-  href?: string;
-  icon?: IconComponent;
-}
-
-interface RawCaptureReviewProps {
-  basePath?: string;
-  breadcrumbItems?: BreadcrumbItem[];
-  title?: string;
-  description?: string;
-}
-
-function titleCase(value: string): string {
-  return value
-    .split(/[_\-\s]+/)
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function surfaceLabel(surface: string | null): string {
-  if (!surface) {
-    return 'Unknown';
-  }
-
-  if (surface === 'cli') {
-    return 'CLI';
-  }
-
-  return titleCase(surface);
-}
-
-function SurfaceBadge({ surface }: { surface: string | null }) {
-  const Icon = surface === 'dashboard' ? LayoutDashboard : surface === 'cli' ? Command : FileText;
-
-  return (
-    <span className="inline-flex items-center gap-1 rounded bg-fill-cyan px-2 py-0.5 text-xs font-medium text-fill-ink">
-      <Icon width={12} height={12} />
-      {surfaceLabel(surface)}
-    </span>
-  );
-}
-
-function captureListMeta(capturesCount: number, filteredCount: number, hasMore: boolean): string {
-  const countLabel =
-    filteredCount === capturesCount
-      ? `${capturesCount} captures`
-      : `${filteredCount} of ${capturesCount} captures`;
-
-  return hasMore ? `${countLabel} | newest ${MAX_CAPTURE_RESULTS}` : countLabel;
-}
-
-function normalizeLinkFilter(value: string | null): LinkFilter {
+function linkFilterFrom(value: string | null): LinkFilter {
   return value === 'linked' || value === 'unlinked' ? value : 'all';
 }
 
-function normalizeReviewFilter(value: string | null): ReviewFilter {
-  if (value === 'pending' || value === 'deferred' || value === 'archived') {
-    return value;
-  }
-
-  return 'all';
+function stateFilterFrom(value: string | null): StateFilter {
+  return value === 'pending' || value === 'deferred' || value === 'archived' ? value : 'all';
 }
 
-function reviewStateLabel(value: ReviewFilter | 'pending' | 'deferred' | 'archived'): string {
-  if (value === 'all') return 'All states';
-  if (value === 'pending') return 'Stored';
-  return titleCase(value);
+function matchesWords(capture: RawCaptureSummary, query: string): boolean {
+  if (!query) return true;
+  return [
+    capture.title,
+    capture.entity_type,
+    captureLabel(capture),
+    capture.entity_id ?? '',
+    capture.tags.join(' '),
+    JSON.stringify(capture.metadata),
+  ].some(text => text.toLowerCase().includes(query));
 }
 
-export function RawCaptureReview({
-  basePath = '/memory/captures',
-  breadcrumbItems,
-  title = DEFAULT_TITLE,
-  description = DEFAULT_DESCRIPTION,
-}: RawCaptureReviewProps) {
-  // The shell already renders the breadcrumb trail; feed it instead of
-  // painting a second one above the page header.
-  useSetBreadcrumb(breadcrumbItems);
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const initialLinkFilter = normalizeLinkFilter(searchParams.get('link'));
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [surfaceFilter, setSurfaceFilter] = useState('all');
-  const [typeFilter, setTypeFilter] = useState('all');
-  const [linkFilter, setLinkFilter] = useState<LinkFilter>(initialLinkFilter);
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>(() =>
-    normalizeReviewFilter(searchParams.get('review'))
+function CaptureRow({
+  capture,
+  selected,
+  href,
+  onOpen,
+}: {
+  capture: RawCaptureSummary;
+  selected: boolean;
+  href: string;
+  onOpen: () => void;
+}) {
+  const kind = captureKind(capture);
+  return (
+    <a
+      id={`capture-${capture.id}`}
+      href={href}
+      aria-current={selected || undefined}
+      onClick={event => {
+        // Leave new tabs and windows to the browser.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onOpen();
+      }}
+      className={`flex min-h-20 items-center gap-4.5 px-5 py-3 -outline-offset-3 transition-colors duration-100 ${
+        selected
+          ? `${getEntityFill(kind)} max-lg:bg-sc-bg-elevated max-lg:text-sc-fg-primary`
+          : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`hex w-6 shrink-0 ${selected ? 'lg:bg-fill-ink!' : ''}`}
+        style={{ backgroundColor: getEntityColorVar(kind) }}
+      />
+      <span className="min-w-0">
+        <span className="line-clamp-2 text-lg leading-tight font-semibold font-wide text-pretty break-words">
+          {capture.title}
+        </span>
+        <span
+          className={`mt-0.5 block text-[0.9375rem] ${selected ? 'max-lg:text-sc-fg-muted' : 'text-sc-fg-muted'}`}
+        >
+          {captureLabel(capture)}, <RelativeTime iso={utcTime(capture.created_at)} />
+          {capture.review_state === 'archived' && ', archived'}
+          {capture.review_state === 'deferred' && ', put off'}
+        </span>
+      </span>
+    </a>
   );
+}
 
+/** Every raw note that came in: a list on the left, the exact words on the right. */
+export function RawCaptureReview() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const { openCaptureMemory } = useCaptureMemory();
+  const filtersId = useId();
+  const people = usePeople();
+  const projectNames = useProjectNames();
+
+  const [words, setWords] = useState('');
+  const [surface, setSurface] = useState('all');
+  const [kind, setKind] = useState('all');
+  const link = linkFilterFrom(searchParams.get('link'));
+  const state = stateFilterFrom(searchParams.get('review'));
+  const activeFilters = [link, state, surface, kind].filter(value => value !== 'all').length;
+  const [filtersOpen, setFiltersOpen] = useState(activeFilters > 0);
+
+  // The choices to filter by come from the whole list, so picking one does not
+  // make the others disappear.
+  const everything = useRawCaptures({ limit: MAX_CAPTURE_RESULTS });
   const { data, isLoading, error } = useRawCaptures({
     limit: MAX_CAPTURE_RESULTS,
-    entity_type: typeFilter === 'all' ? undefined : typeFilter,
-    capture_surface: surfaceFilter === 'all' ? undefined : surfaceFilter,
+    ...(kind === 'all' ? {} : { entity_type: kind }),
+    ...(surface === 'all' ? {} : { capture_surface: surface }),
   });
 
-  const captures = data?.captures ?? [];
-  const surfaceOptions = useMemo(
+  const allCaptures = everything.data?.captures;
+  const surfaces = useMemo(
     () =>
-      Array.from(
-        new Set(
-          captures
-            .map(capture => capture.capture_surface)
-            .filter((surface): surface is string => Boolean(surface))
-        )
-      ).sort(),
-    [captures]
+      [...new Set((allCaptures ?? []).map(capture => capture.capture_surface))]
+        .filter((value): value is string => Boolean(value))
+        .sort(),
+    [allCaptures]
   );
-  const typeOptions = useMemo(
-    () => Array.from(new Set(captures.map(capture => capture.entity_type))).sort(),
-    [captures]
+  const kinds = useMemo(
+    () => [...new Set((allCaptures ?? []).map(capture => capture.entity_type))].sort(),
+    [allCaptures]
   );
 
-  const filteredCaptures = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return captures.filter(capture => {
-      if (linkFilter === 'linked' && !capture.entity_id) {
-        return false;
-      }
-      if (linkFilter === 'unlinked' && capture.entity_id) {
-        return false;
-      }
-      if (reviewFilter !== 'all' && capture.review_state !== reviewFilter) {
-        return false;
-      }
-      if (!query) {
-        return true;
-      }
+  const captures = data?.captures;
+  const query = words.trim().toLowerCase();
+  const shown = useMemo(
+    () =>
+      (captures ?? []).filter(
+        capture =>
+          (link === 'all' || (link === 'linked') === Boolean(capture.entity_id)) &&
+          (state === 'all' || capture.review_state === state) &&
+          matchesWords(capture, query)
+      ),
+    [captures, link, state, query]
+  );
+  const narrowed = activeFilters > 0 || query !== '';
 
-      const tags = capture.tags.join(' ').toLowerCase();
-      const metadata = JSON.stringify(capture.metadata).toLowerCase();
-      return (
-        capture.title.toLowerCase().includes(query) ||
-        capture.entity_type.toLowerCase().includes(query) ||
-        capture.entity_id?.toLowerCase().includes(query) ||
-        tags.includes(query) ||
-        metadata.includes(query)
-      );
-    });
-  }, [captures, linkFilter, reviewFilter, searchQuery]);
+  const pickedId = searchParams.get('id');
+  const pickedIsShown = shown.some(({ id }) => id === pickedId);
+  // A link can point at a note older than the list reaches. That one opens on
+  // its own; one the filters hide gives way to the first they let through.
+  const pickedIsHidden =
+    !pickedIsShown &&
+    [...(captures ?? []), ...(allCaptures ?? [])].some(({ id }) => id === pickedId);
+  const selectedId = pickedId && !pickedIsHidden ? pickedId : (shown[0]?.id ?? '');
+  const position = shown.findIndex(({ id }) => id === selectedId);
 
-  const requestedCaptureId = searchParams.get('id');
-  const activeCaptureId = useMemo(() => {
-    if (requestedCaptureId && filteredCaptures.some(capture => capture.id === requestedCaptureId)) {
-      return requestedCaptureId;
-    }
-
-    return filteredCaptures[0]?.id ?? '';
-  }, [filteredCaptures, requestedCaptureId]);
-  const activeCaptureIndex = filteredCaptures.findIndex(capture => capture.id === activeCaptureId);
-  const previousCaptureId =
-    activeCaptureIndex > 0 ? filteredCaptures[activeCaptureIndex - 1]?.id : '';
-  const nextCaptureId =
-    activeCaptureIndex >= 0 && activeCaptureIndex < filteredCaptures.length - 1
-      ? filteredCaptures[activeCaptureIndex + 1]?.id
-      : '';
-
-  const {
-    data: selectedCapture,
-    isLoading: isCaptureLoading,
-    error: captureError,
-  } = useRawCapture(activeCaptureId, {
-    enabled: Boolean(activeCaptureId),
+  const { data: capture, error: openError } = useRawCapture(selectedId, {
+    enabled: Boolean(selectedId),
   });
 
-  const replaceCaptureParams = useCallback(
-    (updates: Record<string, string | null>) => {
-      const params = new URLSearchParams(searchParams.toString());
-      for (const [key, value] of Object.entries(updates)) {
-        if (value) {
-          params.set(key, value);
-        } else {
-          params.delete(key);
-        }
+  const hrefWith = useCallback(
+    (changes: Record<string, string | null>) => {
+      const params = new URLSearchParams(searchParams);
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) params.set(key, value);
+        else params.delete(key);
       }
-      const nextUrl = params.toString() ? `${basePath}?${params.toString()}` : basePath;
-      router.replace(nextUrl, { scroll: false });
+      const next = params.toString();
+      return next ? `${pathname}?${next}` : pathname;
     },
-    [basePath, router, searchParams]
+    [pathname, searchParams]
   );
-
-  const updateSelection = useCallback(
-    (captureId: string | null) => {
-      replaceCaptureParams({ id: captureId });
-    },
-    [replaceCaptureParams]
-  );
-
-  const clearFilters = useCallback(() => {
-    setSearchQuery('');
-    setSurfaceFilter('all');
-    setTypeFilter('all');
-    setLinkFilter('all');
-    setReviewFilter('all');
-    replaceCaptureParams({ link: null, review: null });
-  }, [replaceCaptureParams]);
-
-  const updateLinkFilter = useCallback(
-    (next: LinkFilter) => {
-      setLinkFilter(next);
-      replaceCaptureParams({
-        link: next === 'all' ? null : next,
-      });
-    },
-    [replaceCaptureParams]
-  );
-
-  const updateReviewFilter = useCallback(
-    (next: ReviewFilter) => {
-      setReviewFilter(next);
-      replaceCaptureParams({ review: next === 'all' ? null : next });
-    },
-    [replaceCaptureParams]
-  );
+  const open = (id: string | null) => window.history.pushState(null, '', hrefWith({ id }));
 
   useEffect(() => {
-    if (!requestedCaptureId || requestedCaptureId === activeCaptureId) {
-      return;
+    if (pickedIsHidden && captures) {
+      window.history.replaceState(null, '', hrefWith({ id: shown[0]?.id ?? null }));
     }
+  }, [captures, hrefWith, pickedIsHidden, shown]);
 
-    updateSelection(activeCaptureId || null);
-  }, [activeCaptureId, requestedCaptureId, updateSelection]);
+  const changeFilters = (changes: Partial<CaptureFilterState>) => {
+    if (changes.surface !== undefined) setSurface(changes.surface);
+    if (changes.kind !== undefined) setKind(changes.kind);
+    if (changes.link !== undefined || changes.state !== undefined) {
+      const nextLink = changes.link ?? link;
+      const nextState = changes.state ?? state;
+      window.history.replaceState(
+        null,
+        '',
+        hrefWith({
+          link: nextLink === 'all' ? null : nextLink,
+          review: nextState === 'all' ? null : nextState,
+        })
+      );
+    }
+  };
+  const clearFilters = () => {
+    setWords('');
+    changeFilters({ link: 'all', state: 'all', surface: 'all', kind: 'all' });
+  };
 
+  const pageRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLDivElement>(null);
+  const lastPicked = useRef(pickedId);
+  // Opening a note starts at its top. Where the list and the note take turns
+  // on screen, going back returns to the row it was opened from.
   useEffect(() => {
-    const next = normalizeLinkFilter(searchParams.get('link'));
-    setLinkFilter(current => (current === next ? current : next));
-  }, [searchParams]);
+    if (lastPicked.current === pickedId) return;
+    const from = lastPicked.current;
+    lastPicked.current = pickedId;
+    articleRef.current?.scrollTo?.({ top: 0 });
+    if (window.matchMedia?.('(min-width: 1024px)').matches) return;
+    if (pickedId) pageRef.current?.scrollIntoView?.();
+    else document.getElementById(`capture-${from}`)?.scrollIntoView?.({ block: 'center' });
+  }, [pickedId]);
 
-  useEffect(() => {
-    const nextReview = normalizeReviewFilter(searchParams.get('review'));
-    setReviewFilter(current => (current === nextReview ? current : nextReview));
-  }, [searchParams]);
+  if (error) return <ErrorState title="Couldn't load the notes" message={error.message} />;
+  if (isLoading && !captures) return <CapturesSkeleton />;
 
-  const stats = useMemo(() => {
-    return {
-      total: captures.length,
-      surfaces: new Set(captures.map(capture => capture.capture_surface).filter(Boolean)).size,
-      linked: captures.filter(capture => capture.entity_id).length,
-      unlinked: captures.filter(capture => !capture.entity_id).length,
-      deferred: captures.filter(capture => capture.review_state === 'deferred').length,
-      archived: captures.filter(capture => capture.review_state === 'archived').length,
-    };
-  }, [captures]);
-
-  if (error) {
+  if (allCaptures?.length === 0 && !pickedId) {
     return (
-      <div className="space-y-4">
-        <PageHeader title={title} description={description} />
-        <ErrorState
-          title="Failed to load captures"
-          message={error instanceof Error ? error.message : 'Unknown error'}
-        />
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <PageHeader title={title} description={description} />
-        <LoadingState message="Loading captures..." />
-      </div>
-    );
-  }
-
-  if (captures.length === 0) {
-    return (
-      <div className="space-y-4">
-        <PageHeader title={title} description={description} />
-        <EnhancedEmptyState
-          icon={<FileText width={40} height={40} className="text-sc-cyan" />}
-          title="No raw captures yet"
-          description="Quick captures will appear here verbatim so you can audit what Sibyl kept before graph compression."
-          actions={[{ label: 'Browse Entities', href: '/entities', variant: 'secondary' }]}
-        />
+      <div className="bg-sc-bg-elevated px-6.5 py-12">
+        <h1 className="text-title">no raw notes yet.</h1>
+        <p className="mt-2 max-w-[34em] text-lg text-sc-fg-muted">
+          When you or an agent saves something, the exact words land here before Sibyl turns them
+          into memories.
+        </p>
+        <Button className="mt-5" onClick={() => openCaptureMemory('memory')}>
+          save a memory
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <PageHeader
-        title={title}
-        description={description}
-        meta={captureListMeta(captures.length, filteredCaptures.length, Boolean(data?.has_more))}
-      />
-
-      {data?.has_more && (
-        <div className="rounded-xl bg-fill-yellow px-4 py-3 text-sm text-fill-ink">
-          Showing the newest {MAX_CAPTURE_RESULTS} captures right now. Older entries are still
-          available through the API and CLI.
+    <div ref={pageRef}>
+      <div className={pickedId ? 'hidden lg:block' : ''}>
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
+          <div>
+            <h1 className="text-display">
+              {captureHeadline({
+                total: allCaptures?.length,
+                more: everything.data?.has_more ?? false,
+                shown: narrowed ? shown.length : undefined,
+              })}
+            </h1>
+            <p className="mt-4 max-w-[36em] text-lg text-sc-fg-muted">
+              A raw note is exactly what someone or something said, before Sibyl turns it into
+              memories. None of them need you: look when you want to.
+            </p>
+          </div>
+          <div className="flex w-full items-stretch gap-1 md:w-auto">
+            <div className="min-w-0 flex-1 md:w-72 md:flex-none">
+              <Input
+                type="search"
+                value={words}
+                onChange={event => setWords(event.target.value)}
+                placeholder="find a note"
+                aria-label="Find a note"
+                className="min-h-13 text-lg"
+              />
+            </div>
+            <button
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls={filtersId}
+              onClick={() => setFiltersOpen(value => !value)}
+              className={`px-4.5 text-lg font-semibold transition-colors duration-100 ${
+                activeFilters > 0
+                  ? 'bg-fill-magenta text-fill-ink hover:bg-fill-magenta-bright'
+                  : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+              }`}
+            >
+              {activeFilters > 0 ? `filter (${activeFilters})` : 'filter'}
+            </button>
+          </div>
         </div>
-      )}
-
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-xl bg-sc-bg-elevated p-4">
-          <p className="text-xs text-sc-fg-subtle">Raw Captures</p>
-          <p className="mt-2 text-2xl font-semibold text-sc-fg-primary">{stats.total}</p>
-          <p className="mt-1 text-sm text-sc-fg-muted">Verbatim quick-capture snapshots</p>
-        </div>
-        <div className="rounded-xl bg-sc-bg-elevated p-4">
-          <p className="text-xs text-sc-fg-subtle">Unlinked</p>
-          <p className="mt-2 text-2xl font-semibold text-sc-fg-primary">{stats.unlinked}</p>
-          <p className="mt-1 text-sm text-sc-fg-muted">Saved captures without graph links</p>
-        </div>
-        <div className="rounded-xl bg-sc-bg-elevated p-4">
-          <p className="text-xs text-sc-fg-subtle">Linked Entities</p>
-          <p className="mt-2 text-2xl font-semibold text-sc-fg-primary">{stats.linked}</p>
-          <p className="mt-1 text-sm text-sc-fg-muted">Captures already attached to graph memory</p>
-        </div>
+        {filtersOpen && (
+          <CaptureFilters
+            id={filtersId}
+            filters={{ link, state, surface, kind }}
+            surfaces={surfaces}
+            kinds={kinds}
+            onChange={changeFilters}
+          />
+        )}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
-        <section className="space-y-3 rounded-xl bg-sc-bg-elevated p-4">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap gap-2">
-              {[
-                { value: 'all', label: 'All', count: captures.length },
-                { value: 'linked', label: 'Linked', count: stats.linked },
-                { value: 'unlinked', label: 'Unlinked', count: stats.unlinked },
-              ].map(option => {
-                const active = linkFilter === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => updateLinkFilter(option.value as LinkFilter)}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-fill-magenta text-fill-ink'
-                        : 'bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
-                    }`}
-                  >
-                    <span>{option.label}</span>
-                    <span className="bg-sc-bg-highlight px-1.5 py-0.5 text-xs">{option.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {[
-                { value: 'all', label: 'All states', count: captures.length },
-                {
-                  value: 'pending',
-                  label: 'Stored',
-                  count: captures.length - stats.deferred - stats.archived,
-                },
-                { value: 'deferred', label: 'Deferred', count: stats.deferred },
-                { value: 'archived', label: 'Archived', count: stats.archived },
-              ].map(option => {
-                const active = reviewFilter === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => updateReviewFilter(option.value as ReviewFilter)}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-fill-cyan text-fill-ink'
-                        : 'bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
-                    }`}
-                  >
-                    <span>{option.label}</span>
-                    <span className="bg-sc-bg-highlight px-1.5 py-0.5 text-xs">{option.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <Input
-              type="text"
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
-              placeholder="Search titles, tags, metadata..."
-              icon={<Search width={16} height={16} />}
+      <div className="flex items-start gap-1">
+        <nav
+          aria-label="Raw notes"
+          className={`min-w-0 flex-[1_1_0] flex-col gap-1 ${pickedId ? 'hidden lg:flex' : 'flex'}`}
+        >
+          {shown.map(item => (
+            <CaptureRow
+              key={item.id}
+              capture={item}
+              selected={item.id === selectedId}
+              href={hrefWith({ id: item.id })}
+              onOpen={() => open(item.id)}
             />
-
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Select value={surfaceFilter} onValueChange={setSurfaceFilter}>
-                <SelectTrigger>
-                  <SelectValue placeholder="All surfaces" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All surfaces</SelectItem>
-                  {surfaceOptions.map(surface => (
-                    <SelectItem key={surface} value={surface}>
-                      {surfaceLabel(surface)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger>
-                  <SelectValue placeholder="All entity types" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All entity types</SelectItem>
-                  {typeOptions.map(entityType => (
-                    <SelectItem key={entityType} value={entityType}>
-                      {titleCase(entityType)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {(searchQuery ||
-              surfaceFilter !== 'all' ||
-              typeFilter !== 'all' ||
-              linkFilter !== 'all') && (
-              <div className="flex justify-end">
-                <Button variant="ghost" size="sm" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {filteredCaptures.length === 0 ? (
-            <EnhancedEmptyState
-              icon={<FileText width={40} height={40} className="text-sc-yellow" />}
-              title="No captures match"
-              description="Try a different search term or reset your filters to widen the list."
-              variant="filtered"
-              actions={[{ label: 'Clear filters', onClick: clearFilters }]}
-            />
-          ) : (
-            <div className="space-y-3">
-              {filteredCaptures.map(capture => {
-                const isActive = capture.id === activeCaptureId;
-                return (
-                  <button
-                    key={capture.id}
-                    type="button"
-                    aria-label={`Select capture ${capture.title}`}
-                    onClick={() => updateSelection(capture.id)}
-                    className={`w-full rounded-xl p-4 text-left transition-all duration-200 ${
-                      isActive ? 'bg-sc-bg-highlight' : 'bg-sc-bg-highlight hover:bg-sc-bg-surface'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h2 className="truncate text-sm font-semibold text-sc-fg-primary">
-                          {capture.title}
-                        </h2>
-                        <p className="mt-1 text-xs text-sc-fg-muted">
-                          {formatDistanceToNow(capture.created_at)}
-                        </p>
-                      </div>
-                      <SurfaceBadge surface={capture.capture_surface} />
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <EntityBadge type={capture.entity_type} />
-                      {!capture.entity_id && (
-                        <span className="rounded bg-fill-yellow px-2 py-0.5 text-xs font-medium text-fill-ink">
-                          Unlinked
-                        </span>
-                      )}
-                      {capture.review_state !== 'pending' && (
-                        <span className="rounded bg-fill-cyan px-2 py-0.5 text-xs font-medium text-fill-ink">
-                          {reviewStateLabel(capture.review_state)}
-                        </span>
-                      )}
-                      {capture.tags.slice(0, 3).map(tag => (
-                        <span
-                          key={`${capture.id}-${tag}`}
-                          className="rounded bg-sc-bg-highlight px-2 py-0.5 text-xs text-sc-fg-muted"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-
-                    {capture.entity_id && (
-                      <div className="mt-3 inline-flex items-center gap-1.5 text-xs text-sc-fg-subtle">
-                        <Hash width={12} height={12} />
-                        <span className="truncate">{capture.entity_id}</span>
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
+          ))}
+          {shown.length === 0 && (
+            <div className="bg-sc-bg-elevated px-5.5 py-8">
+              <p className="text-2xl font-bold font-wide">nothing matches that.</p>
+              <Button variant="secondary" className="mt-4" onClick={clearFilters}>
+                show every note
+              </Button>
             </div>
           )}
-        </section>
+          {data?.has_more && (
+            <p className="bg-sc-bg-elevated px-5.5 py-4 text-sc-fg-muted">
+              These are the newest {MAX_CAPTURE_RESULTS}. Ask an agent to recall anything older.
+            </p>
+          )}
+        </nav>
 
-        <section className="rounded-xl bg-sc-bg-elevated p-4">
-          {!activeCaptureId ? (
-            <EnhancedEmptyState
-              icon={<FileText width={40} height={40} className="text-sc-fg-subtle" />}
-              title="Pick a capture"
-              description="Select a capture to inspect the exact saved content."
-            />
-          ) : isCaptureLoading ? (
-            <LoadingState message="Loading raw capture..." />
-          ) : captureError ? (
-            <ErrorState
-              title="Failed to load capture"
-              message={captureError instanceof Error ? captureError.message : 'Unknown error'}
-            />
-          ) : !selectedCapture ? (
-            <EnhancedEmptyState
-              icon={<FileText width={40} height={40} className="text-sc-fg-subtle" />}
-              title="Capture not found"
-              description="This capture may have been removed or is outside the current filter view."
+        <div
+          ref={articleRef}
+          className={`min-w-0 flex-[1.7_1_0] lg:sticky lg:top-0 lg:max-h-dvh lg:min-h-120 lg:overflow-y-auto ${
+            pickedId ? '' : 'hidden lg:block'
+          }`}
+        >
+          {pickedId && (
+            <button
+              type="button"
+              onClick={() => open(null)}
+              className="mb-1 flex min-h-13 w-full items-center bg-sc-bg-elevated px-5 text-lg font-semibold lg:hidden"
+            >
+              all notes
+            </button>
+          )}
+          {capture && capture.id === selectedId ? (
+            <CaptureArticle
+              key={capture.id}
+              capture={capture}
+              authorName={people.get(capture.created_by_user_id ?? '')?.name}
+              projectName={projectNames.get(capture.project_id ?? '')}
             />
           ) : (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-3 rounded-xl bg-sc-bg-highlight p-4">
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <p className="text-xs text-sc-fg-subtle">
-                      {linkFilter === 'unlinked'
-                        ? 'Unlinked Captures'
-                        : linkFilter === 'linked'
-                          ? 'Linked Captures'
-                          : 'Capture Details'}
-                    </p>
-                    <p className="mt-1 text-sm text-sc-fg-muted">
-                      Viewing {activeCaptureIndex + 1} of {filteredCaptures.length}
-                      {linkFilter === 'unlinked'
-                        ? ` | ${stats.unlinked} captures have no graph link`
-                        : ''}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!previousCaptureId}
-                      onClick={() => updateSelection(previousCaptureId || null)}
-                    >
-                      Previous
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!nextCaptureId}
-                      onClick={() => updateSelection(nextCaptureId || null)}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-2 border-t-4 border-sc-bg-dark pt-3">
-                  <p className="text-sm text-sc-fg-muted">
-                    Inspection is optional. Captures are saved automatically; a missing graph link
-                    does not mean you need to review an entry.
-                  </p>
-                  <p className="text-xs text-sc-fg-subtle">
-                    {selectedCapture.metadata.autonomy_outcome === 'exception'
-                      ? 'Automation recorded an exception. Inspect the source for its current state.'
-                      : selectedCapture.metadata.autonomy_outcome === 'auto_promote'
-                        ? 'An automatic promotion decision was recorded. Inspect the source for its current state.'
-                        : selectedCapture.metadata.autonomy_outcome === 'skip'
-                          ? 'Automation skipped this capture.'
-                          : 'No automation outcome is recorded for this capture.'}
-                  </p>
-                  <Link
-                    href={`/memory/sources/${encodeURIComponent(selectedCapture.id)}`}
-                    className="inline-flex rounded text-sm font-medium text-sc-cyan hover:underline"
-                  >
-                    Inspect source or make a correction
-                  </Link>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-sc-bg-highlight p-5">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-xs text-sc-fg-subtle">Raw Capture</p>
-                    <h1 className="mt-2 text-2xl font-semibold text-sc-fg-primary">
-                      {selectedCapture.title}
-                    </h1>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <EntityBadge type={selectedCapture.entity_type} size="md" showIcon />
-                      <SurfaceBadge surface={selectedCapture.capture_surface} />
-                      {selectedCapture.review_state !== 'pending' && (
-                        <span className="rounded bg-fill-cyan px-2 py-0.5 text-xs font-medium text-fill-ink">
-                          {reviewStateLabel(selectedCapture.review_state)}
-                        </span>
-                      )}
-                      {selectedCapture.tags.map(tag => (
-                        <span
-                          key={`${selectedCapture.id}-${tag}`}
-                          className="rounded bg-sc-bg-surface px-2 py-0.5 text-xs text-sc-fg-muted"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-sc-bg-surface px-4 py-3 text-sm text-sc-fg-muted">
-                    <div className="flex items-center gap-2">
-                      <Calendar width={14} height={14} className="text-sc-cyan" />
-                      <span>{formatDateTime(selectedCapture.created_at)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl bg-sc-bg-highlight p-4">
-                  <p className="text-xs text-sc-fg-subtle">Capture Surface</p>
-                  <div className="mt-3">
-                    <SurfaceBadge surface={selectedCapture.capture_surface} />
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-sc-bg-highlight p-4">
-                  <p className="text-xs text-sc-fg-subtle">Linked Entity</p>
-                  <div className="mt-3 text-sm text-sc-fg-primary">
-                    {selectedCapture.entity_id ? (
-                      <Link
-                        href={`/entities/${selectedCapture.entity_id}`}
-                        className="inline-flex items-center gap-2 text-sc-cyan transition-colors hover:text-sc-fg-primary"
-                      >
-                        <ExternalLink width={14} height={14} />
-                        {selectedCapture.entity_id}
-                      </Link>
-                    ) : (
-                      <span className="text-sc-fg-muted">Not linked yet</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-sc-bg-highlight p-4">
-                  <p className="text-xs text-sc-fg-subtle">Created By</p>
-                  <div className="mt-3 inline-flex items-center gap-2 text-sm text-sc-fg-primary">
-                    <User width={14} height={14} className="text-sc-cyan" />
-                    <span>{selectedCapture.created_by_user_id ?? 'System or unknown user'}</span>
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-sc-bg-highlight p-4">
-                  <p className="text-xs text-sc-fg-subtle">Metadata Keys</p>
-                  <p className="mt-3 text-sm text-sc-fg-primary">
-                    {Object.keys(selectedCapture.metadata).length}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-sc-bg-highlight p-4">
-                <p className="text-xs text-sc-fg-subtle">Verbatim Content</p>
-                <pre className="mt-4 overflow-x-auto whitespace-pre-wrap break-words rounded-xl bg-sc-bg-dark p-4 font-mono text-sm leading-6 text-sc-fg-primary">
-                  {selectedCapture.raw_content || '(empty capture)'}
-                </pre>
-              </div>
-
-              <div className="rounded-xl bg-sc-bg-highlight p-4">
-                <p className="text-xs text-sc-fg-subtle">Original Metadata</p>
-                <pre className="mt-4 overflow-x-auto rounded-xl bg-sc-bg-surface p-4 font-mono text-xs leading-6 text-sc-fg-muted">
-                  {JSON.stringify(selectedCapture.metadata, null, 2)}
-                </pre>
-              </div>
+            <div className="flex min-h-80 items-center bg-sc-bg-elevated px-6.5 py-12 text-lg text-sc-fg-muted">
+              {openError
+                ? "That note isn't here any more."
+                : selectedId
+                  ? 'opening it…'
+                  : 'pick a note to read it.'}
             </div>
           )}
-        </section>
+          {position >= 0 && shown.length > 1 && (
+            <div className="mt-1 flex gap-1">
+              <button
+                type="button"
+                className={PAGER}
+                disabled={position === 0}
+                onClick={() => open(shown[position - 1].id)}
+              >
+                newer
+              </button>
+              <button
+                type="button"
+                className={PAGER}
+                disabled={position === shown.length - 1}
+                onClick={() => open(shown[position + 1].id)}
+              >
+                older
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

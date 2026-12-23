@@ -2,293 +2,137 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { useMemo } from 'react';
 import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelatedEntitiesSection } from '@/components/entities/related-entities-section';
-import { EntityBreadcrumb } from '@/components/layout/breadcrumb';
-import { EntityBadge } from '@/components/ui/badge';
-import { Button, ColorButton } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Input, Textarea } from '@/components/ui/input';
-import { Markdown } from '@/components/ui/markdown';
+import { usageSentence } from '@/components/entities/usage';
+import { useSetBreadcrumb } from '@/components/layout/breadcrumb';
+import { ARTICLE_INSET, Disclosure, Facts } from '@/components/memory/disclosure';
+import { MemoryArticle } from '@/components/memory/memory-article';
+import { usePeople, useProjectNames } from '@/components/memory/use-people';
+import { RelativeTime } from '@/components/net/net-primitives';
 import type { Entity } from '@/lib/api';
-import { getEntityColorVar } from '@/lib/constants/entities';
 import { formatDateTime } from '@/lib/constants/formatting';
-import { useDeleteEntity, useEntity, useUpdateEntity } from '@/lib/hooks';
+import { useEntity } from '@/lib/hooks';
 
-interface EntityDetailContentProps {
-  initialEntity: Entity;
-}
+/** The most connections the server hands over for one memory. */
+const ALL_CONNECTIONS = 50;
+const NO_CONNECTIONS: NonNullable<Entity['related']> = [];
 
-const TRAILING_ELLIPSIS = /(\.{3}|\u2026)\s*$/;
-
-/** True when the description adds nothing the content does not already say. */
-export function descriptionRepeatsContent(
-  description: string | null | undefined,
-  content: string | null | undefined
-): boolean {
-  const body = content?.trim() ?? '';
-  const preview = (description ?? '').trim().replace(TRAILING_ELLIPSIS, '').trim();
-  if (!body || !preview) return false;
-  return body === preview || body.startsWith(preview);
-}
-
-export function EntityDetailContent({ initialEntity }: EntityDetailContentProps) {
+export function EntityDetailContent({ initialEntity }: { initialEntity: Entity }) {
   const router = useRouter();
-  const entityId = initialEntity.id;
+  const { data: full } = useEntity(initialEntity.id, undefined, {
+    related_limit: ALL_CONNECTIONS,
+  });
+  const memory = full ?? initialEntity;
+  const metadata = memory.metadata ?? {};
+  const projectName = useProjectNames().get(String(metadata.project_id ?? ''));
+  const authorName = usePeople().get(String(metadata.created_by ?? ''))?.name;
 
-  // Hydrate from server data, then use client cache
-  const { data: entity } = useEntity(entityId, initialEntity);
-  const updateEntity = useUpdateEntity();
-  const deleteEntity = useDeleteEntity();
+  useSetBreadcrumb([
+    { label: 'Home', href: '/' },
+    { label: 'Memory', href: '/memory' },
+    { label: memory.name, isName: true },
+  ]);
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [editedName, setEditedName] = useState('');
-  const [editedDescription, setEditedDescription] = useState('');
-  const [editedContent, setEditedContent] = useState('');
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // The connections have a section of their own here, and the project is
+  // named at the top of the article.
+  const article = useMemo(() => ({ ...memory, related: NO_CONNECTIONS }), [memory]);
+  const connected = (memory.related ?? NO_CONNECTIONS).filter(
+    ({ id }) => id !== metadata.project_id
+  );
 
-  // Use entity from query (may be more up-to-date) or fall back to initial
-  const currentEntity = entity ?? initialEntity;
-  const color = getEntityColorVar(currentEntity.entity_type);
-
-  // Projected memories carry the same text in description and content, or a
-  // truncated preview of the content as the description. Painting both stacks
-  // the same paragraph twice, so collapse to one card when the description is
-  // the content or a prefix of it (edit mode keeps both fields addressable).
-  const showDescriptionCard =
-    isEditing || !descriptionRepeatsContent(currentEntity.description, currentEntity.content);
-
-  const handleStartEdit = () => {
-    setEditedName(currentEntity.name);
-    setEditedDescription(currentEntity.description || '');
-    setEditedContent(currentEntity.content || '');
-    setIsEditing(true);
-  };
-
-  const handleSave = async () => {
-    try {
-      await updateEntity.mutateAsync({
-        id: entityId,
-        updates: {
-          name: editedName,
-          description: editedDescription,
-          content: editedContent,
-        },
-      });
-      setIsEditing(false);
-      toast.success('Entity updated');
-    } catch (_err) {
-      toast.error('Failed to update entity');
-    }
-  };
-
-  const handleCancel = () => {
-    setIsEditing(false);
-  };
-
-  const handleDelete = async () => {
-    try {
-      await deleteEntity.mutateAsync(entityId);
-      toast.success('Entity deleted');
-      router.push('/entities');
-    } catch (_err) {
-      toast.error('Failed to delete entity');
-      setConfirmDeleteOpen(false);
-    }
-  };
+  const usage = usageSentence(metadata);
+  const lastRecalled =
+    typeof metadata.last_recalled_at === 'string' ? metadata.last_recalled_at : null;
+  const rawNoteId = typeof metadata.raw_memory_id === 'string' ? metadata.raw_memory_id : null;
+  const changed =
+    memory.updated_at &&
+    memory.created_at &&
+    Date.parse(memory.updated_at) - Date.parse(memory.created_at) > 60_000
+      ? memory.updated_at
+      : null;
+  const facts = [
+    {
+      label: 'used by agents',
+      value: usage && (
+        <>
+          {usage}
+          {lastRecalled && (
+            <>
+              , last <RelativeTime iso={lastRecalled} />
+            </>
+          )}
+        </>
+      ),
+    },
+    { label: 'last changed', value: changed && <RelativeTime iso={changed} /> },
+    { label: 'tags', value: memory.tags?.join(', ') },
+    {
+      label: 'about',
+      value: [memory.category, ...(memory.languages ?? [])].filter(Boolean).join(', '),
+    },
+    { label: 'from the file', value: memory.source_file, mono: true },
+    {
+      label: 'came from',
+      value: rawNoteId && (
+        <Link
+          href={`/memory/captures?id=${encodeURIComponent(rawNoteId)}`}
+          className="underline underline-offset-4 hover:text-sc-fg-primary"
+        >
+          the raw note
+        </Link>
+      ),
+    },
+  ];
+  const hasFacts = facts.some(({ value }) => Boolean(value));
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <EntityBreadcrumb entityType="entity" entityName={currentEntity.name} />
-
-      {/* Hero Header */}
-      <div
-        className="relative overflow-hidden rounded-xl"
-        style={{
-          background: `linear-gradient(135deg, color-mix(in oklch, ${color} 9%, transparent) 0%, var(--sc-bg-base) 50%, var(--sc-bg-base) 100%)`,
-          borderColor: `color-mix(in oklch, ${color} 25%, transparent)`,
-        }}
-      >
-        {/* Accent bar */}
-        <div className="absolute left-0 top-0 bottom-0 w-1.5" style={{ backgroundColor: color }} />
-
-        <div className="pl-5 pr-4 py-5">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1 min-w-0">
-              {/* Type Badge */}
-              <div className="flex items-center gap-3 mb-3">
-                <EntityBadge type={currentEntity.entity_type} size="md" showIcon />
-              </div>
-
-              {/* Title */}
-              {isEditing ? (
-                <Input
-                  type="text"
-                  value={editedName}
-                  onChange={e => setEditedName(e.target.value)}
-                  className="text-2xl font-bold"
-                />
-              ) : (
-                <h1 className="text-2xl font-bold text-sc-fg-primary">{currentEntity.name}</h1>
-              )}
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-2 shrink-0">
-              {isEditing ? (
-                <>
-                  <Button variant="secondary" onClick={handleCancel}>
-                    Cancel
-                  </Button>
-                  <ColorButton color="green" onClick={handleSave} disabled={updateEntity.isPending}>
-                    {updateEntity.isPending ? 'Saving...' : 'Save'}
-                  </ColorButton>
-                </>
-              ) : (
-                <>
-                  <Link href={`/graph?selected=${entityId}`}>
-                    <ColorButton color="purple" icon="⬡">
-                      View in Graph
-                    </ColorButton>
-                  </Link>
-                  <ColorButton color="cyan" onClick={handleStartEdit}>
-                    Edit
-                  </ColorButton>
-                  <ColorButton
-                    color="red"
-                    onClick={() => setConfirmDeleteOpen(true)}
-                    disabled={deleteEntity.isPending}
-                  >
-                    {deleteEntity.isPending ? 'Deleting...' : 'Delete'}
-                  </ColorButton>
-                </>
-              )}
-            </div>
+    <MemoryArticle
+      memory={article}
+      projectName={projectName}
+      authorName={authorName}
+      onDeleted={() => router.push('/entities')}
+    >
+      {hasFacts && (
+        <div className={`bg-sc-bg-elevated py-6 text-lg ${ARTICLE_INSET}`}>
+          <Facts rows={facts} />
+        </div>
+      )}
+      <Disclosure label="details" inset={ARTICLE_INSET}>
+        <Facts
+          rows={[
+            { label: 'ID', value: memory.id, mono: true },
+            { label: 'saved', value: memory.created_at && formatDateTime(memory.created_at) },
+            { label: 'changed', value: memory.updated_at && formatDateTime(memory.updated_at) },
+          ]}
+        />
+        {Object.keys(metadata).length > 0 && (
+          <div className="mt-8">
+            <h2 className="mb-3 text-xl font-bold font-wide">metadata</h2>
+            <MetadataFields metadata={metadata} />
           </div>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Content Section */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Description */}
-          {showDescriptionCard && (
-            <Card>
-              <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Description</h2>
-              {isEditing ? (
-                <Textarea
-                  value={editedDescription}
-                  onChange={e => setEditedDescription(e.target.value)}
-                  rows={3}
-                  placeholder="Enter description..."
-                />
-              ) : currentEntity.description ? (
-                <Markdown content={currentEntity.description} />
-              ) : (
-                <p className="text-sc-fg-muted italic">No description available</p>
-              )}
-            </Card>
-          )}
-
-          {/* Content */}
-          <Card>
-            <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Content</h2>
-            {isEditing ? (
-              <Textarea
-                value={editedContent}
-                onChange={e => setEditedContent(e.target.value)}
-                rows={12}
-                monospace
-                placeholder="Enter content..."
-              />
-            ) : currentEntity.content ? (
-              <Markdown content={currentEntity.content} />
-            ) : (
-              <p className="text-sc-fg-muted italic">No content available</p>
-            )}
-          </Card>
-        </div>
-
-        {/* Metadata Sidebar */}
-        <div className="space-y-6">
-          {/* Details */}
-          <Card>
-            <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Details</h2>
-            <dl className="space-y-3">
-              <div>
-                <dt className="text-xs text-sc-fg-subtle">ID</dt>
-                <dd className="text-sc-fg-muted font-mono text-sm mt-1 break-all">
-                  {currentEntity.id}
-                </dd>
-              </div>
-              {currentEntity.source_file && (
-                <div>
-                  <dt className="text-xs text-sc-fg-subtle">Source File</dt>
-                  <dd className="text-sc-fg-muted font-mono text-sm mt-1 break-all">
-                    {currentEntity.source_file}
-                  </dd>
-                </div>
-              )}
-              {currentEntity.created_at && (
-                <div>
-                  <dt className="text-xs text-sc-fg-subtle">Created</dt>
-                  <dd className="text-sc-fg-muted text-sm mt-1">
-                    {formatDateTime(currentEntity.created_at)}
-                  </dd>
-                </div>
-              )}
-              {currentEntity.updated_at && (
-                <div>
-                  <dt className="text-xs text-sc-fg-subtle">Updated</dt>
-                  <dd className="text-sc-fg-muted text-sm mt-1">
-                    {formatDateTime(currentEntity.updated_at)}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </Card>
-
-          {/* Related Entities */}
-          <Card id="related">
-            {currentEntity.related && currentEntity.related.length > 0 ? (
-              <RelatedEntitiesSection
-                entityId={currentEntity.id}
-                entityName={currentEntity.name}
-                entityType={currentEntity.entity_type}
-                related={currentEntity.related}
-              />
-            ) : (
-              <>
-                <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Related</h2>
-                <p className="text-sc-fg-muted text-sm italic">No related entities found</p>
-              </>
-            )}
-          </Card>
-
-          {/* Metadata */}
-          {currentEntity.metadata && Object.keys(currentEntity.metadata).length > 0 && (
-            <Card>
-              <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Metadata</h2>
-              <MetadataFields metadata={currentEntity.metadata} />
-            </Card>
-          )}
-        </div>
-      </div>
-
-      <ConfirmDialog
-        open={confirmDeleteOpen}
-        onOpenChange={setConfirmDeleteOpen}
-        title="Delete entity?"
-        description="This removes the entity from your knowledge graph. This action cannot be undone."
-        confirmLabel="Delete"
-        variant="danger"
-        loading={deleteEntity.isPending}
-        onConfirm={handleDelete}
-      />
-    </div>
+        )}
+      </Disclosure>
+      <section id="related" className="mt-12 scroll-mt-6">
+        {connected.length > 0 ? (
+          <RelatedEntitiesSection
+            entityId={memory.id}
+            entityName={memory.name}
+            entityType={memory.entity_type}
+            related={connected}
+            maxItems={ALL_CONNECTIONS}
+            graphLink={connected.length === ALL_CONNECTIONS}
+          />
+        ) : (
+          <>
+            <h2 className="mb-4 text-title">connected to</h2>
+            <p className="bg-sc-bg-elevated px-5.5 py-6 text-lg text-sc-fg-muted">
+              Nothing yet. Links appear as agents save memories that build on this one.
+            </p>
+          </>
+        )}
+      </section>
+    </MemoryArticle>
   );
 }

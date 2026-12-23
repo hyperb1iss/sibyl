@@ -35,7 +35,7 @@ describe('MetadataFields', () => {
 
     const compact = container.querySelector('dd code');
     expect(compact?.textContent).toContain('"model": "text-embedding-3-small"');
-    expect(screen.getByText('Raw JSON')).toBeInTheDocument();
+    expect(screen.getByText('raw JSON')).toBeInTheDocument();
     expect(container.querySelector('details pre')?.textContent).toContain('"embedding"');
   });
 

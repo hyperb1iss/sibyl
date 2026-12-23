@@ -129,7 +129,7 @@ export function MemoryArticle({
 
   const handleDelete = async () => {
     try {
-      await remove.mutateAsync(memory.id);
+      await remove.mutateAsync({ id: memory.id, entityType: memory.entity_type });
       toast.success('Deleted');
       onDeleted();
     } catch {
