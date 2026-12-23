@@ -70,7 +70,7 @@ function Tasks({ projectId, total }: { projectId: string; total: number }) {
       </div>
     );
   }
-  return <TaskGroups tasks={tasks} board={board} limit={SHOWN} />;
+  return <TaskGroups tasks={tasks} cut={{ limit: SHOWN, board }} />;
 }
 
 function Finished({ projectId }: { projectId: string }) {
@@ -198,9 +198,8 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
         onOpenChange={setConfirming}
         title={`Delete ${project.name}?`}
         description={
-          stats.total > 0
-            ? `Its ${countOf(stats.total, 'task')} stay behind with no project. This can't be undone.`
-            : "This can't be undone."
+          `${stats.total > 0 ? `Its ${countOf(stats.total, 'task')}` : 'Its tasks'}, epics and memories ` +
+          "are deleted with it. This can't be undone. To keep them, archive the project instead."
         }
         confirmLabel="Delete"
         loading={remove.isPending}

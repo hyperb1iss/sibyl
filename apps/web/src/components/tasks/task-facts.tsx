@@ -223,7 +223,7 @@ export function TaskFacts({
         open={confirming}
         onOpenChange={setConfirming}
         title="Delete this task?"
-        description="Its notes go with it. This can't be undone."
+        description="This can't be undone."
         confirmLabel="Delete"
         loading={isDeleting}
         onConfirm={onDelete}

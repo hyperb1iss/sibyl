@@ -267,4 +267,22 @@ describe('ProjectsContent', () => {
       defaultMemoryScope: 'project',
     });
   });
+
+  it('says what goes with a project before deleting it', async () => {
+    navigation.searchParams = 'id=proj-a';
+    const user = userEvent.setup();
+    render(
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'edit' }));
+    await user.click(screen.getByRole('button', { name: 'delete it' }));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      "Its two tasks, epics and memories are deleted with it. This can't be undone. To keep them, archive the project instead."
+    );
+  });
 });
