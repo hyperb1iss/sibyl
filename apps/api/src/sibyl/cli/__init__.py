@@ -5,7 +5,6 @@ This module provides the server-side CLI for operators:
 - worker: Start the background job worker
 - db: Database operations (backup, restore, migrations)
 - generate: Synthetic data generation
-- up/down/status: Local development services
 
 For client commands (task, search, add, etc.), use the `sibyl` CLI.
 """

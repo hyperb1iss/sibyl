@@ -18,7 +18,9 @@ uv() {
 sibyl() {
     printf 'sibyl %s\n' "$*" >> "$INSTALLER_CALL_LOG"
     if [ "$1" = setup ] && [ "${INSTALLER_FAIL_SETUP:-0}" = 1 ]; then return 3; fi
-    if [ "$1" = start ]; then
+    if [ "$1 ${3:-}" = "config create" ]; then return "${INSTALLER_LOCAL_CONTEXT_EXISTS:-0}"; fi
+    if [ "$1" = up ]; then return "${INSTALLER_FAIL_UP:-0}"; fi
+    if [ "$1" = serve ]; then
         if [ "${INSTALLER_FAIL_START:-0}" = 1 ]; then return 7; fi
         INSTALLER_STARTED=1
     fi
@@ -26,7 +28,10 @@ sibyl() {
 sibyld() { printf 'sibyld %s\n' "$*" >> "$INSTALLER_CALL_LOG"; }
 docker() {
     printf 'docker %s\n' "$*" >> "$INSTALLER_CALL_LOG"
-    if [ "$1" = inspect ]; then printf '%s\n' "${INSTALLER_EXISTING_SERVER:-false}"; fi
+    case "$*" in
+        *State.Running*) printf '%s\n' "${INSTALLER_EXISTING_SERVER:-false}" ;;
+        *State.Health*) printf '%s\n' "${INSTALLER_SERVER_HEALTH:-healthy}" ;;
+    esac
     return "${INSTALLER_DOCKER_STATUS:-0}"
 }
 curl() {
@@ -137,7 +142,7 @@ def test_default_installer_checks_docker_before_installing_and_starts_server(
         "sibyl skill install --quiet",
         "docker inspect --format {{.State.Running}} sibyl-api",
         "sibyl up --pull",
-        "curl -fsS --noproxy * --max-time 5 http://localhost:3334/api/health/ready",
+        "docker inspect --format {{.State.Health.Status}} sibyl-api",
     ]
     assert "\x1b" not in result.stdout
     assert "SIBYL" in result.stdout
@@ -150,7 +155,7 @@ def test_default_installer_checks_docker_before_installing_and_starts_server(
         (["--no-start"], {}, "sibyl skill install --quiet"),
         (["--no-open"], {}, "sibyl up --pull --no-browser"),
         (["--no-open", "--no-pull"], {}, "sibyl up --no-browser"),
-        (["--daemon"], {}, "sibyl start"),
+        (["--daemon"], {}, "sibyl serve --background"),
         ([], {"SIBYL_INSTALL_MODE": "remote"}, "sibyl skill install --quiet"),
     ],
 )
@@ -165,7 +170,26 @@ def test_installer_preserves_modes_and_start_flags(
     if "--daemon" in args:
         assert "docker info" not in calls
         assert "uv tool install sibyld@latest --force" in calls
-        assert "sibyl init --local --force" in calls
+        create = "sibyl config context create local --server http://localhost:3334 --use"
+        assert calls.index(create) < calls.index("sibyl serve --background")
+
+
+def test_daemon_install_points_an_existing_local_context_at_this_machine(tmp_path: Path) -> None:
+    """Older CLIs refuse to start the daemon while that context names another server."""
+    result, calls = _run_installer(
+        tmp_path, "--daemon", env={"INSTALLER_LOCAL_CONTEXT_EXISTS": "1"}
+    )
+    assert result.returncode == 0, result.stderr
+    update = calls.index("sibyl config context update local --server http://localhost:3334")
+    use = calls.index("sibyl config context use local")
+    assert update < use < calls.index("sibyl serve --background")
+
+
+def test_daemon_without_a_start_says_how_to_start_it(tmp_path: Path) -> None:
+    result, _ = _run_installer(tmp_path, "--daemon", "--no-start")
+    assert result.returncode == 0, result.stderr
+    context = result.stdout.index("sibyl config context create local")
+    assert context < result.stdout.index("sibyl serve --background")
 
 
 def test_installer_preserves_pinned_prerelease_version(tmp_path: Path) -> None:
@@ -196,18 +220,29 @@ def test_unavailable_docker_fails_before_installing(tmp_path: Path) -> None:
 def test_daemon_failure_never_reports_completion(tmp_path: Path) -> None:
     result, calls = _run_installer(tmp_path, "--daemon", env={"INSTALLER_FAIL_START": "1"})
     assert result.returncode != 0
-    assert calls[-1] == "sibyl start"
+    assert calls[-1] == "sibyl serve --background"
     assert "Embedded daemon did not start" in result.stderr
     assert "Installation complete" not in result.stdout
     assert "Embedded daemon: http" not in result.stdout
 
 
-def test_installer_checks_health_even_when_older_cli_reports_success(tmp_path: Path) -> None:
-    result, calls = _run_installer(tmp_path, env={"INSTALLER_HEALTH_STATUS": "22"})
+def test_a_server_that_did_not_come_up_is_not_a_completed_install(tmp_path: Path) -> None:
+    """`sibyl up` waits for the API on the port this server uses."""
+    result, calls = _run_installer(tmp_path, env={"INSTALLER_FAIL_UP": "1"})
     assert result.returncode != 0
-    assert "sibyl up --pull" in calls
-    assert calls[-1] == "curl -fsS --noproxy * --max-time 5 http://localhost:3334/api/health/ready"
-    assert "local API is not ready" in result.stderr
+    assert calls[-1] == "sibyl up --pull"
+    assert "Failed to start" in result.stderr
+    assert "Installation complete" not in result.stdout
+
+
+def test_an_unhealthy_server_an_older_cli_left_alone_is_reported(tmp_path: Path) -> None:
+    """1.6.0's `sibyl up` exits 0 when a server already runs, without asking it anything."""
+    result, _ = _run_installer(
+        tmp_path,
+        env={"INSTALLER_EXISTING_SERVER": "true", "INSTALLER_SERVER_HEALTH": "unhealthy"},
+    )
+    assert result.returncode != 0
+    assert "The API is not ready" in result.stderr
     assert "Installation complete" not in result.stdout
 
 
@@ -234,9 +269,8 @@ def test_installer_help_has_no_side_effects(tmp_path: Path) -> None:
     assert "\x1b" not in result.stdout
 
 
-@pytest.mark.parametrize("args", [[], ["--daemon"]])
-def test_missing_curl_fails_before_any_install(tmp_path: Path, args: list[str]) -> None:
-    result, calls = _run_installer(tmp_path, *args, env={"INSTALLER_MISSING_CURL": "1"})
+def test_missing_curl_fails_before_any_install(tmp_path: Path) -> None:
+    result, calls = _run_installer(tmp_path, "--daemon", env={"INSTALLER_MISSING_CURL": "1"})
     assert result.returncode != 0
     assert calls == []
     assert "curl is required" in result.stderr
@@ -246,16 +280,16 @@ def test_server_rerun_explains_explicit_image_upgrade(tmp_path: Path) -> None:
     result, _ = _run_installer(tmp_path, env={"INSTALLER_EXISTING_SERVER": "true"})
     assert result.returncode == 0
     assert "running server images will remain unchanged" in result.stdout
-    assert "sibyl local upgrade" in result.stdout
+    assert "sibyl update" in result.stdout
 
 
 def test_healthy_daemon_rerun_preserves_process_and_context(tmp_path: Path) -> None:
     result, calls = _run_installer(tmp_path, "--daemon", env={"INSTALLER_EXISTING_DAEMON": "1"})
     assert result.returncode == 0, result.stderr
-    assert "sibyl start" not in calls
-    assert "sibyl init --local --force" not in calls
+    assert "sibyl serve --background" not in calls
+    assert not [call for call in calls if call.startswith("sibyl config")]
     assert "Existing daemon preserved" in result.stdout
-    assert "sibyl stop && sibyl start" in result.stdout
+    assert "sibyl serve --background" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -271,7 +305,7 @@ def test_daemon_zero_exit_requires_owned_process_and_readiness(
 ) -> None:
     result, calls = _run_installer(tmp_path, "--daemon", env=env)
     assert result.returncode != 0
-    assert "sibyl start" in calls
+    assert "sibyl serve --background" in calls
     assert "did not become ready" in result.stderr
     assert "Installation complete" not in result.stdout
 
@@ -281,7 +315,7 @@ def test_daemon_does_not_borrow_readiness_from_other_api(tmp_path: Path) -> None
         tmp_path, "--daemon", env={"INSTALLER_OCCUPIED_PORT_STATUS": "0"}
     )
     assert result.returncode != 0
-    assert "sibyl start" not in calls
+    assert "sibyl serve --background" not in calls
     assert "Port 3334 already serves an API" in result.stderr
 
 
@@ -293,11 +327,10 @@ def test_daemon_does_not_trust_reused_pid(tmp_path: Path) -> None:
     assert "Installation complete" not in result.stdout
 
 
-@pytest.mark.parametrize("args", [[], ["--daemon"]])
-def test_slow_startup_waits_for_dependency_readiness(tmp_path: Path, args: list[str]) -> None:
+def test_slow_startup_waits_for_dependency_readiness(tmp_path: Path) -> None:
     unready_probes = 30
     result, calls = _run_installer(
-        tmp_path, *args, env={"INSTALLER_HEALTH_AFTER": str(unready_probes)}
+        tmp_path, "--daemon", env={"INSTALLER_HEALTH_AFTER": str(unready_probes)}
     )
     assert result.returncode == 0, result.stderr
     assert "Installation complete" in result.stdout

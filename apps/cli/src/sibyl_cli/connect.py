@@ -283,7 +283,9 @@ def ensure_hook() -> Step:
     """Register the Claude Code SessionStart hook; other agents have no hook."""
     if not claude_code_present():
         return Step("Hook", True, "skipped: Claude Code not found, other agents need none")
-    if doctor.session_hook_ready():
+    # Versions before 1.0 also hooked every prompt.
+    retired = doctor._check_no_legacy_hook().status != "pass"
+    if doctor.session_hook_ready() and not retired:
         return Step("Hook", True, "already registered")
     check = doctor._check_session_hook()
     unreadable = f"{setup.CLAUDE_SETTINGS_FILE} is not valid Claude settings; left unchanged"
@@ -297,7 +299,7 @@ def ensure_hook() -> Step:
         return Step("Hook", False, f"cannot write to {setup.CLAUDE_HOOKS_DIR}: {reason}")
     if not installed:
         return Step("Hook", False, "hook script missing from this CLI package")
-    if check.status == "pass":
+    if check.status == "pass" and not retired:
         return Step("Hook", True, "updated to this version")
     if not setup.configure_claude_hooks():
         return Step("Hook", False, unreadable)

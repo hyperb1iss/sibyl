@@ -214,7 +214,7 @@ start_local_server() {
 
     if [ "$(docker inspect --format '{{.State.Running}}' sibyl-api 2>/dev/null || true)" = true ]; then
         warn "Existing server found; running server images will remain unchanged."
-        info "To move it to new server images without leaving it down, run 'sibyl local upgrade'."
+        info "To move it to this version without leaving it down, run 'sibyl update'."
     fi
     info "Starting Sibyl local server..."
     set -- up
@@ -228,13 +228,13 @@ start_local_server() {
     if ! sibyl "$@"; then
         error "Failed to start Sibyl local server."
     fi
-    info "Checking the local API..."
-    if ! wait_for_api; then
-        error "The local API is not ready. Run 'sibyl local logs' to inspect startup errors."
+    # Releases up to 1.6 leave a running server alone without checking that it works.
+    if [ "$(docker inspect --format '{{.State.Health.Status}}' sibyl-api 2>/dev/null || true)" = unhealthy ]; then
+        error "The API is not ready. See why with 'docker logs sibyl-api'."
     fi
 }
 
-# Match the PID file contract used by `sibyl start`, without signalling processes.
+# Match the PID file contract used by `sibyl serve --background`, without signalling processes.
 live_daemon_pid() {
     daemon_pid=$(cat "$HOME/.sibyl/run/sibyld.pid" 2>/dev/null) || return 1
     case "$daemon_pid" in ''|*[!0-9]*|0) return 1 ;; esac
@@ -277,7 +277,7 @@ start_embedded_daemon() {
             error "Existing daemon is not ready; it was left running. Run 'sibyl doctor' for details."
         fi
         warn "Existing daemon preserved; restart it to use the installed packages."
-        info "Run 'sibyl stop && sibyl start' when ready to restart with the installed version."
+        info "When you are ready, stop it (kill $existing_pid) and run 'sibyl serve --background'."
         return
     fi
     # Even an unhealthy HTTP listener occupies the daemon's configured port.
@@ -285,13 +285,17 @@ start_embedded_daemon() {
         error "Port 3334 already serves an API without a matching daemon PID. Existing services were left unchanged. Use --no-start for a package-only update."
     fi
 
-    info "Initializing local embedded context..."
-    if ! sibyl init --local --force; then
-        error "Failed to initialize the local embedded context."
+    # Releases up to 1.6 start the daemon only when the context in use is this machine's.
+    info "Pointing the CLI at this machine..."
+    if ! sibyl config context create local --server http://localhost:3334 --use >/dev/null 2>&1; then
+        if ! sibyl config context update local --server http://localhost:3334 ||
+            ! sibyl config context use local; then
+            error "Could not point the CLI at http://localhost:3334."
+        fi
     fi
 
     info "Starting embedded daemon..."
-    if ! sibyl start; then
+    if ! sibyl serve --background; then
         error "Embedded daemon did not start. Run 'sibyl doctor' for details."
     fi
     started_pid=$(live_daemon_pid) || started_pid=''
@@ -309,9 +313,8 @@ print_next_steps() {
     echo
     case "$MODE" in
         server)
-            if [ "$START_AFTER_INSTALL" = "1" ]; then
-                printf '%s\n' "${BOLD}Sibyl server:${RESET} http://localhost:3337"
-            else
+            # When it started, `sibyl up` printed its addresses and what to do next.
+            if [ "$START_AFTER_INSTALL" != "1" ]; then
                 printf '%s\n' "${BOLD}Start the local server and web UI:${RESET}"
                 printf '%s\n' "  sibyl up"
             fi
@@ -327,8 +330,8 @@ print_next_steps() {
                 printf '%s\n' "${BOLD}Embedded daemon:${RESET} http://localhost:3334"
             else
                 printf '%s\n' "${BOLD}Start the embedded daemon:${RESET}"
-                printf '%s\n' "  sibyl init --local"
-                printf '%s\n' "  sibyl start"
+                printf '%s\n' "  sibyl config context create local --server http://localhost:3334 --use"
+                printf '%s\n' "  sibyl serve --background"
             fi
             ;;
     esac
@@ -412,7 +415,7 @@ main() {
         [01]:[01]:[01]) ;;
         *) error "SIBYL_INSTALL_START, SIBYL_INSTALL_OPEN, and SIBYL_INSTALL_PULL must be 0 or 1" ;;
     esac
-    if { [ "$START_AFTER_INSTALL" = 1 ] && [ "$MODE" != remote ]; } || ! command -v uv >/dev/null 2>&1; then
+    if { [ "$START_AFTER_INSTALL" = 1 ] && [ "$MODE" = daemon ]; } || ! command -v uv >/dev/null 2>&1; then
         command -v curl >/dev/null 2>&1 || error "curl is required for bootstrap and local readiness checks. Install curl and try again."
     fi
     normalize_version

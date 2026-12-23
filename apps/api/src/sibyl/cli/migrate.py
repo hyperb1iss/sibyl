@@ -1154,20 +1154,10 @@ def _run_consolidation_cli_setup(
     if email:
         warn("--email is ignored for CLI setup; complete the browser/device login flow instead.")
     _run_operator_command(
-        ["sibyl", "init", "--remote", server_url, "--name", context_name, "--force"],
-        label="Create local Sibyl context",
-        plan=plan,
-    )
-    _run_operator_command(
-        ["sibyl", "auth", "login", server_url, "--context", context_name],
-        label="Log local CLI into remote Sibyl",
+        ["sibyl", "setup", server_url, "--context", context_name],
+        label="Connect this machine to the remote Sibyl",
         plan=plan,
         interactive=True,
-    )
-    _run_operator_command(
-        ["sibyl", "config", "context", "use", context_name],
-        label="Activate local Sibyl context",
-        plan=plan,
     )
     _run_operator_command(["sibyl", "auth", "status"], label="Verify local CLI login", plan=plan)
     _run_operator_command(["sibyl", "health"], label="Check remote Sibyl health", plan=plan)

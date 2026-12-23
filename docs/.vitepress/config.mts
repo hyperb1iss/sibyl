@@ -179,11 +179,7 @@ export default defineConfig({
         },
         {
           text: "Running a Server",
-          items: [
-            { text: "Local", link: "/cli/local" },
-            { text: "Docker", link: "/cli/docker" },
-            { text: "Service", link: "/cli/service" },
-          ],
+          items: [{ text: "Run a Server", link: "/cli/server" }],
         },
       ],
       "/api/": [

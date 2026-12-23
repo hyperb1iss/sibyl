@@ -1,149 +1,207 @@
+"""`sibyl serve`: the server without Docker."""
+
 from __future__ import annotations
 
+import os
 import plistlib
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import config_store
-from sibyl_cli import host as host_module
+from sibyl_cli import host
 from sibyl_cli.main import app
 
 
-def _use_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(config_store.Path, "home", lambda: tmp_path)
+@pytest.fixture(autouse=True)
+def sibyld(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: f"/opt/bin/{name}")
 
 
-def test_serve_requires_local_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _use_home(tmp_path, monkeypatch)
-    config_store.create_context("prod", "https://sibyl.example.com", set_active=True)
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The commands started in the background; none keeps running."""
+    commands: list[list[str]] = []
 
-    result = CliRunner().invoke(app, ["serve"])
-
-    assert result.exit_code == 1
-    assert "points to https://sibyl.example.com" in result.output
-
-
-def test_serve_background_starts_embedded_daemon(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_home(tmp_path, monkeypatch)
-    config_store.create_context("local", "http://localhost:3334", set_active=True)
-    monkeypatch.setattr(host_module, "SIBYL_RUN_DIR", tmp_path / "run")
-    monkeypatch.setattr(host_module, "SIBYLD_PID_FILE", tmp_path / "run" / "sibyld.pid")
-    monkeypatch.setattr(host_module, "SIBYLD_LOG_FILE", tmp_path / "run" / "sibyld.log")
-    monkeypatch.setattr(host_module, "pid_alive", lambda _pid: False)
-    calls: list[list[str]] = []
-
-    def fake_popen(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
-        calls.append(cmd)
+    def popen(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        commands.append(cmd)
         return SimpleNamespace(pid=4242)
 
-    monkeypatch.setattr(host_module.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(host.subprocess, "Popen", popen)
+    monkeypatch.setattr(host, "pid_alive", lambda _pid: False)
+    return commands
+
+
+def test_serve_runs_the_server_and_returns_its_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        host.subprocess,
+        "run",
+        lambda cmd, **_: ran.append(cmd) or SimpleNamespace(returncode=7),
+    )
+
+    result = CliRunner().invoke(app, ["serve", "--port", "4444"])
+
+    assert result.exit_code == 7
+    # The installer finds its own daemon by this prefix.
+    assert ran == [
+        [
+            *("/opt/bin/sibyld", "serve", "--embedded", "--host", "127.0.0.1"),
+            *("--port", "4444", "--transport", "streamable-http"),
+        ]
+    ]
+
+
+def test_serve_in_the_background_records_what_it_started(started: list[list[str]]) -> None:
+    result = CliRunner().invoke(app, ["serve", "--background", "--port", "4444"])
+
+    assert result.exit_code == 0, result.output
+    assert started[0][:3] == ["/opt/bin/sibyld", "serve", "--embedded"]
+    assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
+    assert "sibyl setup http://localhost:4444" in " ".join(result.output.split())
+
+
+def test_a_second_background_server_is_refused(
+    started: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.SIBYL_RUN_DIR.mkdir(parents=True)
+    host.SIBYLD_PID_FILE.write_text("99\n")
+    monkeypatch.setattr(host, "pid_alive", lambda _pid: True)
+    monkeypatch.setattr(
+        host, "_command_of", lambda _pid: "/opt/bin/sibyld serve --embedded --host 127.0.0.1"
+    )
 
     result = CliRunner().invoke(app, ["serve", "--background"])
 
-    assert result.exit_code == 0
-    assert calls == [
-        [
-            "sibyld",
-            "serve",
-            "--embedded",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "3334",
-            "--transport",
-            "streamable-http",
-        ]
-    ]
-    assert (tmp_path / "run" / "sibyld.pid").read_text() == "4242\n"
+    assert result.exit_code == 1
+    assert "already running as pid 99" in result.output
+    assert started == []
 
 
-def test_start_alias_runs_background_daemon(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("args", [[], ["--background"], ["--install"]])
+def test_serve_without_the_server_program_says_how_to_get_it(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
-    _use_home(tmp_path, monkeypatch)
-    config_store.create_context("local", "http://localhost:3334", set_active=True)
-    monkeypatch.setattr(host_module, "SIBYL_RUN_DIR", tmp_path / "run")
-    monkeypatch.setattr(host_module, "SIBYLD_PID_FILE", tmp_path / "run" / "sibyld.pid")
-    monkeypatch.setattr(host_module, "SIBYLD_LOG_FILE", tmp_path / "run" / "sibyld.log")
-    monkeypatch.setattr(host_module, "pid_alive", lambda _pid: False)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
 
-    def fake_popen(_cmd: list[str], **_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(pid=4242)
+    result = CliRunner().invoke(app, ["serve", *args])
 
-    monkeypatch.setattr(host_module.subprocess, "Popen", fake_popen)
-
-    result = CliRunner().invoke(app, ["start"])
-
-    assert result.exit_code == 0
-    assert (tmp_path / "run" / "sibyld.pid").read_text() == "4242\n"
+    assert result.exit_code == 1
+    assert "uv tool install sibyld" in result.output
 
 
-def test_service_install_writes_launchd_plist(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_home(tmp_path, monkeypatch)
-    config_store.create_context("local", "http://localhost:3334", set_active=True)
-    monkeypatch.setattr(host_module, "SIBYL_RUN_DIR", tmp_path / "run")
-    monkeypatch.setattr(host_module.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(host_module.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(
-        host_module, "resolve_sibyld_executable", lambda: "/opt/homebrew/bin/sibyld"
-    )
+def test_background_and_install_are_one_or_the_other(started: list[list[str]]) -> None:
+    result = CliRunner().invoke(app, ["serve", "--background", "--install"])
 
-    result = CliRunner().invoke(app, ["service", "install"])
+    assert result.exit_code == 2
+    assert started == []
 
-    assert result.exit_code == 0
-    plist_path = tmp_path / "Library" / "LaunchAgents" / "tech.hyperbliss.sibyl.plist"
-    payload = plistlib.loads(plist_path.read_bytes())
+
+def test_install_writes_a_launchd_plist(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host.platform, "system", lambda: "Darwin")
+
+    result = CliRunner().invoke(app, ["serve", "--install"])
+
+    assert result.exit_code == 0, result.output
+    plist = Path.home() / "Library" / "LaunchAgents" / "tech.hyperbliss.sibyl.plist"
+    payload = plistlib.loads(plist.read_bytes())
     assert payload["Label"] == "tech.hyperbliss.sibyl"
-    assert payload["ProgramArguments"][:2] == ["/opt/homebrew/bin/sibyld", "serve"]
-    assert "--embedded" in payload["ProgramArguments"]
-    assert "launchctl bootstrap" in result.stdout
-    assert "not started automatically" in result.stdout
+    assert payload["ProgramArguments"][:3] == ["/opt/bin/sibyld", "serve", "--embedded"]
+    assert "launchctl bootstrap" in result.output
+    assert "not running yet" in result.output
 
 
-def test_service_install_writes_systemd_unit(
-    tmp_path: Path,
+def test_install_writes_a_systemd_unit_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host.platform, "system", lambda: "Linux")
+    unit = Path.home() / ".config" / "systemd" / "user" / "sibyl.service"
+
+    result = CliRunner().invoke(app, ["serve", "--install"])
+
+    assert result.exit_code == 0, result.output
+    assert "ExecStart=/opt/bin/sibyld serve --embedded" in unit.read_text()
+    assert "Restart=on-failure" in unit.read_text()
+    assert "systemctl --user enable --now sibyl.service" in result.output
+
+    unit.write_text("edited by hand\n")
+    refused = CliRunner().invoke(app, ["serve", "--install"])
+    assert refused.exit_code == 1 and "--force" in refused.output
+    assert unit.read_text() == "edited by hand\n"
+    assert CliRunner().invoke(app, ["serve", "--install", "--force"]).exit_code == 0
+    assert "ExecStart" in unit.read_text()
+
+
+def _background_server(monkeypatch: pytest.MonkeyPatch, alive: list[bool]) -> list[tuple[int, int]]:
+    host.SIBYL_RUN_DIR.mkdir(parents=True)
+    host.SIBYLD_PID_FILE.write_text("4242\n")
+    states = iter(alive)
+    monkeypatch.setattr(host, "pid_alive", lambda _pid: next(states, alive[-1]))
+    monkeypatch.setattr(
+        host, "_command_of", lambda _pid: "/opt/bin/sibyld serve --embedded --host 127.0.0.1"
+    )
+    clock = iter(range(1000))
+    monkeypatch.setattr(host.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(host.time, "sleep", lambda _seconds: None)
+    signals: list[tuple[int, int]] = []
+    monkeypatch.setattr(host.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    return signals
+
+
+def test_down_stops_the_background_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    signals = _background_server(monkeypatch, [True, True, False])
+
+    result = CliRunner().invoke(app, ["down"])
+
+    assert result.exit_code == 0, result.output
+    assert signals == [(4242, host.signal.SIGTERM)]
+    assert not host.SIBYLD_PID_FILE.exists()
+
+
+def test_a_server_that_does_not_stop_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    _background_server(monkeypatch, [True])
+
+    result = CliRunner().invoke(app, ["down"])
+
+    assert result.exit_code == 1
+    assert "still running" in result.output
+    assert host.SIBYLD_PID_FILE.exists()
+
+
+@pytest.mark.parametrize(
+    "command", ["/usr/bin/vim notes.md", "tail -f /home/ada/.sibyl/run/sibyld.log", ""]
+)
+def test_down_never_signals_a_process_that_reused_the_pid(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    signals = _background_server(monkeypatch, [True])
+    monkeypatch.setattr(host, "_command_of", lambda _pid: command)
+
+    result = CliRunner().invoke(app, ["down"])
+
+    assert result.exit_code == 0, result.output
+    assert signals == [] and not host.SIBYLD_PID_FILE.exists()
+
+
+def test_a_server_is_not_forgotten_when_its_command_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _use_home(tmp_path, monkeypatch)
-    config_store.create_context("local", "http://localhost:3334", set_active=True)
-    monkeypatch.setattr(host_module, "SIBYL_RUN_DIR", tmp_path / "run")
-    monkeypatch.setattr(host_module.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(host_module.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(host_module, "resolve_sibyld_executable", lambda: "/usr/bin/sibyld")
+    signals = _background_server(monkeypatch, [True, True, False])
+    monkeypatch.setattr(host, "_command_of", lambda _pid: None)
 
-    result = CliRunner().invoke(app, ["service", "install"])
+    assert CliRunner().invoke(app, ["down"]).exit_code == 0
+    assert signals == [(4242, host.signal.SIGTERM)]
+
+
+def test_the_command_of_a_process_is_read_from_the_system() -> None:
+    assert "python" in str(host._command_of(os.getpid())).lower()
+
+
+def test_a_stale_pid_file_is_cleaned_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    signals = _background_server(monkeypatch, [False])
+
+    result = CliRunner().invoke(app, ["down"])
 
     assert result.exit_code == 0
-    unit_path = tmp_path / ".config" / "systemd" / "user" / "sibyl.service"
-    unit = unit_path.read_text()
-    assert "ExecStart=/usr/bin/sibyld serve --embedded" in unit
-    assert "Restart=on-failure" in unit
-    assert "systemctl --user enable --now sibyl.service" in result.stdout
-
-
-def test_stop_removes_pid_file_after_signal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pid_path = tmp_path / "sibyld.pid"
-    pid_path.write_text("4242\n")
-    monkeypatch.setattr(host_module, "SIBYLD_PID_FILE", pid_path)
-    states = iter([True, False])
-    monkeypatch.setattr(host_module, "pid_alive", lambda _pid: next(states))
-    killed: list[tuple[int, int]] = []
-    monkeypatch.setattr(host_module.os, "kill", lambda pid, sig: killed.append((pid, sig)))
-
-    host_module.stop(timeout=0.1)
-
-    assert killed == [(4242, host_module.signal.SIGTERM)]
-    assert not pid_path.exists()
+    assert "not running" in result.output
+    assert signals == [] and not host.SIBYLD_PID_FILE.exists()

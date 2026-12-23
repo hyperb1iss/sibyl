@@ -1,7 +1,7 @@
 """The embedded daemon serves a fresh signup, its session reads, and a restart.
 
 This drives `sibyld serve --embedded` as a real process on a scratch HOME, the
-way `install.sh --daemon` and `sibyl start` run it. The daemon opens its auth,
+way `install.sh --daemon` and `sibyl serve` run it. The daemon opens its auth,
 content, and graph clients on one SurrealKV directory, which in-process tests
 on memory:// never do: separate engines there corrupted each other's reads
 (/auth/me answered 500 right after signup) and the graph never reached disk.

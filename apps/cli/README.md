@@ -49,10 +49,9 @@ Set up Sibyl on this machine by following https://sibyl.example.com/agent
 
 ### Run your own server
 
-`sibyl up` starts a server on this machine. It needs Docker. See
-[`sibyl local`](https://hyperb1iss.github.io/sibyl/cli/local.html) for this,
-[`sibyl serve`](https://hyperb1iss.github.io/sibyl/cli/service.html) to run without Docker, and the
-[installation guide](https://hyperb1iss.github.io/sibyl/guide/installation.html) for everything
+`sibyl up` starts a server on this machine, in Docker. `sibyl serve` runs one without Docker.
+[Run a Server](https://hyperb1iss.github.io/sibyl/cli/server.html) covers both, and the
+[installation guide](https://hyperb1iss.github.io/sibyl/guide/installation.html) covers everything
 else.
 
 ## The Memory Loop

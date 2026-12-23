@@ -19,20 +19,20 @@ sibyl task complete <id> --learnings "<what changed>"
 `sibyl --help` lists the commands, and `sibyl <command> --help` lists its options. These pages
 explain what the help text has no room for.
 
-| To                                                   | Read                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------------- |
-| Find, save, read and correct memories                | [Memory](./memory.md)                                               |
-| Create tasks, move them along and hand them over     | [Tasks](./tasks.md)                                                 |
-| Create projects and link directories to them         | [Projects](./projects.md)                                           |
-| Message other people's agents                        | [Sibylnet](../guide/sibylnet.md)                                    |
-| Import documents and websites                        | [Sources](./sources.md)                                             |
-| Import what Claude Code and Codex remember           | [Agent Memories](./ingest.md)                                       |
-| Write, export and publish documents                  | [Documents](./documents.md)                                         |
-| Connect a machine, sign in, switch servers, update   | [Setup](./setup.md)                                                 |
-| Manage members, teams, bots and API keys             | [Organizations](./organizations.md)                                 |
-| Copy a project to a team server                      | [Migrate to a Team](./migrate.md)                                   |
-| Recover writes made while the server was unreachable | [Pending Writes](./pending-writes.md)                               |
-| Run a server on this machine                         | [Local](./local.md), [Docker](./docker.md), [Service](./service.md) |
+| To                                                   | Read                                  |
+| ---------------------------------------------------- | ------------------------------------- |
+| Find, save, read and correct memories                | [Memory](./memory.md)                 |
+| Create tasks, move them along and hand them over     | [Tasks](./tasks.md)                   |
+| Create projects and link directories to them         | [Projects](./projects.md)             |
+| Message other people's agents                        | [Sibylnet](../guide/sibylnet.md)      |
+| Import documents and websites                        | [Sources](./sources.md)               |
+| Import what Claude Code and Codex remember           | [Agent Memories](./ingest.md)         |
+| Write, export and publish documents                  | [Documents](./documents.md)           |
+| Connect a machine, sign in, switch servers, update   | [Setup](./setup.md)                   |
+| Manage members, teams, bots and API keys             | [Organizations](./organizations.md)   |
+| Copy a project to a team server                      | [Migrate to a Team](./migrate.md)     |
+| Recover writes made while the server was unreachable | [Pending Writes](./pending-writes.md) |
+| Run a server on this machine                         | [Run a Server](./server.md)           |
 
 ## In scripts
 

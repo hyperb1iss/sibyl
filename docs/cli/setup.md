@@ -129,9 +129,9 @@ sibyl update --check
 sibyl update
 ```
 
-`sibyl update` brings the CLI, a Sibyl server running here in containers, and the skill and hook up
-to date. It shows the changes and asks first. With a Homebrew install, run
-`brew upgrade hyperb1iss/tap/sibyl` for the CLI, then `sibyl update --containers --skills`.
+`sibyl update` brings the CLI, the server `sibyl up` started on this machine, and the skill and hook
+up to date. It shows the changes and asks first. With a Homebrew install, run
+`brew upgrade hyperb1iss/tap/sibyl` for the CLI, then `sibyl update` for the rest.
 
 - Only a running server that is older than the CLI is upgraded. A stopped one is left alone, and so
   is a server on another machine.

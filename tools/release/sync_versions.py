@@ -110,7 +110,7 @@ def _targets(version: str) -> dict[str, list[_Sub]]:
             (rf"(\$\{{SIBYL_VERSION:-){_VER}(\}})", rf"\g<1>{v}\g<2>"),
         ],
         # Deployment docs: copy-paste examples pinned to the release.
-        "docs/cli/docker.md": [
+        "docs/cli/server.md": [
             (rf"(--tag ){_VER}", rf"\g<1>{v}"),
         ],
         "docs/guide/installation.md": [

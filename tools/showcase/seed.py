@@ -142,7 +142,7 @@ async def active_cli_token(base_url: str) -> str:
 
     context = config_store.resolve_effective_context()
     if context is None:
-        raise ShowcaseSafetyError("No active Sibyl CLI context. Run 'sibyl init' first.")
+        raise ShowcaseSafetyError("No active Sibyl CLI context. Run 'sibyl setup' first.")
     context_api_url = api_base_url(context.server_url)
     if context_api_url != api_url:
         raise ShowcaseSafetyError(

@@ -22,7 +22,6 @@ import shlex
 import subprocess
 import traceback
 from collections.abc import AsyncIterator
-from importlib import import_module
 from pathlib import Path
 from shutil import which
 from types import SimpleNamespace
@@ -158,34 +157,6 @@ async def test_a_failed_connect_never_carries_the_canary(url: str) -> None:
         "".join(traceback.format_exception(caught.value)), "the connect error's traceback"
     )
     _assert_no_canary(repr(entries), "structlog connect and query logs")
-
-
-@pytest.mark.parametrize("url", URL_KINDS, indirect=True)
-def test_the_sibyld_service_check_never_prints_the_canary(monkeypatch, url: str) -> None:
-    cli_main = import_module("sibyl.cli.main")
-
-    cli_common = import_module("sibyl.cli.common")
-
-    printed: list[str] = []
-    monkeypatch.setattr(cli_main, "info", lambda message: printed.append(str(message)))
-    for name in ("success", "error"):
-        monkeypatch.setattr(cli_common, name, lambda message: printed.append(str(message)))
-    monkeypatch.setattr(cli_main, "_tcp_service_running", lambda _host, _port: False)
-    monkeypatch.setattr(
-        cli_main.console, "print", lambda *args, **_kw: printed.append(" ".join(map(str, args)))
-    )
-    settings = SimpleNamespace(
-        resolved_surreal_url=url,
-        auth_store="surreal",
-        resolved_coordination_backend="local",
-        redis_host="127.0.0.1",
-        redis_port=6381,
-    )
-
-    cli_main._check_surreal_services(settings)
-
-    assert printed
-    _assert_no_canary("\n".join(printed), "the sibyld service check")
 
 
 @pytest.mark.parametrize("url", URL_KINDS, indirect=True)

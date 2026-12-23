@@ -9,7 +9,6 @@ and the rate-limit key together.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable
 from importlib import import_module
 from unittest.mock import MagicMock
@@ -354,28 +353,6 @@ def test_dev_reload_server_receives_the_trust_list(
 
     args = popen.call_args.args[0]
     assert args[args.index("--forwarded-allow-ips") + 1] == f"{TRUSTED_RANGE},::1"
-
-
-def test_up_foreground_server_receives_the_trust_list(
-    trust: TrustSetter, monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    trust("*")
-    up_cmd = sys.modules.get("sibyl.cli.up_cmd") or import_module("sibyl.cli.up_cmd")
-    process = MagicMock()
-    process.wait.return_value = 0
-    popen = MagicMock(return_value=process)
-    monkeypatch.setattr("subprocess.Popen", popen)
-    monkeypatch.setattr("signal.signal", lambda *_args: None)
-
-    with capture_logs() as logs:
-        up_cmd._start_server_foreground(tmp_path, False, {})
-
-    args = popen.call_args.args[0]
-    assert args[args.index("--forwarded-allow-ips") + 1] == "*"
-    # The server subprocess warns from its app factory, so the parent stays quiet.
-    assert not [
-        entry for entry in logs if entry["event"] == "forwarded_allow_ips_trusts_every_peer"
-    ]
 
 
 def test_dev_app_factory_warns_for_every_dev_launcher(

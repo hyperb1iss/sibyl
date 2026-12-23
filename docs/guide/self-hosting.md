@@ -31,9 +31,10 @@ curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | 
 
 On the first run, `sibyl up`:
 
-- reads `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` from your environment, if they are set
+- reads `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` from your environment, if they
+  are set
 - generates its own secrets
-- writes its configuration to `~/.sibyl/local`
+- writes its configuration to `~/.sibyl/docker`
 - opens the web UI at `http://localhost:3337`
 
 Sibyl only listens on `127.0.0.1`, so other computers on your network cannot reach it.
@@ -69,11 +70,10 @@ other agents, and adds a Claude Code hook that loads context when a session star
 to import the memory files that Claude Code and Codex already keep on your machine.
 
 `sibyl setup` connects to the server your CLI is currently pointed at. If you have used the CLI with
-another server, point it back at this one first:
+another server, name this one:
 
 ```bash
-sibyl init --local
-sibyl setup
+sibyl setup http://localhost:3334
 ```
 
 ## Step 4: Connect Your Agent
@@ -81,10 +81,10 @@ sibyl setup
 An agent that can run shell commands needs nothing more. It uses the `sibyl` CLI, and the skill from
 step 3 teaches it when to recall and when to save.
 
-For an agent without skill support, print a prompt to paste into its instructions:
+For an agent without skill support, add Sibyl's instructions to the file it reads:
 
 ```bash
-sibyl local setup --snippet
+sibyl doctor --append path/to/AGENTS.md
 ```
 
 ### Prefer MCP tools?
@@ -140,28 +140,21 @@ sibyl context "deploy a schema change"
 ## Keeping It Running
 
 ```bash
-sibyl up            # start, and open the web UI
-sibyl down          # stop. Your data stays
-sibyl local status  # is it running?
-sibyl local logs    # follow the logs
-sibyl local upgrade # move to newer server images
+sibyl up             # start, and open the web UI
+sibyl down           # stop. Your data stays
+sibyl docker status  # is it running?
+sibyl docker logs    # what it logged
+sibyl update         # move the CLI and the server to the newest release
 ```
 
-::: danger Commands that delete your data
+::: danger `--destroy` deletes your data
 
-`sibyl down --destroy` and `sibyl local reset` remove the database with everything in it.
+`sibyl down --destroy` removes the database with everything in it.
 
 :::
 
-There are three ways to run a server on your own machine:
-
-| Command                                             | What it is                              | Choose it for                             |
-| --------------------------------------------------- | --------------------------------------- | ----------------------------------------- |
-| [`sibyl up`](../cli/local.md)                       | Docker, configured for you              | Most people                               |
-| [`sibyl docker`](../cli/docker.md)                  | Docker, with a compose file you control | Pinned versions, or a separate job worker |
-| [`sibyl serve` or `sibyl start`](../cli/service.md) | One process, no Docker and no web UI    | A small, API-only server                  |
-
-Run one at a time. They use the same ports.
+Without Docker, `sibyl serve` runs the API alone as one process. [Run a Server](../cli/server.md)
+covers both.
 
 [Backup and Restore](../admin/backup-restore.md) explains how to back up your data.
 

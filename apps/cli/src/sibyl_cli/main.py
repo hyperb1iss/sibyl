@@ -19,12 +19,10 @@ from sibyl_cli.auth import app as auth_app
 from sibyl_cli.bot import app as bot_app
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
-    NEON_CYAN,
     console,
     current_pending_write_triage,
     error,
     handle_client_error,
-    info,
     mark_pending_writes_reported,
     notice,
     notify_pending_writes,
@@ -43,6 +41,9 @@ from sibyl_cli.continuity import app as continuity_app
 from sibyl_cli.crawl import app as crawl_app
 from sibyl_cli.debug import app as debug_app
 from sibyl_cli.docker import app as docker_app
+from sibyl_cli.docker import down as down_cmd
+from sibyl_cli.docker import legacy_local_app
+from sibyl_cli.docker import up as up_cmd
 from sibyl_cli.doctor import doctor as doctor_cmd
 from sibyl_cli.document import docs_app
 from sibyl_cli.entity import app as entity_app
@@ -52,14 +53,8 @@ from sibyl_cli.explore import app as explore_app
 from sibyl_cli.export import app as export_app
 from sibyl_cli.fleet import fleet
 from sibyl_cli.host import serve as serve_cmd
-from sibyl_cli.host import service_app
-from sibyl_cli.host import start as start_cmd
-from sibyl_cli.host import stop as stop_cmd
 from sibyl_cli.id_resolution import resolve_id_prefix, resolve_raw_memory_id_prefix
 from sibyl_cli.ingest import app as ingest_app
-from sibyl_cli.local import app as local_app
-from sibyl_cli.local import start as up_cmd
-from sibyl_cli.local import stop as down_cmd
 from sibyl_cli.logs import app as logs_app
 from sibyl_cli.memory_display import is_raw_memory_reference, raw_memory_lookup_value
 from sibyl_cli.migrate import app as migrate_app
@@ -86,7 +81,7 @@ from sibyl_cli.state import set_context_override
 from sibyl_cli.synthesis import app as synthesis_app
 from sibyl_cli.task import app as task_app
 from sibyl_cli.team import app as team_app
-from sibyl_cli.update import app as update_app
+from sibyl_cli.update import update as update_cmd
 
 
 def get_version() -> str:
@@ -146,15 +141,12 @@ app.add_typer(config_app, name="config", rich_help_panel=CONNECT)
 app.command("doctor", rich_help_panel=CONNECT)(doctor_cmd)
 app.add_typer(pending_writes_app, name="pending-writes", rich_help_panel=CONNECT)
 app.add_typer(skill_app, name="skill", rich_help_panel=CONNECT)
-app.add_typer(update_app, name="update", rich_help_panel=CONNECT)
+app.command("update", rich_help_panel=CONNECT)(update_cmd)
 app.command("up", rich_help_panel=HOST)(up_cmd)
 app.command("down", rich_help_panel=HOST)(down_cmd)
-app.add_typer(local_app, name="local", rich_help_panel=HOST)
-app.add_typer(docker_app, name="docker", rich_help_panel=HOST)
 app.command("serve", rich_help_panel=HOST)(serve_cmd)
-app.command("start", rich_help_panel=HOST)(start_cmd)
-app.command("stop", rich_help_panel=HOST)(stop_cmd)
-app.add_typer(service_app, name="service", rich_help_panel=HOST)
+app.add_typer(docker_app, name="docker", rich_help_panel=HOST)
+app.add_typer(legacy_local_app, name="local", hidden=True)
 app.add_typer(org_app, name="org", rich_help_panel=OPERATE)
 app.add_typer(team_app, name="team", rich_help_panel=OPERATE)
 app.add_typer(bot_app, name="bot", rich_help_panel=OPERATE)
@@ -177,7 +169,6 @@ _LOCAL_CONTEXT_LEAVES = (
 _LOCAL_CONFIG_LEAVES = ("show", "set")
 _CONTEXT_REPAIR_COMMANDS = frozenset(
     [
-        ("init",),
         # doctor stays reachable because it is what you run when the selection
         # is broken, and it drops to filesystem checks once that happens.
         ("doctor",),
@@ -223,7 +214,7 @@ def _reject_unknown_context() -> None:
     if known:
         notice(f"Known contexts: {escape(', '.join(known))}")
     else:
-        notice("No contexts are configured. Create one with: sibyl init")
+        notice("No contexts are configured. Connect to a server with: sibyl setup <server-url>")
     if remedy := _SELECTION_REMEDIES.get(source):
         notice(remedy)
     raise typer.Exit(1)
@@ -439,95 +430,6 @@ def health(
             handle_client_error(e)
 
     check_health()
-
-
-@app.command("init", rich_help_panel=HOST)
-def init_cmd(
-    remote: Annotated[
-        str | None,
-        typer.Option("--remote", help="Remote Sibyl server URL for CLI-only mode"),
-    ] = None,
-    local: Annotated[
-        bool,
-        typer.Option("--local", help="Create a localhost context"),
-    ] = False,
-    name: Annotated[
-        str | None,
-        typer.Option("--name", "-n", help="Context name"),
-    ] = None,
-    org: Annotated[str, typer.Option("--org", "-o", help="Organization slug")] = "",
-    project: Annotated[str, typer.Option("--project", "-p", help="Default project ID")] = "",
-    insecure: Annotated[
-        bool, typer.Option("--insecure", "-k", help="Skip SSL verification for this context")
-    ] = False,
-    force: Annotated[
-        bool, typer.Option("--force", "-f", help="Update an existing context")
-    ] = False,
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Create a context for a local or remote server."""
-    if remote and local:
-        error("--remote and --local cannot be combined")
-        raise typer.Exit(1)
-
-    server_url = remote or "http://localhost:3334"
-    context_name = name or ("remote" if remote else "local")
-    existing = config_store.get_context(context_name)
-
-    try:
-        if existing:
-            if not force:
-                error(f"Context '{escape(context_name)}' already exists. Use --force to update it.")
-                raise typer.Exit(1)
-            ctx = config_store.update_context(
-                context_name,
-                server_url=server_url,
-                org_slug=org or None,
-                default_project=project or None,
-                insecure=insecure,
-            )
-            config_store.set_active_context(context_name)
-            action = "updated"
-        else:
-            ctx = config_store.create_context(
-                context_name,
-                server_url=server_url,
-                org_slug=org or None,
-                default_project=project or None,
-                set_active=True,
-                insecure=insecure,
-            )
-            action = "created"
-    except ValueError as exc:
-        error(escape(str(exc)))
-        raise typer.Exit(1) from None
-
-    if json_output:
-        print_json(
-            {
-                "context": context_name,
-                "server_url": ctx.server_url,
-                "org_slug": ctx.org_slug,
-                "default_project": ctx.default_project,
-                "active": True,
-                "mode": "remote" if remote else "local",
-                "action": action,
-            }
-        )
-        return
-
-    success(f"{action.capitalize()} context '{escape(context_name)}'")
-    console.print(f"  [{NEON_CYAN}]Server:[/{NEON_CYAN}]  {escape(ctx.server_url)}")
-    org_text = escape(ctx.org_slug) if ctx.org_slug else "[dim]auto[/dim]"
-    console.print(f"  [{NEON_CYAN}]Org:[/{NEON_CYAN}]     {org_text}")
-    console.print(
-        f"  [{NEON_CYAN}]Project:[/{NEON_CYAN}] {ctx.default_project or '[dim]none[/dim]'}"
-    )
-    console.print()
-    if remote:
-        info("Next: sibyl auth login && sibyl doctor")
-    else:
-        info("Next: sibyl serve, then sibyl doctor")
 
 
 def main() -> None:

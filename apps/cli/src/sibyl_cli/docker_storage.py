@@ -1,4 +1,4 @@
-"""SurrealDB service pieces shared by the CLI's compose runtimes."""
+"""The SurrealDB service in the Docker deployment, and moving it across a major version."""
 
 import os
 import re
@@ -30,13 +30,12 @@ from sibyl_cli.common import (
 )
 from sibyl_core.backends.surreal.server_version import SURREAL_SERVER_IMAGE, SURREAL_STORE_GUARD
 from sibyl_core.backends.surreal.server_version import (
-    SURREAL_STORAGE_ENV as SURREAL_STORAGE_ENV,  # both runtimes' surrealdb environment
+    SURREAL_STORAGE_ENV as SURREAL_STORAGE_ENV,  # the surrealdb service's environment
 )
 
-# The SurrealDB server this CLI release runs. Both runtimes reference it through
+# The SurrealDB server this CLI release runs. The compose file names it through
 # SIBYL_SURREAL_IMAGE, so an operator can pin another image without editing the
-# compose file, and both upgrade commands move older defaults on the same major
-# up to it.
+# file, and an upgrade moves older defaults on the same major up to it.
 SURREAL_IMAGE = SURREAL_SERVER_IMAGE
 SURREAL_IMAGE_REFERENCE = f"${{SIBYL_SURREAL_IMAGE:-{SURREAL_IMAGE}}}"
 MANAGED_SURREAL_IMAGE = re.compile(r"\$\{SIBYL_SURREAL_IMAGE:-surrealdb/surrealdb:(?P<tag>[^}]+)\}")
@@ -102,14 +101,14 @@ def upgraded_surreal_image(image: str) -> str | None:
     return SURREAL_IMAGE_REFERENCE
 
 
-def surreal_kept_message(image: str, runtime: str) -> str:
+def surreal_kept_message(image: str) -> str:
     """Why an upgrade leaves the SurrealDB service as written, worded for the user."""
     held = held_surreal_tag(image)
     if held is None:
         return f"Leaving the SurrealDB image {escape(image)} as written; this CLI runs {SURREAL_IMAGE}."
     return (
         f"SurrealDB stays on {escape(held)}. Moving to {shipped_surreal_tag()} converts its data in "
-        f"place, one way; run sibyl {runtime} upgrade --surreal-major when you are ready."
+        "place, one way; run sibyl docker upgrade --surreal-major when you are ready."
     )
 
 
@@ -222,7 +221,7 @@ SURREAL_BACKUP_VOLUME = "sibyl_surreal_3x_backup"
 # The first Sibyl release whose API rebuilds the indexes of a store converted to
 # SurrealDB 4 and keeps its telemetry on 4.0. The move refuses any API it cannot
 # show is at least this release, whatever SIBYL_IMAGE_TAG or this CLI says.
-SURREAL_4_MIN_SIBYL = "1.4.14"
+SURREAL_4_MIN_SIBYL = "1.5.0"
 _KIB_PER_GIB = 1024 * 1024
 _SURREAL_READY = ("exec", "-T", "surrealdb", "/surreal", "is-ready", "--endpoint")
 _SURREAL_ENDPOINT = "http://localhost:8000"
@@ -230,9 +229,8 @@ _SURREAL_ENDPOINT = "http://localhost:8000"
 
 @dataclass(frozen=True)
 class SurrealMajorUpgrade:
-    """A settled `upgrade --surreal-major`: the runtime's stack and the major it holds."""
+    """A settled `upgrade --surreal-major`: the deployment and the major it holds."""
 
-    runtime: str
     held: str
     compose_file: Path
     compose: tuple[str, ...]
@@ -242,23 +240,6 @@ class SurrealMajorUpgrade:
     def held_compose_file(self) -> Path:
         """The compose file as it ran the held major, saved for a rollback."""
         return self.compose_file.with_name(f"{self.compose_file.name}.surreal3x.bak")
-
-
-def _image_major(image: object) -> int | None:
-    if not isinstance(image, str):
-        return None
-    version = surreal_version(_managed_tag(image) or image.rpartition(":")[2])
-    return version.major if version else None
-
-
-def _keeps_older_major(compose_file: Path) -> bool:
-    """Whether a compose file still runs an older SurrealDB major than this CLI's."""
-    try:
-        image = yaml.safe_load(compose_file.read_text())["services"]["surrealdb"]["image"]
-    except (OSError, yaml.YAMLError, KeyError, TypeError):
-        return False
-    major, shipped = _image_major(image), _image_major(SURREAL_IMAGE)
-    return major is not None and shipped is not None and major < shipped
 
 
 def _unproven_sibyl(image: object) -> str | None:
@@ -315,11 +296,7 @@ def _refuse(reason: str) -> NoReturn:
 
 
 def plan_surreal_major_upgrade(
-    runtime: str,
-    compose_file: Path,
-    env_file: Path,
-    compose: Sequence[str],
-    known_compose_files: Sequence[Path],
+    compose_file: Path, env_file: Path, compose: Sequence[str]
 ) -> SurrealMajorUpgrade | None:
     """Settle `upgrade --surreal-major` before anything is pulled, stopped, or written.
 
@@ -327,8 +304,7 @@ def plan_surreal_major_upgrade(
     nothing to do. Exits with nothing changed when the compose file cannot be
     read, no longer opens the 3.x store, or keeps it anywhere but the stock
     volume; when its API is not a release of at least SURREAL_4_MIN_SIBYL;
-    when SIBYL_SURREAL_IMAGE would override the move; or when another runtime
-    would open the converted volume on 3.x.
+    or when SIBYL_SURREAL_IMAGE would override the move.
     """
     try:
         config = yaml.safe_load(compose_file.read_text()) or {}
@@ -361,7 +337,7 @@ def plan_surreal_major_upgrade(
         _refuse(
             f"{why}; the move needs {SURREAL_4_MIN_SIBYL} or newer, the first release whose "
             "API rebuilds a converted store's indexes. Move the API first: "
-            f"sibyl {runtime} upgrade --tag {SURREAL_4_MIN_SIBYL}. To move SurrealDB by hand "
+            f"sibyl docker upgrade --tag {SURREAL_4_MIN_SIBYL}. To move SurrealDB by hand "
             f"instead: {SURREAL_MAJOR_RUNBOOK}"
         )
     if override := surreal_image_override(env_file):
@@ -369,15 +345,8 @@ def plan_surreal_major_upgrade(
             f"SIBYL_SURREAL_IMAGE pins SurrealDB to {override}, which would override the "
             f"move. Remove it from the shell and {env_file} first."
         )
-    for other in known_compose_files:
-        if other.resolve() != compose_file.resolve() and _keeps_older_major(other):
-            _refuse(
-                f"{other} also runs SurrealDB on the shared {SURREAL_VOLUME} volume, on an "
-                "older major; after the move it would open the converted data as an empty "
-                "database. Move that file aside first (the data lives in the volume, not in it)."
-            )
     writers = tuple(name for name in ("api", "worker", "web") if name in services)
-    return SurrealMajorUpgrade(runtime, held, compose_file, tuple(compose), writers)
+    return SurrealMajorUpgrade(held, compose_file, tuple(compose), writers)
 
 
 def run_surreal_major_upgrade(
@@ -392,8 +361,8 @@ def run_surreal_major_upgrade(
     target = shipped_surreal_tag()
     if not yes and not typer.confirm(
         f"Move SurrealDB from {upgrade.held} to {target}? This converts its data in place, "
-        f"one way. A cold copy is kept in {SURREAL_BACKUP_VOLUME}, and about twice the "
-        "store's size must be free.",
+        f"one way. A cold copy is kept in {SURREAL_BACKUP_VOLUME}, and about three "
+        "times the store's size must be free.",
         default=False,
     ):
         raise typer.Abort()
@@ -487,7 +456,7 @@ def _cold_copy(upgrade: SurrealMajorUpgrade) -> int:
         if _run(command).returncode != 0:
             _bring_back(upgrade, f"{summary} failed.", copied=index == 2)
     try:
-        _write_atomically(
+        write_atomically(
             upgrade.held_compose_file,
             upgrade.compose_file.read_text(),
             mode=upgrade.compose_file.stat().st_mode,
@@ -531,14 +500,14 @@ def _write_surreal_service(upgrade: SurrealMajorUpgrade, *, converting: bool) ->
     service["environment"] = {**SURREAL_STORAGE_ENV, **(SURREAL_CONVERT_ENV if converting else {})}
     service["healthcheck"] = surreal_healthcheck()
     services["surreal-init"] = surreal_init_for(service)
-    _write_atomically(
+    write_atomically(
         upgrade.compose_file,
         yaml.dump(config, default_flow_style=False, sort_keys=False),
         mode=upgrade.compose_file.stat().st_mode,
     )
 
 
-def _write_atomically(path: Path, text: str, *, mode: int) -> None:
+def write_atomically(path: Path, text: str, *, mode: int) -> None:
     """Replace `path` with `text` whole, or leave it exactly as it was."""
     handle, staged = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -592,7 +561,7 @@ def _stranded(
     if finish:
         notice(escape(finish[0]))
         _print_commands(finish[1], out=err_console)
-    logs = f"sibyl {upgrade.runtime} logs" + (f" {service}" if service else "")
+    logs = "sibyl docker logs" + (f" {service}" if service else "")
     notice(f"Follow it with: {logs}. The runbook covers what comes next: {SURREAL_MAJOR_RUNBOOK}")
     _print_rollback(upgrade, "To go back", out=err_console)
     raise typer.Exit(1)

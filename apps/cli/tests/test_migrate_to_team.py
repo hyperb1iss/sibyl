@@ -608,14 +608,12 @@ async def test_undo_refuses_a_server_without_guarded_deletes() -> None:
     ) == await migrate._bind_route(client, base, **bind)
 
 
-def _local_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[tuple[str, str]]:
-    from sibyl_cli import local
-
-    env = tmp_path / ".env"
-    env.write_text(
+def _local_env(monkeypatch: pytest.MonkeyPatch, folder: str = "local") -> list[tuple[str, str]]:
+    deployment = Path.home() / ".sibyl" / folder
+    deployment.mkdir(parents=True)
+    (deployment / ".env").write_text(
         "# SurrealDB\nSIBYL_SURREAL_USERNAME=root\nSIBYL_SURREAL_PASSWORD=generated-pw\n"
     )
-    monkeypatch.setattr(local, "SIBYL_LOCAL_ENV", env)
     tried: list[tuple[str, str]] = []
     monkeypatch.setattr(migrate.httpx, "post", MagicMock(side_effect=AssertionError("no probe")))
     return tried
@@ -634,10 +632,11 @@ def _server_accepting(monkeypatch: pytest.MonkeyPatch, tried: list, accepted: tu
     monkeypatch.setattr(migrate.httpx, "post", post)
 
 
-def test_a_sibyl_local_source_uses_its_generated_login(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("folder", ["docker", "local"])
+def test_a_server_on_this_machine_is_read_with_its_generated_login(
+    monkeypatch: pytest.MonkeyPatch, folder: str
 ) -> None:
-    tried = _local_env(monkeypatch, tmp_path)
+    tried = _local_env(monkeypatch, folder)
     _server_accepting(monkeypatch, tried, ("root", "generated-pw"))
 
     resolved = migrate._resolve_source_credentials("ws://localhost:8000/rpc", None, None)
@@ -646,9 +645,9 @@ def test_a_sibyl_local_source_uses_its_generated_login(
 
 
 def test_a_dev_server_beside_an_old_local_install_still_takes_root(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    tried = _local_env(monkeypatch, tmp_path)
+    tried = _local_env(monkeypatch)
     _server_accepting(monkeypatch, tried, ("root", "root"))
 
     resolved = migrate._resolve_source_credentials("ws://localhost:8000/rpc", None, None)
@@ -670,19 +669,14 @@ def test_a_dev_server_beside_an_old_local_install_still_takes_root(
     ],
 )
 def test_given_or_remote_sources_never_receive_the_local_login(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, user: Any, password: Any
+    monkeypatch: pytest.MonkeyPatch, url: str, user: Any, password: Any
 ) -> None:
-    _local_env(monkeypatch, tmp_path)
+    _local_env(monkeypatch)
 
     assert migrate._resolve_source_credentials(url, user, password) == (user, password)
 
 
-def test_without_a_local_install_the_defaults_stand(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from sibyl_cli import local
-
-    monkeypatch.setattr(local, "SIBYL_LOCAL_ENV", tmp_path / "missing.env")
+def test_without_a_local_install_the_defaults_stand(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(migrate.httpx, "post", MagicMock(side_effect=AssertionError("no probe")))
 
     assert migrate._resolve_source_credentials("ws://localhost:8000/rpc", None, None) == (
@@ -716,9 +710,9 @@ def test_an_undo_moves_the_route_to_fresh_operation_keys(
 
 
 def test_a_server_that_answers_without_running_the_probe_is_not_a_login(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _local_env(monkeypatch, tmp_path)
+    _local_env(monkeypatch)
     response = MagicMock(status_code=200)
     response.json.return_value = [{"status": "ERR", "result": "IAM error"}]
     monkeypatch.setattr(migrate.httpx, "post", MagicMock(return_value=response))
