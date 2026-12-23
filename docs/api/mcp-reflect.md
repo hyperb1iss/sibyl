@@ -1,27 +1,36 @@
 # MCP Tool: reflect
 
-Splits a block of session notes into proposed memories, and saves them if you ask.
+Splits a block of session notes into proposed memories, and saves them if you ask. Use
+[`remember`](./mcp-remember.md) when you know the one thing you want to keep, and `reflect` at the
+end of a session, when your notes hold several.
 
-## Overview
+```json
+{
+  "name": "reflect",
+  "arguments": {
+    "content": "We decided to keep SameSite=Lax. Next: write a test for the redirect.",
+    "source_title": "Cookie session",
+    "project": "project_ff36e7926972"
+  }
+}
+```
 
-Use [`remember`](./mcp-remember.md) when you know the one thing you want to keep. Use `reflect` at
-the end of a session, when your notes hold several.
+Nothing is saved by this call. You get two proposals back to look at: a `decision` and a `plan`. Add
+`"persist": true` to save them.
 
 `reflect` divides the notes into sentences and points, and sorts each one by the words in it:
 "decided" makes a decision, "maybe" makes an idea, a file name makes an artifact. No language model
 reads the notes, so write plainly, one point at a time. Lines it does not recognize are left out. If
 it recognizes none, it proposes the notes as a single `session`.
 
-By default nothing is saved. You get the proposals back to look at.
-
-## Input Schema
+## Arguments
 
 ```typescript
 interface ReflectInput {
   content: string; // Your notes
 
   source_title?: string; // Default "Session reflection"
-  intent?: ContextIntent; // Recorded with the proposals. Default "general"
+  intent?: ContextIntent; // Recorded with the proposals, and changes nothing. Default "general"
   domain?: string; // Subject area
   project?: string; // Project ID. Required when persist is true
 
@@ -40,37 +49,24 @@ interface ReflectInput {
 }
 ```
 
-### Intent Values
+The two saving modes:
 
-```
-build, plan, ideate, research, debug, decide, learn, general
-```
+| `persist` | `persist_review` | What happens                                                                                                                   |
+| --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `false`   | either           | Nothing is saved                                                                                                               |
+| `true`    | `false`          | Each proposal becomes a memory, and search can find it                                                                         |
+| `true`    | `true`           | Proposals wait in the review queue until someone [promotes them](./rest-memory.md#promote-a-proposal), or the nightly job does |
 
-The intent is stored with each proposal. It does not change what is extracted.
+- When `persist` is true, `persist_source` also saves your notes, and each memory names them as its
+  source.
+- Saved memories follow the project's default memory scope, as they do for
+  [`remember`](./mcp-remember.md#memory-scope).
+- With `persist` and `active_task` on, saved memories are linked to the project's task in `doing`
+  status, if there is exactly one. Use `task_ids` to name tasks yourself.
+- `cited_ids` records that those memories were useful, even when `persist` is false. Sibyl uses this
+  when it ranks memories later.
 
-## Persistence Modes
-
-| `persist` | `persist_review` | What happens                                                                                    |
-| --------- | ---------------- | ----------------------------------------------------------------------------------------------- |
-| `false`   | either           | Nothing is saved                                                                                |
-| `true`    | `false`          | Each proposal becomes a memory, and search can find it                                          |
-| `true`    | `true`           | Proposals wait in the review queue until someone, or the scheduled reflection job, accepts them |
-
-When `persist` is true, `persist_source` also saves your notes, and each memory names them as its
-source.
-
-Saved memories follow the project's default memory scope, as they do for
-[`remember`](./mcp-remember.md#memory-scope).
-
-`cited_ids` records that those memories were useful, even when `persist` is false. Sibyl uses this
-when it ranks memories later.
-
-## Active Task Linking
-
-With `persist` and `active_task` on, saved memories are linked to the project's task in `doing`
-status, if there is exactly one. Use `task_ids` to name tasks yourself.
-
-## Response Schema
+## Result
 
 ```typescript
 interface ReflectResponse {
@@ -100,9 +96,9 @@ interface ReflectionCandidate {
   suggested_scope_key: string | null;
   review_state: string; // pending, promoted, ...
   persisted_id: string | null; // The saved memory
-  claim_records: ClaimRecord[];
-  reflection_findings: ReflectionFinding[];
-  relationship_records: ReflectionRelationshipRecord[];
+  claim_records: object[];
+  reflection_findings: object[];
+  relationship_records: object[];
   sensitivity_flags: string[];
 }
 ```
@@ -110,61 +106,10 @@ interface ReflectionCandidate {
 If you may not write in the target scope, the proposals still come back, with `persisted_count: 0`
 and the reason in each one's `metadata`.
 
-## Usage Examples
-
-### See What Would Be Saved
-
-```json
-{
-  "name": "reflect",
-  "arguments": {
-    "content": "Imports stall because the source has more than 5000 documents. Decided to add resumable jobs. Maybe the adapter contract should expose a progress callback.",
-    "source_title": "Crawler debugging session",
-    "intent": "debug",
-    "project": "project_abc123"
-  }
-}
-```
-
-### Save the Results
-
-```json
-{
-  "name": "reflect",
-  "arguments": {
-    "content": "Decided to store sessions in SurrealDB. Next: migrate the cache.",
-    "source_title": "Storage session",
-    "project": "project_abc123",
-    "persist": true
-  }
-}
-```
-
-### Save Them for Review
-
-```json
-{
-  "name": "reflect",
-  "arguments": {
-    "content": "Maybe split the worker into two services. Possible: move the queue out of process.",
-    "source_title": "Planning call notes",
-    "project": "project_abc123",
-    "persist": true,
-    "persist_review": true
-  }
-}
-```
-
 ## Errors
 
-| Message                                                        | Cause                                                                         |
+| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                         |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `Project is required when MCP credentials are project-scoped.` | `persist` is true and there is no `project`. You see this with any credential |
 | `organization_write_forbidden`                                 | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
 | `api_key_memory_space_denied`                                  | The API key is not allowed to write in the target scope                       |
-
-## Related
-
-- [mcp-remember.md](./mcp-remember.md) - Save one memory
-- [mcp-context.md](./mcp-context.md) - Bring memories back for a goal
-- [rest-memory.md](./rest-memory.md) - The REST endpoints, including review and promotion

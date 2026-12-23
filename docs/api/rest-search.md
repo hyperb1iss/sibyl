@@ -1,137 +1,113 @@
-# REST API: Search
+# Search
 
 Find memories, tasks, and documentation by meaning, list them by type, and follow the links between
 them.
 
-## Overview
+```bash
+SERVER=http://localhost:3334
+TOKEN=sk_live_replace_me
 
-| Endpoint                    | Use it to                                                             |
-| --------------------------- | --------------------------------------------------------------------- |
-| `POST /api/search`          | Search by meaning                                                     |
-| `POST /api/search/explore`  | List entities by type and filter, or see what one entity links to     |
-| `POST /api/search/expand`   | Find what surrounds entities you already have, up to three links away |
-| `POST /api/search/slice`    | Read one memory in full, or the part around one passage               |
-| `POST /api/search/temporal` | Ask how the links between entities looked in the past                 |
+curl -s "$SERVER/api/search" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "database pool", "types": ["decision", "pattern"], "since": "30d", "limit": 5}'
+```
 
-## Authentication
+| Endpoint                                         | Use it to                                                            |
+| ------------------------------------------------ | -------------------------------------------------------------------- |
+| [`POST /api/search`](#search-by-meaning)         | Search by meaning                                                    |
+| [`POST /api/search/explore`](#graph-exploration) | List entries by type and filter, or see what one links to            |
+| [`POST /api/search/expand`](#expand-neighbors)   | Find what surrounds entries you already have, up to three links away |
+| [`POST /api/search/slice`](#fetch-slice)         | Read one memory in full, or the part around one passage              |
+| [`POST /api/search/temporal`](#links-over-time)  | Ask how the links between entries looked in the past                 |
 
-Any organization role can call these endpoints, with a session or an API key. They are all `POST`
-requests, so an API key needs the `api:write` scope.
+Any organization role can call them, viewers included. They are all `POST` requests, so an
+[API key](./auth-api-keys.md) needs `api:write`. Results hold only what you may read. Naming a
+project you cannot read gets `403` with the message `project_scope_denied`.
 
-Results only ever include what the caller can read. A project the caller cannot read returns 403.
-
-## Semantic Search
+## Search by Meaning
 
 ```http
 POST /api/search
 ```
 
-**Example Request:**
-
-```bash
-curl -X POST "http://localhost:3334/api/search" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "error handling async",
-    "types": ["pattern", "document"],
-    "language": "python",
-    "limit": 5
-  }'
+```json
+{
+  "query": "database pool",
+  "project": "project_ff36e7926972",
+  "types": ["decision", "pattern"],
+  "limit": 5
+}
 ```
 
-**What to search for**
+**What to search for.** Without `project` or `project_ids`, the search covers every project you can
+read.
 
-| Field         | Type     | Default  | Description                                                           |
-| ------------- | -------- | -------- | --------------------------------------------------------------------- |
-| `query`       | string   | Required | What you are looking for, in plain words                              |
-| `project`     | string   | -        | Search one project                                                    |
-| `project_ids` | string[] | -        | Search several projects. Send this or `project`, not both             |
-| `types`       | string[] | -        | [Entity types](../guide/entity-types.md), `document`, or `raw_memory` |
-| `language`    | string   | -        | Programming language                                                  |
-| `category`    | string   | -        | Matches any part of the category                                      |
-| `status`      | string   | -        | Task status. Separate several with commas                             |
-| `assignee`    | string   | -        | Task assignee                                                         |
-| `source`      | string   | -        | Entities imported from this source ID                                 |
-| `source_id`   | string   | -        | Documents or raw memories from this source ID                         |
-| `source_name` | string   | -        | Documents whose source name contains this                             |
-| `since`       | string   | -        | Created after this time. An ISO timestamp with a timezone             |
-| `as_of`       | string   | -        | Only facts that were valid at this time                               |
+| Field         | Type     | Default  | Description                                                                                      |
+| ------------- | -------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `query`       | string   | Required | What you are looking for, in plain words                                                         |
+| `project`     | string   | -        | Search one project                                                                               |
+| `project_ids` | string[] | -        | Search several projects. Send this or `project`, not both                                        |
+| `types`       | string[] | -        | [Entity types](../guide/knowledge-graph.md#entity-types), `document`, or `raw_memory`            |
+| `since`       | string   | -        | Created since then. An age (`24h`, `7d`, `2w`), or an ISO date or time, in UTC if it has no zone |
+| `as_of`       | string   | -        | Only facts that were valid at this time                                                          |
+| `status`      | string   | -        | Task status. Separate several with commas                                                        |
+| `assignee`    | string   | -        | Task assignee                                                                                    |
+| `language`    | string   | -        | Programming language                                                                             |
+| `category`    | string   | -        | Matches any part of the category                                                                 |
+| `source`      | string   | -        | Entities imported from this source ID                                                            |
+| `source_id`   | string   | -        | Documents or raw memories from this source ID                                                    |
+| `source_name` | string   | -        | Documents whose source name contains this                                                        |
 
-With neither `project` nor `project_ids`, the search covers every project the caller can read.
+**What to return and how to search.** The defaults suit most callers.
 
-::: warning Write `since` with a time and a timezone
+| Field                           | Type    | Default | Description                                                                               |
+| ------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
+| `limit`                         | integer | 10      | Results per page, 1 to 50                                                                 |
+| `offset`                        | integer | 0       | Results to skip. Keep going while `has_more` is true                                      |
+| `include_content`               | boolean | true    | Include a preview of the text                                                             |
+| `content_max_chars`             | integer | 500     | Preview length, 0 to 50,000                                                               |
+| `include_graph`                 | boolean | true    | Search the knowledge graph                                                                |
+| `include_documents`             | boolean | true    | Search imported documentation                                                             |
+| `include_raw_memory`            | boolean | true    | Search raw memories                                                                       |
+| `use_enhanced`                  | boolean | true    | Combine meaning, keywords, and graph links                                                |
+| `boost_recent`                  | boolean | true    | Rank recent items higher                                                                  |
+| `reference_time`                | string  | now     | The moment "recent" is measured from                                                      |
+| `record_exposure`               | boolean | true    | Count returned items as shown, which later ranking uses                                   |
+| `include_retrieval_diagnostics` | boolean | false   | Explain in `filters` how candidates were ranked                                           |
+| `knn_type_overfetch`            | integer | 0       | Tuning for vector search with a type filter, 0 to 32. Leave at 0 unless you are measuring |
 
-`2026-01-01T00:00:00Z` works. A date alone (`2026-01-01`) or a relative value (`7d`) is ignored
-without an error, and the results are not filtered.
-
-:::
-
-**What to return**
-
-| Field                           | Type    | Default | Description                                     |
-| ------------------------------- | ------- | ------- | ----------------------------------------------- |
-| `limit`                         | integer | 10      | Results per page, 1 to 50                       |
-| `offset`                        | integer | 0       | Results to skip                                 |
-| `include_content`               | boolean | true    | Include a preview of the text                   |
-| `content_max_chars`             | integer | 500     | Preview length, 0 to 50,000                     |
-| `include_retrieval_diagnostics` | boolean | false   | Explain in `filters` how candidates were ranked |
-
-**How to search**
-
-| Field                | Type    | Default | Description                                                                               |
-| -------------------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
-| `include_graph`      | boolean | true    | Search the knowledge graph                                                                |
-| `include_documents`  | boolean | true    | Search imported documentation                                                             |
-| `include_raw_memory` | boolean | true    | Search raw memories                                                                       |
-| `use_enhanced`       | boolean | true    | Combine meaning, keywords, and graph links                                                |
-| `boost_recent`       | boolean | true    | Rank recent items higher                                                                  |
-| `reference_time`     | string  | now     | The moment "recent" is measured from                                                      |
-| `record_exposure`    | boolean | true    | Count returned items as shown, which later ranking uses                                   |
-| `knn_type_overfetch` | integer | 0       | Tuning for vector search with a type filter, 0 to 32. Leave at 0 unless you are measuring |
-
-**Response:**
+**Response** (`200`):
 
 ```json
 {
   "results": [
     {
-      "id": "pattern_abc123",
-      "type": "pattern",
-      "name": "Async Error Handling Pattern",
-      "content": "When handling errors in async code, always use try/except blocks with specific...",
-      "score": 0.92,
+      "id": "decision_1f7b35da8d5d",
+      "type": "decision",
+      "name": "Open the pool once at startup",
+      "content": "Open the database pool once at startup. One pool per request ran us out of connections.",
+      "score": 1.86,
       "source": null,
       "url": null,
       "result_origin": "graph",
-      "metadata": {
-        "category": "error-handling",
-        "languages": ["python", "typescript"]
-      }
+      "metadata": { "project_id": "project_ff36e7926972", "category": "database", ... }
     },
     {
       "id": "550e8400-e29b-12d3-a456-426614174000",
       "type": "document",
-      "name": "Python Async Documentation",
-      "content": "[Exception Handling > Async] When exceptions occur in coroutines...",
-      "score": 0.85,
-      "source": "python-docs",
-      "url": "https://docs.python.org/3/library/asyncio-exceptions.html",
+      "name": "Connection Pools",
+      "content": "[Pools > Sizing] A pool larger than the server's connection limit...",
+      "score": 0.03,
+      "source": "database-docs",
+      "url": "https://docs.example.com/pools",
       "result_origin": "document",
-      "metadata": {
-        "document_id": "doc_uuid",
-        "source_id": "source_uuid",
-        "heading_path": ["Exception Handling", "Async"]
-      }
+      "metadata": { "heading_path": ["Pools", "Sizing"], ... }
     }
   ],
   "total": 12,
-  "query": "error handling async",
-  "filters": {
-    "types": ["pattern", "document"],
-    "language": "python",
-    "scope": "all_projects"
-  },
+  "query": "database pool",
+  "filters": { "project": "project_ff36e7926972", "scope": "project", ... },
   "graph_count": 1,
   "document_count": 1,
   "raw_memory_count": 0,
@@ -141,11 +117,15 @@ without an error, and the results are not filtered.
 }
 ```
 
-- `total` counts the candidates this search found, not everything stored that might match.
-- `graph_count`, `document_count`, and `raw_memory_count` count the results on this page.
-- `score` orders the results of one search. Do not compare it across searches.
-- `filters` repeats what applied and adds details about how the search ran. If one of the three
-  sources failed, the others still answer and the failure is recorded here.
+- `score` orders the results of one search. It has no fixed range, so do not compare it across
+  searches or cut off at a number.
+- `total` counts the candidates this search found, not everything stored that might match. The three
+  `_count` fields count the results on this page.
+- `filters` repeats what applied, and adds details about how the search ran. If one of the three
+  places failed or ran out of time, the others still answer, and the failure is recorded here.
+- To cite a result, or to read it in full, use its `id`.
+
+A `since` that is neither a date nor an age gets `422`, with `body.since` as the `field`.
 
 ### Documents
 
@@ -156,7 +136,7 @@ out unless `types` includes `document` or you name a document source.
 ### Raw Memory Filters
 
 A raw memory is text saved word for word, such as a private note or an imported email. Search covers
-the caller's private ones by default. These fields reach others:
+your private ones by default. These fields reach others:
 
 | Field                               | Description                                            |
 | ----------------------------------- | ------------------------------------------------------ |
@@ -176,79 +156,64 @@ When you set `types` and none of these fields, raw memories are left out unless 
 POST /api/search/explore
 ```
 
-`explore` answers without a query. `mode` picks the question:
+Answers without a query. `mode` picks the question:
 
 | Mode           | Answers                                                                                    | Needs       |
 | -------------- | ------------------------------------------------------------------------------------------ | ----------- |
-| `list`         | Which entities match these filters?                                                        | -           |
-| `related`      | What does this entity link to directly?                                                    | `entity_id` |
+| `list`         | Which entries match these filters?                                                         | -           |
+| `related`      | What does this entry link to directly?                                                     | `entity_id` |
 | `dependencies` | What must be done before this task?                                                        | `entity_id` |
 | `traverse`     | The same direct links as `related`. For links further out, use [expand](#expand-neighbors) | `entity_id` |
 
-**Example Request:**
-
-```bash
-curl -X POST "http://localhost:3334/api/search/explore" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "mode": "list",
-    "types": ["task"],
-    "project": "project_abc123",
-    "status": "todo,doing",
-    "limit": 20
-  }'
+```json
+{
+  "mode": "list",
+  "types": ["task"],
+  "project": "project_ff36e7926972",
+  "status": "todo,doing",
+  "limit": 20
+}
 ```
 
-**Request Schema:**
+| Field                                      | Type     | Default | Description                                                                    |
+| ------------------------------------------ | -------- | ------- | ------------------------------------------------------------------------------ |
+| `mode`                                     | string   | `list`  | See above                                                                      |
+| `types`                                    | string[] | -       | Entity types. `list` without it returns patterns, rules, templates, and topics |
+| `entity_id`                                | string   | -       | Where to start                                                                 |
+| `relationship_types`                       | string[] | -       | Follow only these [link types](./mcp-explore.md#relationship-types)            |
+| `project`                                  | string   | -       | One project                                                                    |
+| `project_ids`                              | string[] | -       | Several projects. Not allowed with `dependencies`                              |
+| `epic`                                     | string   | -       | Tasks in this epic                                                             |
+| `no_epic`                                  | boolean  | false   | Tasks in no epic                                                               |
+| `status`, `priority`, `complexity`, `tags` | string   | -       | One or more values, separated by commas                                        |
+| `feature`, `language`, `category`          | string   | -       | One value                                                                      |
+| `include_archived`                         | boolean  | false   | Include archived entries                                                       |
+| `limit`                                    | integer  | 50      | 1 to 1000                                                                      |
+| `offset`                                   | integer  | 0       | Entries to skip                                                                |
+| `depth`                                    | integer  | 1       | Accepted, 1 to 3, but it changes no mode's results                             |
 
-| Field                | Type     | Default | Description                                                                    |
-| -------------------- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `mode`               | string   | `list`  | See above                                                                      |
-| `types`              | string[] | -       | Entity types. `list` without it returns patterns, rules, templates, and topics |
-| `entity_id`          | string   | -       | Where to start                                                                 |
-| `relationship_types` | string[] | -       | Follow only these [link types](./mcp-explore.md#relationship-types)            |
-| `depth`              | integer  | 1       | Accepted, 1 to 3, but it changes no mode's results                             |
-| `project`            | string   | -       | One project                                                                    |
-| `project_ids`        | string[] | -       | Several projects. Not allowed with `dependencies`                              |
-| `epic`               | string   | -       | Tasks in this epic                                                             |
-| `no_epic`            | boolean  | false   | Tasks in no epic                                                               |
-| `status`             | string   | -       | One or more, separated by commas                                               |
-| `priority`           | string   | -       | One or more, separated by commas                                               |
-| `complexity`         | string   | -       | One or more, separated by commas                                               |
-| `feature`            | string   | -       | Feature area                                                                   |
-| `tags`               | string   | -       | One or more, separated by commas                                               |
-| `language`           | string   | -       | Programming language                                                           |
-| `category`           | string   | -       | Category                                                                       |
-| `include_archived`   | boolean  | false   | Include archived entities                                                      |
-| `limit`              | integer  | 50      | 1 to 1000                                                                      |
-| `offset`             | integer  | 0       | Entities to skip                                                               |
-
-**Response:**
+**Response** (`200`):
 
 ```json
 {
   "mode": "list",
   "entities": [
     {
-      "id": "task_xyz789",
+      "id": "f0a44d09-f9a3-4f98-8bda-808447ff060e",
       "type": "task",
-      "name": "Implement OAuth callback",
-      "description": "Handle OAuth callback from GitHub...",
+      "name": "Handle the OAuth callback",
+      "description": "Exchange the code for a token, with PKCE.",
       "metadata": {
         "status": "doing",
         "priority": "high",
-        "project_id": "project_abc123",
-        "assignees": ["alice"]
+        "project_id": "project_ff36e7926972",
+        "assignees": ["ada"],
+        ...
       }
     }
   ],
   "total": 1,
-  "filters": {
-    "types": ["task"],
-    "project": "project_abc123",
-    "status": "todo,doing"
-  },
+  "filters": { "types": ["task"], "project": "project_ff36e7926972", "status": "todo,doing" },
   "limit": 20,
   "offset": 0,
   "has_more": false,
@@ -257,15 +222,16 @@ curl -X POST "http://localhost:3334/api/search/explore" \
 }
 ```
 
-`description` is cut to 200 characters.
+`description` is cut to 200 characters. In `related` and `traverse`, each entry has `id`, `type`,
+`name`, `relationship`, `direction`, and `distance`. In `dependencies`, the task you asked about
+comes first, and the tasks it waits for follow.
 
-An `entity_id` that does not exist, or that the caller cannot read, gives an empty list and no
-error.
+An `entity_id` that does not exist, or that you may not read, gives an empty list and no error.
 
-#### Walking a Long List
+### Walking a Long List
 
 When `types` names one type, pass `next_offset` back as `offset` until `has_more` is false. A page
-can hold fewer than `limit` entities, or none, while `has_more` is still true, because some filters
+can hold fewer than `limit` entries, or none, while `has_more` is still true, because some filters
 run after the page is read. `actual_total` is set only when one page holds the whole result.
 
 ## Expand Neighbors
@@ -274,22 +240,57 @@ run after the page is read. `actual_total` is set only when one page holds the w
 POST /api/search/expand
 ```
 
-Takes one or more entity IDs and returns what surrounds them in the graph, nearest first.
+Finds what surrounds one or more entries in the graph, strongest links first.
 
-| Field                | Type     | Default  | Description                                          |
-| -------------------- | -------- | -------- | ---------------------------------------------------- |
-| `entity_ids`         | string[] | Required | Where to start. The first eight are used             |
-| `depth`              | integer  | 1        | How many links to follow, 1 to 3                     |
-| `limit`              | integer  | 8        | Neighbors to return, up to 24                        |
-| `relationship_types` | string[] | -        | Follow only these link types                         |
-| `types`              | string[] | -        | Return only these entity types                       |
-| `include_incoming`   | boolean  | true     | Follow links that point at the starting entities too |
-| `content_max_chars`  | integer  | 500      | Preview length                                       |
-| `project`            | string   | -        | Stay inside one project                              |
+```json
+{
+  "entity_ids": ["pattern_ba58fa50370f"],
+  "depth": 2
+}
+```
 
-The response holds `origins` (the IDs it started from), `neighbors`, `unresolved` (IDs it could not
-find or the caller cannot read), and `truncated`. The MCP tool returns the same thing, and
-[its page](./mcp-traverse.md) describes each field.
+| Field                | Type     | Default  | Description                                         |
+| -------------------- | -------- | -------- | --------------------------------------------------- |
+| `entity_ids`         | string[] | Required | Where to start. The first eight are used            |
+| `depth`              | integer  | 1        | How many links to follow, 1 to 3                    |
+| `limit`              | integer  | 8        | Neighbors to return, up to 24                       |
+| `relationship_types` | string[] | -        | Follow only these link types                        |
+| `types`              | string[] | -        | Return only these entity types                      |
+| `include_incoming`   | boolean  | true     | Follow links that point at the starting entries too |
+| `content_max_chars`  | integer  | 500      | Preview length                                      |
+| `project`            | string   | -        | Stay inside one project                             |
+
+**Response** (`200`):
+
+```json
+{
+  "origins": ["pattern_ba58fa50370f"],
+  "neighbors": [
+    {
+      "id": "decision_1f7b35da8d5d",
+      "type": "decision",
+      "name": "Open the pool once at startup",
+      "relationship": "SUPPORTS",
+      "direction": "outgoing",
+      "distance": 1,
+      "score": 0.94,
+      "content": "Open the database pool once at startup. One pool per request ran us out of connections.",
+      "project_id": "project_ff36e7926972",
+      "metadata": { "content_truncated": false }
+    }
+  ],
+  "total": 1,
+  "depth": 2,
+  "limit": 8,
+  "unresolved": [],
+  "truncated": false,
+  ...
+}
+```
+
+`unresolved` has the IDs that do not exist or that you may not read, and `truncated` says whether
+there were more neighbors than `limit`. The MCP tool returns the same, and
+[its page](./mcp-traverse.md#what-it-follows) says which links it follows in which direction.
 
 ## Fetch Slice
 
@@ -298,7 +299,13 @@ POST /api/search/slice
 ```
 
 Reads one memory. Given the ID of a passage inside a long memory, it returns that passage with its
-neighbors and names the memory it came from.
+neighbors, and names the memory it came from.
+
+```json
+{
+  "entity_id": "decision_1f7b35da8d5d"
+}
+```
 
 | Field               | Type    | Default  | Description                           |
 | ------------------- | ------- | -------- | ------------------------------------- |
@@ -307,101 +314,98 @@ neighbors and names the memory it came from.
 | `content_max_chars` | integer | 18000    | Total text to return                  |
 | `project`           | string  | -        | Read only inside this project         |
 
-An ID that does not exist, or that the caller cannot read, returns 404. See
-[mcp-traverse.md](./mcp-traverse.md) for the response fields.
+**Response** (`200`):
 
-## Temporal Query
+```json
+{
+  "entity_id": "decision_1f7b35da8d5d",
+  "parent_id": "decision_1f7b35da8d5d",
+  "parent_name": "Open the pool once at startup",
+  "parent_type": "decision",
+  "passages": [
+    {
+      "id": "decision_1f7b35da8d5d",
+      "name": "Open the pool once at startup",
+      "content": "Open the database pool once at startup. One pool per request ran us out of connections.",
+      "passage_index": null,
+      "passage_total": null,
+      "breadcrumb": null,
+      "truncated": false
+    }
+  ],
+  "window": 3,
+  "sliced": false,
+  "covers_parent": true,
+  ...
+}
+```
+
+`sliced: false` means that the memory was short enough to stay whole.
+[The MCP page](./mcp-traverse.md#fetch-slice) describes each field. An ID that does not exist, or
+that you may not read, gets `404`.
+
+## Links Over Time
 
 ```http
 POST /api/search/temporal
 ```
 
-Sibyl keeps the history of the links between entities: when each was recorded, when it was true, and
-when something replaced it. This endpoint reads that history.
+Sibyl keeps the history of the links between entries: when each was recorded, when it was true, and
+when something replaced it. `mode` picks what to read:
 
-| Mode        | Answers                                         | Needs       |
-| ----------- | ----------------------------------------------- | ----------- |
-| `history`   | Which links held at `as_of`, or hold now        | `entity_id` |
-| `timeline`  | Every version of this entity's links, over time | `entity_id` |
-| `conflicts` | Which links were invalidated or replaced        | -           |
+| Mode        | Answers                                        | Needs       |
+| ----------- | ---------------------------------------------- | ----------- |
+| `history`   | Which links held at `as_of`, or hold today     | `entity_id` |
+| `timeline`  | Every version of this entry's links, over time | `entity_id` |
+| `conflicts` | Which links were invalidated or replaced       | -           |
+
+```json
+{
+  "mode": "history",
+  "entity_id": "decision_1f7b35da8d5d",
+  "as_of": "2026-12-24"
+}
+```
 
 | Field             | Type    | Default   | Description                                                     |
 | ----------------- | ------- | --------- | --------------------------------------------------------------- |
 | `mode`            | string  | `history` |                                                                 |
-| `entity_id`       | string  | -         | The entity to ask about                                         |
+| `entity_id`       | string  | -         | The entry to ask about                                          |
 | `as_of`           | string  | -         | An ISO date or timestamp, for `history`                         |
 | `include_expired` | boolean | false     | In `history` without `as_of`, include links that no longer hold |
 | `limit`           | integer | 50        | 1 to 200                                                        |
 
-```json
-{
-  "mode": "history",
-  "entity_id": "topic_auth",
-  "as_of": "2026-03-15",
-  "limit": 50
-}
-```
-
-**Response:**
+**Response** (`200`):
 
 ```json
 {
   "mode": "history",
-  "entity_id": "topic_auth",
+  "entity_id": "decision_1f7b35da8d5d",
   "edges": [
     {
-      "id": "edge_abc",
-      "name": "REQUIRES",
-      "source_id": "topic_auth",
-      "source_name": "Authentication",
-      "target_id": "rule_jwt",
-      "target_name": "JWT Validation Rules",
-      "created_at": "2026-01-10T10:00:00Z",
+      "id": "rel_pattern_ba58fa50370f_supports_decision_1f7b35da8d5d",
+      "name": "SUPPORTS",
+      "source_id": "pattern_ba58fa50370f",
+      "source_name": "Share one pool per worker",
+      "target_id": "decision_1f7b35da8d5d",
+      "target_name": "Open the pool once at startup",
+      "created_at": "2026-12-23T07:15:04.710045+00:00",
       "expired_at": null,
-      "valid_at": "2026-01-10T10:00:00Z",
+      "valid_at": null,
       "invalid_at": null,
-      "fact": "Authentication requires JWT validation",
+      "fact": "pattern_ba58fa50370f supports decision_1f7b35da8d5d",
       "is_current": true
     }
   ],
   "total": 1,
-  "as_of": "2026-03-15T00:00:00Z",
+  "as_of": "2026-12-24T00:00:00+00:00",
   "message": null
 }
 ```
 
-A missing `entity_id` or an unreadable `as_of` returns 200 with no edges and an explanation in
-`message`, so check `message` when `edges` is empty.
+::: warning Mistakes come back as 200
 
-## Pagination
+A missing `entity_id` or an `as_of` that cannot be read returns `200` with no `edges`, and the
+explanation in `message`.
 
-`POST /api/search` pages with `limit` and `offset`:
-
-```json
-{
-  "query": "patterns",
-  "limit": 10,
-  "offset": 20
-}
-```
-
-Keep going while `has_more` is true. For `explore`, follow [`next_offset`](#walking-a-long-list)
-instead.
-
-## Error Responses
-
-| Status | Cause                                                                                |
-| ------ | ------------------------------------------------------------------------------------ |
-| 400    | A parameter is wrong                                                                 |
-| 401    | Missing or invalid credential                                                        |
-| 403    | The caller cannot read the project or memory scope, or the API key lacks `api:write` |
-| 404    | `slice` only: the memory does not exist, or the caller cannot read it                |
-| 422    | The body failed validation, or it set both `project` and `project_ids`               |
-| 500    | The search failed                                                                    |
-
-## Related
-
-- [mcp-search.md](./mcp-search.md) - The MCP search tool
-- [mcp-explore.md](./mcp-explore.md) - The MCP explore tool
-- [mcp-traverse.md](./mcp-traverse.md) - Expanding and reading in detail
-- [rest-entities.md](./rest-entities.md) - Read and write entities by ID
+:::

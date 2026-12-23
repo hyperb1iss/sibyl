@@ -1,31 +1,11 @@
-# usage_rerank: P5 phase 1 feasibility harness
+# Usage Rerank Study
 
-Measures how much labeled ranking signal Sibyl's v1.1 usage loop has actually produced,
-and whether reordering by a usage prior would have helped. Read
-[`FEASIBILITY.md`](FEASIBILITY.md) for the numbers and the verdict.
+Sibyl records which memories agents are shown and which they cite. This study asks whether that
+record could improve search ranking. The answer for the data of August 2026 is **no**: read
+[`FEASIBILITY.md`](FEASIBILITY.md) for the numbers and the reasons. Use the scripts here to ask the
+question again when there is more data. They only measure, and change nothing in Sibyl.
 
-This harness only measures. It makes no production scoring change, and a change would only
-follow a measured gate.
-
-## Layout
-
-| File | Role |
-| --- | --- |
-| `paths.py` | Connection and output settings, all env-overridable |
-| `store.py` | Read-only SurrealDB HTTP client with a mutation denylist |
-| `events.py` | `memory_usage_events` row model and normalization |
-| `join.py` | Session grouping, rank recovery, feedback attribution, contamination bounds |
-| `prior.py` | Usage-prior multiplier, point-in-time counts, rerank what-if, bootstrap and permutation tests |
-| `age.py` | True `created_at` lookup for both item kinds, used to control for item age |
-| `extract.py` | CLI: store to JSONL plus a summary receipt |
-| `whatif.py` | CLI: JSONL to a what-if report |
-| `out/` | Receipts from the 2026-08-03 dev-store run |
-
-`out/` commits the summary and what-if reports. The row-level dumps
-(`usage_events.jsonl`, `exposure_sessions.jsonl`) are gitignored, because they are
-megabytes of one dev store's rows and `extract.py` rebuilds them in seconds.
-
-## Running
+## Run It
 
 ```bash
 uv run python benchmarks/usage_rerank/extract.py
@@ -33,57 +13,57 @@ uv run python benchmarks/usage_rerank/whatif.py
 uv run python benchmarks/usage_rerank/whatif.py --interactive-only
 ```
 
-`extract.py` reads a live content store. It is read-only twice over: every statement is
-checked against a mutation denylist before it leaves the process, and the only statements
-the harness issues are `SELECT`. Pointing it at a shared dev store is safe.
-
-Re-summarize without touching the store:
+`extract.py` reads a live database. It is safe to point at a shared development server: it sends
+only `SELECT` statements, and checks each one against a list of forbidden operations first. To
+summarize again without the database, use the rows from the last run:
 
 ```bash
-uv run python benchmarks/usage_rerank/extract.py --from-jsonl benchmarks/usage_rerank/out/usage_events.jsonl
+uv run python benchmarks/usage_rerank/extract.py \
+  --from-jsonl benchmarks/usage_rerank/out/usage_events.jsonl
 ```
 
-Environment overrides: `SIBYL_P5_SURREAL_HTTP_URL`, `SIBYL_P5_SURREAL_USERNAME`,
-`SIBYL_P5_SURREAL_PASSWORD`, `SIBYL_P5_CONTENT_NAMESPACE`, `SIBYL_P5_CONTENT_DATABASE`,
-`SIBYL_P5_OUT`. Note that `memory_usage_events` lives in the shared content namespace
-(`sibyl_content`), not in a per-org graph namespace.
+Set the connection with `SIBYL_P5_SURREAL_HTTP_URL`, `SIBYL_P5_SURREAL_USERNAME`,
+`SIBYL_P5_SURREAL_PASSWORD`, `SIBYL_P5_CONTENT_NAMESPACE` and `SIBYL_P5_CONTENT_DATABASE`, and the
+output directory with `SIBYL_P5_OUT`. The events are in the shared content namespace
+(`sibyl_content`), not in the namespace of an organization.
 
-## Tests
+The committed files in `out/` are the summaries of the run on 2026-08-03. The rows themselves
+(`usage_events.jsonl`, `exposure_sessions.jsonl`) stay out of git, and `extract.py` writes them
+again in seconds.
+
+The tests use fixtures and need no database:
 
 ```bash
 uv run pytest tools/tests/test_usage_rerank_harness.py -q
 ```
 
-98 tests, all on fixture events, no live store required. The fixtures reproduce the real
-emitter's key shapes and microsecond timestamp behaviour on purpose, because the harness's
-conclusions depend on those details.
+## Files
 
-## Three things worth knowing before extending this
+| File         | What it does                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------------- |
+| `extract.py` | Command: reads the database, writes the rows and a summary                                            |
+| `whatif.py`  | Command: writes a report of what another ranking would have changed                                   |
+| `events.py`  | Reads and normalizes `memory_usage_events`                                                            |
+| `join.py`    | Groups events into sessions, recovers ranks, and connects citations to what was shown                 |
+| `prior.py`   | The usage score, counts up to a point in time, the reranking, and the bootstrap and permutation tests |
+| `age.py`     | Looks up when a memory was created, to control for age                                                |
+| `store.py`   | The read-only database client                                                                         |
+| `paths.py`   | Connection and output settings                                                                        |
 
-**The `(session_key, message_key)` join does not work.** Exposure and citation session
-keys cannot collide, because the citation digest folds `cited_ids` into its payload and the
-exposure digest does not. Attribution goes through item identity plus time instead. The
-extractor measures the overlap on every run so a future schema change that fixes this is
-visible immediately.
+## Before You Change the Method
 
-**Recovered rank is within-kind only, and three sessions break even that.** The emitter
-records raw_capture and graph_entity targets in two separate calls, so a session's raw
-events normally all precede its graph events regardless of served order. Never compare a
-recovered rank across kinds. Three sessions in the dev store show the kinds interleaving
-instead of blocking, which means their writes overlapped and their timestamp order is not a
-served order at all, so `run_whatif` drops any session without contiguous kind blocks.
-
-**Two statistics answer two different questions.** `bootstrap_ci_vs_zero` asks whether an
-arm beat the served baseline, which is the question a gate cares about.
-`permutation_null` asks whether it beat a random prior of the same strength, and its
-distribution is centred well below zero because any reordering degrades a good baseline, so
-it is not a two-sided floor around zero. An arm can beat the null and still not beat zero.
-
-**Use true `created_at`, not the first-event age proxy.** Item age confounds every
-exposure-count comparison, and `first_seen_at` is asymmetrically censored: it truncates
-long histories, and older items are the ones more likely to be truncated. `age.py` reads
-real creation timestamps so `describe_candidate_priors` can standardize by age instead.
-
-**Point-in-time counts are not optional.** Every usage count is computed from events
-strictly before the session being scored. A version that skips this scores an item using
-the citation it is trying to predict and reports a large, meaningless win.
+- **Count only events before the session you score.** A count that includes later events scores a
+  memory with the citation it is trying to predict, and reports a large, meaningless win.
+- **Use the real `created_at` for age**, not the first event. The first event cuts off long
+  histories, and does so more often for older memories. Age affects every comparison of how often a
+  memory was shown.
+- **Do not join on `(session_key, message_key)`.** The keys of a citation and an exposure can never
+  match, because only the citation's includes `cited_ids`. The scripts connect them by memory and
+  time. `extract.py` measures the overlap on every run, so you will see it if this changes.
+- **Compare recovered ranks only within one kind of memory.** Sibyl records raw memories and graph
+  entities in two calls, so their order says nothing across kinds. `whatif.py` drops a session whose
+  two calls overlapped, because its order was not the order the agent saw. The study found three.
+- **Know which question a statistic answers.** `bootstrap_ci_vs_zero` asks whether an arm beat the
+  ranking that was served, which is what a release decision needs. `permutation_null` asks whether
+  it beat a random score of the same strength. Random reordering makes a good ranking worse, so an
+  arm can pass the second and still fail the first.

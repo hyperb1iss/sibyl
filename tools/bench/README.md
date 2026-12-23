@@ -1,17 +1,28 @@
-# Benchmark evidence retention
+# Benchmark Tools
 
-Artifacts from CI benchmark runs expire. `moon run bench-evidence` keeps the inputs and results you
-choose in one local archive file, named by its SHA-256 digest. Archiving the same files again
-produces the same archive. The command does not upload anything, change a benchmark verdict, or
-certify that an experiment is complete.
+This directory has the tools that keep, check and gate benchmark results. Use this page to save an
+experiment before its CI artifacts expire, to move it to another machine, or to choose what a reader
+model sees in a question-answering run. To run a benchmark, start with
+[Benchmark Methodology](../../docs/testing/benchmark-methodology.md).
 
-## Preserve and move an experiment
+| File                                | Command                                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `eval_gate.py`                      | `moon run bench-gate` checks a saved report against its thresholds                                               |
+| `evidence_bundle.py`                | `moon run bench-evidence` saves and restores an experiment, see below                                            |
+| `longmemeval_v2_pack_compare.py`    | `moon run longmemeval-v2-pack-compare` compares two sets of LongMemEval-V2 context                               |
+| `longmemeval_v2_artifact_bridge.py` | `moon run longmemeval-v2-artifact-bridge` turns official LongMemEval-V2 artifacts into signed inputs for the rig |
+| `longmemeval_v2_rig.py`             | `moon run longmemeval-v2-rig` writes the decision receipts of the LongMemEval-V2 release experiment              |
 
-Choose the files needed to reconstruct the result: the exact dataset, per-question report,
-configuration, lockfile, source revision, and any prompts or provider-accounting receipts stored
-separately. If the result depends on memory that Sibyl derived during the run, include the frozen
-copy of that memory. The archive holds only what you list; it cannot recover a missing input from a
-summary report.
+## Save and Move an Experiment
+
+`moon run bench-evidence` puts the files you choose in one local archive, named by its SHA-256
+digest. The same files always give the same archive. The command uploads nothing, and does not say
+whether the experiment is complete.
+
+Choose everything needed to reconstruct the result: the exact dataset, the per-question report,
+configuration, lockfile, source revision, and any prompts or cost receipts stored separately. If the
+result depends on memory that Sibyl derived during the run, include the frozen copy of that memory.
+A missing input cannot be recovered from a summary.
 
 ```bash
 moon run bench-evidence -- preserve \
@@ -48,14 +59,13 @@ The archive has these limits:
   you bundle it. Keep unredacted evidence in a store with restricted access.
 - The bundle is one local file. It does not replace an independent backup.
 
-## Remote eval handoff
+## Rerun an Experiment on Another Machine
 
-To rerun an experiment on another machine, restore its bundle there and pass the files to the
-benchmark runner. The live LongMemEval runner needs a Sibyl API and SurrealDB that you can throw
-away afterwards; it does not set up a host. Match the original experiment's API, embedding, worker,
-and extraction settings. The runner creates its own organization through local signup, so signup
-must be open on that server. Keep provider credentials in the remote environment, never in the
-archive.
+Restore the bundle there and pass the files to the benchmark runner. The live LongMemEval runner
+needs a Sibyl API and SurrealDB that you can throw away afterwards; it does not set up a host. Match
+the original experiment's API, embedding, worker, and extraction settings. The runner creates its
+own organization through local signup, so signup must be open on that server. Keep provider
+credentials in the remote environment, never in the archive.
 
 Inspect the runner's current flags before launching:
 
@@ -70,7 +80,7 @@ judges, datasets, latency rules and cost accounting, so keep their receipts apar
 [LongMemEval](../../docs/testing/longmemeval.md) and
 [LongMemEval-V2](../../docs/testing/longmemeval-v2.md).
 
-## QA context controls
+## Choose What the Reader Sees
 
 In a question-answering (QA) run, a reader model answers each question from the text Sibyl
 retrieved. `--qa-context-arm` chooses how that text is prepared. Set it explicitly when you compare

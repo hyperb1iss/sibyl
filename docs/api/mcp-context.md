@@ -1,18 +1,23 @@
 # MCP Tool: context
 
 Collects what Sibyl knows that bears on a goal: active tasks, decisions, rules, known problems, and
-recent work.
+recent work. Call it before you start or resume a piece of work, with the goal in plain words.
 
-## Overview
+```json
+{
+  "name": "context",
+  "arguments": {
+    "goal": "Change how session cookies work",
+    "project": "project_ff36e7926972"
+  }
+}
+```
 
-Call `context` before starting or resuming a piece of work. Describe the goal in plain words. The
-result is called a context pack: memories sorted into sections, with a ready-to-read Markdown
-version.
+The result is a context pack: memories sorted into sections, and a ready-to-read Markdown version of
+the same. To look for one specific thing, use [`search`](./mcp-search.md). Everyone who can read a
+project can use both.
 
-To look for one specific thing, use [`search`](./mcp-search.md). To save what you learn, use
-[`remember`](./mcp-remember.md).
-
-## Input Schema
+## Arguments
 
 ```typescript
 interface ContextInput {
@@ -37,6 +42,11 @@ interface ContextInput {
 }
 ```
 
+`markdown_token_budget` limits only `markdown`. When something is left out, the text ends with a
+line that says so, and `sections` still has it. `null` removes the limit. An
+[agent diary](./rest-memory.md#agent-diary-memory) is a private series of notes that one agent keeps
+under its own `agent_id`.
+
 ### Intent Values
 
 The intent decides which sections the pack has, and their order.
@@ -52,7 +62,8 @@ The intent decides which sections the pack has, and their order.
 | `learn`    | Getting to know an unfamiliar area    |
 | `general`  | Anything else                         |
 
-The REST endpoint and the CLI also accept `review`. This tool does not.
+The [REST endpoint](./rest-memory.md#compile-context-pack) and the CLI also accept `review`. This
+tool does not.
 
 ### Retrieval Layers
 
@@ -64,7 +75,7 @@ The REST endpoint and the CLI also accept `review`. This tool does not.
 
 A higher `limit` than the layer allows is lowered to it.
 
-## Response Schema
+## Result
 
 ```typescript
 interface ContextPackResponse {
@@ -75,7 +86,11 @@ interface ContextPackResponse {
   project: string | null;
   scope: "project" | "all_projects";
   layer: string;
-  sections: ContextSection[];
+  sections: {
+    facet: string; // See the list below
+    title: string;
+    items: ContextItem[];
+  }[];
   total_items: number;
   usage_metadata: Record<string, any>;
   usage_hint: string;
@@ -83,14 +98,8 @@ interface ContextPackResponse {
   render_receipt: Record<string, any>; // What the Markdown includes and leaves out
 }
 
-interface ContextSection {
-  facet: string; // See the list below
-  title: string;
-  items: ContextItem[];
-}
-
 interface ContextItem {
-  id: string;
+  id: string; // Cite this
   type: string;
   name: string;
   content: string;
@@ -98,33 +107,13 @@ interface ContextItem {
   facet: string;
   reason: string; // Why it was selected
   source: string | null;
-  quality: {
-    origin: string | null;
-    source: string | null;
-    url: string | null;
-    created_at: string | null;
-    updated_at: string | null;
-    valid_at: string | null;
-    project_id: string | null;
-  };
+  quality: Record<string, string | null>; // Where it is from, its dates, and its project
   metadata: Record<string, any>;
-  related: ContextRelatedItem[];
-}
-
-interface ContextRelatedItem {
-  id: string;
-  type: string;
-  name: string;
-  relationship: string;
-  direction: "outgoing" | "incoming";
-  distance: number;
-  content: string | null;
-  metadata: Record<string, any>;
+  related: ContextRelatedItem[]; // Entries it links to
 }
 ```
 
-`markdown_token_budget` limits only `markdown`. When something is left out, the text ends with a
-line that says so, and `sections` still has it. `null` removes the size limit.
+[The REST page](./rest-memory.md#compile-context-pack) has a real response.
 
 ### Context Facets
 
@@ -143,77 +132,12 @@ line that says so, and `sections` still has it. `null` removes the size limit.
 | `recent_memory` | Sessions, episodes, and notes                                                |
 | `verification`  | Claims, rules, and procedures to check against. Only for `review`, over REST |
 
-## Usage Examples
-
-### Start Building
-
-```json
-{
-  "name": "context",
-  "arguments": {
-    "goal": "Add refresh-token rotation to the auth service",
-    "project": "project_abc123"
-  }
-}
-```
-
-### Resume a Session
-
-```json
-{
-  "name": "context",
-  "arguments": {
-    "goal": "Resume work on the crawler import adapter",
-    "layer": "wake",
-    "project": "project_abc123"
-  }
-}
-```
-
-### Research Across Projects
-
-```json
-{
-  "name": "context",
-  "arguments": {
-    "goal": "Evaluate vector index options for document search",
-    "intent": "research",
-    "layer": "deep_search",
-    "all_projects": true,
-    "limit": 40
-  }
-}
-```
-
-### Include an Agent's Diary
-
-An agent diary is a private series of notes that one agent keeps under its own `agent_id`. See
-[Raw Memory](./rest-memory.md#agent-diary-memory).
-
-```json
-{
-  "name": "context",
-  "arguments": {
-    "goal": "Continue the migration rehearsal",
-    "intent": "plan",
-    "project": "project_abc123",
-    "agent_id": "migration-runner"
-  }
-}
-```
-
 ## Errors
 
-| Message                                                    | What to do                                                                                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Memory retrieval reads one project. Pass project=<id>...` | Give a `project`, or set `all_projects` to `true`                                                                              |
-| `Project access denied: <id>`                              | Use a project you can access                                                                                                   |
-| `recall_concurrency_limit_exceeded`                        | You have too many context and recall calls running. Try again shortly. By default three run at once and others wait 30 seconds |
-| `Organization context required`                            | Sign in to an organization first                                                                                               |
-
-## Related
-
-- [mcp-remember.md](./mcp-remember.md) - Save memories
-- [mcp-synthesis.md](./mcp-synthesis.md) - Build a document from memories
-- [rest-memory.md](./rest-memory.md#compile-context-pack) - The REST endpoint, which has more
-  options
+| [Reason](./index.md#errors-over-mcp)                       | What to do                                                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Memory retrieval reads one project. Pass project=<id>...` | Give a `project`, or set `all_projects` to `true`                                            |
+| `Choose project or all_projects, not both.`                | Remove one                                                                                   |
+| `Project access denied: <id>`                              | Use a project you can access                                                                 |
+| `recall_concurrency_limit_exceeded`                        | Too many of your calls are running. Try again shortly. See [Limits](./rest-memory.md#limits) |
+| `Organization context required`                            | Sign in to an organization first                                                             |

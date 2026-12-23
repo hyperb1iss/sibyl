@@ -1,251 +1,177 @@
 ---
-title: External Sources
-description: Ingest external documentation and make it searchable
+title: Outside Sources
+description: Bring websites, documents, transcripts and mail into Sibyl
 ---
 
-# External Sources
+# Outside Sources
 
-Sibyl can store outside material next to your memories. There are two ways to bring it in:
+Sibyl can hold material from elsewhere next to your memories: the documentation of a framework, a
+design document, old agent transcripts, a mailbox. This page helps you choose the way in, and
+explains crawling a website in full.
 
-- **Crawl a website**, such as a framework's documentation or an internal wiki. Sibyl follows links
-  and stores each page it finds. Most of this page is about crawling.
-- **Import records**, such as documents, agent transcripts, or a mailbox. Each becomes a raw memory.
-  See [Source Import](#source-import).
+| You have                                          | Use                                        | Who can read it afterwards                            | Found with                                  |
+| ------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------- |
+| A website with documentation                      | [`sibyl crawl`](#crawl-a-website)          | Everyone in the organization                          | The web app's **Search** page, MCP `search` |
+| One document, web page or text                    | [`sibyl docs add`](../cli/sources.md#docs) | Everyone in the organization                          | `sibyl context`                             |
+| A folder of Markdown files on the server          | [A local folder](#local-folders)           | Everyone in the organization                          | `sibyl context`                             |
+| Claude Code or Codex transcripts and memory files | [`sibyl ingest`](../cli/ingest.md)         | You, unless you choose a project                      | `sibyl context`                             |
+| A mailbox: an mbox file, a Maildir folder or IMAP | [The web app](#import-mail)                | You, unless you choose a [scope](./sharing-memory.md) | `sibyl context`                             |
 
-The main difference is where you search for them afterwards. Crawled pages appear in the web UI's
-search and the MCP `search` tool, and are shared with your whole organization. Imported records are
-memories with a [scope](../users/sharing-memory.md), and `sibyl context` finds them.
+## Crawl a Website
 
-## Adding Sources
-
-### Via CLI
-
-Adding a source and crawling it are two steps:
-
-```bash
-# 1. Register the site. This prints the source ID
-sibyl crawl add "https://react.dev/reference/react" --name "React Reference"
-
-# 2. Crawl it
-sibyl crawl ingest source_abc123
-```
-
-To crawl only part of a site, give the paths you want:
+Adding a site and crawling it are two steps:
 
 ```bash
-sibyl crawl add "https://nextjs.org/docs" \
-  --name "Next.js Docs" \
-  --include "/docs/*"
+sibyl crawl add "https://react.dev/reference/react" --name "React Reference"   # prints the source ID
+sibyl crawl ingest <source-id>
+sibyl crawl status <source-id>
 ```
 
-A page is crawled when its path matches any pattern you give. If the site has an `llms.txt` or
-`llms-full.txt` file, Sibyl reads that file and the pages it links to instead, and your patterns and
-`--depth` do not apply.
+You need the owner, admin or member role in the organization. In the web app, open **Sources** and
+click **Add Source**. An MCP client starts a crawl with
+`manage("crawl", data={"url": "...", "depth": 2})`.
 
-Choose how much to crawl with `crawl ingest`:
+![The Sources page, with one card for each site](/screenshots/web-sources.png)
 
-| Option        | Default | Meaning                                                |
-| ------------- | ------- | ------------------------------------------------------ |
-| `--max-pages` | 50      | Stop after this many pages (at most 500)               |
-| `--depth`     | 3       | How many links away from the start page to go (1 to 5) |
-| `--no-embed`  | off     | Skip embeddings, so only word matches find these pages |
+::: warning Check that you may crawl the site
 
-`crawl add` has a `--depth` option too, but `crawl ingest` does not read it. Set the depth on
-`crawl ingest`.
-
-### Via Web UI
-
-Open **Sources** and click **Add Source**. Enter the URL, choose a depth, and click **Start Crawl**.
-The same dialog can read a folder of Markdown files on the server. See
-[Local Folders](#local-folders).
-
-![Managing Sources](/screenshots/web-sources.png)
-
-### Via MCP
-
-```python
-manage("crawl", data={"url": "https://react.dev/reference/react", "depth": 2})
-```
-
-This registers the source and starts the crawl. Do not use `add` with `entity_type="source"`: it
-stores a note about the site and crawls nothing.
-
-### Local Folders
-
-In the **Add Source** dialog, open the **Local** tab and enter a path on the server. Sibyl reads the
-`.md` and `.template` files in that folder, and creates a `guide` entity for each one so that
-`sibyl context` can find it.
-
-The folder must be inside the server's import folder, which `SIBYL_SOURCE_IMPORT_DIR` sets
-(`./source-imports` by default). Symlinks are refused.
-
-## Crawling Process
-
-When a crawl starts, Sibyl:
-
-1. **Looks for a page list** such as `llms.txt`. If the site has a usable one, Sibyl reads the pages
-   it lists instead of following links.
-2. **Follows links** from the start page, within the same site, up to the depth and page limits. It
-   loads pages in a headless browser, so pages built with JavaScript work.
-3. **Splits** each page into chunks.
-4. **Embeds** each chunk with your configured
-   [embedding provider](../deployment/environment.md#embeddings).
-5. **Stores** the pages and chunks.
-
-Pages behind a login cannot be crawled.
-
-### Crawl Depth
-
-| Depth | Pages crawled                                           |
-| ----- | ------------------------------------------------------- |
-| 1     | The start page and the pages it links to                |
-| 2     | Those, and the pages they link to                       |
-| 3     | One link further, which covers most documentation sites |
-
-::: warning Crawl responsibly
-
-Each extra level can multiply the number of pages. Sibyl does not read the crawl rules in a site's
-`robots.txt`, so check that you are allowed to crawl a site, and start with a small `--max-pages`.
+Sibyl does not read the crawl rules in a site's `robots.txt`, and each extra level of depth can
+multiply the number of pages. Start with a small `--max-pages`.
 
 :::
 
-## Searching Documents
+### Choose What to Crawl
 
-Crawled pages appear on the **Search** page in the web UI and in the MCP `search` tool:
+| Option on `crawl ingest` | Default | Meaning                                                                                       |
+| ------------------------ | ------- | --------------------------------------------------------------------------------------------- |
+| `--max-pages`            | 50      | Stop after this many pages, at most 500                                                       |
+| `--depth`                | 3       | How many links to follow from the start page, 1 to 5. With 1, only the pages that it links to |
+| `--no-embed`             | off     | Skip embeddings, so that only exact words find these pages                                    |
+
+To crawl only part of a site, name the paths when you add it. A page is crawled when its path
+matches any pattern:
+
+```bash
+sibyl crawl add "https://nextjs.org/docs" --name "Next.js Docs" --include "/docs/*"
+```
+
+`crawl add` has a `--depth` option too, but `crawl ingest` does not read it.
+
+### What Happens During a Crawl
+
+1. Sibyl looks for a page list, such as `llms.txt` or `llms-full.txt`. If the site has a usable one,
+   Sibyl reads that and the pages it links to. Your patterns and `--depth` do not apply then.
+2. Otherwise it follows links from the start page, within the same site. It loads pages in a
+   headless browser, so pages built with JavaScript work.
+3. It cuts each page into parts, and embeds each part with your
+   [embedding provider](../deployment/environment.md#embeddings).
+
+Pages behind a login and addresses on `localhost` cannot be crawled.
+
+### Search the Pages
+
+Use the **Search** page of the web app, or the MCP `search` tool:
 
 ```python
-# Only this source
-search(
-    "useState dependency array",
-    types=["document"],
-    source_name="React Reference",
-    all_projects=True,
-)
+search("useState dependency array", source_name="React Reference", all_projects=True)
 ```
 
-`sibyl context` and `sibyl search` do not include crawled pages. To bring a page's knowledge into
-context packs, [link the source to the graph](#graph-linking).
+`sibyl context` does not search crawled pages, because they belong to no project. For the same
+reason, an MCP `search` with a `project` leaves them out, unless you name the source or add
+`types=["document"]`. To read a page in the terminal, run `sibyl crawl documents list`, then
+`sibyl crawl documents show <document-id>`.
 
-After you change the embedding model, only word matches find crawled pages until they are embedded
-again. During that time the vector-only endpoints `/api/rag/search` and `/api/rag/code-examples`
-return nothing for them. See
-[Changing the Embedding Model](../deployment/environment.md#changing-the-embedding-model).
+### Update or Delete a Site
 
-## Managing Sources
-
-```bash
-sibyl crawl list                                      # sources and page counts
-sibyl crawl status source_abc123                      # running, done or failed
-sibyl crawl documents list --source source_abc123     # stored pages
-```
-
-You can change a source's name and settings in the web UI.
-
-### Keep Sources Updated
-
-Crawling a source again adds pages that are new. It **skips every page that is already stored**,
-even if the page has changed. To pick up changes, delete the source and crawl it from the start:
+Crawling a source again adds the pages that are new. It **skips every page that is already stored**,
+even if the page has changed. To pick up changes, delete the source and start over:
 
 ```bash
-sibyl crawl delete source_abc123
+sibyl crawl delete <source-id>
 sibyl crawl add "https://react.dev/reference/react" --name "React Reference"
-sibyl crawl ingest source_def456
+sibyl crawl ingest <new-source-id>
 ```
 
-### Delete Source
+::: danger `sibyl crawl delete` does not ask first
 
-::: danger Deleting is permanent
-
-`sibyl crawl delete` removes the source with all its pages and chunks. There is no undo.
-
-For a [local folder](#local-folders), it leaves behind the `guide` entities that Sibyl made from the
-files. Find them with `sibyl entity list --type guide` and delete them one by one.
+It removes the source with all its pages, and there is no undo. For a
+[local folder](#local-folders), it leaves the `guide` entities behind. Find them with
+`sibyl entity list --type guide`, and delete them one by one.
 
 :::
 
 ## Graph Linking
 
-Graph linking reads the crawled chunks with a language model, finds what they talk about, and
-connects matching entities in your graph to the page. For example, your "OAuth token refresh"
-pattern gets a `DOCUMENTED_IN` relationship to the documentation page that covers it.
+Graph linking connects crawled pages to what is already in your
+[knowledge graph](./knowledge-graph.md). A language model on the server finds what each page talks
+about. Your pattern "OAuth token refresh" then gets a `DOCUMENTED_IN` link to the page that covers
+it, and `sibyl context` can follow that link.
 
 ```bash
-# See how much is waiting
-sibyl crawl link-graph source_abc123 --dry-run
-
-# Link one source, or use "all"
-sibyl crawl link-graph source_abc123
+sibyl crawl link-graph <source-id> --dry-run       # how much is waiting
+sibyl crawl link-graph <source-id>                 # link one source, or "all"
 ```
 
-By default, linking only connects entities that already exist. Add `--create-new` to also create
-entities for things that are not in the graph yet.
+A crawl does this for its own pages when it ends. Run the command after you change the model, or to
+continue: it handles up to 10 batches per run. Repeat it while the number of remaining parts goes
+down. A text that names nothing always counts as remaining.
 
-## Source Import
+Only entities that exist get linked. `--create-new` also creates entities for what the graph does
+not know yet.
 
-Importing brings records you already have into raw memory. Pick the command for the kind of record:
+## Local Folders
 
-| To import                                             | Use                                                       |
-| ----------------------------------------------------- | --------------------------------------------------------- |
-| A document, a web page, or text                       | [`sibyl docs`](../cli/sources.md#docs)                    |
-| Claude Code or Codex transcripts                      | [`sibyl ingest claude-code` or `codex`](../cli/ingest.md) |
-| The memory files those agents keep on your machine    | [`sibyl ingest memories`](../cli/ingest.md)               |
-| A mailbox (mbox file, Maildir folder, or IMAP server) | **Memory > Imports** in the web UI                        |
+The server can read a folder of Markdown files from **its own** disk, for example a
+[team knowledge repository](./knowledge-repository.md). It creates one `guide` for each `.md` and
+`.template` file, and everyone in the organization can read it.
 
-Each email, document, memory file, or transcript turn becomes one raw memory that keeps its text and
-where it came from.
+1. Put the folder inside the server's import folder. The setting `SIBYL_SOURCE_IMPORT_DIR` names it,
+   `./source-imports` by default. Symbolic links are refused.
+2. In the web app, open **Sources**, click **Add Source**, and choose the **Local** tab.
+3. Enter the path on the server, and start the sync.
 
-Except for memory files, which the CLI sends itself, imports run in the background and save their
-progress after every batch, so a large one can stop and resume without storing anything twice.
-Follow one on the **Imports** page of the [memory workspace](./memory-workspace.md).
+## Import Mail
 
-The server reads files from its own disk, and only inside the folder that `SIBYL_SOURCE_IMPORT_DIR`
-names. Put a mailbox archive there first.
+In the web app, open **Memory**, then **Imports**. Each message becomes one memory that keeps its
+text and says where it came from.
 
-For an IMAP mailbox, enter an address such as `imaps://ana@imap.example.com/INBOX`. TLS is required.
-The password never goes in the form: set it on the server in an environment variable named after the
-host, port, and user, here `SIBYL_SOURCE_IMPORT_IMAP_IMAP_EXAMPLE_COM_993_ANA_PASSWORD`.
+- **An mbox file or a Maildir folder** has to be on the server's disk first, inside the import
+  folder that `SIBYL_SOURCE_IMPORT_DIR` names.
+- **An IMAP mailbox** has an address such as `imaps://ada@imap.example.com/INBOX`. TLS is required.
+  The password never goes in the form. Set it on the server, in an environment variable named after
+  the host, port and user: here `SIBYL_SOURCE_IMPORT_IMAP_IMAP_EXAMPLE_COM_993_ADA_PASSWORD`.
 
-### Who Can Import
+## How Imports Run {#source-import}
 
-An import writes as the person who started it, so it needs the same access as saving a memory
-directly:
+Mail, documents and transcripts are imported in the background. Progress is saved after every batch,
+so a large import can stop and go on without storing anything twice. Follow it on the **Imports**
+page of the [web app](./web-app.md).
 
-- the member, admin, or owner role in the organization
-- for an import into a project, the contributor role on that project
-- for an import started with an API key, a key with write access that covers the target memory space
+An import writes in the name of the person who started it, so it needs the same access as saving a
+memory:
 
-Sibyl checks this again before every batch. The import stops with the status `failed`, and shows the
-reason, if the person leaves the organization or loses the role, if they are a bot whose sponsor
-left, or if the API key is revoked or expires. Batches that already finished are kept, and nothing
-more is written.
+- the member, admin or owner role in the organization
+- for an import into a project, the contributor role there
+- with an API key, a key that can write and that covers the place it writes to
 
-## Troubleshooting
+Sibyl checks this again before every batch. The import stops with the status `failed` and the reason
+when the person leaves the organization or loses the role, when the person is a bot whose sponsor
+left, or when the API key is revoked or expires. Finished batches are kept.
 
-### The Crawl Does Not Finish
+## When Something Does Not Work
 
-Run `sibyl crawl status source_abc123` to see whether it is still running. You can cancel a running
-crawl from the **Sources** page. If the status is wrong after a server restart, the source's
-**Refresh** action works it out again from the stored pages.
+**The crawl found nothing.** `sibyl crawl status <source-id>` shows the state. Check these:
 
-### No Documents After a Crawl
+- `crawl add` alone does not crawl. Run `crawl ingest`.
+- The patterns are compared with the path, such as `/docs/*`, and a page has to match one.
+- The site may need a login, or block automated visitors.
 
-- Did you run `sibyl crawl ingest`? `crawl add` alone does not crawl.
-- Do your `--include` patterns match? They are compared with the path, such as `/docs/*`, and a page
-  must match one of them.
-- Does the site need a login, or block automated visitors?
-- Is it on `localhost`? Sibyl does not crawl local addresses.
+The server's administrator sees the errors from the crawl with `sibyl logs tail -l error`.
 
-Errors from the crawl are in the server log: `sibyl logs tail -l error`.
+**The crawl does not end.** Cancel it on the **Sources** page. If the state is wrong after the
+server was restarted, **Refresh** in the source's menu works it out again from the stored pages.
 
-### Search Does Not Find a Page
-
-1. Check that the page was stored: `sibyl crawl documents list --source source_abc123`.
-2. Search in the web UI or with MCP `search`. `sibyl context` does not cover crawled pages.
-3. With MCP `search`, a `project` filter leaves crawled pages out. Name the source or add
-   `types=["document"]`.
-
-## Next Steps
-
-- [Semantic Search](./semantic-search.md): searching documents and memories
-- [Memory Workspace](./memory-workspace.md): following imports in the web UI
-- [`sibyl crawl`](../cli/sources.md#crawl): the crawl commands
+**Search does not find a page.** See whether it was stored, with
+`sibyl crawl documents list --source <source-id>`. Then search in the web app, not with
+`sibyl context`. After a change of the embedding model, only exact words find crawled pages until
+[they are embedded again](../deployment/environment.md#changing-the-embedding-model).

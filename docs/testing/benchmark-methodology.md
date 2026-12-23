@@ -1,347 +1,238 @@
+---
+title: Benchmark Methodology
+description:
+  Every Sibyl eval command, the thresholds a report must pass, and the rules for citing it
+---
+
 # Benchmark Methodology
 
-Sibyl has several evaluation commands, because a quick local check, a measurement of a running
-server, and an offline baseline answer different questions. This page says what each command
-measures, which thresholds a report must pass, and which results may be cited in public.
+Use this page to choose an eval, run it, and decide what its result may support. It is for people
+who change Sibyl's retrieval or publish a number about it. Run the commands from the root of a
+[development checkout](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md).
 
-In this page, a **gate** is a check that fails when a saved report misses its thresholds, a
-**receipt** is a committed JSON file that records the outcome of a gate, and a **ledger** is the
-manifest that lists which results are citable.
+| Command                       | What it measures                                                                            | Needs a running server | Use it for                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| `moon run bench-retrieval`    | Parts of the retrieval code, on synthetic data                                              | no                     | A quick check while you edit                                             |
+| `moon run bench-live-smoke`   | Response shape and filtered search                                                          | yes                    | A health check                                                           |
+| `moon run core:bench-context` | The context Sibyl assembles for an agent, on eight fixed cases                              | yes                    | Retrieval and policy changes                                             |
+| `moon run bench-live`         | Search quality and latency through the API                                                  | yes                    | Evidence about the running stack                                         |
+| `longmemeval_bench.py`        | LongMemEval-S replayed through a Chroma index, without the Sibyl API                        | no                     | An offline baseline                                                      |
+| LongMemEval-S in CI           | A 25-question sample on schedule and on request. All 500 questions on Sundays or on request | it starts one          | The 500-question run is the only basis for a public LongMemEval-S number |
+| LongMemEval-V2                | The official harness for the work of web agents                                             | yes                    | See [LongMemEval-V2](./longmemeval-v2.md)                                |
 
-## Recommended Order
+Three words recur. A **gate** is a check that fails when a report misses its thresholds. A
+**receipt** is a committed JSON file that records the outcome of a gate. The **ledger** is
+`benchmarks/results/ai-memory/manifest.json`, the list of results that may be cited.
 
-1. `moon run bench-live -- --label native --metadata store=surreal`
-2. `moon run bench-live-smoke`
-3. `moon run core:bench-context -- --cases benchmarks/context_pack_cases.json --label retrieval-native`
-4. `moon run bench-retrieval`
-5. `uv run --with chromadb python benchmarks/longmemeval_bench.py /path/to/longmemeval.json --mode hybrid`
+## Run an Eval
 
-## What Each Command Measures
+For a retrieval change, start with the check that needs no server:
 
-### `moon run bench-live`
+```bash
+moon run bench-retrieval
+moon run bench-live-smoke
+moon run core:bench-context -- --cases benchmarks/context_pack_cases.json --label retrieval-native
+moon run bench-live -- --label native --metadata store=surreal
+```
 
-This is the main benchmark of a running server.
+The last three talk to the server on `localhost:3334` and sign in as your `sibyl` CLI does. Then
+[gate the saved report](#gate-a-report) and [compare it](#compare-two-reports) with the one from
+before your change.
 
-- Talks to the live Sibyl API
-- Uses the same CLI auth headers a local user would send
-- Calls `/api/search` or the document-search (RAG) endpoints
-- Uses the shared evaluation runner from `sibyl_core.evals`
-- Writes timestamped JSON reports to `benchmarks/results/` by default
-- Accepts `--label` and repeated `--metadata key=value` flags for saved artifacts
+### Live Smoke Test
 
-Use this when you want artifact-producing evidence about the current running stack.
+`moon run bench-live-smoke` runs as pytest and only reads. It checks response shape and basic
+filtered search.
 
-### `moon run bench-live-smoke`
+- It needs a server with data in it, and a signed-in CLI.
+- Every test is **skipped** when search is unreachable or you are not signed in. Check that the
+  tests ran before you trust a green result.
+- It enforces latency budgets only when you set `SIBYL_ASSERT_LIVE_LATENCY=1`.
 
-This is the fast live health guard.
+### Context Packs
 
-- Talks to the live Sibyl API
-- Stays read-only
-- Checks response shape and basic filtered search behavior
-- Enforces latency budgets only when you set `SIBYL_ASSERT_LIVE_LATENCY=1`
-- Runs as pytest
+A context pack is the bundle of memories an agent gets at the start of a task.
+`moon run core:bench-context` asks `/api/context/pack` for one per case, and scores the pass rate,
+source grounding, the order of the sections, latency, the token budget, forbidden terms, and leaks.
 
-It needs a Sibyl server with data on `localhost:3334` and a signed-in `sibyl` CLI. Every test is
-skipped when search is unreachable or you are not signed in, so check that the tests ran before you
-trust a green result.
+- **Pass `--cases benchmarks/context_pack_cases.json`.** Without it, the command runs one built-in
+  smoke case. The file has eight: coding handoff, personal memory, project recall, delegated recall,
+  agent diary opt-in, private memory that must not leak, replacement of a stale decision, and source
+  grounding.
+- The label must contain the retrieval mode, for example `--label retrieval-native`, or the gate
+  rejects the report.
+- Reports are saved in `.moon/cache/evals/`. Copy a report that supports a release to
+  `benchmarks/results/context-pack/`.
+- The nightly CI run loads fixed test data, signs in as its owner with `--auth-manifest`, and runs
+  the cases with `--repeat 20`.
 
-### `moon run core:bench-context`
+`benchmarks/golden_context_retrieval_dataset.json` holds the labels that the retrieval and
+context-pack fixtures share: fixed document IDs, graded relevant results, and items that must never
+appear. The loader in `sibyl_core.evals` validates it.
 
-A context pack is the bundle of memories that Sibyl returns to an agent at the start of a task. This
-command checks its quality.
+### Live Search
 
-- Talks to the live `/api/context/pack` endpoint
-- With `--cases benchmarks/context_pack_cases.json`, runs eight fixed cases: coding handoff,
-  personal memory, project recall, delegated recall, agent diary opt-in, private memory that must
-  not leak, replacement of a stale decision, and source grounding. Without `--cases` it runs one
-  built-in smoke case
-- Measures pass rate, source grounding, facet order, mean/p95/max latency, token budget with the
-  reported estimator margin, forbidden terms, and per-case leak signals
-- Writes timestamped JSON reports under `.moon/cache/evals/` by default, in the shape the comparison
-  and gate tools read
-- Adds release metadata for retrieval mode, embedding provider/model/dimensions, tokenizer method,
-  dataset name, corpus hash, auth manifest ID, commit, and live runtime mode
-- Records p50/p95/max latency, estimated input/output tokens, full-context baseline estimate,
-  embedding calls, and warning-only cost records
+`moon run bench-live` sends queries to `/api/search`, or to document search with `--search-type`. It
+writes a report with a timestamp to `benchmarks/results/`. Use `--label` and repeated
+`--metadata key=value` to record what you ran.
 
-The nightly CI run first loads a fixed set of test data and passes
-`.moon/cache/baseline-runtime-manifest.json` through `--auth-manifest`, so the benchmark signs in as
-the user who owns that data. It runs the cases with `--repeat 20`. The report's `latency_p95_ms` is
-computed across all repeats, and the gate requires `metadata.repeat_count = 20`. The benchmark
-stamps `retrieval_mode=native`, and the label must carry that mode, for example
-`--label retrieval-native`.
+### Offline Baseline
 
-Use this when changing retrieval, source grounding, prompt hooks, policy checks, or context-pack
-rendering.
+```bash
+uv run --with chromadb python benchmarks/longmemeval_bench.py /path/to/longmemeval.json --mode hybrid
+```
 
-### `moon run bench-retrieval`
+This replays LongMemEval-S through a temporary Chroma index. It does not touch the graph or the API,
+so label its result as an offline baseline. The reports use schema `longmemeval-offline-v2` and hold
+every question with its ranked results.
 
-This benchmark tests parts of the retrieval code on synthetic data.
+The ledger lists four of these reports, from May and June 2026
+(`longmemeval_sibyl_{raw,hybrid}_20260513.json` and
+`longmemeval_sibyl_{raw,hybrid}_rc1_20260610.json`), as component baselines. Run the benchmark again
+before you use such a number for a release.
 
-- Runs retrieval helpers in-process
-- Measures recency weighting, the merging of result lists, and small benchmark fixtures
-- Does not measure the HTTP API of a running server
+## Gate a Report
 
-Use this to catch regressions while you change retrieval code. Do not cite it in public claims.
+A saved report counts as evidence only after it passes a gate:
 
-### `benchmarks/longmemeval_bench.py`
+```bash
+moon run bench-gate -- <report.json> --profile acceptance
+```
 
-This is the offline baseline.
+A profile is a named set of thresholds:
 
-- Uses an ephemeral Chroma-backed index
-- Replays LongMemEval data, for comparison with other systems that report offline numbers
-- Does not touch the live graph or API
-- Writes schema `longmemeval-offline-v2` artifacts with full `case_results` by default, including
-  question IDs, question types, answer session IDs, ranked session IDs, and per-case metrics
+| Profile                | For                              | Thresholds                                                                                                                                                                                 |
+| ---------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `smoke`                | A quick check                    | `success@5` at least 0.20, `latency_ms` at most 3000                                                                                                                                       |
+| `acceptance` (default) | `bench-live`                     | `success@5` at least 0.40, `ndcg@10` at least 0.30, `mrr` at least 0.25, `latency_ms` at most 3000                                                                                         |
+| `context-pack`         | `core:bench-context`             | `pass_rate`, `source_metadata_coverage` and `facet_order_match_rate` at 1.00, `latency_p95_ms` at most 1000, `leak_count` and `forbidden_term_matches` at 0                                |
+| `ai-memory`            | LongMemEval-S and similar suites | `recall@5` at least 0.75, `ndcg@5` 0.70, `recall@10` 0.80, `ndcg@10` 0.70. For each slice with 10 or more cases: `recall@5` at least 0.70, `ndcg@5` 0.55, `recall@10` 0.80, `ndcg@10` 0.60 |
+| `longmemeval-v2`       | A combined V2 receipt            | `lafs_gain` and `overall_full_set` at least 0, `memory_query_avg_seconds` at most 200                                                                                                      |
 
-Use this for offline comparison work, and label it clearly as such.
+Useful options:
 
-### `moon run bench-longmemeval-v2-official`
+- `--require-metadata store=surreal` and `--require-runtime key=value` prove which stack made the
+  report.
+- `--min-metric` and `--max-metric` tighten a threshold for one run.
+- `--require-accounting` requires the cost block. New citable reports need it.
+- `--baseline <report.json>` also fails on any regression against a saved report. Allow known noise
+  by name, with `--max-regression <metric>=<amount>`. Choose the metrics with `--baseline-metric`. A
+  metric of your own needs a known direction, or a suffix that means lower is better, such as `_ms`,
+  `_seconds`, `_count`, `_chars` or `_tokens`.
 
-This runs Sibyl inside the official LongMemEval-V2 harness.
+With no report, `moon run bench-gate` checks the whole ledger: every citable artifact in it, and
+every baseline comparison.
 
-- Registers `sibyl_live_api` as a LongMemEval-V2 `Memory` backend.
-- Stores trajectories (records of a web agent's steps) through `/api/memory/experience`.
-- Gives each official memory instance its own Sibyl project.
-- Requests context for the reader model from `/api/context/pack`.
-- Leaves answer generation and scoring to the official harness.
-- Supports `--plan-only`, which prepares the inputs and checks the run without model calls.
+### What the Context-Pack Gate Also Requires
 
-Use `moon run bench-longmemeval-v2-official-full` for actual scored runs. It adds the official
-runtime dependencies, including `transformers` and `torch`, through `uv run --with` without making
-them normal Sibyl application dependencies.
+- `metadata.retrieval_mode` is `native`, and `metadata.repeat_count` is 20 in CI. The latency limit
+  is the p95 over all repeats on the standard CI runner. Change it only with a saved report that
+  shows the new number holds.
+- The report names its embedding provider, model, dimensions and cache namespace, its tokenizer
+  method, dataset, corpus hash, auth manifest, commit and runtime mode. `core:bench-context` fills
+  these in.
+- `leak_count` counts leaked memories per case. A forbidden item and a forbidden term can be the
+  same leak, so the summary uses the larger of the two counts for each case.
 
-Use this for V2 full-suite work. A citable V2 result requires both `web` and `enterprise` domains at
-the same tier, using the official reader and evaluator settings. See
-[LongMemEval-V2](./longmemeval-v2.md) for the command sequence and requirements.
+### Cost and Latency
 
-The committed `longmemeval_sibyl_{raw,hybrid}_20260513.json` and
-`longmemeval_sibyl_{raw,hybrid}_rc1_20260610.json` artifacts under `benchmarks/results/ai-memory/`
-are full `longmemeval-offline-v2` outputs kept as offline component baselines. Re-run the benchmark
-before using those numbers for a release candidate.
+The accounting block uses schema `sibyl-eval-accounting-v1`. It records p50 and p95 latency, token
+estimates, what the full context would have cost, embedding calls, and the embedding, reader and
+judge costs, with the total in `estimated_total_usd`. The cost-latency gate is warning-only until
+the ledger has two citable baselines for the same lane. A warning-only gate still requires the
+evidence.
 
-`benchmarks/results/ai-memory/manifest.json` lists which AI memory benchmark artifacts are citable
-and which suites are only planned. `moon run bench-gate` checks the manifest against the full JSON
-artifacts, or against committed manifests of artifacts that are archived elsewhere.
+## Gates for Features
 
-The manifest uses schema `sibyl-ai-memory-benchmark-ledger-v2`. In addition to citable and planned
-rows, it contains:
+A release claim about a feature has its own gate and receipt:
 
-- `gate_contracts`: the blocking, warning-only, and planned release gates that a receipt must
-  satisfy before a claim can move into public docs
-- `history`: the directory of past summaries that nightly and weekly runs compare against. Files
-  there are never changed
+| Gate                                                       | What it proves                                                                                                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Write-path integrity (`write-path-integrity-receipt.json`) | Sibyl's automatic processes store no invented, circular or worthless memories: `hallucinated_fact_count`, `self_referential_write_count` and `low_signal_write_count` are all 0 |
+| Forgetting (`forgetting-receipt.json`)                     | Memories that agents use resist being forgotten                                                                                                                                 |
+| `moon run synthesis-gate`                                  | Written documents name a source for every section, never use a memory the reader cannot see, and report their gaps                                                              |
+| `moon run adapter-ingest-gate`                             | Imports can resume, remove duplicates correctly, keep private scope, and keep the original source                                                                               |
 
-A warning-only gate still requires evidence. It becomes blocking only after the manifest has enough
-citable baselines to compare against.
+The two receipts are in `benchmarks/results/ai-memory/`, and `moon run bench-gate` requires them.
+The manifest's `gate_contracts` list has every gate and whether it is blocking, warning-only or
+planned.
 
-The documentation claim check writes `benchmarks/results/ai-memory/doc-claim-receipt.json` with
-schema `sibyl-doc-claim-receipt-v1`. It treats retrieval recall, QA accuracy, LongMemEval-V2 LAFS
-Gain (that benchmark's official leaderboard metric), cost and latency, local-embedding runs, and
-self-reported citation usage as separate kinds of evidence. Docs may cite one of them only when the
-matching manifest contract has a citable receipt, or when the text labels it as planned,
-warning-only, approval-bound, or deferred. Cost records use the accounting field
-`estimated_total_usd`; the cost-latency gate stays warning-only until the ledger has enough citable
-baselines to detect a regression.
+In the forgetting gate, what happened to a memory decides how strongly it resists:
 
-## Threshold Gates
-
-Saved runtime artifacts should go through `moon run bench-gate -- <report.json>` before they count
-as acceptance evidence.
-
-A profile is a named set of thresholds. The default `acceptance` profile enforces:
-
-- `success@5 >= 0.40`
-- `ndcg@10 >= 0.30`
-- `mrr >= 0.25`
-- `latency_ms <= 3000`
-
-The lighter `smoke` profile checks only:
-
-- `success@5 >= 0.20`
-- `latency_ms <= 3000`
-
-The `context-pack` profile applies to reports from `core:bench-context`:
-
-- `pass_rate >= 1.00`
-- `latency_p95_ms <= 1000`
-- `source_metadata_coverage >= 1.00`
-- `facet_order_match_rate >= 1.00`
-- `leak_count <= 0`
-- `forbidden_term_matches <= 0`
-
-It also requires citable release metadata:
-
-- `metadata.retrieval_mode` is `native`
-- `metadata.embedding_provider`, `metadata.embedding_model`, `metadata.embedding_dimensions`, and
-  `metadata.embedding_cache_namespace`
-- `metadata.tokenizer_estimate_method`
-- `metadata.dataset_name` and `metadata.corpus_hash`
-- `metadata.repeat_count`, `metadata.auth_manifest_id`, `metadata.sibyl_commit`, and
-  `metadata.runtime_mode`
-- `label` includes the retrieval mode, so that charts do not mix incompatible runs
-
-New citable context-pack and AI-memory receipts must also pass `--require-accounting`. The
-accounting block uses schema `sibyl-eval-accounting-v1` and records p50/p95 latency, token
-estimates, full-context baseline estimate, embedding calls, embedding cost, reader cost, judge cost,
-and total estimated cost. Cost regression is warning-only until the ledger has two citable baselines
-for the same lane.
-
-The write-path integrity gate checks that Sibyl's automatic processes do not store invented,
-circular, or worthless memories. It is blocking. It writes
-`benchmarks/results/ai-memory/write-path-integrity-receipt.json` with schema
-`sibyl-write-path-integrity-receipt-v1`, and `moon run bench-gate` requires
-`hallucinated_fact_count = 0`, `self_referential_write_count = 0`, and `low_signal_write_count = 0`
-from that receipt. The fixtures cover extraction, the choice of source memories for background
-consolidation, reflection, and consolidation itself.
-
-The forgetting gate, which is also blocking, writes
-`benchmarks/results/ai-memory/forgetting-receipt.json` with schema `sibyl-forgetting-receipt-v2`.
-How strongly a memory resists being forgotten depends on how it was used:
-
-- A citation (`last_used_at`) is the strongest signal and resets the memory's age.
+- A citation (`last_used_at`) is the strongest signal, and resets the memory's age.
 - Being shown to an agent (`last_recalled_at`) only slows its aging.
-- The older `last_accessed_at` field still counts, but a citation timestamp takes precedence over
-  it.
+- The older `last_accessed_at` field still counts, but a citation takes precedence.
 
-Public claims must keep cited, exposed-only, and untouched memories separate. Citation usage is
-self-reported by the agent or client and means "this memory informed an answer". It does not measure
-whether the memory improved the outcome.
+Public claims must keep cited, exposed-only and untouched memories separate. Citation usage is
+self-reported by the agent or client. It means "this memory informed an answer", and does not
+measure whether the memory improved the outcome.
 
-`leak_count` counts leaked memories per case. Matches on forbidden items and on forbidden terms are
-reported separately, and the summary uses the larger of the two counts for each case, so that one
-leaked memory is not counted twice.
+## Rules for Citing a Result
 
-The context threshold on the standard CI runner is `latency_p95_ms <= 1000` across 20 repeats of the
-fixed cases. Change that number only with a saved report that shows the new number holds.
+1. **Cite only what the ledger marks citable.** If a suite is missing from it, add it there first.
+2. **Lead with live results.** `bench-live` describes the running system. `bench-live-smoke` is a
+   health check, `bench-retrieval` is a test, and an offline baseline is a direction. None of those
+   three says anything about production quality or speed.
+3. **Keep the report** whenever you cite a number in the docs or a pull request.
+4. **Say so when the live stack was unavailable.** Do not put an offline result in its place.
+5. **Keep kinds of evidence apart.** Retrieval recall, answer accuracy, LongMemEval-V2 results, cost
+   and latency, local-embedding runs and self-reported citations each need their own receipt.
+   Without one, label the statement as planned, warning-only, approval-bound or deferred. The doc
+   claim gate checks this, and writes `doc-claim-receipt.json`.
 
-When a project filter keeps only a small part of the data, results that only vector search found are
-ranked lower. Sibyl estimates that part as one divided by the number of projects the caller can
-read, and the rule applies below 10%.
+### What a Citable Record Contains
 
-Use `--require-metadata store=surreal` or other metadata filters when you need to prove which stack
-produced the artifact. Use `--min-metric` and `--max-metric` to tighten a gate for a specific run
-without forking the script.
-
-Use `--baseline <report.json>` to make the gate fail on absolute regressions against a saved
-baseline report. By default, the comparison uses the selected profile's metrics and allows zero
-regression. Narrow the comparison with `--baseline-metric <metric>` and allow known measurement
-noise only by naming it explicitly with `--max-regression <metric>=<amount>`. Custom baseline
-metrics must have a known direction or a suffix that means lower is better, such as `_ms`,
-`_seconds`, `_count`, `_chars`, or `_tokens`. The gate fails on any other name.
-
-Use `moon run bench-compare-reports -- <baseline.json> <candidate.json>` to print a comparison
-table. It includes accuracy, p50, p95, token estimate, embedding calls, estimated cost, and
-accounting schema for every row.
-
-## Product Gates
-
-Release claims about features have their own gates, in addition to the package test suites.
-
-`moon run synthesis-gate` checks synthesis, the feature that writes documents from stored memories.
-It runs selected `sibyl-core` tests, which require source IDs for every section, no memories from
-scopes the reader cannot see, a report of unresolved gaps, and a record of where the document and
-any memory saved from it came from. Saved synthesis artifacts that support a release note belong
-under `benchmarks/results/synthesis/`; local scratch artifacts can use
-`.moon/cache/evals/synthesis/`.
-
-`moon run adapter-ingest-gate` checks the import of external sources, such as mailboxes. It runs
-tests that require stable adapter identity, imports that can resume, correct removal of duplicates,
-enforcement of private scope, and metadata that keeps the original source. Saved receipts or import
-manifests that support a release note belong under `benchmarks/results/source-ingest/`; local
-scratch artifacts can use `.moon/cache/evals/source-ingest/`.
-
-`benchmarks/context_pack_cases.json` carries the frozen context-pack case suite plus the gate
-metadata for the default release run. Local reports from `core:bench-context` are written under
-`.moon/cache/evals/`; promoted release artifacts should be copied to
-`benchmarks/results/context-pack/` and then gated with
-`moon run bench-gate -- <report.json> --profile context-pack`.
-
-`benchmarks/golden_context_retrieval_dataset.json` holds one set of labels for both the retrieval
-and the context-pack fixtures. It defines fixed document IDs, graded relevant results, items that
-must never appear, and context labels per case. The loader in `sibyl_core.evals` validates the
-schema, document references, and fixture hashes.
-
-## Reporting Rules
-
-- Lead with `bench-live` when describing Sibyl's current runtime behavior.
-- Treat `bench-live-smoke` as a health check. Do not cite it as benchmark evidence.
-- Treat `core:bench-context` as a blocking context-quality check for retrieval and policy changes.
-- Treat offline baselines as directional. Do not present them as production latency or runtime
-  quality claims.
-- Keep the artifact JSON from `bench-live` whenever you cite a number in docs or PRs.
-- For AI memory benchmark and competitor claims, keep full raw artifacts plus overall metrics,
-  per-slice metrics, corpus or dataset version, command, commit, runtime mode, and caveats.
-- If a full artifact is too large for git, keep a committed external archive manifest with the
-  archive location, digest, expiry, verification receipt, gate receipt, and exact summary fields.
-- If the live stack or auth context is unavailable, say so explicitly instead of substituting an
-  offline result.
-
-## AI Memory Benchmark Result Records
-
-External AI memory benchmarks need stricter evidence than local smoke checks. Any LOCOMO, RULER,
-Mem0, Zep, LangMem, or similar result that appears in public docs must have a full result record
-rather than a headline score alone.
-
-Store new artifacts under `benchmarks/results/ai-memory/` unless the suite requires a larger archive
-outside git. If an artifact is too large to commit, commit a small manifest that names the archive
-location, content hash, suite version, command, commit, runtime mode, and result summary.
-
-Gate every new citable AI-memory artifact before it enters the release ledger:
+Any result in the public docs from LongMemEval, LOCOMO, RULER, or a comparison with another memory
+product such as Mem0, Zep or LangMem needs a full record. A headline score is not enough. Gate it
+before it enters the ledger:
 
 ```bash
 moon run bench-gate -- benchmarks/results/ai-memory/<artifact>.json --profile ai-memory
 ```
 
-Required record fields:
+The record must have:
 
-- suite name, suite version or commit, dataset name, split, and preprocessing notes
-- Sibyl commit, runtime mode, graph engine, store, auth scope, and seeded corpus or import manifest
-- embedding model, dimensions, index settings, generation model if used, tokenizer, and context
+- the suite, its version or commit, the dataset, split and preprocessing
+- the Sibyl commit, runtime mode, graph engine, store, auth scope, and the corpus or import manifest
+- the embedding model, dimensions, index settings, any generation model, tokenizer and context
   budget
-- exact command, environment variables that affect behavior, and timeout settings
-- overall metrics and the complete per-slice table
-- per-case result records with answer IDs, ranked result IDs, and case metrics
-- ingestion time, query latency, p50/p95 latency, token estimates, embedding call count,
-  warning-only cost estimate, timeout count, error count, and skipped-case count when available
-- competitor version, hosted/self-hosted mode, ingestion path, and tuning when the result compares
-  against another memory product
-- claim boundary: what the result supports and what stays unproven
+- the exact command, timeouts, and environment variables that change behavior
+- overall metrics, the complete per-slice table, and per-case results with answer IDs and ranked IDs
+- ingestion time, p50 and p95 latency, token and cost estimates, embedding calls, and counts of
+  timeouts, errors and skipped cases
+- for another product: its version, hosted or self-hosted, how data was ingested, and any tuning
+- the claim boundary: what the result supports, and what stays unproven
 
-`moon run bench-gate` with no report argument gates the committed
-`benchmarks/results/ai-memory/manifest.json` ledger, every citable artifact it names, and each
-manifest `no_regression` baseline comparison. Use
-`moon run bench-gate -- <artifact>.json --profile ai-memory --baseline <baseline>.json` for a single
-uncommitted artifact that needs the same no-regression policy.
+If an artifact is too large for git, commit a small manifest in its place, with the archive
+location, digest, expiry, verification receipt, gate receipt and the exact summary fields.
+[`tools/bench`](https://github.com/hyperb1iss/sibyl/blob/main/tools/bench/README.md) has the tool
+that builds such an archive. Files in the ledger's `history` directory never change, because nightly
+and weekly runs compare against them.
 
-The canonical ledger for which rows are citable is `benchmarks/results/ai-memory/manifest.json`. If
-a benchmark suite is missing from that ledger, add it there before citing the result anywhere else.
+## Compare Two Reports
 
-## Suggested PR Notes
+```bash
+moon run bench-compare-reports -- <baseline.json> <candidate.json>
+```
 
-- Runtime evidence: artifact path from `benchmarks/results/`
-- Smoke evidence: `moon run bench-live-smoke`
-- Offline evidence, if relevant: `moon run bench-retrieval` or `longmemeval_bench.py`
+The table shows quality, p50 and p95 latency, token estimates, embedding calls and estimated cost
+for both.
 
-## Deployment Comparison Flow
+To compare two deployments, or to check a restore, first give both the same data. Export an archive
+on the first server, and preview and import it on the second:
 
-To compare two SurrealDB deployments (or validate a restore) on the same graph data:
+```bash
+sibyld migrate export --org-id <org> --output /tmp/migration.tar.gz
 
-1. Export a manifest archive from the source with
-   `sibyld migrate export --org-id <org> --output /tmp/migration.tar.gz`
-2. Check the archive on the target with `sibyld migrate check /tmp/migration.tar.gz`, preview the
-   import by adding `--dry-run`, then import it:
+sibyld migrate check /tmp/migration.tar.gz
+sibyld migrate import /tmp/migration.tar.gz \
+  --source-type surreal-archive --target-mode surreal --dry-run
+```
 
-   ```bash
-   sibyld migrate import /tmp/migration.tar.gz \
-     --source-type surreal-archive --target-mode surreal
-   ```
+Run the import again without `--dry-run`. [Back Up and Restore](../admin/backup-restore.md) explains
+what an import replaces. Then run
+`moon run bench-live -- --label <deployment> --metadata deployment=<deployment>` against each
+server, and compare the reports.
 
-3. Run `moon run bench-live -- --label <deployment> --metadata deployment=<deployment>` against each
-   stack
-4. Compare the saved artifacts with
-   `uv run python benchmarks/compare_eval_reports.py <baseline.json> <candidate.json>`
-
-Run `moon run chaos-archive -- /tmp/migration.tar.gz` to confirm that the validator rejects damaged
-archives. It works on altered copies of the archive with wrong checksums, graph counts, or
-organization IDs.
+`moon run chaos-archive -- /tmp/migration.tar.gz` checks that damaged copies of the archive, with
+wrong checksums, graph counts or organization IDs, are rejected.

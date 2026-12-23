@@ -6,15 +6,15 @@ description:
 
 # AI Memory Landscape
 
-This page compares Sibyl with other AI memory systems. Sibyl does not currently publish a citable
-LongMemEval-S number, because the result from before 1.0 was withdrawn (see
-[LongMemEval-S](./longmemeval.md)). The page therefore compares methods and architecture instead of
+Read this page to see how Sibyl differs from other AI memory systems, which published scores can be
+compared, and where Sibyl trails. Sibyl does not currently publish a citable LongMemEval-S number
+(see [LongMemEval-S](./longmemeval.md)), so the page compares methods and architecture instead of
 ranking scores.
 
-The survey of other systems dates from June 2026. Scores and products change quickly, so check the
-linked source before you rely on a number.
+The survey dates from June 2026. Scores and products change quickly, so check the linked source
+before you rely on a number. If a primary source contradicts something here, please open an issue.
 
-## The Apples-and-Oranges Problem
+## Two Measurements With One Name
 
 "LongMemEval score" can mean two different numbers, depending on what the publisher measured. Many
 public comparison tables mix them.
@@ -85,7 +85,9 @@ None of the six properties is unique to Sibyl.
 
 ## Retrieval-Axis Comparison (Sibyl's Lane)
 
-These systems publish retrieval numbers on LongMemEval-S.
+These systems publish retrieval numbers on LongMemEval-S. All of them except Sibyl report a hit
+rate, which is a more lenient metric than strict recall, and measured it offline with a single
+tenant.
 
 | System           | Headline                        | Metric type  | Strict multi-answer | LLM in retrieval | Live API | Tenant isolation |
 | ---------------- | ------------------------------- | ------------ | :-----------------: | :--------------: | :------: | :--------------: |
@@ -228,7 +230,8 @@ other problems. Sibyl trails the published work in these areas:
   [FiFA](https://arxiv.org/html/2512.12856v1) compares six forgetting policies and includes privacy
   sensitivity. Sibyl has one policy: a scheduled job archives old, low-importance memories that
   Sibyl derived itself. Archived memories stay available through `include_archived`. This policy has
-  not been benchmarked against FadeMem or FiFA.
+  not been tuned, or benchmarked against FadeMem or FiFA. Search also lowers the score of older
+  memories, except when the query uses a relative date such as "yesterday".
 - **Procedural memory and skill learning.**
   [Letta's skill learning](https://www.letta.com/blog/skill-learning) reports a relative gain of
   36.8% on Terminal-Bench 2.0. Sibyl stores procedures, which are step-by-step workflows, and can
@@ -247,50 +250,21 @@ other problems. Sibyl trails the published work in these areas:
   contradicts another and leaves superseded memories out of normal retrieval, without such a proof.
 - **LongMemEval-V2.** This [benchmark for web agents](https://arxiv.org/abs/2605.12493) (May 2026,
   451 questions, up to 115M tokens of history) tests knowledge of workflows, of an environment's
-  quirks, and of false premises. The best system in the paper, AgentRunbook-C, scores 72.5%. Sibyl
-  has no published number.
+  quirks, and of false premises. The best system in the paper, AgentRunbook-C, scores 72.5%.
 - **BEAM (10M-token long-memory).** [Hindsight](https://hindsight.ai/oss/blog/2026/04/02/beam-sota)
   reports 64.1% at 10M tokens, 58% above the next published result it lists. Sibyl has not been
   evaluated at this scale.
 
-## Honest Gaps
-
-What Sibyl does not have:
+## What Sibyl Has Not Published
 
 1. **No citable LongMemEval-S retrieval number.** A new number needs a live full run on a current
    release that passes the benchmark gate.
-2. **No published QA-accuracy number.** The test exists, but no pinned run has been published.
+2. **No QA-accuracy number.** The test exists, but no pinned run has been published.
 3. **No public local-embedding variant.** The full live eval uses OpenAI embeddings. A full run with
    `all-MiniLM-L6-v2` or BGE-M3 would be closer to what MemPalace raw and agentmemory measure.
-4. **No published LongMemEval-V2 number.** The release experiment is blocked at its first stage (see
-   [LongMemEval-V2](./longmemeval-v2.md)). Do not cite a score until a pinned receipt exists.
+4. **No LongMemEval-V2 number.** The release experiment is blocked at its first stage (see
+   [LongMemEval-V2](./longmemeval-v2.md)).
 5. **No LoCoMo, BEAM, or FiFA numbers.** LongMemEval-S is one dataset, and it does not cover what
    the others test.
-6. **No published latency and cost comparison.** Live runs record search latency, but we have not
-   compared it with what other systems report.
-7. **No reranker in the default ranking.** The optional cross-encoder is off by default and has no
-   published measurement.
-8. **Forgetting is basic.** One archiving policy exists and has not been tuned or benchmarked.
-   Search and context ranking also lower the score of older memories, except when the query names a
-   time.
-
-## How To Read This Page
-
-Retrieval R@K and end-to-end QA accuracy are different measurements, and many LongMemEval tables mix
-them. Sibyl's harness measures retrieval. The numbers from Mem0, Mastra, OMEGA, Hindsight, Zep,
-ByteRover, RetainDB, Supermemory, Memoria, and Emergence AI are QA-accuracy numbers.
-
-Sibyl can currently defend its method but has no score to cite. The harness measures strict recall
-as well as hit rate, runs through the live API, gives each question its own organization, and uses
-no LLM in the retrieval or extraction path. The published retrieval numbers from MemPalace (98.4%
-held-out), Memweave (98.0% held-out), and agentmemory (95.2%) use a more lenient metric and were
-measured offline in a single-tenant setup.
-
-If you have a primary source that contradicts something on this page, please open an issue.
-
-## Related
-
-- [LongMemEval-S](./longmemeval.md): how the eval runs, its method, and what a result may claim
-- [Benchmark Methodology](./benchmark-methodology.md): the eval commands, gates, and reporting rules
-- [Retrieval System Architecture](../architecture/retrieval-system.md): how Sibyl's retrieval path
-  works
+6. **No latency and cost comparison.** Live runs record search latency, but we have not compared it
+   with what other systems report.

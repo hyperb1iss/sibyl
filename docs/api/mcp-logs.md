@@ -1,12 +1,16 @@
 # MCP Tool: logs
 
-Returns recent log entries from the Sibyl server, so an agent can debug the server without a shell
-on its host.
+Returns recent log entries from the Sibyl server, so an agent can find out why something failed
+without a shell on its host. Only an **administrator of the server** can call it.
 
-Only a **server administrator** can call it, because the entries are the whole server's. To read the
-same entries as a person, run `sibyl logs tail`.
+```json
+{
+  "name": "logs",
+  "arguments": { "level": "error", "limit": 100 }
+}
+```
 
-## Input Schema
+## Arguments
 
 ```typescript
 interface LogsInput {
@@ -18,9 +22,9 @@ interface LogsInput {
 
 `level` matches exactly. Asking for `warning` does not include errors.
 
-## Response Schema
+## Result
 
-A list of entries, newest last:
+A list of entries, newest last. In `structuredContent` it is under `result`:
 
 ```typescript
 interface LogEntry {
@@ -32,54 +36,29 @@ interface LogEntry {
 }
 ```
 
-## What It Can See
-
-The server keeps its last 1,000 entries in memory. A restart empties them, and older entries are
-only in the server's own log output.
-
-Each server process keeps its own entries, and you get those of the process that answers. By default
-background jobs run inside the server, so their entries are included, with service `api`. If your
-deployment runs a separate worker, read its logs on its host.
-
-Debug entries exist only when the server runs with `SIBYL_LOG_LEVEL=DEBUG`.
-
-## Examples
-
-The last 50 entries:
-
-```json
-{
-  "name": "logs",
-  "arguments": {}
-}
-```
-
-Recent errors:
-
-```json
-{
-  "name": "logs",
-  "arguments": { "level": "error", "limit": 100 }
-}
-```
+- The entries are the whole server's, not only your organization's. That is why the tool needs a
+  server administrator.
+- The server keeps its last 1,000 entries in memory. A restart empties them. For older entries, read
+  [the server's own log output](../deployment/monitoring.md).
+- Each server process keeps its own entries, and you get those of the process that answers. By
+  default background jobs run inside the server, so their entries are included, with service `api`.
+  If your deployment runs a separate worker, read its logs on its host.
+- Debug entries exist only when the server runs with `SIBYL_LOG_LEVEL=DEBUG`.
 
 ## Over REST
 
 `GET /api/logs` takes the same three parameters and returns the same list. `GET /api/logs/stats`
-says how full the buffer is. Both need a server administrator too, which is a different role from
-organization owner. See [Authorization](./auth-authorization.md).
+says how full the buffer is, and the WebSocket at `/api/logs/stream` sends entries as they are
+written. It accepts an `Authorization: Bearer` header or the `sibyl_access_token` cookie, never a
+credential in the URL.
 
-The WebSocket at `/api/logs/stream` sends entries as they are written. It accepts an
-`Authorization: Bearer` header or the `sibyl_access_token` cookie, never a credential in the URL.
+All three, and `sibyl logs tail`, which uses them, also need an administrator of the server. That is
+[a different thing](./auth-authorization.md#organization-roles) from an organization owner: an owner
+who is not one gets `403`.
 
 ## Errors
 
-| Message                                        | What to do                                    |
+| [Reason](./index.md#errors-over-mcp)           | What to do                                    |
 | ---------------------------------------------- | --------------------------------------------- |
 | `Server administrator required for log access` | Use the credentials of a server administrator |
 | `Organization context required`                | Sign in to an organization first              |
-
-## Related
-
-- [Monitoring](../deployment/monitoring.md) - Health checks, metrics, and logs in production
-- [auth-authorization.md](./auth-authorization.md) - Roles

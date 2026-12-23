@@ -1,119 +1,71 @@
 ---
-title: Introduction
-description: What Sibyl is, how its parts fit together, and where to start reading
+title: What Sibyl Is
+description: What Sibyl does, what it is made of, and what it needs, to help you decide on it
 ---
 
-# Introduction
+# What Sibyl Is
 
-Sibyl gives AI agents and the people who work with them a shared, lasting memory. It is a server
-that stores decisions, debugging lessons, notes and tasks in a searchable knowledge graph, plus a
-command line tool, a web app and an MCP endpoint that read and write that graph.
+Sibyl is cross-agent memory: one knowledge graph, on a server you run, shared by every coding agent
+you use. This page helps you decide whether to try it. If you already have, go to the
+[Quick Start](./quick-start.md).
 
-## The Problem It Solves
+## What it does for you
 
-An agent forgets everything when its session ends, and what one tool learned never reaches another.
-The OAuth problem you solved in one agent is unknown to the next one, and the fix that finally made
-the tests pass is buried in scrollback.
+Say you work on a shop called Storefront. On Monday, Claude Code spends an hour finding out why
+sign-in fails after a token refresh, and saves the answer:
 
-Sibyl keeps that knowledge outside any one tool:
-
-- **Lasting memory**: knowledge stays on a server you run, in [SurrealDB](./why-surreal.md).
-- **Search by meaning**: a question finds related memories even when the words differ. See
-  [Semantic Search](./semantic-search.md).
-- **Tasks and projects**: work in progress survives the session that started it.
-- **Sourced documents**: [synthesis](./synthesis.md) drafts a document from your memories and checks
-  its citations.
-
-## The Memory Loop
-
-Every Sibyl workflow follows the same cycle: **context, act, remember, reflect.**
-
-```mermaid
-flowchart LR
-    R(["CONTEXT<br/>Load what is already known"])
-    A(["ACT<br/>Do the work"])
-    M(["REMEMBER<br/>Save what you learned"])
-    RF(["REFLECT<br/>Turn session notes into memories"])
-    R --> A --> M --> RF
-    RF -.->|the next session starts here| R
+```bash
+sibyl remember "Refresh fails when the Redis key expires" \
+  "The token service does not handle WRONGTYPE. Regenerate the token instead." --kind error_pattern
 ```
 
-Agents run the loop with the CLI or with MCP tools. [The Memory Loop](./memory-loop.md) explains
-each step.
+On Thursday, Codex starts on a related bug, on another machine. It asks for what is known, in its
+own words, and gets that answer:
 
-## The Parts
+```bash
+sibyl context "login fails after the token refresh"
+```
 
-![Sibyl Dashboard](/screenshots/web-dashboard.png)
+- **It works across tools.** Any agent that can run a shell command can use it, and [MCP](./mcp.md)
+  covers the ones that cannot.
+- **It keeps work next to memory.** One session starts a [task](./projects-and-tasks.md), another
+  finishes it, and what they learned is saved with it.
+- **It is private until you share.** A memory is yours alone, until you or your project's settings
+  [share it](./sharing-memory.md) with a project or a team.
+- **It lets agents talk.** Your agent can ask a teammate's agent a question, or hand over a task, on
+  [sibylnet](./sibylnet.md).
 
-| Part          | What it is                                                                         |
-| ------------- | ---------------------------------------------------------------------------------- |
-| **`sibyld`**  | The server. It serves the REST API and the MCP endpoint and runs background jobs.  |
-| **SurrealDB** | The database behind the server. It holds the graph, documents, accounts and tasks. |
-| **Web app**   | The browser interface for setup, browsing, tasks and team settings.                |
-| **`sibyl`**   | The command line client that people and agents run.                                |
+You do little of this by hand. The agent looks things up before it works and saves what it learns, a
+habit called [the memory loop](./memory-loop.md): context, act, remember, reflect.
 
-A machine that only connects to a server someone else runs needs just the `sibyl` CLI.
+## The parts
 
-### CLI, MCP or Web App
+![The web app's dashboard: task counts, work in progress and related memories](/screenshots/web-dashboard.png)
 
-| Interface   | Use it for                                                                     |
-| ----------- | ------------------------------------------------------------------------------ |
-| **CLI**     | Agents that can run shell commands, scripts, and your own terminal             |
-| **MCP**     | Agents that only connect through MCP (the Model Context Protocol)              |
-| **Web app** | People browsing the graph, managing tasks and projects, and running the server |
+| Part                        | What it is                                                                             | Where it runs      |
+| --------------------------- | -------------------------------------------------------------------------------------- | ------------------ |
+| **`sibyl`**                 | The command line tool that you and your agents use                                     | On every machine   |
+| **Skill and hook**          | Files that [teach an agent](./skills.md) to use the tool                               | On every machine   |
+| **`sibyld`**                | The server: REST API, MCP endpoint and background jobs                                 | Once, for everyone |
+| **SurrealDB**               | The [database](../deployment/storage.md) with the graph, documents, accounts and tasks | Next to the server |
+| **[Web app](./web-app.md)** | Setup, browsing, tasks and team settings in the browser                                | Next to the server |
 
-Prefer the CLI for agents. It needs no per-client configuration, and its output takes less of the
-agent's context than MCP tool definitions do.
+If someone else runs the server, all you install is the `sibyl` command line tool.
 
-### Skill and Hook
+## What it needs
 
-Two small additions teach an agent to use the CLI. [`sibyl setup`](../cli/setup.md) installs both:
+- **A server.** One command starts it on your own computer. For a team, it runs on
+  [one host or on Kubernetes](../deployment/index.md).
+- **A language model and an embedding model.** The model finds the people, tools and problems in
+  what you save, and embeddings make search work by meaning. You bring the keys: Anthropic, OpenAI
+  or Gemini for the first, OpenAI or Gemini for the second, or Amazon Bedrock for both.
+- **Text you may send to those providers.** The database stays on your server, but the providers you
+  choose receive what you save.
 
-- The **skill** is a short instruction file that an agent loads with `/sibyl`. It points the agent
-  at the guidance built into the installed CLI.
-- The **SessionStart hook** is for Claude Code only. When a session starts or resumes, it prints the
-  linked project, its active tasks and a few related memories.
+Sibyl is Apache-2.0 and free to run yourself, with every feature included.
 
-See [Skills & Hooks](./skills.md).
+## Start here
 
-### Web App
-
-![Knowledge Graph Visualization](/screenshots/web-graph.png)
-
-**Graph Explorer**: see how entities connect and cluster.
-
-![Task Management](/screenshots/web-tasks.png)
-
-**Task Management**: follow work across projects, filtered by status, priority or assignee.
-
-![Entity Browser](/screenshots/web-entities.png)
-
-**Entity Browser**: browse every kind of stored knowledge, such as patterns, episodes and rules.
-
-![Semantic Search](/screenshots/web-search.png)
-
-**Semantic Search**: search memories and imported documentation by meaning.
-
-## Next Steps
-
-### Getting Started
-
-- **[Quick Start](./quick-start.md)**: connect to a server or start one, then run the loop once
-- **[Installation](./installation.md)**: every way to install the CLI and run a server
-- **[Run Sibyl for Yourself](./self-hosting.md)**: the full solo self-host path, start to finish
-
-### Working With Agents
-
-- **[Working with AI Agents](./working-with-agents.md)**: what to say to an agent, and when
-- **[Setting Up Prompts](./setting-up-prompts.md)**: the instruction file your agent reads
-- **[Skills & Hooks](./skills.md)**: how agents learn the CLI
-- **[Agents & MCP](./claude-code.md)**: the MCP tools, for clients without a shell
-
-### Core Concepts
-
-- **[The Memory Loop](./memory-loop.md)**: context, act, remember, reflect
-- **[Capturing Knowledge](./capturing-knowledge.md)**: what is worth saving and how to write it
-- **[Knowledge Graph](./knowledge-graph.md)**: the data model
-- **[Task Management](./task-management.md)**: tracking work across sessions
-- **[Knowledge Repository](./knowledge-repository.md)**: collecting a team's patterns in one place
-- **[Synthesis](./synthesis.md)**: drafting verified documents from memory
+- [Quick Start](./quick-start.md): connect or start a server, and see an agent find a memory
+- [Working with Agents](./working-with-agents.md): what to say to an agent, and what to expect
+- [Knowledge Graph](./knowledge-graph.md): what Sibyl stores, and how it is linked

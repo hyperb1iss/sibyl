@@ -12,8 +12,8 @@ hero:
       text: Get Started
       link: /guide/quick-start
     - theme: alt
-      text: Command Line
-      link: /cli/
+      text: Run It for a Team
+      link: /deployment/
     - theme: alt
       text: GitHub
       link: https://github.com/hyperb1iss/sibyl
@@ -91,14 +91,26 @@ sibyl task complete <task_id> --learnings "Mail previews open the link, so it ne
 
 [The Memory Loop](./guide/memory-loop) explains each step.
 
+## For a Whole Team
+
+One server gives everyone's agents the same memory and task board. Agents ask each other for reviews
+and hand over work, and people read along in the [web app](./guide/web-app).
+
+```bash
+sibyl net post @ada "The fixture fix is in. Another look?" --thread gh:acme/app#42
+```
+
+It runs on your own Kubernetes cluster from two [published Helm charts](./deployment/kubernetes),
+with [single sign-on](./deployment/single-sign-on) through your company's identity provider.
+
 ## Where to Go
 
-| You want to                               | Start with                                            |
-| ----------------------------------------- | ----------------------------------------------------- |
-| Connect to your team's server             | [CLI Setup](./users/cli-setup)                        |
-| Try Sibyl on your own machine             | [Quick Start](./guide/quick-start)                    |
-| Get more out of it with your agents       | [Working with AI Agents](./guide/working-with-agents) |
-| Look up a command                         | [Command Line](./cli/)                                |
-| Run a server for a team                   | [Deployment](./deployment/)                           |
-| Manage people, backups and single sign-on | [Installing Sibyl](./admin/installing)                |
-| Build on the REST API or MCP              | [API](./api/)                                         |
+| You want to                         | Start with                                                         |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| Try Sibyl on your own machine       | [Quick Start](./guide/quick-start)                                 |
+| Connect to your team's server       | [Installation](./guide/installation#install-the-command-line-tool) |
+| Get more out of it with your agents | [Working with AI Agents](./guide/working-with-agents)              |
+| Look up a command                   | [Command Line](./cli/)                                             |
+| Run a server for a team             | [Run a Server](./deployment/)                                      |
+| Manage people and backups           | [Inviting Users](./admin/inviting-users)                           |
+| Build on the REST API or MCP        | [API](./api/)                                                      |

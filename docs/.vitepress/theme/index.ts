@@ -1,4 +1,4 @@
-import type { Theme } from 'vitepress'
+import { onContentUpdated, type Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
 import './silkcircuit.css'
 
@@ -210,17 +210,10 @@ export default {
             mediaQuery.addEventListener('change', scheduleThemeRender)
         }
 
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => {
-                setTimeout(renderMermaid, 100)
-            })
-        } else {
-            setTimeout(renderMermaid, 100)
-        }
-
-        // VitePress SPA navigation swaps page content without a reload.
-        window.addEventListener('vitepress:after-route-changed', () => {
-            setTimeout(renderMermaid, 100)
+        // Runs when a page first mounts and again after every in-site
+        // navigation, which swaps the content without a reload.
+        onContentUpdated(() => {
+            renderMermaid()
         })
     },
 } satisfies Theme

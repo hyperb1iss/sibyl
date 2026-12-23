@@ -238,6 +238,7 @@ tasks:
       - ~:large-corpus-rehearsal-test
       - ~:okf-export-gate-test
       - ~:doc-claim-gate-test
+      - ~:docs-truth-test
       - ~:backup-restore-gate-test
       - ~:enterprise-readiness-evidence-test
 
@@ -284,6 +285,7 @@ tasks:
       - ~:large-corpus-rehearsal-test
       - ~:okf-export-gate-test
       - ~:doc-claim-gate-test
+      - ~:docs-truth-test
       - ~:backup-restore-gate-test
       - ~:enterprise-readiness-evidence-test
       - ~:release-workflow-test
@@ -864,7 +866,8 @@ tasks:
       uv run pytest tools/tests/test_ci_changes.py tools/tests/test_release_workflow.py
       tools/tests/test_release_nightly_evidence.py tools/tests/test_release_ci_evidence.py
       tools/tests/test_release_land.py tools/tests/test_workflow_cache_contract.py
-      tools/tests/test_install_script.py -v
+      tools/tests/test_install_script.py tools/tests/test_sync_versions_collection.py
+      tools/tests/test_sync_versions_tables.py -v
     inputs:
       - tools/tests/conftest.py
       - tools/tests/test_ci_changes.py
@@ -874,6 +877,9 @@ tasks:
       - tools/tests/test_release_land.py
       - tools/tests/release_evidence_support.py
       - tools/tests/test_install_script.py
+      - tools/tests/test_sync_versions_collection.py
+      - tools/tests/test_sync_versions_tables.py
+      - infra/ansible/**/*
       - install.sh
       - tools/tests/test_workflow_cache_contract.py
       - tools/release/*.py
@@ -1715,6 +1721,35 @@ tasks:
       - benchmarks/results/ai-memory/doc-claim-receipt.json
     options:
       cache: false
+
+  # The docs are checked against the code they describe, so both are inputs.
+  docs-truth-test:
+    command: uv run pytest tools/tests/test_docs_truth.py -v
+    inputs:
+      - tools/tests/test_docs_truth.py
+      - tools/tests/conftest.py
+      - docs/**/*
+      - "*.md"
+      - apps/**/*.md
+      - packages/**/*.md
+      - skills/**/*.md
+      - hooks/**/*.md
+      - infra/**/*
+      - charts/**/*
+      - apps/*/src/**/*
+      - packages/python/*/src/**/*
+      - tools/**/*
+      - "*.yml"
+      - install.sh
+      - setup-dev.sh
+      - .env*
+      - .moon/*.yml
+      - .moon/tasks/**/*
+      - apps/*/moon.yml
+      - packages/python/*/moon.yml
+      - .github/**/*
+      - pyproject.toml
+      - uv.lock
 
   doc-claim-gate-test:
     command: uv run pytest tools/tests/test_doc_claim_gate.py -v

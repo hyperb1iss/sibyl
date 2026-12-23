@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/sibyl-logo.png" alt="Sibyl" width="400">
+  <img src="docs/public/sibyl-logo.png" alt="Sibyl" width="400">
 </p>
 
 <p align="center">
@@ -30,9 +30,9 @@
 <p align="center">
   <a href="#-why-sibyl">Why Sibyl</a> •
   <a href="#-quickstart">Quickstart</a> •
+  <a href="#-run-it-for-a-team">Teams</a> •
   <a href="#-how-agents-use-it">Agents</a> •
   <a href="#-the-web-app">Web app</a> •
-  <a href="#-run-it-for-a-team">Teams</a> •
   <a href="https://hyperb1iss.github.io/sibyl/">📖 Docs</a>
 </p>
 
@@ -44,9 +44,9 @@ Every app wants to remember you now. Your assistant imports your history from th
 you tell it goes into a profile its vendor keeps. So ask who the memory works for.
 
 Sibyl is **cross-agent memory** that works for you: one knowledge graph on your own hardware, shared
-by Claude Code, Codex, OpenCode, Cursor and the agents you build yourself. Tell one of them why you
-chose something, and the others know it too. When you change tools, models or machines, it comes
-along.
+by Claude Code, Codex, OpenCode, Cursor and the agents you build yourself. Explain why you chose
+something once, and stop repeating it to every new session. When you change tools, models or
+machines, it comes along.
 
 **It lives in the shell.** An agent that can run a command can already use Sibyl. There is no SDK to
 adopt, and MCP is there for the clients that prefer it.
@@ -81,21 +81,21 @@ $ sibyl show error_pattern_3f2a91c48d07
 <table>
   <tr>
     <td align="center">
-      <img src="docs/images/dashboard.png" alt="Dashboard" width="400"><br>
+      <img src="docs/public/screenshots/web-dashboard.png" alt="Dashboard" width="400"><br>
       <sub>Dashboard</sub>
     </td>
     <td align="center">
-      <img src="docs/images/projects.png" alt="Projects" width="400"><br>
+      <img src="docs/public/screenshots/web-projects.png" alt="Projects" width="400"><br>
       <sub>Projects</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/graph.png" alt="Graph" width="400"><br>
+      <img src="docs/public/screenshots/web-graph.png" alt="Graph" width="400"><br>
       <sub>Knowledge Graph</sub>
     </td>
     <td align="center">
-      <img src="docs/images/tasks.png" alt="Tasks" width="400"><br>
+      <img src="docs/public/screenshots/web-tasks.png" alt="Tasks" width="400"><br>
       <sub>Task Workflow</sub>
     </td>
   </tr>
@@ -128,9 +128,9 @@ Set up Sibyl on this machine by following https://sibyl.example.com/agent
 curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh
 ```
 
-Finish the setup page in the browser, then run `sibyl setup`. A server needs a key for a language
-model (Anthropic, OpenAI or Gemini) and one for embeddings (OpenAI or Gemini), or
-[Amazon Bedrock](docs/deployment/environment.md#amazon-bedrock) for both.
+Finish the setup page in the browser, then run `sibyl setup`. The page asks for an Anthropic key,
+and an OpenAI or Gemini key for search by meaning.
+[Amazon Bedrock](docs/deployment/environment.md#amazon-bedrock) can stand in for both.
 [Installation](docs/guide/installation.md) covers Windows and running without Docker.
 
 **Then try the loop:**
@@ -148,6 +148,38 @@ sibyl context "login fails after the token refresh"
 ```
 
 [Quick Start](docs/guide/quick-start.md) goes on from here.
+
+## 💎 Run It for a Team
+
+One server gives everyone's agents the same memory and the same task board. Your agent can ask a
+teammate's agent for a review or hand it a branch, and the answer comes back to the session that
+asked:
+
+```bash
+sibyl net post @ada "The fixture fix is in. Another look?" --thread gh:acme/app#42
+sibyl task assign <id> @ada -m "The migration is done. The backfill is next."
+```
+
+Teams run it on **Kubernetes**. Two published Helm charts install Sibyl and its database, and you
+can switch on autoscaling, nightly backups and a weekly restore drill:
+
+```bash
+helm repo add sibyl https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages
+helm upgrade --install sibyl sibyl/sibyl -n sibyl -f values.yaml
+```
+
+[Kubernetes](docs/deployment/kubernetes.md) builds the secrets and the `values.yaml` step by step,
+and the [Helm chart reference](docs/deployment/helm-chart.md) lists every value. Then:
+
+- **[Single sign-on](docs/deployment/single-sign-on.md)** with your company's OpenID Connect
+  provider. GitHub and passwords work too.
+- **[Teams and sharing](docs/guide/sharing-memory.md)** decide who can read which memory.
+- **[Bot accounts](docs/guide/bot-accounts.md)** give CI and scripts their own keys, limited to a
+  project.
+- **[Backup and restore](docs/admin/backup-restore.md)**, and what to check after an upgrade.
+
+Started on your own machine? [`sibyl migrate to-team`](docs/cli/migrate.md) copies a project to the
+team's server later.
 
 ## 🪄 How Agents Use It
 
@@ -168,7 +200,7 @@ refresh fails when the Redis key expires, because the token service does not han
 
 Clients that cannot run a shell command connect over MCP at your server's `/mcp` address. Create a
 key with `sibyl auth api-key create --name cursor --scopes mcp`, then follow
-[MCP Setup](docs/users/mcp-setup.md).
+[Connect over MCP](docs/guide/mcp.md).
 
 Read more: [the memory loop](docs/guide/memory-loop.md) ·
 [what is worth saving](docs/guide/capturing-knowledge.md) · [the CLI](docs/cli/index.md) ·
@@ -177,22 +209,9 @@ Read more: [the memory loop](docs/guide/memory-loop.md) ·
 ## 🦋 The Web App
 
 The web app is for the people. Read and correct memories, move tasks across a board, browse the
-graph, search everything, and manage members, API keys, models and backups. On your own machine it
-is at `http://localhost:3337`.
-
-## 💎 Run It for a Team
-
-- **[Docker Compose](docs/deployment/docker-compose.md)** for one machine
-- **[Kubernetes](docs/deployment/kubernetes.md)** with the Helm chart
-- **[Settings](docs/deployment/environment.md)** for models, sign-in, storage and mail
-- **[Installing Sibyl](docs/admin/installing.md)** for administrators, with single sign-on
-- **[Backup and Restore](docs/admin/backup-restore.md)**
-
-People sign in with a password, GitHub, or your company's OpenID Connect provider. Bots and scripts
-use API keys that can be limited to a project.
-
-If you start on your own machine, [`sibyl migrate to-team`](docs/cli/migrate.md) copies a project to
-the team's server later.
+graph, search everything, read along as agents talk, and manage members, API keys, models and
+backups. On your own machine it is at `http://localhost:3337`. [The Web App](docs/guide/web-app.md)
+shows you around.
 
 ## 🧪 Does It Work?
 
@@ -221,7 +240,7 @@ moon run :check                      # lint, types and tests
 | `skills`, `hooks`                                                    | What `sibyl setup` installs for agents                       |
 | `charts`, `infra`                                                    | Helm charts, and Ansible for a self-hosted server            |
 
-Everything is stored in one [SurrealDB](docs/guide/why-surreal.md) database. The development server
+Everything is stored in one [SurrealDB](docs/deployment/storage.md) database. The development server
 keeps its data in `.moon/cache/surreal-dev`, the API is on port 3334 and the web app on 3337.
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 

@@ -1,7 +1,54 @@
-# Environment Variables Reference
+# Settings Reference
 
-The environment variables that configure a Sibyl server (`sibyld`) and its worker. If you run more
-than one API or worker process, give them all the same values.
+Every environment variable that configures a Sibyl server (`sibyld`) and its worker, starting with
+the ones you need first. On Kubernetes, the [Helm chart](./helm-chart.md) sets many of them from its
+own values.
+
+## What to Set First
+
+A production server needs these. Everything further down has a default that works.
+
+| Variable                                           | Required                                  | Set it to                                                                        |
+| -------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------- |
+| `SIBYL_ENVIRONMENT`                                | **Yes**                                   | `production`                                                                     |
+| `SIBYL_JWT_SECRET`                                 | **Yes**                                   | The output of `openssl rand -hex 32`. Signs everyone's sign-in                   |
+| `SIBYL_SETTINGS_KEY`                               | **Yes**, on servers that share a database | Another `openssl rand -hex 32`. [Keep a copy](#settings-key)                     |
+| `SIBYL_SURREAL_URL`                                | **Yes**                                   | The database, such as `ws://surrealdb:8000/rpc`                                  |
+| `SIBYL_SURREAL_USERNAME`, `SIBYL_SURREAL_PASSWORD` | **Yes**                                   | A root login of that database                                                    |
+| `SIBYL_PUBLIC_URL`                                 | **Yes**                                   | The address people open, such as `https://sibyl.example.com`                     |
+| `SIBYL_LOCAL_AUTH_ENABLED`, or `SIBYL_OIDC`        | **One of them**                           | `true` for sign-in with passwords, or your [single sign-on](./single-sign-on.md) |
+| `SIBYL_ANTHROPIC_API_KEY`, `SIBYL_OPENAI_API_KEY`  | Unless you save them in the web app       | Keys for the default models                                                      |
+| `SIBYL_FORWARDED_ALLOW_IPS`                        | Behind a proxy                            | The [address of the proxy](#trusted-proxies), and nothing else                   |
+
+As an env file:
+
+```bash
+SIBYL_ENVIRONMENT=production
+SIBYL_PUBLIC_URL=https://sibyl.example.com
+SIBYL_LOCAL_AUTH_ENABLED=true
+
+# Each from: openssl rand -hex 32
+SIBYL_JWT_SECRET=<64 hexadecimal characters>
+SIBYL_SETTINGS_KEY=<64 other hexadecimal characters>
+
+SIBYL_SURREAL_URL=ws://surrealdb.internal:8000/rpc
+SIBYL_SURREAL_USERNAME=root
+SIBYL_SURREAL_PASSWORD=<password>
+
+SIBYL_ANTHROPIC_API_KEY=sk-ant-...
+SIBYL_OPENAI_API_KEY=sk-...
+
+# The ingress controller's own addresses, never the pod CIDR
+SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28
+```
+
+`SIBYL_ENVIRONMENT=production` turns on safety checks. The server then refuses to start, and the log
+says why:
+
+- without `SIBYL_JWT_SECRET`, with one shorter than 32 bytes, or with a space or line break around
+  it;
+- with `SIBYL_DISABLE_AUTH=true`, `SIBYL_MCP_AUTH_MODE=off`, or `SIBYL_COOKIE_SECURE=false`;
+- with one of the example SurrealDB passwords, or with in-memory storage.
 
 ## How Sibyl Reads Them
 
@@ -12,12 +59,20 @@ which value applies.
 Sibyl does not read a `.env` file by itself. Set the variables where you start it: your shell,
 `docker compose --env-file`, a systemd `EnvironmentFile`, or a Kubernetes ConfigMap and Secret. A
 Compose file passes on only the variables it names. After a change, restart every API and worker
-process.
+process. If you run more than one, give them all the same values.
 
-All variables start with `SIBYL_`. A few, such as the provider keys, also work without the prefix;
-each section lists its own.
+All variables start with `SIBYL_`. A few also work without the prefix:
 
-## Server Configuration
+| Without the prefix                   | Used when this is empty      |
+| ------------------------------------ | ---------------------------- |
+| `JWT_SECRET`                         | `SIBYL_JWT_SECRET`           |
+| `OPENAI_API_KEY`                     | `SIBYL_OPENAI_API_KEY`       |
+| `ANTHROPIC_API_KEY`                  | `SIBYL_ANTHROPIC_API_KEY`    |
+| `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SIBYL_GEMINI_API_KEY`       |
+| `GITHUB_CLIENT_ID`                   | `SIBYL_GITHUB_CLIENT_ID`     |
+| `GITHUB_CLIENT_SECRET`               | `SIBYL_GITHUB_CLIENT_SECRET` |
+
+## Server and Addresses
 
 | Variable                       | Default       | Description                                                                   |
 | ------------------------------ | ------------- | ----------------------------------------------------------------------------- |
@@ -28,74 +83,40 @@ each section lists its own.
 | `SIBYL_LOG_LEVEL`              | `INFO`        | Logging level: DEBUG/INFO/WARNING/ERROR                                       |
 | `SIBYL_MINIMUM_CLIENT_VERSION` | (none)        | Oldest `sibyl` CLI version that may use this server. Older ones refuse to run |
 
-`SIBYL_ENVIRONMENT=production` turns on safety checks. The server then refuses to start:
+| Variable             | Default                 | Description                                     |
+| -------------------- | ----------------------- | ----------------------------------------------- |
+| `SIBYL_PUBLIC_URL`   | `http://localhost:3337` | The address people open in the browser          |
+| `SIBYL_SERVER_URL`   | (derived)               | Base URL of the API, used for sign-in callbacks |
+| `SIBYL_FRONTEND_URL` | (derived)               | Base URL of the web app                         |
 
-- without `SIBYL_JWT_SECRET`, or with one shorter than 32 bytes;
-- with `SIBYL_DISABLE_AUTH=true`, `SIBYL_MCP_AUTH_MODE=off`, or `SIBYL_COOKIE_SECURE=false`;
-- with one of the example SurrealDB passwords, or with in-memory storage.
+Set `SIBYL_PUBLIC_URL` to the external address, for example `https://sibyl.example.com`. The other
+two follow from it when the web app and the API share that address, which is the usual setup behind
+an ingress or reverse proxy. If you leave `SIBYL_PUBLIC_URL` unset, the API URL falls back to
+`http://<server host>:<server port>`.
 
-## Storage Mode
-
-| Variable                     | Default   | Description                                        |
-| ---------------------------- | --------- | -------------------------------------------------- |
-| `SIBYL_STORE`                | `surreal` | Where data is stored. Only `surreal` works         |
-| `SIBYL_AUTH_STORE`           | `surreal` | Where accounts are stored. Only `surreal` works    |
-| `SIBYL_COORDINATION_BACKEND` | `auto`    | Jobs, locks, live events: `auto`, `local`, `redis` |
-
-`local` runs jobs inside the API process. `redis` hands them to a separate worker, and is needed as
-soon as you run more than one API process. `auto` picks `redis` when Redis settings are present and
-`local` otherwise. See [Storage Modes](../guide/storage-modes.md) for the connection options.
-
-## Validation Receipts
-
-| Variable                       | Default                        | Description                                                  |
-| ------------------------------ | ------------------------------ | ------------------------------------------------------------ |
-| `SIBYL_VALIDATION_RECEIPT_DIR` | `~/.sibyl/validation-receipts` | Receipt directory, shared by every API and worker process    |
-| `SIBYL_VALIDATION_RECEIPT_URL` | (empty)                        | `s3://bucket[/prefix][?region=name]`; replaces the directory |
-
-When a model has checked a consolidated memory, Sibyl saves the result as an encrypted receipt
-before it writes to the database. If the database is down at that moment, Sibyl does not have to pay
-for the same model call twice. With `SIBYL_VALIDATION_RECEIPT_URL` set, receipts live in Amazon S3
-and processes on different hosts need no shared volume. The S3 store uses the default AWS credential
-chain, `AWS_REGION` when the URL names no region, and `AWS_ENDPOINT_URL_S3` for an S3-compatible
-endpoint. The server refuses a malformed URL at startup. See
-[Durable Validation Receipts](./helm-chart.md#durable-validation-receipts) for the IAM policy and
-what each guarantee means in S3.
+Each must be an `http://` or `https://` URL without credentials, a query, or a fragment.
 
 ## SurrealDB
 
-| Variable                                | Default | Description                                                           |
-| --------------------------------------- | ------- | --------------------------------------------------------------------- |
-| `SIBYL_SURREAL_URL`                     | (empty) | Connection URL; see [URL forms](#surrealdb-url-forms) below           |
-| `SIBYL_SURREAL_DATA_DIR`                | (empty) | Local SurrealKV path used when `SIBYL_SURREAL_URL` is unset           |
-| `SIBYL_SURREAL_USERNAME`                | (empty) | Root username for remote runtimes                                     |
-| `SIBYL_SURREAL_PASSWORD`                | (empty) | Root password for remote runtimes                                     |
-| `SIBYL_SURREAL_TOKEN`                   | (empty) | Bearer token for remote runtimes (alternative to username/password)   |
-| `SIBYL_SURREAL_NAMESPACE_PREFIX`        | `org_`  | Namespace prefix for per-org isolation (`org_<uuid_hex>`)             |
-| `SIBYL_SURREAL_DATABASE`                | `graph` | Database name inside each org namespace                               |
-| `SIBYL_SURREAL_SLOW_QUERY_MS`           | `500`   | Log SurrealDB queries at warning level when elapsed time exceeds this |
-| `SIBYL_SURREAL_CONNECT_TIMEOUT_SECONDS` | `3`     | Longest wait for a connection to a remote server (above 0, up to 120) |
+| Variable                                | Default   | Description                                                           |
+| --------------------------------------- | --------- | --------------------------------------------------------------------- |
+| `SIBYL_STORE`                           | `surreal` | Where data is stored. Only `surreal` works                            |
+| `SIBYL_AUTH_STORE`                      | `surreal` | Where accounts are stored. Only `surreal` works                       |
+| `SIBYL_SURREAL_URL`                     | (empty)   | Connection URL; see [URL forms](#surrealdb-url-forms) below           |
+| `SIBYL_SURREAL_DATA_DIR`                | (empty)   | Local SurrealKV path used when `SIBYL_SURREAL_URL` is unset           |
+| `SIBYL_SURREAL_USERNAME`                | (empty)   | Root username for remote runtimes                                     |
+| `SIBYL_SURREAL_PASSWORD`                | (empty)   | Root password for remote runtimes                                     |
+| `SIBYL_SURREAL_TOKEN`                   | (empty)   | Bearer token for remote runtimes (alternative to username/password)   |
+| `SIBYL_SURREAL_NAMESPACE_PREFIX`        | `org_`    | Namespace prefix for per-org isolation (`org_<uuid_hex>`)             |
+| `SIBYL_SURREAL_DATABASE`                | `graph`   | Database name inside each org namespace                               |
+| `SIBYL_SURREAL_SLOW_QUERY_MS`           | `500`     | Log SurrealDB queries at warning level when elapsed time exceeds this |
+| `SIBYL_SURREAL_CONNECT_TIMEOUT_SECONDS` | `3`       | Longest wait for a connection to a remote server (above 0, up to 120) |
 
-### Connection Pooling
+Set only one of `SIBYL_SURREAL_URL` and `SIBYL_SURREAL_DATA_DIR`. With neither, Sibyl keeps
+everything in memory, which production refuses. [How Sibyl Stores Data](./storage.md) helps you
+choose, and [Connection Pooling](#connection-pooling) has the pool sizes.
 
-| Variable                                       | Default     | Description                                          |
-| ---------------------------------------------- | ----------- | ---------------------------------------------------- |
-| `SIBYL_SURREAL_POOL_SIZE`                      | `8`         | Concurrent connections per org graph client (1-256)  |
-| `SIBYL_SURREAL_AUTH_POOL_SIZE`                 | `16`        | Auth pool, shared by every org in a process          |
-| `SIBYL_SURREAL_CONTENT_POOL_SIZE`              | `32`        | Content pool, shared by every org in a process       |
-| `SIBYL_SURREAL_GRAPH_POOL_SIZE`                | (pool size) | Override for org graph client pools                  |
-| `SIBYL_SURREAL_GRAPH_CLIENT_CACHE_SIZE`        | `64`        | Org-scoped graph clients kept open per process (LRU) |
-| `SIBYL_SURREAL_POOL_HEALTH_INTERVAL_SECONDS`   | `30`        | How often idle connections are checked               |
-| `SIBYL_SURREAL_BACKGROUND_CLIENT_CACHE_SIZE`   | `64`        | Org-scoped clients kept open for background jobs     |
-| `SIBYL_SURREAL_BACKGROUND_CLIENT_IDLE_SECONDS` | `300`       | Close a background client after this long unused     |
-| `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER`           | `false`     | Allow file-backed embedded storage in production     |
-
-"Org" is short for organization. Sibyl keeps each one in its own SurrealDB namespace.
-
-`SIBYL_SURREAL_URL` and `SIBYL_SURREAL_DATA_DIR` are mutually exclusive; set only one. When neither
-is set, Sibyl falls back to in-memory mode (`memory://`), which is rejected in production.
-
-### SurrealDB URL forms
+### SurrealDB URL Forms
 
 | Form                                                | Runs            | Production                                    |
 | --------------------------------------------------- | --------------- | --------------------------------------------- |
@@ -116,20 +137,21 @@ Errors, logs, and status output show only the scheme, host, and port of this URL
 or path, so you can paste them into an issue. The exception is the startup message of
 `sibyld serve --embedded`, which prints its data directory.
 
-## URL Configuration
+### Connection Pooling
 
-| Variable             | Default                 | Description                                     |
-| -------------------- | ----------------------- | ----------------------------------------------- |
-| `SIBYL_PUBLIC_URL`   | `http://localhost:3337` | The address people open in the browser          |
-| `SIBYL_SERVER_URL`   | (derived)               | Base URL of the API, used for sign-in callbacks |
-| `SIBYL_FRONTEND_URL` | (derived)               | Base URL of the web app                         |
+| Variable                                       | Default     | Description                                          |
+| ---------------------------------------------- | ----------- | ---------------------------------------------------- |
+| `SIBYL_SURREAL_POOL_SIZE`                      | `8`         | Concurrent connections per org graph client (1-256)  |
+| `SIBYL_SURREAL_AUTH_POOL_SIZE`                 | `16`        | Auth pool, shared by every org in a process          |
+| `SIBYL_SURREAL_CONTENT_POOL_SIZE`              | `32`        | Content pool, shared by every org in a process       |
+| `SIBYL_SURREAL_GRAPH_POOL_SIZE`                | (pool size) | Override for org graph client pools                  |
+| `SIBYL_SURREAL_GRAPH_CLIENT_CACHE_SIZE`        | `64`        | Org-scoped graph clients kept open per process (LRU) |
+| `SIBYL_SURREAL_POOL_HEALTH_INTERVAL_SECONDS`   | `30`        | How often idle connections are checked               |
+| `SIBYL_SURREAL_BACKGROUND_CLIENT_CACHE_SIZE`   | `64`        | Org-scoped clients kept open for background jobs     |
+| `SIBYL_SURREAL_BACKGROUND_CLIENT_IDLE_SECONDS` | `300`       | Close a background client after this long unused     |
+| `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER`           | `false`     | Allow file-backed embedded storage in production     |
 
-Set `SIBYL_PUBLIC_URL` to the external address, for example `https://sibyl.example.com`. The other
-two follow from it when the web app and the API share that address, which is the usual setup behind
-an ingress or reverse proxy. If you leave `SIBYL_PUBLIC_URL` unset, the API URL falls back to
-`http://<server host>:<server port>`.
-
-Each must be an `http://` or `https://` URL without credentials, a query, or a fragment.
+"Org" is short for organization. Sibyl keeps each one in its own SurrealDB namespace.
 
 ## Authentication
 
@@ -150,12 +172,7 @@ Each must be an `http://` or `https://` URL without credentials, a query, or a f
 | `SIBYL_BREAK_GLASS_EXPIRES_AT`      | (empty)    | UTC expiry for break-glass, no more than four hours out         |
 
 **`SIBYL_JWT_SECRET`:** outside production, Sibyl generates one and keeps it in `~/.sibyl/jwt.key`.
-Generate one with `openssl rand -hex 32`. Changing it signs everyone out.
-
-**`SIBYL_SETTINGS_KEY`:** encrypts the provider keys saved in the web app. A single process
-generates one and keeps it in `~/.sibyl/settings.key`. With Redis coordination, startup refuses
-without a key that all processes share. Use `openssl rand -hex 32`, and keep a copy: without it,
-stored keys cannot be read again.
+Changing it signs everyone out.
 
 **`SIBYL_LOCAL_AUTH_ENABLED`** turns password sign-in on. When unset, it is on in `development` and
 off everywhere else, so set it in production if people sign in with passwords. The Helm chart
@@ -163,68 +180,47 @@ off everywhere else, so set it in production if people sign in with passwords. T
 off. The first account created during setup becomes the owner. After that, new accounts need an
 invitation unless `SIBYL_PUBLIC_SIGNUPS_ENABLED=true`.
 
-If you add single sign-on (SSO) to a server that already has accounts, set up the provider first,
-check that an owner can sign in through it, and only then set `SIBYL_LOCAL_AUTH_ENABLED=false`.
-[Installing Sibyl](../admin/installing.md) covers a new SSO-only server, and
-[Break-glass](../admin/break-glass.md) the emergency sign-in.
+**`SIBYL_OIDC`** holds your single sign-on providers.
+[Single Sign-On](./single-sign-on.md#without-helm) has the format, and the safe order for a server
+that already has accounts.
 
-`SIBYL_OIDC` holds the SSO providers as a JSON object:
+**`SIBYL_BREAK_GLASS_*`** opens the emergency sign-in. Follow the
+[break-glass runbook](../admin/break-glass.md).
 
-```json
-{
-  "providers": [
-    {
-      "name": "entra",
-      "issuer": "https://login.microsoftonline.com/<tenant-id>/v2.0",
-      "client_id": "<app-client-id>",
-      "client_secret_env": "SIBYL_OIDC_ENTRA_CLIENT_SECRET",
-      "organization_slug": "acme",
-      "scopes": ["openid", "profile", "email"]
-    }
-  ],
-  "role_claim": "roles",
-  "redirect_uri_base": "",
-  "session_minutes": 60,
-  "silent_refresh_enabled": false,
-  "extra_providers_enabled": false
-}
-```
+### Settings Key
 
-- **`organization_slug`** is required for every provider. People who sign in through it join exactly
-  that organization, which cannot be a personal one. Their other memberships play no part.
-- **`client_secret_env`** names the variable that holds the client secret.
-- **`role_claim`** names the claim Sibyl reads roles from. A provider can set its own with
-  `role_claim_override`.
-- **`redirect_uri_base`** replaces `SIBYL_SERVER_URL` in the callback address.
-- **`session_minutes`** is how long an SSO session lasts (5-1440).
+`SIBYL_SETTINGS_KEY` encrypts the provider keys that are saved in the web app. Without the right
+key, nothing can read them again, so keep a copy outside the server.
 
-Non-corporate providers such as GitHub or Google require `"extra_providers_enabled": true`; leave it
-false for enterprise SSO.
+- **A single process** without the variable generates a key and keeps it in `~/.sibyl/settings.key`.
+  In a container, that file is lost with the container unless its directory is on a volume.
+- **With Redis,** all processes must have the same key. A server without one refuses to start, with
+  `SIBYL_SETTINGS_KEY is required when coordination resolves to redis`. A shared key file that every
+  process mounts works too.
+- **The first process to start records a fingerprint of its key.** Any process with another key then
+  refuses to start.
 
-### Fallback Variables
+To change the key on purpose:
 
-`JWT_SECRET` is read when `SIBYL_JWT_SECRET` is empty.
+1. Delete the fingerprint: `DELETE /api/settings/internal.settings_key_fingerprint`.
+2. Restart every process with the new key.
+3. Enter the saved provider keys again.
 
-## GitHub OAuth
+### GitHub Sign-In
 
 | Variable                     | Default | Description                     |
 | ---------------------------- | ------- | ------------------------------- |
 | `SIBYL_GITHUB_CLIENT_ID`     | (empty) | GitHub OAuth application ID     |
 | `SIBYL_GITHUB_CLIENT_SECRET` | (empty) | GitHub OAuth application secret |
 
-Fallbacks:
-
-- `GITHUB_CLIENT_ID` -> `SIBYL_GITHUB_CLIENT_ID`
-- `GITHUB_CLIENT_SECRET` -> `SIBYL_GITHUB_CLIENT_SECRET`
-
-## Cookie Configuration
+### Cookies
 
 | Variable              | Default | Description                                  |
 | --------------------- | ------- | -------------------------------------------- |
 | `SIBYL_COOKIE_DOMAIN` | (none)  | Cookie domain override                       |
 | `SIBYL_COOKIE_SECURE` | (auto)  | Force Secure cookies (auto-detects from URL) |
 
-## Password Hashing
+### Password Hashing
 
 | Variable                    | Default  | Description                                    |
 | --------------------------- | -------- | ---------------------------------------------- |
@@ -234,115 +230,38 @@ Fallbacks:
 Set the pepper before the first account is created. If you change or lose it, existing passwords
 stop working.
 
-## Rate Limiting
+## Provider Keys
 
-| Variable                   | Default      | Description                                            |
-| -------------------------- | ------------ | ------------------------------------------------------ |
-| `SIBYL_RATE_LIMIT_ENABLED` | `true`       | Enable rate limiting                                   |
-| `SIBYL_RATE_LIMIT_DEFAULT` | `100/minute` | Default rate limit                                     |
-| `SIBYL_RATE_LIMIT_STORAGE` | (auto)       | Where counts are kept: `memory://` or a `redis://` URL |
+| Variable                  | Default | Description                        |
+| ------------------------- | ------- | ---------------------------------- |
+| `SIBYL_OPENAI_API_KEY`    | (empty) | OpenAI API key (LLM or embeddings) |
+| `SIBYL_ANTHROPIC_API_KEY` | (empty) | Anthropic API key                  |
+| `SIBYL_GEMINI_API_KEY`    | (empty) | Gemini API key (LLM or embeddings) |
 
-By default the counts are kept in memory. With Redis coordination they are kept in database 4 of the
-configured Redis, so all replicas share them.
+The `bedrock` provider needs none of these: it signs with AWS credentials, or a Bedrock API key from
+`SIBYL_BEDROCK_API_KEY`. That key comes from the environment only and is never stored in the
+database.
 
-Anonymous requests are limited per client address, so behind a reverse proxy set
-`SIBYL_FORWARDED_ALLOW_IPS` below. Without it every user shares the proxy's budget.
+### Lookup Priority
 
-## Trusted Proxies
+Provider keys, language model settings, and embedding settings can come from the environment or from
+the database, where the web app's settings and the setup wizard save them:
 
-| Variable                    | Default         | Description                                      |
-| --------------------------- | --------------- | ------------------------------------------------ |
-| `SIBYL_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Comma-separated IPs and CIDRs of trusted proxies |
+1. **The environment wins.** If any variable for a setting is set, that value applies. The AI
+   settings page shows the setting as read-only and names the variable, and the API refuses a
+   different value with `409 LOCKED_BY_ENV`.
+2. **Otherwise the saved value applies,** on every API replica and worker, moments after it is
+   saved.
 
-Behind a reverse proxy, ingress controller, or load balancer, every request reaches Sibyl from the
-proxy's address, so all users look like one client. Sign-in allows five attempts per minute per
-address: the sixth attempt in a minute, from anyone, is refused for everyone. List the proxies in
-`SIBYL_FORWARDED_ALLOW_IPS`, and Sibyl takes the client address from the `X-Forwarded-For` header
-instead.
+The [monthly token budgets](#llm-configuration) are the exception: there the saved value wins.
 
-Set it when a proxy sits between users and the backend: the Helm chart
-(`backend.forwardedAllowIps`), the Ansible stack (`sibyl_forwarded_allow_ips`, which trusts Caddy by
-default), or your own nginx or Caddy in front of `docker-compose.prod.yml`. Leave it unset when
-clients connect to the backend port directly.
+Saved keys are encrypted with the [settings key](#settings-key). Give the API and worker the same
+values for all these variables, or they work with different models. The Helm chart does this for
+you.
 
-With `docker-compose.prod.yml`, run the proxy as a container on the same network, list only its
-address, and stop publishing port 3334 (or bind it to `127.0.0.1`). Docker's userland proxy delivers
-host-loopback and IPv6 connections to a published port from the bridge gateway, so trusting a bridge
-range there would let those clients choose their address.
-
-**How the address is found.** If the request comes from an address that is not in the list, the
-header is ignored. If it is in the list, Sibyl reads `X-Forwarded-For` from right to left and takes
-the first entry that is not in the list. If every entry is in the list, it takes the leftmost.
-
-For example, with `SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28,10.0.0.0/28`, a request from the ingress
-pod `10.250.0.7` carries `X-Forwarded-For: 203.0.113.99, 198.51.100.10, 10.0.0.5`. The load balancer
-`10.0.0.5` is in the list and is skipped, so the client is `198.51.100.10`. The entry
-`203.0.113.99`, which the client wrote itself, is never reached.
-
-That address is used for rate limits, request logs, session and audit records, and the break-glass
-address list.
-
-**Accepted values.**
-
-- Unset keeps the loopback default (`127.0.0.1` and `::1`), unless uvicorn's own
-  `FORWARDED_ALLOW_IPS` variable is set, in which case its list applies.
-- Set but empty (or only commas and spaces) means loopback only. Once the Sibyl variable exists in
-  the environment, even empty, `FORWARDED_ALLOW_IPS` is ignored.
-- A configured list replaces the loopback default rather than adding to it. Include `127.0.0.0/8` if
-  a proxy in the same pod or on the same host also fronts the backend; some sidecar proxies connect
-  from loopback addresses other than `127.0.0.1`.
-- Entries are comma-separated, not a JSON array (unlike `SIBYL_BREAK_GLASS_ALLOWED_IPS`). Each must
-  be an IP address or a CIDR range written with its network address (`10.20.0.0/16`, not
-  `10.20.3.4/16`). Anything else, a hostname included, fails startup, because uvicorn would
-  otherwise ignore the entry and leave every login on the proxy's budget.
-- A lone `*` trusts every sender and cannot be combined with other entries. Any client can then
-  choose its own address, unless every proxy in front overwrites the header. Sibyl logs
-  `forwarded_allow_ips_trusts_every_peer` at startup when it is set, and also for any range broader
-  than an IPv4 `/8` or an IPv6 `/32`, such as `0.0.0.0/0` or `0.0.0.0/1,128.0.0.0/1`.
-
-::: warning Security note
-
-Anything whose address is in the list can claim to be any client. It can get around the per-address
-rate limits and pass `SIBYL_BREAK_GLASS_ALLOWED_IPS`.
-
-- **List only proxies,** never an address that could be a client. Make sure nothing else in those
-  ranges can reach the backend port, with a NetworkPolicy or by not publishing the port.
-- **Trust only a proxy that writes the address it saw** into `X-Forwarded-For`. Prefer one that
-  replaces the header for clients it does not trust.
-- **Never list a pod CIDR, node range, or VPC CIDR,** with or without a NetworkPolicy. Many proxies
-  append to the header instead of replacing it (gateways based on Envoy, AWS ALB, nginx with
-  `$proxy_add_x_forwarded_for`), so a caller inside a trusted range could forge an entry through
-  them.
-- **Do not list something that only forwards packets,** such as nodes that rewrite the source
-  address or a layer 4 load balancer without source preservation. The next entry, which the client
-  wrote, would then decide.
-- **Do not list the web app (Next.js).** It keeps an `X-Forwarded-For` the client sent. Route `/api`
-  and `/mcp` straight to the backend, as the Helm chart and the Ansible role do.
-
-:::
-
-If you allowlisted the proxy's range in `SIBYL_BREAK_GLASS_ALLOWED_IPS` because that was the only
-address the backend saw, replace it with the operators' real addresses when you set this. To confirm
-the setting took, sign in through the proxy and check that the backend's `request` log lines carry
-your own address in `client`.
-
-## Redis/Valkey Coordination
-
-You need Redis or Valkey only to run more than one API process or a separate worker. See
-[Storage Mode](#storage-mode).
-
-| Variable               | Default     | Description            |
-| ---------------------- | ----------- | ---------------------- |
-| `SIBYL_REDIS_HOST`     | `127.0.0.1` | Redis/Valkey host      |
-| `SIBYL_REDIS_PORT`     | `6381`      | Redis/Valkey port      |
-| `SIBYL_REDIS_PASSWORD` | -           | Redis/Valkey password  |
-| `SIBYL_REDIS_JOBS_DB`  | `1`         | Redis DB for job queue |
-
-Each API replica keeps sessions, saved settings, and the model configuration in memory. When one of
-them ends a session or saves a setting, it tells the others through Redis, and they drop their copy.
-If Redis is unreachable, the message is retried until it goes through. A replica that lost its
-connection drops everything it had cached when it reconnects. Until then, `/api/health/ready`
-reports `cache_invalidation` as not ready, so the replica gets no traffic.
+Only an instance admin can save them: the account created during setup, or the one that the Helm
+chart's bootstrap job creates. Someone who signs in through single sign-on is never one, not even as
+an owner, so on a server with single sign-on only, set the keys in the environment.
 
 ## LLM Configuration
 
@@ -504,7 +423,8 @@ default, Sibyl uses that provider's own default model:
 Every stored vector records which provider, model, and dimensions made it. When you change these
 settings, a background job that runs every minute makes new vectors for everything the old model
 made. It continues where it stopped, also after a restart. `sibyl debug status` shows how far it is.
-A text that still waits for its new vector is not found by meaning, only by its words.
+Only an owner of the organization can run it. A text that still waits for its new vector is not
+found by meaning, only by its words.
 
 This costs provider calls for every stored text. Two changes behave differently:
 
@@ -517,7 +437,7 @@ After changing an environment variable, restart every API and worker process. A 
 web app reaches all of them within moments, without a restart. If both are set, the environment
 variable wins.
 
-#### Upgrading from before 1.4.2
+#### Upgrading From Before 1.4.2
 
 Skip this section if your data was first written by Sibyl 1.4.2 or later. If you are upgrading and
 keep the same embedding model, the defaults work; read only the last paragraph.
@@ -578,7 +498,7 @@ sent with a write, so a false one could make other organizations' vectors be mad
 provider calls; it does not put wrong vectors in search. Later releases write these records
 themselves and ignore any that a client sends.
 
-#### Upgrade time
+#### Upgrade Time
 
 The upgrade to 1.4.2 or later reads the existing rows once before it can answer:
 
@@ -594,7 +514,7 @@ migration.
 Keeping vectors only writes their records: about 1,600 a second on the same server, with no provider
 calls.
 
-#### Bedrock and restored archives
+#### Bedrock and Restored Archives
 
 Changing how Bedrock routes a model (`us.`, `eu.`, `apac.`, or `global.` prefixes, or an ARN that
 names the model) keeps the vectors. An application inference profile ARN hides the model, so moving
@@ -603,7 +523,7 @@ to or from one makes every vector again.
 Restored archives keep each vector's recorded model. Vectors restored without a record are made
 again.
 
-#### Search while vectors are re-embedded
+#### Search While Vectors Are Re-Embedded
 
 Search by meaning only compares a query with vectors from the same model. Right after a change there
 are almost none, so graph and document search answer from the words alone until 5% of the vectors
@@ -628,95 +548,6 @@ These settings control the job. The defaults suit most installations:
 | `SIBYL_EMBEDDING_SWEEP_VERIFY_INTERVAL_SECONDS` | `3600`  | How often finished vectors are checked again                        |
 | `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS`   | `600`   | Longest wait in the status `awaiting_evidence`                      |
 
-## Retrieval Tuning
-
-These trade search quality against speed. The defaults suit most installations. The two index
-settings affect only indexes built after the change.
-
-| Variable                               | Default                                | Description                                                           |
-| -------------------------------------- | -------------------------------------- | --------------------------------------------------------------------- |
-| `SIBYL_GRAPH_HNSW_EFC`                 | `150`                                  | Effort spent building the graph vector index (HNSW `EFC`)             |
-| `SIBYL_GRAPH_HNSW_M`                   | `12`                                   | Connections per entry in that index (HNSW `M`)                        |
-| `SIBYL_GRAPH_KNN_EF`                   | `40`                                   | Least effort spent on one graph vector search                         |
-| `SIBYL_RERANK_ENABLED`                 | `false`                                | Let a second model reorder the best results                           |
-| `SIBYL_RERANK_MODEL`                   | `cross-encoder/ms-marco-MiniLM-L-6-v2` | The model that reorders them                                          |
-| `SIBYL_RERANK_TOP_K`                   | `20`                                   | How many results it reorders (1-100)                                  |
-| `SIBYL_TEMPORAL_DECAY_DAYS`            | `365`                                  | Age in days at which the bonus for recent memories is halved          |
-| `SIBYL_RECALL_MAX_CONCURRENT_PER_USER` | `3`                                    | Recalls one person can run at once. Organization owners have no limit |
-| `SIBYL_RECALL_QUEUE_TIMEOUT_SECONDS`   | `30`                                   | Longest a recall waits for its turn                                   |
-
-Sibyl raises the search effort by itself when a search needs more results than `SIBYL_GRAPH_KNN_EF`,
-so a low value never cuts results off.
-
-Reranking needs the optional `reranking` extra (sentence-transformers). Without it, results keep
-their normal order and nothing fails.
-
-## API Keys
-
-| Variable                  | Default | Description                        |
-| ------------------------- | ------- | ---------------------------------- |
-| `SIBYL_OPENAI_API_KEY`    | (empty) | OpenAI API key (LLM or embeddings) |
-| `SIBYL_ANTHROPIC_API_KEY` | (empty) | Anthropic API key                  |
-| `SIBYL_GEMINI_API_KEY`    | (empty) | Gemini API key (LLM or embeddings) |
-
-The `bedrock` provider needs none of these: it signs with AWS credentials, or a Bedrock API key from
-`SIBYL_BEDROCK_API_KEY`. That key comes from the environment only and is never stored in the
-database.
-
-### Lookup Priority
-
-Provider keys, language model settings, and embedding settings can come from the environment or from
-the database, where the web app's settings and the setup wizard save them:
-
-1. **The environment wins.** If any variable for a setting is set, that value applies. The AI
-   settings page shows the setting as read-only and names the variable, and the API refuses a
-   different value with `409 LOCKED_BY_ENV`.
-2. **Otherwise the saved value applies,** on every API replica and worker, moments after it is
-   saved.
-
-The [monthly token budgets](#llm-configuration) are the exception: there the saved value wins.
-
-Saved keys are encrypted with `SIBYL_SETTINGS_KEY`. Give the API and worker the same values for all
-these variables, or they work with different models. The Helm chart does this for you.
-
-### Unprefixed Fallbacks
-
-- `OPENAI_API_KEY` -> `SIBYL_OPENAI_API_KEY`
-- `ANTHROPIC_API_KEY` -> `SIBYL_ANTHROPIC_API_KEY`
-- `GEMINI_API_KEY` or `GOOGLE_API_KEY` -> `SIBYL_GEMINI_API_KEY`
-
-## Native Memory Configuration
-
-How Sibyl turns what you save into connected memories.
-
-| Variable                                          | Default  | Description                                                                                     |
-| ------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `SIBYL_AUTO_EXTRACT_ENTITIES`                     | `false`  | Let a model find people, tools, and topics in saved text                                        |
-| `SIBYL_MEMORY_EXTRACTION_MAX_CONCURRENCY`         | `2`      | Model calls of that kind at once (1-10)                                                         |
-| `SIBYL_MEMORY_EXTRACTION_MAX_QUEUE_DEPTH`         | `250`    | Most extraction jobs that may wait                                                              |
-| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCES_PER_JOB`     | `24`     | Memories handled in one job (1-100)                                                             |
-| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCE_CHARS`        | `12000`  | Characters read from one memory (500-50000)                                                     |
-| `SIBYL_MEMORY_EXTRACTION_MAX_JOB_CHARS`           | `192000` | Characters read in one job (1000-500000)                                                        |
-| `SIBYL_MEMORY_EXTRACTION_MAX_ENTITIES_PER_SOURCE` | `4`      | Entities taken from one memory (1-12)                                                           |
-| `SIBYL_MEMORY_EXTRACTION_MAX_TOKENS`              | `8192`   | Output tokens of one extraction call (256-8192)                                                 |
-| `SIBYL_OPERATIONAL_NOTE_DISTILLATION_MAX_TOKENS`  | `2048`   | Output tokens of one note summary (256-8192)                                                    |
-| `SIBYL_NET_THREAD_IDLE_MINUTES`                   | `30`     | Quiet time before a [sibylnet](../guide/sibylnet.md) thread is summarized into memory (1-10080) |
-| `SIBYL_RAW_CAPTURE_CHANGEFEED_POLL_ENABLED`       | `true`   | Check regularly for new captures to process                                                     |
-| `SIBYL_RAW_CAPTURE_LIVE_QUERY_ENABLED`            | `false`  | Be told of new captures at once, through SurrealDB live queries                                 |
-| `SIBYL_RAW_CAPTURE_LIVE_QUERY_RETRY_SECONDS`      | `5.0`    | Wait before reconnecting that live query                                                        |
-
-Remove `SIBYL_NATIVE_WRITE` from your configuration if you still have it. Sibyl 1.4 and later ignore
-it. To see what a reflection would save without saving it, send `persist=false` with the request.
-
-## Runtime Telemetry
-
-| Variable                     | Default | Description                              |
-| ---------------------------- | ------- | ---------------------------------------- |
-| `SIBYL_METRICS_SCRAPE_TOKEN` | (empty) | Token a scraper sends to read `/metrics` |
-
-Without it, `/metrics` answers `404`, except to the same machine in `development`. See
-[Monitoring](./monitoring.md#metrics-endpoints).
-
 ## Email
 
 Sibyl sends one kind of mail: password resets. It does not mail invitations. It uses SMTP when
@@ -738,20 +569,135 @@ In a Compose env file, write a literal `$` in the password as `$$`.
 | `SIBYL_EMAIL_FROM`           | `Sibyl <noreply@sibyl.dev>` | Default from address                                          |
 | `SIBYL_EMAIL_OUTBOX_PATH`    | (empty)                     | File that gets a copy of every mail, one JSON object per line |
 
-## Content Ingestion
+An example with a Google app password:
 
-| Variable                     | Default            | Description                                             |
-| ---------------------------- | ------------------ | ------------------------------------------------------- |
-| `SIBYL_CHUNK_MAX_TOKENS`     | `1000`             | Maximum tokens per chunk                                |
-| `SIBYL_CHUNK_OVERLAP_TOKENS` | `100`              | Token overlap between chunks                            |
-| `SIBYL_SOURCE_IMPORT_DIR`    | `./source-imports` | Directory of local source archives API imports may read |
+```bash
+SIBYL_SMTP_HOST=smtp.gmail.com
+SIBYL_SMTP_PORT=587
+SIBYL_SMTP_USERNAME=sibyl@example.com
+SIBYL_SMTP_PASSWORD=<google-app-password>
+SIBYL_EMAIL_FROM="Sibyl <sibyl@example.com>"
+```
+
+## Trusted Proxies
+
+| Variable                    | Default         | Description                                      |
+| --------------------------- | --------------- | ------------------------------------------------ |
+| `SIBYL_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Comma-separated IPs and CIDRs of trusted proxies |
+
+Behind a reverse proxy, ingress controller, or load balancer, every request reaches Sibyl from the
+proxy's address, so all users look like one client. Sign-in allows five attempts per minute per
+address: the sixth attempt in a minute, from anyone, is refused for everyone. List the proxies in
+`SIBYL_FORWARDED_ALLOW_IPS`, and Sibyl takes the client address from the `X-Forwarded-For` header
+instead.
+
+Set it when a proxy sits between users and the backend: the Helm chart
+(`backend.forwardedAllowIps`), the Ansible stack (`sibyl_forwarded_allow_ips`, which trusts Caddy by
+default), or your own nginx or Caddy in front of `docker-compose.prod.yml`. Leave it unset when
+clients connect to the backend port directly.
+
+With `docker-compose.prod.yml`, run the proxy as a container on the same network, list only its
+address, and stop publishing port 3334 (or bind it to `127.0.0.1`). Docker's userland proxy delivers
+host-loopback and IPv6 connections to a published port from the bridge gateway, so trusting a bridge
+range there would let those clients choose their address.
+
+**How the address is found.** If the request comes from an address that is not in the list, the
+header is ignored. If it is in the list, Sibyl reads `X-Forwarded-For` from right to left and takes
+the first entry that is not in the list. If every entry is in the list, it takes the leftmost.
+
+For example, with `SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28,10.0.0.0/28`, a request from the ingress
+pod `10.250.0.7` carries `X-Forwarded-For: 203.0.113.99, 198.51.100.10, 10.0.0.5`. The load balancer
+`10.0.0.5` is in the list and is skipped, so the client is `198.51.100.10`. The entry
+`203.0.113.99`, which the client wrote itself, is never reached.
+
+That address is used for rate limits, request logs, session and audit records, and the break-glass
+address list.
+
+**Accepted values.**
+
+- Unset keeps the loopback default (`127.0.0.1` and `::1`), unless uvicorn's own
+  `FORWARDED_ALLOW_IPS` variable is set, in which case its list applies.
+- Set but empty (or only commas and spaces) means loopback only. Once the Sibyl variable exists in
+  the environment, even empty, `FORWARDED_ALLOW_IPS` is ignored.
+- A configured list replaces the loopback default rather than adding to it. Include `127.0.0.0/8` if
+  a proxy in the same pod or on the same host also fronts the backend; some sidecar proxies connect
+  from loopback addresses other than `127.0.0.1`.
+- Entries are comma-separated, not a JSON array (unlike `SIBYL_BREAK_GLASS_ALLOWED_IPS`). Each must
+  be an IP address or a CIDR range written with its network address (`10.20.0.0/16`, not
+  `10.20.3.4/16`). Anything else, a hostname included, fails startup, because uvicorn would
+  otherwise ignore the entry and leave every login on the proxy's budget.
+- A lone `*` trusts every sender and cannot be combined with other entries. Any client can then
+  choose its own address, unless every proxy in front overwrites the header. Sibyl logs
+  `forwarded_allow_ips_trusts_every_peer` at startup when it is set, and also for any range broader
+  than an IPv4 `/8` or an IPv6 `/32`, such as `0.0.0.0/0` or `0.0.0.0/1,128.0.0.0/1`.
+
+::: warning Security note
+
+Anything whose address is in the list can claim to be any client. It can get around the per-address
+rate limits and pass `SIBYL_BREAK_GLASS_ALLOWED_IPS`.
+
+- **List only proxies,** never an address that could be a client. Make sure nothing else in those
+  ranges can reach the backend port, with a NetworkPolicy or by not publishing the port.
+- **Trust only a proxy that writes the address it saw** into `X-Forwarded-For`. Prefer one that
+  replaces the header for clients it does not trust.
+- **Never list a pod CIDR, node range, or VPC CIDR,** with or without a NetworkPolicy. Many proxies
+  append to the header instead of replacing it (gateways based on Envoy, AWS ALB, nginx with
+  `$proxy_add_x_forwarded_for`), so a caller inside a trusted range could forge an entry through
+  them.
+- **Do not list something that only forwards packets,** such as nodes that rewrite the source
+  address or a layer 4 load balancer without source preservation. The next entry, which the client
+  wrote, would then decide.
+- **Do not list the web app (Next.js).** It keeps an `X-Forwarded-For` the client sent. Route `/api`
+  and `/mcp` straight to the backend, as the Helm chart and the Ansible role do.
+
+:::
+
+If you allowlisted the proxy's range in `SIBYL_BREAK_GLASS_ALLOWED_IPS` because that was the only
+address the backend saw, replace it with the operators' real addresses when you set this. To confirm
+the setting took, sign in through the proxy and check that the backend's `request` log lines carry
+your own address in `client`.
+
+## Rate Limiting
+
+| Variable                   | Default      | Description                                            |
+| -------------------------- | ------------ | ------------------------------------------------------ |
+| `SIBYL_RATE_LIMIT_ENABLED` | `true`       | Enable rate limiting                                   |
+| `SIBYL_RATE_LIMIT_DEFAULT` | `100/minute` | Default rate limit                                     |
+| `SIBYL_RATE_LIMIT_STORAGE` | (auto)       | Where counts are kept: `memory://` or a `redis://` URL |
+
+By default the counts are kept in memory. With Redis coordination they are kept in database 4 of the
+configured Redis, so all replicas share them.
+
+Anonymous requests are limited per client address, so behind a reverse proxy set
+[`SIBYL_FORWARDED_ALLOW_IPS`](#trusted-proxies). Without it every user shares the proxy's budget.
+
+## Redis/Valkey Coordination
+
+You need Redis or Valkey only to run more than one API process or a separate worker.
+
+| Variable                     | Default     | Description                                                        |
+| ---------------------------- | ----------- | ------------------------------------------------------------------ |
+| `SIBYL_COORDINATION_BACKEND` | `auto`      | Who runs jobs, locks, and live events: `auto`, `local`, or `redis` |
+| `SIBYL_REDIS_HOST`           | `127.0.0.1` | Redis/Valkey host                                                  |
+| `SIBYL_REDIS_PORT`           | `6381`      | Redis/Valkey port                                                  |
+| `SIBYL_REDIS_PASSWORD`       | -           | Redis/Valkey password                                              |
+| `SIBYL_REDIS_JOBS_DB`        | `1`         | Redis DB for job queue                                             |
+
+`local` runs jobs inside the API process. `redis` hands them to a separate worker. `auto` picks
+`redis` when any of these Redis settings is present, and `local` otherwise.
+
+Each API replica keeps sessions, saved settings, and the model configuration in memory. When one of
+them ends a session or saves a setting, it tells the others through Redis, and they drop their copy.
+If Redis is unreachable, the message is retried until it goes through. A replica that lost its
+connection drops everything it had cached when it reconnects. Until then, `/api/health/ready`
+reports `cache_invalidation` as not ready, so the replica gets no traffic.
 
 ## Backups
 
 Every organization is backed up on `SIBYL_BACKUP_SCHEDULE`, unless an admin turns that off in its
 backup settings. An organization is skipped once every person in it has asked for their account to
-be deleted. [Backup and Restore](../admin/backup-restore.md) covers what an archive holds and how to
-restore it.
+be deleted. [Back Up and Restore](../admin/backup-restore.md) covers what an archive holds and how
+to restore it.
 
 **With Redis coordination,** the API and the worker run separately and must open the same archive
 store. Until `SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names one, no backups are scheduled.
@@ -801,7 +747,23 @@ check that it has the memory for it:
 
 Write the values in bytes, for example `67108864` for 64 MiB.
 
-## Worker Configuration
+## Validation Receipts
+
+| Variable                       | Default                        | Description                                                  |
+| ------------------------------ | ------------------------------ | ------------------------------------------------------------ |
+| `SIBYL_VALIDATION_RECEIPT_DIR` | `~/.sibyl/validation-receipts` | Receipt directory, shared by every API and worker process    |
+| `SIBYL_VALIDATION_RECEIPT_URL` | (empty)                        | `s3://bucket[/prefix][?region=name]`; replaces the directory |
+
+When a model has checked a consolidated memory, Sibyl saves the result as an encrypted receipt
+before it writes to the database. If the database is down at that moment, Sibyl does not have to pay
+for the same model call twice. With `SIBYL_VALIDATION_RECEIPT_URL` set, receipts live in Amazon S3
+and processes on different hosts need no shared volume. The S3 store uses the default AWS credential
+chain, `AWS_REGION` when the URL names no region, and `AWS_ENDPOINT_URL_S3` for an S3-compatible
+endpoint. The server refuses a malformed URL at startup. See
+[Durable Validation Receipts](./helm-chart.md#durable-validation-receipts) for the IAM policy and
+what each guarantee means in S3.
+
+## Worker
 
 | Variable                                   | Default | Description                                                                |
 | ------------------------------------------ | ------- | -------------------------------------------------------------------------- |
@@ -812,161 +774,76 @@ Write the values in bytes, for example `67108864` for 64 MiB.
 When `SIBYL_WORKER_MAX_JOBS` is unset, the limit is twice the number of CPU cores, at least 3 and at
 most the content pool size.
 
-## Example Environment Blocks
+## Runtime Telemetry
 
-### Local Development Shell
+| Variable                     | Default | Description                              |
+| ---------------------------- | ------- | ---------------------------------------- |
+| `SIBYL_METRICS_SCRAPE_TOKEN` | (empty) | Token a scraper sends to read `/metrics` |
 
-```bash
-export SIBYL_ENVIRONMENT=development
+Without it, `/metrics` answers `404`, except to the same machine in `development`. See
+[Monitoring](./monitoring.md#metrics-endpoints).
 
-# Recommended local runtime
-export SIBYL_STORE=surreal
-export SIBYL_COORDINATION_BACKEND=local
-export SIBYL_SURREAL_URL=ws://127.0.0.1:8000/rpc
-export SIBYL_SURREAL_USERNAME=root
-export SIBYL_SURREAL_PASSWORD=root
+## Memory Extraction
 
-# LLM
-export SIBYL_OPENAI_API_KEY=sk-...
-export SIBYL_ANTHROPIC_API_KEY=sk-ant-...
+How Sibyl turns what you save into connected memories.
 
-# Logging
-export SIBYL_LOG_LEVEL=DEBUG
-```
+| Variable                                          | Default  | Description                                                                                     |
+| ------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `SIBYL_AUTO_EXTRACT_ENTITIES`                     | `false`  | Let a model find people, tools, and topics in saved text                                        |
+| `SIBYL_MEMORY_EXTRACTION_MAX_CONCURRENCY`         | `2`      | Model calls of that kind at once (1-10)                                                         |
+| `SIBYL_MEMORY_EXTRACTION_MAX_QUEUE_DEPTH`         | `250`    | Most extraction jobs that may wait                                                              |
+| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCES_PER_JOB`     | `24`     | Memories handled in one job (1-100)                                                             |
+| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCE_CHARS`        | `12000`  | Characters read from one memory (500-50000)                                                     |
+| `SIBYL_MEMORY_EXTRACTION_MAX_JOB_CHARS`           | `192000` | Characters read in one job (1000-500000)                                                        |
+| `SIBYL_MEMORY_EXTRACTION_MAX_ENTITIES_PER_SOURCE` | `4`      | Entities taken from one memory (1-12)                                                           |
+| `SIBYL_MEMORY_EXTRACTION_MAX_TOKENS`              | `8192`   | Output tokens of one extraction call (256-8192)                                                 |
+| `SIBYL_OPERATIONAL_NOTE_DISTILLATION_MAX_TOKENS`  | `2048`   | Output tokens of one note summary (256-8192)                                                    |
+| `SIBYL_NET_THREAD_IDLE_MINUTES`                   | `30`     | Quiet time before a [sibylnet](../guide/sibylnet.md) thread is summarized into memory (1-10080) |
+| `SIBYL_RAW_CAPTURE_CHANGEFEED_POLL_ENABLED`       | `true`   | Check regularly for new captures to process                                                     |
+| `SIBYL_RAW_CAPTURE_LIVE_QUERY_ENABLED`            | `false`  | Be told of new captures at once, through SurrealDB live queries                                 |
+| `SIBYL_RAW_CAPTURE_LIVE_QUERY_RETRY_SECONDS`      | `5.0`    | Wait before reconnecting that live query                                                        |
 
-### Production Env File (Surreal, Default)
+Remove `SIBYL_NATIVE_WRITE` from your configuration if you still have it. Sibyl 1.4 and later ignore
+it. To see what a reflection would save without saving it, send `persist=false` with the request.
 
-```bash
-SIBYL_ENVIRONMENT=production
-SIBYL_JWT_SECRET=<generate with: openssl rand -hex 32>
-SIBYL_SETTINGS_KEY=<generate with: openssl rand -base64 32 | tr '+/' '-_'>
+## Retrieval Tuning
 
-# The address people open in the browser
-SIBYL_PUBLIC_URL=https://sibyl.example.com
+These trade search quality against speed. The defaults suit most installations. The two index
+settings affect only indexes built after the change.
 
-# Reverse proxies allowed to report the client address: the ingress
-# controller pods' own range, never the pod CIDR
-SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28
+| Variable                               | Default                                | Description                                                           |
+| -------------------------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `SIBYL_GRAPH_HNSW_EFC`                 | `150`                                  | Effort spent building the graph vector index (HNSW `EFC`)             |
+| `SIBYL_GRAPH_HNSW_M`                   | `12`                                   | Connections per entry in that index (HNSW `M`)                        |
+| `SIBYL_GRAPH_KNN_EF`                   | `40`                                   | Least effort spent on one graph vector search                         |
+| `SIBYL_RERANK_ENABLED`                 | `false`                                | Let a second model reorder the best results                           |
+| `SIBYL_RERANK_MODEL`                   | `cross-encoder/ms-marco-MiniLM-L-6-v2` | The model that reorders them                                          |
+| `SIBYL_RERANK_TOP_K`                   | `20`                                   | How many results it reorders (1-100)                                  |
+| `SIBYL_TEMPORAL_DECAY_DAYS`            | `365`                                  | Age in days at which the bonus for recent memories is halved          |
+| `SIBYL_RECALL_MAX_CONCURRENT_PER_USER` | `3`                                    | Recalls one person can run at once. Organization owners have no limit |
+| `SIBYL_RECALL_QUEUE_TIMEOUT_SECONDS`   | `30`                                   | Longest a recall waits for its turn                                   |
 
-# Storage (fully Surreal)
-SIBYL_STORE=surreal
-SIBYL_AUTH_STORE=surreal
-SIBYL_SURREAL_URL=ws://prod-surrealdb.internal:8000/rpc
-SIBYL_SURREAL_USERNAME=root
-SIBYL_SURREAL_PASSWORD=<secure-password>
+Sibyl raises the search effort by itself when a search needs more results than `SIBYL_GRAPH_KNN_EF`,
+so a low value never cuts results off.
 
-# LLM
-SIBYL_OPENAI_API_KEY=sk-...
-SIBYL_ANTHROPIC_API_KEY=sk-ant-...
-SIBYL_LLM_PROVIDER=anthropic
-SIBYL_LLM_MODEL=claude-haiku-5-5
+Reranking needs the optional `reranking` extra (sentence-transformers). Without it, results keep
+their normal order and nothing fails.
 
-# Email
-SIBYL_SMTP_HOST=smtp.gmail.com
-SIBYL_SMTP_PORT=587
-SIBYL_SMTP_USERNAME=sibyl@example.com
-SIBYL_SMTP_PASSWORD=<google-app-password>
-SIBYL_SMTP_STARTTLS=true
-SIBYL_EMAIL_FROM=Sibyl <sibyl@example.com>
-```
+## Content Ingestion
 
-### Kubernetes ConfigMap
+| Variable                     | Default            | Description                                             |
+| ---------------------------- | ------------------ | ------------------------------------------------------- |
+| `SIBYL_CHUNK_MAX_TOKENS`     | `1000`             | Maximum tokens per chunk                                |
+| `SIBYL_CHUNK_OVERLAP_TOKENS` | `100`              | Token overlap between chunks                            |
+| `SIBYL_SOURCE_IMPORT_DIR`    | `./source-imports` | Directory of local source archives API imports may read |
 
-Non-secret environment variables in ConfigMap:
+## Evaluation
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: sibyl-config
-  namespace: sibyl
-data:
-  SIBYL_ENVIRONMENT: "production"
-  SIBYL_SERVER_HOST: "0.0.0.0"
-  SIBYL_SERVER_PORT: "3334"
-  SIBYL_PUBLIC_URL: "https://sibyl.example.com"
-  SIBYL_FORWARDED_ALLOW_IPS: "10.250.0.0/28"
-  SIBYL_LLM_PROVIDER: "anthropic"
-  SIBYL_LLM_MODEL: "claude-haiku-5-5"
-  SIBYL_EMBEDDING_MODEL: "text-embedding-3-small"
-  SIBYL_EMBEDDING_DIMENSIONS: "1536"
-```
+| Variable             | Default | Description                                                                              |
+| -------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `SIBYL_EVAL_ISSUERS` | `[]`    | JSON list of the issuers whose signed results Sibyl accepts for an evaluation experiment |
 
-### Kubernetes Secret
-
-Sensitive values in Secret:
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: sibyl-secrets
-  namespace: sibyl
-type: Opaque
-stringData:
-  SIBYL_JWT_SECRET: "<jwt-secret>"
-  SIBYL_SETTINGS_KEY: "<fernet-key>" # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-  SIBYL_OPENAI_API_KEY: "sk-..." # Optional if using DB-stored keys
-  SIBYL_ANTHROPIC_API_KEY: "sk-ant-..." # Optional if using DB-stored keys
-  SIBYL_SURREAL_PASSWORD: "<surreal-password>"
-```
-
-## Running Multiple Instances
-
-You can run multiple Sibyl instances on the same machine (e.g., dev + test environments) by
-configuring different ports and container names.
-
-### Port Configuration
-
-| Variable             | Default                 | Description                     |
-| -------------------- | ----------------------- | ------------------------------- |
-| `SIBYL_SERVER_PORT`  | `3334`                  | API/MCP server port             |
-| `SIBYL_WEB_PORT`     | `3337`                  | Web frontend port               |
-| `SIBYL_SURREAL_PORT` | `8000`                  | SurrealDB port (default store)  |
-| `SIBYL_BACKEND_URL`  | `http://127.0.0.1:3334` | Where the web app finds the API |
-
-`SIBYL_WEB_PORT` and `SIBYL_SURREAL_PORT` are read by the Compose files and the development
-launcher, not by `sibyld`. The production web image has `SIBYL_BACKEND_URL` built in, so setting it
-when the container runs has no effect on browser requests.
-
-### Quick Setup: Test Instance
-
-1. Export offset ports for this shell:
-
-```bash
-export COMPOSE_PROJECT_NAME=sibyl-test
-export SIBYL_SERVER_PORT=3344
-export SIBYL_WEB_PORT=3347
-export SIBYL_SURREAL_PORT=8010
-export SIBYL_SURREAL_URL=ws://127.0.0.1:8010/rpc
-```
-
-2. Start databases with isolated containers and volumes:
-
-```bash
-docker compose --env-file /dev/null -p "$COMPOSE_PROJECT_NAME" up -d
-```
-
-3. Start API pointing to test databases:
-
-```bash
-sibyld serve
-```
-
-4. Start web frontend:
-
-```bash
-SIBYL_WEB_PORT=3347 SIBYL_BACKEND_URL=http://localhost:3344 pnpm -C apps/web dev
-```
-
-### How It Works
-
-- `COMPOSE_PROJECT_NAME` isolates Docker containers and volumes
-- Each port variable controls the corresponding service
-- `SIBYL_BACKEND_URL` tells the web frontend where to proxy API requests
-
-### Tips
-
-- Use `docker compose --env-file /dev/null -p sibyl-test ps` to see test instance containers
-- Local Surreal data directories are namespaced by project when you override `SURREAL_DATA_DIR`
-- CLI contexts let you switch between instances: `sibyl config context use test`
+You need this only when a program of yours reports evaluation results to `/api/memory/eval`. Each
+entry trusts one issuer for one experiment and has six text fields: `issuer_id`, `organization_id`,
+`experiment_id`, `experiment_revision`, `public_key_base64` (a 32-byte Ed25519 public key), and
+`controller_policy_sha256` (64 lowercase hexadecimal characters).

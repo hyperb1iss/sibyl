@@ -12,9 +12,9 @@ sibyl task start 6f1d2c3b
 sibyl task complete 6f1d2c3b --learnings "The lock was released before the write"
 ```
 
-A command that takes a task ID accepts its first few characters, when only one task matches. The
-dependency options, such as `--depends-on`, need the whole ID. Read a task with
-[`sibyl show <id>`](./memory.md#show).
+Every command and option here that takes a task or epic ID accepts its first few characters, when
+only one matches. Read a task with [`sibyl show <id>`](./memory.md#show).
+[Projects and Tasks](../guide/projects-and-tasks.md) explains how to work with a board.
 
 ## Create
 
@@ -38,15 +38,15 @@ fewer tasks than exist. The last line says when there is another page.
 
 ## Move
 
-| Command                                      | Status     | What it records                                         |
-| -------------------------------------------- | ---------- | ------------------------------------------------------- |
-| `sibyl task start <id>`                      | `doing`    | A suggested branch name. No branch is created           |
-| `sibyl task block <id> --reason "<why>"`     | `blocked`  | The reason                                              |
-| `sibyl task unblock <id>`                    | `doing`    |                                                         |
-| `sibyl task review <id> --pr <url>`          | `review`   | The pull request and `--commits`                        |
-| `sibyl task complete <id> --learnings "<…>"` | `done`     | The learning, as a memory of its own linked to the task |
-| `sibyl task archive <id> --reason "<why>"`   | `archived` | The reason                                              |
-| `sibyl task update <id> --status todo`       | `todo`     | Puts a task back, archived ones too                     |
+| Command                                      | Status     | What it records                                              |
+| -------------------------------------------- | ---------- | ------------------------------------------------------------ |
+| `sibyl task start <id>`                      | `doing`    | A suggested branch name. No branch is created                |
+| `sibyl task block <id> --reason "<why>"`     | `blocked`  | The reason                                                   |
+| `sibyl task unblock <id>`                    | `doing`    |                                                              |
+| `sibyl task review <id> --pr <url>`          | `review`   | The pull request and `--commits`                             |
+| `sibyl task complete <id> --learnings "<…>"` | `done`     | The learning, as a memory of its own linked to the task      |
+| `sibyl task archive <id> --reason "<why>"`   | `archived` | The reason                                                   |
+| `sibyl task update <id> --status todo`       | `todo`     | Puts a task back, archived ones too. `backlog` works as well |
 
 Sibyl does not enforce an order, except that an archived task has to be put back first.
 

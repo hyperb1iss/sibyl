@@ -1,18 +1,136 @@
-# Single-Host Deployment (Ansible)
+---
+title: One Host With Ansible
+description: Set up a Sibyl server with HTTPS for a small team on one Ubuntu machine
+---
 
-Deploy the full Sibyl stack, with TLS, to one Ubuntu server with the bundled Ansible role. It suits
-a personal instance or a small team on a small cloud VM, without Kubernetes.
+# One Host With Ansible
+
+Set up a complete Sibyl server with HTTPS on one Ubuntu machine, for yourself or a small team. The
+Ansible role in the Sibyl repository installs everything. People reach the server over your
+[Tailscale](https://tailscale.com) network, so nothing is open to the internet. To choose between
+this and Kubernetes, see [Deployment](./index.md).
 
 ::: danger The role closes public SSH
 
 The role's firewall allows SSH, HTTP, and HTTPS only on one interface, by default `tailscale0`, and
 removes the `OpenSSH` rule for every other one. Before the first run, join the server to your
-[Tailscale](https://tailscale.com) network and check that you can sign in over SSH on its Tailscale
-address, on port 22. Otherwise you lock yourself out.
+Tailscale network and check that you can sign in over SSH on its Tailscale address, on port 22.
+Otherwise you lock yourself out.
 
 :::
 
-## Architecture
+## What You Need
+
+- **A server** with Ubuntu 24.04 (noble), reachable over SSH, with a user that may use `sudo`.
+- **Tailscale on the server,** connected before the role runs. The role runs `tailscale ip -4` and
+  stops if there is no answer after ten tries, even when you set `sibyl_bind_ip`.
+- **DNS:** your domain at Cloudflare, with a record for `sibyl_domain` that points to the server's
+  Tailscale address.
+- **Ansible 2.15 or later** on your own machine.
+- **Five secrets:** two you generate, two provider keys, and a Cloudflare token. See
+  [Secrets](#secrets).
+- **The collection,** pinned to a release tag. The tag fixes the role and the image versions
+  together, so leave `sibyl_version` at its default.
+
+  ```yaml
+  # requirements.yml
+  collections:
+    - name: https://github.com/hyperb1iss/sibyl.git#/infra/ansible
+      type: git
+      version: v1.6.0
+  ```
+
+  ```bash
+  ansible-galaxy collection install -r requirements.yml
+  ```
+
+## Set It Up
+
+### 1. Describe the Server
+
+Add the server to your inventory with its Tailscale address or name, because SSH on the public
+address stops working after the first run:
+
+```yaml
+cloud:
+  hosts:
+    my-host:
+      ansible_host: 100.64.0.10
+      ansible_user: deploy
+      sibyl_domain: sibyl.example.com
+```
+
+Put the five [secrets](#secrets) in an encrypted file beside it:
+
+```bash
+ansible-vault create group_vars/cloud/vault.yml
+```
+
+### 2. Prepare the Server Once
+
+A new cloud server often allows only `root`. Create your admin user, authorize its SSH key, and
+connect the server to Tailscale. The Sibyl role does none of this.
+
+### 3. Run the Role
+
+```yaml
+# site.yml
+- hosts: cloud
+  become: true
+  roles:
+    - hyperb1iss.sibyl.sibyl
+```
+
+```bash
+ansible-playbook site.yml --limit my-host --ask-vault-pass
+```
+
+Then open `https://<sibyl_domain>` from a device on your Tailscale network and create the first
+account, which becomes the owner. Do this right away: until it exists, anyone who can reach the site
+can create it.
+
+Run the playbook again to roll out configuration or image changes. A run that changes nothing leaves
+the running stack alone.
+
+## Check It
+
+On the server, all containers are up, and the site answers `{"status":"healthy"`:
+
+```bash
+systemctl status sibyl
+sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml ps
+curl -sf https://<sibyl_domain>/api/health
+```
+
+## People
+
+The first account owns the server. [Invite the others](../admin/inviting-users.md); each person then
+connects their machine with [`sibyl setup`](../cli/setup.md), from a device on your Tailscale
+network.
+
+## Operations
+
+- **Logs:**
+  `sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
+- **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
+  it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
+  again. [Back up](../admin/backup-restore.md) first.
+- **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
+  conversion. Until then the new release refuses to start the database. Either follow the
+  [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both
+  `sibyl_surreal_image` to the 3.x image and `sibyl_surreal_path` to `rocksdb:///data/sibyl.db`.
+  Never set only one. The role refuses a path that does not match the image, and an image without a
+  version tag, because a 3.x server on the wrong path serves an empty database beside your data.
+- **Backups:** the backend writes an archive every night at 02:00 UTC and keeps 30 days of them in
+  `/opt/sibyl/state/backups` on the server. **That is the same disk as the database,** so copy the
+  directory somewhere else on a timer, for example with `rclone copy`.
+  [Back Up and Restore](../admin/backup-restore.md#restore-now) covers restoring an archive.
+- **Upgrading from before 1.5.2:** those releases kept the backups and the settings key inside the
+  backend container. The first run of a newer role copies them to `/opt/sibyl/state` before it
+  replaces the container. If the copy fails, the role starts the old backend again and stops; fix
+  the cause, often disk space, and run it again.
+
+## What the Role Sets Up
 
 The systemd unit `sibyl.service` runs four containers. A fifth, `surreal-init`, checks and prepares
 the database volume before each start and then exits.
@@ -32,10 +150,7 @@ The `backend` and `frontend` images come from the registry. The Caddy image is b
 because the standard image has no Cloudflare module. The first start therefore takes longer and
 needs internet access.
 
-## The `sibyl` role
-
-`infra/ansible/roles/sibyl/` ships in the `hyperb1iss.sibyl` collection (`infra/ansible/`) and
-provisions a host end to end:
+The role, `hyperb1iss.sibyl.sibyl`:
 
 - installs Docker Engine and the Compose plugin
 - installs the `ufw` firewall: everything inbound is denied except SSH, HTTP, and HTTPS on the proxy
@@ -43,7 +158,7 @@ provisions a host end to end:
 - writes the Compose file and its `.env` to `sibyl_dir`
 - runs the stack through a `sibyl.service` systemd unit
 
-### Variables
+## Variables
 
 The ones most installations look at:
 
@@ -65,8 +180,10 @@ The ones most installations look at:
 | `sibyl_surreal_path`            | `surrealkv:///data/sibyl.db` | Store path; `rocksdb:///data/sibyl.db` for a 3.x image |
 | `sibyl_surreal_upgrade_from_3x` | `false`                      | Set `true` for the one run that converts a 3.x store   |
 
-**Secrets** have no defaults. The role stops before it changes anything if one is missing. Keep them
-in ansible-vault:
+### Secrets
+
+These have no defaults. The role stops before it changes anything if one is missing. Keep them in
+ansible-vault:
 
 | Variable                  | Value                                                                    |
 | ------------------------- | ------------------------------------------------------------------------ |
@@ -80,17 +197,26 @@ The role always uses Anthropic for language models and OpenAI for embeddings. It
 Gemini or Amazon Bedrock; the [environment reference](./environment.md#llm-configuration) lists what
 the server itself supports.
 
-**Mail** is off by default. Sibyl sends only password-reset mail. For SMTP, set `sibyl_smtp_host`,
+### Mail
+
+Mail is off by default. Sibyl sends only password-reset mail. For SMTP, set `sibyl_smtp_host`,
 `sibyl_smtp_port` (`587`), `sibyl_smtp_username`, `sibyl_smtp_password`, `sibyl_smtp_starttls`
 (`true`), `sibyl_smtp_ssl` (`false`), `sibyl_smtp_timeout_seconds` (`20`), and `sibyl_email_from`.
 For Resend, set `sibyl_resend_api_key` and `sibyl_email_from`. To write a copy of each mail to a
 file, with or without a mail server, set `sibyl_email_outbox_path` to a path under
 `/home/sibyl/.sibyl`; that directory is `/opt/sibyl/state` on the server.
 
+### Break-Glass
+
 **Leave `sibyl_break_glass_enabled` at `false`.** Break-glass sign-in needs a list of allowed
 addresses that this role cannot pass on, so turning it on refuses every password sign-in.
 
-### Client addresses behind Caddy
+### Single Sign-On
+
+The role has no variables for it. For a server with your company's sign-in, use
+[Kubernetes](./kubernetes.md) with [Single Sign-On](./single-sign-on.md).
+
+## Client Addresses Behind Caddy
 
 Every request reaches the backend through Caddy, so the backend has to trust Caddy to say who is
 signing in. Without that trust, all users share one sign-in rate limit (five attempts per minute),
@@ -137,100 +263,3 @@ Docker forwards each request to Caddy's container, and Tailscale by default rewr
 everything it forwards. Caddy then sees every client as the bridge gateway (`.1`), and all users
 share one rate limit again. Replies still find their way back, because they return through the host.
 A server that advertises no subnet routes loses nothing by turning this off.
-
-## Deploying
-
-### Prerequisites
-
-- **A server** with Ubuntu 24.04 (noble), reachable over SSH, with a user that may use `sudo`.
-- **Tailscale on the server,** connected before the role runs. The role runs `tailscale ip -4` and
-  stops if there is no answer after ten tries, even when you set `sibyl_bind_ip`.
-- **DNS:** your domain at Cloudflare, with a record for `sibyl_domain` that points to the server's
-  Tailscale address.
-- **Ansible 2.15 or later** on your own machine.
-- **The five secrets** from [Variables](#variables).
-- **The collection,** pinned to a release tag. The tag fixes the role and the image versions
-  together, so leave `sibyl_version` at its default.
-
-  ```yaml
-  # requirements.yml
-  collections:
-    - name: https://github.com/hyperb1iss/sibyl.git#/infra/ansible
-      type: git
-      version: v1.6.0
-  ```
-
-  ```bash
-  ansible-galaxy collection install -r requirements.yml
-  ```
-
-### 1. Inventory
-
-Add the server to your inventory with its Tailscale address or name, because SSH on the public
-address stops working after the first run:
-
-```yaml
-cloud:
-  hosts:
-    my-host:
-      ansible_host: 100.64.0.10
-      ansible_user: deploy
-      sibyl_domain: sibyl.example.com
-```
-
-### 2. Prepare the server (once)
-
-A new cloud server often allows only `root`. Create your admin user, authorize its SSH key, and
-connect the server to Tailscale. The Sibyl role does none of this.
-
-### 3. Provision
-
-```yaml
-# site.yml
-- hosts: cloud
-  become: true
-  roles:
-    - hyperb1iss.sibyl.sibyl
-```
-
-```bash
-ansible-playbook site.yml --limit my-host
-```
-
-Then open `https://<sibyl_domain>` from a device on your Tailscale network and create the first
-account, which becomes the owner. Do this right away: until it exists, anyone who can reach the site
-can create it.
-
-Run the playbook again to roll out configuration or image changes. A run that changes nothing leaves
-the running stack alone.
-
-## Verifying
-
-```bash
-# on the host
-systemctl status sibyl
-sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml ps
-curl -sf https://<sibyl_domain>/api/health
-```
-
-## Operations
-
-- **Logs:**
-  `sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
-- **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
-  it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
-  again. [Back up](../admin/backup-restore.md) first.
-- **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
-  conversion. Until then the new release refuses to start the database. Either follow the
-  [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both
-  `sibyl_surreal_image` to the 3.x image and `sibyl_surreal_path` to `rocksdb:///data/sibyl.db`.
-  Never set only one. The role refuses a path that does not match the image, and an image without a
-  version tag, because a 3.x server on the wrong path serves an empty database beside your data.
-- **Backups:** the backend writes an archive every night at 02:00 UTC and keeps 30 days of them in
-  `/opt/sibyl/state/backups` on the server. **That is the same disk as the database,** so copy the
-  directory somewhere else on a timer, for example with `rclone copy`.
-  [Backup and restore](../admin/backup-restore.md) covers restoring an archive.
-- **Upgrading from before 1.5.2:** those releases kept the backups and the settings key inside the
-  backend container. The first run of a newer role copies them to `/opt/sibyl/state` before it
-  replaces the container. If the copy fails, the role starts the old backend again and stops; fix
-  the cause, often disk space, and run it again.

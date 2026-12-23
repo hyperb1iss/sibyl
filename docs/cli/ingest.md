@@ -45,7 +45,7 @@ repository each memory came from decides the rest:
 
 `--share` counts when a memory is first attached to a project, so it also shares one you imported
 before you linked its repository. Once shared, a memory follows its file only when you import with
-`--share` again. To share a private one later, see [Sharing Memory](../users/sharing-memory.md).
+`--share` again. To share a private one later, see [Who Can Read It](../guide/sharing-memory.md).
 
 ## Running it again
 

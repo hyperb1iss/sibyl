@@ -13,24 +13,21 @@ machine, or [Deployment](https://hyperb1iss.github.io/sibyl/deployment/index.htm
 team. To connect to a server that is already running, you only need the
 [`sibyl` CLI](https://hyperb1iss.github.io/sibyl/cli/setup.html).
 
-This page is for people who run or change the server from source.
+This page is for people who change the server: how the code is organized, how to run and test it,
+and what to watch out for.
 
-## Quick Reference
+## Run and Test It
+
+First [set up a checkout](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md). Then, from
+the root of the repository:
 
 ```bash
-# Install the server and the CLI on one machine, without the web app
-curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --daemon
-
-# From a checkout of the repository
 moon run dev              # Database, API, and web app
-moon run api:serve        # Only the API
-moon run api:test         # Tests
-moon run api:lint         # Lint
-moon run api:typecheck    # Type check
+moon run api:serve        # Only the API, with the settings in your shell
+moon run api:check        # Lint, type check, and tests
+moon run api:test         # Only the tests. No server needed
+moon run api:extended-test   # Five test files that api:test leaves out
 ```
-
-[CONTRIBUTING](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md) explains how to set up
-a checkout.
 
 ## What It Serves
 
@@ -45,96 +42,46 @@ Port 3334
 └── /metrics             Prometheus metrics
 ```
 
-The same process runs the background jobs: crawling documentation, making backups, and the nightly
-review of new memories.
-
 The [API reference](https://hyperb1iss.github.io/sibyl/api/index.html) covers every tool, the REST
-endpoints, and how to authenticate.
+endpoints, and how to authenticate. `sibyld --help` lists the commands for running a server, moving
+its data, and creating sample data.
 
-## CLI Commands
+## How the Code Is Organized
 
-```bash
-sibyld serve                # Start the server
-sibyld serve --embedded     # Start it with its own built-in database, in ~/.sibyl/data/surreal
-sibyld worker               # Start a separate job worker (needs Redis)
-sibyld db backup            # Back up the graph database
-sibyld migrate export ...   # Write a migration archive
-sibyld migrate import ...   # Read one into another server
-sibyld generate realistic   # Create sample data
-```
+A request arrives in `api/routes/` or `mcp_tools/`, is checked by `auth/`, and reads or writes
+through `persistence/` or `sibyl-core`. Slow work goes to `jobs/`. Under `src/sibyl/`:
 
-Run any of them with `--help` for the options.
-
-## Configuration
-
-Settings come from environment variables. These get a server going:
-
-```bash
-SIBYL_JWT_SECRET=...                       # Signs sessions. Required in production
-
-# Where data is stored. Without this or SIBYL_SURREAL_DATA_DIR,
-# data stays in memory and is lost when the server stops.
-SIBYL_SURREAL_URL=ws://127.0.0.1:8000/rpc
-SIBYL_SURREAL_USERNAME=root
-SIBYL_SURREAL_PASSWORD=...
-
-# The language model, used for crawling and for reviewing memories
-SIBYL_LLM_PROVIDER=anthropic               # anthropic, openai, gemini, or bedrock
-SIBYL_ANTHROPIC_API_KEY=...
-
-# Embeddings, used to search by meaning
-SIBYL_EMBEDDING_PROVIDER=openai            # openai, gemini, or bedrock
-SIBYL_OPENAI_API_KEY=...
-```
-
-Gemini keys go in `SIBYL_GEMINI_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_API_KEY`. Amazon Bedrock
-needs no key: it uses your AWS credentials and `AWS_REGION`.
-
-[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists all of
-them, with defaults.
-
-**Changing the embedding model.** Vectors from different models cannot be compared. After a change,
-a background job makes the stored vectors again with the new model. Until a text has its new vector,
-it is found only by its words. Read
-[Changing the Embedding Model](https://hyperb1iss.github.io/sibyl/deployment/environment.html#changing-the-embedding-model)
-first, because a change of dimensions can need an extra step.
-
-**Model settings in the web app.** An administrator can also choose models in the web app or through
-`/api/settings/ai/llm`. They apply to the whole server. An environment variable always wins, and
-trying to change a setting it controls returns `409` with `locked_by_env`.
-
-## Runtime Modes
-
-By default everything runs in one process, and you need no Redis. That covers one machine and small
-teams.
-
-To run several API processes, or jobs on their own machine, set `SIBYL_COORDINATION_BACKEND=redis`
-with `SIBYL_REDIS_HOST` and `SIBYL_REDIS_PORT` (default 6381). Then start one or more workers with
-`sibyld worker`. With the default `auto`, the server chooses Redis when you set any Redis variable.
-
-## Key Directories
-
-Under `src/sibyl/`:
-
-| Directory       | Purpose                                                                 |
-| --------------- | ----------------------------------------------------------------------- |
-| `api/routes/`   | REST endpoints                                                          |
-| `mcp_tools/`    | MCP tools                                                               |
-| `auth/`         | Sessions, API keys, single sign-on, roles                               |
-| `persistence/`  | Everything that reads or writes SurrealDB                               |
-| `crawler/`      | Crawls documentation sites                                              |
-| `ingestion/`    | Imports mail and other sources                                          |
-| `jobs/`         | Background jobs                                                         |
-| `coordination/` | Job queue, locks, and messages between processes, in memory or in Redis |
-| `ai/`           | Model settings                                                          |
-| `cli/`          | The `sibyld` command                                                    |
-| `email/`        | Outgoing mail, such as password resets                                  |
-| `generator/`    | Sample data                                                             |
+| Directory       | Purpose                                                                       |
+| --------------- | ----------------------------------------------------------------------------- |
+| `api/`          | The REST application: `routes/`, request `schemas/`, WebSocket, rate limits   |
+| `mcp_tools/`    | MCP tools                                                                     |
+| `auth/`         | Sessions, API keys, single sign-on, roles                                     |
+| `persistence/`  | Accounts, settings, content, backups, and other reads and writes to SurrealDB |
+| `services/`     | Document imports, server settings, and other logic that routes and jobs share |
+| `jobs/`         | Background jobs: crawls, backups, embeddings, and the nightly memory review   |
+| `coordination/` | Job queue, locks, and messages between processes, in memory or in Redis       |
+| `crawler/`      | Crawls documentation sites                                                    |
+| `ingestion/`    | Turns Markdown files into entities and relationships                          |
+| `ai/`           | Model settings                                                                |
+| `email/`        | Outgoing mail, such as password resets                                        |
+| `cli/`          | The `sibyld` command                                                          |
+| `generator/`    | Sample data                                                                   |
 
 Models, search, and the graph itself are in
 [`sibyl-core`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/README.md).
 
-## Key Patterns
+## What to Watch Out For
+
+**Routes check access themselves.** The server connects to SurrealDB as a system user, which table
+permissions do not limit. Every route must filter by organization, project, and user:
+
+```python
+from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
+from sibyl.auth.authorization import verify_entity_project_access
+```
+
+The database schema also defines table permissions for direct access by limited users. API keys,
+sessions, tokens, and system settings are closed to them.
 
 **Every graph operation names its organization.** Each organization has its own SurrealDB namespace.
 Without the ID, a query reads the wrong one.
@@ -150,16 +97,21 @@ manager = EntityManager(client, group_id=str(org.id))
 `get_surreal_graph_client` returns a pool of connections for that organization, so queries can run
 at the same time. Do not share a client between organizations.
 
-**Routes check access themselves.** The server connects to SurrealDB as a system user, which table
-permissions do not limit. Every route must filter by organization, project, and user:
+**Without a database setting, data stays in memory.** `api:serve` and `sibyld serve` keep data only
+if you set `SIBYL_SURREAL_URL` or `SIBYL_SURREAL_DATA_DIR`, or pass `--embedded`, which uses
+`~/.sibyl/data/surreal`. `moon run dev` sets the URL for you.
 
-```python
-from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
-from sibyl.auth.authorization import verify_entity_project_access
-```
+**One process runs everything, until you add Redis.** To run several API processes, or jobs on their
+own machine, set `SIBYL_COORDINATION_BACKEND=redis` with `SIBYL_REDIS_HOST` and `SIBYL_REDIS_PORT`
+(default 6381), and start workers with `sibyld worker`. With the default `auto`, setting any Redis
+variable chooses Redis. Code that keeps state in the process has to work in both cases.
 
-The database schema also defines table permissions for direct access by limited users. API keys,
-sessions, tokens, and system settings are closed to them.
+**Environment variables win over saved settings.** An administrator can choose models in the web app
+or through `/api/settings/ai/llm`. Trying to change a setting that a variable controls returns `409`
+with `locked_by_env`.
+
+[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists all
+the settings, with their defaults.
 
 ## Archive Checks
 
