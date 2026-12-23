@@ -8,18 +8,7 @@ runs:
   steps:
     - name: Pull the Valkey image through a mirror
       shell: bash
-      run: |
-        set -uo pipefail
-        # Same reasoning as start-surrealdb: Google's mirror keeps serving
-        # Docker Hub images when Docker Hub's token service fails runners.
-        image="$(docker compose --env-file /dev/null --profile redis config --images redis)"
-        path="$image"
-        [[ "$image" == */* ]] || path="library/$image"
-        if docker pull "mirror.gcr.io/$path"; then
-          docker tag "mirror.gcr.io/$path" "$image"
-        else
-          echo "::warning::mirror.gcr.io has no $image; compose pulls it from Docker Hub."
-        fi
+      run: ${{ github.action_path }}/../start-surrealdb/pull-through-mirror.sh --profile redis redis
 
     - name: Start Valkey service
       shell: bash
