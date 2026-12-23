@@ -13,6 +13,13 @@ const hooks = vi.hoisted(() => ({
   useSwitchOrg: vi.fn(),
 }));
 
+const navigation = vi.hoisted(() => ({ pathname: '/' }));
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => navigation.pathname,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock('@/lib/hooks/auth', () => ({
   useMe: hooks.useMe,
   useOrgs: hooks.useOrgs,
@@ -22,9 +29,7 @@ vi.mock('@/lib/hooks/graph', () => ({ useCreateEntity: hooks.useCreateEntity }))
 vi.mock('@/lib/hooks/work-items', () => ({ useProjects: hooks.useProjects }));
 vi.mock('@/lib/project-context', () => ({
   useProjectContext: hooks.useProjectContext,
-}));
-vi.mock('@/components/error-boundary', () => ({
-  AsyncBoundary: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useProjectFilter: () => undefined,
 }));
 vi.mock('@/components/onboarding', () => ({
   OnboardingGate: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -35,6 +40,7 @@ vi.mock('./sidebar', () => ({
 
 describe('MainShell', () => {
   beforeEach(() => {
+    navigation.pathname = '/';
     hooks.useCreateEntity.mockReturnValue({
       mutateAsync: vi.fn().mockResolvedValue({ id: 'entity_123' }),
       isPending: false,
@@ -70,6 +76,26 @@ describe('MainShell', () => {
     expect(screen.queryByRole('button', { name: /capture memory/i })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['/tasks', false, false],
+    ['/memory/captures', true, false],
+    ['/settings/profile', false, false],
+    ['/entities/entity_123', false, true],
+  ])('says where you are once on %s', (pathname, tabs, trail) => {
+    navigation.pathname = pathname;
+    render(
+      <MobileNavProvider>
+        <MainShell>
+          <div>Shell content</div>
+        </MainShell>
+      </MobileNavProvider>
+    );
+
+    const landmark = (name: string) => screen.queryByRole('navigation', { name });
+    expect(Boolean(landmark('In this section'))).toBe(tabs);
+    expect(Boolean(landmark('Breadcrumb'))).toBe(trail);
+  });
+
   it('shows a project-load failure without rendering the unscoped page', () => {
     hooks.useProjectContext.mockReturnValue({
       selectedProjects: [],
@@ -90,8 +116,8 @@ describe('MainShell', () => {
       </MobileNavProvider>
     );
     expect(screen.queryByText('Shell content')).not.toBeInTheDocument();
-    expect(screen.getByText('Projects unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.getByText("your projects didn't load.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
   });
 
   it('holds the page until a project scope exists, then renders it', () => {

@@ -45,7 +45,7 @@ export const ROUTE_CONFIG: Record<string, RouteConfigItem> = {
   team: { label: 'Team', href: '/team', icon: Users },
   net: { label: 'Messages', href: '/net', icon: AntennaSignal },
   sources: { label: 'Sources', href: '/sources', icon: BookOpen },
-  entities: { label: 'Entities', href: '/entities', icon: Boxes },
+  entities: { label: 'Browse', href: '/entities', icon: Boxes },
   search: { label: 'Search', href: '/search', icon: Search },
   settings: { label: 'Settings', href: '/settings', icon: Settings },
   archive: { label: 'Memory Captures', href: '/archive', icon: FileText },
@@ -79,6 +79,7 @@ export const NAVIGATION_AREAS: NavigationArea[] = [
   area('team', [
     { label: 'People', href: '/team' },
     { label: 'Messages', href: '/net' },
+    { label: 'Handoffs', href: '/net/continuity' },
   ]),
   area('sources'),
 ];

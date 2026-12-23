@@ -1,5 +1,3 @@
-import { APP_CONFIG } from '@/lib/constants/app';
-
 /**
  * The Sibyl logo: an S folded from one hexagon, and the word it starts.
  *
@@ -66,15 +64,5 @@ export function SibylLogo({ className = 'h-10', unfold = false }: LogoProps) {
         <path key={letter} d={letter} className="logo-letter" />
       ))}
     </svg>
-  );
-}
-
-/** The wordmark with the line it stands for. Sign-in, setup, first impressions. */
-export function SibylLockup({ className = '' }: { className?: string }) {
-  return (
-    <div className={`flex flex-col items-center gap-4 ${className}`}>
-      <SibylLogo unfold className="h-24" />
-      <p className="font-widest text-lg font-semibold text-sc-fg-primary">{APP_CONFIG.TAGLINE}</p>
-    </div>
   );
 }

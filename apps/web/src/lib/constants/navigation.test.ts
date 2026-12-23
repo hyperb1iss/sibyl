@@ -74,7 +74,7 @@ describe('navigation areas', () => {
   });
 
   it('shows tabs on the pages they point at and nowhere deeper', () => {
-    expect(tabsFor('/net')?.map(tab => tab.href)).toEqual(['/team', '/net']);
+    expect(tabsFor('/net')?.map(tab => tab.href)).toEqual(['/team', '/net', '/net/continuity']);
     expect(tabsFor('/entities')?.map(tab => tab.href)).toEqual([
       '/memory',
       '/entities',

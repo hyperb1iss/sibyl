@@ -5,13 +5,9 @@ import type { ReactNode } from 'react';
 import {
   AlertTriangle,
   BarChart3,
-  Check,
   CheckCircle2,
   Cube,
-  Database,
   Flash,
-  Globe,
-  KanbanBoard,
   List,
   PlusCircle,
   Search,
@@ -96,169 +92,11 @@ export function TasksEmptyState({ onCreateTask }: { onCreateTask?: () => void })
   return (
     <EnhancedEmptyState
       icon={<List width={30} height={30} />}
-      title="No tasks found"
-      description="No tasks match your current filters. Press C or use the button below to create a new task."
+      title="nothing matches"
+      description="No task fits these filters. Loosen one, or press C to add a task."
       actions={[
-        ...(onCreateTask ? [{ label: 'Create Task', onClick: onCreateTask }] : []),
-        { label: 'View Projects', href: '/projects', variant: 'secondary' },
-      ]}
-    />
-  );
-}
-
-export function ProjectsEmptyState({ onCreateProject }: { onCreateProject?: () => void }) {
-  return (
-    <EnhancedEmptyState
-      icon={<KanbanBoard width={30} height={30} />}
-      title="No projects yet"
-      description="Projects help you organize related tasks and track progress. Start by creating your first project."
-      actions={[
-        ...(onCreateProject ? [{ label: 'Create Project', onClick: onCreateProject }] : []),
-      ]}
-    />
-  );
-}
-
-export function AllCaughtUpState() {
-  return (
-    <EnhancedEmptyState
-      icon={<Check width={30} height={30} />}
-      title="You're all caught up!"
-      description="All tasks are complete. Great work! Take a break or start something new."
-      variant="success"
-      actions={[{ label: 'View Completed', href: '/tasks?status=done', variant: 'secondary' }]}
-    />
-  );
-}
-
-export function SearchEmptyState({ query, onClear }: { query?: string; onClear?: () => void }) {
-  if (query) {
-    return (
-      <EnhancedEmptyState
-        icon={<Search width={30} height={30} />}
-        title="No results found"
-        description={`No matches for "${query}". Try a different search term or browse entities.`}
-        variant="filtered"
-        actions={[
-          ...(onClear ? [{ label: 'Clear search', onClick: onClear }] : []),
-          { label: 'Browse Entities', href: '/entities', variant: 'secondary' },
-        ]}
-      />
-    );
-  }
-
-  return (
-    <EnhancedEmptyState
-      icon={<Search width={30} height={30} />}
-      title="Search your knowledge"
-      description="Enter a query to search across all entities, projects, and tasks."
-    />
-  );
-}
-
-export function SourcesEmptyState({ onAddSource }: { onAddSource?: () => void }) {
-  return (
-    <EnhancedEmptyState
-      icon={<Globe width={30} height={30} />}
-      title="No documentation sources"
-      description="Add external documentation sources to search alongside your knowledge graph. Crawl API docs, guides, and references."
-      actions={[...(onAddSource ? [{ label: 'Add Source', onClick: onAddSource }] : [])]}
-    />
-  );
-}
-
-export function EntitiesEmptyState({
-  entityType,
-  searchQuery,
-  onClearFilter,
-}: {
-  entityType?: string;
-  searchQuery?: string;
-  onClearFilter?: () => void;
-}) {
-  // Search with no results
-  if (searchQuery) {
-    const filterContext = entityType ? ` in "${entityType}" entities` : '';
-    return (
-      <EnhancedEmptyState
-        icon={<Search width={30} height={30} />}
-        title="No matches found"
-        description={`No entities matching "${searchQuery}"${filterContext}. Try a different search term.`}
-        variant="filtered"
-        actions={[...(onClearFilter ? [{ label: 'Clear filters', onClick: onClearFilter }] : [])]}
-      />
-    );
-  }
-
-  // Type filter with no results
-  if (entityType) {
-    return (
-      <EnhancedEmptyState
-        icon={<Cube width={30} height={30} />}
-        title={`No ${entityType} entities`}
-        description={`No entities of type "${entityType}" found. Try a different filter or add some knowledge.`}
-        variant="filtered"
-        actions={[
-          ...(onClearFilter ? [{ label: 'Clear filter', onClick: onClearFilter }] : []),
-          { label: 'Add Knowledge', href: '/entities', variant: 'secondary' },
-        ]}
-      />
-    );
-  }
-
-  return (
-    <EnhancedEmptyState
-      icon={<Cube width={30} height={30} />}
-      title="No entities yet"
-      description="Your knowledge graph is empty. Start by adding patterns, learnings, or importing documentation."
-      actions={[
-        { label: 'Add Entity', href: '/entities' },
-        { label: 'Import Docs', href: '/sources', variant: 'secondary' },
-      ]}
-    />
-  );
-}
-
-export function GraphEmptyState() {
-  return (
-    <EnhancedEmptyState
-      icon={<Database width={30} height={30} />}
-      title="Graph is empty"
-      description="Add some knowledge to see your connections visualized. Entities and their relationships will appear here."
-      actions={[
-        { label: 'Add Knowledge', href: '/memory' },
-        { label: 'Browse Entities', href: '/entities', variant: 'secondary' },
-      ]}
-    />
-  );
-}
-
-export function EpicsEmptyState({
-  onCreateEpic,
-  isFiltered,
-}: {
-  onCreateEpic?: () => void;
-  isFiltered?: boolean;
-}) {
-  if (isFiltered) {
-    return (
-      <EnhancedEmptyState
-        icon={<Flash width={30} height={30} />}
-        title="No epics match your filters"
-        description="Try adjusting your search or project filter to find what you're looking for."
-        variant="filtered"
-      />
-    );
-  }
-
-  return (
-    <EnhancedEmptyState
-      icon={<Flash width={30} height={30} />}
-      title="No epics yet"
-      description="Epics group related tasks into larger initiatives. Create an epic to organize your feature work."
-      actions={[
-        ...(onCreateEpic ? [{ label: 'Create Epic', onClick: onCreateEpic }] : []),
-        { label: 'View Tasks', href: '/tasks', variant: 'secondary' },
+        ...(onCreateTask ? [{ label: 'add a task', onClick: onCreateTask }] : []),
+        { label: 'see projects', href: '/projects', variant: 'secondary' },
       ]}
     />
   );
@@ -313,17 +151,17 @@ interface ErrorStateProps {
 const ERROR_VARIANTS = {
   error: {
     icon: <AlertTriangle width={30} height={30} />,
-    title: 'That did not work',
+    title: "that didn't work",
     fill: 'bg-fill-red text-fill-ink',
   },
   warning: {
     icon: <Flash width={30} height={30} />,
-    title: 'Heads up',
+    title: 'heads up',
     fill: 'bg-fill-yellow text-fill-ink',
   },
   offline: {
     icon: <WifiOff width={30} height={30} />,
-    title: 'Connection lost',
+    title: 'connection lost',
     fill: 'bg-fill-coral text-fill-ink',
   },
 };

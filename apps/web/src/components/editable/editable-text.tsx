@@ -1,11 +1,14 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { useShownValue } from './use-shown-value';
 
 interface EditableTextProps {
   value: string;
+  /** Reject to keep the field open with what was typed. */
   onSave: (value: string) => Promise<void> | void;
+  /** What the field holds, for people who cannot see where it sits. */
+  label?: string;
   placeholder?: string;
   className?: string;
   inputClassName?: string;
@@ -15,10 +18,12 @@ interface EditableTextProps {
   required?: boolean;
 }
 
+/** Text that turns into a field when you press it, and saves when you leave. */
 export function EditableText({
   value,
   onSave,
-  placeholder = 'Click to edit...',
+  label,
+  placeholder = 'add this',
   className = '',
   inputClassName = '',
   multiline = false,
@@ -26,142 +31,80 @@ export function EditableText({
   disabled = false,
   required = false,
 }: EditableTextProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(value);
-  const [isSaving, setIsSaving] = useState(false);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const [shown, setShown] = useShownValue(value);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const editing = draft !== null;
 
-  // Sync with external value changes
   useEffect(() => {
-    if (!isEditing) {
-      setEditValue(value);
-    }
-  }, [value, isEditing]);
+    const field = fieldRef.current;
+    if (!editing || !field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [editing]);
 
-  // Focus input when editing starts
-  useEffect(() => {
-    if (isEditing && inputRef.current) {
-      inputRef.current.focus();
-      // Move cursor to end
-      const len = editValue.length;
-      inputRef.current.setSelectionRange(len, len);
-    }
-  }, [isEditing, editValue.length]);
-
-  const handleSave = useCallback(async () => {
-    const trimmed = editValue.trim();
-    if (required && !trimmed) {
-      setEditValue(value);
-      setIsEditing(false);
-      return;
-    }
-
-    if (trimmed !== value) {
-      setIsSaving(true);
+  const save = async () => {
+    if (draft === null || saving) return;
+    const next = draft.trim();
+    if (next !== shown && (next || !required)) {
+      setSaving(true);
       try {
-        await onSave(trimmed);
+        await onSave(next);
+        setShown(next);
+      } catch {
+        return;
       } finally {
-        setIsSaving(false);
+        setSaving(false);
       }
     }
-    setIsEditing(false);
-  }, [editValue, value, onSave, required]);
+    setDraft(null);
+  };
 
-  const handleCancel = useCallback(() => {
-    setEditValue(value);
-    setIsEditing(false);
-  }, [value]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleCancel();
-      }
-      if (e.key === 'Enter' && !multiline) {
-        e.preventDefault();
-        void handleSave();
-      }
-      if (e.key === 'Enter' && e.metaKey && multiline) {
-        e.preventDefault();
-        void handleSave();
-      }
-    },
-    [handleCancel, handleSave, multiline]
-  );
-
-  const handleClick = useCallback(() => {
-    if (!disabled && !isEditing) {
-      setIsEditing(true);
-    }
-  }, [disabled, isEditing]);
-
-  const baseInputClass = `
-    w-full bg-transparent border-none outline-none
-      focus:bg-sc-bg-highlight
-    rounded-lg px-1 -mx-1 py-0.5 -my-0.5
-    transition-all duration-150
-    ${inputClassName}
-  `;
-
-  if (isEditing) {
+  if (!editing) {
     return (
-      <AnimatePresence mode="wait">
-        <motion.div initial={{ opacity: 0.8 }} animate={{ opacity: 1 }} className="relative">
-          {multiline ? (
-            <textarea
-              ref={inputRef as React.RefObject<HTMLTextAreaElement>}
-              value={editValue}
-              onChange={e => setEditValue(e.target.value)}
-              onBlur={handleSave}
-              onKeyDown={handleKeyDown}
-              placeholder={placeholder}
-              rows={rows}
-              disabled={isSaving}
-              className={`${baseInputClass} resize-y min-h-[60px] ${className}`}
-            />
-          ) : (
-            <input
-              ref={inputRef as React.RefObject<HTMLInputElement>}
-              type="text"
-              value={editValue}
-              onChange={e => setEditValue(e.target.value)}
-              onBlur={handleSave}
-              onKeyDown={handleKeyDown}
-              placeholder={placeholder}
-              disabled={isSaving}
-              className={`${baseInputClass} ${className}`}
-            />
-          )}
-          {isSaving && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="absolute right-2 top-1/2 -translate-y-1/2"
-            >
-              <div className="w-3 h-3 border-2 border-sc-purple border-t-transparent rounded-full animate-spin" />
-            </motion.div>
-          )}
-        </motion.div>
-      </AnimatePresence>
+      <button
+        type="button"
+        onClick={() => setDraft(shown)}
+        disabled={disabled}
+        aria-label={label ? `${label}: ${shown || placeholder}` : undefined}
+        className={`-my-2 max-w-full py-2 text-left break-words decoration-2 underline-offset-4 ${className} ${
+          disabled ? 'cursor-default' : 'cursor-text hover:underline'
+        } ${shown ? '' : 'text-sc-fg-muted underline'}`}
+      >
+        {shown || placeholder}
+      </button>
     );
   }
 
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      disabled={disabled}
-      className={`
-        ${className}
-        ${disabled ? 'cursor-default' : 'cursor-text hover:bg-sc-bg-surface'}
-        rounded-lg px-1 -mx-1 py-0.5 -my-0.5
-        transition-colors duration-150
-        ${!value && placeholder ? 'text-sc-fg-subtle italic' : ''}
-        text-left
-      `}
-    >
-      {value || placeholder}
-    </button>
+  const field = {
+    ref: fieldRef,
+    value: draft,
+    placeholder,
+    disabled: saving,
+    'aria-label': label ?? placeholder,
+    onBlur: () => void save(),
+    onChange: (event: { target: { value: string } }) => setDraft(event.target.value),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(null);
+      } else if (
+        event.key === 'Enter' &&
+        !event.nativeEvent.isComposing &&
+        (!multiline || event.metaKey || event.ctrlKey)
+      ) {
+        event.preventDefault();
+        void save();
+      }
+    },
+    className: `${className} w-full border-b-3 border-transparent bg-sc-bg-highlight px-3 text-sc-fg-primary focus:border-sc-cyan focus:outline-none disabled:opacity-60 ${inputClassName}`,
+  };
+
+  return multiline ? (
+    <textarea {...field} rows={rows} className={`${field.className} resize-y py-2`} />
+  ) : (
+    <input {...field} type="text" className={`${field.className} min-h-11`} />
   );
 }

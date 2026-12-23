@@ -1,172 +1,106 @@
 'use client';
 
 import * as Popover from '@radix-ui/react-popover';
-import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useRef, useState } from 'react';
-import { Calendar, X } from '@/components/ui/icons';
+import { useState } from 'react';
+import { dayLabel, daysUntil, parseDay, toDayValue } from './day';
+import { useShownValue } from './use-shown-value';
 
 interface EditableDateProps {
   value: string | undefined;
+  /** Reject to keep the old value. */
   onSave: (value: string | undefined) => Promise<void> | void;
+  /** What the day is for, for people who cannot see where it sits. */
+  label?: string;
   placeholder?: string;
   disabled?: boolean;
-  showIcon?: boolean;
-  formatDisplay?: (date: Date) => string;
 }
 
-function defaultFormat(date: Date): string {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const tomorrow = new Date(today);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const dateOnly = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const SHORTCUTS = [
+  { label: 'today', days: 0 },
+  { label: 'tomorrow', days: 1 },
+  { label: 'in a week', days: 7 },
+];
 
-  if (dateOnly.getTime() === today.getTime()) return 'Today';
-  if (dateOnly.getTime() === tomorrow.getTime()) return 'Tomorrow';
+const CHOICE =
+  'min-h-11 flex-1 bg-sc-bg-highlight px-3 font-semibold whitespace-nowrap transition-colors duration-100 hover:bg-fill-magenta hover:text-fill-ink';
 
-  const diffDays = Math.ceil((dateOnly.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  if (diffDays < 0) return `${Math.abs(diffDays)}d overdue`;
-  if (diffDays <= 7) return `${diffDays}d left`;
-
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
+/** A day that opens a small picker when you press it. */
 export function EditableDate({
   value,
   onSave,
-  placeholder = 'Set date',
+  label = 'Date',
+  placeholder = 'pick a day',
   disabled = false,
-  showIcon = true,
-  formatDisplay = defaultFormat,
 }: EditableDateProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [day, setDay] = useShownValue(value ?? '');
+  const shown = day ? dayLabel(day) : placeholder;
 
-  const date = value ? new Date(value) : undefined;
-  const isOverdue = date && date < new Date();
-
-  const handleChange = useCallback(
-    async (newValue: string) => {
-      setIsSaving(true);
-      try {
-        await onSave(newValue || undefined);
-      } finally {
-        setIsSaving(false);
-      }
-      setIsOpen(false);
-    },
-    [onSave]
-  );
-
-  const handleClear = useCallback(
-    async (e: React.MouseEvent) => {
-      e.stopPropagation();
-      setIsSaving(true);
-      try {
-        await onSave(undefined);
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [onSave]
-  );
+  const save = async (next: string | undefined) => {
+    setSaving(true);
+    try {
+      await onSave(next);
+      setDay(next ?? '');
+      setOpen(false);
+    } catch {
+      // The caller says what went wrong; the picker stays open.
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
-      <Popover.Trigger asChild disabled={disabled || isSaving}>
-        <button
-          type="button"
-          className={`
-            inline-flex items-center gap-1.5 rounded-lg px-1 -mx-1 py-0.5 -my-0.5
-            transition-all duration-150 group
-            ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-sc-bg-surface'}
-            ${!value ? 'text-sc-fg-subtle' : isOverdue ? 'text-sc-red' : 'text-sc-fg-primary'}
-          `}
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        disabled={disabled || saving}
+        aria-label={`${label}: ${shown}`}
+        className={`-my-2 py-2 text-left decoration-2 underline-offset-4 hover:underline disabled:opacity-60 ${
+          day ? (daysUntil(day) < 0 ? 'font-bold text-sc-red' : '') : 'text-sc-fg-muted underline'
+        }`}
+      >
+        {shown}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-50 flex w-88 max-w-[calc(100vw-1rem)] flex-col gap-1 bg-sc-bg-surface p-3"
         >
-          {showIcon && <Calendar width={14} height={14} className="opacity-60" />}
-          <span className={!value ? 'italic' : ''}>{date ? formatDisplay(date) : placeholder}</span>
-          {value && !disabled && (
-            <button
-              type="button"
-              onClick={handleClear}
-              className="opacity-0 group-hover:opacity-60 hover:opacity-100 transition-opacity"
-            >
-              <X width={12} height={12} />
+          <input
+            type="date"
+            aria-label={label}
+            defaultValue={day ? toDayValue(parseDay(day)) : ''}
+            onChange={event => {
+              // Typing a year passes through 0002, 0020 and 0202 on the way.
+              if (Number(event.target.value.slice(0, 4)) >= 2000) void save(event.target.value);
+            }}
+            className="min-h-11 w-full border-b-3 border-transparent bg-sc-bg-highlight px-3 focus:border-sc-cyan focus:outline-none"
+          />
+          <div className="flex gap-1">
+            {SHORTCUTS.map(shortcut => (
+              <button
+                key={shortcut.label}
+                type="button"
+                className={CHOICE}
+                onClick={() => {
+                  const date = new Date();
+                  date.setDate(date.getDate() + shortcut.days);
+                  void save(toDayValue(date));
+                }}
+              >
+                {shortcut.label}
+              </button>
+            ))}
+          </div>
+          {day && (
+            <button type="button" className={CHOICE} onClick={() => void save(undefined)}>
+              no date
             </button>
           )}
-          {isSaving && (
-            <div className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
-          )}
-        </button>
-      </Popover.Trigger>
-
-      <AnimatePresence>
-        {isOpen && (
-          <Popover.Portal forceMount>
-            <Popover.Content
-              align="start"
-              sideOffset={4}
-              asChild
-              onEscapeKeyDown={() => setIsOpen(false)}
-              onOpenAutoFocus={e => {
-                e.preventDefault();
-                inputRef.current?.focus();
-              }}
-            >
-              <motion.div
-                initial={{ opacity: 0, y: -4, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="z-50 bg-sc-bg-elevated rounded-xl p-3"
-              >
-                <input
-                  ref={inputRef}
-                  type="date"
-                  value={value || ''}
-                  onChange={e => void handleChange(e.target.value)}
-                  className="bg-sc-bg-highlight rounded-lg px-3 py-2 text-sc-fg-primary"
-                />
-                <div className="flex gap-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const today = new Date().toISOString().split('T')[0];
-                      void handleChange(today);
-                    }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const tomorrow = new Date();
-                      tomorrow.setDate(tomorrow.getDate() + 1);
-                      void handleChange(tomorrow.toISOString().split('T')[0]);
-                    }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
-                  >
-                    Tomorrow
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextWeek = new Date();
-                      nextWeek.setDate(nextWeek.getDate() + 7);
-                      void handleChange(nextWeek.toISOString().split('T')[0]);
-                    }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
-                  >
-                    +1 week
-                  </button>
-                </div>
-              </motion.div>
-            </Popover.Content>
-          </Popover.Portal>
-        )}
-      </AnimatePresence>
+        </Popover.Content>
+      </Popover.Portal>
     </Popover.Root>
   );
 }

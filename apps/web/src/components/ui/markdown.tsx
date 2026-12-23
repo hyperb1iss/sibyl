@@ -1,6 +1,6 @@
 'use client';
 
-import { type ComponentPropsWithoutRef, useEffect, useState } from 'react';
+import { type ComponentPropsWithoutRef, isValidElement, useEffect, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { codeToHtml } from 'shiki';
@@ -36,75 +36,32 @@ const restrictedComponents: Components = {
   ),
 };
 
-// Extended props from react-markdown
-interface CodeBlockProps extends ComponentPropsWithoutRef<'code'> {
-  inline?: boolean;
-  node?: { tagName?: string };
-}
-
-// Async code block with shiki highlighting
-function CodeBlock({ className, children, inline, ...props }: CodeBlockProps) {
+/** A fenced block, highlighted once the highlighter has loaded. */
+function CodeBlock({ className, children }: ComponentPropsWithoutRef<'code'>) {
   const [html, setHtml] = useState<string | null>(null);
-  const match = /language-(\w+)/.exec(className || '');
-  const lang = match?.[1] || 'text';
+  const lang = /language-(\w+)/.exec(className || '')?.[1] ?? 'text';
   const code = String(children).replace(/\n$/, '');
 
-  // Check if this is a code block (not inline)
-  // react-markdown passes inline=true for inline code, or we check if code has newlines
-  const isBlock = inline === false || (!inline && code.includes('\n'));
-
   useEffect(() => {
-    // Only attempt highlighting for blocks (with or without language)
-    if (!isBlock) return;
-
-    codeToHtml(code, {
-      lang: match ? lang : 'text',
-      theme: silkCircuitTheme,
-    })
+    codeToHtml(code, { lang, theme: silkCircuitTheme })
       .then(setHtml)
       .catch(() => setHtml(null));
-  }, [code, lang, match, isBlock]);
+  }, [code, lang]);
 
-  // Inline code (no newlines, not in pre block)
-  if (!isBlock) {
-    return (
-      <code
-        className="bg-sc-bg-surface px-1.5 py-0.5 font-mono text-[0.88em] text-sc-fg-primary"
-        {...props}
-      >
-        {children}
-      </code>
-    );
-  }
-
-  // Block code - show highlighted or fallback
   if (html) {
     return (
-      <div className="relative group my-4">
-        {match && (
-          <div className="absolute top-2 right-2 text-xs font-mono text-sc-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity">
-            {lang}
-          </div>
-        )}
-        <div
-          className="overflow-x-auto [&>pre]:!bg-sc-bg-dark [&>pre]:p-4 [&>pre]:overflow-x-auto [&_code]:text-sm [&_code]:leading-relaxed"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: shiki output is safe
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
-      </div>
+      <div
+        className="my-4 text-sm leading-relaxed [&>pre]:overflow-x-auto [&>pre]:!bg-sc-bg-dark [&>pre]:p-4"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: shiki output is safe
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
     );
   }
 
-  // Fallback while loading
   return (
-    <div className="relative group my-4">
-      {match && (
-        <div className="absolute top-2 right-2 text-xs font-mono text-sc-fg-subtle">{lang}</div>
-      )}
-      <pre className="overflow-x-auto bg-sc-bg-dark p-4">
-        <code className="text-sm font-mono text-sc-fg-primary leading-relaxed">{code}</code>
-      </pre>
-    </div>
+    <pre className="my-4 overflow-x-auto bg-sc-bg-dark p-4 text-sm leading-relaxed text-sc-fg-primary">
+      <code>{code}</code>
+    </pre>
   );
 }
 
@@ -157,9 +114,17 @@ export function Markdown({ content, className = '', restricted = false }: Markdo
               {children}
             </blockquote>
           ),
-          code: CodeBlock,
-          // Highlighted code brings its own pre.
-          pre: ({ children }) => <>{children}</>,
+          code: ({ children }) => (
+            <code className="bg-sc-bg-surface px-1.5 py-0.5 font-mono text-[0.88em] text-sc-fg-primary">
+              {children}
+            </code>
+          ),
+          pre: ({ children }) =>
+            isValidElement<ComponentPropsWithoutRef<'code'>>(children) ? (
+              <CodeBlock {...children.props} />
+            ) : (
+              <pre>{children}</pre>
+            ),
           hr: () => <hr className="my-7 h-1 border-0 bg-sc-bg-dark" />,
           table: ({ children }) => (
             <div className="my-5 overflow-x-auto">

@@ -22,9 +22,9 @@ const firaCode = Fira_Code({
 });
 
 export const metadata: Metadata = {
-  title: 'Sibyl - Cross-agent memory',
+  title: 'Sibyl: collective intelligence',
   description:
-    'Cross-agent memory for AI coding tools. One self-hosted knowledge graph your agents share, and you keep.',
+    "One hivemind for your whole team's agents. Cross-agent memory, tasks and messages on a server you run.",
 };
 
 export const viewport: Viewport = {

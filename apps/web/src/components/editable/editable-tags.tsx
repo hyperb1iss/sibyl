@@ -1,190 +1,129 @@
 'use client';
 
-import * as Popover from '@radix-ui/react-popover';
-import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useRef, useState } from 'react';
-import { Plus, X } from '@/components/ui/icons';
+import { type KeyboardEvent, type ReactNode, useId, useState } from 'react';
+import { X } from '@/components/ui/icons';
+import { useShownValue } from './use-shown-value';
 
 interface EditableTagsProps {
   values: string[];
+  /** Reject to keep the old list. */
   onSave: (values: string[]) => Promise<void> | void;
-  placeholder?: string;
-  addPlaceholder?: string;
-  tagClassName?: string;
+  /** The button that adds one: "add a tag". */
+  addLabel?: string;
   disabled?: boolean;
   suggestions?: string[];
+  /** A mark in front of each word, such as a person's hexagon. */
+  mark?: (word: string) => ReactNode;
 }
 
+/** A short list of words you can add to and take from. */
 export function EditableTags({
   values,
   onSave,
-  placeholder = 'Add...',
-  addPlaceholder = 'Type and press Enter',
-  tagClassName = 'bg-fill-cyan text-fill-ink',
+  addLabel = 'add one',
   disabled = false,
   suggestions = [],
+  mark,
 }: EditableTagsProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [inputValue, setInputValue] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const [shown, setShown] = useShownValue(values);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const handleAdd = useCallback(
-    async (tag: string) => {
-      const trimmed = tag.trim();
-      if (!trimmed || values.includes(trimmed)) {
-        setInputValue('');
-        return;
-      }
+  const save = async (next: string[]) => {
+    setSaving(true);
+    setShown(next);
+    try {
+      await onSave(next);
+    } catch {
+      setShown(null);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      setIsSaving(true);
-      try {
-        await onSave([...values, trimmed]);
-        setInputValue('');
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [values, onSave]
-  );
+  const add = () => {
+    const word = draft?.trim();
+    if (word && !shown.includes(word)) void save([...shown, word]);
+    return Boolean(word);
+  };
 
-  const handleRemove = useCallback(
-    async (tag: string) => {
-      setIsSaving(true);
-      try {
-        await onSave(values.filter(v => v !== tag));
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [values, onSave]
-  );
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        void handleAdd(inputValue);
-      }
-      if (e.key === 'Escape') {
-        setIsOpen(false);
-      }
-      if (e.key === 'Backspace' && !inputValue && values.length > 0) {
-        void handleRemove(values[values.length - 1]);
-      }
-    },
-    [inputValue, values, handleAdd, handleRemove]
-  );
-
-  // Filter suggestions that aren't already selected
-  const filteredSuggestions = suggestions.filter(
-    s => !values.includes(s) && s.toLowerCase().includes(inputValue.toLowerCase())
-  );
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setDraft(null);
+    } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      // Stay open for the next one; Enter on nothing means done.
+      event.preventDefault();
+      setDraft(add() ? '' : null);
+    } else if (event.key === 'Backspace' && !draft && shown.length > 0) {
+      void save(shown.slice(0, -1));
+    }
+  };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <AnimatePresence mode="popLayout">
-        {values.map(tag => (
-          <motion.span
-            key={tag}
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            transition={{ duration: 0.15 }}
-            className={`
-              inline-flex items-center gap-1 px-2 py-0.5 text-sm rounded-lg
-              ${tagClassName}
-              ${disabled ? '' : 'group'}
-            `}
-          >
-            {tag}
-            {!disabled && (
-              <button
-                type="button"
-                onClick={() => void handleRemove(tag)}
-                disabled={isSaving}
-                className="opacity-0 group-hover:opacity-60 hover:opacity-100 transition-opacity"
-              >
-                <X width={12} height={12} />
-              </button>
-            )}
-          </motion.span>
-        ))}
-      </AnimatePresence>
-
-      {!disabled && (
-        <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
-          <Popover.Trigger asChild>
+    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${saving ? 'opacity-60' : ''}`}>
+      {shown.map(word => (
+        <span
+          key={word}
+          className="inline-flex min-h-11 max-w-full items-stretch bg-sc-bg-highlight font-medium"
+        >
+          {mark && <span className="flex pl-1.5">{mark(word)}</span>}
+          <span className={`min-w-0 self-center py-1 pl-3 break-words ${disabled ? 'pr-3' : ''}`}>
+            {word}
+          </span>
+          {!disabled && (
             <button
               type="button"
-              className={`
-                inline-flex items-center gap-1 px-2 py-0.5 text-sm rounded-lg
-                text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-surface
-                transition-colors duration-150
-              `}
+              disabled={saving}
+              onClick={() => void save(shown.filter(other => other !== word))}
+              aria-label={`Remove ${word}`}
+              className="flex w-11 shrink-0 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-fill-red hover:text-fill-ink"
             >
-              <Plus width={14} height={14} />
-              {values.length === 0 && placeholder}
+              <X width={16} height={16} aria-hidden="true" />
             </button>
-          </Popover.Trigger>
-
-          <AnimatePresence>
-            {isOpen && (
-              <Popover.Portal forceMount>
-                <Popover.Content
-                  align="start"
-                  sideOffset={4}
-                  asChild
-                  onOpenAutoFocus={e => {
-                    e.preventDefault();
-                    inputRef.current?.focus();
-                  }}
-                >
-                  <motion.div
-                    initial={{ opacity: 0, y: -4, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                    transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="z-50 w-[200px] bg-sc-bg-elevated rounded-xl overflow-hidden"
-                  >
-                    <div className="p-2">
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        value={inputValue}
-                        onChange={e => setInputValue(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        placeholder={addPlaceholder}
-                        disabled={isSaving}
-                        className="w-full px-2 py-1.5 bg-sc-bg-highlight rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle"
-                      />
-                    </div>
-
-                    {filteredSuggestions.length > 0 && (
-                      <div className="border-t-4 border-sc-bg-dark py-1 max-h-[150px] overflow-y-auto">
-                        {filteredSuggestions.slice(0, 5).map(suggestion => (
-                          <button
-                            key={suggestion}
-                            type="button"
-                            onClick={() => void handleAdd(suggestion)}
-                            className="w-full px-3 py-1.5 text-sm text-left text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors"
-                          >
-                            {suggestion}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </motion.div>
-                </Popover.Content>
-              </Popover.Portal>
+          )}
+        </span>
+      ))}
+      {!disabled &&
+        (draft === null ? (
+          <button
+            type="button"
+            onClick={() => setDraft('')}
+            className="min-h-11 text-sc-fg-muted underline decoration-2 underline-offset-4 hover:text-sc-fg-primary"
+          >
+            {addLabel}
+          </button>
+        ) : (
+          <>
+            <input
+              // biome-ignore lint/a11y/noAutofocus: it replaces the button that was just pressed
+              autoFocus
+              type="text"
+              value={draft}
+              list={suggestions.length > 0 ? listId : undefined}
+              aria-label={addLabel}
+              placeholder={addLabel}
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
+              onBlur={() => {
+                add();
+                setDraft(null);
+              }}
+              className="min-h-11 w-44 border-b-3 border-sc-cyan bg-sc-bg-highlight px-3 focus:outline-none"
+            />
+            {suggestions.length > 0 && (
+              <datalist id={listId}>
+                {suggestions
+                  .filter(word => !shown.includes(word))
+                  .map(word => (
+                    <option key={word} value={word} />
+                  ))}
+              </datalist>
             )}
-          </AnimatePresence>
-        </Popover.Root>
-      )}
-
-      {isSaving && (
-        <div className="w-3 h-3 border-2 border-sc-purple border-t-transparent rounded-full animate-spin" />
-      )}
+          </>
+        ))}
     </div>
   );
 }

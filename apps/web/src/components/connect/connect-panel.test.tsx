@@ -39,7 +39,7 @@ describe('ConnectPanel', () => {
 
     expect(screen.getByText(CONNECT_INFO.install.macos)).toBeInTheDocument();
     expect(screen.queryByText(CONNECT_INFO.install.linux)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'macOS' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'macOS' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('switches the line when another OS is picked', async () => {
@@ -47,7 +47,7 @@ describe('ConnectPanel', () => {
     const user = userEvent.setup();
 
     render(<ConnectPanel />);
-    await user.click(screen.getByRole('button', { name: 'Linux' }));
+    await user.click(screen.getByRole('tab', { name: 'Linux' }));
 
     expect(screen.getByText(CONNECT_INFO.install.linux)).toBeInTheDocument();
     expect(screen.queryByText(CONNECT_INFO.install.macos)).not.toBeInTheDocument();
@@ -57,7 +57,7 @@ describe('ConnectPanel', () => {
     const user = userEvent.setup();
 
     render(<ConnectPanel />);
-    await user.click(screen.getByRole('tab', { name: 'Agent' }));
+    await user.click(screen.getByRole('tab', { name: 'agent' }));
 
     expect(
       await screen.findByText(

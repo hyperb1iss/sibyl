@@ -1,7 +1,7 @@
 import type { TeamActivityParams } from '../api/activity';
 import type { AIModelKind, adminApi, jobsApi, telemetryApi } from '../api/admin';
 import type { entitiesApi } from '../api/graph';
-import type { memoryApi, rawCapturesApi, sessionApi } from '../api/memory';
+import type { memoryApi, rawCapturesApi } from '../api/memory';
 import type { CodeExampleParams, RAGSearchParams, searchApi } from '../api/search';
 import type { EpicStatus, TaskStatus } from '../api/work-items';
 
@@ -46,11 +46,6 @@ export const queryKeys = {
     sourceAdapters: ['memory', 'source-adapters'] as const,
     sourceImport: (importId: string) => ['memory', 'source-import', importId] as const,
     sourceInspect: (sourceId: string) => ['memory', 'source-inspect', sourceId] as const,
-  },
-  session: {
-    all: ['session'] as const,
-    bundle: (params?: Parameters<typeof sessionApi.bundle>[0]) =>
-      ['session', 'bundle', params] as const,
   },
   search: {
     all: ['search'] as const,

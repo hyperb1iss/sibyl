@@ -66,13 +66,8 @@ export function useDeleteEntity() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) => entitiesApi.delete(id),
-    onSuccess: (_data, id) => {
-      // Check cache for entity type before it's removed
-      const cachedEntity = queryClient.getQueryData(queryKeys.entities.detail(id)) as
-        | { entity_type?: string }
-        | undefined;
-      const entityType = cachedEntity?.entity_type;
+    mutationFn: ({ id }: { id: string; entityType: string }) => entitiesApi.delete(id),
+    onSuccess: (_data, { id, entityType }) => {
       invalidateByEntityType(queryClientInvalidator(queryClient), entityType, id, {
         includeStats: true,
       });

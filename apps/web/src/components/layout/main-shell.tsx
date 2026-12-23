@@ -3,9 +3,9 @@
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CaptureMemoryDialog } from '@/components/dashboard';
-import { AsyncBoundary } from '@/components/error-boundary';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
+import { tabsFor } from '@/lib/constants/navigation';
 import { useProjectContext } from '@/lib/project-context';
 import { Breadcrumb } from './breadcrumb';
 import { BreadcrumbProvider } from './breadcrumb-context';
@@ -22,8 +22,11 @@ function MainShellContent({ children }: { children: ReactNode }) {
   // can see. Hold the page instead; the default resolves after one fetch.
   const { scopeReady, scopeError } = useProjectContext();
   const pageReady = scopeReady !== false;
-  // A top-level page names itself; the trail earns its place one level down.
-  const isDetailPage = usePathname().split('/').filter(Boolean).length > 1;
+  // The trail is for pages that nothing else places: a top-level page names
+  // itself, a tabbed one shows its siblings, and settings has its own list.
+  const pathname = usePathname();
+  const segments = pathname.split('/').filter(Boolean);
+  const isDetailPage = segments.length > 1 && segments[0] !== 'settings' && !tabsFor(pathname);
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -34,15 +37,15 @@ function MainShellContent({ children }: { children: ReactNode }) {
       >
         <Header />
         <main className="pt-4 md:pt-6">
-          {isDetailPage && <Breadcrumb className="mb-6" />}
+          {isDetailPage && <Breadcrumb className="-mt-2 mb-4" />}
           <SectionTabs />
           {pageReady ? (
-            <AsyncBoundary level="page">{children}</AsyncBoundary>
+            children
           ) : scopeError ? (
             <ErrorState
-              title="Projects unavailable"
-              message="Reload to choose a project, or select All Projects explicitly."
-              action={<Button onClick={() => window.location.reload()}>Reload</Button>}
+              title="your projects didn't load."
+              message="Try again, or choose all projects at the top."
+              action={<Button onClick={() => window.location.reload()}>try again</Button>}
             />
           ) : (
             <output

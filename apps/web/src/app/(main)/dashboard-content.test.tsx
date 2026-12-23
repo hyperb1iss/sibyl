@@ -150,7 +150,7 @@ describe('DashboardContent', () => {
     hooks.useOrgMetrics.mockReturnValue({ data: undefined, isError: true });
     render(<DashboardContent />);
 
-    expect(screen.queryByText('Connect your tools')).not.toBeInTheDocument();
+    expect(screen.queryByText('connect your tools')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'all of it' })).toBeInTheDocument();
   });
 
@@ -168,17 +168,17 @@ describe('DashboardContent', () => {
 
       await user.click(await screen.findByRole('button', { name: /connect/i }));
       expect(screen.getByTestId('connect-modal')).toBeInTheDocument();
-      expect(screen.queryByText(/provider|api key/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/AI models|key/i)).not.toBeInTheDocument();
     });
 
     it('asks an admin for a provider only when none is ready', async () => {
       const { unmount } = firstRunAs(true, false);
-      expect(await screen.findByText(/provider/i)).toBeInTheDocument();
+      expect(await screen.findByText(/AI models/i)).toBeInTheDocument();
       unmount();
 
       firstRunAs(true, true);
       await screen.findByRole('button', { name: /connect/i });
-      expect(screen.queryByText(/provider/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/AI models/i)).not.toBeInTheDocument();
     });
   });
 });

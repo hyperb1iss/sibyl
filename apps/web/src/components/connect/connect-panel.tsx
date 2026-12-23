@@ -2,7 +2,6 @@
 
 import { useRef, useState } from 'react';
 import { Check, Copy } from '@/components/ui/icons';
-import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ConnectOs } from '@/lib/api/admin';
 import { useConnectInfo } from '@/lib/hooks/admin';
@@ -30,80 +29,71 @@ export function agentSentence(agentUrl: string): string {
 /**
  * ConnectPanel: the one way to connect a machine to this server.
  *
- * Terminal shows a single line for the visitor's OS that installs the CLI and
- * runs `sibyl setup`. Agent shows a single sentence that points an agent at
- * the same steps. Shared by the setup wizard, onboarding, and the dashboard.
+ * One line at a time: the terminal command for each OS, or the sentence that
+ * points an agent at the same steps. Shared by the setup wizard, onboarding,
+ * and the dashboard.
  */
 export function ConnectPanel() {
   const { data, isLoading, isError } = useConnectInfo();
   // The panel only renders after client-side data loads, so reading the
   // browser here never races server rendering.
-  const [os, setOs] = useState<ConnectOs>(() =>
+  const [initialOs] = useState<ConnectOs>(() =>
     typeof navigator === 'undefined' ? 'macos' : detectOs(navigator.userAgent)
   );
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-10">
-        <Spinner size="lg" color="purple" />
-      </div>
+      <div
+        role="status"
+        aria-label="Loading the command"
+        className="h-64 animate-pulse bg-sc-bg-highlight"
+      />
     );
   }
 
   if (isError || !data) {
     return (
-      <p className="py-6 text-center text-sm text-sc-fg-muted">
-        Couldn't load connection details. Make sure the Sibyl server is running.
+      <p className="bg-sc-bg-highlight px-6 py-5 text-lg">
+        The command didn't load. Check that Sibyl's server is running, then open this again.
       </p>
     );
   }
 
   return (
-    <div className="rounded-xl bg-sc-bg-highlight p-4 text-left">
-      <Tabs defaultValue="terminal" variant="pills">
-        <TabsList>
-          <TabsTrigger value="terminal">Terminal</TabsTrigger>
-          <TabsTrigger value="agent">Agent</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="terminal">
-          <fieldset className="mb-2 flex justify-end gap-1">
-            <legend className="sr-only">Operating system</legend>
-            {(Object.keys(OS_LABELS) as ConnectOs[]).map(option => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={os === option}
-                onClick={() => setOs(option)}
-                className={`rounded-md px-2 py-0.5 text-xs transition-colors duration-200 ${
-                  os === option
-                    ? 'bg-fill-magenta text-fill-ink'
-                    : 'text-sc-fg-muted hover:text-sc-fg-primary'
-                }`}
-              >
-                {OS_LABELS[option]}
-              </button>
-            ))}
-          </fieldset>
-          <CopyBlock value={data.install[os]} label="Copy command" />
-          <p className="mt-2 text-xs text-sc-fg-muted">
-            Installs the CLI, signs you in, and adds the Sibyl skill and hooks to your agents.
-          </p>
+    <Tabs defaultValue={initialOs}>
+      <TabsList aria-label="Where to run it" className="max-w-full overflow-x-auto max-sm:gap-5!">
+        {(Object.keys(OS_LABELS) as ConnectOs[]).map(os => (
+          <TabsTrigger key={os} value={os} className={TAB}>
+            {OS_LABELS[os]}
+          </TabsTrigger>
+        ))}
+        <TabsTrigger value="agent" className={TAB}>
+          agent
+        </TabsTrigger>
+      </TabsList>
+      {(Object.keys(OS_LABELS) as ConnectOs[]).map(os => (
+        <TabsContent key={os} value={os}>
+          <CopyBlock
+            value={data.install[os]}
+            label="Copy command"
+            note="Paste it in a terminal. It signs you in and teaches Claude Code, Codex and your other agents to use Sibyl."
+          />
         </TabsContent>
-
-        <TabsContent value="agent">
-          <CopyBlock value={agentSentence(data.agent_url)} label="Copy sentence" />
-          <p className="mt-2 text-xs text-sc-fg-muted">
-            Paste it into Claude Code, Codex, or any coding agent. It runs the same setup and hands
-            you the sign-in.
-          </p>
-        </TabsContent>
-      </Tabs>
-    </div>
+      ))}
+      <TabsContent value="agent">
+        <CopyBlock
+          value={agentSentence(data.agent_url)}
+          label="Copy sentence"
+          note="Paste it into Claude Code, Codex or any coding agent. It does the setup and hands you the sign-in."
+        />
+      </TabsContent>
+    </Tabs>
   );
 }
 
-function CopyBlock({ value, label }: { value: string; label: string }) {
+const TAB = 'shrink-0 text-lg -outline-offset-3';
+
+function CopyBlock({ value, label, note }: { value: string; label: string; note: string }) {
   const [feedback, setFeedback] = useState<'idle' | 'copied' | 'selected'>('idle');
   const codeRef = useRef<HTMLElement>(null);
 
@@ -128,12 +118,12 @@ function CopyBlock({ value, label }: { value: string; label: string }) {
   };
 
   return (
-    <div>
-      <div className="relative">
-        <pre className="w-full rounded-lg bg-sc-bg-dark p-3 pr-11">
+    <>
+      <div className="flex flex-col items-start gap-6 bg-fill-cyan p-6 text-fill-ink">
+        <pre className="w-full">
           <code
             ref={codeRef}
-            className="whitespace-pre-wrap font-mono text-xs text-sc-cyan [overflow-wrap:anywhere]"
+            className="font-mono text-lg leading-normal font-medium whitespace-pre-wrap wrap-anywhere sm:text-xl"
           >
             {value}
           </code>
@@ -141,23 +131,24 @@ function CopyBlock({ value, label }: { value: string; label: string }) {
         <button
           type="button"
           onClick={handleCopy}
-          className="absolute right-2 top-2 rounded-lg bg-sc-bg-elevated p-1.5 text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
-          title={label}
           aria-label={label}
+          className="flex min-h-13 items-center gap-2.5 bg-fill-ink px-6 text-lg font-bold font-wide text-fill-paper outline-fill-ink transition-colors duration-100 hover:bg-fill-slate"
         >
           {feedback === 'copied' ? (
-            <Check aria-hidden="true" width={16} height={16} className="text-sc-green" />
+            <Check aria-hidden="true" width={20} height={20} />
           ) : (
-            <Copy aria-hidden="true" width={16} height={16} />
+            <Copy aria-hidden="true" width={20} height={20} />
           )}
+          {feedback === 'copied' ? 'copied' : 'copy'}
         </button>
+        {feedback === 'selected' && (
+          <p className="font-semibold">Selected. Press Ctrl+C or ⌘C to copy.</p>
+        )}
       </div>
       <p aria-live="polite" className="sr-only">
         {feedback === 'copied' ? 'Copied' : ''}
       </p>
-      {feedback === 'selected' && (
-        <p className="mt-1 text-xs text-sc-yellow">Selected. Press Ctrl+C or ⌘C to copy.</p>
-      )}
-    </div>
+      <p className="mt-4 text-lg text-sc-fg-muted">{note}</p>
+    </>
   );
 }

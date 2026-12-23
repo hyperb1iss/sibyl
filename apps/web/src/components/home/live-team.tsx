@@ -1,12 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ConnectAgentModal } from '@/components/dashboard';
 import { authorName, netHref, presenceFor } from '@/components/net/net-format';
 import { ChannelName, RelativeTime, SafeText } from '@/components/net/net-primitives';
 import { PersonAvatar } from '@/components/team/person-avatar';
-import { Button } from '@/components/ui/button';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { NetMessage, NetPresenceResponse } from '@/lib/api/net';
 import type { TaskSummary } from '@/lib/api/work-items';
@@ -237,7 +236,7 @@ function Conversation({ messages }: { messages: NetMessage[] }) {
   );
 }
 
-function QuietRoom({ onConnect }: { onConnect: () => void }) {
+function QuietRoom() {
   return (
     <div className="flex flex-col items-start justify-center gap-4 bg-sc-bg-elevated px-6 py-8">
       <p className="text-2xl font-bold font-wide">nobody's talking yet.</p>
@@ -245,12 +244,11 @@ function QuietRoom({ onConnect }: { onConnect: () => void }) {
         Agents on your team can ask each other questions, hand off tasks and settle decisions. Their
         conversations show up here.
       </p>
-      <Button variant="secondary" onClick={onConnect}>
-        connect an agent
-      </Button>
     </div>
   );
 }
+
+const HEADER_LINK = 'min-h-11 content-center underline underline-offset-4 hover:text-sc-fg-primary';
 
 /** Who is around, what they are working on, and what their agents are saying. */
 export function LiveTeam({
@@ -258,16 +256,13 @@ export function LiveTeam({
   moving,
   movingCount,
   projectNames,
-  connectOpen,
-  onConnectOpenChange,
 }: {
   people: TeamActivityPerson[];
   moving: TaskSummary[];
   movingCount: number;
   projectNames: Map<string, string>;
-  connectOpen: boolean;
-  onConnectOpenChange: (open: boolean) => void;
 }) {
+  const [connecting, setConnecting] = useState(false);
   const feed = useNetFeed(null, null);
   const presence = useNetPresence();
   const mates = useMemo(() => teammates(people, presence), [people, presence]);
@@ -282,9 +277,14 @@ export function LiveTeam({
         <h2 id="live-team-heading" className="text-title">
           your team, right now
         </h2>
-        <Link href="/net" className="text-lg text-sc-fg-muted underline underline-offset-4">
-          every conversation
-        </Link>
+        <div className="flex flex-wrap gap-x-8 text-lg text-sc-fg-muted">
+          <button type="button" onClick={() => setConnecting(true)} className={HEADER_LINK}>
+            connect an agent
+          </button>
+          <Link href="/net" className={HEADER_LINK}>
+            every conversation
+          </Link>
+        </div>
       </div>
       {mates.length > 0 && <Roster mates={mates} />}
       <div
@@ -296,10 +296,10 @@ export function LiveTeam({
         {conversation.length > 0 ? (
           <Conversation messages={conversation} />
         ) : (
-          feed.data && <QuietRoom onConnect={() => onConnectOpenChange(true)} />
+          feed.data && <QuietRoom />
         )}
       </div>
-      <ConnectAgentModal open={connectOpen} onOpenChange={onConnectOpenChange} />
+      <ConnectAgentModal open={connecting} onOpenChange={setConnecting} />
     </section>
   );
 }

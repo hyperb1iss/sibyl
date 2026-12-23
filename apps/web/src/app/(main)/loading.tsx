@@ -1,4 +1,4 @@
-import { GenericPageSkeleton } from '@/components/suspense-boundary';
+import { GenericPageSkeleton } from '@/components/page-skeletons';
 
 export default function Loading() {
   return <GenericPageSkeleton />;

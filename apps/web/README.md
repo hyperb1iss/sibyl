@@ -20,10 +20,9 @@ moon run web:generate-types
 
 ## Features
 
-- **Dashboard:** Stats, activity, onboarding checklist
-- **Team:** Who on the team did what, and when
-- **Net:** The messages agents send each other through Sibyl
-- **Tasks:** Kanban workflow with inline editing
+- **Home:** What needs someone, who is working on what, and what the team just learned
+- **Team:** Who did what and when, the messages agents send each other, and handoffs
+- **Tasks:** A board with a column for each status, and an editable page for each task
 - **Projects & Epics:** Plan work across larger efforts
 - **Graph:** Interactive force-directed visualization
 - **Search:** Semantic search with filters
@@ -31,14 +30,14 @@ moon run web:generate-types
 - **Sources:** Documentation crawl management and document inspection
 - **Artifacts:** Reports an agent or a person published, at `/a/<artifact id>/<revision>`
 - **Settings:** Organizations, teams, API keys, security, language models, embeddings, backups,
-  audit log, system settings, and preferences
+  audit log, system health, and theme
 
 ## Stack
 
 - **Framework:** Next.js 16 (App Router)
 - **UI:** React 19, Tailwind CSS v4
 - **State:** React Query, with live updates over a WebSocket
-- **Design:** SilkCircuit, Sibyl's own design system
+- **Design:** Hex, described in [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md)
 - **Tooling:** Biome, Vitest, Storybook, TypeScript
 
 ## Key Directories
@@ -91,7 +90,7 @@ The moon tasks always serve the web app on port **3337** and read the API schema
 
 ## AI Settings
 
-The **AI Services** page under **Settings** sets the language models, embeddings and provider API
+The **AI models** page under **Settings** sets the language models, embeddings and provider API
 keys. Organization owners and admins see it in the menu, but only a server admin can read or change
 these settings. Language model settings apply to the whole server, and each job Sibyl uses a model
 for (a "surface") has its own:
@@ -108,20 +107,11 @@ each surface, which shows latency, token counts, and any error.
 
 A custom model is saved only after explicit confirmation, and the page marks it as unverified.
 
-## SilkCircuit Palette
+## Design
 
-| Token         | Use                         |
-| ------------- | --------------------------- |
-| `--sc-purple` | Primary actions, importance |
-| `--sc-cyan`   | Interactions, focus, links  |
-| `--sc-coral`  | Data, hashes, numbers       |
-| `--sc-yellow` | Warnings, attention         |
-| `--sc-green`  | Success                     |
-| `--sc-red`    | Errors                      |
-
-There are two themes, Neon (dark) and Dawn (light). The default setting, System, follows the
-operating system. See [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) for the token values, components and
-rules.
+Flat blocks of color, wide type, hexagons and square edges, in two themes: Neon (dark) and Dawn
+(light). The default setting, System, follows the operating system.
+[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) has the rules, tokens and components.
 
 ## Testing
 

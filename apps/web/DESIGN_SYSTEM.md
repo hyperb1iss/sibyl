@@ -27,10 +27,10 @@ you read its name.
 
 There are two families, and mixing them up is the most common mistake.
 
-| Family   | Use for                          | Behavior                                  |
-| -------- | -------------------------------- | ----------------------------------------- |
-| `sc-*`   | text, icons, thin marks          | tuned per theme to stay readable          |
-| `fill-*` | solid blocks with text on top    | identical in both themes, paired with ink |
+| Family   | Use for                       | Behavior                                  |
+| -------- | ----------------------------- | ----------------------------------------- |
+| `sc-*`   | text, icons, thin marks       | tuned per theme to stay readable          |
+| `fill-*` | solid blocks with text on top | identical in both themes, paired with ink |
 
 Text on a `fill-*` block is `text-fill-ink`. The one exception is `fill-slate`, which takes
 `text-fill-paper`. Never put `text-sc-*` on a fill: it changes with the theme and the fill does not.
@@ -42,12 +42,12 @@ Text on a `fill-*` block is `text-fill-ink`. The one exception is `fill-slate`, 
 
 Surfaces, from the back forward:
 
-| Token             | Role                                         |
-| ----------------- | -------------------------------------------- |
-| `sc-bg-dark`      | the page, and every gap between blocks       |
-| `sc-bg-base`      | the sidebar                                  |
-| `sc-bg-elevated`  | rows, panels, cards                          |
-| `sc-bg-highlight` | text fields                                  |
+| Token             | Role                                          |
+| ----------------- | --------------------------------------------- |
+| `sc-bg-dark`      | the page, and every gap between blocks        |
+| `sc-bg-base`      | the sidebar                                   |
+| `sc-bg-elevated`  | rows, panels, cards                           |
+| `sc-bg-highlight` | text fields                                   |
 | `sc-bg-surface`   | hover on a row, menus and other layers on top |
 
 Text is `sc-fg-primary`, or `sc-fg-muted` for what supports it. Both clear 4.5:1 on every surface in
@@ -71,19 +71,19 @@ Take these from code instead of picking a hue by hand.
 Saira for everything, Fira Code for code, commands and IDs. Saira is variable, so a heading is made
 of weight and width together.
 
-| Utility                            | Use                                            |
-| ---------------------------------- | ---------------------------------------------- |
-| `text-display`                     | the one big line at the top of a page          |
-| `text-title`                       | section headings                               |
-| `text-xl font-semibold font-wide`  | the title of a row or card                     |
-| `font-widest font-extrabold`       | big numbers                                    |
-| `text-base`, `text-lg`             | everything you read                            |
-| `text-sm`                          | supporting facts. Nothing people read is smaller |
+| Utility                           | Use                                              |
+| --------------------------------- | ------------------------------------------------ |
+| `text-display`                    | the one big line at the top of a page            |
+| `text-title`                      | section headings                                 |
+| `text-xl font-semibold font-wide` | the title of a row or card                       |
+| `font-widest font-extrabold`      | big numbers                                      |
+| `text-base`, `text-lg`            | everything you read                              |
+| `text-sm`                         | supporting facts. Nothing people read is smaller |
 
 Headings, navigation, buttons and labels are lowercase. Write them that way, or add the `lowercase`
-class where the words come from a config other places use. Never put that class on something a person
-named: Sibyl, Claude Code, Orders and a task's title keep their real casing. Sentences in running
-text use normal case. Headings inherit their color, so they work on a filled block.
+class where the words come from a config other places use. Never put that class on something a
+person named: Sibyl, Claude Code, Orders and a task's title keep their real casing. Sentences in
+running text use normal case. Headings inherit their color, so they work on a filled block.
 
 ## Hexagons
 
@@ -99,19 +99,19 @@ scatter them as decoration, and do not nest outlined ones: rings inside rings re
 
 ## Patterns to copy
 
-| When you need                       | Copy                                                     |
-| ----------------------------------- | -------------------------------------------------------- |
-| a list led by what kind of thing it is | `components/home/learned.tsx`                         |
-| a count that heads a column         | `components/tasks/kanban-board.tsx`                      |
-| a list with the item beside it      | `components/memory/memory-reader.tsx`                    |
-| one thing, set large on its color   | `components/memory/memory-article.tsx`                   |
-| something that needs a person       | `components/home/needs-you.tsx`                          |
-| people and what they are saying     | `components/home/live-team.tsx`                          |
-| an empty page that starts something | `components/home/first-run.tsx`                          |
-| tabs between pages of one section   | `components/layout/section-tabs.tsx` (from the nav config) |
+| When you need                          | Copy                                                       |
+| -------------------------------------- | ---------------------------------------------------------- |
+| a list led by what kind of thing it is | `components/home/learned.tsx`                              |
+| a count that heads a column            | `components/tasks/kanban-board.tsx`                        |
+| a list with the item beside it         | `components/memory/memory-reader.tsx`                      |
+| one thing, set large on its color      | `components/memory/memory-article.tsx`                     |
+| something that needs a person          | `components/home/needs-you.tsx`                            |
+| people and what they are saying        | `components/home/live-team.tsx`                            |
+| an empty page that starts something    | `components/home/first-run.tsx`                            |
+| tabs between pages of one section      | `components/layout/section-tabs.tsx` (from the nav config) |
 
-A row is `bg-sc-bg-elevated`, turns `bg-sc-bg-surface` on hover, and is one link or button. Selected,
-it takes the fill of its kind, or magenta when it has none.
+A row is `bg-sc-bg-elevated`, turns `bg-sc-bg-surface` on hover, and is one link or button.
+Selected, it takes the fill of its kind, or magenta when it has none.
 
 ## Interaction
 
@@ -121,8 +121,8 @@ it takes the fill of its kind, or magenta when it has none.
 - **Motion** answers an action or marks one arrival. Hover changes color in 100ms and moves nothing.
   Lists do not fade or slide in. Everything stops under `prefers-reduced-motion`.
 - **Loading** draws the shape of what is coming in `bg-sc-bg-elevated` blocks with `animate-pulse`.
-- **Errors** say what happened and what to do. **Empty states** say what will land here and offer the
-  action that starts it.
+- **Errors** say what happened and what to do. **Empty states** say what will land here and offer
+  the action that starts it.
 
 ## Themes
 

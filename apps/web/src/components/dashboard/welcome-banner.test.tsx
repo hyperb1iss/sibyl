@@ -50,7 +50,7 @@ describe('WelcomeBanner', () => {
   it('points new users at the connect flow instead of MCP setup', () => {
     render(<WelcomeBanner totalEntities={0} />);
 
-    expect(screen.getByText('Connect your tools')).toBeInTheDocument();
+    expect(screen.getByText('connect your tools')).toBeInTheDocument();
     expect(
       screen.getByText(/one line in your terminal, or hand it to your agent/i)
     ).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe('WelcomeBanner', () => {
     expect(screen.queryByText(/api keys/i)).not.toBeInTheDocument();
   });
 
-  it('reports models ready when the server says Bedrock covers every plane', () => {
+  it('asks for no model setup when the server says Bedrock covers every plane', () => {
     hooks.useSetupStatus.mockReturnValue({
       data: {
         openai_configured: false,
@@ -71,14 +71,17 @@ describe('WelcomeBanner', () => {
 
     render(<WelcomeBanner totalEntities={0} />);
 
-    expect(screen.getByText('Models ready')).toBeInTheDocument();
-    expect(screen.queryByText('Models need setup')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.queryByText('set up AI models')).not.toBeInTheDocument();
   });
 
-  it('reports models need setup when no provider is ready', () => {
+  it('asks an admin to set up models when no provider is ready', () => {
     render(<WelcomeBanner totalEntities={0} />);
 
-    expect(screen.getByText('Models need setup')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /set up AI models/ })).toHaveAttribute(
+      'href',
+      '/settings/admin/ai'
+    );
   });
 
   it('never tells a member that models need setup', () => {
@@ -86,7 +89,7 @@ describe('WelcomeBanner', () => {
 
     render(<WelcomeBanner totalEntities={0} />);
 
-    expect(screen.queryByText('Models need setup')).not.toBeInTheDocument();
+    expect(screen.queryByText('set up AI models')).not.toBeInTheDocument();
   });
 
   it('shows no model status until the server has answered', () => {
@@ -94,7 +97,36 @@ describe('WelcomeBanner', () => {
 
     render(<WelcomeBanner totalEntities={0} />);
 
-    expect(screen.queryByText('Models need setup')).not.toBeInTheDocument();
-    expect(screen.queryByText('Models ready')).not.toBeInTheDocument();
+    expect(screen.queryByText('set up AI models')).not.toBeInTheDocument();
+  });
+
+  it('counts what is left and leaves once everything is done', () => {
+    const progress = (done: boolean) => ({
+      checklist: { connected_agent: true, added_source: true, tried_search: done },
+      markConnectedAgent: vi.fn(),
+      markAddedSource: vi.fn(),
+      markTriedSearch: vi.fn(),
+    });
+    hooks.useMe.mockReturnValue({ data: { user: { is_admin: false } } });
+    hooks.useOnboardingProgress.mockReturnValue(progress(false));
+    const { rerender } = render(<WelcomeBanner totalEntities={3} />);
+
+    expect(screen.getByRole('heading', { name: 'one thing left to set up.' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /connect your tools, done/ })).toBeInTheDocument();
+
+    hooks.useOnboardingProgress.mockReturnValue(progress(true));
+    rerender(<WelcomeBanner totalEntities={3} />);
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  });
+
+  it('stays hidden after someone hides it', async () => {
+    const onDismiss = vi.fn();
+    const { user } = render(<WelcomeBanner totalEntities={3} onDismiss={onDismiss} />);
+
+    await user.click(screen.getByRole('button', { name: 'hide this' }));
+
+    expect(storage.setItem).toHaveBeenCalledWith('sibyl:welcome-banner-dismissed', 'true');
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 });

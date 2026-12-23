@@ -204,14 +204,6 @@ export interface OnboardingChecklist {
 
 // User Preferences (flexible dict stored on user)
 export interface UserPreferences {
-  theme?: 'light' | 'dark' | 'system';
-  locale?: string;
-  timezone?: string;
-  graphShowLabels?: boolean;
-  graphDefaultZoom?: number;
-  dashboardDefaultView?: 'grid' | 'list';
-  notifyOnTaskAssigned?: boolean;
-  notifyOnMention?: boolean;
   is_onboarded?: boolean; // Has user completed onboarding wizard
   onboarding_checklist?: OnboardingChecklist;
   [key: string]: unknown; // Allow additional preferences

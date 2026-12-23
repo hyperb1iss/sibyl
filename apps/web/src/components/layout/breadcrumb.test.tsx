@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { projectFilterTarget, render, screen } from '@/test/utils';
+import { projectFilterTarget, render, screen, within } from '@/test/utils';
 import { Breadcrumb, EntityBreadcrumb } from './breadcrumb';
 import { BreadcrumbProvider } from './breadcrumb-context';
 
@@ -24,10 +24,24 @@ function renderTrail(entityType: 'task' | 'epic') {
   );
 }
 
-describe('EntityBreadcrumb parent project crumb', () => {
+describe('Breadcrumb', () => {
   beforeEach(() => {
     navigationState.pathname = '/tasks/task-1';
     navigationState.searchParams = new URLSearchParams();
+  });
+
+  it('leaves out home and the page itself', () => {
+    renderTrail('task');
+
+    const trail = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(trail.getAllByRole('link').map(link => link.textContent)).toEqual(['Tasks', 'Alpha']);
+    expect(trail.queryByText('Detail')).not.toBeInTheDocument();
+  });
+
+  it('works the way back out from the path until a page names it', () => {
+    render(<Breadcrumb />);
+
+    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(['Tasks']);
   });
 
   it('scopes the task list to the parent project', () => {

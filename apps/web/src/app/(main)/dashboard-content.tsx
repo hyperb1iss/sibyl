@@ -40,7 +40,6 @@ function openWork(
 
 export function DashboardContent({ initialStats }: { initialStats?: StatsResponse }) {
   const [mounted, setMounted] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
   useEffect(() => setMounted(true), []);
 
   const { openCaptureMemory } = useCaptureMemory();
@@ -143,8 +142,6 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
         </div>
       )}
 
-      {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
-
       <div
         className={`grid items-center gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]' : ''}`}
       >
@@ -171,13 +168,13 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
         {hexes.length > 0 && recent && <MemoryHexes projects={hexes} />}
       </div>
 
+      {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
+
       <LiveTeam
         people={people}
         moving={movingTasks?.entities ?? []}
         movingCount={work?.doing ?? 0}
         projectNames={projectNames}
-        connectOpen={connectOpen}
-        onConnectOpenChange={setConnectOpen}
       />
 
       <Learned

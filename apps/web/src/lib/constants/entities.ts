@@ -105,6 +105,7 @@ const ENTITY_HUES: Record<EntityType, EntityHue> = {
 
 // Said the way a person would say it, where the type's own name is jargon.
 const ENTITY_LABELS: Record<string, string> = {
+  episode: 'learning',
   error_pattern: 'gotcha',
   procedure: 'how-to',
   claim: 'fact',

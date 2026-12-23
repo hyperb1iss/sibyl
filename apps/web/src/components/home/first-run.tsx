@@ -14,7 +14,7 @@ interface Step {
 }
 
 const PROVIDERS_STEP: Step = {
-  title: 'Configure AI providers',
+  title: 'set up AI models',
   description: 'Add an OpenAI, Anthropic or Gemini key so Sibyl can search and connect memories.',
   fill: 'bg-fill-amber',
   href: '/settings/admin/ai',
@@ -22,19 +22,19 @@ const PROVIDERS_STEP: Step = {
 
 const STEPS: Step[] = [
   {
-    title: 'Connect your tools',
+    title: 'connect your tools',
     description: 'One line in your terminal, or hand it to your agent.',
     fill: 'bg-fill-cyan',
     action: 'connect',
   },
   {
-    title: 'Add your first source',
+    title: 'add your first source',
     description: 'Point Sibyl at your docs, a wiki or a website.',
     fill: 'bg-fill-coral',
     href: '/sources',
   },
   {
-    title: 'Save your first memory',
+    title: 'save your first memory',
     description: 'Something you wish every agent on your team already knew.',
     fill: 'bg-fill-violet',
     action: 'capture',
