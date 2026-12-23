@@ -1,138 +1,98 @@
 # sibyl-core
 
-Core library for Sibyl. Domain models, graph operations, retrieval algorithms, the AI substrate, and
-tool implementations. Shared foundation for the API server and CLI.
+The library behind [Sibyl](https://github.com/hyperb1iss/sibyl), shared memory for AI coding tools.
+It has the data models, the SurrealDB knowledge graph, search, and the code that calls language
+models. The Sibyl server and command line are built on it.
 
-## Quick Reference
+**Do you need this package?** To use Sibyl, no. Follow
+[Installation](https://hyperb1iss.github.io/sibyl/guide/installation.html), which installs
+everything. To write a client for a Sibyl server, use the
+[REST API or MCP tools](https://hyperb1iss.github.io/sibyl/api/index.html). Install `sibyl-core` to
+work on Sibyl itself, or to use its graph and search code inside your own Python program.
+
+## Install
+
+Needs Python 3.13 or later.
 
 ```bash
-# Install
-uv add sibyl-core
-
-# Development
-moon run core:lint        # Ruff check
-moon run core:typecheck   # ty
-moon run core:test        # Pytest
+uv add "sibyl-core[graph,llm]"
 ```
 
-## What's Here
+The models need no extras. Other parts do:
 
-- **models/:** Domain entities (Task, Project, Epic, Source, reflection, synthesis)
-- **backends/surreal/:** SurrealDB driver, schema, and per-table operations
-- **retrieval/:** Native context-pack retrieval, query planning, refinement, reranking, hybrid
-  retrieval, fusion, dedup
-- **memory_pipeline/:** Canonical memory-pipeline contracts and policies (capture, lifecycle,
-  quality, retrieval)
-- **projection/:** Projection helpers for native memory graph enrichment
-- **audit/:** Audit event helpers shared by Sibyl runtimes
-- **ai/:** Native LLM substrate, model registry, providers, validation
-- **embeddings/:** Embedding provider clients
-- **services/:** Memory loop, reflection, synthesis, autonomy, source adapters, and the
-  `EntityManager` / `RelationshipManager` graph managers
-- **tools/:** MCP tool implementations
-- **tasks/:** Workflow engine and dependency resolution
-- **migrate/:** Migration archive merge and rewrite logic
-- **auth/:** JWT primitives and password hashing
-
-## Structure
-
-```
-src/sibyl_core/
-├── models/
-│   ├── entities.py       # Entity, EntityType, base classes
-│   ├── tasks.py          # Task, Project, Epic, Milestone
-│   ├── sources.py        # Source, Document
-│   ├── context.py        # Context-pack models
-│   ├── reflection.py     # Reflection candidate models
-│   └── synthesis.py      # Synthesis plan and artifact models
-├── backends/surreal/     # Driver, schema, table operations
-├── retrieval/            # Native context retrieval, fusion (RRF), dedup
-│   ├── query_planning.py # Structured query planning for the accurate retrieval lane
-│   ├── refinement.py     # Deterministic feedback queries for iterative retrieval
-│   ├── reranking.py      # Cross-encoder reranking of query-document pairs
-│   ├── hybrid.py         # Hybrid retrieval combining vector search and graph traversal
-│   └── operational_evidence.py # Composition of raw and distilled operational evidence
-├── memory_pipeline/      # Memory-pipeline contracts: capture, lifecycle, quality, retrieval
-├── projection/           # Projection helpers for native memory graph enrichment
-├── audit/                # Audit event helpers shared by runtimes
-├── ai/
-│   ├── registry.py       # Curated LLM/embedding model registry
-│   ├── providers.py      # PydanticAI provider model factory
-│   ├── clients.py        # Scoped agent caching
-│   └── llm/              # Extractor, Generator, config sources
-├── embeddings/           # Embedding provider clients
-├── services/
-│   ├── graph.py          # EntityManager, RelationshipManager
-│   ├── graph_client.py   # SurrealGraphClient driver wrapper
-│   └── ...               # Memory loop, reflection, synthesis, source adapters
-├── tools/                # MCP tool implementations
-└── tasks/                # Workflow state machine, dependency resolution
-```
+| Extra        | Needed for                                                       |
+| ------------ | ---------------------------------------------------------------- |
+| `graph`      | The SurrealDB knowledge graph                                    |
+| `llm`        | Calling language models (`sibyl_core.ai`), and OpenAI embeddings |
+| `embeddings` | Gemini embeddings                                                |
+| `bedrock`    | Claude and Cohere embeddings on Amazon Bedrock                   |
+| `reranking`  | Models that run on your machine, for reranking and embeddings    |
+| `graphrag`   | Finding clusters of related entities                             |
+| `s3`         | Keeping backups and validation receipts in Amazon S3             |
 
 ## Usage
 
 ### Models
 
 ```python
-from sibyl_core.models import (
-    Entity,
-    EntityType,
-    Task,
-    TaskStatus,
-    Project,
-    Epic,
-)
+from sibyl_core.models import Task, TaskStatus
 
 task = Task(
-    name="Implement OAuth",
-    content="Add Google and GitHub OAuth",
-    project_id="proj_abc",
+    id="task_oauth",
+    title="Implement OAuth",
+    description="Add Google and GitHub sign-in",
+    project_id="project_abc",
     status=TaskStatus.TODO,
 )
 ```
 
 ### Graph Client
 
+Every organization has its own database namespace, so every call names the organization with
+`group_id`. Leave it out, and you read and write the wrong one.
+
 ```python
+from sibyl_core.models import Entity, EntityType
 from sibyl_core.services import get_graph_client
 from sibyl_core.services.graph import EntityManager
 
 client = await get_graph_client(group_id=str(org_id))
 manager = EntityManager(client, group_id=str(org_id))
 
-# CRUD
-await manager.create(entity)
-# Retrieval uses search or list_by_type rather than direct ID lookup
-results = await manager.search(query="authentication patterns", limit=20)
+pattern = Entity(
+    id="pattern_pool",
+    entity_type=EntityType.PATTERN,
+    name="Connection pooling",
+    content="Open the pool once at startup and share it.",
+)
+
+await manager.create(pattern)  # Stores it, with an embedding for search by meaning
+await manager.create_direct(pattern)  # Stores it without one, so no provider is called
+
+entity = await manager.get("pattern_pool")
+results = await manager.search(query="database connections", limit=20)
+for entity, score in results:
+    print(score, entity.name)
 ```
 
-### Write Concurrency
-
-Each org gets a dedicated, connection-pooled client scoped to its namespace
-(`get_graph_client(group_id=...)`). The pool hands out independent sockets, so queries within an org
-run concurrently. Embedded URLs are clamped to a single connection, because the embedded engine
-misses write-write conflicts.
-
-```python
-# Direct write, no embedding call
-await manager.create_direct(entity)
-
-# Direct write that also generates the native embedding
-await manager.create(entity)
-```
+The client is a pool of connections, so queries for one organization can run at the same time. The
+built-in database (a `surrealkv://` or `memory://` URL) gets a single connection, because it does
+not detect two writes that conflict.
 
 ### Task Workflow
 
 ```python
 from sibyl_core.tasks import TaskManager
 
-manager = TaskManager(entity_manager, relationship_manager)
-await manager.create_task_with_knowledge_links(task)
-await manager.find_similar_tasks(task)
-await manager.estimate_task_effort(task)
+tasks = TaskManager(entity_manager, relationship_manager)
+await tasks.create_task_with_knowledge_links(task)
+similar = await tasks.find_similar_tasks(task)
+estimate = await tasks.estimate_task_effort(task)
 ```
 
 ### AI Substrate
+
+`Extractor` returns structured data. `Generator` returns text.
 
 ```python
 from pydantic import BaseModel
@@ -146,180 +106,162 @@ class ExtractedFact(BaseModel):
 
 
 extractor = Extractor(ExtractedFact, surface=LLMSurface.CRAWLER)
-fact = await extractor.extract("Extract one fact from this document chunk.")
+fact = await extractor.extract("Extract one fact from this passage: ...")
 
 generator = Generator(surface=LLMSurface.SYNTHESIS)
-draft = await generator.generate("Summarize this context pack.", max_tokens=512)
+draft = await generator.generate("Summarize these notes: ...", max_tokens=512)
 ```
 
-The substrate uses PydanticAI under `sibyl_core.ai`, with provider API keys passed through provider
-objects rather than mutating `os.environ`. `Extractor[T]` handles structured output and classified
-LLM errors. `Generator` handles text generation and streaming. Surface-specific config is resolved
-through an `LLMConfigSource` so the API can supply database-backed settings while core stays pure.
+A **surface** is a kind of work: `crawler`, `memory`, `synthesis`, or `default`. Each can have its
+own model.
 
 ## Entity Types
 
-Sibyl models 33 entity types so memory stays structured. The registry lives in `models/entities.py`
-and covers, among others:
+An entity is one record in the graph. There are 34 types, defined in
+[`models/entities.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/models/entities.py).
+[Entity Types](https://hyperb1iss.github.io/sibyl/guide/entity-types.html) explains when to use
+each.
 
 - **Work:** `task`, `epic`, `project`, `milestone`, `team`
 - **Knowledge:** `pattern`, `episode`, `procedure`, `rule`, `guide`, `template`, `error_pattern`,
   `tool`, `language`, `topic`
-- **Memory:** `decision`, `plan`, `idea`, `claim`, `artifact`, `session`, `note`, `preference`
-- **People & places:** `person`, `place`, `event`
-- **Sources:** `source`, `document`, `domain`, `community`, `knowledge_source`, `config_file`,
-  `slash_command`
+- **Memory:** `decision`, `plan`, `idea`, `claim`, `artifact`, `session`, `note`, `preference`,
+  `domain`
+- **People and places:** `person`, `place`, `event`
+- **Sources:** `source`, `document`, `passage`, `knowledge_source`, `config_file`, `slash_command`
+- **Made by Sibyl:** `community`, a cluster of related entities
 
 ## Relationship Types
 
-```python
-from sibyl_core.models import RelationshipType
-
-# Knowledge
-RelationshipType.APPLIES_TO, REQUIRES, CONFLICTS_WITH, SUPERSEDES
-
-# Task
-RelationshipType.BELONGS_TO, DEPENDS_ON, BLOCKS, REFERENCES
-```
+`RelationshipType` lists the links between entities, such as `BELONGS_TO`, `DEPENDS_ON`, and
+`DERIVED_FROM`. Sibyl makes most of them itself.
 
 ### Predicates a writing agent can declare
 
-Most relationship types are minted by the system. Five are declarable by the agent doing the write,
-on the `related_to` channel of `add()`, the MCP `add` and `remember` tools, and `POST /entities`.
-Prefix a target id with the predicate: `related_to=["supersedes:ep_0a1b"]`. The memory being
-written is always the subject, so that entry reads "this new memory supersedes `ep_0a1b`" and mints
-`new -SUPERSEDES-> ep_0a1b`, which is the direction graph expansion walks.
+Whoever saves a memory can declare five kinds of link. Put the word before the ID, in `related_to`:
 
-| Declaration    | Edge          | Reads as                                       |
-| -------------- | ------------- | ---------------------------------------------- |
-| `supersedes:`  | `SUPERSEDES`  | replaces the target; the target is now stale   |
-| `contradicts:` | `CONTRADICTS` | asserts the opposite of the target             |
-| `requires:`    | `REQUIRES`    | depends on the target being true or done first |
-| `supports:`    | `SUPPORTS`    | is evidence for the target's claim or decision |
-| `decides:`     | `DECIDES`     | settles the question the target raises         |
+```python
+related_to = ["supersedes:decision_0a1b"]
+```
 
-A bare id still creates an untyped `RELATED_TO` edge, and any prefix outside this closed set is read
-as part of the id rather than rejected. Full semantics, direction rationale, and the rejected
-candidates live in `sibyl_core/models/relations.py`.
+The new memory comes first in the sentence, so this reads "the new memory supersedes
+`decision_0a1b`".
+
+| Declaration    | Link          | Meaning                                         |
+| -------------- | ------------- | ----------------------------------------------- |
+| `supersedes:`  | `SUPERSEDES`  | Replaces the target, which is now out of date   |
+| `contradicts:` | `CONTRADICTS` | Says the opposite of the target                 |
+| `requires:`    | `REQUIRES`    | Depends on the target being true, or done first |
+| `supports:`    | `SUPPORTS`    | Is evidence for the target                      |
+| `decides:`     | `DECIDES`     | Settles the question the target raises          |
+
+An ID alone makes a plain `RELATED_TO` link. Any other word is read as part of the ID, without an
+error. The same declarations work in the MCP `add` and `remember` tools and in `POST /api/entities`.
+[`models/relations.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/models/relations.py)
+explains why these five.
 
 ## Configuration
 
+Settings come from environment variables that start with `SIBYL_`:
+
 ```bash
-SIBYL_LLM_PROVIDER=anthropic          # anthropic | bedrock | openai | gemini
+# Where data is stored. Without a URL or a directory, it stays in memory
+# and is lost when the program ends.
+SIBYL_SURREAL_URL=ws://127.0.0.1:8000/rpc
+SIBYL_SURREAL_USERNAME=root
+SIBYL_SURREAL_PASSWORD=...
+# SIBYL_SURREAL_DATA_DIR=/path/to/data   # Built-in database, instead of a URL
+
+# Language model
+SIBYL_LLM_PROVIDER=anthropic             # anthropic, openai, gemini, or bedrock
 SIBYL_LLM_MODEL=claude-haiku-5-5
-SIBYL_LLM_TEMPERATURE=0
-SIBYL_LLM_MAX_TOKENS=2048
+SIBYL_ANTHROPIC_API_KEY=...
 
-# Per-attempt read timeout. A shared value wins over every surface default, so
-# setting this also shortens the memory surface, which waits 600s by default
-# because consolidation sends a whole cohort in one non-streaming request.
-SIBYL_LLM_TIMEOUT_SECONDS=60
-SIBYL_LLM_MEMORY_TIMEOUT_SECONDS=600
-
-# Surface-specific values override shared LLM values.
-SIBYL_LLM_CRAWLER_PROVIDER=gemini
-SIBYL_LLM_CRAWLER_MODEL=gemini-3-5-flash-lite
-SIBYL_LLM_SYNTHESIS_PROVIDER=anthropic
+# A different model for one surface
 SIBYL_LLM_SYNTHESIS_MODEL=claude-sonnet-5-5
 
-SIBYL_ANTHROPIC_API_KEY=...           # LLM provider key
-SIBYL_OPENAI_API_KEY=sk-...           # LLM or embedding provider key
-SIBYL_GEMINI_API_KEY=...              # LLM or embedding provider key
-
-SIBYL_EMBEDDING_PROVIDER=openai       # openai | gemini | bedrock
-SIBYL_EMBEDDING_MODEL=text-embedding-3-small
-SIBYL_EMBEDDING_DIMENSIONS=1536
-SIBYL_GRAPH_EMBEDDING_PROVIDER=openai
+# Embeddings for the graph
+SIBYL_GRAPH_EMBEDDING_PROVIDER=openai    # openai, gemini, bedrock, or local
 SIBYL_GRAPH_EMBEDDING_MODEL=text-embedding-3-small
 SIBYL_GRAPH_EMBEDDING_DIMENSIONS=1024
-
-# Amazon Bedrock: Claude and Cohere Embed v4 with no API key. Install
-# sibyl-core[bedrock]; requests sign with the default AWS credential chain.
-SIBYL_BEDROCK_REGION=us-west-2        # falls back to AWS_REGION
-SIBYL_BEDROCK_INFERENCE_SCOPE=us      # us | global | regional
+SIBYL_OPENAI_API_KEY=...
 ```
 
-LLM settings are instance-wide. Environment variables win over database settings and mark individual
-fields as locked. On `bedrock`, configure Claude models by alias; the inference scope picks the
-Bedrock profile ID.
+A model call waits 60 seconds for an answer, or 600 on the `memory` surface, which sends large
+requests. `SIBYL_LLM_TIMEOUT_SECONDS` replaces both. If you set it, also set
+`SIBYL_LLM_MEMORY_TIMEOUT_SECONDS` to keep the longer wait there.
 
-Gemini keys can also come from `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Changing embedding provider,
-model, or dimensions requires re-embedding existing graph and document vectors before comparing old
-and new search results.
+[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists every
+setting, and says what to do before you change an embedding model.
 
-To add a first-class LLM provider, add a provider factory branch in `sibyl_core.ai.providers`, add
-registry entries in `sibyl_core.ai.registry`, extend `LLMProviderName` and the API DTOs, and add a
-live probe to `scripts/llm/verify_registry.py`.
+## Structure
 
-## Key Patterns
-
-**Multi-tenancy:** Every operation requires org context.
-
-```python
-manager = EntityManager(client, group_id=str(org.id))
+```
+src/sibyl_core/
+├── models/            # Entities, tasks, projects, context packs, synthesis
+├── services/          # Graph managers, memory, reflection, synthesis
+├── retrieval/         # Search, ranking, and context packs
+├── tools/             # What the MCP tools do
+├── tasks/             # Task workflow, estimates, dependencies, consolidation
+├── ai/                # Language models: registry, providers, Extractor, Generator
+├── embeddings/        # Embedding providers
+├── backends/surreal/  # SurrealDB connection and schema
+├── memory_pipeline/   # Rules shared by saving and retrieving memories
+├── projection/        # Builds graph entities from raw memories
+├── auth/              # Tokens, password hashing, and who may read a memory
+├── migrate/           # Migration archives
+├── export/            # Writes memories to files
+├── evals/             # Retrieval benchmarks
+└── audit/             # Audit events
 ```
 
-**Node shapes:** Native retrieval queries direct Surreal records, typed by `entity_type`.
+## Development
 
-```surql
-SELECT * FROM entity WHERE entity_type = $type;
-```
-
-**Creation paths:** both write directly; `create` also generates the embedding.
-
-```python
-await manager.create_direct(entity)  # Direct write, no embedding call
-await manager.create(entity)  # Direct write plus native embedding
-```
-
-## Testing
+From a checkout of the repository, with [moon](https://moonrepo.dev):
 
 ```bash
-# With mock LLM (fast, deterministic)
-SIBYL_MOCK_LLM=true uv run pytest tests/
-
-# Retrieval benchmark suite
-moon run core:bench-retrieval
-
-# Live read-only search benchmark against a running stack
-moon run core:bench-live
-
-# Live context-pack smoke benchmark
-moon run core:bench-context
+moon run core:test        # Tests
+moon run core:lint        # Lint
+moon run core:typecheck   # Type check
 ```
 
-`core:bench-live` probes the real `/api/search` path with CLI auth. `core:bench-context` probes
-`/api/context/pack`. Both benchmarks are read-only. Saved reports can be compared with
-`uv run python benchmarks/compare_eval_reports.py <baseline.json> <candidate.json>`.
+Set `SIBYL_MOCK_LLM=true` to replace the embedding provider with a fake one that needs no key.
+
+These measure search quality. The last two only read, and need a running server:
+
+```bash
+moon run core:bench-retrieval   # On fixed test data
+moon run core:bench-live        # Search on your server
+moon run core:bench-context     # Context packs on your server
+```
+
+**Adding a language model provider.** Add it to `sibyl_core.ai.providers`, `sibyl_core.ai.registry`,
+and `LLMProviderName`, then to the server's settings schemas, and add a live check to
+`scripts/llm/verify_registry.py`.
 
 ### Completed Validation Receipt Recovery
 
-Validation writes an encrypted completed-result receipt before committing its
-result to SurrealDB. Set `SIBYL_VALIDATION_RECEIPT_DIR` to persistent private
-storage (default: `~/.sibyl/validation-receipts`), or set
-`SIBYL_VALIDATION_RECEIPT_URL=s3://bucket[/prefix][?region=name]` to keep
-receipts in Amazon S3 so API and worker need no shared volume (install
-`sibyl-core[s3]`; the server ships it). Quickstart shares its existing
-server-state volume between API and worker; production Compose mounts a shared
-receipt volume. Helm deployments set `backend.validationReceipts.url`, or
-provision a claim and set `backend.validationReceipts.existingClaim`; use
-ReadWriteMany storage when claim replicas run on different nodes. Keep the same
-directory or bucket available after process or container restart. A different
-replica without that storage refuses incomplete replay and cannot recover the
-receipt.
+When a model finishes checking a memory, Sibyl writes the result to an encrypted file, called a
+validation receipt, before it saves it to the database. If the database is down at that moment, the
+result is recovered from the receipt, and the model is not called and paid for a second time.
 
-Each receipt is encrypted with a per-execution key stored in the private content
-ledger. Source purge erases the key in the existing purge transaction. Recovery
-requires the original canonical request and current authorization, preserves
-terminal history, and runs the existing source/publication fences. Recovery never
-calls the model again. Receipts are removed only after database result retention.
-Back up the journal together with the content database when pending receipts must
-survive host loss; a database-only backup cannot recover a pending local receipt.
+Receipts go to `~/.sibyl/validation-receipts`. Set `SIBYL_VALIDATION_RECEIPT_DIR` to another
+directory, or `SIBYL_VALIDATION_RECEIPT_URL` to an S3 location. For anyone running a server:
 
-The readiness probe checks journal write access before dispatch; for S3 it also
-proves create-only writes, privacy, and that a missing receipt reads as absent.
-If the journal
-fails after a provider returns, database result persistence can still preserve the
-receipt. Simultaneous loss of both stores, or a crash between provider completion
-and receipt fsync, leaves the pre-dispatch physical attempt explicitly unknown.
-The system does not report that interval as zero cost or automatically redispatch.
+- Every API and worker process must see the same receipts, also after a restart. A process that
+  cannot find a receipt refuses to repeat the work.
+- Back up receipts together with the database. The key for each receipt is in the database, so one
+  is useless without the other.
+- A receipt is deleted once the database has the result. If the source memory is purged, its key is
+  erased, and the receipt can no longer be read.
+- If the process stops after the model answers and before the receipt is written, or both stores are
+  lost, Sibyl records the outcome and cost as unknown. It does not call the model again by itself.
+
+[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) has the
+settings, and the
+[Helm chart page](https://hyperb1iss.github.io/sibyl/deployment/helm-chart.html#durable-validation-receipts)
+has the Kubernetes and S3 setup.
+
+## License
+
+[Apache 2.0](https://github.com/hyperb1iss/sibyl/blob/main/LICENSE)

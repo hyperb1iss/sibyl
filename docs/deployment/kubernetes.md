@@ -1,13 +1,16 @@
 # Production Kubernetes Deployment
 
 Deploy Sibyl to a production Kubernetes cluster using Helm.
+[Installing Sibyl](../admin/installing.md) adds single sign-on and first-owner setup, and the
+[Helm chart reference](helm-chart.md) covers every value.
 
 ## Prerequisites
 
-- Kubernetes cluster (1.27+)
-- kubectl configured for your cluster
-- Helm 3.x
-- **SurrealDB** instance (in-cluster StatefulSet, Surreal Cloud, or another external host)
+- A Kubernetes cluster. The `sibyl-surrealdb` chart needs 1.29 or later.
+- `kubectl` configured for your cluster
+- Helm 3
+- A **SurrealDB** 4.0.1 server, from the `sibyl-surrealdb` chart or one you run elsewhere
+- Valkey or Redis, for the multi-replica setup on this page
 
 ## Architecture Overview
 
@@ -16,7 +19,7 @@ Deploy Sibyl to a production Kubernetes cluster using Helm.
 |                                                                              |
 |  +------------------+     +------------------+     +------------------+      |
 |  |  Ingress/Gateway |     |    Backend (n)   |     |   Frontend (n)   |      |
-|  |  (Kong/Nginx)    |---->|    HPA: 2-10     |     |   HPA: 2-10      |      |
+|  |                  |---->|    HPA: 2-10     |     |   HPA: 2-10      |      |
 |  +------------------+     +--------+---------+     +------------------+      |
 |                                    |                                         |
 |                          +---------+--------+                                |
@@ -38,17 +41,18 @@ options.
 
 ## Quick Start
 
-Provision the `sibyl-validation-receipts` persistent claim before installation. API and worker share
-it, along with the organization backup archives kept in its `backups` directory; multi-node replicas
-require ReadWriteMany storage. With receipts in S3, give archives a bucket prefix
-(`backend.backupArchives.url`) or a claim of their own; see
-[Backup Archives](helm-chart.md#backup-archives).
+Before installing, create the `sibyl-validation-receipts` persistent claim. The API and the worker
+both mount it. It holds validation receipts (encrypted copies of finished model results, kept until
+the database has them) and, in its `backups` directory, the organization backup archives. Replicas
+on more than one node need ReadWriteMany storage. To keep receipts in S3 instead, see
+[Durable Validation Receipts](helm-chart.md#durable-validation-receipts), and give backup archives a
+bucket prefix or a claim of their own ([Backup Archives](helm-chart.md#backup-archives)).
 
 ```bash
 # Add namespace
 kubectl create namespace sibyl
 
-# Create secrets (Surreal default)
+# Create secrets
 kubectl create secret generic sibyl-secrets -n sibyl \
   --from-literal=SIBYL_JWT_SECRET=$(openssl rand -hex 32) \
   --from-literal=SIBYL_SETTINGS_KEY=$(openssl rand -base64 32 | tr '+/' '-_') \
@@ -57,6 +61,9 @@ kubectl create secret generic sibyl-secrets -n sibyl \
 
 kubectl create secret generic sibyl-surreal -n sibyl \
   --from-literal=password=<your-surreal-password>
+
+kubectl create secret generic sibyl-redis -n sibyl \
+  --from-literal=password=<your-valkey-password>
 
 # Install with Helm from the published repository
 helm repo add sibyl https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages
@@ -70,12 +77,18 @@ helm upgrade --install sibyl sibyl/sibyl \
 Installing from a source checkout works the same way with the local chart path: replace
 `sibyl/sibyl` with `./charts/sibyl`.
 
+`SIBYL_JWT_SECRET` and `SIBYL_SETTINGS_KEY` are required: without either key in the Secret, the pods
+do not start. Keep a copy of `SIBYL_SETTINGS_KEY` somewhere safe. Provider keys saved in the web app
+are encrypted with it and cannot be read without it.
+
 ## Values Configuration
 
-Create a `values-production.yaml` (Surreal default):
+Create a `values-production.yaml`:
 
 ```yaml
-# Coordination mode
+publicUrl: "https://sibyl.example.com"
+
+# Redis coordination: needed for more than one backend pod or a separate worker
 coordinationBackend: "redis"
 
 backend:
@@ -120,7 +133,6 @@ backend:
     SIBYL_SERVER_HOST: "0.0.0.0"
     SIBYL_SERVER_PORT: "3334"
     SIBYL_ENVIRONMENT: "production"
-    SIBYL_PUBLIC_URL: "https://sibyl.example.com"
     SIBYL_LLM_PROVIDER: "anthropic"
     SIBYL_LLM_MODEL: "claude-haiku-5-5"
 
@@ -196,6 +208,25 @@ ingress:
         - path: /mcp
           pathType: Prefix
           service: backend
+        # Sign-in for MCP clients that use OAuth.
+        - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
+          service: backend
         - path: /
           pathType: Prefix
           service: frontend
@@ -209,28 +240,31 @@ ingress:
       - secretName: sibyl-tls
         hosts:
           - sibyl.example.com
-  # Gateway API HTTPRoute (Kong and similar): enable this instead of classic.
+  # Gateway API HTTPRoute: enable this instead of classic.
   gatewayApi:
     enabled: false
     parentRefs:
-      - name: production-gateway
-        namespace: kong
+      - name: shared-gateway
+        namespace: gateway-system
 ```
 
 ## Database Setup
 
-### SurrealDB Requirements (default)
+### SurrealDB Requirements
 
 - SurrealDB 4.0.1 (`surrealdb/surrealdb:v4.0.1`), the one server release Sibyl supports. Pin that
   tag for production instead of floating on `latest`.
-- A single SurrealDB pod on a SurrealKV-backed PVC (`surrealkv:/data/db`)
-- Root credentials set at start (`--user` / `--pass`)
-- Persistence and backups live in the selected SurrealDB storage engine
+- A single SurrealDB pod with its store on a persistent volume (`surrealkv:/data/db`)
+- A root user, set when the server first starts (`--user` / `--pass`, or `SURREAL_USER` /
+  `SURREAL_PASS`)
+- Backups you set up yourself: see [Backup and Restore](../admin/backup-restore.md)
 
-The `charts/surrealdb` wrapper runs that shape: one pod, `Recreate` rollouts, a PVC the kubelet
-hands to the image's 65532 group (`fsGroup: 65532`), readiness on `/ready`, and a liveness delay
-that covers the one start that converts a 3.x store. Moving a store a 3.x server wrote is a one-way
-conversion; follow the [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#helm) runbook.
+The `sibyl-surrealdb` chart (`charts/surrealdb` in a checkout) runs that setup: one pod, `Recreate`
+rollouts, a PVC the kubelet hands to the image's 65532 group (`fsGroup: 65532`), readiness on
+`/ready`, and a liveness delay that covers the one start that converts a 3.x store. It does not
+create a root password; see [SurrealDB Values](../admin/installing.md#surrealdb-values). Moving a
+store a 3.x server wrote is a one-way conversion; follow the
+[SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#helm) runbook.
 
 The standard 4.0 image has no TiKV engine and refuses `tikv://` ("not enabled in this build"), so a
 replicated SurrealDB needs the separate TiKV build of the server, which Sibyl does not test. Either
@@ -244,8 +278,9 @@ own rules and are not meant for a cluster (see
 
 ### Coordination Requirements
 
-Set `coordinationBackend: "redis"` when running multiple backend or worker replicas. Use Valkey or
-Redis for arq jobs, distributed locks, WebSocket pub/sub, and shared rate limits.
+Set `coordinationBackend: "redis"` when you run more than one backend pod or a separate worker.
+Valkey or Redis then carries background jobs, distributed locks, live updates between replicas, and
+shared rate limits.
 
 ## Secrets Management
 
@@ -255,6 +290,7 @@ Redis for arq jobs, distributed locks, WebSocket pub/sub, and shared rate limits
 # Create from literal values
 kubectl create secret generic sibyl-secrets -n sibyl \
   --from-literal=SIBYL_JWT_SECRET=$(openssl rand -hex 32) \
+  --from-literal=SIBYL_SETTINGS_KEY=$(openssl rand -base64 32 | tr '+/' '-_') \
   --from-literal=SIBYL_OPENAI_API_KEY=sk-... \
   --from-literal=SIBYL_ANTHROPIC_API_KEY=sk-ant-...
 ```
@@ -282,6 +318,9 @@ spec:
     - secretKey: SIBYL_JWT_SECRET
       remoteRef:
         key: sibyl/jwt-secret
+    - secretKey: SIBYL_SETTINGS_KEY
+      remoteRef:
+        key: sibyl/settings-key
     - secretKey: SIBYL_OPENAI_API_KEY
       remoteRef:
         key: sibyl/openai-key
@@ -297,8 +336,8 @@ kubectl apply -f sibyl-secrets-sealed.yaml
 
 ## Schema Bootstrap
 
-Sibyl bootstraps SurrealDB schema inline at startup. The Helm chart runs no pre-upgrade migration
-hook.
+The backend creates and migrates the SurrealDB schemas when it starts. The chart runs no separate
+migration job.
 
 ## Ingress Configuration
 
@@ -310,9 +349,9 @@ hand-written forms if you prefer to manage routing outside the chart.
 ### Client Addresses Behind the Ingress
 
 Every request the backend receives comes from an ingress controller or Gateway pod, so on its own
-the backend sees one address for all users. The five-per-minute login limit is keyed on that
-address, which means the sixth sign-in in a minute from anyone locks everyone out. Tell the backend
-which proxies to believe and it reads the real client from `X-Forwarded-For` instead:
+the backend sees one address for all users. The limit of five sign-ins per minute counts per
+address, so the sixth sign-in in a minute from anyone locks everyone out. Tell the backend which
+proxies to believe, and it reads the real client from `X-Forwarded-For` instead:
 
 ```yaml
 backend:
@@ -320,49 +359,15 @@ backend:
   forwardedAllowIps: "10.250.0.0/28"
 ```
 
-**Every trusted address must be a proxy, never something that could be a client.** A trusted peer
-can name any client address, and an ingress that appends to `X-Forwarded-For` rather than replacing
-it (Envoy-based gateways, AWS ALB, and nginx's `$proxy_add_x_forwarded_for` all do) hands the same
-power to anyone who calls through it from a trusted address: the ingress appends the caller's own
-address, the backend skips it as trusted, and the caller's forged entry wins. A NetworkPolicy cannot
-close that path, because the request really does arrive from the controller. So do not trust the
-cluster pod CIDR, node ranges, or the VPC CIDR; each of them holds clients.
+**Every trusted address must be a proxy, never something that could be a client.** A client inside a
+trusted range can claim any address, which defeats the rate limits and the break-glass allowlist. So
+do not trust the cluster pod CIDR, node ranges, or the VPC CIDR.
 
-**Recommended setup:**
+[Trusted Proxies](./helm-chart.md#trusted-proxies) in the Helm chart reference explains how to give
+the controller a range of its own, what to do with a load balancer in front of it, and how to check
+the result. Read it before you set the value.
 
-- Give the controller pods addresses nothing else draws from (a CNI IP pool selected by the
-  controller's namespace, or a node pool reserved for the controller with its own pod range) and
-  trust only that range. `kubectl get pods -n <controller-namespace> -o wide` shows the addresses it
-  has to cover.
-- Configure the controller to replace `X-Forwarded-For` from untrusted peers rather than append to
-  it. ingress-nginx does by default, as long as `use-forwarded-headers` and
-  `compute-full-forwarded-for` stay off.
-- Set `networkPolicy.enabled: true` with a `networkPolicy.ingress.from` that selects the
-  controller's namespace, so nothing can reach the backend directly.
-
-The backend walks `X-Forwarded-For` from the right and stops at the first address it does not trust.
-Handle any hop in front of the controller at the controller, not in the backend's list:
-
-- A cloud L7 load balancer in front of the controller: have the controller trust only the load
-  balancer's dedicated subnets and resolve the client itself (in ingress-nginx,
-  `use-forwarded-headers: true` with `proxy-real-ip-cidr` limited to them, since it defaults to
-  `0.0.0.0/0`), so the backend still receives one resolved address. Do not add the VPC CIDR to
-  `forwardedAllowIps`.
-- An L4 load balancer or `externalTrafficPolicy: Cluster`, where traffic reaches the controller from
-  node addresses: do not add the node range, because the entry to its left is one the client wrote.
-  Set `externalTrafficPolicy: Local` on the controller's Service, or enable PROXY protocol, so the
-  controller sees real client addresses.
-
-Trusting a range lets anything inside it choose its client address, which also decides the
-break-glass allowlist, so list the controller and nothing else, and keep `/api` and `/mcp` routed
-straight to the backend service (the Next.js frontend passes a client's own `X-Forwarded-For`
-through untouched). After an upgrade, sign in and check that the backend's `request` log lines
-(`kubectl logs -n sibyl deploy/sibyl-backend`) carry your own address in `client`, not a controller
-pod's. The [Helm reference](./helm-chart.md#trusted-proxies) covers the value's forms and the `"*"`
-escape hatch, and the [environment reference](./environment.md#trusted-proxies) explains how the
-address resolves.
-
-### Kong Gateway (standalone HTTPRoute)
+### Gateway API (standalone HTTPRoute)
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -372,8 +377,8 @@ metadata:
   namespace: sibyl
 spec:
   parentRefs:
-    - name: production-gateway
-      namespace: kong
+    - name: shared-gateway
+      namespace: gateway-system
   hostnames:
     - sibyl.example.com
   rules:
@@ -384,6 +389,25 @@ spec:
         - path:
             type: PathPrefix
             value: /mcp
+        # Sign-in for MCP clients that use OAuth.
+        - path:
+            type: PathPrefix
+            value: /_oauth
+        - path:
+            type: PathPrefix
+            value: /authorize
+        - path:
+            type: PathPrefix
+            value: /token
+        - path:
+            type: PathPrefix
+            value: /register
+        - path:
+            type: PathPrefix
+            value: /.well-known/oauth-authorization-server
+        - path:
+            type: PathPrefix
+            value: /.well-known/oauth-protected-resource
       backendRefs:
         - name: sibyl-backend
           port: 3334
@@ -432,6 +456,49 @@ spec:
                 name: sibyl-backend
                 port:
                   number: 3334
+          # Sign-in for MCP clients that use OAuth.
+          - path: /_oauth
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
+          - path: /authorize
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
+          - path: /token
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
+          - path: /register
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
+          - path: /.well-known/oauth-authorization-server
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
+          - path: /.well-known/oauth-protected-resource
+            pathType: Prefix
+            backend:
+              service:
+                name: sibyl-backend
+                port:
+                  number: 3334
           - path: /
             pathType: Prefix
             backend:
@@ -443,28 +510,16 @@ spec:
 
 ## Health Checks
 
-The chart configures liveness and readiness probes:
+The chart sets three probes on the backend:
 
-```yaml
-backend:
-  livenessProbe:
-    httpGet:
-      path: /api/health
-      port: http
-    initialDelaySeconds: 10
-    periodSeconds: 30
+- **Startup** (`/api/health`): allows ten minutes for schema migrations before the other probes
+  count.
+- **Readiness** (`/api/health/ready`): answers `503` when SurrealDB, the coordination backend, or
+  the schemas are not ready, so Kubernetes stops sending the pod traffic until they are.
+- **Liveness** (`/api/health`): shows only that the process is up.
 
-  readinessProbe:
-    httpGet:
-      path: /api/health/ready
-      port: http
-    initialDelaySeconds: 5
-    periodSeconds: 10
-```
-
-The readiness probe targets `/api/health/ready`, the deep readiness endpoint that returns `503` when
-SurrealDB is unreachable so the pod is pulled from service until it can serve. Liveness stays on
-`/api/health`.
+See [Health Probes](./helm-chart.md#health-probes) for the values and
+[Monitoring](./monitoring.md#health-check-endpoints) for what each endpoint returns.
 
 ## IPv6-Only Clusters
 
@@ -504,31 +559,25 @@ and `backend.forwardedAllowIps` takes the ingress pods' IPv6 range in place of a
 kubectl scale deployment sibyl-backend -n sibyl --replicas=5
 ```
 
+This lasts until the next `helm upgrade` or, with autoscaling on, until the autoscaler next acts.
+Set `backend.replicaCount` or the autoscaling limits to keep a change.
+
 ### HPA Configuration
 
-With autoscaling enabled:
+`backend`, `frontend`, and `worker` each take an `autoscaling` block:
 
 ```yaml
-autoscaling:
-  enabled: true
-  minReplicas: 2
-  maxReplicas: 10
-  targetCPUUtilizationPercentage: 70
-  targetMemoryUtilizationPercentage: 80
-  behavior:
-    scaleDown:
-      stabilizationWindowSeconds: 300 # Wait 5min before scaling down
-      policies:
-        - type: Percent
-          value: 10
-          periodSeconds: 60
-    scaleUp:
-      stabilizationWindowSeconds: 0
-      policies:
-        - type: Percent
-          value: 100
-          periodSeconds: 15
+backend:
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
 ```
+
+The default behavior scales up at once and waits five minutes before scaling down. See
+[Autoscaling](./helm-chart.md#autoscaling) to change it.
 
 ## Monitoring
 
@@ -563,6 +612,9 @@ kubectl logs -n sibyl -l app.kubernetes.io/name=sibyl -f
 
 ## Upgrades
 
+Take a [backup](../admin/backup-restore.md) first. A new release can migrate the database schema
+when its backend starts.
+
 Keep image tags and security contexts in lockstep. Current Sibyl images run backend/worker as
 `10001:10001` and frontend as `10002:10002`; older pinned images need matching overrides in
 `backend.podSecurityContext`, `frontend.podSecurityContext`, and `worker.podSecurityContext`.
@@ -576,22 +628,28 @@ helm upgrade sibyl sibyl/sibyl \
   --set backend.image.tag=1.6.0 \
   --set frontend.image.tag=1.6.0
 
-# Rollback if needed
+# Go back to the previous release
 helm rollback sibyl -n sibyl
 ```
+
+`helm rollback` changes the pods and not the database. An older server may not run on a schema a
+newer one migrated; in that case, restore the backup you took before the upgrade. Read
+[Downgrades](./helm-chart.md#downgrades) before you roll back.
 
 ## Uninstall
 
 ```bash
-# Remove Helm release
+# Remove the Helm release. If podSecurity.enforceRestricted is on, this also
+# deletes the namespace and ALL DATA in it.
 helm uninstall sibyl -n sibyl
 
-# Remove namespace (DELETES ALL DATA)
+# Remove the namespace (DELETES ALL DATA)
 kubectl delete namespace sibyl
 ```
 
 ## Next Steps
 
-- [Helm Chart Reference](helm-chart.md) - Complete values documentation
-- [Environment Variables](environment.md) - All configuration options
-- [Monitoring](monitoring.md) - Observability setup
+- [Helm Chart Reference](helm-chart.md): every value
+- [Environment Variables](environment.md): every setting
+- [Monitoring](monitoring.md): health checks, logs, and metrics
+- [Backup and Restore](../admin/backup-restore.md): exports, restore drills, and recovery

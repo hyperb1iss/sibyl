@@ -1093,7 +1093,7 @@ def setup(
     Installs:
       • Skills for Claude Code (~/.claude/skills/sibyl/)
       • Skills for Codex CLI (~/.codex/skills/sibyl/)
-      • Hooks for Claude Code (session-start, prompt injection)
+      • A hook that shows Claude Code the project when a session starts
 
     In development mode (run from Sibyl repo), creates symlinks.
     In package mode, copies embedded files.

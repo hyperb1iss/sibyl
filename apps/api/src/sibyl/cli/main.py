@@ -464,7 +464,7 @@ def version() -> None:
         create_panel(
             f"[{ELECTRIC_PURPLE}]Sibyld[/{ELECTRIC_PURPLE}] [{NEON_CYAN}]Sibyl Daemon[/{NEON_CYAN}]\n"
             f"Version {get_version()}\n"
-            f"[dim]Knowledge graph and task workflow server[/dim]"
+            f"[dim]Shared memory for AI coding tools[/dim]"
         )
     )
 

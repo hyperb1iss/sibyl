@@ -1,549 +1,332 @@
 ---
 title: Agents & MCP
-description: Connect Sibyl to any AI agent over MCP
+description: Connect an AI agent to Sibyl over MCP and use the tools it exposes
 ---
 
 # Agents & MCP
 
-Sibyl runs as an MCP (Model Context Protocol) server, so any MCP-capable AI agent can use it as
-persistent memory. This guide explains how to connect an agent and what Sibyl exposes once it is
-wired in. It works the same for coding agents like Claude Code, Codex, and opencode, and for
-personal assistants like OpenClaw.
+Sibyl is an MCP server. MCP (the Model Context Protocol) is an open standard that lets an AI agent
+call tools on a server, so any MCP client can use Sibyl as lasting memory. This page lists the tools
+and shows how an agent uses them through a session.
 
-::: tip The CLI is the default agent interface. Most agents use Sibyl by running `sibyl` shell
-commands (taught by the [`sibyl` skill](./skills.md)), which is lighter-weight than MCP and needs no
-per-client config. [`sibyl setup <url>`](../cli/setup.md) signs the CLI in and installs the skill
-and the Claude Code hook in one step, or an agent can do it by following the sentence on the web
-app's Connect card ([details](../cli/setup.md#hand-it-to-an-agent)). Reach for the MCP tools below
-when a client works better with structured tool calls. See
-[Working with Agents](./working-with-agents.md). :::
+::: tip Most agents should use the CLI instead
 
-## What is MCP?
+An agent that can run shell commands, such as Claude Code or Codex, can use the `sibyl` CLI. It
+needs no per-client configuration and takes less of the agent's context than MCP tools.
+[`sibyl setup <url>`](../cli/setup.md) signs the CLI in and installs the [skill](./skills.md) that
+teaches it. Use MCP when a client has no shell, or works better with structured tool calls. See
+[Working with AI Agents](./working-with-agents.md).
 
-The Model Context Protocol (MCP) is an open standard that lets AI agents interact with external
-tools and data sources. Sibyl exposes 13 MCP tools:
-
-| Tool               | Purpose                                                        |
-| ------------------ | -------------------------------------------------------------- |
-| `search`           | Unified semantic search across the graph and crawled docs      |
-| `context`          | Compile a working context pack (intent, wake/recall/deep)      |
-| `synthesis_plan`   | Plan source-grounded synthesis from authorized memory          |
-| `synthesis_draft`  | Draft, verify, and optionally remember a synthesis artifact    |
-| `synthesis_verify` | Verify citation, freshness, redaction, and gap coverage        |
-| `explore`          | Navigate the graph: list, related, traverse, dependencies      |
-| `expand_neighbors` | Widen known memories into their bounded neighborhood           |
-| `fetch_slice`      | Read one memory at span granularity, citing its parent         |
-| `add`              | Create knowledge entries (episodes, patterns, tasks, projects) |
-| `remember`         | Capture durable memory (decision, plan, idea, claim, ...)      |
-| `reflect`          | Reflect raw notes into reviewable memory candidates            |
-| `manage`           | State changes: task workflow, crawl, sync, analysis, admin     |
-| `logs`             | Recent server logs (OWNER role)                                |
-
-The four memory-loop tools (`context`, `remember`, `reflect`, and the `synthesis_*` family)
-implement the [memory loop](./memory-loop.md) for agents. `search`, `explore`, `add`, and `manage`
-cover retrieval and workflow. `expand_neighbors` and `fetch_slice` are the bounded traversal verbs
-for an agent that wants to steer its own retrieval over at most three rounds; see
-[the traversal verbs](../api/mcp-traverse.md) for the contract they answer to.
+:::
 
 ## Connecting an Agent
 
-### HTTP Mode (Recommended)
-
-Point your agent at a running Sibyl server. The exact step depends on the client:
+Point the client at the `/mcp` address of a running server. For a remote server, use its address in
+place of `http://localhost:3334`:
 
 ```bash
-# Claude Code
-claude mcp add sibyl --transport http http://localhost:3334/mcp
+# Claude Code: afterwards run /mcp in Claude Code and sign in
+claude mcp add --transport http sibyl http://localhost:3334/mcp
 
 # Codex
 codex mcp add sibyl --url http://localhost:3334/mcp
 ```
 
-Clients that use a JSON config file take the standard MCP server block:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp"
-    }
-  }
-}
-```
-
-On a remote server, swap in its URL for `http://localhost:3334`. See
-[MCP Configuration](./mcp-configuration.md) for transport, auth, and per-client detail.
-
-### Subprocess Mode
-
-Run Sibyl as a subprocess:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/sibyl/apps/api", "run", "sibyld", "serve", "-t", "stdio"],
-      "env": {
-        "SIBYL_OPENAI_API_KEY": "sk-...",
-        "SIBYL_JWT_SECRET": "your-secret"
-      }
-    }
-  }
-}
-```
-
-Use subprocess mode when:
-
-- Running locally without a server
-- Each project needs isolated state
-- CI/CD environments
-
-## Authentication
-
-### With Authentication
-
-When `SIBYL_JWT_SECRET` is set, MCP requires authentication:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_API_KEY"
-      }
-    }
-  }
-}
-```
-
-Create an API key:
+The client then signs in through the browser, or sends an API key:
 
 ```bash
 sibyl auth api-key create --name "my-agent" --scopes mcp
 ```
 
-### Without Authentication (Dev Mode)
+[MCP Setup](../users/mcp-setup.md) has the configuration for each client, including where the key
+goes. [MCP Configuration](./mcp-configuration.md) covers the server side.
 
-Disable auth for local development:
+## The Tools
 
-```bash
-SIBYL_MCP_AUTH_MODE=off
-```
+Sibyl exposes 13 MCP tools:
 
-::: warning Production Use Always enable authentication in production environments. :::
+| Tool               | Purpose                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `context`          | Gather what is known about a goal into one result                             |
+| `search`           | Search the graph and imported documentation by meaning                        |
+| `remember`         | Save one memory, such as a decision, plan or claim                            |
+| `reflect`          | Extract memories worth keeping from raw notes                                 |
+| `add`              | Create any entity, including tasks, epics and patterns                        |
+| `explore`          | List entities, or follow the links between them                               |
+| `manage`           | Change state: task and epic workflow, crawling, corrections, project analysis |
+| `expand_neighbors` | Fetch the entities around ones you already have                               |
+| `fetch_slice`      | Read part of one memory, with a citation to the whole                         |
+| `synthesis_plan`   | Plan a document from your memories                                            |
+| `synthesis_draft`  | Draft and check that document, and optionally save it                         |
+| `synthesis_verify` | Check a document's citations, freshness, redactions and gaps                  |
+| `logs`             | Recent server logs (organization owners only)                                 |
+
+Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the graph's
+size.
+
+`context`, `remember` and `reflect` are three steps of the [memory loop](./memory-loop.md); the
+fourth, act, is the work itself. `expand_neighbors` and `fetch_slice` are for an agent that wants to
+steer its own retrieval; see [the traversal verbs](../api/mcp-traverse.md).
+
+## Name a Project
+
+Most tools need to know which project to work in. A call without one fails with an error:
+
+| Tools                                                | What to pass                                                           |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| `search`, `context`                                  | `project="proj_abc"`, or `all_projects=True` to read every one you can |
+| `add`, `remember`, and `reflect` with `persist=True` | `project="proj_abc"`                                                   |
+| `explore`                                            | Optional; `project` narrows a list                                     |
+
+Find project IDs with `explore(mode="list", types=["project"])`. Create a project with
+`sibyl project create --name "..."` or in the web app. The MCP `add` tool cannot create your first
+one, because every `add` call must name an existing project.
+
+Memories saved through MCP follow the project's default scope, which starts as private to you. See
+[Project Default Scope](../users/sharing-memory.md#project-default-scope).
 
 ## The Agent Workflow
 
-### The Memory Loop
-
-```
-1. RECALL           -> Pull working context with `context`
-2. ACT              -> Start a task, do the work
-3. REMEMBER         -> Capture decisions and learnings
-4. REFLECT          -> Distill session notes into candidates
-```
-
-See [The Memory Loop](./memory-loop.md) for the cycle in full.
+The steps are the same as in [the memory loop](./memory-loop.md): context, act, remember, reflect.
 
 ### Before Implementing
 
 ```python
-# Recall a working context pack for the goal, scoped to one project
+# Everything relevant to the goal, from one project
 context(goal="implement OAuth refresh", intent="build", project="proj_abc")
 
-# Reading every project you can access is a deliberate choice
+# The same, across every project you can read
 context(goal="find prior art for OAuth refresh", all_projects=True)
 
-# Or search directly for relevant patterns
-search("what you're building")
-search("error handling patterns", types=["pattern"])
+# Or search for one kind of thing
+search("error handling patterns", types=["pattern"], project="proj_abc")
 ```
 
 ### During Implementation
 
 ```python
-# Check for related work
+# What is already in progress?
 explore(mode="list", types=["task"], project="proj_abc", status="doing")
 
-# Track progress on the task description
-manage("update_task", entity_id="task_xyz",
-       data={"description": "Implemented OAuth callback"})
-# For a timestamped note, use the CLI: sibyl task note task_xyz "..."
+# Take a task and record progress on it
+manage("start_task", entity_id="task_xyz")
+manage("add_note", entity_id="task_xyz", data={"content": "OAuth callback works; refresh is next"})
 ```
 
 ### After Completing
 
 ```python
-# Complete with learnings
-manage("complete_task", entity_id="task_xyz",
-       data={"learnings": "OAuth redirect URIs must match exactly..."})
+# Complete the task with what you learned
+manage(
+    "complete_task",
+    entity_id="task_xyz",
+    data={"learnings": "OAuth redirect URIs must match exactly, including the trailing slash"},
+)
 
-# Or add standalone knowledge
-add("OAuth redirect insight",
-    "Redirect URIs must match exactly including trailing slashes...",
-    category="authentication")
+# Save knowledge that does not belong to a task
+remember(
+    title="OAuth redirect URIs must match exactly",
+    content="Google rejects the callback when the trailing slash differs. Copy the "
+    "registered URI into the config instead of building it.",
+    kind="episode",
+    project="proj_abc",
+)
+
+# Turn session notes into memories
+reflect(content="Long session notes...", persist=True, project="proj_abc")
 ```
 
-Search returns previews; fetch the full record with `sibyl show <id>`. To seed memory with what your
-agents already learned, import their memory files with `sibyl ingest memories`, or import whole
-transcripts with `sibyl ingest claude-code <path>` or `sibyl ingest codex <path>`.
+[Capturing Knowledge](./capturing-knowledge.md) explains what is worth saving and how to write it.
 
 ## Tool Reference
 
-### search
+These are the arguments agents use most. The [API reference](../api/index.md) has a page for each
+tool with every argument and the response.
 
-Find entities by semantic meaning:
+### search
 
 ```python
 search(
     query="OAuth implementation patterns",
-    types=["pattern", "episode"],    # Filter by type
-    language="python",               # Filter by language
-    status="todo",                   # Filter tasks by status
-    project="proj_abc",              # Scope to project
-    limit=10                         # Max results
+    project="proj_abc",  # or all_projects=True, never both
+    types=["pattern", "episode"],  # filter by entity type
+    language="python",
+    status="todo",  # filter tasks by status
+    limit=10,
 )
 ```
 
-### context
+Search returns previews. Read a whole record with `fetch_slice(entity_id="...")`, or with
+`sibyl show <id>` in a terminal.
 
-Compile a working context pack for a goal. This is the recall step of the memory loop:
+### context
 
 ```python
 context(
     goal="implement OAuth refresh",
-    intent="build",       # build, plan, review, debug, general
-    layer="recall",       # wake (fast), recall (default), deep_search (wide)
-    project="proj_abc"    # Scope recall to a project
+    project="proj_abc",  # or all_projects=True
+    intent="build",  # build, plan, ideate, research, debug, decide, learn, general
+    layer="recall",  # wake (smallest), recall (default), deep_search (widest)
 )
 ```
 
 ### remember
 
-Capture durable, typed memory:
-
 ```python
 remember(
     title="Chose SurrealDB for the runtime",
     content="One engine replaces three backends...",
-    kind="decision"       # decision, plan, idea, claim, episode, session, ...
+    kind="decision",  # episode, decision, plan, idea, claim, artifact, procedure,
+    # domain, session, pattern or rule
+    project="proj_abc",
 )
 ```
 
 ### reflect
 
-Distill raw notes into reviewable memory candidates:
-
 ```python
 reflect(
     content="Long session notes to distill...",
-    persist=True,         # Persist candidates into the graph
-    review=True           # Route to the review queue instead of direct promotion
+    persist=True,  # save the results; without it, only show them
+    persist_review=True,  # save them to the review queue for a person to check
+    project="proj_abc",
 )
 ```
 
 ### explore
-
-Navigate the graph structure:
 
 ```python
 # List entities
 explore(mode="list", types=["project"])
 explore(mode="list", types=["task"], project="proj_abc", status="todo")
 
-# Find related entities
+# Entities linked to this one
 explore(mode="related", entity_id="pattern_abc")
 
-# Task dependencies
+# What a task depends on
 explore(mode="dependencies", entity_id="task_xyz")
 
-# Multi-hop traversal
+# Follow links for more than one step
 explore(mode="traverse", entity_id="proj_abc", depth=2)
 ```
 
 ### add
 
-Create new knowledge:
-
 ```python
-# Add a learning (default type: episode)
-add(
-    title="Redis connection insight",
-    content="Pool size must be >= concurrent requests...",
-    category="database",
-    languages=["python", "redis"]
-)
-
-# Create a task
+# A task
 add(
     title="Implement OAuth",
     content="Add OAuth2 login flow",
     entity_type="task",
     project="proj_abc",
-    priority="high"
+    priority="high",
 )
 
-# Create a pattern
+# A pattern
 add(
     title="Retry with backoff",
-    content="Implementation pattern...",
+    content="When to use it, and the implementation...",
     entity_type="pattern",
-    languages=["python"]
+    project="proj_abc",
+    languages=["python"],
 )
 ```
 
 ### manage
 
-Handle state changes:
-
 ```python
 # Task workflow
 manage("start_task", entity_id="task_xyz")
+manage("block_task", entity_id="task_xyz", data={"reason": "Waiting on the API"})
+manage("submit_review", entity_id="task_xyz")
 manage("complete_task", entity_id="task_xyz", data={"learnings": "..."})
-manage("block_task", entity_id="task_xyz", data={"reason": "..."})
 
-# Admin
-manage("health")
-manage("stats")
-
-# Crawling
+# Import a documentation site
 manage("crawl", data={"url": "https://docs.example.com", "depth": 3})
+
+# Mark a memory as wrong or out of date
+manage(
+    "correct_memory",
+    entity_id="<raw memory id>",
+    data={"action": "stale", "reason": "Replaced in the new release"},
+)
 ```
+
+See [the `manage` reference](../api/mcp-manage.md) for every action.
 
 ### synthesis_plan / synthesis_draft / synthesis_verify
 
-Draft verified documents grounded in your own memory:
+```python
+# Outline a document from memories you can read
+synthesis_plan(goal="How our auth system handles token refresh", project="proj_abc")
+
+# Draft it and check it
+synthesis_draft(goal="Release runbook", project="proj_abc")
+
+# Check citations, freshness, redactions and gaps
+synthesis_verify(goal="How our auth system handles token refresh", project="proj_abc")
+```
+
+See [Synthesis](./synthesis.md) for how the three stages fit together.
+
+## Example Session
 
 ```python
-# Plan a section outline from authorized memory
-synthesis_plan(goal="How our auth system handles token refresh")
-
-# Draft and verify an artifact
-synthesis_draft(goal="Release runbook for sibyld")
-
-# Verify citation, freshness, redaction, and gap coverage
-synthesis_verify(goal="How our auth system handles token refresh")
-```
-
-See [Synthesis](./synthesis.md) for the three-stage flow in detail.
-
-## Skills Integration
-
-### What are Skills?
-
-Skills are a knowledge-injection mechanism in agents like Claude Code and Codex. Sibyl ships a skill
-that teaches the agent how to use the knowledge graph effectively.
-
-### Installing Skills
-
-[`sibyl setup`](../cli/setup.md) installs the skill into Claude Code, Codex, and the generic
-`~/.agents/skills` root, and registers the Claude Code SessionStart hook, as part of connecting a
-machine. To install only the skill, run `sibyl skill install`.
-
-### Using Skills
-
-In a client that supports skills, invoke it as a slash command:
-
-```
-/sibyl
-```
-
-The skill teaches the agent:
-
-- CLI commands
-- Workflow patterns
-- Best practices
-- Common pitfalls
-
-### Skill Files
-
-The repo keeps the installed loader in `skills/`:
-
-```
-skills/
-└── sibyl/
-    └── SKILL.md
-```
-
-The full `/sibyl` guidance stays in bundled CLI markdown packs. Use `sibyl skill get core` to print
-the version matched contract that the loader points agents toward.
-
-## Agent Patterns
-
-### Starting a Session
-
-```python
-# 1. Check current context
+# 1. Find the project and any work in progress
 explore(mode="list", types=["project"])
+explore(mode="list", types=["task"], project="proj_auth", status="doing")
 
-# 2. Find in-progress work
-search("", types=["task"], status="doing")
+# 2. Load context for the task
+context(goal="finish the OAuth callback", project="proj_auth")
 
-# 3. Or find next todo
-search("", types=["task"], status="todo", project="proj_abc")
-
-# 4. Start working
-manage("start_task", entity_id="task_xyz")
-```
-
-### Research Pattern
-
-```python
-# Before implementing, search for:
-# 1. Existing patterns
-search("what you're building", types=["pattern"])
-
-# 2. Past learnings
-search("related topic", types=["episode"])
-
-# 3. Known issues
-search("common mistakes with X")
-
-# 4. Team rules
-explore(mode="list", types=["rule"])
-```
-
-### Knowledge Capture Pattern
-
-```python
-# When you discover something non-obvious
-add(
-    title="Descriptive title",
-    content="What, why, how, caveats...",
-    category="domain",
-    languages=["relevant", "languages"]
+# 3. Do the work, then save what was not obvious
+remember(
+    title="OAuth state must be random",
+    content="A predictable state parameter allows CSRF. Generate it with the secrets module.",
+    kind="rule",
+    project="proj_auth",
 )
-```
 
-### Task Completion Pattern
-
-```python
-# Always complete with learnings
+# 4. Close the task
 manage(
-    action="complete_task",
-    entity_id="task_xyz",
-    data={
-        "learnings": """
-        Key insight: OAuth redirect URIs must match exactly.
-
-        Problem: Google OAuth was silently failing
-        Cause: Trailing slash mismatch in redirect URI
-        Fix: Ensure production and config URIs match exactly
-        """
-    }
+    "complete_task",
+    entity_id="task_oauth",
+    data={"learnings": "OAuth state must be cryptographically random"},
 )
-```
-
-## Best Practices
-
-### 1. Search Before Implementing
-
-Always check if relevant knowledge exists:
-
-```python
-search("what you're about to build")
-```
-
-### 2. Work in Task Context
-
-Don't do significant work without a task:
-
-```python
-# Find or create a task first
-explore(mode="list", types=["task"], project="proj_abc", status="todo")
-manage("start_task", entity_id="task_xyz")
-```
-
-### 3. Capture Non-Obvious Learnings
-
-If it took time to figure out, save it:
-
-```python
-add("Descriptive title", "Detailed content with why and how")
-```
-
-### 4. Use Project Context
-
-Scope task operations to projects:
-
-```python
-explore(mode="list", types=["task"], project="proj_abc", status="todo")
-```
-
-### 5. Complete with Learnings
-
-The `learnings` field is where value accumulates:
-
-```python
-manage("complete_task", entity_id="task_xyz",
-       data={"learnings": "Specific, actionable insight"})
 ```
 
 ## Troubleshooting
 
 ### Connection Failed
 
-1. Check server is running: `curl http://localhost:3334/api/health`
-2. Verify URL in MCP config
-3. Check firewall/network settings
+1. Check that the server answers: `curl http://localhost:3334/api/health`
+2. Check the address in the client's MCP configuration; it ends in `/mcp`
+3. Check firewall and proxy settings
 
 ### Authentication Errors
 
-1. Verify API key is valid
-2. Check key has `mcp` scope
-3. Ensure `Authorization` header is set
+1. Check that the API key has the `mcp` scope and is not revoked or expired
+2. Check that the client sends it as `Authorization: Bearer <key>`
+3. "Organization context required" means the request carried no usable credential
+
+### Project Errors
+
+"Project is required" and similar messages mean the call named no project. See
+[Name a Project](#name-a-project).
 
 ### No Results from Search
 
-1. Check organization context
-2. Verify entity types exist
-3. Try broader search terms
+1. Check the project, or search with `all_projects=True`
+2. Remove the `types` filter
+3. Ask as someone with access: private memories are visible only to their owner
 
 ### Tools Not Available
 
-1. Restart your agent
-2. Check MCP server logs
-3. Verify config syntax
-
-## Example Session
-
-A complete session might look like:
-
-```python
-# 1. Start session - check context
-explore(mode="list", types=["project"])
-# Returns: proj_auth, proj_api, proj_web
-
-# 2. Find my in-progress work
-search("", types=["task"], status="doing", project="proj_auth")
-# Returns: task_oauth (OAuth implementation)
-
-# 3. Search for relevant patterns
-search("OAuth callback handling", types=["pattern"])
-# Returns: pattern_oauth_callback
-
-# 4. Work on implementation...
-
-# 5. Capture a discovery
-add(
-    title="OAuth state parameter must be cryptographic",
-    content="Using predictable state parameters enables CSRF attacks...",
-    category="security",
-    languages=["python"]
-)
-
-# 6. Complete task
-manage("complete_task", entity_id="task_oauth",
-       data={"learnings": "OAuth state must be cryptographic random..."})
-```
+Restart the client or reconnect the server from its MCP settings, then check that the configuration
+is valid JSON.
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - The cycle agents follow
-- [Skills Development](./skills.md) - Create custom skills
-- [MCP Configuration](./mcp-configuration.md) - Advanced configuration
-- [Agent Collaboration](./agent-collaboration.md) - Shared-assistant patterns
+- [The Memory Loop](./memory-loop.md): the cycle agents follow
+- [MCP Configuration](./mcp-configuration.md): the server side
+- [Agent Collaboration](./agent-collaboration.md): several agents on one graph

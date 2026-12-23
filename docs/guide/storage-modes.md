@@ -5,12 +5,9 @@ description: How Sibyl connects to SurrealDB and when to pick each connection mo
 
 # Storage Modes
 
-SurrealDB is Sibyl's only store. Graph memory, content, auth, tasks, raw captures, and derived
-indexes all live in one SurrealDB data plane, with per-org isolation through namespaces
-(`org_<uuid_hex>`). `SIBYL_STORE` and `SIBYL_AUTH_STORE` accept only `surreal`, and any other value
-fails config validation at startup.
-
-What varies is how a process reaches SurrealDB:
+Sibyl keeps everything in one SurrealDB database: the graph, raw memories, documents, tasks, and
+accounts. This page is for people who run a Sibyl server and need to choose how it connects to that
+database. If you started Sibyl with `sibyl up` or `sibyl docker`, this is already set up for you.
 
 | Mode                   | Setting                                 | Resolved URL                 | Use it for                |
 | ---------------------- | --------------------------------------- | ---------------------------- | ------------------------- |
@@ -18,12 +15,14 @@ What varies is how a process reaches SurrealDB:
 | **Embedded SurrealKV** | `SIBYL_SURREAL_DATA_DIR=./path/to/data` | `surrealkv://./path/to/data` | Single-process local dev  |
 | **In-memory**          | neither set                             | `memory://`                  | Tests only                |
 
-Set exactly one of `SIBYL_SURREAL_URL` and `SIBYL_SURREAL_DATA_DIR`; setting both fails config
-validation. With neither set, Sibyl falls back to `memory://`, which the production config validator
-rejects. The embedded modes also accept `surrealkv+versioned://`, `file://`, and `mem://`; any other
-scheme, such as `rocksdb://`, fails at startup. Schemes are case-insensitive, and errors and logs
-never show the URL's credentials. See
+Set only one of `SIBYL_SURREAL_URL` and `SIBYL_SURREAL_DATA_DIR`. Sibyl does not start with both.
+With neither, it uses `memory://`, which is refused in production.
+
+`SIBYL_SURREAL_URL` also accepts the embedded schemes `surrealkv://`, `surrealkv+versioned://`,
+`file://`, and `mem://`. Any other scheme, such as `rocksdb://`, stops the server at startup.
+Schemes are case-insensitive, and errors and logs never show the URL's credentials. See
 [SurrealDB URL forms](../deployment/environment.md#surrealdb-url-forms) for the full list.
+`SIBYL_STORE` and `SIBYL_AUTH_STORE` accept only `surreal`.
 
 ## Server
 
@@ -41,41 +40,41 @@ SIBYL_SURREAL_PASSWORD=<secure-password>
   first.
 - `moon run dev` uses this mode: it starts a local SurrealKV-backed SurrealDB 4.0 server with data
   under `.moon/cache/surreal-dev` and points Sibyl at `ws://127.0.0.1:8000/rpc`.
-- Each org gets its own connection-pooled client scoped to its namespace, so queries within an org
-  run concurrently.
+- Each [organization](./multi-tenancy.md) gets its own pool of connections, so its queries run
+  concurrently.
 
 ## Embedded SurrealKV
 
-**Pick this for:** a fresh checkout with zero external services.
+The database runs inside the Sibyl process and stores its files in a directory you choose.
+
+**Pick this for:** a single small server with no other services to run.
 
 ```bash
 SIBYL_SURREAL_DATA_DIR=./data/surreal
 ```
 
-- The embedded daemon (`sibyld serve --embedded`, which `sibyl serve`, `sibyl start`, and
-  `install.sh --daemon` run) uses this mode with `~/.sibyl/data/surreal`. Auth, content, and every
-  org graph share one engine on that directory and persist across restarts. Through 1.4.1 the
-  daemon's graph ran in memory, so upgrade before relying on it.
+- `sibyl serve` and `sibyl start` use this mode, with their data in `~/.sibyl/data/surreal`. In
+  version 1.4.1 and earlier they kept the graph in memory and lost it on restart, so upgrade before
+  you rely on them.
 - Use a directory of its own. The `moon run dev` server keeps its store in
   `.moon/cache/surreal-dev`, and the embedded engine is a different SurrealDB release than that
   server, so never point embedded mode there.
-- Embedded mode is single-writer. The embedded engine misses concurrent write-write conflicts, so
-  Sibyl clamps embedded clients to one connection and each namespace writes through one client. Keep
-  it to a single process. For real concurrency, run SurrealDB as a server.
+- Only one Sibyl process may use the directory. The embedded engine does not detect two writes that
+  conflict, so Sibyl also limits itself to one connection. To run several processes, or to serve
+  many users, run SurrealDB as a server.
 - In production, embedded mode also needs `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`. Set it only when
-  one daemon owns the database.
+  one process uses the database.
 
 ## In-Memory
 
-`memory://` (or `mem://`) exists for test suites. It holds nothing across restarts and is forbidden
-when `SIBYL_ENVIRONMENT=production`.
+`memory://` (or `mem://`) is for test suites. It loses everything when the process stops, and Sibyl
+refuses to start with it when `SIBYL_ENVIRONMENT=production`.
 
 ## Coordination
 
-Coordination (jobs, locks, pub/sub, pending state) is separate from storage. Leave
-`SIBYL_COORDINATION_BACKEND=auto`, the default, and sibyld resolves it to in-process `local`
-coordination unless Redis settings are present. Set `redis` explicitly for multi-process or
-multi-replica deployments.
+Background jobs, locks, and live updates need a separate setting. `SIBYL_COORDINATION_BACKEND` is
+`auto` by default, which keeps them inside the server process unless Redis settings are present. Set
+it to `redis` when you run a separate worker or more than one copy of the API.
 
 ## Backups and Restore
 

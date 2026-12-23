@@ -1,31 +1,34 @@
 # REST API: Entities
 
-Full CRUD operations for all entity types in the Sibyl knowledge graph.
+Create, read, change, and delete anything in the knowledge graph.
 
 ## Overview
 
-The entities endpoint provides a unified interface for all entity types:
+An entity is one record in the graph: a decision, a task, a project, a documentation page. Every
+type uses the endpoints on this page. Some types have more of their own:
 
-- Patterns, rules, templates, topics
-- Episodes (learnings)
-- Tasks, epics, projects
-- Documents (crawled content)
+- Tasks and epics move through a workflow. See [Tasks](./rest-tasks.md).
+- To save a memory with your exact words kept as a separate record, use
+  [`POST /api/memory/raw`](./rest-memory.md#remember-raw-memory).
+- To find entities by meaning, use [Search](./rest-search.md).
 
 **Base URL:** `/api/entities`
 
 ## Authentication
 
-All endpoints require authentication via:
-
-- JWT access token (cookie or Authorization header)
-- API key with `api:read` and/or `api:write` scopes
+Send an access token or an [API key](./auth-api-keys.md). A key needs `api:read` to read and
+`api:write` to change anything.
 
 ## Role Requirements
 
-| Operation                   | Required Roles               |
-| --------------------------- | ---------------------------- |
-| Read (GET)                  | Owner, Admin, Member, Viewer |
-| Write (POST, PATCH, DELETE) | Owner, Admin, Member         |
+| Operation      | Organization role            | Project role          |
+| -------------- | ---------------------------- | --------------------- |
+| Read           | Owner, admin, member, viewer | `project_viewer`      |
+| Create, update | Owner, admin, member         | `project_contributor` |
+| Delete         | Owner, admin, member         | `project_maintainer`  |
+
+The project role applies to entities that belong to a project. Private entities are visible only to
+the person who created them. See [Authorization](./auth-authorization.md).
 
 ## Endpoints
 
@@ -37,22 +40,23 @@ GET /api/entities
 
 **Query Parameters:**
 
-| Parameter     | Type    | Default      | Description                                                   |
-| ------------- | ------- | ------------ | ------------------------------------------------------------- |
-| `entity_type` | string  | -            | Filter by entity type                                         |
-| `language`    | string  | -            | Filter by programming language                                |
-| `category`    | string  | -            | Filter by category                                            |
-| `search`      | string  | -            | Search in name and description                                |
-| `page`        | integer | 1            | Page number (1-indexed)                                       |
-| `page_size`   | integer | 50           | Items per page (1-200)                                        |
-| `sort_by`     | string  | `updated_at` | Sort field: `name`, `created_at`, `updated_at`, `entity_type` |
-| `sort_order`  | string  | `desc`       | Sort direction: `asc`, `desc`                                 |
+| Parameter     | Type    | Default      | Description                                                              |
+| ------------- | ------- | ------------ | ------------------------------------------------------------------------ |
+| `entity_type` | string  | -            | One [type](#entity-types)                                                |
+| `project_ids` | string  | -            | Repeat it for several. `__unassigned__` finds entities without a project |
+| `language`    | string  | -            | Programming language                                                     |
+| `category`    | string  | -            |                                                                          |
+| `search`      | string  | -            | Text in the name or description                                          |
+| `page`        | integer | 1            |                                                                          |
+| `page_size`   | integer | 50           | 1 to 200                                                                 |
+| `sort_by`     | string  | `updated_at` | `name`, `created_at`, `updated_at`, or `entity_type`                     |
+| `sort_order`  | string  | `desc`       | `asc` or `desc`                                                          |
 
 **Example Request:**
 
 ```bash
-curl -X GET "http://localhost:3334/api/entities?entity_type=pattern&language=python&page_size=20" \
-  -H "Authorization: Bearer $TOKEN"
+curl "https://sibyl.example.com/api/entities?entity_type=pattern&language=python&page_size=20" \
+  -H "Authorization: Bearer $SIBYL_TOKEN"
 ```
 
 **Response:**
@@ -65,14 +69,14 @@ curl -X GET "http://localhost:3334/api/entities?entity_type=pattern&language=pyt
       "entity_type": "pattern",
       "name": "Error Handling Pattern",
       "description": "Centralized error handling for async operations",
-      "content": "Full pattern content...",
+      "content": "",
       "category": "error-handling",
       "languages": ["python", "typescript"],
       "tags": ["async", "resilience"],
       "metadata": {},
       "source_file": null,
-      "created_at": "2024-12-01T10:00:00Z",
-      "updated_at": "2024-12-15T14:30:00Z"
+      "created_at": "2026-12-01T10:00:00Z",
+      "updated_at": "2026-12-15T14:30:00Z"
     }
   ],
   "total": 45,
@@ -82,29 +86,21 @@ curl -X GET "http://localhost:3334/api/entities?entity_type=pattern&language=pyt
 }
 ```
 
+`content` is always empty in a list. Get the entity to read it. Archived entities are left out.
+
+Use `has_more` to decide whether to ask for another page. `total` can be lower than the real number
+until you reach the last page.
+
 ### Get Entity
 
 ```http
 GET /api/entities/{entity_id}
 ```
 
-Retrieves a single entity by ID. Transparently handles both:
-
-- Graph entities
-- Document chunks from crawler content storage
-
-**Path Parameters:**
-
-| Parameter   | Type   | Description                      |
-| ----------- | ------ | -------------------------------- |
-| `entity_id` | string | Entity ID or document chunk UUID |
-
-**Example Request:**
-
-```bash
-curl -X GET "http://localhost:3334/api/entities/pattern_abc123" \
-  -H "Authorization: Bearer $TOKEN"
-```
+| Parameter         | Type    | Default | Description                                                   |
+| ----------------- | ------- | ------- | ------------------------------------------------------------- |
+| `related_limit`   | integer | 5       | Linked entities to include, 0 to 50                           |
+| `include_summary` | boolean | true    | For a project, add its task counts and progress to `metadata` |
 
 **Response:**
 
@@ -119,45 +115,48 @@ curl -X GET "http://localhost:3334/api/entities/pattern_abc123" \
   "languages": ["python", "typescript"],
   "tags": ["async", "resilience"],
   "metadata": {
-    "severity": "high",
-    "use_cases": ["API endpoints", "background jobs"]
+    "severity": "high"
   },
   "source_file": null,
-  "created_at": "2024-12-01T10:00:00Z",
-  "updated_at": "2024-12-15T14:30:00Z"
+  "revision": 2,
+  "related": [
+    {
+      "id": "decision_def456",
+      "name": "Retry failed imports",
+      "entity_type": "decision",
+      "relationship": "RELATED_TO",
+      "direction": "outgoing"
+    }
+  ],
+  "created_at": "2026-12-01T10:00:00Z",
+  "updated_at": "2026-12-15T14:30:00Z"
 }
 ```
 
-**Document Chunk Response:**
+`revision` goes up with every change. `content` is cut at 50,000 characters.
 
-When fetching a document chunk, additional metadata is included:
+**Documentation passages.** Search results from crawled sites are passages of a page. Pass their ID
+here to read one. The response has `entity_type: "document"`, and `metadata` says where the passage
+comes from:
 
 ```json
 {
   "id": "550e8400-e29b-12d3-a456-426614174000",
   "entity_type": "document",
-  "name": "Next.js Documentation",
-  "description": "Getting Started > Installation",
-  "content": "## Installation\n\nTo install Next.js...",
-  "category": "heading",
-  "languages": ["javascript"],
-  "tags": [],
+  "name": "Example Docs",
+  "content": "## Installation\n\nTo install the package...",
   "metadata": {
-    "source_id": "source_uuid",
-    "source_name": "next-docs",
-    "source_url": "https://nextjs.org/docs",
+    "source_name": "example-docs",
     "document_id": "doc_uuid",
-    "document_url": "https://nextjs.org/docs/getting-started",
+    "document_url": "https://docs.example.com/getting-started",
     "chunk_index": 3,
-    "chunk_type": "heading",
     "heading_path": ["Getting Started", "Installation"],
     "result_origin": "document"
-  },
-  "source_file": "https://nextjs.org/docs/getting-started",
-  "created_at": "2024-12-20T10:00:00Z",
-  "updated_at": "2024-12-20T10:00:00Z"
+  }
 }
 ```
+
+This example leaves out empty fields.
 
 ### Create Entity
 
@@ -165,101 +164,100 @@ When fetching a document chunk, additional metadata is included:
 POST /api/entities
 ```
 
-Creates a new entity in the knowledge graph.
-
 **Query Parameters:**
 
-| Parameter | Type    | Default | Description                   |
-| --------- | ------- | ------- | ----------------------------- |
-| `sync`    | boolean | false   | Wait for creation to complete |
+| Parameter           | Default | Description                                                                               |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------- |
+| `sync`              | false   | `true` waits until the entity is stored                                                   |
+| `protect_ownership` | false   | Refuse to change an entity that someone else owns. Needs `sync=true` and a signed-in user |
 
 **Request Body:**
 
 ```json
 {
   "name": "Connection Pool Pattern",
-  "description": "Database connection pooling best practices",
-  "content": "# Connection Pool Pattern\n\nAlways use connection pooling...",
+  "content": "Open the pool once at startup and share it...",
   "entity_type": "pattern",
   "category": "database",
   "languages": ["python", "go"],
-  "tags": ["performance", "database"],
+  "tags": ["performance"],
+  "related_to": ["decision_abc123"],
   "metadata": {
-    "project_id": "proj_abc123",
-    "priority": "high"
+    "project_id": "project_abc123"
   }
 }
 ```
 
-**Request Schema:**
+| Field              | Type     | Default   | Description                                                                     |
+| ------------------ | -------- | --------- | ------------------------------------------------------------------------------- |
+| `name`             | string   | Required  | Up to 200 characters                                                            |
+| `entity_type`      | string   | `episode` | A [type](#entity-types)                                                         |
+| `content`          | string   | `""`      | Up to 50,000 characters. Empty content becomes the description, or the name     |
+| `description`      | string   | `""`      | A short summary                                                                 |
+| `category`         | string   | -         |                                                                                 |
+| `languages`        | string[] | `[]`      | Programming languages                                                           |
+| `tags`             | string[] | `[]`      | For browsing. Tags do not affect search ranking                                 |
+| `metadata`         | object   | `{}`      | Your own data, and the fields below                                             |
+| `related_to`       | string[] | -         | IDs to link, such as `supersedes:decision_abc`. See [Links](./mcp-add.md#links) |
+| `retrieval_keys`   | string[] | -         | Up to 16 exact strings that should find this entity (200 characters each)       |
+| `probes`           | string[] | -         | Up to 5 questions to test against search. The result is in `probe_rehearsal`    |
+| `spans`            | object[] | -         | Up to 64 sections to search separately                                          |
+| `atomic`           | boolean  | false     | Never split this entity into passages                                           |
+| `skip_conflicts`   | boolean  | false     | Do not look for similar entities                                                |
+| `defer_embeddings` | boolean  | false     | Return before search by meaning is ready. Search by word works at once          |
 
-| Field         | Type     | Required | Max Length | Description                |
-| ------------- | -------- | -------- | ---------- | -------------------------- |
-| `name`        | string   | Yes      | 200        | Entity name/title          |
-| `description` | string   | No       | -          | Short description          |
-| `content`     | string   | No       | 50,000     | Full content               |
-| `entity_type` | string   | No       | -          | Default: `episode`         |
-| `category`    | string   | No       | -          | Category for organization  |
-| `languages`   | string[] | No       | -          | Programming languages      |
-| `tags`        | string[] | No       | -          | Browse-only metadata       |
-| `metadata`    | object   | No       | -          | Additional structured data |
+[The remember page](./mcp-remember.md#options) explains retrieval keys, probes, spans, and atomic.
 
-**Example Request:**
+These `metadata` keys have a meaning:
 
-```bash
-curl -X POST "http://localhost:3334/api/entities?sync=true" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Connection Pool Pattern",
-    "content": "Always use connection pooling...",
-    "entity_type": "pattern",
-    "category": "database",
-    "languages": ["python"]
-  }'
+| Key                                                   | Meaning                                                          |
+| ----------------------------------------------------- | ---------------------------------------------------------------- |
+| `project_id`                                          | The project it belongs to                                        |
+| `memory_scope`                                        | `private` or `project`. The project's default applies without it |
+| `epic_id`                                             | The epic a task belongs to                                       |
+| `priority`, `assignees`, `technologies`, `depends_on` | Task fields                                                      |
+
+**Response (201 Created):** the entity, as Get returns it.
+
+Without `sync=true`, the entity is still being stored when you get the response, and `created_at` is
+`null`. The ID is final. An `entity_pending` event announces it on the WebSocket, then
+`entity_created` when it is done. Creating a project always waits.
+
+An entity's ID is worked out from its type and name, so adding the same one again updates your
+earlier entity. If the name belongs to someone else's project, epic, or milestone, you get `409`
+with `constraint_violation`.
+
+To retry safely, send an [`Idempotency-Key`](./index.md#idempotent-requests) header.
+
+### Create Many Entities
+
+```http
+POST /api/entities/bulk
 ```
 
-**Response (201 Created):**
+Takes 1 to 128 entities in one request, in the same form as above:
 
 ```json
 {
-  "id": "pattern_xyz789",
-  "entity_type": "pattern",
-  "name": "Connection Pool Pattern",
-  "description": "",
-  "content": "Always use connection pooling...",
-  "category": "database",
-  "languages": ["python"],
-  "tags": [],
-  "metadata": {},
-  "source_file": null,
-  "created_at": "2024-12-30T10:00:00Z",
-  "updated_at": "2024-12-30T10:00:00Z"
+  "entities": [
+    { "name": "First rule", "content": "...", "entity_type": "rule", "skip_conflicts": true },
+    { "name": "Second rule", "content": "...", "entity_type": "rule", "skip_conflicts": true }
+  ],
+  "defer_embeddings": true
 }
 ```
 
-**Async Response (sync=false):**
+The limits are:
 
-When `sync=false`, the response returns immediately with a pending status:
+- Every entity needs `skip_conflicts: true`.
+- Projects, epics, tasks, and documents are refused.
+- `spans`, `atomic`, and `probes` are refused.
 
-```json
-{
-  "id": "pattern_xyz789",
-  "entity_type": "pattern",
-  "name": "Connection Pool Pattern",
-  "description": "",
-  "content": "Always use connection pooling...",
-  "category": "database",
-  "languages": ["python"],
-  "tags": [],
-  "metadata": {},
-  "source_file": null,
-  "created_at": null,
-  "updated_at": null
-}
-```
+If one entity is refused, none is created.
 
-The entity is processed in the background and a WebSocket event (`entity_pending`) is broadcast.
+The entities are stored when you get the response. It has `entities`, a `created` count, and
+`background_jobs`. If one of those jobs fails, `POST /api/entities/bulk/requeue-background-jobs`
+queues it again.
 
 ### Update Entity
 
@@ -267,68 +265,41 @@ The entity is processed in the background and a WebSocket event (`entity_pending
 PATCH /api/entities/{entity_id}
 ```
 
-Updates an existing entity. Only provided fields are updated.
-
-**Path Parameters:**
-
-| Parameter   | Type   | Description         |
-| ----------- | ------ | ------------------- |
-| `entity_id` | string | Entity ID to update |
-
-**Request Body:**
+Changes the fields you send and leaves the rest.
 
 ```json
 {
-  "name": "Updated Pattern Name",
-  "tags": ["new-tag", "another-tag"],
-  "metadata": {
-    "reviewed": true
-  }
-}
-```
-
-**Request Schema (all fields optional):**
-
-| Field         | Type     | Description                   |
-| ------------- | -------- | ----------------------------- |
-| `name`        | string   | New name/title                |
-| `description` | string   | New description               |
-| `content`     | string   | New content                   |
-| `category`    | string   | New category                  |
-| `languages`   | string[] | New languages list            |
-| `tags`        | string[] | New tags list                 |
-| `metadata`    | object   | Merged with existing metadata |
-
-**Example Request:**
-
-```bash
-curl -X PATCH "http://localhost:3334/api/entities/pattern_abc123" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "tags": ["updated", "reviewed"],
-    "metadata": {"status": "approved"}
-  }'
-```
-
-**Response:**
-
-```json
-{
-  "id": "pattern_abc123",
-  "entity_type": "pattern",
-  "name": "Error Handling Pattern",
-  "description": "...",
-  "content": "...",
-  "category": "error-handling",
-  "languages": ["python"],
   "tags": ["updated", "reviewed"],
-  "metadata": { "status": "approved" },
-  "source_file": null,
-  "created_at": "2024-12-01T10:00:00Z",
-  "updated_at": "2024-12-30T10:30:00Z"
+  "metadata": { "reviewed": true }
 }
 ```
+
+It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `metadata`, `spans`,
+and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
+manages are left alone.
+
+The response is the updated entity.
+
+A raw memory (an ID that starts with `raw_memory:`) cannot be edited here. Use a
+[correction](./rest-memory.md#correct-a-memory).
+
+### Add Links
+
+```http
+POST /api/entities/{entity_id}/links
+```
+
+Links an existing entity to others without changing its content.
+
+```json
+{
+  "expected_revision": 2,
+  "related_to": ["supports:decision_abc123"]
+}
+```
+
+`expected_revision` is required. For a task, you can also send `epic_id`, `parent_task_id`, and
+`depends_on`. The response lists which links were added and which were already there.
 
 ### Delete Entity
 
@@ -336,82 +307,76 @@ curl -X PATCH "http://localhost:3334/api/entities/pattern_abc123" \
 DELETE /api/entities/{entity_id}
 ```
 
-Deletes an entity from the knowledge graph.
+Returns `204 No Content`.
 
-**Path Parameters:**
+Two query parameters make a delete safer:
 
-| Parameter   | Type   | Description         |
-| ----------- | ------ | ------------------- |
-| `entity_id` | string | Entity ID to delete |
+| Parameter           | Description                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `expected_revision` | Delete only at this revision. Otherwise `409` with `revision_conflict`                         |
+| `if_unshared`       | `true` deletes only if nobody else depends on the entity. Otherwise `409` with `entity_shared` |
 
-**Example Request:**
+To ask first, without deleting:
 
-```bash
-curl -X DELETE "http://localhost:3334/api/entities/pattern_abc123" \
-  -H "Authorization: Bearer $TOKEN"
+```http
+GET /api/entities/{entity_id}/deletable?expected_revision=2
 ```
 
-**Response:** `204 No Content`
+It returns `{"deletable": true}`, or `{"deletable": false}` with `error` and `reason`.
 
 ## Entity Types
 
-| Type        | Description          | Use Case                               |
-| ----------- | -------------------- | -------------------------------------- |
-| `episode`   | Temporal learning    | Insights, discoveries, debugging notes |
-| `pattern`   | Coding pattern       | Best practices, design patterns        |
-| `procedure` | Step-by-step guide   | Runbooks, workflows, how-tos           |
-| `guide`     | Guide                | Project-level standards                |
-| `note`      | Freeform note        | Quick captures, reminders              |
-| `rule`      | Rule                 | Guidelines, standards                  |
-| `template`  | Code template        | Boilerplate, scaffolding               |
-| `topic`     | Knowledge topic      | Conceptual groupings                   |
-| `task`      | Work item            | See [rest-tasks.md](./rest-tasks.md)   |
-| `epic`      | Feature initiative   | Groups related tasks                   |
-| `project`   | Container            | Groups epics and tasks                 |
-| `source`    | Documentation source | Crawled documentation                  |
-| `document`  | Document chunk       | Individual doc sections                |
+You will mostly use these:
+
+| Type                                | Description                                  |
+| ----------------------------------- | -------------------------------------------- |
+| `episode`                           | Something learned or observed                |
+| `pattern`, `procedure`, `rule`      | A reusable approach, steps to follow, a must |
+| `decision`, `plan`, `idea`, `claim` | Thinking worth keeping                       |
+| `guide`, `template`, `topic`        | Reference material                           |
+| `error_pattern`                     | A known error and its fix                    |
+| `artifact`, `session`, `domain`     | A work product, a conversation, a subject    |
+| `task`, `epic`, `project`           | Work. See [Tasks](./rest-tasks.md)           |
+| `note`                              | A note on a task                             |
+| `source`, `document`                | A crawled site and its pages                 |
+
+[Entity Types](../guide/entity-types.md) describes them all. An unknown type returns `422`.
+
+## Captures
+
+A capture is the original text of an entity, kept as it was when someone added it. Each has a review
+state: `pending`, `deferred`, `archived`, or `promoted`.
+
+| Endpoint                            | Does                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/entities/captures`        | Lists captures. Filters: `entity_type`, `capture_surface`, `review_state`, `project_ids`, `limit` (1 to 200), `offset` |
+| `GET /api/entities/captures/{id}`   | Returns one, with its text in `raw_content`                                                                            |
+| `PATCH /api/entities/captures/{id}` | Sets `review_state`. A project capture that someone else made needs `project_maintainer`                               |
 
 ## Concurrency Control
 
-Update and delete operations acquire a distributed lock to prevent concurrent modifications. A lock
-conflict returns a `409` with error code `conflict`:
-
-```json
-{
-  "error": "conflict",
-  "message": "Entity is being updated by another process. Please retry.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Refresh the resource state and retry the operation."
-}
-```
-
-Locks automatically expire after 30 seconds. Use exponential backoff on 409 responses.
+Two writes to one entity cannot run at the same time. If yours has to wait too long, you get `409`
+with `entity_locked`. Wait a moment and send it again.
 
 ## WebSocket Events
 
-Entity operations broadcast real-time events:
-
-| Event            | Trigger                                 |
-| ---------------- | --------------------------------------- |
-| `entity_pending` | Async creation started                  |
-| `entity_created` | Entity created (sync or async complete) |
-| `entity_updated` | Entity updated                          |
-| `entity_deleted` | Entity deleted                          |
+Changes are announced on the [WebSocket](./index.md#websocket-events) as `entity_pending`,
+`entity_created`, `entity_updated`, and `entity_deleted`.
 
 ## Error Responses
 
-| Status | Cause                             |
-| ------ | --------------------------------- |
-| 400    | Validation error in request body  |
-| 401    | Missing or invalid authentication |
-| 403    | Insufficient permissions          |
-| 404    | Entity not found                  |
-| 409    | Concurrent modification conflict  |
-| 422    | Request body validation failed    |
-| 500    | Internal server error             |
+| Status | Cause                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------- |
+| 400    | The request is invalid                                                                                           |
+| 401    | No valid credential                                                                                              |
+| 403    | You lack the organization or project role, or a [bot](./auth-api-keys.md#bot-accounts) tried to create a project |
+| 404    | The entity does not exist, or you cannot see it                                                                  |
+| 409    | `entity_locked`, `revision_conflict`, `entity_shared`, or `constraint_violation`                                 |
+| 422    | A field is missing or invalid                                                                                    |
 
 ## Related
 
-- [rest-tasks.md](./rest-tasks.md) - Task-specific endpoints
-- [rest-search.md](./rest-search.md) - Semantic search endpoint
-- [mcp-add.md](./mcp-add.md) - MCP equivalent for creation
+- [rest-tasks.md](./rest-tasks.md) - Tasks and epics
+- [rest-projects.md](./rest-projects.md) - Projects
+- [rest-search.md](./rest-search.md) - Search and graph traversal
+- [mcp-add.md](./mcp-add.md) - The same over MCP

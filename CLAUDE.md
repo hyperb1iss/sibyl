@@ -2,16 +2,17 @@
 
 ## Project Overview
 
-**Sibyl** is a SurrealDB-native memory system - an MCP server and web app providing persistent
-memory, search, and task coordination through a unified graph, content, and auth runtime.
+**Sibyl** is shared memory for AI coding agents. A server (`sibyld`), a CLI (`sibyl`), an MCP
+endpoint and a web app give agents and people the same persistent memory, search, and task
+coordination. Graph, content, and auth data all live in SurrealDB.
 
 **See package READMEs for detailed documentation:**
 
-- [`README.md`](README.md) — Project overview, quickstart, philosophy
-- [`apps/api/README.md`](apps/api/README.md) — Server daemon (sibyld), MCP API, REST endpoints
-- [`apps/cli/README.md`](apps/cli/README.md) — Client CLI (sibyl), user commands
-- [`apps/web/README.md`](apps/web/README.md) — Web UI, components, React Query hooks
-- [`packages/python/sibyl-core/README.md`](packages/python/sibyl-core/README.md) — Core library,
+- [`README.md`](README.md): project overview, quickstart, philosophy
+- [`apps/api/README.md`](apps/api/README.md): server daemon (`sibyld`), MCP API, REST endpoints
+- [`apps/cli/README.md`](apps/cli/README.md): client CLI (`sibyl`), user commands
+- [`apps/web/README.md`](apps/web/README.md): web UI, components, React Query hooks
+- [`packages/python/sibyl-core/README.md`](packages/python/sibyl-core/README.md): core library,
   models, graph client
 
 ---
@@ -32,7 +33,7 @@ authentication properly.
 **Use `/uv`** before running any `uv` commands. The skill provides current best practices and
 prevents common mistakes.
 
-- **NEVER run `uv pip`** — it bypasses the project's dependency management. Use `uv add`, `uv sync`,
+- **NEVER run `uv pip`**: it bypasses the project's dependency management. Use `uv add`, `uv sync`,
   or `uv run` instead.
 
 ### Research → Do → Reflect Cycle
@@ -43,7 +44,7 @@ Every significant task follows this cycle:
 
 ```
 /sibyl context "topic"
-/sibyl explore patterns
+/sibyl search "patterns for topic"
 ```
 
 **2. DO** (while coding)
@@ -69,16 +70,19 @@ Every significant task follows this cycle:
 sibyl/
 ├── apps/
 │   ├── api/              # sibyld - Server daemon (serve, worker, db)
-│   ├── cli/              # sibyl - Client CLI (task, search, add, etc.)
+│   ├── cli/              # sibyl - Client CLI (context, remember, task, etc.)
 │   ├── web/              # Next.js 16 frontend
 │   └── e2e/              # End-to-end tests
 ├── packages/python/
 │   └── sibyl-core/       # Shared library (models, graph, ai, retrieval, services)
-├── skills/               # Claude Code skills
-├── hooks/                # Claude Code context hooks
+├── skills/               # Agent skills (installed for Claude Code and Codex)
+├── hooks/                # Claude Code SessionStart hook
 ├── charts/               # Helm charts
-├── infra/                # Ansible self-host + local compose
-└── docs/                 # Documentation site (VitePress)
+├── infra/                # Ansible self-host
+├── tools/                # Dev, test, release, and gate scripts behind the moon tasks
+├── benchmarks/           # Benchmark runners, cases, and recorded results
+├── docs/                 # Documentation site (VitePress)
+└── docker-compose*.yml   # Local, quickstart, and production compose files
 ```
 
 ### CLI Executables
@@ -86,7 +90,7 @@ sibyl/
 | Binary   | Package    | Purpose                                                                 |
 | -------- | ---------- | ----------------------------------------------------------------------- |
 | `sibyld` | `apps/api` | Server daemon (serve, worker, db, bootstrap, export, generate, migrate) |
-| `sibyl`  | `apps/cli` | Client CLI (task, search, add, explore)                                 |
+| `sibyl`  | `apps/cli` | Client CLI (context, remember, reflect, search, task, project, explore) |
 
 ### Development Commands
 
@@ -99,10 +103,11 @@ moon run dev              # Start SurrealDB, API with in-process jobs, and web. 
 moon run stop             # Stop all services
 
 # Quality (from any directory)
-moon run :lint            # Lint current project (or all if at root)
-moon run :test            # Test current project
-moon run :typecheck       # Typecheck current project
-moon run :check           # All quality checks (lint + typecheck + test)
+moon run :lint            # Lint every project
+moon run :test            # Test every project (includes e2e, which needs a running stack)
+moon run :typecheck       # Typecheck every project
+moon run :check           # Lint + typecheck + test in every project except e2e
+moon run '~:check'        # Same, for the project you are in
 
 # Target specific packages
 moon run web:lint         # Lint web app
@@ -177,12 +182,12 @@ queries the wrong namespace or breaks isolation.
 Each org gets a dedicated, connection-pooled SurrealDB client scoped to its namespace. Get it via
 `get_surreal_graph_client(group_id)` (or pass `group_id` to `EntityManager`); never share one client
 across orgs. The pool hands out independent sockets (one query per socket at a time), so queries
-within an org run concurrently — there is no single per-client query lock anymore. Clients are
-cached per `group_id` in an LRU (`surreal_graph_client_cache_size`, default 64); an evicted client
-is closed and its schema marked dirty. Embedded URLs (`memory://`, `mem://`, `surrealkv://`,
-`surrealkv+versioned://`, `file://`) are clamped to a single connection, and that is a correctness
-boundary: the embedded engine misses write-write conflicts, so each namespace must write through one
-client. Don't lift the clamp as a tuning knob.
+within an org run concurrently. Clients are cached per `group_id` in an LRU
+(`surreal_graph_client_cache_size`, default 64). Evicting a client marks its schema dirty at once;
+the client itself closes after it has been idle for 60 seconds. Embedded URLs (`memory://`,
+`mem://`, `surrealkv://`, `surrealkv+versioned://`, `file://`) are clamped to a single connection,
+and that is a correctness boundary: the embedded engine misses write-write conflicts, so each
+namespace must write through one client. Don't lift the clamp as a tuning knob.
 
 ### Package Imports
 
@@ -219,9 +224,9 @@ from sibyl.cli.common import ELECTRIC_PURPLE
 
 ### Monorepo
 
-- **Use `moon run` for everything** — lint, test, build, typecheck. No exceptions.
+- **Use `moon run` for everything**: lint, test, build, typecheck. No exceptions.
 - **Run `/uv` skill first** before any uv commands to get current best practices
-- **NEVER use `uv pip`** — always use `uv add`, `uv sync`, or `uv run` instead
+- **NEVER use `uv pip`**: always use `uv add`, `uv sync`, or `uv run` instead
 - Run from workspace root unless working on isolated package
 - `uv sync` at root syncs all Python deps
 - Raw `pnpm`/`uv` commands bypass moon's caching and dependency graph
@@ -273,4 +278,6 @@ evidence, and the forced RC gate bundle.
 --sc-red: #ff6363; /* Errors */
 ```
 
-See [`apps/web/README.md`](apps/web/README.md) for full design system documentation.
+These hex values are for places that cannot read CSS variables, such as terminal output, email and
+the graph canvas. The web app defines OKLCH tokens with the same names; see
+[`apps/web/DESIGN_SYSTEM.md`](apps/web/DESIGN_SYSTEM.md).

@@ -5,320 +5,262 @@ description: How Sibyl's hybrid graph, vector, and full-text retrieval path work
 
 # Retrieval System Architecture
 
-This is the deep architectural reference for Sibyl's retrieval system: the path a query takes from
-HTTP request to ranked results, the data shape that path queries against, and the ranking primitives
-that close the gap between hybrid search and answer-quality ceiling.
+This page is for people who work on Sibyl or want to know exactly how it ranks memories. It follows
+a query from the request to the ranked results, and describes the data the query runs against.
 
-For the eval harness and its claim boundary, see [LongMemEval-S](../testing/longmemeval.md). For the
-user-facing search guide, see [Semantic Search](../guide/semantic-search.md).
+If you want to use search, read [Semantic Search](../guide/semantic-search.md). For how retrieval is
+measured, read [LongMemEval-S](../testing/longmemeval.md).
 
 ## System At A Glance
 
-Sibyl's memory has three major surfaces, served from a single SurrealDB runtime:
+Sibyl stores three kinds of searchable data in one SurrealDB database, which does the graph
+traversal, vector search, and full-text search:
 
-1. **Graph memory.** Per-organization SurrealDB namespaces with entity records, relationship
-   records, native vector fields, and full-text indexes. This is what `/api/search` queries.
-2. **Content / raw memory.** Source-preserving records used for recall, context packs, crawled
-   documents, and provenance. Connected to graph entities by reference.
-3. **Runtime APIs.** REST and MCP endpoints for search, context packs, entity writes, memory writes,
-   tasks, reflection, synthesis, and logs. Everything that talks to memory goes through here.
+1. **Graph memory.** Entities and the relationships between them.
+2. **Raw memory.** The original text of each capture and imported document. Entities refer back to
+   the raw memories they came from.
+3. **Crawled documents.** Pages from [crawled sources](../guide/sources.md), split into chunks.
 
-There is no Graphiti runtime, no external graph engine, and no separate vector database. SurrealDB
-unifies graph traversal, vector KNN, full-text search, and document storage.
+There are two main ways to search them:
+
+| Entry point                                              | Searches                                 | Returns                    |
+| -------------------------------------------------------- | ---------------------------------------- | -------------------------- |
+| `POST /api/search`, MCP `search`                         | Graph, raw memory, and crawled documents | A flat, ranked list        |
+| `POST /api/context/pack`, MCP `context`, `sibyl context` | Graph and raw memory                     | A context pack in sections |
 
 ## The Isolation Model
 
-Every organization gets its own SurrealDB graph namespace (`org_<uuid_hex>`). That is the native
-graph isolation primitive: a query-time routing decision, not a late `WHERE org_id = ?` filter.
-Source-preserving content and auth live in shared SurrealDB namespaces and are scoped by
-`organization_id`, table permissions, and API policy checks.
+Every organization has its own SurrealDB namespace for its graph, named `org_<uuid_hex>`. Raw
+memories, crawled documents, and accounts are in two namespaces shared by all organizations.
 
 ```
 SurrealDB
-├── ns: org_a1b2c3d4...   ← tenant A graph: entities, relationships
-├── ns: org_e5f67890...   ← tenant B graph: entities, relationships
-├── ns: org_aabbccdd...   ← tenant C graph: entities, relationships
-├── ns: sibyl_content     ← shared content scoped by organization_id
-└── ns: sibyl_auth        ← shared auth scoped by organization_id
+├── ns: org_a1b2c3d4...   ← organization A: entities, relationships
+├── ns: org_e5f67890...   ← organization B: entities, relationships
+├── ns: sibyl_content     ← raw memories and crawled documents, scoped by organization_id
+└── ns: sibyl_auth        ← accounts and permissions, scoped by organization_id
 ```
 
-Practical consequences:
+What follows from this:
 
-- **A misplaced graph filter cannot leak graph data across orgs.** The graph namespace boundary is a
-  query-time routing decision, not a runtime predicate.
-- **Content and auth isolation still depends on scoped shared tables.** Those paths must keep their
-  organization predicates, table permissions, and API checks intact.
-- **Tenant deletion has two layers.** The graph namespace can be dropped directly, while content and
-  auth cleanup must delete the organization's rows from shared namespaces.
-- **Per-question LongMemEval haystacks fit naturally.** The eval harness signs up a throwaway user
-  per question; their personal graph org becomes a throwaway namespace, with content rows scoped to
-  the same organization.
-- **One pooled graph client per org.** `get_surreal_graph_client(group_id)` scopes the client to the
-  org namespace and hands queries independent pooled sockets. That keeps unrelated orgs isolated and
-  lets queries within a hot org run concurrently. Embedded `memory://` mode intentionally clamps to
-  one connection because a pool would fragment the in-memory state.
+- **A missing filter in a graph query cannot leak another organization's graph.** The organization
+  decides which namespace the query runs in.
+- **The shared namespaces depend on filters.** Every query there must keep its `organization_id`
+  condition, and the table permissions and API checks must stay in place.
+- **Deleting an organization has two parts:** clear its graph namespace, and delete its rows from
+  the shared namespaces.
+- **Each organization has its own connection pool.** `get_surreal_graph_client(group_id)` returns
+  it, and queries within one organization run concurrently. An embedded database is limited to one
+  connection, because the embedded engine does not detect conflicting writes.
 
-Every graph operation requires `group_id` (the org ID). There is no implicit "default org" path.
-Forgetting `group_id` queries the wrong namespace or refuses the operation.
+Every graph operation needs a `group_id`, the organization's ID. There is no default organization.
 
 ## The Write Path
 
-Memory writes are split into a fast synchronous core and an async enrichment tail.
+### Creating an Entity
 
-### Synchronous core
+`POST /api/entities` queues the write and returns. With `?sync=true` it waits until the entity is
+stored. If the queue is unavailable, the server writes the entity before it responds.
 
-`POST /api/entities` (or `bulk=true`) creates entity records and, when an embedding provider is
-configured, generates entity embeddings on write. The schema:
+- An `entity` record holds the name, content, type, scope, and source, plus a `name_embedding`
+  vector.
+- A `relates_to` record holds a relationship's type and a sentence describing it, plus a
+  `fact_embedding` vector.
+- Content is limited to 50,000 characters. Longer content is rejected.
+- Content over about 2,000 characters is also split into `passage` entities linked to the original,
+  so that one section of a long memory can match on its own.
 
-- `entity` records carry `name`, `content`, `entity_type`, scope metadata, source provenance, and a
-  `name_embedding` vector field.
-- `relates_to` records carry the relationship name and fact text, with a `fact_embedding` vector
-  field.
-- Oversized content is chunked into multiple entities sharing the same logical session ID. The
-  policy is recorded as `entity_content_projection: api-entity-content-chunked-v1` so future policy
-  changes are visible in artifacts.
+### Enriching It
 
-Entity content has a 50,000-character cap. LongMemEval-S has exactly one oversized canonical
-session; the harness projects it into multiple `session` entities with the same
-`longmemeval_session_id` and dedupes on scoring.
+Two further steps add to the graph:
 
-### Async enrichment
+- **Memory projection** derives small `topic`, `claim`, `event`, and `preference` entities from the
+  text, using fixed rules.
+- **LLM extraction** finds entities and relationships with a language model. It runs in a background
+  job and is off by default. Turn it on with `SIBYL_AUTO_EXTRACT_ENTITIES`.
 
-After the sync write returns, the worker queues:
-
-- **Memory projection**: deterministic propagation of new entities into raw memory records and
-  derived relationship hints. Async; never blocks the writer.
-- **LLM extraction** (optional, off by default): entity and relationship extraction from longform
-  content. Off for the full LongMemEval run on purpose; the retrieval baseline must not depend on
-  LLM extraction.
-
-The async lane has backpressure and concurrency limits. Writes never wait on extraction. The
-previous synchronous-extraction path produced minute-plus inserts and was abandoned for being
-UX-hostile and a hidden benchmark prerequisite.
+Writes never wait for LLM extraction, and retrieval does not depend on it.
 
 ## The Search Path
 
-`POST /api/search` is the public retrieval surface. It runs the hybrid graph search in
-[`sibyl_core/retrieval/hybrid.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/hybrid.py),
-which fuses candidate lists and then ranks them through the shared query-aware ranker in
-[`sibyl_core/retrieval/query_ranking.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/query_ranking.py).
+### Candidate Sources
 
-Context-pack builds run the native retrieval plan in
-[`sibyl_core/retrieval/search.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/search.py)
-(`context_search`). It still fetches candidates with DB-native KNN, full-text, and graph expansion,
-and still applies its in-DB-shaped demotions and arithmetic boosts (vector-only demotion,
-graph-expansion-only demotion, active-task / project-match / direct-source / freshness boosts) to
-produce a base order. When the plan carries a query, that base order is then re-ranked through the
-same query-coverage core the hybrid path uses, so both surfaces share one fusion+ranking primitive
-(audit H6). When there is no query (pure context assembly), the coverage pass is skipped and the
-base order stands. The shared invocation is `rank_items_by_query_coverage` in
-[`query_ranking.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/query_ranking.py),
-called by both `hybrid_search` and `context_search`.
+A context pack (`context_search` in
+[`retrieval/search.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/search.py))
+collects candidates from eight signals:
 
-### Candidate sources
+| Signal            | Looks in                       | Finds                                                   |
+| ----------------- | ------------------------------ | ------------------------------------------------------- |
+| Raw recall        | Raw memories                   | Matching text and similar meaning in the original words |
+| Exact key         | Retrieval keys                 | Memories saved under a key that the query contains      |
+| Node full-text    | Entity names and content       | Matching words                                          |
+| Episode full-text | `episode` records              | Matching words                                          |
+| Edge full-text    | Relationship facts             | Matching words                                          |
+| Node vector       | `entity.name_embedding`        | Entities with a similar meaning                         |
+| Edge vector       | `relates_to.fact_embedding`    | Relationships with a similar meaning                    |
+| Graph expansion   | Relationships of the best hits | Direct neighbors                                        |
 
-The native search plan models each candidate source as a `RetrievalSignal`. The current production
-set:
+The text and vector lookups run at the same time. Sibyl then removes superseded and retired
+memories, and expands the graph from the strongest candidates that remain.
 
-| Signal             | Backend                           | What it captures                          |
-| ------------------ | --------------------------------- | ----------------------------------------- |
-| Raw lexical recall | Raw memory text store             | Exact-string matches in preserved sources |
-| Node full-text     | SurrealDB full-text index         | Lexical handles on entity name/content    |
-| Edge full-text     | SurrealDB full-text index         | Lexical handles on relationship facts     |
-| Episode full-text  | SurrealDB full-text index         | Lexical handles on `episode` records      |
-| Node vector        | SurrealDB KNN on `name_embedding` | Semantic similarity to entities           |
-| Edge vector        | SurrealDB KNN on `fact_embedding` | Semantic similarity to relationships      |
-| Graph expansion    | SurrealDB graph traversal         | k-hop neighbors of high-scoring seeds     |
+Vector search uses an HNSW index, an approximate nearest-neighbor index, built with `efc=150` and
+`m=12`. The query-time `ef` is at least 40 and rises with the number of candidates requested.
 
-Vector search uses HNSW with `efc=150`, `m=12`, and query `ef=40`. Full-text uses the SurrealDB
-native index. Graph expansion runs from the top seed candidates after the lexical and vector fan-out
-completes.
+`hybrid_search`, in
+[`retrieval/hybrid.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/hybrid.py),
+is the graph part of `/api/search`. It takes its seeds from entity vector and full-text search, then
+follows relationships up to two steps out. Each relationship type has its own weight. The endpoint
+then combines the graph results with results from raw memory and crawled documents.
 
 ### Fusion
 
-Candidate lists from each signal merge via reciprocal-rank fusion. The fusion backend is
-configurable: `python_rrf` (the default and what CI uses) and `surreal_rrf` (delegated to
-SurrealDB's `search::rrf()`). Either backend produces a single ranked candidate list before the
-ranking pass. The in-process implementation lives in a single module,
-[`sibyl_core/retrieval/fusion.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/fusion.py)
-(`rrf_merge` / `rrf_merge_with_metadata`); both the native plan and the hybrid path route through
-it, so there is one RRF scorer, not several.
+Scores from different lookups cannot be compared directly, so Sibyl merges the lists by position
+with **reciprocal rank fusion** (RRF): each list gives an item `1 / (60 + rank)` points, and the
+points add up. An item near the top of several lists wins.
+
+`SIBYL_FUSION_BACKEND` chooses where context packs do this: `python_rrf`, the default, or
+`surreal_rrf`, which uses SurrealDB's `search::rrf()`. The Python version is in
+[`retrieval/fusion.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/fusion.py).
+
+### Boosts
+
+A context pack then adjusts the fused scores:
+
+| Condition                                      | Effect      |
+| ---------------------------------------------- | ----------- |
+| Raw memory                                     | × 1.4       |
+| Matched an exact key                           | × 1.4       |
+| Task in `doing`, `in_progress`, or `review`    | × 1.3       |
+| Belongs to the current project                 | × 1.2       |
+| Found by graph expansion and by another signal | Up to × 1.2 |
+| Recent                                         | Up to × 1.5 |
+| Found only by graph expansion                  | × 0.45      |
+
+Older memories also lose score gradually, down to a floor of 10%. Memories that agents use and cite
+fade more slowly, and memories reported as misleading fade faster. If the query names a date,
+closeness to that date replaces the decay.
+
+`hybrid_search` applies the × 0.45 and the decay, and not the other boosts in the table. It can also
+rerank with a cross-encoder model, which is off by default (`SIBYL_RERANK_ENABLED`).
 
 ### Ranking
 
-After fusion, candidates pass through the query-coverage core. Both surfaces enter it through
-`rank_items_by_query_coverage`, a thin shared wrapper that builds coverage candidates from each
-item, calls `rank_by_query_coverage`, and runs one guarded refinement pass (accepted only when it
-improves the top window without sacrificing guard coverage). This is interpretable ranking, not
-LLM-based reranking. The ranker takes the fused list and reshuffles based on query coverage signals,
-with a top-window stabilizer that protects strong base retrieval from being destroyed by weak
-signals.
+Both paths finish with the same ranker, `rank_items_by_query_coverage` in
+[`retrieval/query_ranking.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/query_ranking.py).
+It reorders the list by how well each candidate's text covers the query, using fixed rules and no
+language model. It then runs a second time on its own output, and keeps that result only if the top
+of the list improves without the top ten losing coverage.
 
-The next two sections describe the ranker in detail.
+The ranker does nothing when the query has fewer than two keywords or there are fewer than two
+candidates.
 
 ## Query-Aware Evidence Ranking
 
-The shared ranker is the single primitive used by both runtime and replay code. The LongMemEval
-harness does not have its own ranker; it scores the same code the production API runs. Anything that
-improves benchmark scores improves user-facing search.
+Each candidate's final score is a weighted sum. The position it already held after fusion carries
+the most weight, so the ranker adjusts the order more often than it overturns it. The other signals
+are:
 
-`rank_by_query_coverage` takes candidates and produces a ranked list. Each candidate accumulates
-signals:
+- **Quoted text.** Whether the candidate contains a phrase the query put in quotes.
+- **Keyword overlap.** How many of the query's words appear, with rare words counting more.
+- **Best segment.** The strongest match within a short stretch of the text.
+- **Phrases.** Query words that appear next to each other.
+- **What the user said.** In a stored conversation, matches in the user's own messages.
+- **What the assistant said.** Used when the query asks about it, as in "what did you recommend".
+- **Personal statements.** Phrases such as "I recently", "I bought", or "my favorite".
+- **Preferences.** Phrases such as "I prefer" or "I like", for queries that ask about preferences.
+- **Dates.** How close the candidate is to a date the query names.
+- **Question shape.** See the next section.
 
-- **Prior rank and prior score** from fusion: the base order to beat
-- **Keyword overlap**: query tokens present in the candidate text
-- **Weighted IDF-style overlap**: rarer query tokens count more
-- **Best segment overlap**: the strongest contiguous match within the candidate
-- **Phrase adjacency**: bigram/trigram matches score above bag-of-words
-- **Primary user-turn evidence**: direct user statements about themselves
-- **Assistant-turn evidence**: claims and answers the assistant made
-- **Personal-pronoun evidence**: "I", "my", "we" markers in user turns
-- **Concept group overlap**: domain-aware category aliases (kitchen, hair, travel, etc.)
-- **Memory-evidence patterns**: "I told you", "as I mentioned", "previously I said"
-- **Preference evidence**: "I prefer", "I like", "my favorite"
-- **Temporal target alignment**: candidate timestamp vs parsed query temporal target
-- **Typed query-frame score**: see next section
-
-The composite score is a weighted sum (the query-frame component dominates:
-`_QUERY_FRAME_WEIGHT = 0.52`). The ranker does not blindly reorder the top window; it stabilizes
-(see below).
+The LongMemEval benchmark calls the running API, so it measures this same ranker.
 
 ## Typed Query Frames
 
-Plain semantic similarity is not enough for many memory questions. A user asking "how many days
-between events" needs both event dates, not five near-duplicates of the same lexical hit. A user
-asking "who became a parent first, Tom or Alex" needs both candidates' parenthood evidence sessions
-surfaced together. Typed query frames recognize these shapes and rank evidence accordingly.
+Some questions need more than similar text. "How many workshops did I attend" needs every workshop,
+and five memories about the same one do not answer it. The ranker recognizes these question shapes
+by their wording:
 
-The current frame families (all interpretable, all hand-crafted, none case-ID-specific):
+| Shape               | Recognized by                                                        |
+| ------------------- | -------------------------------------------------------------------- |
+| Counting or listing | "how many", "how much", "total number", "order of"                   |
+| Time                | "ago", "before", "after", "first", "last", "recently"                |
+| Earlier answers     | "you said", "you recommended", "remind me", "previous conversation"  |
+| Things made         | "wrote", "generated", or "built", with a word for what was made      |
+| Actions             | Buying, building, fixing, attending, presenting, volunteering, using |
+| Brands              | Which brand of something is used                                     |
+| Frequency           | How often something happens                                          |
+| Recommendations     | A request for a suggestion, matched to stated preferences            |
 
-- **Evidence-set questions**: "how many", "how much", "total number", "order of", "sequence of"
-- **Temporal instruction questions**: "ago", "before", "after", "earliest", "latest", "first",
-  "recently", "from earliest to latest"
-- **Recommendation and preference questions**
-- **Assistant evidence questions**: "you said", "you recommended", "remind me", "previous
-  conversation"
-- **Generated artifact questions**: created songs, recipes, code, outlines, with sub-recognizers for
-  verse/chorus/ingredients/steps/functions/classes
-- **Purchase and brand lookup questions**
-- **Sibling/family count questions**
-- **Age arithmetic questions**
-- **Homegrown ingredient and recipe questions**
-- **Phone accessory questions**
-- **Sports event questions**
-- **Business milestone questions**
-- **Social media activity questions**
-- **Recurring appointment questions**
-- **Doctor visit questions**
-- **Nostalgia/school questions**
-- **Category aliases** for kitchen, hair, homegrown, media, travel, health, family, art events,
-  delivery services, workshops, furniture actions, streaming subscriptions, and similar concepts
-
-These are retrieval intents, not benchmark case IDs. The right framing: Sibyl recognizes common
-memory-question shapes and ranks evidence accordingly, without paying an LLM on every query.
-
-::: warning Honest positioning
-
-Typed query frames were developed against LongMemEval failure patterns. That is acceptable because
-they generalize to the production memory-question taxonomy, but it is not "intelligence that emerged
-from nowhere." The handcrafted nature is a real claim boundary. Memory-R1, A-MEM, and similar
-systems learn these operations via RL; we have not gone there yet.
-
-:::
+These rules are handwritten, and they were developed by studying failures on the LongMemEval
+benchmark. They match the wording of a question, never a benchmark case ID, and questions phrased in
+other ways get no help from them.
 
 ## Stabilization
 
-The ranker does not blindly sort everything by the new score. A top-window stabilizer keeps strong
-base retrieval intact while letting genuinely strong evidence outside the top window come up.
+For most queries, the ranker sorts by the final score. For some question shapes it is more careful:
+it starts from the original top five and lets a lower candidate in only when that candidate has
+clear evidence, and either beats an item in the top five by a set margin or replaces one with weak
+evidence.
 
-Stabilizers currently in play:
+| Query                         | How the top five can change                                           |
+| ----------------------------- | --------------------------------------------------------------------- |
+| Preference                    | As above, and the first result is protected if its evidence is strong |
+| Counting or listing           | Only items with weak evidence can be replaced                         |
+| Something made                | As above, and items with strong evidence move to the front            |
+| Time, with a date             | As above                                                              |
+| Time, without a date          | No item is replaced. The five can change order                        |
+| Recommendation or stated fact | An item is replaced only by a close match to a fact the user stated   |
 
-- `_stabilize_preference_ranking`: for preference queries, keep the top window stable when base
-  retrieval is already strong
-- `_stabilize_evidence_set_ranking`: for set-completion questions, prefer top windows that cover
-  multiple distinct events
-- `_stabilize_temporal_evidence_ranking`: for temporal questions, prefer candidates with timestamp
-  alignment to a parsed temporal target
-- `_stabilize_artifact_evidence_ranking`: for generated-artifact questions, rescue strong artifact
-  candidates from outside the top window
-- `_rank_preserving_window`: for temporal-instruction questions without a parsed target, preserve
-  the existing rank in the top window
-
-Each uses margin thresholds and minimum overlap requirements so the system does not overreact to a
-single strong signal. Evidence-set replacement also has a score guard, so a deep low-score candidate
-cannot enter the top window on lexical overlap alone.
+For any query with a quoted phrase, if no top-five result contains the whole phrase, the best
+candidate that does replaces the lowest-scoring one.
 
 ## Embeddings
 
-| Setting               | Value                       |
-| --------------------- | --------------------------- |
-| Provider              | OpenAI (configurable)       |
-| Model                 | `text-embedding-3-small`    |
-| Dimensions            | 1024                        |
-| Entity vector field   | `entity.name_embedding`     |
-| Relation vector field | `relates_to.fact_embedding` |
-| Entity KNN            | SurrealDB native            |
-| Relation KNN          | SurrealDB native            |
-| Query timeout         | 5s                          |
-| Write timeout         | 20s                         |
+These are the defaults for graph memory:
 
-Embeddings are provider-pluggable: OpenAI today, Gemini supported, local providers configurable. The
-1024-dim choice is a deliberate trade-off: smaller than `text-embedding-3-small`'s default 1536 to
-keep the HNSW index lean while staying well above the SOTA-comparable floor.
+| Setting             | Value                       |
+| ------------------- | --------------------------- |
+| Provider            | OpenAI                      |
+| Model               | `text-embedding-3-small`    |
+| Dimensions          | 1024                        |
+| Entity vector       | `entity.name_embedding`     |
+| Relationship vector | `relates_to.fact_embedding` |
+| Query timeout       | 5 seconds                   |
+| Write timeout       | 20 seconds                  |
 
-::: tip "No LLM" caveat
+The provider can be OpenAI, Gemini, Amazon Bedrock, or a local model. The model's own default is
+1536 dimensions. Sibyl asks for 1024 to keep the vector index smaller. Crawled documents have
+[separate settings](../deployment/environment.md#embeddings).
 
-A full LongMemEval run records "no LLM extraction or LLM reranking." That does not mean "no external
-API calls." The embedding provider is OpenAI, and the embedding API is called on every write and
-every query. A future local-embedding variant will run end-to-end without external API dependencies
-for direct comparison against systems that publish local-embedding numbers.
+If the provider fails or times out during a search, Sibyl continues with the text lookups and
+returns what they find.
+
+::: tip No LLM does not mean no API calls
+
+Retrieval uses no language model, but with a hosted provider the embedding API is called when a
+memory is written and when a query is embedded. Choose the `local` provider to avoid that for graph
+memory.
 
 :::
 
-Embedding and vector timeouts in the long tail of a full run return fallback results rather than 5xx
-responses or broken queries.
-
 ## Diagnostics
 
-Every run produces diagnostics alongside metrics:
+| To see                                 | Use                           |
+| -------------------------------------- | ----------------------------- |
+| Server, queue, and embedding state     | `sibyl debug status`          |
+| Recent errors                          | `sibyl logs tail -l error`    |
+| How each item in a context pack ranked | `sibyl context "..." --audit` |
+| What is stored                         | `sibyl debug query "..."`     |
 
-- HTTP 500 and traceback counts.
-- `surreal_query_failed` warnings, most of which are expected relation-cleanup `NotFoundError`s on
-  throwaway org teardown.
-- `surreal_query_slow` warnings (informational, no failure).
-- `graph_embedding_failed` and `native_entity_vector_search_failed` counts for embedding and vector
-  timeouts.
-- SurrealDB container health: `restartCount`, `oomKilled`, exit code, and peak sampled memory.
+These log events point at retrieval problems:
 
-The diagnostics surface is the same one a production operator uses: `sibyl debug status`,
-`sibyl logs tail -l error`, `sibyl debug query`. Eval-time diagnostics are not a separate code path.
-
-## What's Next
-
-The next quality layer targets strict recall and ranking order on multi-answer, temporal, and
-preference questions:
-
-1. **Query-aware set completion**: for "how many", "total", "order", "first vs second" questions,
-   score the top window as a set rather than as independent candidates.
-2. **Temporal pair coverage**: parse question dates and relative references; for comparison
-   questions, ensure both compared events appear in the top window.
-3. **Preference grounding**: distinguish "assistant recommended X generically" from "user said X is
-   their preference"; promote user-evidenced preferences for recommendation queries.
-4. **Async LLM extraction productionization**: keep retrieval baseline LLM-free; surface extraction
-   as proper async enrichment with backpressure, retries, dead-letter visibility, and queue-depth
-   metrics.
-5. **SurrealDB native feature adoption**: evaluate `search::rrf()` end-to-end, graph recursion and
-   shortest-path features where they simplify expansion, `EXPLAIN` for slow-query analysis.
-6. **Beyond LongMemEval-S**: extend the eval ladder to LongMemEval-M and a future LongMemEval-V2,
-   plus larger overlapping-topic and long-context tests.
-
-The general principle: keep interpretable, debuggable ranking primitives and move LLM cost into
-async enrichment, not into the synchronous query path.
+- `surreal_query_failed`: a database query failed.
+- `surreal_query_slow`: a query was slow but succeeded.
+- `graph_embedding_failed` and `vector_embedding_failed`: the embedding provider failed or timed
+  out.
 
 ## Related
 
-- [LongMemEval-S](../testing/longmemeval.md): the eval harness and claim boundary
-- [AI Memory Landscape](../testing/ai-memory-landscape.md): comparative positioning
-- [Benchmark Methodology](../testing/benchmark-methodology.md): the full eval ladder
-- [Semantic Search](../guide/semantic-search.md): user-facing search guide
-- [Why SurrealDB](../guide/why-surreal.md): the unified runtime rationale
+- [Semantic Search](../guide/semantic-search.md): how to use search
+- [LongMemEval-S](../testing/longmemeval.md): the retrieval benchmark
+- [Benchmark Methodology](../testing/benchmark-methodology.md): how Sibyl is evaluated
+- [Why SurrealDB](../guide/why-surreal.md): why one database does all of this

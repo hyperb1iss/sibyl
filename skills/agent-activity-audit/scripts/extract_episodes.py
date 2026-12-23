@@ -5,7 +5,8 @@ context (recent user messages, preceding assistant text, tool result).
 Usage:
   extract_episodes.py --target NAME <outdir> file1.jsonl file2.jsonl ...
 
-Output: one markdown summary per input file written as
+Output: one JSON line per input file, and for each file with at least one
+episode a markdown file written as
   <outdir>/<client>-<date>-<short>.md
 """
 
@@ -48,7 +49,12 @@ def sanitize_untrusted_text(text: str) -> str:
 
 def make_matchers(target: str) -> tuple[re.Pattern, re.Pattern, re.Pattern]:
     safe = re.escape(target)
-    cli = re.compile(rf"\b{safe}d?\b", re.IGNORECASE)
+    # Only where a command can start, so a path or a file that holds the name does not count.
+    cli = re.compile(
+        r"(?:^|[\n;|&(`])\s*(?:(?:\w+=\S*|time|env|command|exec|xargs|do|then|else|uv run)\s+)*"
+        rf"(?:[\w.~/-]*/)?{safe}d?(?=\s|$)",
+        re.IGNORECASE,
+    )
     mcp = re.compile(rf"^mcp__{safe}__|^{safe}_[a-z]+$", re.IGNORECASE)
     skill = re.compile(rf"^{safe}$|^/{safe}$|{safe}-", re.IGNORECASE)
     return cli, mcp, skill

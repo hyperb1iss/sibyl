@@ -1,83 +1,96 @@
 # Environment Variables Reference
 
-Complete reference for all Sibyl environment variables.
+The environment variables that configure a Sibyl server (`sibyld`) and its worker. If you run more
+than one API or worker process, give them all the same values.
 
-## Configuration Loading
+## How Sibyl Reads Them
 
-Sibyl uses Pydantic Settings to load configuration from the process environment:
+A variable that is set wins over the default in the tables below. Provider keys, language models,
+and embedding settings can also be saved in the web app; [Lookup Priority](#lookup-priority) says
+which value applies.
 
-1. Environment variables (highest priority)
-2. Explicit deployment env files loaded by the launcher (`docker compose --env-file`, systemd
-   `EnvironmentFile`, Kubernetes secrets, etc.)
-3. Default values
+Sibyl does not read a `.env` file by itself. Set the variables where you start it: your shell,
+`docker compose --env-file`, a systemd `EnvironmentFile`, or a Kubernetes ConfigMap and Secret. A
+Compose file passes on only the variables it names. After a change, restart every API and worker
+process.
 
-Local development does not read repo `.env` files. Use shell exports, the web onboarding UI, or an
-explicit deployment env file.
-
-All variables use the `SIBYL_` prefix. Some common variables (API keys) also support unprefixed
-versions as fallbacks.
+All variables start with `SIBYL_`. A few, such as the provider keys, also work without the prefix;
+each section lists its own.
 
 ## Server Configuration
 
-| Variable            | Default       | Description                                         |
-| ------------------- | ------------- | --------------------------------------------------- |
-| `SIBYL_ENVIRONMENT` | `development` | Runtime environment: development/staging/production |
-| `SIBYL_SERVER_NAME` | `sibyl`       | MCP server name                                     |
-| `SIBYL_SERVER_HOST` | `localhost`   | Server bind host                                    |
-| `SIBYL_SERVER_PORT` | `3334`        | Server bind port                                    |
-| `SIBYL_LOG_LEVEL`   | `INFO`        | Logging level: DEBUG/INFO/WARNING/ERROR             |
+| Variable                       | Default       | Description                                                                   |
+| ------------------------------ | ------------- | ----------------------------------------------------------------------------- |
+| `SIBYL_ENVIRONMENT`            | `development` | Runtime environment: development/staging/production                           |
+| `SIBYL_SERVER_NAME`            | `sibyl`       | MCP server name                                                               |
+| `SIBYL_SERVER_HOST`            | `localhost`   | Server bind host                                                              |
+| `SIBYL_SERVER_PORT`            | `3334`        | Server bind port                                                              |
+| `SIBYL_LOG_LEVEL`              | `INFO`        | Logging level: DEBUG/INFO/WARNING/ERROR                                       |
+| `SIBYL_MINIMUM_CLIENT_VERSION` | (none)        | Oldest `sibyl` CLI version that may use this server. Older ones refuse to run |
+
+`SIBYL_ENVIRONMENT=production` turns on safety checks. The server then refuses to start:
+
+- without `SIBYL_JWT_SECRET`, or with one shorter than 32 bytes;
+- with `SIBYL_DISABLE_AUTH=true`, `SIBYL_MCP_AUTH_MODE=off`, or `SIBYL_COOKIE_SECURE=false`;
+- with one of the example SurrealDB passwords, or with in-memory storage.
 
 ## Storage Mode
 
-| Variable                     | Default   | Description                                       |
-| ---------------------------- | --------- | ------------------------------------------------- |
-| `SIBYL_STORE`                | `surreal` | Active persistence runtime                        |
-| `SIBYL_AUTH_STORE`           | `surreal` | Auth persistence. Only `surreal` is supported     |
-| `SIBYL_COORDINATION_BACKEND` | `auto`    | Jobs, locks, pub/sub: `auto`, `local`, or `redis` |
+| Variable                     | Default   | Description                                        |
+| ---------------------------- | --------- | -------------------------------------------------- |
+| `SIBYL_STORE`                | `surreal` | Where data is stored. Only `surreal` works         |
+| `SIBYL_AUTH_STORE`           | `surreal` | Where accounts are stored. Only `surreal` works    |
+| `SIBYL_COORDINATION_BACKEND` | `auto`    | Jobs, locks, live events: `auto`, `local`, `redis` |
 
-`auto` resolves to local in-process coordination unless Redis settings are present. Use `redis` for
-multi-pod deployments. See [Storage Modes](../guide/storage-modes.md) for the connection options.
+`local` runs jobs inside the API process. `redis` hands them to a separate worker, and is needed as
+soon as you run more than one API process. `auto` picks `redis` when Redis settings are present and
+`local` otherwise. See [Storage Modes](../guide/storage-modes.md) for the connection options.
 
 ## Validation Receipts
 
-| Variable                       | Default                        | Description                                                       |
-| ------------------------------ | ------------------------------ | ----------------------------------------------------------------- |
-| `SIBYL_VALIDATION_RECEIPT_DIR` | `~/.sibyl/validation-receipts` | Private receipt directory, shared by every API and worker process |
-| `SIBYL_VALIDATION_RECEIPT_URL` | (empty)                        | `s3://bucket[/prefix][?region=name]`; replaces the directory      |
+| Variable                       | Default                        | Description                                                  |
+| ------------------------------ | ------------------------------ | ------------------------------------------------------------ |
+| `SIBYL_VALIDATION_RECEIPT_DIR` | `~/.sibyl/validation-receipts` | Receipt directory, shared by every API and worker process    |
+| `SIBYL_VALIDATION_RECEIPT_URL` | (empty)                        | `s3://bucket[/prefix][?region=name]`; replaces the directory |
 
-Completed validation results are written as encrypted receipts before the database commit, so a
-database outage does not force a second paid model call. With `SIBYL_VALIDATION_RECEIPT_URL` set,
-receipts live in Amazon S3 and processes on different hosts need no shared volume. The S3 store uses
-the default AWS credential chain, `AWS_REGION` when the URL names no region, and
-`AWS_ENDPOINT_URL_S3` for an S3-compatible endpoint. The server refuses a malformed URL at startup.
-See [Durable Validation Receipts](./helm-chart.md#durable-validation-receipts) for the IAM policy
-and what each guarantee means in S3.
+When a model has checked a consolidated memory, Sibyl saves the result as an encrypted receipt
+before it writes to the database. If the database is down at that moment, Sibyl does not have to pay
+for the same model call twice. With `SIBYL_VALIDATION_RECEIPT_URL` set, receipts live in Amazon S3
+and processes on different hosts need no shared volume. The S3 store uses the default AWS credential
+chain, `AWS_REGION` when the URL names no region, and `AWS_ENDPOINT_URL_S3` for an S3-compatible
+endpoint. The server refuses a malformed URL at startup. See
+[Durable Validation Receipts](./helm-chart.md#durable-validation-receipts) for the IAM policy and
+what each guarantee means in S3.
 
 ## SurrealDB
 
-SurrealDB is the default and only runtime store. These settings apply to every Sibyl process.
-
-| Variable                         | Default | Description                                                           |
-| -------------------------------- | ------- | --------------------------------------------------------------------- |
-| `SIBYL_SURREAL_URL`              | (empty) | Connection URL; see [URL forms](#surrealdb-url-forms) below           |
-| `SIBYL_SURREAL_DATA_DIR`         | (empty) | Local SurrealKV path used when `SIBYL_SURREAL_URL` is unset           |
-| `SIBYL_SURREAL_USERNAME`         | (empty) | Root username for remote runtimes                                     |
-| `SIBYL_SURREAL_PASSWORD`         | (empty) | Root password for remote runtimes                                     |
-| `SIBYL_SURREAL_TOKEN`            | (empty) | Bearer token for remote runtimes (alternative to username/password)   |
-| `SIBYL_SURREAL_NAMESPACE_PREFIX` | `org_`  | Namespace prefix for per-org isolation (`org_<uuid_hex>`)             |
-| `SIBYL_SURREAL_DATABASE`         | `graph` | Database name inside each org namespace                               |
-| `SIBYL_SURREAL_SLOW_QUERY_MS`    | `500`   | Log SurrealDB queries at warning level when elapsed time exceeds this |
+| Variable                                | Default | Description                                                           |
+| --------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `SIBYL_SURREAL_URL`                     | (empty) | Connection URL; see [URL forms](#surrealdb-url-forms) below           |
+| `SIBYL_SURREAL_DATA_DIR`                | (empty) | Local SurrealKV path used when `SIBYL_SURREAL_URL` is unset           |
+| `SIBYL_SURREAL_USERNAME`                | (empty) | Root username for remote runtimes                                     |
+| `SIBYL_SURREAL_PASSWORD`                | (empty) | Root password for remote runtimes                                     |
+| `SIBYL_SURREAL_TOKEN`                   | (empty) | Bearer token for remote runtimes (alternative to username/password)   |
+| `SIBYL_SURREAL_NAMESPACE_PREFIX`        | `org_`  | Namespace prefix for per-org isolation (`org_<uuid_hex>`)             |
+| `SIBYL_SURREAL_DATABASE`                | `graph` | Database name inside each org namespace                               |
+| `SIBYL_SURREAL_SLOW_QUERY_MS`           | `500`   | Log SurrealDB queries at warning level when elapsed time exceeds this |
+| `SIBYL_SURREAL_CONNECT_TIMEOUT_SECONDS` | `3`     | Longest wait for a connection to a remote server (above 0, up to 120) |
 
 ### Connection Pooling
 
-| Variable                                | Default     | Description                                          |
-| --------------------------------------- | ----------- | ---------------------------------------------------- |
-| `SIBYL_SURREAL_POOL_SIZE`               | `8`         | Concurrent connections per org graph client (1-256)  |
-| `SIBYL_SURREAL_AUTH_POOL_SIZE`          | `16`        | Auth pool, shared by every org in a process          |
-| `SIBYL_SURREAL_CONTENT_POOL_SIZE`       | `32`        | Content pool, shared by every org in a process       |
-| `SIBYL_SURREAL_GRAPH_POOL_SIZE`         | (pool size) | Override for org graph client pools                  |
-| `SIBYL_SURREAL_GRAPH_CLIENT_CACHE_SIZE` | `64`        | Org-scoped graph clients kept open per process (LRU) |
-| `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER`    | `false`     | Allow file-backed embedded storage in production     |
+| Variable                                       | Default     | Description                                          |
+| ---------------------------------------------- | ----------- | ---------------------------------------------------- |
+| `SIBYL_SURREAL_POOL_SIZE`                      | `8`         | Concurrent connections per org graph client (1-256)  |
+| `SIBYL_SURREAL_AUTH_POOL_SIZE`                 | `16`        | Auth pool, shared by every org in a process          |
+| `SIBYL_SURREAL_CONTENT_POOL_SIZE`              | `32`        | Content pool, shared by every org in a process       |
+| `SIBYL_SURREAL_GRAPH_POOL_SIZE`                | (pool size) | Override for org graph client pools                  |
+| `SIBYL_SURREAL_GRAPH_CLIENT_CACHE_SIZE`        | `64`        | Org-scoped graph clients kept open per process (LRU) |
+| `SIBYL_SURREAL_POOL_HEALTH_INTERVAL_SECONDS`   | `30`        | How often idle connections are checked               |
+| `SIBYL_SURREAL_BACKGROUND_CLIENT_CACHE_SIZE`   | `64`        | Org-scoped clients kept open for background jobs     |
+| `SIBYL_SURREAL_BACKGROUND_CLIENT_IDLE_SECONDS` | `300`       | Close a background client after this long unused     |
+| `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER`           | `false`     | Allow file-backed embedded storage in production     |
+
+"Org" is short for organization. Sibyl keeps each one in its own SurrealDB namespace.
 
 `SIBYL_SURREAL_URL` and `SIBYL_SURREAL_DATA_DIR` are mutually exclusive; set only one. When neither
 is set, Sibyl falls back to in-memory mode (`memory://`), which is rejected in production.
@@ -90,64 +103,72 @@ is set, Sibyl falls back to in-memory mode (`memory://`), which is rejected in p
 | `surrealkv://`, `surrealkv+versioned://`, `file://` | Embedded, files | Requires `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER` |
 | `memory://`, `mem://`                               | Embedded, RAM   | Rejected                                      |
 
-Schemes are case-insensitive. sibyld refuses any other scheme at startup in every environment,
-including `rocksdb://`, `tikv://`, `surrealdb://`, and a bare `host:port`. `rocksdb://` is a storage
-argument for `surreal start`, not a client URL: run a SurrealDB server and point `SIBYL_SURREAL_URL`
-at its `ws://` endpoint. The `sibyl` client CLI does not validate this setting, since it never opens
-the store itself.
+`sibyld` refuses any other scheme at startup, including `rocksdb://`, `tikv://`, `surrealdb://`, and
+a bare `host:port`. `rocksdb://` is a storage path for the SurrealDB server, not an address to
+connect to: point `SIBYL_SURREAL_URL` at the server's `ws://` endpoint.
 
-Embedded URLs clamp every pool to a single connection. The embedded engine misses concurrent
-write-write conflicts, so each namespace must write through one connection. Running file-backed
-embedded storage in production also requires the explicit `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`
-opt-in, and only when one daemon owns the database; otherwise startup fails validation.
+"Embedded" means SurrealDB runs inside the Sibyl process. It always uses one connection, whatever
+the pool sizes say, because the embedded engine does not notice two writes that conflict. In
+production, set `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1` only when a single `sibyld` process owns the
+files; without it, startup fails.
 
-Sibyl redacts this URL wherever it reports a connection. Connection errors, logs, and status
-payloads (`sibyl debug status` and the admin health payload) show only the scheme and, for a server,
-its host and port; userinfo, path, query, and fragment are left out, so an error you paste into an
-issue carries no secret from `SIBYL_SURREAL_URL`. The embedded daemon's startup banner is the one
-place a path appears: `sibyld serve --embedded` prints its own data directory.
+Errors, logs, and status output show only the scheme, host, and port of this URL, never a password
+or path, so you can paste them into an issue. The exception is the startup message of
+`sibyld serve --embedded`, which prints its data directory.
 
 ## URL Configuration
 
-| Variable             | Default                   | Description                                    |
-| -------------------- | ------------------------- | ---------------------------------------------- |
-| `SIBYL_PUBLIC_URL`   | `http://localhost:3337`   | Public base URL for OAuth callbacks, redirects |
-| `SIBYL_SERVER_URL`   | (derived from public_url) | API base URL override                          |
-| `SIBYL_FRONTEND_URL` | (derived from public_url) | Frontend base URL override                     |
+| Variable             | Default                 | Description                                     |
+| -------------------- | ----------------------- | ----------------------------------------------- |
+| `SIBYL_PUBLIC_URL`   | `http://localhost:3337` | The address people open in the browser          |
+| `SIBYL_SERVER_URL`   | (derived)               | Base URL of the API, used for sign-in callbacks |
+| `SIBYL_FRONTEND_URL` | (derived)               | Base URL of the web app                         |
 
-When using Kong or similar ingress, `SIBYL_PUBLIC_URL` is typically set to the external domain
-(e.g., `https://sibyl.example.com`), and both API and frontend are served from the same origin.
+Set `SIBYL_PUBLIC_URL` to the external address, for example `https://sibyl.example.com`. The other
+two follow from it when the web app and the API share that address, which is the usual setup behind
+an ingress or reverse proxy. If you leave `SIBYL_PUBLIC_URL` unset, the API URL falls back to
+`http://<server host>:<server port>`.
+
+Each must be an `http://` or `https://` URL without credentials, a query, or a fragment.
 
 ## Authentication
 
-| Variable                            | Default    | Description                                             |
-| ----------------------------------- | ---------- | ------------------------------------------------------- |
-| `SIBYL_JWT_SECRET`                  | (dev auto) | JWT signing secret, required in production              |
-| `SIBYL_JWT_ALGORITHM`               | `HS256`    | JWT signing algorithm                                   |
-| `SIBYL_ACCESS_TOKEN_EXPIRE_MINUTES` | `60`       | Access token TTL in minutes                             |
-| `SIBYL_REFRESH_TOKEN_EXPIRE_DAYS`   | `30`       | Local-auth refresh token TTL in days                    |
-| `SIBYL_DISABLE_AUTH`                | `false`    | Disable auth enforcement (dev only)                     |
-| `SIBYL_MCP_AUTH_MODE`               | `auto`     | MCP auth: auto/on/off                                   |
-| `SIBYL_SETTINGS_KEY`                | (auto)     | Fernet key for encrypting DB-stored secrets             |
-| `SIBYL_LOCAL_AUTH_ENABLED`          | `false`    | Enable local username/password login after setup        |
-| `SIBYL_PUBLIC_SIGNUPS_ENABLED`      | `false`    | Allow public self-serve account creation after setup    |
-| `SIBYL_OIDC`                        | `{}`       | JSON object for optional OIDC providers and session UX  |
-| `SIBYL_BREAK_GLASS_ENABLED`         | `false`    | Enable bounded emergency local login for SSO outages    |
-| `SIBYL_BREAK_GLASS_ALLOWED_IPS`     | `[]`       | JSON array of CIDRs allowed to use break-glass login    |
-| `SIBYL_BREAK_GLASS_EXPIRES_AT`      | (empty)    | UTC expiry for break-glass, no more than four hours out |
+| Variable                            | Default    | Description                                                     |
+| ----------------------------------- | ---------- | --------------------------------------------------------------- |
+| `SIBYL_JWT_SECRET`                  | (dev auto) | Signs sign-in tokens. Required in production, at least 32 bytes |
+| `SIBYL_JWT_ALGORITHM`               | `HS256`    | JWT signing algorithm                                           |
+| `SIBYL_ACCESS_TOKEN_EXPIRE_MINUTES` | `60`       | Access token lifetime in minutes (5-1440)                       |
+| `SIBYL_REFRESH_TOKEN_EXPIRE_DAYS`   | `30`       | Refresh token lifetime in days for password sign-in (1-365)     |
+| `SIBYL_DISABLE_AUTH`                | `false`    | Disable auth enforcement (dev only)                             |
+| `SIBYL_MCP_AUTH_MODE`               | `auto`     | MCP auth: auto/on/off                                           |
+| `SIBYL_SETTINGS_KEY`                | (auto)     | Encrypts secrets stored in the database                         |
+| `SIBYL_LOCAL_AUTH_ENABLED`          | `false`    | Enable local username/password login after setup                |
+| `SIBYL_PUBLIC_SIGNUPS_ENABLED`      | `false`    | Allow public self-serve account creation after setup            |
+| `SIBYL_OIDC`                        | `{}`       | JSON object for optional OIDC providers and session UX          |
+| `SIBYL_BREAK_GLASS_ENABLED`         | `false`    | Enable bounded emergency local login for SSO outages            |
+| `SIBYL_BREAK_GLASS_ALLOWED_IPS`     | `[]`       | JSON array of CIDRs allowed to use break-glass login            |
+| `SIBYL_BREAK_GLASS_EXPIRES_AT`      | (empty)    | UTC expiry for break-glass, no more than four hours out         |
 
-`SIBYL_LOCAL_AUTH_ENABLED` defaults to `false` and is auto-enabled only when
-`SIBYL_ENVIRONMENT=development` and the variable is unset. Production deployments that want local
-username/password login must set it explicitly. The Helm chart (`auth.localAuthEnabled: true`) and
-the Ansible self-host stack enable it by default; `docker-compose.prod.yml` leaves it `false`. The
-local-first single-user flow is otherwise unchanged: the first setup signup creates the owner/admin
-user, and account creation after setup is invite-based unless `SIBYL_PUBLIC_SIGNUPS_ENABLED=true`.
+**`SIBYL_JWT_SECRET`:** outside production, Sibyl generates one and keeps it in `~/.sibyl/jwt.key`.
+Generate one with `openssl rand -hex 32`. Changing it signs everyone out.
 
-OIDC, silent refresh, extra OAuth providers, public signups, disabled local auth, and break-glass
-are all opt-in. Enterprise SSO deployments should configure a corporate OIDC provider first, verify
-an owner can sign in through it, and only then set `SIBYL_LOCAL_AUTH_ENABLED=false`.
+**`SIBYL_SETTINGS_KEY`:** encrypts the provider keys saved in the web app. A single process
+generates one and keeps it in `~/.sibyl/settings.key`. With Redis coordination, startup refuses
+without a key that all processes share. Use `openssl rand -hex 32`, and keep a copy: without it,
+stored keys cannot be read again.
 
-`SIBYL_OIDC` is a JSON object with these fields:
+**`SIBYL_LOCAL_AUTH_ENABLED`** turns password sign-in on. When unset, it is on in `development` and
+off everywhere else, so set it in production if people sign in with passwords. The Helm chart
+(`auth.localAuthEnabled: true`) and the Ansible role turn it on; `docker-compose.prod.yml` leaves it
+off. The first account created during setup becomes the owner. After that, new accounts need an
+invitation unless `SIBYL_PUBLIC_SIGNUPS_ENABLED=true`.
+
+If you add single sign-on (SSO) to a server that already has accounts, set up the provider first,
+check that an owner can sign in through it, and only then set `SIBYL_LOCAL_AUTH_ENABLED=false`.
+[Installing Sibyl](../admin/installing.md) covers a new SSO-only server, and
+[Break-glass](../admin/break-glass.md) the emergency sign-in.
+
+`SIBYL_OIDC` holds the SSO providers as a JSON object:
 
 ```json
 {
@@ -169,26 +190,20 @@ an owner can sign in through it, and only then set `SIBYL_LOCAL_AUTH_ENABLED=fal
 }
 ```
 
-Every provider requires `organization_slug`. It binds that provider to one exact non-personal
-organization; OIDC login never chooses an organization from the user's other memberships.
+- **`organization_slug`** is required for every provider. People who sign in through it join exactly
+  that organization, which cannot be a personal one. Their other memberships play no part.
+- **`client_secret_env`** names the variable that holds the client secret.
+- **`role_claim`** names the claim Sibyl reads roles from. A provider can set its own with
+  `role_claim_override`.
+- **`redirect_uri_base`** replaces `SIBYL_SERVER_URL` in the callback address.
+- **`session_minutes`** is how long an SSO session lasts (5-1440).
 
 Non-corporate providers such as GitHub or Google require `"extra_providers_enabled": true`; leave it
 false for enterprise SSO.
 
 ### Fallback Variables
 
-These unprefixed variables are checked if `SIBYL_*` versions are empty:
-
-- `JWT_SECRET` -> `SIBYL_JWT_SECRET`
-
-### Security Warning
-
-```bash
-# NEVER set disable_auth in production!
-# This validation is enforced:
-if environment == "production" and disable_auth:
-    raise ValueError("disable_auth=True is forbidden in production")
-```
+`JWT_SECRET` is read when `SIBYL_JWT_SECRET` is empty.
 
 ## GitHub OAuth
 
@@ -211,18 +226,24 @@ Fallbacks:
 
 ## Password Hashing
 
-| Variable                    | Default  | Description                          |
-| --------------------------- | -------- | ------------------------------------ |
-| `SIBYL_PASSWORD_PEPPER`     | (empty)  | Optional pepper for password hashing |
-| `SIBYL_PASSWORD_ITERATIONS` | `310000` | PBKDF2-HMAC-SHA256 iterations        |
+| Variable                    | Default  | Description                                    |
+| --------------------------- | -------- | ---------------------------------------------- |
+| `SIBYL_PASSWORD_PEPPER`     | (empty)  | Optional pepper for password hashing           |
+| `SIBYL_PASSWORD_ITERATIONS` | `310000` | PBKDF2-HMAC-SHA256 iterations (100000-2000000) |
+
+Set the pepper before the first account is created. If you change or lose it, existing passwords
+stop working.
 
 ## Rate Limiting
 
-| Variable                   | Default      | Description                             |
-| -------------------------- | ------------ | --------------------------------------- |
-| `SIBYL_RATE_LIMIT_ENABLED` | `true`       | Enable rate limiting                    |
-| `SIBYL_RATE_LIMIT_DEFAULT` | `100/minute` | Default rate limit                      |
-| `SIBYL_RATE_LIMIT_STORAGE` | `memory://`  | Storage backend (memory:// or redis://) |
+| Variable                   | Default      | Description                                            |
+| -------------------------- | ------------ | ------------------------------------------------------ |
+| `SIBYL_RATE_LIMIT_ENABLED` | `true`       | Enable rate limiting                                   |
+| `SIBYL_RATE_LIMIT_DEFAULT` | `100/minute` | Default rate limit                                     |
+| `SIBYL_RATE_LIMIT_STORAGE` | (auto)       | Where counts are kept: `memory://` or a `redis://` URL |
+
+By default the counts are kept in memory. With Redis coordination they are kept in database 4 of the
+configured Redis, so all replicas share them.
 
 Anonymous requests are limited per client address, so behind a reverse proxy set
 `SIBYL_FORWARDED_ALLOW_IPS` below. Without it every user shares the proxy's budget.
@@ -234,10 +255,10 @@ Anonymous requests are limited per client address, so behind a reverse proxy set
 | `SIBYL_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Comma-separated IPs and CIDRs of trusted proxies |
 
 Behind a reverse proxy, ingress controller, or load balancer, every request reaches Sibyl from the
-proxy's address. Anything keyed on the client address then treats all users as one client: the login
-route allows five attempts per minute per address, so the sixth sign-in in a minute from anyone
-locks everyone out. List the proxies in `SIBYL_FORWARDED_ALLOW_IPS` and Sibyl takes the client
-address from `X-Forwarded-For` instead.
+proxy's address, so all users look like one client. Sign-in allows five attempts per minute per
+address: the sixth attempt in a minute, from anyone, is refused for everyone. List the proxies in
+`SIBYL_FORWARDED_ALLOW_IPS`, and Sibyl takes the client address from the `X-Forwarded-For` header
+instead.
 
 Set it when a proxy sits between users and the backend: the Helm chart
 (`backend.forwardedAllowIps`), the Ansible stack (`sibyl_forwarded_allow_ips`, which trusts Caddy by
@@ -249,16 +270,17 @@ address, and stop publishing port 3334 (or bind it to `127.0.0.1`). Docker's use
 host-loopback and IPv6 connections to a published port from the bridge gateway, so trusting a bridge
 range there would let those clients choose their address.
 
-**How the address resolves.** Uvicorn applies the list before Sibyl sees a request. When the direct
-peer is in the list, it reads `X-Forwarded-For` from right to left and takes the first entry that is
-not itself in the list; when every entry is trusted, it takes the leftmost. When the direct peer is
-not in the list, the header is ignored. For example, with
-`SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28,10.0.0.0/28`, a request from ingress pod `10.250.0.7`
-carrying `X-Forwarded-For: 203.0.113.99, 198.51.100.10, 10.0.0.5` resolves to `198.51.100.10`: the
-load balancer at `10.0.0.5` is trusted and skipped, and the client-written `203.0.113.99` is never
-reached. That one resolved address feeds the per-address rate limits, request logs, session and
-audit records, and the break-glass allowlist. Trusted peers also set the request scheme through
-`X-Forwarded-Proto`; Sibyl builds its links from `SIBYL_PUBLIC_URL`, so nothing visible changes.
+**How the address is found.** If the request comes from an address that is not in the list, the
+header is ignored. If it is in the list, Sibyl reads `X-Forwarded-For` from right to left and takes
+the first entry that is not in the list. If every entry is in the list, it takes the leftmost.
+
+For example, with `SIBYL_FORWARDED_ALLOW_IPS=10.250.0.0/28,10.0.0.0/28`, a request from the ingress
+pod `10.250.0.7` carries `X-Forwarded-For: 203.0.113.99, 198.51.100.10, 10.0.0.5`. The load balancer
+`10.0.0.5` is in the list and is skipped, so the client is `198.51.100.10`. The entry
+`203.0.113.99`, which the client wrote itself, is never reached.
+
+That address is used for rate limits, request logs, session and audit records, and the break-glass
+address list.
 
 **Accepted values.**
 
@@ -273,28 +295,29 @@ audit records, and the break-glass allowlist. Trusted peers also set the request
   be an IP address or a CIDR range written with its network address (`10.20.0.0/16`, not
   `10.20.3.4/16`). Anything else, a hostname included, fails startup, because uvicorn would
   otherwise ignore the entry and leave every login on the proxy's budget.
-- A lone `*` trusts every peer and cannot be combined with other entries. Uvicorn then takes the
-  leftmost entry, which the client writes unless every proxy in front overwrites the header, so any
-  client can choose its own address. Sibyl logs `forwarded_allow_ips_trusts_every_peer` at startup
-  when it is set. The same warning fires for any range broader than an IPv4 `/8` or an IPv6 `/32`.
-  That covers a `/0` such as `0.0.0.0/0` and split halves such as `0.0.0.0/1,128.0.0.0/1`, either of
-  which trusts a whole address family the way `*` does.
+- A lone `*` trusts every sender and cannot be combined with other entries. Any client can then
+  choose its own address, unless every proxy in front overwrites the header. Sibyl logs
+  `forwarded_allow_ips_trusts_every_peer` at startup when it is set, and also for any range broader
+  than an IPv4 `/8` or an IPv6 `/32`, such as `0.0.0.0/0` or `0.0.0.0/1,128.0.0.0/1`.
 
 ::: warning Security note
 
-Trusting a range lets anything inside it choose its client address. A peer in the list can claim to
-be any client, sidestep the per-address rate limits, and satisfy `SIBYL_BREAK_GLASS_ALLOWED_IPS`.
-Every address in the list must be a proxy, never something that could be a client. Keep the list to
-the proxies that actually front Sibyl, make sure nothing else in those ranges can reach the backend
-port (a NetworkPolicy, no published port), and only trust a hop that writes the address it saw into
-`X-Forwarded-For`. A proxy that appends to the header rather than replacing it (Envoy-based
-gateways, AWS ALB, nginx's `$proxy_add_x_forwarded_for`) also lets any caller whose own address is
-trusted forge an entry through it, so a pod CIDR, node range, or VPC CIDR is never safe to list,
-NetworkPolicy or not. Prefer a proxy that replaces the header from untrusted peers. A hop that only
-forwards packets, such as nodes that SNAT or an L4 load balancer without source preservation, must
-not be trusted: trusting it gives the next entry, which the client wrote, the final say. The Next.js
-frontend keeps a client-supplied `X-Forwarded-For`, so route `/api` and `/mcp` straight to the
-backend (the Helm and Caddy defaults do) and never count the frontend as a trusted hop.
+Anything whose address is in the list can claim to be any client. It can get around the per-address
+rate limits and pass `SIBYL_BREAK_GLASS_ALLOWED_IPS`.
+
+- **List only proxies,** never an address that could be a client. Make sure nothing else in those
+  ranges can reach the backend port, with a NetworkPolicy or by not publishing the port.
+- **Trust only a proxy that writes the address it saw** into `X-Forwarded-For`. Prefer one that
+  replaces the header for clients it does not trust.
+- **Never list a pod CIDR, node range, or VPC CIDR,** with or without a NetworkPolicy. Many proxies
+  append to the header instead of replacing it (gateways based on Envoy, AWS ALB, nginx with
+  `$proxy_add_x_forwarded_for`), so a caller inside a trusted range could forge an entry through
+  them.
+- **Do not list something that only forwards packets,** such as nodes that rewrite the source
+  address or a layer 4 load balancer without source preservation. The next entry, which the client
+  wrote, would then decide.
+- **Do not list the web app (Next.js).** It keeps an `X-Forwarded-For` the client sent. Route `/api`
+  and `/mcp` straight to the backend, as the Helm chart and the Ansible role do.
 
 :::
 
@@ -305,7 +328,8 @@ your own address in `client`.
 
 ## Redis/Valkey Coordination
 
-Redis/Valkey is optional. The default Surreal runtime uses local in-process coordination.
+You need Redis or Valkey only to run more than one API process or a separate worker. See
+[Storage Mode](#storage-mode).
 
 | Variable               | Default     | Description            |
 | ---------------------- | ----------- | ---------------------- |
@@ -314,35 +338,46 @@ Redis/Valkey is optional. The default Surreal runtime uses local in-process coor
 | `SIBYL_REDIS_PASSWORD` | -           | Redis/Valkey password  |
 | `SIBYL_REDIS_JOBS_DB`  | `1`         | Redis DB for job queue |
 
-With several API replicas, each one caches which sessions are still valid, the stored system
-settings, and the resolved LLM configuration. A replica that revokes a session or saves a setting
-announces it on the `sibyl:cache:invalidations` channel, and every other replica and worker drops
-its copy. Announcing never holds up the request that made the change: the message is queued and
-retried until Redis accepts it. A replica that loses its subscription reconnects on its own and, on
-rejoining, discards everything it cached and re-applies the stored runtime settings, since Redis
-does not replay messages it missed. Until it has joined, `/api/health/ready` reports the
-`cache_invalidation` dependency as not ready, the same way an unreachable Redis broker fails it.
+Each API replica keeps sessions, saved settings, and the model configuration in memory. When one of
+them ends a session or saves a setting, it tells the others through Redis, and they drop their copy.
+If Redis is unreachable, the message is retried until it goes through. A replica that lost its
+connection drops everything it had cached when it reconnects. Until then, `/api/health/ready`
+reports `cache_invalidation` as not ready, so the replica gets no traffic.
 
 ## LLM Configuration
 
-| Variable                           | Default            | Description                                      |
-| ---------------------------------- | ------------------ | ------------------------------------------------ |
-| `SIBYL_LLM_PROVIDER`               | `anthropic`        | LLM provider: anthropic, bedrock, gemini, openai |
-| `SIBYL_LLM_MODEL`                  | `claude-haiku-5-5` | LLM model for entity extraction                  |
-| `SIBYL_LLM_TIMEOUT_SECONDS`        | `60`               | Per-attempt read timeout                         |
-| `SIBYL_LLM_MEMORY_TIMEOUT_SECONDS` | `600`              | Per-attempt read timeout for the memory surface  |
+| Variable                               | Default            | Description                                                                        |
+| -------------------------------------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `SIBYL_LLM_PROVIDER`                   | `anthropic`        | LLM provider: anthropic, bedrock, gemini, openai                                   |
+| `SIBYL_LLM_MODEL`                      | `claude-haiku-5-5` | Language model                                                                     |
+| `SIBYL_LLM_TIMEOUT_SECONDS`            | `60`               | Longest wait for one attempt                                                       |
+| `SIBYL_LLM_MEMORY_TIMEOUT_SECONDS`     | `600`              | The same for the `MEMORY` surface                                                  |
+| `SIBYL_LLM_MAX_TOKENS`                 | (per model)        | Output token limit of one call                                                     |
+| `SIBYL_LLM_EFFORT`                     | (per model)        | `low`, `medium`, `high`, `xhigh`, or `max`, for models that take an effort setting |
+| `SIBYL_LLM_TEMPERATURE`                | `0.0`              | Sampling temperature, for models that take one                                     |
+| `SIBYL_LLM_TRANSPORT_MAX_RETRIES`      | `2`                | Retries after a failed request                                                     |
+| `SIBYL_LLM_BUDGET_MONTHLY_USER_TOKENS` | `1000000`          | Tokens one person's work may use per month                                         |
+| `SIBYL_LLM_BUDGET_MONTHLY_ORG_TOKENS`  | `30000000`         | Tokens one organization may use per month                                          |
 
-Any `SIBYL_LLM_*` setting also takes a per-surface form, `SIBYL_LLM_<SURFACE>_<SETTING>`, for the
-`DEFAULT`, `CRAWLER`, `MEMORY` and `SYNTHESIS` surfaces, and the surface form wins. Consolidation
-runs on the memory surface and sends a whole cohort in one non-streaming request, so that surface
-waits ten minutes per attempt rather than one.
+When a monthly budget is used up, Sibyl refuses further model calls for that person or organization
+until the next month. A budget saved through the settings API wins over the two variables.
+
+Sibyl separates its model calls into surfaces, so you can give each kind of work its own model:
+`MEMORY` (extracting and consolidating memories), `CRAWLER` (documents), `SYNTHESIS` (sample data
+from `sibyld generate`), and `DEFAULT` (anything else). Every `SIBYL_LLM_*` setting except the
+budgets also has a form for one surface, `SIBYL_LLM_<SURFACE>_<SETTING>`, which wins over the
+general one. For example, `SIBYL_LLM_MEMORY_MODEL=claude-opus-5-5` changes the model for memories
+only.
+
+`MEMORY` waits ten minutes because consolidation sends many memories in one request. If you set
+`SIBYL_LLM_TIMEOUT_SECONDS`, it applies to `MEMORY` too, unless you also set the `MEMORY` form.
 
 ### Amazon Bedrock
 
-The `bedrock` provider serves Claude through Amazon Bedrock, and the same settings back Cohere Embed
-v4 when an embedding provider is `bedrock`. It needs no API key: requests sign with the default AWS
-credential chain, which covers IRSA web identity and EKS Pod Identity on Kubernetes, SSO profiles,
-static keys and instance roles.
+The `bedrock` provider runs Claude through Amazon Bedrock. The same settings apply when `bedrock` is
+an embedding provider, which then uses Cohere Embed v4. It needs no API key: Sibyl signs requests
+with the standard AWS credentials, such as an instance role, an SSO profile, static keys, or, on
+Kubernetes, IRSA or EKS Pod Identity.
 
 | Variable                        | Default  | Description                                                                                  |
 | ------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
@@ -352,345 +387,269 @@ static keys and instance roles.
 | `SIBYL_BEDROCK_PROFILE`         | (unset)  | AWS profile for local development                                                            |
 | `SIBYL_BEDROCK_API_KEY`         | (unset)  | Bedrock API key, sent as a bearer token instead of SigV4 signing                             |
 
-A region is required. Without one, every Bedrock LLM call fails with a message naming these
-variables, and Bedrock embeddings stay off the way a missing API key turns off the other providers.
-Any other invalid Bedrock setting raises wherever it is used. `SIBYL_BEDROCK_API_KEY` falls back to
-`AWS_BEARER_TOKEN_BEDROCK`, and it cannot be combined with `SIBYL_BEDROCK_PROFILE`. On `mantle`, the
-Claude client also takes `ANTHROPIC_AWS_API_KEY` when no profile is set, because its SDK client
-reads it; Cohere requests never use that key. The Anthropic SDK reads these variables on its own, so
-a stray value in the environment replaces SigV4 signing.
+**Region.** Required. Without one, every Bedrock model call fails with a message that names these
+variables, and Bedrock embeddings are off.
 
-The scope defaults to `us` whatever the Region, so a deployment outside the US sets it explicitly:
-`eu` for an EU Region, for example.
+**Inference scope.** This decides in which Regions AWS may run the request. It defaults to `us`
+whatever your Region is, so set it yourself outside the US, for example `eu`. Most current Claude
+models and Cohere Embed v4 cannot run in a single Region on demand, so `regional` works only where
+the AWS model card lists In-Region support.
 
-Configure models by their Claude alias, as on the `anthropic` provider. Sibyl maps the alias to the
-Bedrock ID through the inference scope, so `claude-opus-5-5` becomes `us.anthropic.claude-opus-5-5`
-under `us` and `global.anthropic.claude-opus-5-5` under `global`. An ID that already names an
-inference profile, or any Bedrock ARN, is sent as given. Most current Claude models and Cohere Embed
-v4 offer no in-Region on-demand throughput, so `regional` only works where the model card lists
-In-Region support. Effort, memory-surface defaults, the forced-tool rule and Haiku 5.5's request
-corrections all key by alias, so a raw Bedrock ID, or an inference-profile or foundation-model ARN,
-behaves exactly like its alias. An application inference profile or provisioned throughput ARN hides
-the model behind it, so it gets none of those Claude-specific rules: Haiku 5.5 behind one would be
-sent a `temperature` it rejects. Route Haiku 5.5, Sonnet 5.5, Opus 5 and Opus 5.5 through an
-inference profile ID instead.
+**API key.** `SIBYL_BEDROCK_API_KEY` falls back to `AWS_BEARER_TOKEN_BEDROCK` and cannot be combined
+with `SIBYL_BEDROCK_PROFILE`. On `mantle`, Claude calls also use `ANTHROPIC_AWS_API_KEY` when no
+profile is set. Watch for leftovers: the Anthropic library reads these variables itself, so a stray
+value replaces your AWS credentials.
 
-Sibyl sends native structured output (`output_config.format`) through Bedrock for Claude Haiku 4.5
-and 5.5, Sonnet 4.5, 4.6 and 5.5, and Opus 4.5 and 4.6. Opus 4.8 and Sonnet 5 reject it, and so does
-every model on bedrock-mantle. Opus 5 and Opus 5.5 accept it as of October 2026, but Sibyl keeps
-them on tool output until memory consolidation is qualified on native output through Bedrock. Where
-Sibyl uses tool output, Opus 5.5 and Sonnet 5.5, which also refuse a forced tool choice, ask with
-`tool_choice: auto`. An explicit `SIBYL_CONSOLIDATION_OUTPUT_MODE=native_strict` fails before any
-request on those routes. Opus 5.5 keeps its 1M-token context window on Bedrock with no beta header.
+**Models.** Name models as on the `anthropic` provider. Sibyl adds the scope, so `claude-opus-5-5`
+becomes `us.anthropic.claude-opus-5-5` under `us` and `global.anthropic.claude-opus-5-5` under
+`global`. A full inference profile ID or any Bedrock ARN is sent as you wrote it.
 
-The IAM role needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on each
-inference profile it routes through and on the foundation models behind it in every destination
-Region, for example `arn:aws:bedrock:*:<account>:inference-profile/us.anthropic.claude-*`,
-`arn:aws:bedrock:*::foundation-model/anthropic.claude-*` and the matching `cohere.embed-v4:0`
-resources. The `mantle` API takes `bedrock-mantle:CreateInference` instead, serves in-Region IDs
-only, and runs in fewer Regions, so `invoke` is the default.
+::: warning Application inference profiles and provisioned throughput
 
-The provider **Test** button and `/api/settings/ai/keys/bedrock/test` first prove a region and
-credentials resolve, then make one minimal Claude Haiku 5.5 call. A missing region or credential
-reports `missing_credentials`, and an unknown model reports `model_not_found`.
+These ARNs hide which model is behind them, so Sibyl cannot apply the settings that model needs.
+Claude Haiku 5.5 behind one is sent a `temperature` it rejects. For Haiku 5.5, Sonnet 5.5, Opus 5,
+and Opus 5.5, use an inference profile ID instead.
+
+:::
+
+**Structured output.** Sibyl uses Claude's native JSON output on Bedrock for Haiku 4.5 and 5.5,
+Sonnet 4.5, 4.6, and 5.5, and Opus 4.5 and 4.6. For other models, and for every model on `mantle`,
+it asks for the result through a tool call. Setting `SIBYL_CONSOLIDATION_OUTPUT_MODE=native_strict`
+with one of those fails before any request is sent. Leave it at `tool`, the default: Sibyl then uses
+native output on its own where the model does well with it.
+
+**Permissions.** The IAM role needs `bedrock:InvokeModel` and
+`bedrock:InvokeModelWithResponseStream` on each inference profile it uses, and on the models behind
+it in every Region the profile can route to. For example:
+
+- `arn:aws:bedrock:*:<account>:inference-profile/us.anthropic.claude-*`
+- `arn:aws:bedrock:*::foundation-model/anthropic.claude-*`
+- the matching resources for `cohere.embed-v4:0`, if you use it
+
+The `mantle` API needs `bedrock-mantle:CreateInference` instead. It serves single-Region model IDs
+only and is available in fewer Regions, which is why `invoke` is the default.
+
+**Test it** with the provider's **Test** button in the AI settings. It checks the Region and
+credentials, then makes one small Claude Haiku 5.5 call. `missing_credentials` means the Region or
+the credentials are missing, and `model_not_found` that the model is not available to you.
 
 ### Consolidation Input Budget
 
-| Variable                              | Default           | Description                                                                      |
-| ------------------------------------- | ----------------- | -------------------------------------------------------------------------------- |
-| `SIBYL_CONSOLIDATION_MAX_INPUT_CHARS` | unset (per model) | Character cap on one consolidation request: system, evidence, schema             |
-| `SIBYL_CONSOLIDATION_RUN_MAX_TOKENS`  | `10000000`        | Token ceiling one reflection dream run may reserve across all of its model calls |
+Consolidation is the nightly work, also called dreaming, in which a model reads related memories and
+proposes a summary of what they have in common. These settings limit how much it reads and spends:
 
-Unset, each request takes the memory model's own budget: 1,600,000 characters for `claude-opus-5`,
-`claude-opus-5-5` and `claude-sonnet-5-5` on the `anthropic` and `bedrock` providers, and 40,000 for
-every other model, Claude Haiku 5.5 included, since its prompts cost five times as much past 100,000
-tokens. The lookup matches the model alias exactly, so a dated id, a `[1m]` suffix or an
-`anthropic/`-prefixed OpenRouter id gets 40,000, while a Bedrock ID such as
-`us.anthropic.claude-opus-5-5` counts as its alias. When the variable is set, its value replaces the
-model's budget, even a value equal to a default.
+| Variable                                  | Default           | Description                                                       |
+| ----------------------------------------- | ----------------- | ----------------------------------------------------------------- |
+| `SIBYL_CONSOLIDATION_MAX_INPUT_CHARS`     | unset (per model) | Most characters in one request, instructions and schema included  |
+| `SIBYL_CONSOLIDATION_RUN_MAX_TOKENS`      | `10000000`        | Most tokens one nightly run may use across all of its model calls |
+| `SIBYL_CONSOLIDATION_OUTPUT_MODE`         | `tool`            | How the model returns its answer: `tool` or `native_strict`       |
+| `SIBYL_CONSOLIDATION_OPENROUTER_PROVIDER` | (none)            | When calls go to OpenRouter, the only upstream provider to use    |
 
-At the Opus default one consolidation request can carry about 420K input tokens (screen48 evidence
-ran about 3.8 characters per token). A lower value shrinks every such request and splits large task
-families into more, smaller cohorts. The budget is recorded in each validation policy, so changing
-it, or changing the memory model, re-sends consolidation work that was in flight or only partly
-complete.
+**Per-model input.** When `SIBYL_CONSOLIDATION_MAX_INPUT_CHARS` is unset, `claude-opus-5`,
+`claude-opus-5-5`, and `claude-sonnet-5-5` get 1,600,000 characters per request on the `anthropic`
+and `bedrock` providers. Every other model gets 40,000, Claude Haiku 5.5 included, because its
+prompts cost five times as much past 100,000 tokens. The model name must match exactly: a dated ID,
+a `[1m]` suffix, or an `anthropic/` prefix gets 40,000. A Bedrock ID such as
+`us.anthropic.claude-opus-5-5` counts as its short name.
+
+A full request at 1,600,000 characters is about 420,000 input tokens. A lower value makes requests
+smaller and splits large groups of memories into more of them. Changing this value, or the memory
+model, repeats the consolidation work that was not finished.
 
 ### Dream Run Spend
 
-The nightly dream cycle's proposal, critique and correction calls reserve against the monthly LLM
-token budgets of the source's owner and the organization, the same buckets the extraction jobs use,
-and each call settles to the tokens it used once it returns, in the month it was reserved. On the
-Anthropic and OpenAI transports a call reserves one attempt up front and each retry reserves another
-as it dispatches, so a call that succeeds first time never holds its full retry envelope. Other
-providers reserve every output attempt up front, since their retries are not observed one by one.
+The nightly run counts against the same monthly token budgets as memory extraction: that of the
+person who owns the memories, and that of the organization. Before each call Sibyl reserves an
+estimate, and afterwards it books what the call used.
 
-A refusal that arrives before a request is sent releases that stage instead of failing it, so a
-proposal, critique or correction the budget refused runs again once there is room. The refusal is
-listed in the run report with its budget details, and the run continues with the next cohort.
+- **When a monthly budget refuses a call,** nothing is sent. The run report lists it, the run goes
+  on with the next group of memories, and the refused step runs again once there is room.
+- **When the next call would pass `SIBYL_CONSOLIDATION_RUN_MAX_TOKENS`,** the run stops. The report
+  shows `stopped_reason: run_token_ceiling` and the totals under `spend`. What is left is picked up
+  on later runs.
 
-`SIBYL_CONSOLIDATION_RUN_MAX_TOKENS` caps what one run may reserve in total. When the next
-reservation would cross it, that call is refused, the run stops admitting cohorts and candidates,
-and the receipt records `stopped_reason: run_token_ceiling` with the reserved, refunded and
-committed totals under `spend`. Cohorts the run did not reach stay pending and are picked up when
-the dream walk next reaches them; pending candidates are drained on the next run. Individual
-reflection passes make no model call and are not stopped by the ceiling. At the Opus input budget a
-joined cohort's proposal and critique reserve about 0.9M tokens, so the default admits about ten
-such cohorts a night; at a 40,000-character budget a call reserves about 11K tokens and the default
-never binds.
+One large group on an Opus model reserves about 900,000 tokens, so the default allows about ten a
+night. With a 40,000-character input budget a call reserves about 11,000 tokens, and the default is
+not reached in practice.
 
 ## Embeddings
 
-Document chunk embeddings and graph node/relationship embeddings are configured separately. The
-graph embedding dimensions also size the native Surreal vector indexes.
+An embedding is a list of numbers that stands for the meaning of a text. Sibyl uses them to find
+related memories and documents. Two sets of settings apply: one for document chunks, one for the
+graph (entities and relationships).
 
-| Variable                           | Default                  | Description                                                   |
-| ---------------------------------- | ------------------------ | ------------------------------------------------------------- |
-| `SIBYL_EMBEDDING_PROVIDER`         | `openai`                 | Document chunk embedding provider: openai, gemini, or bedrock |
-| `SIBYL_EMBEDDING_MODEL`            | `text-embedding-3-small` | Document chunk embedding model                                |
-| `SIBYL_EMBEDDING_DIMENSIONS`       | `1536`                   | Document chunk embedding vector dimensions                    |
-| `SIBYL_GRAPH_EMBEDDING_PROVIDER`   | `openai`                 | Graph embedding provider: openai, gemini, local, or bedrock   |
-| `SIBYL_GRAPH_EMBEDDING_MODEL`      | `text-embedding-3-small` | Graph node/relationship embedding model                       |
-| `SIBYL_GRAPH_EMBEDDING_DIMENSIONS` | `1024`                   | Graph embedding dimensions (sizes vector indexes)             |
+| Variable                                       | Default                  | Description                                                       |
+| ---------------------------------------------- | ------------------------ | ----------------------------------------------------------------- |
+| `SIBYL_EMBEDDING_PROVIDER`                     | `openai`                 | Document chunk embedding provider: openai, gemini, or bedrock     |
+| `SIBYL_EMBEDDING_MODEL`                        | `text-embedding-3-small` | Document chunk embedding model                                    |
+| `SIBYL_EMBEDDING_DIMENSIONS`                   | `1536`                   | Document chunk embedding vector dimensions                        |
+| `SIBYL_GRAPH_EMBEDDING_PROVIDER`               | `openai`                 | Graph embedding provider: openai, gemini, local, or bedrock       |
+| `SIBYL_GRAPH_EMBEDDING_MODEL`                  | `text-embedding-3-small` | Graph node/relationship embedding model                           |
+| `SIBYL_GRAPH_EMBEDDING_DIMENSIONS`             | `1024`                   | Graph embedding dimensions (sizes vector indexes)                 |
+| `SIBYL_GRAPH_EMBEDDING_TIMEOUT_SECONDS`        | `20`                     | Longest wait for the provider when saving (0-600; 0: no limit)    |
+| `SIBYL_GRAPH_SEARCH_EMBEDDING_TIMEOUT_SECONDS` | `5`                      | Longest wait for the provider when searching (0-120; 0: no limit) |
 
-The `local` graph embedding provider runs sentence-transformers models in-process with no API key.
-When `SIBYL_GRAPH_EMBEDDING_PROVIDER=local` and no model is set, the model defaults to
-`sentence-transformers/all-MiniLM-L6-v2` and the dimensions are derived from the model. Document
-chunk embeddings (`SIBYL_EMBEDDING_PROVIDER`) support `openai`, `gemini` and `bedrock`.
+Dimensions can be 128 to 3072. If you change only the provider and leave the model at the OpenAI
+default, Sibyl uses that provider's own default model:
 
-The `bedrock` provider embeds with Cohere Embed v4 (`cohere.embed-v4:0`, the default when the model
-is left at the OpenAI default) through the [Amazon Bedrock](#amazon-bedrock) settings above, and the
-inference scope routes it like Claude. Queries embed as `search_query` and documents as
-`search_document`. The dimensions must be 256, 512, 1024 or 1536, so the defaults of 1536 for
-document chunks and 1024 for graph vectors both fit the existing indexes. Vectors record provider
-`bedrock` and model `cohere.embed-v4:0` whichever scope routed them. Requests batch at up to 96
-texts and about 16 MB each and run concurrently, and throttling retries with jittered backoff.
+- **`gemini`:** `gemini-embedding-2`.
+- **`bedrock`:** Cohere Embed v4 (`cohere.embed-v4:0`), through the
+  [Amazon Bedrock](#amazon-bedrock) settings above. The dimensions must be 256, 512, 1024, or 1536,
+  so both defaults fit.
+- **`local`** (graph only): `sentence-transformers/all-MiniLM-L6-v2`, which runs inside the Sibyl
+  process and needs no API key. The dimensions follow from the model.
 
 ### Changing the Embedding Model
 
-Every stored vector records the provider, model and dimensions that produced it. When the graph or
-document chunk embedding settings change, the lifecycle repair job (every minute) re-embeds each
-vector whose recorded model differs from the configured one. It works in time-budgeted passes that
-resume where they stopped, including after a restart, and `sibyl debug status` shows each plane's
-progress. Until a row is re-embedded, vector search skips it and lexical search still finds it.
+Every stored vector records which provider, model, and dimensions made it. When you change these
+settings, a background job that runs every minute makes new vectors for everything the old model
+made. It continues where it stopped, also after a restart. `sibyl debug status` shows how far it is.
+A text that still waits for its new vector is not found by meaning, only by its words.
 
-A vector is replaced only when a field that shapes it changes: the provider, the model, the
-dimensions, the embedded text format, or whether the provider embeds documents and queries
-differently. Bookkeeping fields such as the embedding cache namespace never trigger a re-embed.
+This costs provider calls for every stored text. Two changes behave differently:
 
-Embedding settings take effect when a process starts. Every API and worker process reads the
-environment first and a value saved in the settings UI second. Graph search, document search, the
-crawler, raw captures and the sweep all resolve the model this way, so they never disagree about
-which model is configured. A change saved in the settings UI reaches each process at its next
-restart, and an environment variable always overrides it. After changing either, restart every API
-and worker process.
+- **Graph dimensions:** the graph vector indexes are rebuilt when the server starts, then the job
+  fills them again.
+- **Document chunk dimensions:** the field that stores them is sized once. After a change, the
+  status shows `skipped_dimension_mismatch` and nothing is re-embedded until that field is rebuilt.
 
-A graph dimension change rebuilds the graph vector indexes at startup, and the sweep then
-regenerates the cleared vectors. The document chunk vector field is sized once from
-`SIBYL_EMBEDDING_DIMENSIONS`, so a chunk dimension change reports `skipped_dimension_mismatch`
-instead of re-embedding until that field is rebuilt.
+After changing an environment variable, restart every API and worker process. A change saved in the
+web app reaches all of them within moments, without a restart. If both are set, the environment
+variable wins.
 
-#### Upgrading and switching providers in the same deploy
+#### Upgrading from before 1.4.2
 
-If you upgrade to this release and change the embedding provider or model in the same deploy, do one
-of these:
+Skip this section if your data was first written by Sibyl 1.4.2 or later. If you are upgrading and
+keep the same embedding model, the defaults work; read only the last paragraph.
 
-- Set `SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for that deploy. Every vector written before this
-  release is re-embedded with the new model.
-- Deploy twice. Upgrade on the old provider, wait until `sibyl debug status` shows every plane
-  `complete`, then switch providers in a second deploy. Every vector then carries a record of its
-  model and the switch re-embeds exactly the stale ones.
+Older releases did not record a model on every vector. The first time a newer release starts, it has
+to decide whether those vectors came from the model you have configured. If you upgrade **and**
+change the embedding provider or model in the same deploy, do one of these:
 
-Either way, restart or replace every API and worker process in the deploy that changes the model:
-pods from the previous release left writing under a different model than the new ones write vectors
-Sibyl cannot tell apart from the old ones.
+- **Set `SIBYL_EMBEDDING_LEGACY_VECTORS=reembed`** for that deploy. Every older vector is made again
+  with the new model.
+- **Deploy twice.** Upgrade with the old provider and wait until `sibyl debug status` shows
+  `complete` for every line under Embeddings. Then change the provider.
 
-Without either step Sibyl still decides from what the store held before the upgrade, and in most
-deployments it decides correctly. Vectors written before Sibyl recorded their model are classified
-once per organization and plane, and the verdict is stored. With the default `auto`, a plane is
-re-embedded when any of these name a model other than the configured one:
+Replace every API and worker process in the deploy that changes the model. An old process that keeps
+running writes vectors nobody can tell apart from the older ones.
 
-- the recorded models on the plane's own vectors (graph vectors have recorded one for several
-  releases);
-- for document chunks, which did not record a model before this release, the content embedding
-  settings saved in the settings UI, or where none were saved the recorded models on raw captures
-  anywhere in the deployment. The previous release's crawler read a saved setting before the
-  environment while raw captures read the environment first, so a saved setting is what embedded the
-  chunks, and raw captures on another model do not override it;
-- another organization's graph vectors, since one configuration embeds every organization;
-- the models earlier lifecycle passes of this release ran with;
-- the other plane's evidence, since a deployment that moved one provider has usually moved both.
+| `SIBYL_EMBEDDING_LEGACY_VECTORS` | Vectors without a recorded model are                                             |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `auto` (default)                 | Made again when there is a sign that another model made them, and kept otherwise |
+| `adopt`                          | Kept, as if the configured model had made them                                   |
+| `reembed`                        | Made again                                                                       |
 
-Any of these outranks evidence that the model is unchanged: when the evidence conflicts, the plane
-is re-embedded. With no switch in sight, a plane whose own vectors record the configured model
-adopts its vectors in place, with no provider calls and no warning.
+**What `auto` looks at.** Sibyl decides once per organization, separately for the graph and for
+document chunks. It makes the vectors again if any of these names another model than the configured
+one:
 
-A plane with no recorded model of its own, such as an organization whose graph vectors all predate
-model records, adopts on another organization's evidence when that evidence names the configured
-model. `sibyl debug status` then shows the notice `adopted_on_deployment_evidence` instead of
-`complete`. This trusts one organization's record for another's unrecorded vectors, which holds
-because one configuration embeds every organization. It is wrong only if that organization's vectors
-came from somewhere else, for example an import of vectors embedded outside this deployment; in that
-case run `sibyld db reembed --org-id <id>`.
+- the vectors of that organization that do have a record;
+- for document chunks, the embedding settings saved in the web app, or, if none were saved, the
+  records on raw captures anywhere on the server;
+- the graph vectors of any other organization, because all of them share one configuration;
+- the models that earlier passes of the job ran with;
+- what was found for the other kind (graph or document chunks).
 
-Only evidence that existed before this release first touched the store counts. Each schema upgrade
-takes a snapshot of it, so vectors written after the restart are never mistaken for proof. Every
-model record this release writes carries a format version and the snapshots count only records
-without one, so a row the new release wrote before its migration ran is not mistaken for proof
-either. Only a recorded model beside an actual vector counts, so a model name supplied with a row
-that was never embedded proves nothing. Nothing that reads or rewrites this evidence runs before its
-schema has upgraded: a worker that starts before the API has migrated the content schema skips the
-embedding sweep and raw capture repair, and `sibyl debug status` shows `awaiting_schema_upgrade`,
-until the migration has run. The model record is written only after a lifecycle pass has swept under
-a configuration without the provider refusing it, so a process that merely started with a wrong
-configuration leaves no trace.
+When the signs conflict, the vectors are made again. When every sign names the configured model,
+they are kept without any provider call.
 
-Sibyl writes model records itself. A record sent with a write through the API or the MCP tools is
-discarded and replaced by the server's own, and only restored archives bring their records in.
+**What the status means** (`sibyl debug status`):
 
-Earlier releases accepted a model record sent with a write, and one sent that way cannot be told
-apart from a genuine one. Records on one organization's graph count as evidence for every
-organization, so a user of release 1.4.1 or earlier who wrote a record naming some other model could
-make other organizations' planes re-embed after the upgrade. That costs provider calls; it does not
-put wrong vectors in search. A forged record naming the model the deployment will run next can at
-most make a plane with no record of its own adopt its vectors, and that plane then shows
-`adopted_on_deployment_evidence` in status, never `complete`. `sibyl debug status` names each
-plane's basis, so a re-embed decided by another organization's records reads
-`deployment_stamps_differ`, and `sibyld db reembed --dry-run` counts, per organization and plane,
-the rows a re-embed replaces, which is the most such a record can cost. If users you do not trust
-could write to the deployment before this upgrade, set `SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for
-the upgrade deploy and every plane is re-embedded regardless of records.
+| Status                           | Meaning                                                                                                                                | What to do                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `complete`                       | Every vector is from the configured model                                                                                              | Nothing                                                               |
+| `awaiting_schema_upgrade`        | The API has not finished its database migration                                                                                        | Wait, or check the API log                                            |
+| `awaiting_evidence`              | Other organizations have not reported yet                                                                                              | Wait. It settles within `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS` |
+| `adopted_on_deployment_evidence` | Kept, because other organizations' vectors name the configured model                                                                   | Nothing, unless these vectors were imported from elsewhere            |
+| `adopted_on_incomplete_evidence` | Kept for now, although some organization has not reported. It is checked again every pass, and corrected if a sign of a change appears | Check why that organization cannot be reached                         |
+| `adopted_without_evidence`       | Kept, with no sign either way. An undetected model change would look the same                                                          | If the model did change, make the vectors again                       |
 
-A plane whose verdict would adopt its vectors, and a plane with no evidence of its own, waits
-(`awaiting_evidence` in status) until every organization has published its graph evidence: an
-organization that has not published yet may hold the recorded models that show a switch, so the
-verdict never depends on which organization the scheduler reached first. In a healthy deployment
-every organization publishes during the first lifecycle pass, and the waiting planes are settled at
-its end. A plane whose evidence already shows a switch is re-embedded without waiting. An
-organization counts once it has published in any pass. If one cannot publish, for example because
-its graph namespace is unreachable, the logs name it (status names it to deployment admins and
-counts it for everyone else), and the waiting planes are settled on the evidence published so far
-once `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS` have passed. Status and that log line say how
-many seconds remain until then.
-
-An adoption settled that way, with some organization still unpublished, is provisional. Status shows
-`adopted_on_incomplete_evidence` instead of `complete`, and every lifecycle pass weighs it again. If
-an organization later publishes evidence of a switch, the plane is re-embedded, the vectors that
-adoption stamped included; once every organization has published, the adoption becomes final. A
-vector the provider refused to replace keeps the adoption provisional, and status counts it, so a
-remembered refusal never passes for a replacement; when two processes race to record the verdict,
-the one that loses weighs a provisional winner again on its own evidence. The timeout never
-re-embeds on its own, so one slow organization does not cost a plain upgrade a full re-embed. While
-the adoption is provisional its vectors count in vector search, which mixes models only if the late
-evidence does show a switch, and the warning makes that window visible.
-
-A plane with no evidence anywhere adopts its vectors too, logs a warning, and shows
-`adopted_without_evidence` in `sibyl debug status` instead of `complete`. That state is exactly what
-an undetected switch would look like, which is why the steps above exist. If the model did change,
-replace the vectors:
+To make vectors again yourself:
 
 ```bash
-sibyld db reembed --dry-run                                  # rows each organization would re-embed
-sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the sweep re-embeds them
+sibyld db reembed --dry-run                                  # how many rows this affects
+sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the job does the rest
 ```
 
-`sibyld db reembed` only writes metadata; the sweep does the embedding on its next passes, and the
-warning clears.
+**If people you do not trust could write to the server** while it ran 1.4.1 or earlier, use
+`SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for the upgrade. Those releases accepted a model record
+sent with a write, so a false one could make other organizations' vectors be made again. That costs
+provider calls; it does not put wrong vectors in search. Later releases write these records
+themselves and ignore any that a client sends.
 
 #### Upgrade time
 
-The migrations that take the evidence snapshot scan existing rows once. The content upgrade scans
-raw captures and builds an index on them before the API answers requests, about 16 seconds per
-100,000 rows on a native SurrealDB 3.2 server, so a million raw captures add about three minutes to
-that start. Each organization's graph upgrade scans its entities and relationships, about 5.4
-seconds per 100,000 entities, the first time the organization is used after the upgrade. The Helm
-chart's backend `startupProbe` allows 10 minutes before liveness checks begin; raise its
-`failureThreshold` for larger stores so a long migration is not killed and restarted.
+The upgrade to 1.4.2 or later reads the existing rows once before it can answer:
 
-Adopting vectors and rewriting raw capture records in the current format are metadata-only and
-finish in the first pass that reaches them, whatever the pass budget: about 1,600 vectors a second
-on a native 3.2 server (100,000 graph vectors in 64 seconds), and a 20,000-capture organization's
-raw captures in under a minute. Vector search counts the unstamped vectors from the moment the adopt
-verdict is recorded, so adoption itself costs no vector results.
+- **Raw captures:** about 16 seconds per 100,000 rows, before the API answers any request. A million
+  add about three minutes to that start.
+- **Each organization's graph:** about 5.4 seconds per 100,000 entities, the first time the
+  organization is used.
 
-| `SIBYL_EMBEDDING_LEGACY_VECTORS` | Vectors written before Sibyl recorded their model are                                                      |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `auto` (default)                 | Re-embedded when the evidence above names another model, adopted otherwise (with a warning if it is empty) |
-| `adopt`                          | Adopted as the configured model                                                                            |
-| `reembed`                        | Re-embedded                                                                                                |
+These were measured on a SurrealDB 3.2 server. The Helm chart's `startupProbe` allows ten minutes;
+raise its `failureThreshold` for a larger store, or Kubernetes restarts the pod in the middle of the
+migration.
 
-Bedrock model IDs record the model without their routing: `us.`, `eu.`, `apac.` and `global.`
-prefixes, foundation-model ARNs and inference-profile ARNs all record the same model, so moving
-between them re-embeds nothing. An application inference profile ARN does not name its model, so it
-is recorded as the full ARN. Moving between one and a model ID re-embeds every vector.
+Keeping vectors only writes their records: about 1,600 a second on the same server, with no provider
+calls.
 
-Restored archives keep each vector's recorded model. Vectors restored without one are marked
-unverified and re-embedded.
+#### Bedrock and restored archives
+
+Changing how Bedrock routes a model (`us.`, `eu.`, `apac.`, or `global.` prefixes, or an ARN that
+names the model) keeps the vectors. An application inference profile ARN hides the model, so moving
+to or from one makes every vector again.
+
+Restored archives keep each vector's recorded model. Vectors restored without a record are made
+again.
 
 #### Search while vectors are re-embedded
 
-Vector search only compares a query with vectors from the query's model. A vector from before
-stamping counts as the configured model once its plane's verdict to adopt it is recorded, which in a
-healthy deployment happens at the end of the first lifecycle pass. Until then such vectors are
-reached only through lexical search: a verdict still pending may yet turn to re-embed on another
-organization's evidence, so counting them early could score an old model's vectors against a new
-model's queries. Once the model has changed (a plane last finished for another model, or its vectors
-from before stamping were judged another model's), right after the switch almost none qualify, and a
-vector lane that has to pass over nearly every stored vector to find a few is slow and finds little.
-So while fewer than 5% of a switched plane's vectors are in the configured model, graph search and
-document hybrid search skip their vector lane and answer from lexical search. A plane that never
-switched never skips. Retrieval diagnostics report the vector status as `vector_lane_model_switched`
-or `vector_lane_model_sparse`, and the log records `vector_lane_skipped`. Each process re-reads the
-sweep's progress at most every 30 seconds, so the lane comes back on its own as the sweep converts
-vectors, and is fully back when the plane completes. The threshold comes from lanes measured on a
-native SurrealDB 3.2 server at 20,000 entities: at a fresh switch each lane took 1 to 2 seconds and
-found nothing, with 1% of vectors converted 0.3 to 1 second, from 5% 0.1 to 0.5 seconds, and 13 to
-40 milliseconds once the sweep had finished. The vector-only document endpoints (`/api/rag/search`
-and `/api/rag/code-examples`) have no lexical lane to fall back on, so they always run, and after an
-upgrade or a switch they return nothing for chunks their plane does not count yet: chunks from
-before stamping until the verdict is recorded, and old-model chunks until the sweep replaces them.
-`/api/rag/hybrid-search` still finds those chunks lexically.
+Search by meaning only compares a query with vectors from the same model. Right after a change there
+are almost none, so graph and document search answer from the words alone until 5% of the vectors
+are converted. After that, search by meaning returns more with every pass and is complete when the
+job is.
 
-Each pass holds a lease on its plane, reads it back after taking it, and checks it in the same
-statement as every vector and stamp write, so a pass that loses its lease to another process, for
-example after a long provider stall, or that an engine race granted the lease alongside another,
-writes nothing and stops. A pass also stops starting provider requests once its time budget is
-spent. Raw capture repair holds no lease; each of its writes lands only if the capture still carries
-the record it read, so two processes configured for different models, as in a rolling deploy, cannot
-leave one model's vector labeled with the other's.
+`/api/rag/search` and `/api/rag/code-examples` search only by meaning. They miss every chunk that
+has not been converted yet. `/api/rag/hybrid-search` still finds those by their words.
 
-A row whose text the provider refuses is remembered and not sent again until its text or the
-configured model changes, an import reopens the plane, or `sibyld db reembed` runs; status counts it
-as refused by the provider rather than pending.
+If the provider refuses a text, Sibyl does not send it again until the text or the model changes, an
+import touches it, or you run `sibyld db reembed`. The status counts these as refused by the
+provider.
+
+These settings control the job. The defaults suit most installations:
 
 | Variable                                        | Default | Description                                                         |
 | ----------------------------------------------- | ------- | ------------------------------------------------------------------- |
-| `SIBYL_EMBEDDING_SWEEP_BUDGET_SECONDS`          | `45`    | Time one lifecycle pass spends re-embedding one plane               |
+| `SIBYL_EMBEDDING_SWEEP_BUDGET_SECONDS`          | `45`    | Time one pass spends per organization on each kind of vector        |
 | `SIBYL_EMBEDDING_SWEEP_PAGE_SIZE`               | `256`   | Rows read per page (raised to batch size times concurrency)         |
 | `SIBYL_EMBEDDING_SWEEP_BATCH_SIZE`              | `96`    | Texts sent to the provider per request                              |
 | `SIBYL_EMBEDDING_SWEEP_CONCURRENCY`             | `4`     | Most requests in flight; halves on provider throttling, then climbs |
-| `SIBYL_EMBEDDING_SWEEP_VERIFY_INTERVAL_SECONDS` | `3600`  | How long a finished plane skips its table walk                      |
-| `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS`   | `600`   | Longest a waiting plane waits for other organizations' evidence     |
+| `SIBYL_EMBEDDING_SWEEP_VERIFY_INTERVAL_SECONDS` | `3600`  | How often finished vectors are checked again                        |
+| `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS`   | `600`   | Longest wait in the status `awaiting_evidence`                      |
 
 ## Retrieval Tuning
 
-Vector index and reranking knobs. Changing HNSW parameters affects newly built indexes.
+These trade search quality against speed. The defaults suit most installations. The two index
+settings affect only indexes built after the change.
 
-| Variable               | Default                                | Description                                             |
-| ---------------------- | -------------------------------------- | ------------------------------------------------------- |
-| `SIBYL_GRAPH_HNSW_EFC` | `150`                                  | Surreal HNSW graph index EF-construction value          |
-| `SIBYL_GRAPH_HNSW_M`   | `12`                                   | Surreal HNSW index max connections per element          |
-| `SIBYL_GRAPH_KNN_EF`   | `40`                                   | Floor on Surreal KNN query effort for graph vectors     |
-| `SIBYL_RERANK_ENABLED` | `false`                                | Cross-encoder reranking after RRF fusion                |
-| `SIBYL_RERANK_MODEL`   | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder model for reranking                       |
-| `SIBYL_RERANK_TOP_K`   | `20`                                   | Top candidates to rerank; the rest pass through (1-100) |
+| Variable                               | Default                                | Description                                                           |
+| -------------------------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `SIBYL_GRAPH_HNSW_EFC`                 | `150`                                  | Effort spent building the graph vector index (HNSW `EFC`)             |
+| `SIBYL_GRAPH_HNSW_M`                   | `12`                                   | Connections per entry in that index (HNSW `M`)                        |
+| `SIBYL_GRAPH_KNN_EF`                   | `40`                                   | Least effort spent on one graph vector search                         |
+| `SIBYL_RERANK_ENABLED`                 | `false`                                | Let a second model reorder the best results                           |
+| `SIBYL_RERANK_MODEL`                   | `cross-encoder/ms-marco-MiniLM-L-6-v2` | The model that reorders them                                          |
+| `SIBYL_RERANK_TOP_K`                   | `20`                                   | How many results it reorders (1-100)                                  |
+| `SIBYL_TEMPORAL_DECAY_DAYS`            | `365`                                  | Age in days at which the bonus for recent memories is halved          |
+| `SIBYL_RECALL_MAX_CONCURRENT_PER_USER` | `3`                                    | Recalls one person can run at once. Organization owners have no limit |
+| `SIBYL_RECALL_QUEUE_TIMEOUT_SECONDS`   | `30`                                   | Longest a recall waits for its turn                                   |
 
-`SIBYL_GRAPH_KNN_EF` is a floor on search effort, not a ceiling. A Surreal HNSW read returns at most
-`ef` rows, so retrieval raises the effective effort to the candidate count a lane asked for whenever
-that pool runs deeper than the configured value. Lowering the setting therefore never truncates a
-result set; raising it only improves recall for shallow reads.
+Sibyl raises the search effort by itself when a search needs more results than `SIBYL_GRAPH_KNN_EF`,
+so a low value never cuts results off.
 
-Reranking requires the optional `reranking` extra (sentence-transformers). When the extra is not
-installed, the path degrades cleanly to the fused order instead of raising.
+Reranking needs the optional `reranking` extra (sentence-transformers). Without it, results keep
+their normal order and nothing fails.
 
 ## API Keys
 
@@ -706,25 +665,19 @@ database.
 
 ### Lookup Priority
 
-A provider key or an embedding setting (provider, model or dimensions, for document chunks or the
-graph) can come from the deployment environment or from the database, where the web UI's Settings
-and AI Services pages and the onboarding wizard store it. One rule decides which applies, at startup
-and whenever the setting changes on any replica:
+Provider keys, language model settings, and embedding settings can come from the environment or from
+the database, where the web app's settings and the setup wizard save them:
 
-1. **Deployment environment** - when the deployment sets any variable a setting is read from
-   (`SIBYL_OPENAI_API_KEY` or `OPENAI_API_KEY`, `SIBYL_GRAPH_EMBEDDING_PROVIDER`, and so on), that
-   value wins. The AI Services settings page shows the setting read-only and names the variable. The
-   settings API accepts the deployment's own value unchanged and refuses any other with
-   `409 LOCKED_BY_ENV`, as the LLM settings already do.
-2. **Database** - otherwise the stored value applies, on every API replica and worker, moments after
-   it is saved, and the graph and embedding runtimes rebuild around it.
+1. **The environment wins.** If any variable for a setting is set, that value applies. The AI
+   settings page shows the setting as read-only and names the variable, and the API refuses a
+   different value with `409 LOCKED_BY_ENV`.
+2. **Otherwise the saved value applies,** on every API replica and worker, moments after it is
+   saved.
 
-Keys stored in the database are encrypted with `SIBYL_SETTINGS_KEY`, which allows zero-config
-deployments where API keys are entered through the onboarding wizard.
+The [monthly token budgets](#llm-configuration) are the exception: there the saved value wins.
 
-Every process given the same deployment environment resolves the same keys and the same embedding
-provider, model and dimensions. Give the API and worker deployments identical values for these
-variables; the Helm chart does, by loading both from one ConfigMap and Secret.
+Saved keys are encrypted with `SIBYL_SETTINGS_KEY`. Give the API and worker the same values for all
+these variables, or they work with different models. The Helm chart does this for you.
 
 ### Unprefixed Fallbacks
 
@@ -734,44 +687,56 @@ variables; the Helm chart does, by loading both from one ConfigMap and Secret.
 
 ## Native Memory Configuration
 
-Reflection persistence always uses the native writer. Sibyl 1.4 removes the `SIBYL_NATIVE_WRITE`
-switch; remove it from deployment configuration. The old `disabled` value selected a compatibility
-writer and did not disable persistence. Use `persist=false` on reflection requests to preview
-candidates without writing, or `persist_review=true` with `persist=true` to store candidates for
-review before promotion.
+How Sibyl turns what you save into connected memories.
 
-| Variable                                         | Default | Description                                                |
-| ------------------------------------------------ | ------- | ---------------------------------------------------------- |
-| `SIBYL_AUTO_EXTRACT_ENTITIES`                    | `false` | Queue LLM entity extraction for prose-bearing memories     |
-| `SIBYL_OPERATIONAL_NOTE_DISTILLATION_MAX_TOKENS` | `2048`  | Max output tokens per note distillation call (256-8192)    |
-| `SIBYL_RAW_CAPTURE_CHANGEFEED_POLL_ENABLED`      | `true`  | Poll the raw-captures changefeed for incremental promotion |
-| `SIBYL_RAW_CAPTURE_LIVE_QUERY_ENABLED`           | `false` | Use SurrealDB live queries for realtime promotion hints    |
-| `SIBYL_RAW_CAPTURE_LIVE_QUERY_RETRY_SECONDS`     | `5.0`   | Delay before reconnecting the raw-capture live query       |
+| Variable                                          | Default  | Description                                                                                     |
+| ------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `SIBYL_AUTO_EXTRACT_ENTITIES`                     | `false`  | Let a model find people, tools, and topics in saved text                                        |
+| `SIBYL_MEMORY_EXTRACTION_MAX_CONCURRENCY`         | `2`      | Model calls of that kind at once (1-10)                                                         |
+| `SIBYL_MEMORY_EXTRACTION_MAX_QUEUE_DEPTH`         | `250`    | Most extraction jobs that may wait                                                              |
+| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCES_PER_JOB`     | `24`     | Memories handled in one job (1-100)                                                             |
+| `SIBYL_MEMORY_EXTRACTION_MAX_SOURCE_CHARS`        | `12000`  | Characters read from one memory (500-50000)                                                     |
+| `SIBYL_MEMORY_EXTRACTION_MAX_JOB_CHARS`           | `192000` | Characters read in one job (1000-500000)                                                        |
+| `SIBYL_MEMORY_EXTRACTION_MAX_ENTITIES_PER_SOURCE` | `4`      | Entities taken from one memory (1-12)                                                           |
+| `SIBYL_MEMORY_EXTRACTION_MAX_TOKENS`              | `8192`   | Output tokens of one extraction call (256-8192)                                                 |
+| `SIBYL_OPERATIONAL_NOTE_DISTILLATION_MAX_TOKENS`  | `2048`   | Output tokens of one note summary (256-8192)                                                    |
+| `SIBYL_NET_THREAD_IDLE_MINUTES`                   | `30`     | Quiet time before a [sibylnet](../guide/sibylnet.md) thread is summarized into memory (1-10080) |
+| `SIBYL_RAW_CAPTURE_CHANGEFEED_POLL_ENABLED`       | `true`   | Check regularly for new captures to process                                                     |
+| `SIBYL_RAW_CAPTURE_LIVE_QUERY_ENABLED`            | `false`  | Be told of new captures at once, through SurrealDB live queries                                 |
+| `SIBYL_RAW_CAPTURE_LIVE_QUERY_RETRY_SECONDS`      | `5.0`    | Wait before reconnecting that live query                                                        |
+
+Remove `SIBYL_NATIVE_WRITE` from your configuration if you still have it. Sibyl 1.4 and later ignore
+it. To see what a reflection would save without saving it, send `persist=false` with the request.
 
 ## Runtime Telemetry
 
-| Variable                     | Default | Description                                           |
-| ---------------------------- | ------- | ----------------------------------------------------- |
-| `SIBYL_METRICS_SCRAPE_TOKEN` | (empty) | Bearer/header token for non-local `/metrics` scraping |
+| Variable                     | Default | Description                              |
+| ---------------------------- | ------- | ---------------------------------------- |
+| `SIBYL_METRICS_SCRAPE_TOKEN` | (empty) | Token a scraper sends to read `/metrics` |
+
+Without it, `/metrics` answers `404`, except to the same machine in `development`. See
+[Monitoring](./monitoring.md#metrics-endpoints).
 
 ## Email
 
-Sibyl sends through SMTP when `SIBYL_SMTP_HOST` is set, otherwise through Resend when
-`SIBYL_RESEND_API_KEY` is set. The JSONL outbox writes regardless of live delivery provider. When
-setting SMTP passwords in a Compose `.env` file, escape literal `$` characters as `$$`.
+Sibyl sends one kind of mail: password resets. It does not mail invitations. It uses SMTP when
+`SIBYL_SMTP_HOST` is set, and otherwise Resend when `SIBYL_RESEND_API_KEY` is set. With neither, no
+mail is sent. If `SIBYL_EMAIL_OUTBOX_PATH` is set, each mail is also written to that file.
 
-| Variable                     | Default                     | Description                                          |
-| ---------------------------- | --------------------------- | ---------------------------------------------------- |
-| `SIBYL_RESEND_API_KEY`       | (empty)                     | Resend API key for transactional email               |
-| `SIBYL_SMTP_HOST`            | (empty)                     | SMTP host for transactional email                    |
-| `SIBYL_SMTP_PORT`            | `587`                       | SMTP port                                            |
-| `SIBYL_SMTP_USERNAME`        | (empty)                     | SMTP authentication username                         |
-| `SIBYL_SMTP_PASSWORD`        | (empty)                     | SMTP authentication password                         |
-| `SIBYL_SMTP_STARTTLS`        | `true`                      | Upgrade SMTP connection with STARTTLS                |
-| `SIBYL_SMTP_SSL`             | `false`                     | Use implicit TLS instead of STARTTLS                 |
-| `SIBYL_SMTP_TIMEOUT_SECONDS` | `20`                        | SMTP connection timeout                              |
-| `SIBYL_EMAIL_FROM`           | `Sibyl <noreply@sibyl.dev>` | Default from address                                 |
-| `SIBYL_EMAIL_OUTBOX_PATH`    | (empty)                     | Optional JSONL outbox path for local/staging capture |
+In a Compose env file, write a literal `$` in the password as `$$`.
+
+| Variable                     | Default                     | Description                                                   |
+| ---------------------------- | --------------------------- | ------------------------------------------------------------- |
+| `SIBYL_RESEND_API_KEY`       | (empty)                     | Resend API key for transactional email                        |
+| `SIBYL_SMTP_HOST`            | (empty)                     | SMTP host for transactional email                             |
+| `SIBYL_SMTP_PORT`            | `587`                       | SMTP port                                                     |
+| `SIBYL_SMTP_USERNAME`        | (empty)                     | SMTP authentication username                                  |
+| `SIBYL_SMTP_PASSWORD`        | (empty)                     | SMTP authentication password                                  |
+| `SIBYL_SMTP_STARTTLS`        | `true`                      | Upgrade SMTP connection with STARTTLS                         |
+| `SIBYL_SMTP_SSL`             | `false`                     | Use implicit TLS instead of STARTTLS                          |
+| `SIBYL_SMTP_TIMEOUT_SECONDS` | `20`                        | SMTP connection timeout                                       |
+| `SIBYL_EMAIL_FROM`           | `Sibyl <noreply@sibyl.dev>` | Default from address                                          |
+| `SIBYL_EMAIL_OUTBOX_PATH`    | (empty)                     | File that gets a copy of every mail, one JSON object per line |
 
 ## Content Ingestion
 
@@ -783,16 +748,14 @@ setting SMTP passwords in a Compose `.env` file, escape literal `$` characters a
 
 ## Backups
 
-Scheduled archive backups run from the worker. See [Monitoring](monitoring.md) for operational
-detail.
+Every organization is backed up on `SIBYL_BACKUP_SCHEDULE`, unless an admin turns that off in its
+backup settings. An organization is skipped once every person in it has asked for their account to
+be deleted. [Backup and Restore](../admin/backup-restore.md) covers what an archive holds and how to
+restore it.
 
-While `SIBYL_BACKUP_ENABLED` is on, every organization is backed up on `SIBYL_BACKUP_SCHEDULE`
-unless an admin turns its automatic backups off in its backup settings. An organization is skipped
-once every person in it has account deletion pending; its bots do not keep it on the schedule. Under
-Redis coordination the API and workers run as separate processes, so scheduled backups run only once
-`SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names a store they all share; without one, the
-scheduler logs a warning and schedules none, and creating a backup returns 409
-`backup_archive_store_not_shared`.
+**With Redis coordination,** the API and the worker run separately and must open the same archive
+store. Until `SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names one, no backups are scheduled.
+The log has a warning, and creating a backup by hand returns `409 backup_archive_store_not_shared`.
 
 | Variable                             | Default            | Description                                                                           |
 | ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |
@@ -803,27 +766,51 @@ scheduler logs a warning and schedules none, and creating a backup returns 409
 | `SIBYL_BACKUP_RETENTION_DAYS`        | `30`               | Days to retain archives before the scheduled cleanup removes them                     |
 | `SIBYL_BACKUP_SCHEDULE`              | `0 2 * * *`        | Cron schedule for automatic backups (2 AM daily)                                      |
 
-A backup archive is written once by whichever process runs the backup job (the worker under Redis
-coordination, the API otherwise) and downloaded through any API replica, so every process must open
-the same store: one directory they all mount, or an S3 prefix. With `SIBYL_BACKUP_ARCHIVE_URL` set,
-archives live in Amazon S3 and processes on different hosts need no shared volume; the store shares
-the validation receipt store's client (default AWS credential chain, `AWS_REGION` when the URL names
-no region, `AWS_ENDPOINT_URL_S3` for an S3-compatible endpoint), must use a prefix apart from
-receipts, and is refused at startup when malformed. Archives hold secrets in the clear; see
-[Backup Archives](./helm-chart.md#backup-archives) for encryption, IAM and lifecycle rules.
+**A shared directory** must be mounted in every API and worker process. **S3** needs no shared
+volume: Sibyl uses the standard AWS credentials, `AWS_REGION` when the URL names no Region, and
+`AWS_ENDPOINT_URL_S3` for an S3-compatible service. Use a different prefix from the validation
+receipts. The server refuses a malformed URL at startup.
 
-Earlier releases defaulted `SIBYL_BACKUP_DIR` to `./backups` in the working directory, which the
-container image cannot write. A local install that kept archives there should set `SIBYL_BACKUP_DIR`
-to that directory, or move the archives into `~/.sibyl/backups`, to keep downloading them.
+**Archives are not encrypted by Sibyl and contain secrets.** See
+[Backup Archives](./helm-chart.md#backup-archives) for encryption, permissions, and lifecycle rules.
+
+If you upgrade from a release that kept archives in `./backups`, set `SIBYL_BACKUP_DIR` to that
+directory or move the files to `~/.sibyl/backups`. Otherwise you cannot download them any more.
+
+### Restore and Import Limits
+
+These cap the size of an archive you upload. Raise them when the server refuses a large archive, and
+check that it has the memory for it:
+
+| Variable                                          | Default                           | Limit on                       |
+| ------------------------------------------------- | --------------------------------- | ------------------------------ |
+| `SIBYL_ARCHIVE_IMPORT_COMPRESSED_BYTES`           | 16 MiB                            | The archive file               |
+| `SIBYL_ARCHIVE_IMPORT_INFLATED_BYTES`             | 32 MiB                            | Its unpacked size              |
+| `SIBYL_ARCHIVE_IMPORT_MEMBER_BYTES`               | 32 MiB                            | One file inside it             |
+| `SIBYL_ARCHIVE_IMPORT_MEMBERS`                    | `16`                              | Number of files inside it      |
+| `SIBYL_ARCHIVE_IMPORT_PARSED_ROWS`                | `50000`                           | Rows                           |
+| `SIBYL_ARCHIVE_IMPORT_JSON_NODES`                 | `1000000`                         | JSON values                    |
+| `SIBYL_ARCHIVE_IMPORT_JSON_DEPTH`                 | `32`                              | JSON nesting                   |
+| `SIBYL_ARCHIVE_IMPORT_JSON_SCALAR_BYTES`          | 16 MiB                            | One JSON value                 |
+| `SIBYL_ARCHIVE_IMPORT_ENCODED_ARTIFACT_BYTES`     | 48 MiB                            | The stored copy of the archive |
+| `SIBYL_ARCHIVE_IMPORT_ENCODED_PLAN_BYTES`         | 16 MiB                            | The stored import plan         |
+| `SIBYL_ARCHIVE_IMPORT_METADATA_TRANSACTION_BYTES` | 4 MiB over HTTP, 64 MiB otherwise | One database write             |
+| `SIBYL_ARCHIVE_IMPORT_REQUEST_BYTES`              | (derived)                         | The whole upload request       |
+| `SIBYL_ARCHIVE_IMPORT_OPTIONS_BYTES`              | 1 MiB                             | The options sent with it       |
+| `SIBYL_ARCHIVE_IMPORT_HEADER_BYTES`               | 16 KiB                            | The headers of one upload part |
+
+Write the values in bytes, for example `67108864` for 64 MiB.
 
 ## Worker Configuration
 
-| Variable                | Default | Description                                          |
-| ----------------------- | ------- | ---------------------------------------------------- |
-| `SIBYL_WORKER_MAX_JOBS` | (auto)  | Override maximum concurrent background jobs (1-1024) |
+| Variable                                   | Default | Description                                                                |
+| ------------------------------------------ | ------- | -------------------------------------------------------------------------- |
+| `SIBYL_WORKER_MAX_JOBS`                    | (auto)  | Most background jobs at once (1-1024)                                      |
+| `SIBYL_LIFECYCLE_REPAIR_CONCURRENCY`       | `4`     | Organizations the repair job works on at once (1-64)                       |
+| `SIBYL_LOCAL_QUEUE_SHUTDOWN_GRACE_SECONDS` | `30`    | With local coordination, how long shutdown waits for running jobs (0-3600) |
 
-When `SIBYL_WORKER_MAX_JOBS` is unset, the limit is derived from CPU count (2x cores, minimum 3)
-capped by the effective content-client pool size.
+When `SIBYL_WORKER_MAX_JOBS` is unset, the limit is twice the number of CPU cores, at least 3 and at
+most the content pool size.
 
 ## Example Environment Blocks
 
@@ -854,7 +841,7 @@ SIBYL_ENVIRONMENT=production
 SIBYL_JWT_SECRET=<generate with: openssl rand -hex 32>
 SIBYL_SETTINGS_KEY=<generate with: openssl rand -base64 32 | tr '+/' '-_'>
 
-# Public URL (Kong/ingress domain)
+# The address people open in the browser
 SIBYL_PUBLIC_URL=https://sibyl.example.com
 
 # Reverse proxies allowed to report the client address: the ingress
@@ -931,15 +918,16 @@ configuring different ports and container names.
 
 ### Port Configuration
 
-> **Note:** `SIBYL_WEB_PORT` is a docker-compose-level variable used only for port mapping in
-> `docker-compose.yml`. It is not consumed by Pydantic Settings or the Python application.
+| Variable             | Default                 | Description                     |
+| -------------------- | ----------------------- | ------------------------------- |
+| `SIBYL_SERVER_PORT`  | `3334`                  | API/MCP server port             |
+| `SIBYL_WEB_PORT`     | `3337`                  | Web frontend port               |
+| `SIBYL_SURREAL_PORT` | `8000`                  | SurrealDB port (default store)  |
+| `SIBYL_BACKEND_URL`  | `http://127.0.0.1:3334` | Where the web app finds the API |
 
-| Variable             | Default | Description                    |
-| -------------------- | ------- | ------------------------------ |
-| `SIBYL_SERVER_PORT`  | `3334`  | API/MCP server port            |
-| `SIBYL_WEB_PORT`     | `3337`  | Web frontend port              |
-| `SIBYL_SURREAL_PORT` | `8000`  | SurrealDB port (default store) |
-| `SIBYL_BACKEND_URL`  | (auto)  | Backend URL for web app        |
+`SIBYL_WEB_PORT` and `SIBYL_SURREAL_PORT` are read by the Compose files and the development
+launcher, not by `sibyld`. The production web image has `SIBYL_BACKEND_URL` built in, so setting it
+when the container runs has no effect on browser requests.
 
 ### Quick Setup: Test Instance
 
@@ -982,17 +970,3 @@ SIBYL_WEB_PORT=3347 SIBYL_BACKEND_URL=http://localhost:3344 pnpm -C apps/web dev
 - Use `docker compose --env-file /dev/null -p sibyl-test ps` to see test instance containers
 - Local Surreal data directories are namespaced by project when you override `SURREAL_DATA_DIR`
 - CLI contexts let you switch between instances: `sibyl config context use test`
-
-## Computed Properties
-
-The Settings class exposes computed connection URLs and runtime-shape helpers:
-
-```python
-settings.resolved_surreal_url  # ws://..., surrealkv://..., or memory://
-settings.redis_url             # redis:// URL assembled from host/port/password
-settings.fully_surreal         # always True; graph, content, and auth are SurrealDB
-settings.resolved_coordination_backend  # resolves "auto" to "local" or "redis"
-```
-
-Sibyl is fully SurrealDB-backed, so `fully_surreal` always returns `True`. `Settings` has no
-relational connection helpers.

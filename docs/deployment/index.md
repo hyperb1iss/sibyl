@@ -1,124 +1,72 @@
 # Deployment Overview
 
-Sibyl can be deployed in multiple configurations, from local development to production Kubernetes
-clusters.
+Sibyl runs on one laptop, on one server, or on a Kubernetes cluster. The parts are the same
+everywhere.
 
 ## Architecture
 
-Sibyl consists of four components plus one unified storage backend:
+Three Sibyl processes and one database:
 
-| Component     | Purpose                             | Port   |
-| ------------- | ----------------------------------- | ------ |
-| **Backend**   | FastAPI + MCP server (sibyld serve) | 3334   |
-| **Worker**    | arq job queue processor             | -      |
-| **Frontend**  | Next.js 16 web UI                   | 3337   |
-| **SurrealDB** | Graph + content + auth              | 8000\* |
+| Component     | What it does                                                   | Port |
+| ------------- | -------------------------------------------------------------- | ---- |
+| **Backend**   | `sibyld serve`: the API and the MCP server that agents talk to | 3334 |
+| **Frontend**  | The web app (Next.js)                                          | 3337 |
+| **Worker**    | `sibyld worker`: runs background jobs. Optional, see below     | -    |
+| **SurrealDB** | Stores everything: memories, documents, and accounts           | 8000 |
 
-\*Default internal ports. External mappings vary by deployment mode.
-
-## Runtime Boundary
-
-- SurrealDB is the only data service Sibyl needs, for local, single-host, and production deployments
-  alike.
-- Redis/Valkey coordination is explicit opt-in. Use it for multi-process or multi-replica
-  deployments by setting `SIBYL_COORDINATION_BACKEND=redis` or Helm `coordinationBackend: redis`.
-- Recovery uses SurrealDB backups and Sibyl archive restores. See
-  [Backup And Restore](../admin/backup-restore.md).
+These are the ports inside the containers. The ports you reach them on depend on the setup.
 
 ```
-                                   +------------------+
-                                   |    Frontend      |
-                                   |   (Next.js 16)   |
-                                   |     :3337        |
-                                   +--------+---------+
-                                            |
-+------------------+               +--------+---------+
-|    MCP Client    |               |      Kong /      |
-| (Claude, etc.)   +-------------->+     Ingress      |
-+------------------+     /mcp      +--------+---------+
-                                            |
-                         /api/*    +--------+---------+
-                         +-------->+     Backend      |
-                                   | (FastAPI + MCP)  |
-                                   |     :3334        |
-                                   +--------+---------+
-                                            |
-                                            | ws://:8000/rpc
-                                            v
-                                   +------------------+
-                                   |     SurrealDB    |
-                                   |  graph + content |
-                                   |      + auth      |
-                                   |      :8000       |
-                                   +--------+---------+
-                                            ^
-                                            |
-                                   +--------+---------+
-                                   |     Worker       |
-                                   |  (arq processor) |
-                                   +------------------+
++------------------+        +------------------+
+|  Browser         |        |  Agents and CLI  |
++--------+---------+        +--------+---------+
+         |                           |
+         v                           v
++----------------------------------------------+
+|  Reverse proxy, ingress, or gateway          |
++--------+---------------------------+---------+
+         | everything else           | /api, /mcp, OAuth paths
+         v                           v
++------------------+        +------------------+
+|  Frontend :3337  +------->|  Backend :3334   |
++------------------+        +--------+---------+
+                                     |
+                                     v
++------------------+        +------------------+
+|  Worker          +------->|  SurrealDB :8000 |
++------------------+        +------------------+
 ```
 
-See [Storage Modes](../guide/storage-modes.md) for how each process connects to SurrealDB.
+- **SurrealDB is the only database Sibyl needs,** at any size.
+- **Redis or Valkey is needed only for more than one backend process or a separate worker.** Without
+  it, background jobs run inside the backend and no worker is needed. Turn it on with
+  `SIBYL_COORDINATION_BACKEND=redis`, or `coordinationBackend: redis` in the Helm chart.
+- **Backups** are SurrealDB snapshots and Sibyl's own archives. See
+  [Backup and Restore](../admin/backup-restore.md).
 
-## Deployment Modes
+[Storage Modes](../guide/storage-modes.md) explains how each process connects to SurrealDB.
 
-### 1. Local Development (Docker Compose)
+## Choose a Setup
 
-**Best for:** Quick local development and testing.
+| You want to                              | Use                                                                                                                 | TLS              | More than one backend |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------- | --------------------- |
+| Try Sibyl or use it on your own computer | [`sibyl up`](../cli/local.md), or the [quickstart Compose file](./docker-compose.md#quickstart-compose-zero-config) | No               | No                    |
+| Run it on one server you manage yourself | [`sibyl docker` or the production Compose file](./docker-compose.md)                                                | Your own proxy   | No                    |
+| Run it on one server, set up for you     | [Ansible role](./ansible.md): Ubuntu, private access through Tailscale                                              | Included (Caddy) | No                    |
+| Run it for a larger team                 | [Kubernetes](./kubernetes.md) with the [Helm chart](./helm-chart.md)                                                | Your ingress     | Yes, with autoscaling |
+| Work on Sibyl's code                     | [Development setup](./docker-compose.md#architecture) with `moon run dev`                                           | No               | No                    |
 
-- Single command startup
-- Hot reload for backend/frontend
-- SurrealDB runs in Docker
-- [Docker Compose Guide](docker-compose.md)
+For a server other people will use, start with [Installing Sibyl](../admin/installing.md). It covers
+sign-in, secrets, and the first owner.
 
-### 2. Production Kubernetes
+## Before You Upgrade
 
-**Best for:** Production deployments with HA and scaling.
-
-- Helm chart for declarative deployment
-- HPA for autoscaling
-- PodDisruptionBudgets for availability
-- External or in-cluster databases
-- [Kubernetes Guide](kubernetes.md)
-- [Helm Chart Reference](helm-chart.md)
-
-### 3. Single Host (Ansible)
-
-**Best for:** A personal instance on one small cloud VM.
-
-- One host, no Kubernetes
-- Docker Compose stack provisioned by the bundled Ansible role
-- Caddy TLS via the Cloudflare DNS-01 challenge
-- Pairs with Tailscale for a private, zero-public-port deployment
-- [Single-Host Guide](ansible.md)
-
-## Quick Comparison
-
-| Feature               | Docker Compose | Production K8s | Single Host |
-| --------------------- | -------------- | -------------- | ----------- |
-| Setup time            | 1 minute       | Varies         | ~10 minutes |
-| Hot reload            | Yes            | No             | No          |
-| Kong Gateway          | No             | Yes            | No          |
-| TLS                   | No             | Yes            | Yes (Caddy) |
-| Autoscaling           | No             | Yes (HPA)      | No          |
-| Multi-replica         | No             | Yes            | No          |
-| Resource requirements | Low            | High           | Low         |
-| Production-like       | No             | Yes            | Mostly      |
-
-## Port Mappings by Environment
-
-### Docker Compose (Local Dev)
-
-| Service             | Host Port | Container Port | Notes                  |
-| ------------------- | --------- | -------------- | ---------------------- |
-| Backend             | 3334      | 3334           | API + MCP              |
-| Frontend            | 3337      | 3337           | Next.js UI             |
-| SurrealDB (default) | 8000      | 8000           | ws/http, RPC at `/rpc` |
-| Redis/Valkey        | 6381      | 6379           | Optional coordination  |
+- [Back up](../admin/backup-restore.md) first.
+- If your data was written by SurrealDB 3.x, it needs a one-time, one-way conversion. Read
+  [SurrealDB 4.0 Upgrade](./surrealdb-4-upgrade.md).
 
 ## Next Steps
 
-- [Environment Variables](environment.md) - Full configuration reference
-- [Monitoring](monitoring.md) - Health checks and observability
-- [Troubleshooting](troubleshooting.md) - Common issues and solutions
+- [Environment Variables](./environment.md): every setting of the server
+- [Monitoring](./monitoring.md): health checks, logs, and metrics
+- [Troubleshooting](./troubleshooting.md): common problems and fixes

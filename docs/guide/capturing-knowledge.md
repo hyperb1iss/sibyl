@@ -5,111 +5,85 @@ description: How to effectively capture learnings in Sibyl
 
 # Capturing Knowledge
 
-The value of Sibyl grows with every piece of knowledge you capture. This guide explains what to
-capture, how to capture it, and patterns for high-quality knowledge entries. Capture is the
-**remember** step of the [memory loop](./memory-loop.md).
+This page covers what is worth saving in Sibyl, how to save it, how to write it so a later search
+finds it, and what the server does with it afterwards. Capture is the **remember** step of the
+[memory loop](./memory-loop.md).
 
-## The Philosophy
+## The Basics
 
-### Context Before Implementing
-
-Before you write code, pull working context:
+Save something with a title and a body:
 
 ```bash
-sibyl context "what you're building"
-sibyl context "debug the error you hit" --intent debug
+sibyl remember "Embedded SurrealDB is single-writer" "Fine for local dev, not for shared servers"
 ```
 
-### Capture What You Learn
-
-If it took time to figure out, save it with `sibyl remember`, a title, the body, and a kind:
+That stores an `episode`, the default kind. Pass `--kind` when the memory is something more
+specific:
 
 ```bash
-# A quick thought: the default kind is episode
-sibyl remember "Embedded Surreal is single-writer" "Fine for local dev, not for shared servers"
-
-# Typed durable memory with an explicit kind
 sibyl remember "Chose SurrealDB" "One engine replaces three backends" --kind decision
-```
-
-`remember` is the memory-loop verb for every kind; `--kind` picks the shape.
-
-Knowledge does not always arrive one entry at a time. Transcript ingestion
-(`sibyl ingest claude-code`/`codex`) replays past agent sessions into memory, and document
-collections (`sibyl docs`) import reference material. Both are additional ways to feed the graph.
-
-### Complete With Learnings
-
-Every task completion is an opportunity:
-
-```bash
-sibyl task complete task_xyz --learnings "Key insight: ..."
-```
-
-## What to Capture
-
-### Always Capture
-
-- **Non-obvious solutions** - If it took debugging, save the solution
-- **Configuration gotchas** - Unexpected settings or requirements
-- **Error patterns** - Recurring errors and their fixes
-- **Architectural decisions** - Why you chose approach X over Y
-- **Integration approaches** - How to connect system A to system B
-
-### Consider Capturing
-
-- **Useful patterns** - Code structures that work well
-- **Performance findings** - Optimization discoveries
-- **Tool tips** - Useful CLI flags or library features
-- **Workarounds** - Temporary fixes with context
-
-### Skip Capturing
-
-- **Trivial information** - Well-documented basics
-- **Temporary hacks** - Unless they might recur
-- **Personal notes** - Use task notes instead
-- **Standard practices** - Unless team-specific
-
-## The `add` Command
-
-### Basic Usage
-
-```bash
-sibyl remember "Title" "Content"
-```
-
-The default type is `episode` - a temporal learning.
-
-### With Entity Type
-
-```bash
-# Create a pattern
-sibyl remember "Error boundary procedure" "React error boundary for..." --kind procedure
-
-# Create a rule
 sibyl remember "Never commit .env" "Environment files must be gitignored" --kind rule
 ```
 
-### With Metadata
+You can also capture without writing a memory yourself:
+
+- **Finish a task with learnings.** `sibyl task complete task_xyz --learnings "..."` saves the
+  learnings as their own memory.
+- **Reflect on notes.** `sibyl reflect` picks likely memories out of a longer set of raw notes. See
+  [The Memory Loop](./memory-loop.md).
+- **Import what already exists.** `sibyl ingest` imports past Claude Code and Codex sessions and the
+  memory files those tools keep. `sibyl docs` imports documents. [Crawling](./sources.md) brings in
+  documentation sites.
+
+## Who Can See It
+
+A new memory is private to you, unless its project has been set to
+[share captures by default](./project-organization.md#where-captures-land). To share one, name the
+scope:
 
 ```bash
-sibyl remember "Redis pooling insight" \
-  "Connection pool size must be >= concurrent requests" \
-  --domain database \
-  --tags python,redis
+sibyl remember "API response format" "Every endpoint returns data, error, and meta" \
+  --kind pattern --scope project
 ```
+
+`--scope` accepts `private`, `project`, or `team`. Team scope also needs the team's ID in
+`--scope-key`. [Sharing Memory](../users/sharing-memory.md) explains who can read each one.
+
+## What to Capture
+
+**Always capture:**
+
+- Solutions that took debugging to find
+- Settings or requirements that surprised you
+- Recurring errors and their fixes
+- Decisions, with the reasons behind them
+- How two systems connect
+
+**Consider capturing:**
+
+- Code structures that work well
+- Performance findings
+- Useful flags and library features
+- Workarounds, with the reason they are needed
+
+**Skip:**
+
+- Anything the official documentation already explains well
+- Progress updates on a task. Use `sibyl task note` for those
+- Secrets, tokens, and passwords
+
+If something is only true for a while, such as an ongoing incident, add `--expires 2h`. Sibyl
+retires the memory after that time, up to 30 days.
 
 ## Quality Guidelines
 
-### Good Knowledge Entry
+A useful memory still makes sense to someone who was not there. Cover:
 
-A good entry answers:
-
-1. **What** - The specific issue or discovery
-2. **Why** - Root cause or reasoning
-3. **How** - The solution or approach
-4. **When** - Context where it applies
-5. **Caveats** - Edge cases or limitations
+1. **What** happened or was discovered
+2. **Why**: the root cause or reasoning
+3. **How** you fixed it or what to do
+4. **When** it applies
+5. **Caveats**: edge cases and limits
 
 ### Examples
 
@@ -122,37 +96,29 @@ sibyl remember "Fixed the bug" "It works now"
 **Good:**
 
 ```bash
-sibyl remember "JWT refresh fails on Redis TTL expiry" \
-  "Root cause: Token service doesn't handle WRONGTYPE error when Redis key
-expires during refresh. The expired token returns a different data type.
+sibyl remember "JWT refresh fails when the Redis key expires" \
+  "Root cause: the token service does not handle the WRONGTYPE error Redis returns when the
+refresh key has expired and been reused for another type.
 
-Fix: Add try/except around token retrieval with regeneration fallback:
-\`\`\`python
-try:
-    token = await redis.get(key)
-except RedisError as e:
-    if 'WRONGTYPE' in str(e):
-        return await regenerate_token(user_id)
-    raise
-\`\`\`
+Fix: catch the error when reading the key, and issue a new token.
 
-Affects: Authentication service, user session management
-Technologies: Redis, JWT, Python"
+Affects: every service that refreshes tokens through the shared auth client." \
+  --kind error_pattern
 ```
+
+For a longer memory, write it in a file and pass `--content-file ./notes.md`.
 
 ### Template
 
-Use this structure for consistent entries:
-
 ```
-**Problem/Discovery:**
+**Problem or discovery:**
 [What you encountered]
 
-**Root Cause:**
+**Root cause:**
 [Why it happened]
 
 **Solution:**
-[How to fix/implement]
+[How to fix or implement it]
 
 **Context:**
 [When this applies]
@@ -161,269 +127,169 @@ Use this structure for consistent entries:
 [Edge cases, limitations]
 ```
 
-## Task Learnings
-
-### Capturing on Completion
-
-```bash
-sibyl task complete task_xyz --learnings "OAuth redirect URIs must match
-exactly - including trailing slashes. Google OAuth rejects mismatches
-silently, returning a generic error instead of indicating the redirect
-URI problem. Always test with the exact production URL."
-```
-
-### What to Include in Task Learnings
-
-- **Unexpected challenges** - What was harder than expected?
-- **Key insights** - The "aha" moment
-- **Future recommendations** - What would you do differently?
-- **Related resources** - Docs, articles that helped
-
-### Learning vs Episode
-
-| Task Learning         | Episode           |
-| --------------------- | ----------------- |
-| Specific to task work | General discovery |
-| Linked to task entity | Standalone entity |
-| Part of completion    | Created anytime   |
-| Brief summary         | Can be detailed   |
-
-## Auto-Linking
-
-When you add knowledge, Sibyl automatically discovers and links related entities:
-
-```python
-# Internally, new entities are linked to:
-# - Patterns with similar content
-# - Rules that apply
-# - Topics mentioned
-# - Technologies referenced
-```
-
-You can also explicitly link:
-
-```bash
-# Via MCP
-add(
-    title="OAuth session management",
-    content="...",
-    related_to=["pattern_session", "topic_auth"]
-)
-```
-
-## Entity Type Selection
-
-| Scenario                        | Type            | Example                          |
-| ------------------------------- | --------------- | -------------------------------- |
-| Figured out why something broke | `episode`       | "Redis WRONGTYPE on TTL expiry"  |
-| Found a reusable approach       | `pattern`       | "Retry with exponential backoff" |
-| Discovered a constraint         | `rule`          | "Never store PII in logs"        |
-| Common error with solution      | `error_pattern` | "CORS preflight fails on POST"   |
-| External docs to reference      | `source`        | "Next.js docs"                   |
-
-## Organizational Patterns
-
-### Category Usage
-
-Use consistent categories across your org:
-
-```bash
-# Domain categories
---domain authentication
---domain database
---domain api
---domain frontend
---domain devops
---domain testing
-
-# Type categories
---domain debugging
---domain performance
---domain security
---domain integration
-```
-
-### Tag Patterns
-
-Tags enable cross-cutting discovery:
-
-```bash
---tags python,redis,performance
---tags security,authentication,oauth
---tags bug,production,hotfix
-```
-
 ## Search-Friendly Content
 
-Write content that will be found later:
+Search matches both meaning and exact words, so include the words someone would search for.
 
-### Include Synonyms
+**Name the technology and the synonyms:**
 
 ```bash
 sibyl remember "Connection pool exhaustion" \
-  "Also known as: pool starvation, connection leak.
-Pool exhaustion occurs when all connections are in use..."
+  "Also known as pool starvation or a connection leak. In SQLAlchemy, it happens when..."
 ```
 
-### Include Error Messages
+**Quote error messages exactly:**
 
 ```bash
 sibyl remember "Redis WRONGTYPE error on key reuse" \
-  "Error: WRONGTYPE Operation against a key holding the wrong kind of value
-
-This occurs when a key is read as a type it was not written as..."
+  "WRONGTYPE Operation against a key holding the wrong kind of value. This happens when..." \
+  --kind error_pattern
 ```
 
-### Include Technology Names
+**Add an exact key** for a string that should always find this memory, such as an error code, a
+config flag, or a function name. `--key` can be repeated up to 16 times:
 
 ```bash
-sibyl remember "Async task cancellation" \
-  "Python asyncio task cancellation pattern.
-
-When cancelling asyncio tasks, you must handle CancelledError..."
+sibyl remember "Rebuild the search index after changing dimensions" "..." \
+  --key SIBYL_GRAPH_EMBEDDING_DIMENSIONS
 ```
 
-## Workflow Integration
-
-### Research Phase
+**Check that it can be found** by asking for it the way somebody else would:
 
 ```bash
-# Before implementing
-sibyl context "what you're building"
-sibyl context "common issues with X"
+sibyl context "why do requests hang under load"
 ```
 
-### Implementation Phase
+## Task Learnings
+
+When you complete a task, record what the next person would want to know:
 
 ```bash
-# While working
-sibyl task note task_xyz "Found issue with OAuth scopes"
+sibyl task complete task_xyz --learnings "OAuth redirect URIs must match exactly, including
+trailing slashes. The provider returns a generic error on a mismatch, so test with the exact
+production URL."
 ```
 
-### Completion Phase
+Good things to include are what was harder than expected, what you would do differently, and which
+documentation helped.
+
+Use task learnings for what the task taught you. Use `sibyl remember` for a discovery that stands on
+its own, or when you want to choose its kind.
+
+## Auto-Linking
+
+When you save a memory, Sibyl looks for similar patterns, rules, templates, guides, and topics, and
+links up to five close matches to it.
+
+You can also link memories yourself, and say how they relate:
 
 ```bash
-# After completing
-sibyl task complete task_xyz --learnings "Detailed insight..."
-
-# If discovery was significant enough for standalone entry
-sibyl remember "OAuth scope discovery" "Detailed content..."
+sibyl remember "Use rotating refresh tokens" "..." --kind decision \
+  --related-to supersedes:decision_abc,supports:plan_xyz
 ```
 
-## MCP Knowledge Capture
+The prefixes are `supersedes:`, `contradicts:`, `requires:`, `supports:`, and `decides:`. An ID
+without a prefix creates a general link. Search stops returning a memory once another one supersedes
+it, so use `supersedes:` when you replace something. MCP tools take the same values in `related_to`.
 
-### Using `add` Tool
+## Choosing a Kind
+
+| Situation                       | Kind            | Example                          |
+| ------------------------------- | --------------- | -------------------------------- |
+| Figured out why something broke | `episode`       | "Redis WRONGTYPE on TTL expiry"  |
+| Found a reusable approach       | `pattern`       | "Retry with exponential backoff" |
+| Chose between options           | `decision`      | "Chose SurrealDB"                |
+| Discovered a constraint         | `rule`          | "Never store PII in logs"        |
+| Hit a recurring error           | `error_pattern` | "CORS preflight fails on POST"   |
+| Wrote down repeatable steps     | `procedure`     | "Rotate the signing key"         |
+
+[Entity Types](./entity-types.md) lists the rest.
+
+## Tags
+
+`--tags` adds comma-separated labels for browsing and filtering. Tags do not affect how search ranks
+a memory, so put important words in the title or body too.
+
+## Capturing Through MCP
+
+Agents connected over MCP use `remember` for memories:
 
 ```python
-# Quick episode
-add(
-    title="Redis timeout solution",
-    content="Increase timeout to 30s for large operations...",
-    category="database",
-    languages=["python"]
-)
-
-# Structured pattern
-add(
-    title="Retry pattern with backoff",
-    content="Implementation of exponential backoff...",
-    entity_type="pattern",
-    category="resilience",
-    languages=["python", "typescript"]
-)
-```
-
-### Using `remember` and `reflect`
-
-For the memory-loop tools:
-
-```python
-# Capture typed durable memory
 remember(
     title="Chose SurrealDB for the runtime",
     content="One engine replaces three backends...",
-    kind="decision"
+    kind="decision",
+    project="proj_abc",
 )
-
-# Distill raw session notes into reviewable candidates
-reflect(content="Long session notes...", persist=True, review=True)
 ```
 
-### From Task Completion
+`reflect` picks likely memories out of raw notes. Without `persist` it only returns them:
+
+```python
+# Save the results to the graph
+reflect(content="Long session notes...", project="proj_abc", persist=True)
+
+# Or hold them for review first
+reflect(content="Long session notes...", project="proj_abc", persist=True, persist_review=True)
+```
+
+Completing a task records its learnings:
 
 ```python
 manage(
     action="complete_task",
     entity_id="task_xyz",
-    data={
-        "learnings": "Key insight about OAuth implementation..."
-    }
+    data={"learnings": "Key insight about the OAuth implementation..."},
 )
 ```
 
-## Team Knowledge Building
+## What Happens After a Capture
 
-### Shared Patterns
+You do not need to do anything after saving a memory. The server does the rest:
 
-Create patterns that the whole team can use:
+**Right away,** it links the memory to related ones, cuts a long text into searchable passages, and
+checks for near-duplicates. If it finds a close match or a possible contradiction, it stores the
+memory anyway and returns a warning.
 
-```bash
-sibyl remember "Team API response format" \
-  "All APIs must return: { data, error, meta }
+**Every night at 03:30,** a job called the dream cycle looks through each organization's memories:
 
-data: The response payload or null
-error: Error object with code/message or null
-meta: Pagination, version info, etc.
+1. It reads recent raw memories that have not been processed and drafts candidate memories from
+   them.
+2. It checks each candidate against the sources it came from.
+3. It adds the ones that pass to the graph, and archives the ones that fail with the reason.
+   Candidates it is unsure about stay pending for a later run.
 
-Example:
-\`\`\`json
-{
-  \"data\": { \"user\": {...} },
-  \"error\": null,
-  \"meta\": { \"version\": \"1.0\" }
-}
-\`\`\`" \
-  --kind procedure \
-  --domain api
-```
+The dream cycle promotes memories only within private, delegated, or project scope. It never shares
+anything with a team or the organization. It also refuses candidates that look sensitive, duplicate
+or contradict something already known, or have lost their source.
 
-### Shared Rules
+Combining related memories and checking candidates use the language model configured on the server.
 
-Document team constraints:
+Organization owners and admins can see what each run did, and run one by hand:
 
 ```bash
-sibyl remember "No direct database access from handlers" \
-  "Route handlers must not directly query the database.
-Use service layer methods instead.
+# Recent runs and the decisions they made
+sibyl admin memory review status
 
-WRONG: await db.query('SELECT * FROM users')
-RIGHT: await user_service.get_users()
-
-Reason: Keeps business logic testable and reusable." \
-  --kind rule \
-  --domain architecture
+# Preview a run, then run it for real
+sibyl admin memory review dream
+sibyl admin memory review dream --apply
 ```
 
-## Measuring Knowledge Quality
+[The Memory Loop](./memory-loop.md#the-reflection-dream-cycle) has more on reflection and review.
 
-### Good Indicators
+## Review Checklist
 
-- Entries are found when searching
-- Team members reference captured knowledge
-- Debugging time decreases over time
-- Onboarding uses knowledge graph
-
-### Review Checklist
-
-- [ ] Title is descriptive and searchable
-- [ ] Content explains why, not just what
-- [ ] Appropriate entity type selected
-- [ ] Category and languages tagged
-- [ ] Related entities linked
+- [ ] The title says what the memory is about
+- [ ] The body explains why as well as what
+- [ ] The kind fits
+- [ ] The scope lets the right people see it
+- [ ] It contains the words someone would search for
+- [ ] It links to anything it replaces
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - Capture in the full cycle
-- [Entity Types](./entity-types.md) - Choose the right type
-- [Semantic Search](./semantic-search.md) - Find your knowledge
-- [Task Management](./task-management.md) - Capture in workflow
+- [The Memory Loop](./memory-loop.md): where capture fits in daily work
+- [Entity Types](./entity-types.md): choosing the right kind
+- [Semantic Search](./semantic-search.md): finding what you saved
+- [Task Management](./task-management.md): recording learnings on tasks

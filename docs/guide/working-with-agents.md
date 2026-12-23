@@ -5,137 +5,69 @@ description: The human guide to collaborating with AI agents through Sibyl
 
 # Working with AI Agents
 
-This guide is for **you**, the human working with AI agents. It explains how to set up your
-environment, communicate effectively with agents, and use Sibyl to make every session more
-productive than the last.
+This guide is for **you**, the person working with an AI agent. It shows what to set up once, what
+to say during a session, and how to carry work from one session to the next.
 
-## The Core Insight
-
-The memory you generate while working becomes someone else's asset, locked inside whichever tool you
-happened to use. What you teach one agent, the next one never sees, so the same hard-won context
-keeps dying between tools:
-
-- The OAuth gotcha you figured out yesterday
-- The pattern that finally made your tests pass
-- The architectural decision that took hours to reach
-
-**Sibyl fixes this.** It gives your agents one shared knowledge graph that stays yours, so what you
-teach one tool every tool keeps. When you set things up correctly, your agent starts every session
-with the context you already own instead of rebuilding it.
+Agents forget each session when it ends. With Sibyl, an agent can look up what earlier sessions
+learned and decided, and save what this one finds. Your part is to ask for both.
 
 ## Setting Up Your Environment
 
-### 1. Connect and Install Skills
+1. **Connect the machine.** [`sibyl setup`](../cli/setup.md) signs in, installs the
+   [skill](./skills.md) that teaches agents the CLI, and adds the Claude Code hook that shows a
+   project's active tasks at session start:
 
-Skills teach your agent HOW to use Sibyl. The installed skill is a tiny pointer, and the CLI serves
-the full markdown guidance for the installed version. [`sibyl setup`](../cli/setup.md) installs it
-while it connects the machine, and registers the Claude Code SessionStart hook:
+   ```bash
+   sibyl setup https://sibyl.example.com
+   ```
 
-```bash
-sibyl setup https://your-sibyl-host
-sibyl skill get core
-```
+   You can also give your agent the sentence on the web app's Connect card, and it does this step.
 
-To hand the whole setup to your agent, give it the sentence on the web app's Connect card, such as
-`Set up Sibyl on this machine by following https://your-sibyl-host/agent` (a server whose web app
-and API have separate origins uses `/api/setup/agent.md` on the API instead). The hook runs once at
-session start; pass `--no-hooks` to skip it, or run `sibyl skill install` to install only the skill.
+2. **Tell your agents to use Sibyl.** Add Sibyl's block to your global instruction file:
 
-### 2. Configure Your CLAUDE.md
+   ```bash
+   sibyl doctor --append ~/.claude/CLAUDE.md
+   ```
 
-Your project's `CLAUDE.md` is the most important file for agent collaboration. It's the first thing
-your agent reads. Use it to establish the Sibyl workflow.
+   [Setting Up Prompts](./setting-up-prompts.md) covers other agents and a template for project
+   files.
 
-**Essential sections:**
+3. **Link each repository to a project.** Commands and hooks then know which project you mean:
 
-```markdown
-# Project Name
+   ```bash
+   sibyl project link <project_id>
+   ```
 
-## Sibyl Integration
-
-**This project uses Sibyl for persistent memory.**
-
-### Session Start (MANDATORY)
-
-Run `/sibyl` at the start of every session. This loads:
-
-- Current task context
-- Relevant patterns and learnings
-- Project-specific knowledge
-
-### The Memory Loop
-
-1. **Recall first**: Pull working context before implementing
-2. **Act**: Track work in a task so progress survives the session
-3. **Remember**: Capture non-obvious discoveries as durable memory
-4. **Reflect**: Distill session notes into reviewable candidates
-```
-
-See [Setting Up Prompts](./setting-up-prompts.md) for a complete template.
-
-### 3. Configure MCP (Optional)
-
-For direct tool access, add Sibyl to your MCP configuration:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp"
-    }
-  }
-}
-```
-
-The CLI is preferred for most operations. It uses fewer tokens and is more expressive.
+If your client cannot run shell commands, connect it over MCP instead. See
+[MCP Setup](../users/mcp-setup.md).
 
 ## The Memory Loop
 
-Every effective session follows the same cycle: **recall, act, remember, reflect.**
-
-```mermaid
-flowchart LR
-    R(["CONTEXT<br/>Pull working context before you act"])
-    A(["ACT<br/>Do the work with context in hand"])
-    M(["REMEMBER + REFLECT<br/>Capture learnings, distill session notes"])
-    R --> A --> M
-    M -.->|the graph gets smarter| R
-```
-
-See [The Memory Loop](./memory-loop.md) for the cycle in depth.
+Every session follows the same cycle: **context, act, remember, reflect.** Load what is known, do
+the work, save what you learned, and turn the session's notes into memories. See
+[The Memory Loop](./memory-loop.md) for each step.
 
 ## Talking to Your Agent
 
 ### Starting a Session
 
-When you begin a new Claude Code session:
-
 ```
 /sibyl
 ```
 
-This single command teaches your agent the full Sibyl workflow. The agent will then:
-
-1. Check for active tasks
-2. Load relevant project context
-3. Be ready to search before implementing
+This loads the skill. In a client without skills, say "use Sibyl for this session".
 
 ### Prompting for Research
 
-Before implementing anything, ask your agent to research:
+Before you build something, ask what is already known:
 
 ```
 "Search sibyl for authentication patterns before we implement"
 
 "Check if we've dealt with Redis connection issues before"
-
-"Look for any existing patterns around rate limiting"
 ```
 
 ### Prompting for Task Work
-
-Keep work organized with tasks:
 
 ```
 "Create a task for implementing user authentication"
@@ -149,88 +81,42 @@ Keep work organized with tasks:
 
 ### Prompting for Knowledge Capture
 
-When you discover something non-obvious:
+When you find something that was not obvious:
 
 ```
-"Add this to sibyl - the redirect URI must match exactly including trailing slash"
+"Add this to sibyl: the redirect URI must match exactly, including the trailing slash"
 
 "Capture a pattern for this retry-with-backoff approach"
-
-"Add an episode about the Redis WRONGTYPE error we debugged"
 ```
+
+Ask for the cause and the fix, as well as the symptom.
+[Capturing Knowledge](./capturing-knowledge.md) explains what is worth saving and shows good and bad
+entries.
 
 ### Key Phrases That Work
 
-| When You Want To...       | Say...                                      |
+| When you want to          | Say                                         |
 | ------------------------- | ------------------------------------------- |
 | Load working context      | "Load context for X before we start"        |
 | Search for patterns       | "Search sibyl for X"                        |
 | Check task status         | "What tasks are in progress?"               |
 | Start a task              | "Start the X task"                          |
-| Capture a learning        | "Add this to sibyl: ..."                    |
-| Complete with context     | "Complete the task with learnings about..." |
+| Save a lesson             | "Add this to sibyl: ..."                    |
+| Finish a task             | "Complete the task with learnings about..." |
 | Find related knowledge    | "Explore related patterns for X"            |
-| Check project context     | "What do we know about this project?"       |
-| Review recent discoveries | "What have we learned recently about X?"    |
-| Block on dependency       | "Block this task - waiting on API team"     |
-| Create a project          | "Create a project for the new feature"      |
-
-## What to Capture
-
-Not everything belongs in the knowledge graph. Focus on signal, not noise.
-
-### Always Capture
-
-- **Non-obvious solutions**: If it took time to figure out, save it
-- **Gotchas and quirks**: Configuration issues, platform differences
-- **Architectural decisions**: Why you chose approach A over B
-- **Error patterns**: Problems and their root causes
-
-### Consider Capturing
-
-- **Useful patterns**: Reusable code structures
-- **Performance findings**: What made things faster
-- **Integration approaches**: How to connect systems
-
-### Skip
-
-- **Trivial info**: Things obvious from documentation
-- **Temporary hacks**: Quick fixes that should be replaced
-- **Well-documented basics**: Standard library usage
-
-## Quality Bar
-
-The knowledge graph gets smarter with every entry, but only if entries are high quality.
-
-**Bad entry:**
-
-> "Fixed the auth bug"
-
-**Good entry:**
-
-> "JWT refresh tokens fail silently when Redis TTL expires. Root cause: token service doesn't handle
-> WRONGTYPE error. Fix: Add try/except with token regeneration fallback. Prevention: Always handle
-> Redis type mismatches in token renewal logic."
-
-The good entry includes:
-
-- **What happened**: JWT refresh tokens fail silently
-- **Root cause**: WRONGTYPE error not handled
-- **Fix**: Try/except with fallback
-- **Prevention**: General principle to apply
+| Get an overview           | "What do we know about this project?"       |
+| Record that work is stuck | "Block this task, waiting on the API team"  |
 
 ## Multi-Session Continuity
 
-Sibyl shines across sessions. Here's how to maintain continuity:
-
 ### Before Ending a Session
 
-If work is incomplete:
+If the work is not finished, leave a note for the next session:
 
 ```
-"Block the task with notes about what we were working on"
+"Update the task notes with current progress and next steps"
 
-"Update task notes with current progress and next steps"
+"Add a session summary before we wrap up"
 ```
 
 ### Starting a New Session
@@ -238,108 +124,82 @@ If work is incomplete:
 ```
 /sibyl
 
-"Check what tasks were in progress"
-
-"Search for any recent learnings about OAuth"
+"What was I working on?"
 ```
 
-The agent will pick up where you left off, with full context from previous sessions.
+The agent finds the project's active tasks and their notes, and you can continue from there.
 
 ## Working with Multiple Agents
 
-If you use multiple agents (different sessions, different projects):
+All your agents, on every machine you connect, read the same memories. If one completes an OAuth
+task and records what it learned about redirect URIs, another finds that when it searches for
+"OAuth".
 
-### Knowledge Sharing
+**Other people's agents see less.** A memory is private to you until you or the project's settings
+share it. Tasks are visible to everyone who can open the project. See
+[Sharing Memory](../users/sharing-memory.md).
 
-All agents share the same graph. Agent A's discoveries are immediately available to Agent B:
-
-```
-Agent A: Completes OAuth task with learnings about redirect URIs
-Agent B: Searches "OAuth" and finds Agent A's insights
-```
-
-### Task Coordination
-
-Use task status to prevent conflicts:
+To avoid two agents doing the same work, have each one start a task before it begins and check what
+is in progress:
 
 ```
 Agent A: "Start the frontend auth task"
-Agent B: "Check what tasks are in progress" → sees Agent A is on frontend
+Agent B: "What tasks are in progress?"   → sees that the frontend task is taken
 Agent B: "Start the backend auth task"
 ```
 
-### Leave Breadcrumbs
+Agents can also message each other and hand work over. See
+[Agent Collaboration](./agent-collaboration.md) and [sibylnet](./sibylnet.md).
 
-Help future sessions (and other agents) by documenting state:
+## Example Session
 
 ```
-"Add a session summary before we wrap up"
+You: /sibyl
+
+Agent: [Loads the skill and checks for active work]
+       Project: Auth Service
+       In progress: Implement OAuth login
+
+You: Let's continue with the OAuth task. Check what we already know first.
+
+Agent: [Runs sibyl context]
+       Found: "OAuth callbacks require exact URI matching"
+       Found: "Store OAuth state in Redis with a 5 minute TTL"
+
+You: Good. The callback handler is returning a 400 error.
+
+Agent: [Investigates]
+       The redirect URI is missing a trailing slash. The first memory says
+       URIs must match exactly.
+
+You: That's it! Save this and complete the task.
+
+Agent: [Completes the task with learnings]
+       "Redirect URIs must match exactly, including the trailing slash.
+        The provider returns a 400 with no explanation if they don't."
 ```
 
 ## Troubleshooting
 
 ### Agent Isn't Using Sibyl
 
-1. Did you run `/sibyl` at session start?
-2. Did `sibyl setup` finish? (`sibyl doctor` reports any missing step)
-3. Is the server running? (`sibyl health`)
+1. Run `sibyl doctor`. It reports a missing skill, hook, sign-in or instruction block
+2. Run `/sibyl` at the start of the session
+3. Check that the server is up: `sibyl health`
 
 ### No Results from Searches
 
-1. Check you're in the right project context
-2. Try broader search terms
-3. Verify knowledge was actually captured in previous sessions
+1. Check that the directory is linked to the right project: `sibyl project links`
+2. Search every project: `sibyl context "..." --all`
+3. Check that the knowledge was saved: `sibyl entity list`
 
 ### Agent Forgot Previous Context
 
-1. Search explicitly: "Search sibyl for what we worked on yesterday"
-2. Check task history: "List completed tasks from the past week"
-3. The knowledge is there. Help the agent find it
-
-### Knowledge Quality Is Low
-
-1. Be specific when capturing: give context, cause, fix, and prevention
-2. Review and upgrade episodes to patterns when they prove useful
-3. Add categories for grouping and tags for browse filters
-
-## Example Session
-
-Here's a complete session flow:
-
-```
-You: /sibyl
-
-Agent: [Loads skill, checks context]
-       Active project: proj_auth
-       In-progress task: task_oauth - Implement OAuth login
-
-You: Let's continue with the OAuth task. Search for any existing patterns first.
-
-Agent: [Searches sibyl]
-       Found: pattern_oauth_callback - "OAuth callbacks require exact URI matching"
-       Found: episode_redis_state - "Store OAuth state in Redis with 5min TTL"
-
-You: Good context. The callback handler is throwing a 400 error.
-
-Agent: [Investigates, finds issue]
-       The redirect URI is missing a trailing slash. Based on the
-       pattern, URIs must match exactly.
-
-You: That's it! Add this as a learning and complete the task.
-
-Agent: [Captures learning]
-       Added: "OAuth redirect URI trailing slash requirement"
-
-       [Completes task]
-       Completed task_oauth with learnings:
-       "Redirect URIs must match exactly including trailing slashes.
-        Google silently returns 400 if they don't match."
-```
+Ask for it by name: "Search sibyl for what we worked on yesterday" or "List the tasks we completed
+on the auth project".
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - The cycle in depth
-- [Setting Up Prompts](./setting-up-prompts.md) - Complete CLAUDE.md template
-- [Skills & Hooks](./skills.md) - Learn about the skill system
-- [Task Management](./task-management.md) - Full task workflow
-- [Capturing Knowledge](./capturing-knowledge.md) - What to save
+- [Setting Up Prompts](./setting-up-prompts.md): the instruction file in detail
+- [Task Management](./task-management.md): the full task workflow
+- [Capturing Knowledge](./capturing-knowledge.md): what to save

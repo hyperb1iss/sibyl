@@ -1,226 +1,138 @@
 # Sibyl CLI
 
-Command-line interface for Sibyl. A REST API client with Rich terminal output, designed for humans,
-external assistants, and scripts. The package is published as `sibyl-dev`; the executable is
-`sibyl`.
+Sibyl is a shared memory for coding agents and the people who work with them. It stores decisions,
+lessons, plans, and tasks on a server, so that a new session can find what an earlier one learned.
 
-## Quick Reference
+`sibyl` is the command you and your agents use to read and write that memory. It works with Claude
+Code, Codex, and any other agent that can run a shell command. The package is called `sibyl-dev` on
+PyPI; the command it installs is `sibyl`.
+
+The CLI needs a Sibyl server to talk to. You can join one that someone else runs, or start your own
+on this machine.
+
+- [Documentation](https://hyperb1iss.github.io/sibyl/)
+- [Source code](https://github.com/hyperb1iss/sibyl)
+
+## Install
 
 ```bash
-# Install and connect to a server: sign in, install the skill and the Claude Code hook
-brew install hyperb1iss/tap/sibyl && sibyl setup https://sibyl.example.com         # macOS
-uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com       # anywhere with uv
+# macOS
+brew install hyperb1iss/tap/sibyl
 
-# Or tell your agent: "Set up Sibyl on this machine by following https://sibyl.example.com/agent"
-# (copy the exact sentence from the web app's Connect card; a server whose web app and API have
-# separate origins uses /api/setup/agent.md on the API instead of /agent)
-
-# Develop this package
-moon run cli:install-dev
-
-# Link to project (scopes all commands)
-sibyl project link <project_id>
+# Anywhere with uv
+uv tool install --upgrade sibyl-dev
 ```
 
-No uv yet? The shell installer bootstraps it, then runs `sibyl setup`:
-`curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --remote https://sibyl.example.com`.
+### Join a server
+
+```bash
+sibyl setup https://sibyl.example.com
+```
+
+[`sibyl setup`](https://hyperb1iss.github.io/sibyl/cli/setup.html) signs you in through the browser,
+installs the Sibyl skill for your coding agents, and adds a hook if you use Claude Code.
+
+No uv yet? This script installs it first, then the CLI, and then runs `sibyl setup`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh |
+  sh -s -- --remote https://sibyl.example.com
+```
+
+You can also let an agent do it. Paste this into Claude Code, Codex, or another agent. If the web
+app and the API of your server have different addresses, copy the sentence from the web app's
+Connect card instead:
+
+```text
+Set up Sibyl on this machine by following https://sibyl.example.com/agent
+```
+
+### Run your own server
+
+`sibyl up` starts a server on this machine. It needs Docker. See
+[`sibyl local`](https://hyperb1iss.github.io/sibyl/cli/local.html) for this,
+[`sibyl serve`](https://hyperb1iss.github.io/sibyl/cli/service.html) to run without Docker, and the
+[installation guide](https://hyperb1iss.github.io/sibyl/guide/installation.html) for everything
+else.
 
 ## The Memory Loop
 
-```bash
-sibyl context "goal"                          # Agent-ready context before work
-sibyl remember "title" "content" --kind decision  # Capture durable memory
-sibyl reflect "raw notes" --persist          # Distill notes into candidates
-sibyl correct <raw_memory_id>                 # Inspect or correct source memory
-sibyl session bundle                         # Wake up with active context
-```
-
-## Task Workflow
+Run these in a directory [linked to a project](#projects-and-tasks):
 
 ```bash
-sibyl task list --status todo,doing          # List tasks
-sibyl task start <id>                        # Start a task
-sibyl task complete <id> --learnings "..."   # Complete with learnings
+# 1. Recall what is known before you start
+sibyl context "add rate limiting to the API"
+sibyl show <id>
+
+# 2. Do the work, then save what you learned
+sibyl remember "Rate limits live in Redis" \
+  "Per-process counters let each worker allow the full limit." --kind decision
+
+# 3. At the end, turn rough notes into memories somebody can review
+cat notes.md | sibyl reflect --title "Rate limiting session" --persist --review
 ```
 
-## All Commands
+New memories are private to you unless your project shares them by default. Use `--scope` to choose.
 
-### Memory loop
+## Projects and Tasks
 
-| Command    | Purpose                                                   |
-| ---------- | --------------------------------------------------------- |
-| `context`  | Recall agent-ready working context                        |
-| `brief`    | One-shot lean context brief for a subagent                |
-| `remember` | Store raw-first durable knowledge                         |
-| `correct`  | Inspect or correct source memory                          |
-| `reflect`  | Distill raw notes into reviewable memory candidates       |
-| `cite`     | Record citation or misleading-usage feedback for memories |
-| `session`  | Package wake-up context for a session or agent            |
-
-### Work tracking
-
-| Command   | Purpose                                                                                                    |
-| --------- | ---------------------------------------------------------------------------------------------------------- |
-| `task`    | Task lifecycle (list, show, create, start, block, unblock, review, complete, archive, update, note, notes) |
-| `epic`    | Deprecated sugar over the task tree; prefer `task create --epic <id>`                                      |
-| `project` | Projects and directory linking (list, show, create, progress, link, relink, unlink, links)                 |
-| `entity`  | Generic entity CRUD and bi-temporal history                                                                |
-| `explore` | Graph navigation (related, traverse, dependencies, path)                                                   |
-| `stats`   | Knowledge graph statistics                                                                                 |
-
-### Sources & synthesis
-
-| Command     | Purpose                                                            |
-| ----------- | ------------------------------------------------------------------ |
-| `crawl`     | Documentation sources, crawling, document browsing, graph linking  |
-| `ingest`    | Import local source archives (Claude Code transcripts) into memory |
-| `docs`      | Import and list document collections                               |
-| `synthesis` | Source-grounded synthesis (plan, draft, verify, remember)          |
-| `archive`   | Browse archived raw quick captures                                 |
-
-### Memory governance
-
-| Command                      | Purpose                                                   |
-| ---------------------------- | --------------------------------------------------------- |
-| `admin memory audit`         | Inspect memory audit receipts                             |
-| `admin memory inspect`       | Inspect a memory source and its audit trail               |
-| `admin memory import-status` | Inspect source import receipts                            |
-| `admin memory promote`       | Preview or auto-review reflection candidate promotion     |
-| `admin memory share`         | Preview or apply promotion-backed memory sharing          |
-| `admin memory space`         | Memory-space inspection and agent-recall preview          |
-| `admin memory review`        | Reflection review queue automation (drain, dream, status) |
-
-### System
-
-| Command          | Purpose                                           |
-| ---------------- | ------------------------------------------------- |
-| `setup`          | Connect this machine to a server in one command   |
-| `show`           | Resolve any entity or raw memory by ID            |
-| `health`         | Check API connectivity and health                 |
-| `doctor`         | Diagnose CLI/server/auth/agent setup              |
-| `auth`           | Login, logout, tokens, API keys                   |
-| `org`            | Organization switching and member management      |
-| `team`           | Teams, membership, and team project access        |
-| `config context` | Multi-server context bundles                      |
-| `config`         | CLI configuration                                 |
-| `serve` / `stop` | Start or stop the local embedded daemon           |
-| `docker`         | Manage a self-hosted Docker deployment            |
-| `local`          | Legacy local Docker stack commands                |
-| `pending-writes` | Inspect and replay locally buffered writes        |
-| `logs`           | Tail server logs (requires OWNER role)            |
-| `debug`          | Debug tools for development (requires OWNER role) |
-| `dev`            | Devcontainer shell and lifecycle commands         |
-| `skill`          | Print or install the canonical Sibyl skill        |
-| `update`         | Update Sibyl components                           |
-| `version`        | Show CLI version information                      |
-
-## Output Formats
+Link a directory to a project once. Commands you run there then use that project:
 
 ```bash
-sibyl task list              # Table output (default)
-sibyl task list --json       # JSON for scripts
-sibyl task list --csv        # Spreadsheets
+cd ~/code/my-app
+sibyl project link
+
+sibyl task list --status todo,doing
+sibyl task start <task-id>
+sibyl task complete <task-id> --learnings "What you found out"
 ```
 
-## Source Ingestion
+When exactly one task in the project is in progress, `sibyl remember` links new memories to it.
+
+## More Than One Server
+
+A context is a saved server, organization and default project, with its own login. Use one for each
+server to keep work and personal memories apart:
 
 ```bash
-sibyl crawl list
-sibyl crawl add "https://nextjs.org/docs" --include "docs/**"
-sibyl crawl ingest <source_id>
-sibyl crawl documents list --source <source_id>
+sibyl setup https://sibyl.example.com -c work   # sign in, and save the server as "work"
+sibyl config context use work                   # make it the default
+sibyl -C personal task list                     # use another one for a single command
+cd ~/work && sibyl config context link work     # use it below this directory
 ```
 
-`--include` is the preferred spelling for crawl filters. `--pattern` still works for backward
-compatibility.
+## Every Command
 
-## Capturing Memory
+`sibyl --help` lists the commands, and `sibyl <command> --help` lists the options of one. Add
+`--json` to use the output in a script. The
+[CLI documentation](https://hyperb1iss.github.io/sibyl/cli/) explains the rest:
 
-```bash
-sibyl context "ship the SurrealDB-native memory path" --intent build
-sibyl remember "Stale auth token" "Redis TTL mismatch caused the stale auth token bug" --kind error_pattern
-sibyl remember "Token TTL decision" \
-  "Keep refresh token TTL longer than access token TTL." --kind decision --domain auth
-sibyl remember "Worker routing decision" \
-  "Verifier agents run after non-trivial patches." --kind decision --task task_abc
-echo "Raw planning notes..." | sibyl reflect --title "Planning session" --persist --review --task task_abc
-sibyl archive list
-sibyl archive show <capture_id>
-```
-
-In a linked project, `sibyl remember` also links to the single active `doing` task when exactly one
-exists. Use `--task` for explicit links or `--no-active-task` to capture project memory without a
-task edge. Persisted `sibyl reflect` output follows the same task-linking rules for its raw session
-source and extracted candidates.
-
-`sibyl reflect` accepts either an argument or stdin. With `--persist --review`, Sibyl stores the raw
-notes and extracted candidates in the review queue with source IDs, confidence, extraction metadata,
-and suggested memory scope. Without `--review`, persisted reflection follows the server's active
-write mode. Add `--no-source` when the raw transcript is too noisy or sensitive but the extracted
-candidates should still be saved.
-
-## Context System
-
-A **context** is a named bundle of `{server_url, org, default_project}` with its own stored
-credentials, so you can keep separate Sibyl instances (e.g. a personal server and a local work
-server) cleanly isolated: memories only ever go to the server of the context in effect.
-
-```bash
-# Define two servers as contexts (auth login creates + activates one in one step)
-sibyl auth login https://sibyl.example.com -c personal
-sibyl auth login http://localhost:3334 -c work
-
-# Switch the global default
-sibyl config context use work
-
-# Override for a single command
-sibyl --context work task list
-SIBYL_CONTEXT=work sibyl task list
-```
-
-### Routing by directory
-
-You don't have to switch contexts by hand. Pin a directory to a context and every command run there
-routes to that context's server automatically:
-
-```bash
-# Pin a whole tree to a context (new repos under it route correctly before linking)
-cd ~/work && sibyl config context link work
-
-# Linking a project pins the project AND the context it lives on, together
-cd ~/dev/sibyl && sibyl project link project_sibyl   # records the active context too
-
-sibyl config context --quick  # shows the effective context and directory pin
-sibyl project links   # lists every directory pin (project and/or context)
-```
-
-This is what keeps work memory out of your personal instance: a work repo is pinned to the work
-context, so `sibyl remember` there writes only to the work server. The only way to reach another
-instance from a pinned directory is to ask for it explicitly with `--context` or `SIBYL_CONTEXT`.
-
-**Resolution priority:** `--context` flag → `SIBYL_CONTEXT` env → directory pin → active context →
-legacy `server.url`. Pins are stored in `~/.sibyl/config.toml` and are git-worktree aware (a
-worktree inherits its main repo's pin).
+- [Memory](https://hyperb1iss.github.io/sibyl/cli/memory.html): find, save, read and correct
+  memories
+- [Tasks](https://hyperb1iss.github.io/sibyl/cli/tasks.html) and
+  [Projects](https://hyperb1iss.github.io/sibyl/cli/projects.html)
+- [Sibylnet](https://hyperb1iss.github.io/sibyl/guide/sibylnet.html): messages between your agents
+  and other people's
+- [Sources](https://hyperb1iss.github.io/sibyl/cli/sources.html),
+  [Agent Memories](https://hyperb1iss.github.io/sibyl/cli/ingest.html) and
+  [Documents](https://hyperb1iss.github.io/sibyl/cli/documents.html): import knowledge, and publish
+  it
+- [Setup](https://hyperb1iss.github.io/sibyl/cli/setup.html): signing in, contexts, updates and
+  `sibyl doctor`
+- [Organizations](https://hyperb1iss.github.io/sibyl/cli/organizations.html): members, teams, bots
+  and API keys
 
 ## Development
 
+To work on the CLI, clone the [repository](https://github.com/hyperb1iss/sibyl) and run from its
+root:
+
 ```bash
-moon run cli:lint         # Ruff check
+moon run cli:install-dev  # Install it in editable mode
+moon run cli:lint         # Ruff
 moon run cli:typecheck    # ty
 moon run cli:test         # Tests
 ```
 
-## SilkCircuit Colors
-
-Terminal output uses the SilkCircuit palette:
-
-- `#e135ff` Electric Purple: headers
-- `#80ffea` Neon Cyan: interactions
-- `#ff6ac1` Coral: data and IDs
-- `#f1fa8c` Electric Yellow: warnings and timestamps
-- `#50fa7b` Success Green
-- `#ff6363` Error Red
-
-## Dependencies
-
-Depends on `sibyl-core` for shared models.
+Sibyl is licensed under the
+[Apache License 2.0](https://github.com/hyperb1iss/sibyl/blob/main/LICENSE).

@@ -1,299 +1,137 @@
 ---
 title: MCP Configuration
-description: Configuring Sibyl's MCP server
+description: Sign-in modes, key scopes, proxies and scaling for Sibyl's MCP endpoint
 ---
 
 # MCP Configuration
 
-This guide covers advanced configuration of Sibyl's MCP (Model Context Protocol) server. Connecting
-a machine does not need any of it: [`sibyl setup`](../cli/setup.md) signs the CLI in and installs
-the skill agents use. Configure MCP for clients that only speak MCP.
+This page is for the person who runs a Sibyl server. It covers the server side of MCP: how clients
+prove who they are, what an API key may do, and what a proxy or load balancer needs. To connect a
+client, see [MCP Setup](../users/mcp-setup.md). For the tools, see [Agents & MCP](./claude-code.md).
 
 ## Server Architecture
 
-Sibyl's MCP server uses the Python SDK's `MCPServer` and mounts its streamable HTTP app in the main
-Starlette application:
+One process serves the REST API, the MCP endpoint and live updates on the same port:
 
 ```mermaid
 flowchart LR
-    APP{{"Sibyl Combined App<br/>Starlette · port 3334"}}
-    API["FastAPI REST endpoints"]
-    MCP["MCP streamable-http endpoint"]
-    WS["WebSocket · real-time updates"]
-    BG["Background queue + session management"]
+    APP{{"sibyld · port 3334"}}
+    API["REST API"]
+    MCP["MCP endpoint"]
+    WS["WebSocket · live updates"]
     APP -->|"/api/*"| API
     APP -->|"/mcp"| MCP
     APP -->|"/api/ws"| WS
-    APP -->|"Lifespan"| BG
 ```
 
-## Transport Modes
+MCP needs no separate setup. When the server runs, clients can reach MCP at `/mcp`, for example
+`http://localhost:3334/mcp`. The endpoint uses streamable HTTP and accepts only POST; `GET` and
+`DELETE` return 405.
 
-### HTTP Mode (Default)
+::: warning Standard input is not a working transport
 
-Sibyl runs as an HTTP server, accepting MCP requests at `/mcp`:
+`sibyld serve -t stdio` starts an MCP server on standard input and output, but every tool call fails
+with "Organization context required", because the tools read the caller's identity from the HTTP
+request. Use the HTTP endpoint.
 
-```bash
-uv run sibyld serve
-# Server listening on http://localhost:3334
-# MCP endpoint: http://localhost:3334/mcp
-```
-
-Configuration:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp"
-    }
-  }
-}
-```
-
-### Stdio Mode
-
-Run Sibyl as a subprocess communicating via stdin/stdout:
-
-```bash
-uv run sibyld serve -t stdio
-```
-
-Configuration:
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/sibyl/apps/api", "run", "sibyld", "serve", "-t", "stdio"],
-      "env": {
-        "SIBYL_OPENAI_API_KEY": "sk-...",
-        "SIBYL_JWT_SECRET": "your-secret",
-        "SIBYL_SURREAL_URL": "ws://127.0.0.1:8000/rpc"
-      }
-    }
-  }
-}
-```
+:::
 
 ## Authentication Modes
 
-### Auto Mode (Default)
+`SIBYL_MCP_AUTH_MODE` decides whether `/mcp` asks for a credential:
 
-Authentication is enabled when `SIBYL_JWT_SECRET` is set:
+| Value              | Effect                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `auto` _(default)_ | Required when `SIBYL_JWT_SECRET` is set. A development server generates one, so it applies there too |
+| `on`               | Always required                                                                                      |
+| `off`              | Not required. A production server refuses to start with this value                                   |
 
-```bash
-SIBYL_MCP_AUTH_MODE=auto  # Default
-SIBYL_JWT_SECRET=your-secret  # If set, auth is enabled
-```
-
-### Forced On
-
-Always require authentication:
-
-```bash
-SIBYL_MCP_AUTH_MODE=on
-```
-
-### Forced Off (Development Only)
-
-Disable authentication:
-
-```bash
-SIBYL_MCP_AUTH_MODE=off
-```
-
-::: danger Production Warning Never disable authentication in production. Use `auto` or `on` mode.
-:::
+Leave this on `auto`. With `off`, clients connect, but every tool call fails with "Organization
+context required", because Sibyl cannot tell which organization an anonymous caller belongs to.
 
 ## OAuth Flow
 
-When auth is enabled, Sibyl implements OAuth 2.0:
+A client without an API key signs in through the browser. Sibyl is its own OAuth 2.0 authorization
+server:
+
+1. The MCP client opens Sibyl's sign-in page in the browser.
+2. The user signs in through the organization's identity provider, or with a password if the server
+   [allows password sign-in](../users/login.md#local-sign-in-default). A browser that already has a
+   Sibyl session skips this step.
+3. The user approves or denies the client by name.
+4. The user picks an organization if they belong to more than one.
+5. The client receives an access token and uses it for MCP requests.
 
 ### OAuth Endpoints
 
-| Endpoint                                  | Purpose                                                |
-| ----------------------------------------- | ------------------------------------------------------ |
-| `/.well-known/oauth-protected-resource/*` | Resource metadata (where the client signs in)          |
-| `/.well-known/oauth-authorization-server` | Authorization server metadata                          |
-| `/authorize`, `/token`, `/register`       | Authorization, token exchange, client signup           |
-| `/_oauth/login`                           | Sign-in (SSO or policy-permitted password) and consent |
-| `/_oauth/org`                             | Organization selection                                 |
-| `/mcp`                                    | Token-authenticated MCP endpoint                       |
+| Endpoint                                  | Purpose                                      |
+| ----------------------------------------- | -------------------------------------------- |
+| `/.well-known/oauth-protected-resource/*` | Tells the client where to sign in            |
+| `/.well-known/oauth-authorization-server` | Authorization server metadata                |
+| `/authorize`, `/token`, `/register`       | Authorization, token exchange, client signup |
+| `/_oauth/login`                           | Sign-in and approval pages                   |
+| `/_oauth/org`                             | Organization selection                       |
+| `/mcp`                                    | The MCP endpoint                             |
 
-The API serves every one of these at the site root, so a reverse proxy in front of Sibyl must send
-them to the API, not only `/api` and `/mcp`.
-
-### Token Acquisition
-
-1. The MCP client opens `/_oauth/login` in the browser
-2. The user signs in: through an OIDC provider, or with a password where the local-auth policy
-   allows it (local auth enabled, break-glass, or setup on a non-SSO instance). A browser that
-   already has a Sibyl session skips this step
-3. The user approves (or denies) the client by name
-4. The user selects an organization if they belong to more than one
-5. The client exchanges the code for an access token and uses it for MCP requests
-
-### API Key Authentication
-
-For programmatic access, use API keys:
-
-```bash
-# Create API key
-sibyl auth api-key create --name "MCP Client" --scopes mcp
-
-# Use in configuration
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp",
-      "headers": {
-        "Authorization": "Bearer sk_xxx..."
-      }
-    }
-  }
-}
-```
-
-## Environment Variables
-
-### Core Settings
-
-| Variable            | Default                 | Description                                   |
-| ------------------- | ----------------------- | --------------------------------------------- |
-| `SIBYL_SERVER_HOST` | `localhost`             | Host to bind to                               |
-| `SIBYL_SERVER_PORT` | `3334`                  | Port to listen on                             |
-| `SIBYL_PUBLIC_URL`  | `http://localhost:3337` | Public base URL for OAuth callbacks/redirects |
-| `SIBYL_SERVER_URL`  | -                       | Public API and MCP origin behind a proxy      |
-| `SIBYL_SERVER_NAME` | `sibyl`                 | Server name in MCP responses                  |
-
-### Authentication Settings
-
-| Variable                            | Default | Description                            |
-| ----------------------------------- | ------- | -------------------------------------- |
-| `SIBYL_JWT_SECRET`                  | -       | JWT signing secret (required for auth) |
-| `SIBYL_ACCESS_TOKEN_EXPIRE_MINUTES` | `60`    | Access token TTL in minutes            |
-| `SIBYL_MCP_AUTH_MODE`               | `auto`  | Auth mode: auto, on, off               |
-
-Sibyl validates MCP `Host` and `Origin` headers to prevent DNS rebinding. Set `SIBYL_SERVER_URL` to
-the public API origin when a loopback-bound daemon sits behind a Host-preserving proxy (for example,
-`https://sibyl.example.com`). The configured frontend origin, server origin, bind address, and
-loopback origins remain allowed.
-
-### GitHub OAuth (Optional)
-
-| Variable                     | Description                |
-| ---------------------------- | -------------------------- |
-| `SIBYL_GITHUB_CLIENT_ID`     | GitHub OAuth app client ID |
-| `SIBYL_GITHUB_CLIENT_SECRET` | GitHub OAuth app secret    |
-
-### Database Settings
-
-| Variable            | Default     | Description                                    |
-| ------------------- | ----------- | ---------------------------------------------- |
-| `SIBYL_SURREAL_URL` | -           | SurrealDB connection URL (`ws://` / `http://`) |
-| `SIBYL_REDIS_HOST`  | `127.0.0.1` | Optional Redis/Valkey host                     |
-
-`moon run dev` provisions a local SurrealDB automatically. The `memory://` URL is a test-only mode
-and is rejected by the production config validator.
-
-### Embedding Settings
-
-| Variable                | Default                  | Description                       |
-| ----------------------- | ------------------------ | --------------------------------- |
-| `SIBYL_OPENAI_API_KEY`  | -                        | OpenAI API key (default provider) |
-| `SIBYL_EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model                   |
-
-Gemini and Amazon Bedrock (Cohere Embed v4, no API key) also serve embeddings; see
-[Embeddings](../deployment/environment.md#embeddings).
-
-## Server Implementation
-
-### Tool Registration
-
-The MCP server is constructed in `server.py` and registers 13 tools: `search`, `context`,
-`synthesis_plan`, `synthesis_draft`, `synthesis_verify`, `explore`, `expand_neighbors`,
-`fetch_slice`, `add`, `remember`, `reflect`, `manage`, and `logs`. See
-[Agents & MCP](./claude-code.md) for what each one does.
-
-```python
-mcp = MCPServer(
-    settings.server_name,
-    auth=auth_settings,
-    auth_server_provider=auth_server_provider,
-)
-
-mcp_app = mcp_http_app(mcp, host, port)  # stateless, POST-only /mcp
-
-@mcp.tool()
-async def search(...) -> dict:
-    """Semantic search across knowledge graph."""
-    org_id = await _require_org_id()
-    return await _search(..., organization_id=org_id)
-```
-
-### Organization Context
-
-Every tool extracts organization from the authenticated context:
-
-```python
-async def _require_org_id() -> str:
-    """Require organization ID from MCP context."""
-    org_id = await _get_org_id_from_context()
-    if not org_id:
-        raise ValueError("Organization context required")
-    return org_id
-```
-
-### Resource Registration
-
-MCP resources provide read-only data:
-
-```python
-@mcp.resource("sibyl://health")
-async def health_resource() -> str:
-    """Server health status."""
-    health = await get_health()
-    return json.dumps(health)
-
-@mcp.resource("sibyl://stats")
-async def stats_resource() -> str:
-    """Graph statistics."""
-    stats = await get_stats()
-    return json.dumps(stats)
-```
+The API serves all of these at the site root. A reverse proxy in front of Sibyl must send every one
+of them to the API, as well as `/api`.
 
 ## API Scopes
 
-API keys can have different scopes:
+An API key carries one or more scopes:
 
-| Scope       | Permission                 |
-| ----------- | -------------------------- |
-| `mcp`       | Access MCP endpoint        |
-| `api:read`  | REST GET/HEAD/OPTIONS      |
-| `api:write` | REST writes (implies read) |
+| Scopes          | MCP tools      | REST API                    |
+| --------------- | -------------- | --------------------------- |
+| `mcp`           | Read and write | None                        |
+| `mcp,api:read`  | Read only      | `GET`, `HEAD` and `OPTIONS` |
+| `mcp,api:write` | Read and write | Read and write              |
+| `api:read`      | None           | `GET`, `HEAD` and `OPTIONS` |
+| `api:write`     | None           | Read and write              |
 
-Create scoped keys:
+A key with only `mcp` can use every tool. As soon as a key also names a REST scope, it needs
+`api:write` for the MCP tools that write.
 
 ```bash
-# MCP only
-sibyl auth api-key create --name "MCP" --scopes mcp
+# An agent that reads and writes over MCP
+sibyl auth api-key create --name "agent" --scopes mcp
 
-# MCP + read API
-sibyl auth api-key create --name "CI/CD" --scopes mcp,api:read
+# An agent that may only read
+sibyl auth api-key create --name "reader" --scopes mcp,api:read
 
-# Full access
-sibyl auth api-key create --name "Admin" --scopes mcp,api:write
+# A key that expires
+sibyl auth api-key create --name "temporary" --scopes mcp --expires-days 30
 ```
+
+`--projects` and `--memory-spaces` limit a key further. See [API Keys](../api/auth-api-keys.md).
+
+## Environment Variables
+
+These settings affect the MCP endpoint. [Environment Variables](../deployment/environment.md) lists
+the rest.
+
+| Variable                            | Default                 | Description                                       |
+| ----------------------------------- | ----------------------- | ------------------------------------------------- |
+| `SIBYL_SERVER_HOST`                 | `localhost`             | Address to listen on                              |
+| `SIBYL_SERVER_PORT`                 | `3334`                  | Port to listen on                                 |
+| `SIBYL_PUBLIC_URL`                  | `http://localhost:3337` | Address people use for the web app                |
+| `SIBYL_SERVER_URL`                  | derived                 | Public address of the API and MCP, behind a proxy |
+| `SIBYL_SERVER_NAME`                 | `sibyl`                 | Server name shown to MCP clients                  |
+| `SIBYL_JWT_SECRET`                  | -                       | Signs access tokens; required in production       |
+| `SIBYL_ACCESS_TOKEN_EXPIRE_MINUTES` | `60`                    | Lifetime of an access token                       |
+| `SIBYL_MCP_AUTH_MODE`               | `auto`                  | `auto`, `on` or `off`                             |
+
+### Behind a Proxy
+
+To block DNS rebinding attacks, Sibyl checks the `Host` and `Origin` headers of MCP requests. It
+accepts loopback addresses, the address it listens on, `SIBYL_SERVER_URL`, and the web app's
+address. When a proxy forwards requests with the public host name, set `SIBYL_SERVER_URL` to that
+public address, for example `https://sibyl.example.com`.
 
 ## Load Balancing
 
-Sibyl serves MCP statelessly. Each request carries its own bearer credential and protocol version,
-the server mints no `Mcp-Session-Id`, and any instance can answer any request. Put instances behind
-a plain round-robin load balancer with no session affinity:
+Sibyl keeps no MCP session. Each request carries its own credential, the server issues no
+`Mcp-Session-Id`, and any instance can answer any request. A plain round-robin load balancer works,
+with no session affinity:
 
 ```nginx
 upstream sibyl {
@@ -302,114 +140,43 @@ upstream sibyl {
 }
 ```
 
-Clients on the 2026-07-28 protocol send self-contained requests. Clients on the earlier `initialize`
-handshake still connect and run without a session id.
+Point every instance at the same SurrealDB server, and use Redis or Valkey for
+[coordination](../deployment/environment.md#redis-valkey-coordination).
 
-For several instances:
-
-1. Use Redis/Valkey for shared coordination
-2. Point every instance at the same SurrealDB service
+Clients on the 2026-07-28 MCP protocol and clients on the earlier `initialize` handshake can both
+connect.
 
 ## Monitoring
 
-### Health Check
-
 ```bash
+# Is the server up, and is it ready for traffic?
 curl http://localhost:3334/api/health
+curl http://localhost:3334/api/health/ready
+
+# Prometheus metrics
+curl -H "Authorization: Bearer $SIBYL_METRICS_SCRAPE_TOKEN" http://localhost:3334/metrics
 ```
 
-### MCP Status
+`/metrics` needs the token set in `SIBYL_METRICS_SCRAPE_TOKEN`; without a match it returns 404. A
+development server also answers requests from the same machine. See
+[Monitoring](../deployment/monitoring.md).
 
-Access via MCP resource:
-
-```
-sibyl://health
-sibyl://stats
-```
-
-### Metrics Endpoint
-
-```bash
-curl http://localhost:3334/api/metrics
-```
+MCP clients can read `sibyl://health` and `sibyl://stats`.
 
 ## Troubleshooting
 
-### Connection Refused
-
-1. Check server is running
-2. Verify port isn't blocked
-3. Check firewall settings
-
-### Authentication Failed
-
-1. Verify `SIBYL_JWT_SECRET` is set
-2. Check API key is valid
-3. Ensure token hasn't expired
-
-### Organization Not Found
-
-1. Check user belongs to organization
-2. Verify org_id in token claims
-3. Check organization exists
-
-### Slow Responses
-
-1. Check SurrealDB connection and query latency
-2. Verify embedding API connectivity
-3. Review query complexity
-
-## Example Configurations
-
-### Local Development
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "http://localhost:3334/mcp"
-    }
-  }
-}
-```
-
-### Production with Auth
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "type": "http",
-      "url": "https://sibyl.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer sk_..."
-      }
-    }
-  }
-}
-```
-
-### Subprocess Mode
-
-```json
-{
-  "mcpServers": {
-    "sibyl": {
-      "command": "uv",
-      "args": ["--directory", "/opt/sibyl/apps/api", "run", "sibyld", "serve", "-t", "stdio"],
-      "env": {
-        "SIBYL_OPENAI_API_KEY": "sk-...",
-        "SIBYL_JWT_SECRET": "...",
-        "SIBYL_SURREAL_URL": "ws://surrealdb.internal:8000/rpc"
-      }
-    }
-  }
-}
-```
+| Symptom                                 | What to check                                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Connection refused                      | The server is running, and port 3334 is reachable from the client                                |
+| 401 or 403 from `/mcp`                  | The key is valid, unexpired, and has the `mcp` scope                                             |
+| "Organization context required"         | The request carried no credential; authentication is `off`, or the server runs on standard input |
+| Host or origin refused behind a proxy   | `SIBYL_SERVER_URL` matches the public address                                                    |
+| Sign-in page answers 404 behind a proxy | The proxy sends the [OAuth endpoints](#oauth-endpoints) to the API                               |
+| "Local sign-in is disabled"             | [Password sign-in on a Docker install](../users/login.md#password-sign-in-on-a-docker-install)   |
+| Slow responses                          | SurrealDB latency, and whether the embedding provider is reachable                               |
 
 ## Next Steps
 
-- [Agents & MCP](./claude-code.md) - Connect any agent over MCP
-- [Skills Development](./skills.md) - Create custom skills
-- [Multi-Tenancy](./multi-tenancy.md) - Organization scoping
+- [MCP Setup](../users/mcp-setup.md): connect a client
+- [Agents & MCP](./claude-code.md): what each tool does
+- [Multi-Tenancy](./multi-tenancy.md): how organizations are kept apart

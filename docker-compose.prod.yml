@@ -15,8 +15,9 @@
 #   SIBYL_OPENAI_API_KEY      — OpenAI API key for embeddings
 #   SIBYL_ANTHROPIC_API_KEY   — Anthropic API key for entity extraction and agents
 #
+#   SIBYL_SURREAL_PASSWORD    — SurrealDB root password (openssl rand -hex 32)
+#
 # Environment Variables (optional):
-#   SIBYL_SURREAL_PASSWORD    — SurrealDB root password (default: sibyl_dev; CHANGE IN PROD)
 #   SIBYL_SETTINGS_KEY        — Key for encrypted settings; unset, receipts-init writes one
 #                               to the shared volume that the backend and worker both read
 #   SIBYL_COORDINATION_BACKEND — Set to redis together with --profile redis to run jobs on
@@ -98,7 +99,8 @@ services:
       test:
         [
           "CMD-SHELL",
-          'python -c "import httpx; httpx.get(''http://localhost:3334/api/health/ready'').raise_for_status()"',
+          'python -c "import httpx;
+          httpx.get(''http://localhost:3334/api/health/ready'').raise_for_status()"',
         ]
       interval: 30s
       timeout: 10s

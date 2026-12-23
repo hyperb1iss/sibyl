@@ -1,44 +1,57 @@
 # docker
 
-Manage a self-hosted Sibyl Docker deployment. `docker` generates a pinned compose stack under
-`~/.sibyl/docker`, starts and stops it, tails its logs, and upgrades it to new image tags. It is the
-production-leaning path: explicit image tags, generated secrets, and optional worker and crawler
-services.
+Run Sibyl on this machine with Docker, with versions, ports and services you choose. `sibyl docker`
+writes a compose file and generated secrets to `~/.sibyl/docker`, then starts, stops and upgrades
+the containers. It can add a separate worker for background jobs and the web crawler.
 
-For the simpler, batteries-included local instance, use [`sibyl local`](./local.md) (and its
-`sibyl up` / `sibyl down` aliases) instead.
+If you do not need those choices, use [`sibyl local`](./local.md) and its short forms `sibyl up` and
+`sibyl down`. Use one or the other on a machine: both name their containers the same and keep their
+data in the same Docker volume, `sibyl_surreal`.
 
 ## Commands
 
-| Command                                   | Description                                           |
-| ----------------------------------------- | ----------------------------------------------------- |
-| [`sibyl docker init`](#docker-init)       | Generate pinned compose files under `~/.sibyl/docker` |
-| [`sibyl docker up`](#docker-up)           | Start the Docker deployment                           |
-| [`sibyl docker logs`](#docker-logs)       | Show Docker deployment logs                           |
-| [`sibyl docker down`](#docker-down)       | Stop the Docker deployment                            |
-| [`sibyl docker upgrade`](#docker-upgrade) | Pull current images and recreate containers           |
+| Command                                   | Description                        |
+| ----------------------------------------- | ---------------------------------- |
+| [`sibyl docker init`](#docker-init)       | Write the compose file and secrets |
+| [`sibyl docker up`](#docker-up)           | Start the Docker deployment        |
+| [`sibyl docker logs`](#docker-logs)       | Show Docker deployment logs        |
+| [`sibyl docker down`](#docker-down)       | Stop the Docker deployment         |
+| [`sibyl docker upgrade`](#docker-upgrade) | Move the deployment to new images  |
 
 ---
 
 ## docker init
 
-Generate pinned compose and env files under `~/.sibyl/docker` and create a matching context.
+Write the compose file and a `.env` file with generated secrets to `~/.sibyl/docker`, and create a
+[named context](./setup.md#contexts) for the deployment, or update the one that has that name. It
+starts nothing; run `sibyl docker up` next.
 
 ```bash
 sibyl docker init [options]
 ```
 
-| Option                         | Short | Default       | Description                       |
-| ------------------------------ | ----- | ------------- | --------------------------------- |
-| `--api-port`                   |       | 3334          | Host API port                     |
-| `--web-port`                   |       | 3337          | Host web port                     |
-| `--surreal-port`               |       | 8000          | Host SurrealDB port               |
-| `--tag`                        |       | (CLI version) | Sibyl image tag                   |
-| `--with-worker`                |       | false         | Add Valkey and a worker service   |
-| `--with-crawler`               |       | false         | Use the crawler-enabled API image |
-| `--context`                    |       | `docker`      | Context name to create            |
-| `--activate` / `--no-activate` |       | on            | Set the created context active    |
-| `--force`                      | `-f`  | false         | Overwrite existing files          |
+| Option                         | Short | Default       | Description                                                          |
+| ------------------------------ | ----- | ------------- | -------------------------------------------------------------------- |
+| `--api-port`                   |       | 3334          | Host API port                                                        |
+| `--web-port`                   |       | 3337          | Host web port                                                        |
+| `--surreal-port`               |       | 8000          | Host SurrealDB port                                                  |
+| `--tag`                        |       | (CLI version) | Sibyl release to run                                                 |
+| `--with-worker`                |       | false         | Run background jobs in their own container, with Valkey as the queue |
+| `--with-crawler`               |       | false         | Use the images that include the web crawler                          |
+| `--context`                    |       | `docker`      | Name of the context                                                  |
+| `--activate` / `--no-activate` |       | on            | Make the context the active one                                      |
+| `--force`                      | `-f`  | false         | Overwrite existing files                                             |
+
+`SIBYL_IMAGE_TAG` in the environment sets the default for `--tag`.
+
+::: warning
+
+`--force` also replaces the generated secrets: the SurrealDB password, the key that signs logins,
+and the key that encrypts provider API keys saved in the web UI. Everyone has to sign in again, and
+the saved provider keys can no longer be read. An existing database may keep its old password and
+refuse the new one. Back up `~/.sibyl/docker/.env` first, or edit the files by hand.
+
+:::
 
 ### Examples
 
@@ -49,7 +62,7 @@ sibyl docker init
 # Pin a tag and add the worker + crawler services
 sibyl docker init --tag 1.6.0 --with-worker --with-crawler
 
-# Regenerate over an existing install
+# Write the files again, with new secrets
 sibyl docker init --force
 ```
 
@@ -57,69 +70,73 @@ sibyl docker init --force
 
 ## docker up
 
-Start the deployment. Requires an initialized runtime and a working Docker install.
+Start the deployment in the background. The command returns when the containers have started, which
+is before the API is ready; check with `sibyl health`.
 
 ```bash
 sibyl docker up [options]
 ```
 
-| Option   | Default | Description                 |
-| -------- | ------- | --------------------------- |
-| `--pull` | false   | Pull images before starting |
+| Option   | Default | Description                                           |
+| -------- | ------- | ----------------------------------------------------- |
+| `--pull` | false   | Pull images before starting; a failed pull is ignored |
 
 ---
 
 ## docker logs
 
-Show deployment logs. Pass a service name to scope the output.
+Show the logs of every service, or of the one you name.
 
 ```bash
 sibyl docker logs [service] [options]
 ```
 
-| Argument  | Required | Description           |
-| --------- | -------- | --------------------- |
-| `service` | No       | Optional service name |
+| Argument  | Required | Description                                                                                  |
+| --------- | -------- | -------------------------------------------------------------------------------------------- |
+| `service` | No       | `api`, `web`, `surrealdb` or `surreal-init`; also `worker` and `valkey` with `--with-worker` |
 
-| Option                     | Short | Default | Description             |
-| -------------------------- | ----- | ------- | ----------------------- |
-| `--follow` / `--no-follow` | `-f`  | on      | Follow log output       |
-| `--tail`                   |       | 100     | Number of lines to show |
+| Option                     | Short | Default | Description                           |
+| -------------------------- | ----- | ------- | ------------------------------------- |
+| `--follow` / `--no-follow` | `-f`  | on      | Keep printing new lines               |
+| `--tail`                   |       | 100     | Number of earlier lines to show first |
 
 ---
 
 ## docker down
 
-Stop the deployment.
+Stop the deployment. Your data stays, unless you pass `--volumes`.
 
 ```bash
 sibyl docker down [options]
 ```
 
-| Option      | Short | Default | Description         |
-| ----------- | ----- | ------- | ------------------- |
-| `--volumes` | `-v`  | false   | Also remove volumes |
+| Option      | Short | Default | Description                                                                      |
+| ----------- | ----- | ------- | -------------------------------------------------------------------------------- |
+| `--volumes` | `-v`  | false   | Also delete all data, including that of a `sibyl local` instance on this machine |
 
 ---
 
 ## docker upgrade
 
-Move the deployment to new images: pull them, then write the new pins and recreate the containers.
-With `--tag` it moves the Sibyl images to that tag; without it, it re-pulls the current pins.
+Move the deployment to new images. Upgrade the CLI first: the command also moves SurrealDB to the
+version this CLI was released with (`v4.0.1`). With `--tag` Sibyl moves to that release. Without it,
+the command pulls the version already in the compose file again.
 
-Upgrade also moves the SurrealDB image up to the server this CLI release runs (`v4.0.1`), so upgrade
-the CLI before you upgrade the deployment. It pulls every new image before it touches the compose
-file, so a failed pull exits non-zero and leaves the deployment and its pins as they were. Compose
-then recreates SurrealDB and waits for it to report healthy before it starts the new API. If that
-start fails, upgrade exits non-zero with the new pins kept, because SurrealDB may already have
-opened the data on the new version; start it again with `sibyl docker up`. A `SIBYL_SURREAL_IMAGE`
-set in `~/.sibyl/docker/.env` or the shell still wins, and a SurrealDB image you wrote by hand, or
-one newer than the CLI's, stays as it is. Upgrade warns in both cases.
+1. It pulls every image. If a pull fails, it exits with code 1 and the deployment stays as it was.
+2. It writes the new versions into the compose file.
+3. It recreates SurrealDB, waits for it to report healthy, and then starts the new API.
 
-Upgrade never moves SurrealDB to a new major version, so a deployment on `v3` keeps its whole
-SurrealDB service (image, store path, and settings) while the Sibyl images move. Upgrade says so and
-names the command that does the move, `sibyl docker upgrade --surreal-major`, which converts the
-data in place, one way:
+If the start fails, the command exits with code 1 and keeps the new versions in the compose file,
+because the new SurrealDB may already have opened the data. Try again with `sibyl docker up`.
+
+SurrealDB stays at its version, with a warning, when `SIBYL_SURREAL_IMAGE` is set in
+`~/.sibyl/docker/.env` or the shell, when you wrote its image into the compose file yourself, or
+when it is newer than this CLI's.
+
+An upgrade never moves SurrealDB to a new major version. A deployment on `v3` keeps its SurrealDB
+service unchanged while the Sibyl images move, and the command says so. To move the database, run
+`sibyl docker upgrade --surreal-major`. It converts the data in place and cannot be reversed in
+place:
 
 1. It asks first (the default is no; `--yes` skips the question) and runs on its own, without
    `--tag`. It refuses with nothing changed in these cases:
@@ -144,13 +161,20 @@ data in place, one way:
    rebuilds the auth and content indexes before it serves. Each organization's graph rebuilds its
    indexes on its first use, so the first requests for each organization can be slow.
 
-When it finishes, it prints the commands that reclaim the space the `v3` copies hold, to run once
-you have checked your data, and how to roll back from the cold copy until then. A failure after
-SurrealDB `v4` starts stops the command with the conversion or the rebuild possibly still running,
-says where it stands, and prints the same rollback; nothing is ever deleted on a failure. Never
-start SurrealDB `v3` on the converted volume: it opens it as an empty database. The
-[SurrealDB 4 upgrade runbook](../deployment/surrealdb-4-upgrade.md) covers the move in depth.
-[`sibyl update`](./update.md) reports a deployment held on an older major and never crosses it.
+When it finishes, it prints how to roll back from the copy, and the commands that delete the `v3`
+copies once you have checked your data. If something fails after SurrealDB `v4` starts, the command
+stops, says how far it got, and prints the same rollback. It deletes nothing, and the conversion or
+the index rebuild may still be running.
+
+::: warning
+
+Never start SurrealDB `v3` on the converted volume. It opens the volume as an empty database.
+
+:::
+
+The [SurrealDB 4 upgrade runbook](../deployment/surrealdb-4-upgrade.md) covers the move in depth.
+[`sibyl update`](./setup.md#update) tells you when a deployment is on an older major version, and
+never makes this move itself.
 
 ```bash
 sibyl docker upgrade [options]
@@ -158,7 +182,7 @@ sibyl docker upgrade [options]
 
 | Option            | Short | Default | Description                                                 |
 | ----------------- | ----- | ------- | ----------------------------------------------------------- |
-| `--tag`           |       | (none)  | Sibyl image tag to move to                                  |
+| `--tag`           |       | (none)  | Sibyl release to move to                                    |
 | `--surreal-major` |       | false   | Move SurrealDB to this CLI's major version (one way)        |
 | `--yes`           | `-y`  | false   | Skip the `--surreal-major` confirmation (it defaults to no) |
 
@@ -173,14 +197,14 @@ sibyl docker upgrade --surreal-major
 
 ## Notes
 
-- Ports bind to `127.0.0.1` only. The API is published on the API port, the web UI on the web port,
-  and SurrealDB on the SurrealDB port.
-- `init` generates a SurrealDB password and JWT secret into a `0600` env file; keep that file safe.
-- The worker service requires Valkey, which `--with-worker` adds and wires up automatically.
-- Most subcommands refuse to run until you have run `docker init`.
+- The services listen on `127.0.0.1` only. To reach them from other machines, put a reverse proxy in
+  front; see [Deployment](../deployment/index.md).
+- Keep `~/.sibyl/docker/.env` safe and backed up. It holds the database password and the server's
+  keys, and only your user can read it.
+- Every subcommand except `init` stops if you have not run `sibyl docker init`.
 
 ## Related Commands
 
-- [`sibyl local`](./local.md) - Simpler local Docker instance with `sibyl up`/`down`
-- [`sibyl service`](./service.md) - Run a native host daemon instead of Docker
-- [`sibyl update`](./update.md) - Upgrade a running deployment in step with the CLI
+- [`sibyl local`](./local.md) - Run Sibyl with Docker and the default choices
+- [`sibyl service`](./service.md) - Run the server without Docker
+- [`sibyl update`](./setup.md#update) - Upgrade the CLI and a running deployment together

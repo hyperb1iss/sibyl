@@ -5,369 +5,247 @@ description: Ingest external documentation and make it searchable
 
 # External Sources
 
-Sibyl can ingest external documentation (API references, framework guides, library docs) and make
-them searchable alongside your knowledge graph. Your agents can reference React docs, AWS
-documentation, or any web content as easily as they search your own patterns.
+Sibyl can store outside material next to your memories. There are two ways to bring it in:
 
-## The Big Picture
+- **Crawl a website**, such as a framework's documentation or an internal wiki. Sibyl follows links
+  and stores each page it finds. Most of this page is about crawling.
+- **Import records**, such as documents, agent transcripts, or a mailbox. Each becomes a raw memory.
+  See [Source Import](#source-import).
 
-```mermaid
-flowchart TD
-    D["External Documentation<br/>React docs · AWS API reference · internal wikis"]
-    C["Source Crawler<br/>Depth-limited crawling · intelligent chunking"]
-    E["Embedding + Storage<br/>Vector embeddings · SurrealDB content store"]
-    U["Unified Search<br/>Knowledge graph and documents, ranked by relevance"]
-    D --> C --> E --> U
-```
+The main difference is where you search for them afterwards. Crawled pages appear in the web UI's
+search and the MCP `search` tool, and are shared with your whole organization. Imported records are
+memories with a [scope](../users/sharing-memory.md), and `sibyl context` finds them.
 
 ## Adding Sources
 
 ### Via CLI
 
+Adding a source and crawling it are two steps:
+
 ```bash
-# Add a documentation source
+# 1. Register the site. This prints the source ID
 sibyl crawl add "https://react.dev/reference/react" --name "React Reference"
 
-# Add with crawl depth
-sibyl crawl add "https://docs.aws.amazon.com/lambda/" \
-  --name "AWS Lambda Docs" \
-  --depth 2
-
-# Add with specific include patterns
-sibyl crawl add "https://nextjs.org/docs" \
-  --name "Next.js Docs" \
-  --include "docs/**"
+# 2. Crawl it
+sibyl crawl ingest source_abc123
 ```
 
-`--include` is the preferred spelling for crawl filters. `--pattern` still works for backward
-compatibility.
+To crawl only part of a site, give the paths you want:
+
+```bash
+sibyl crawl add "https://nextjs.org/docs" \
+  --name "Next.js Docs" \
+  --include "/docs/*"
+```
+
+A page is crawled when its path matches any pattern you give. If the site has an `llms.txt` or
+`llms-full.txt` file, Sibyl reads that file and the pages it links to instead, and your patterns and
+`--depth` do not apply.
+
+Choose how much to crawl with `crawl ingest`:
+
+| Option        | Default | Meaning                                                |
+| ------------- | ------- | ------------------------------------------------------ |
+| `--max-pages` | 50      | Stop after this many pages (at most 500)               |
+| `--depth`     | 3       | How many links away from the start page to go (1 to 5) |
+| `--no-embed`  | off     | Skip embeddings, so only word matches find these pages |
+
+`crawl add` has a `--depth` option too, but `crawl ingest` does not read it. Set the depth on
+`crawl ingest`.
 
 ### Via Web UI
 
+Open **Sources** and click **Add Source**. Enter the URL, choose a depth, and click **Start Crawl**.
+The same dialog can read a folder of Markdown files on the server. See
+[Local Folders](#local-folders).
+
 ![Managing Sources](/screenshots/web-sources.png)
-
-Navigate to **Sources** in the web UI to:
-
-- Add new documentation sources
-- View crawl status and progress
-- Trigger manual crawls
-- See document counts per source
 
 ### Via MCP
 
 ```python
-add(
-    title="React Documentation",
-    content="https://react.dev/reference/react",
-    entity_type="source",
-    metadata={
-        "url": "https://react.dev/reference/react",
-        "crawl_depth": 2
-    }
-)
+manage("crawl", data={"url": "https://react.dev/reference/react", "depth": 2})
 ```
+
+This registers the source and starts the crawl. Do not use `add` with `entity_type="source"`: it
+stores a note about the site and crawls nothing.
+
+### Local Folders
+
+In the **Add Source** dialog, open the **Local** tab and enter a path on the server. Sibyl reads the
+`.md` and `.template` files in that folder, and creates a `guide` entity for each one so that
+`sibyl context` can find it.
+
+The folder must be inside the server's import folder, which `SIBYL_SOURCE_IMPORT_DIR` sets
+(`./source-imports` by default). Symlinks are refused.
 
 ## Crawling Process
 
-When you add a source, Sibyl:
+When a crawl starts, Sibyl:
 
-1. **Fetches** the root URL and extracts content
-2. **Discovers** linked pages within the domain
-3. **Crawls** pages up to the specified depth
-4. **Chunks** content into searchable segments
-5. **Embeds** each chunk using OpenAI embeddings
-6. **Stores** chunks in SurrealDB for semantic search
+1. **Looks for a page list** such as `llms.txt`. If the site has a usable one, Sibyl reads the pages
+   it lists instead of following links.
+2. **Follows links** from the start page, within the same site, up to the depth and page limits. It
+   loads pages in a headless browser, so pages built with JavaScript work.
+3. **Splits** each page into chunks.
+4. **Embeds** each chunk with your configured
+   [embedding provider](../deployment/environment.md#embeddings).
+5. **Stores** the pages and chunks.
+
+Pages behind a login cannot be crawled.
 
 ### Crawl Depth
 
-| Depth | Behavior            | Best For                   |
-| ----- | ------------------- | -------------------------- |
-| 1     | Root page only      | Single reference pages     |
-| 2     | Root + linked pages | Section of documentation   |
-| 3+    | Deep crawl          | Entire documentation sites |
+| Depth | Pages crawled                                           |
+| ----- | ------------------------------------------------------- |
+| 1     | The start page and the pages it links to                |
+| 2     | Those, and the pages they link to                       |
+| 3     | One link further, which covers most documentation sites |
 
-::: warning Crawl Responsibly Higher depths exponentially increase crawl time and storage. Start
-with depth 2 and increase only if needed. :::
+::: warning Crawl responsibly
 
-### Crawl Triggers
+Each extra level can multiply the number of pages. Sibyl does not read the crawl rules in a site's
+`robots.txt`, so check that you are allowed to crawl a site, and start with a small `--max-pages`.
 
-```bash
-# Trigger a crawl after adding a source
-sibyl crawl ingest source_abc123
-
-# Re-run a crawl when documentation changes
-sibyl crawl ingest source_abc123
-```
-
-## Document Structure
-
-Crawled content is stored as `document` entities:
-
-```mermaid
-flowchart TD
-    S["Source<br/>React Docs"]
-    D1["Document<br/>useState Hook"]
-    D2["Document<br/>useEffect Hook"]
-    S --> D1 & D2
-    D1 --> C1["Chunk · what useState is"]
-    D1 --> C2["Chunk · updating state"]
-    D1 --> C3["Chunk · pitfalls"]
-    D2 --> C4["Chunk · running effects"]
-    D2 --> C5["Chunk · cleanup"]
-```
-
-Each document chunk includes:
-
-- **Content**: The actual text
-- **Embedding**: Vector for semantic search
-- **Metadata**: Source URL, title, position
-- **Source reference**: Link to parent source
+:::
 
 ## Searching Documents
 
-Documents are automatically included in search results:
+Crawled pages appear on the **Search** page in the web UI and in the MCP `search` tool:
 
-```bash
-# Search across everything (graph memory + crawled docs)
-sibyl context "useState dependency array"
-
-# Search only crawled docs, not graph memory
-sibyl context "review useState documentation" --intent review
-
-# Search only graph memory, skip crawled docs
-sibyl context "find prior project decisions about useState" --intent review
+```python
+# Only this source
+search(
+    "useState dependency array",
+    types=["document"],
+    source_name="React Reference",
+    all_projects=True,
+)
 ```
 
-To narrow a search to one crawled source by name, use the MCP `search` tool's `source_name` filter.
+`sibyl context` and `sibyl search` do not include crawled pages. To bring a page's knowledge into
+context packs, [link the source to the graph](#graph-linking).
 
-Right after an upgrade or an embedding model change, document search answers from lexical matches
-for chunks whose vectors are not yet counted, and the vector-only `/api/rag/search` and
-`/api/rag/code-examples` endpoints return nothing for them until the lifecycle job has classified or
-re-embedded them. See
+After you change the embedding model, only word matches find crawled pages until they are embedded
+again. During that time the vector-only endpoints `/api/rag/search` and `/api/rag/code-examples`
+return nothing for them. See
 [Changing the Embedding Model](../deployment/environment.md#changing-the-embedding-model).
-
-### Search Result Types
-
-When you search, results come from two places:
-
-| Source          | Result Type                  | Content                |
-| --------------- | ---------------------------- | ---------------------- |
-| Knowledge Graph | pattern, episode, rule, etc. | Your team's learnings  |
-| Document Store  | document                     | External documentation |
-
-Results are merged and ranked by semantic relevance.
 
 ## Managing Sources
 
-### List Sources
-
 ```bash
-sibyl crawl list
+sibyl crawl list                                      # sources and page counts
+sibyl crawl status source_abc123                      # running, done or failed
+sibyl crawl documents list --source source_abc123     # stored pages
 ```
 
-Output:
-
-```
-ID              Name              URL                               Documents  Last Sync
-source_abc123   React Docs        https://react.dev/reference       142        2024-01-15 10:30
-source_def456   AWS Lambda        https://docs.aws.amazon.com/...   89         2024-01-14 14:22
-source_ghi789   Internal Wiki     https://wiki.company.com/dev      56         2024-01-15 09:00
-```
-
-### View Source Details
-
-```bash
-sibyl crawl show source_abc123
-```
-
-Output:
-
-```
-Source: React Docs (source_abc123)
-  URL:        https://react.dev/reference/react
-  Depth:      2
-  Documents:  142
-  Last Sync:  2024-01-15 10:30:00
-
-  Status: Ready
-  Chunks: 1,247
-
-  Top Documents:
-  - useState Hook (24 chunks)
-  - useEffect Hook (31 chunks)
-  - useContext Hook (18 chunks)
-```
-
-### Change Source Settings
-
-Adjust crawl settings by deleting and re-adding the source with the new options, or use the web UI
-to edit the source interactively.
-
-### Delete Source
-
-```bash
-# Remove source and all its documents
-sibyl crawl delete source_abc123
-```
-
-::: danger Destructive Operation Deleting a source removes all associated documents and chunks. This
-cannot be undone. :::
-
-## Graph Linking
-
-After documents are crawled, you can link them to your knowledge graph:
-
-```bash
-# Link document chunks to related entities
-sibyl crawl link-graph source_abc123
-```
-
-This creates `DOCUMENTED_IN` relationships between your patterns/episodes and relevant documentation
-chunks. For example:
-
-- Your "OAuth token refresh" pattern links to AWS Cognito docs
-- Your "Redis connection pooling" episode links to Redis documentation
-
-### Check Linking Status
-
-```bash
-sibyl crawl link-status
-```
-
-## Source Import
-
-Crawling pulls documentation from the web. **Source import** is the other ingestion path: it brings
-structured external records into raw memory through an adapter.
-
-The first shipped adapter is the **mailbox adapter**, which ingests an mbox archive. Each message
-becomes a source record with its headers, body, and attachments captured and privacy-classified.
-Other adapters follow the same contract.
-
-Source import jobs are **resumable**. Each job checkpoints its progress, so a large archive can be
-ingested across multiple runs without re-processing records that already landed.
-
-The [memory workspace](./memory-workspace.md) tracks import jobs at `/memory/imports`, showing
-checkpoint progress and the records each source produced. Imported records are raw memory, scoped
-like every other memory and ready for reflection and recall.
-
-An import writes as whoever started it, so it needs what a direct write needs: a member, admin, or
-owner role in the organization, contributor on the target project for a project-scoped import, and,
-for an import started with an API key, a key with write scope that covers the target memory space.
-Every batch checks that access again under the same credential. If the importer leaves the
-organization, loses a role, is a bot whose sponsor left, or the API key it was started with is
-revoked or expires, the job stops as `failed` with the refusal as its error, and nothing past the
-last finished batch is written.
-
-Configure where importable archives live with the `SIBYL_SOURCE_IMPORT_DIR` environment variable.
-
-## Best Practices
-
-### Choose Sources Wisely
-
-**Good sources:**
-
-- Official framework documentation
-- API references you use frequently
-- Internal wikis with tribal knowledge
-- Frequently-referenced guides
-
-**Avoid:**
-
-- General content (blogs, news)
-- Massive documentation sites (start with specific sections)
-- Frequently-changing content (requires constant re-sync)
+You can change a source's name and settings in the web UI.
 
 ### Keep Sources Updated
 
-Documentation changes. Re-run crawls when your sources update:
+Crawling a source again adds pages that are new. It **skips every page that is already stored**,
+even if the page has changed. To pick up changes, delete the source and crawl it from the start:
 
 ```bash
-# Re-crawl when you know docs changed
-sibyl crawl ingest source_abc123
+sibyl crawl delete source_abc123
+sibyl crawl add "https://react.dev/reference/react" --name "React Reference"
+sibyl crawl ingest source_def456
 ```
 
-### Use Meaningful Names
+### Delete Source
+
+::: danger Deleting is permanent
+
+`sibyl crawl delete` removes the source with all its pages and chunks. There is no undo.
+
+For a [local folder](#local-folders), it leaves behind the `guide` entities that Sibyl made from the
+files. Find them with `sibyl entity list --type guide` and delete them one by one.
+
+:::
+
+## Graph Linking
+
+Graph linking reads the crawled chunks with a language model, finds what they talk about, and
+connects matching entities in your graph to the page. For example, your "OAuth token refresh"
+pattern gets a `DOCUMENTED_IN` relationship to the documentation page that covers it.
 
 ```bash
-# Good
-sibyl crawl add "https://react.dev/reference" --name "React 19 Reference"
+# See how much is waiting
+sibyl crawl link-graph source_abc123 --dry-run
 
-# Less good
-sibyl crawl add "https://react.dev/reference" --name "docs"
+# Link one source, or use "all"
+sibyl crawl link-graph source_abc123
 ```
 
-### Monitor Crawl Health
+By default, linking only connects entities that already exist. Add `--create-new` to also create
+entities for things that are not in the graph yet.
 
-Check the Sources page in the web UI regularly. Look for:
+## Source Import
 
-- Sources stuck in "crawling" state
-- Sources with zero documents
-- Large time gaps since last sync
+Importing brings records you already have into raw memory. Pick the command for the kind of record:
 
-## Web UI Source Management
+| To import                                             | Use                                                       |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| A document, a web page, or text                       | [`sibyl docs`](../cli/sources.md#docs)                    |
+| Claude Code or Codex transcripts                      | [`sibyl ingest claude-code` or `codex`](../cli/ingest.md) |
+| The memory files those agents keep on your machine    | [`sibyl ingest memories`](../cli/ingest.md)               |
+| A mailbox (mbox file, Maildir folder, or IMAP server) | **Memory > Imports** in the web UI                        |
 
-![Sources Dashboard](/screenshots/web-sources.png)
+Each email, document, memory file, or transcript turn becomes one raw memory that keeps its text and
+where it came from.
 
-The Sources page shows:
+Except for memory files, which the CLI sends itself, imports run in the background and save their
+progress after every batch, so a large one can stop and resume without storing anything twice.
+Follow one on the **Imports** page of the [memory workspace](./memory-workspace.md).
 
-- **All sources** with document counts and sync status
-- **Crawl progress** for active crawls
-- **Quick actions** to crawl, edit, or delete sources
-- **Document browser** to explore crawled content
+The server reads files from its own disk, and only inside the folder that `SIBYL_SOURCE_IMPORT_DIR`
+names. Put a mailbox archive there first.
 
-### Adding a Source via UI
+For an IMAP mailbox, enter an address such as `imaps://ana@imap.example.com/INBOX`. TLS is required.
+The password never goes in the form: set it on the server in an environment variable named after the
+host, port, and user, here `SIBYL_SOURCE_IMPORT_IMAP_IMAP_EXAMPLE_COM_993_ANA_PASSWORD`.
 
-1. Click **Add Source**
-2. Enter the URL and name
-3. Set crawl depth (start with 2)
-4. Click **Start Crawl**
+### Who Can Import
 
-### Monitoring Crawls
+An import writes as the person who started it, so it needs the same access as saving a memory
+directly:
 
-Active crawls show:
+- the member, admin, or owner role in the organization
+- for an import into a project, the contributor role on that project
+- for an import started with an API key, a key with write access that covers the target memory space
 
-- Progress percentage
-- Pages discovered vs crawled
-- Current URL being processed
-- Estimated time remaining
+Sibyl checks this again before every batch. The import stops with the status `failed`, and shows the
+reason, if the person leaves the organization or loses the role, if they are a bot whose sponsor
+left, or if the API key is revoked or expires. Batches that already finished are kept, and nothing
+more is written.
 
 ## Troubleshooting
 
-### Source Stuck Crawling
+### The Crawl Does Not Finish
 
-```bash
-# Check crawl status
-sibyl crawl status source_abc123
+Run `sibyl crawl status source_abc123` to see whether it is still running. You can cancel a running
+crawl from the **Sources** page. If the status is wrong after a server restart, the source's
+**Refresh** action works it out again from the stored pages.
 
-# If stuck, restart the local dev stack
-moon run stop && moon run dev
-```
+### No Documents After a Crawl
 
-### No Documents After Crawl
+- Did you run `sibyl crawl ingest`? `crawl add` alone does not crawl.
+- Do your `--include` patterns match? They are compared with the path, such as `/docs/*`, and a page
+  must match one of them.
+- Does the site need a login, or block automated visitors?
+- Is it on `localhost`? Sibyl does not crawl local addresses.
 
-Possible causes:
+Errors from the crawl are in the server log: `sibyl logs tail -l error`.
 
-- JavaScript-rendered content (Sibyl needs static HTML)
-- Robots.txt blocking
-- Rate limiting by the source
-- Network issues during crawl
+### Search Does Not Find a Page
 
-### Search Not Finding Documents
-
-```bash
-# Verify documents exist
-sibyl crawl show source_abc123
-
-# Check embeddings are generated
-sibyl stats
-
-# Try direct document search
-sibyl crawl documents list --source source_abc123
-```
+1. Check that the page was stored: `sibyl crawl documents list --source source_abc123`.
+2. Search in the web UI or with MCP `search`. `sibyl context` does not cover crawled pages.
+3. With MCP `search`, a `project` filter leaves crawled pages out. Name the source or add
+   `types=["document"]`.
 
 ## Next Steps
 
-- [Memory Workspace](./memory-workspace.md). Track import jobs in the web UI
-- [Semantic Search](./semantic-search.md). Search across documents and knowledge
-- [Entity Types](./entity-types.md). Understand document vs other types
-- [Capturing Knowledge](./capturing-knowledge.md). Add your own learnings
+- [Semantic Search](./semantic-search.md): searching documents and memories
+- [Memory Workspace](./memory-workspace.md): following imports in the web UI
+- [`sibyl crawl`](../cli/sources.md#crawl): the crawl commands

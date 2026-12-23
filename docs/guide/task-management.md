@@ -5,52 +5,36 @@ description: Task lifecycle and workflow in Sibyl
 
 # Task Management
 
-Sibyl provides full task lifecycle management with workflow states, priorities, dependencies, and
-learning capture. This guide covers how to use tasks effectively.
+A task in Sibyl is a work item with a status, a priority, and a place to record what you learned.
+Because tasks live in the same graph as memories, `sibyl context` shows an agent the work in
+progress next to the decisions behind it.
 
 ## Task Workflow
 
 ### Status States
 
-Tasks move through these states:
-
-```
-backlog <-> todo <-> doing <-> blocked <-> review <-> done -> archived
-                     ^_________________________|
-```
-
-| Status     | Description                    |
-| ---------- | ------------------------------ |
-| `backlog`  | Future work, not yet committed |
-| `todo`     | Committed to sprint/milestone  |
-| `doing`    | Active development             |
-| `blocked`  | Waiting on something           |
-| `review`   | In code review                 |
-| `done`     | Completed and merged           |
-| `archived` | Closed without completion      |
+| Status     | Meaning                                      |
+| ---------- | -------------------------------------------- |
+| `backlog`  | Might be done later                          |
+| `todo`     | Agreed but not started. New tasks start here |
+| `doing`    | Being worked on                              |
+| `blocked`  | Waiting on something                         |
+| `review`   | In code review                               |
+| `done`     | Finished                                     |
+| `archived` | Closed without being finished                |
 
 ### State Transitions
 
-Most transitions are bi-directional:
+A typical task goes `todo`, `doing`, `review`, `done`. Sibyl does not enforce that order, except
+that an archived task has to be put back first with `sibyl task update <id> --status todo`.
 
 ```bash
-# Start working
-sibyl task start task_xyz  # todo -> doing
-
-# Block if stuck
-sibyl task block task_xyz --reason "Waiting on API keys"  # doing -> blocked
-
-# Unblock when resolved
-sibyl task unblock task_xyz  # blocked -> doing
-
-# Submit for review
-sibyl task review task_xyz  # doing -> review
-
-# Complete
-sibyl task complete task_xyz --learnings "..."  # review/doing -> done
-
-# Archive without completing
-sibyl task archive task_xyz --reason "No longer needed"  # any -> archived
+sibyl task start task_xyz                                  # to doing
+sibyl task block task_xyz --reason "Waiting on API keys"   # to blocked
+sibyl task unblock task_xyz                                # back to doing
+sibyl task review task_xyz                                 # to review
+sibyl task complete task_xyz --learnings "..."             # to done
+sibyl task archive task_xyz --reason "No longer needed"    # to archived
 ```
 
 ## Creating Tasks
@@ -58,16 +42,21 @@ sibyl task archive task_xyz --reason "No longer needed"  # any -> archived
 ### Via CLI
 
 ```bash
-# Basic task (requires project)
+# The minimum
 sibyl task create --title "Implement OAuth" --project proj_abc
 
-# With all options
+# With more detail
 sibyl task create \
   --title "Add rate limiting" \
   --project proj_abc \
   --priority high \
-  --description "Add rate limiting to API endpoints"
+  --description "Add rate limiting to API endpoints" \
+  --tags backend,api \
+  --depends-on task_oauth
 ```
+
+Every new task needs a project. Leave out `--project` if the current directory is
+[linked to one](#linking-directories). Run `sibyl project list` to see your projects.
 
 ### Via MCP
 
@@ -79,12 +68,9 @@ add(
     project="proj_abc",
     priority="high",
     technologies=["python", "fastapi"],
-    assignees=["alice"]
+    assignees=["alice"],
 )
 ```
-
-::: warning Project Required Tasks **must** have a project. Use `sibyl project list` to find
-available projects. :::
 
 ## Priority Levels
 
@@ -93,26 +79,26 @@ available projects. :::
 | `critical` | Production bugs, security issues, blocking everything |
 | `high`     | Important features, blocking other work               |
 | `medium`   | Normal priority (default)                             |
-| `low`      | Nice to have, polish                                  |
-| `someday`  | Future consideration, parking lot                     |
+| `low`      | Nice to have                                          |
+| `someday`  | An idea to keep for later                             |
 
 ```bash
-# Set priority
+# Set it when creating
 sibyl task create --title "..." --priority high
 
-# Update priority
+# Change it later
 sibyl task update task_xyz --priority critical
 ```
 
 ## Task Complexity
 
-Estimate effort with complexity levels:
+Set a rough size with `--complexity`. The default is `medium`:
 
 | Complexity | Time Estimate                    |
 | ---------- | -------------------------------- |
 | `trivial`  | < 30 minutes                     |
 | `simple`   | 30m - 2 hours                    |
-| `medium`   | 2 - 8 hours (1 day)              |
+| `medium`   | 2 - 8 hours                      |
 | `complex`  | 1 - 3 days                       |
 | `epic`     | > 3 days (should be broken down) |
 
@@ -121,7 +107,7 @@ Estimate effort with complexity levels:
 ### Basic Listing
 
 ```bash
-# All tasks in current project context
+# Tasks in the linked project, or in every project if there is no link
 sibyl task list
 
 # Filter by status (comma-separated)
@@ -134,6 +120,8 @@ sibyl task list --priority critical,high
 sibyl task list --tags bug,urgent
 ```
 
+The list shows 50 tasks unless you raise `--limit`, up to 200.
+
 ### Project and Epic Filtering
 
 ```bash
@@ -143,7 +131,7 @@ sibyl task list --project proj_abc
 # Tasks in specific epic
 sibyl task list --epic epic_xyz
 
-# Tasks without an epic (orphaned)
+# Tasks without an epic
 sibyl task list --no-epic
 ```
 
@@ -153,6 +141,9 @@ sibyl task list --no-epic
 # Search by meaning
 sibyl task list -q "authentication"
 ```
+
+Other filters combined with `-q` apply to the search results, so a narrow filter can leave you with
+few matches. Look at the next page with `--page 2` if you expect more.
 
 ## Task Lifecycle Commands
 
@@ -167,9 +158,10 @@ sibyl task start task_xyz --assignee alice
 
 This:
 
-- Sets status to `doing`
-- Records `started_at` timestamp
-- Can generate suggested branch name
+- Sets the status to `doing`
+- Records when work started
+- Suggests a Git branch name, if the task does not have one
+- Moves the task's epic to `in_progress` if it was still `planning`
 
 ### Blocking
 
@@ -177,7 +169,7 @@ This:
 sibyl task block task_xyz --reason "Waiting on API access from vendor"
 ```
 
-The reason is stored in `blockers_encountered` for future reference.
+The reason is required, and stays on the task's record after it is unblocked.
 
 ### Unblocking
 
@@ -193,7 +185,8 @@ Returns to `doing` status.
 sibyl task review task_xyz --pr "https://github.com/org/repo/pull/123"
 ```
 
-Sets status to `review` and stores PR URL.
+Sets the status to `review` and stores the pull request URL. Add `--commits` to record commit
+hashes.
 
 ### Completing
 
@@ -202,10 +195,14 @@ sibyl task complete task_xyz --learnings "OAuth redirect URIs must match exactly
 
 # With hours spent
 sibyl task complete task_xyz --hours 4.5 --learnings "..."
+
+# With longer learnings from a file
+sibyl task complete task_xyz --learnings-file ./learnings.md
 ```
 
-::: tip Always Include Learnings The `--learnings` flag is where value accumulates. Be specific
-about what you learned. :::
+Learnings are saved as a separate memory that later searches can find. If they describe repeatable
+steps, Sibyl may save a procedure as well. See [Learning Capture](#learning-capture). Completing an
+epic's last open task also completes the epic.
 
 ### Archiving
 
@@ -213,128 +210,104 @@ about what you learned. :::
 sibyl task archive task_xyz --reason "Superseded by new approach"
 ```
 
-Use for tasks that won't be completed.
+Use this for tasks nobody will finish. An archived task leaves the task list. To bring it back, run
+`sibyl task update task_xyz --status todo`.
 
 ## Direct Updates
 
-Update any field directly:
+Change fields without going through a lifecycle command:
 
 ```bash
-# Update status
-sibyl task update task_xyz --status done
-
-# Update priority
 sibyl task update task_xyz --priority high
-
-# Update description
 sibyl task update task_xyz --description "Updated task details..."
+sibyl task update task_xyz --epic epic_oauth
 ```
+
+`--tags` and `--tech` replace the existing values. `--status` works too, but prefer the lifecycle
+commands, which also record reasons, pull requests, and learnings. See `sibyl task update --help`
+for every field.
 
 ## Task Notes
 
-Add timestamped notes to tasks:
+Keep a dated log on a task as you work:
 
 ```bash
-# Add a human note
+# A note from a person
 sibyl task note task_xyz "Found the root cause of the bug"
 
-# Add an assistant note
+# A note from an agent
 sibyl task note task_xyz "Implemented fix" --assistant --author claude
 
-# List notes
+# Read them back (20 by default)
 sibyl task notes task_xyz
-sibyl task notes task_xyz -n 10  # Limit to 10 notes
+sibyl task notes task_xyz -n 10
 ```
 
 ## Dependencies
 
-Tasks can depend on other tasks:
+Record which tasks must finish first:
 
 ```bash
-# Create task with dependencies (via MCP)
-add(
-    title="Deploy auth service",
-    content="...",
-    entity_type="task",
-    project="proj_abc",
-    depends_on=["task_oauth", "task_jwt"]
-)
+# When creating the task
+sibyl task create --title "Deploy auth service" --depends-on task_oauth,task_jwt
+
+# On an existing task
+sibyl task update task_deploy --add-dep task_oauth
+sibyl task update task_deploy --remove-dep task_oauth
 ```
+
+Agents using MCP pass `depends_on=["task_oauth", "task_jwt"]` to `add`.
 
 ### Viewing Dependencies
 
 ```bash
-# Get dependency chain
 sibyl explore dependencies task_xyz
 ```
 
-This shows tasks in topological order (dependencies before dependents).
+The tasks it waits for are listed in the order they can be done.
 
 ## Project Context
 
 ### Linking Directories
 
-Link your working directory to a project:
+Link your working directory to a project, and task commands you run there use it:
 
 ```bash
-# In your project directory
 sibyl project link proj_abc
-
-# Now task commands auto-scope
-sibyl task list --status todo  # Only shows tasks for linked project
+sibyl task list --status todo  # Only this project's tasks
 ```
 
-### Context Priority
-
-1. `--project` flag (highest)
-2. Linked directory context
-3. `default_project` on the selected context
-4. No filter (shows all tasks)
-
-### Bypassing Context
-
-```bash
-# See all tasks regardless of context
-sibyl task list --all
-```
+A `--project` flag overrides the link, and `sibyl task list --all` lists tasks from every project.
+[Project Organization](./project-organization.md#directory-linking) covers links in full.
 
 ## Auto-Tagging
 
-Tasks are automatically tagged based on content:
+Tasks created with the MCP `add` tool get extra tags worked out from:
 
-```bash
-sibyl task create --title "Fix OAuth redirect bug" --project proj_abc
-# Auto-tags: bug, backend, security
-```
+- Keywords in the title and description
+- The technologies and category you pass
+- Tags already used in the same project
 
-Tags are derived from:
-
-- Title keywords
-- Description content
-- Technologies specified
-- Domain category
+Tasks created with `sibyl task create` get only the tags you pass with `--tags`.
 
 ## Git Integration
 
-Tasks can track Git integration:
+A task can record the Git work behind it. Sibyl stores these values but does not contact Git or
+GitHub:
 
-| Field         | Description                   |
-| ------------- | ----------------------------- |
-| `branch_name` | Associated Git branch         |
-| `commit_shas` | Commits implementing the task |
-| `pr_url`      | Pull request URL              |
-
-```bash
-sibyl task review task_xyz --pr "https://github.com/..."
-```
+| Field         | Set by                                    |
+| ------------- | ----------------------------------------- |
+| `branch_name` | `sibyl task start`, which suggests a name |
+| `commit_shas` | `sibyl task review --commits`             |
+| `pr_url`      | `sibyl task review --pr`                  |
 
 ## Learning Capture
 
-The most important part of task completion:
+Learnings are what the next person or agent gets from a finished task:
 
 ```bash
 sibyl task complete task_xyz --learnings "OAuth tokens must be refreshed
-before expiry, not after. The 'exp' claim is in seconds, not milliseconds."
+before they expire. The 'exp' claim is in seconds."
 ```
 
 ### What Makes Good Learnings
@@ -354,10 +327,8 @@ handle WRONGTYPE error. Fix: Add try/except with token regeneration fallback."
 
 ### Learning Guidelines
 
-1. **What** - The specific issue or discovery
-2. **Why** - Root cause or reasoning
-3. **How** - The solution or approach
-4. **Caveats** - Edge cases or gotchas
+Cover four things: what happened, why it happened, how you fixed it, and any edge cases to watch
+for. [Capturing Knowledge](./capturing-knowledge.md) has more examples.
 
 ## MCP Task Operations
 
@@ -368,24 +339,22 @@ handle WRONGTYPE error. Fix: Add try/except with token regeneration fallback."
 manage("start_task", entity_id="task_xyz")
 
 # Complete with learnings
-manage("complete_task", entity_id="task_xyz",
-       data={"learnings": "Key insight..."})
+manage("complete_task", entity_id="task_xyz", data={"learnings": "Key insight..."})
 
 # Block task
-manage("block_task", entity_id="task_xyz",
-       data={"reason": "Waiting on API access"})
+manage("block_task", entity_id="task_xyz", data={"reason": "Waiting on API access"})
 
 # Unblock
 manage("unblock_task", entity_id="task_xyz")
 
 # Submit for review
-manage("submit_review", entity_id="task_xyz",
-       data={"pr_url": "https://github.com/..."})
+manage("submit_review", entity_id="task_xyz", data={"pr_url": "https://github.com/..."})
 
 # Update fields
-manage("update_task", entity_id="task_xyz",
-       data={"priority": "high", "assignees": ["alice"]})
+manage("update_task", entity_id="task_xyz", data={"priority": "high", "assignees": ["alice"]})
 ```
+
+`update_task` cannot change a task's tags or epic. Use `sibyl task update` for those.
 
 ### Using `explore` Tool
 
@@ -399,40 +368,26 @@ explore(mode="dependencies", entity_id="task_xyz")
 
 ## Concurrency
 
-Task updates are serialized with `entity_lock()` in the API layer. When two writers attempt to
-modify the same task simultaneously, the second receives a `409 Conflict` response. Callers should
-implement retry with backoff when contention is expected.
+Two people or agents can update the same task at once. The second update waits for the first to
+finish, for up to 45 seconds, then gets a `409 Conflict` response and should be retried.
+
+To avoid overwriting a change you have not seen, pass the revision you last read with
+`--expected-revision`. If the task has changed since, the update is refused. `sibyl task update`
+returns before that check runs, so read the task again to be sure.
 
 ## Best Practices
 
-### 1. Work in Task Context
-
-Never do significant work without a task. Tasks provide:
-
-- Traceability
-- Progress tracking
-- Knowledge linking
-- Learning capture
-
-### 2. Keep Tasks Focused
-
-Break large tasks into smaller, completable units. Use epics to group related tasks.
-
-### 3. Capture Learnings Always
-
-The `--learnings` flag is not optional - it's where organizational knowledge accumulates.
-
-### 4. Use Dependencies
-
-Model blocking relationships explicitly for better planning.
-
-### 5. Review Blockers
-
-Blocked tasks should have clear reasons and be actively triaged.
+- **Start a task before significant work.** It gives your memories something to attach to and shows
+  others what is in progress.
+- **Keep tasks small enough to finish.** Split anything larger and group the parts under an
+  [epic](./project-organization.md#epics).
+- **Always record learnings.** "Fixed" helps nobody later.
+- **Record dependencies** so it is clear what can start now.
+- **Review blocked tasks regularly**, and make sure each one says what it is waiting for.
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - Tasks as the act phase
-- [Project Organization](./project-organization.md) - Projects and epics
-- [Capturing Knowledge](./capturing-knowledge.md) - Learning capture patterns
-- [Claude Code Integration](./claude-code.md) - Agent task workflows
+- [The Memory Loop](./memory-loop.md): how tasks fit into daily work
+- [Project Organization](./project-organization.md): projects, epics, and directory links
+- [Capturing Knowledge](./capturing-knowledge.md): writing learnings that are easy to find
+- [Claude Code Integration](./claude-code.md): how an agent works with tasks

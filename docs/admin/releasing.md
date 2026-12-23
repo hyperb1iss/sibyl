@@ -1,14 +1,16 @@
 # Release runbook
 
-Every Sibyl release goes through the Release workflow (`.github/workflows/release.yml`). A release
-takes two dispatches of it: a dry run, then, after the maintainer approves, the real run. The
-workflow proves every release gate on the exact candidate commit, so nobody runs a gate list by
-hand. A local gate run is a debugging aid and never release evidence.
+This page is for the maintainer of Sibyl and for agents that help with a release.
 
-The candidate is the commit the workflow was dispatched on, recorded as `base_sha`. The workflow may
-add one generated version commit on top of it, recorded as `candidate_sha` and tagged. That commit
-can touch only `VERSION` and the pins listed by `tools/release/sync_versions.py --list-targets`, and
-the workflow proves that boundary before it creates a tag.
+Every release goes through the Release workflow (`.github/workflows/release.yml`), and you start it
+twice: first a dry run, then, after the maintainer approves, the real run. The workflow runs every
+release check ("gate") on the exact commit it will release, so nobody runs the list by hand. A check
+that passes on your own machine helps with debugging and never counts as release evidence.
+
+The commit you start the workflow on is the candidate, recorded as `base_sha`. When the version
+number changes, the workflow adds one generated commit on top and tags that one, recorded as
+`candidate_sha`. This commit may touch only `VERSION` and the version pins listed by
+`tools/release/sync_versions.py --list-targets`. The workflow checks that before it creates a tag.
 
 ## What the workflow proves
 
@@ -26,22 +28,21 @@ Each dispatch runs these gates on the candidate:
 | Run RC gate bundle          | `moon run :check`, the LongMemEval V2 release CI test and the doc claim gate pass, all forced past the moon cache.                     |
 | Release notes               | On the real run, the generated notes pass the public claim gate.                                                                       |
 | Validate same-SHA Nightly   | The cited nightly is checked once more, as the last gate before the tag, and must still be the newest verdict on the candidate.        |
-| Tag, release, publish       | On the real run only: the tag and version commit land atomically, a prerelease is created, and `publish.yml` starts.                   |
+| Tag, release, publish       | On the real run only: the tag and version commit are pushed together, a prerelease is created, and `publish.yml` starts.               |
 
-The RC bundle forces every task because the moon output cache is restored across runs. Without
-`--force`, a gate whose declared inputs miss a real dependency would replay a pass recorded on
-another commit. `:check` holds the root trust gates, every project's lint, typecheck and tests, and
-the Helm contract tests, which run against the pinned Helm the workflow installs.
+**RC gate bundle.** It runs with `--force`, because moon keeps results between runs and could
+otherwise replay a pass from another commit. `:check` covers lint, type checks, and tests of every
+project, the repository's own checks, and the Helm chart tests.
 
-CI evidence accepts path-skipped CI jobs. The release proves nearly all of those gates on the
-candidate itself, and CI's own path rules cover the rest (the Storybook build), as they do for every
-merge. It waits for a CI run that is still in progress and stops on a red one.
+**CI evidence.** CI skips jobs whose files did not change, and the release accepts that. The
+workflow waits for a CI run that is still going and stops on a failed one. CI cannot be started by
+hand, so if the commit has no passing run, the release stops too.
 
-The nightly evidence rule is stricter than the run's own conclusion. The daily schedule skips
-Restore To Scratch, and GitHub still reports that run as a success, so it does not count. A run
-counts only when Baseline Parity, Live Graph Regression and Restore To Scratch all succeeded on the
-candidate commit, which means a dispatched run or the Monday schedule. A nightly that failed on the
-candidate stops the release instead of being dispatched again until green.
+**Nightly evidence.** A green nightly is not always enough. The daily run skips Restore To Scratch,
+and GitHub still shows it as a success, so it does not count. Baseline Parity, Live Graph
+Regression, and Restore To Scratch must all have succeeded on the candidate. That happens in the
+Monday run and in runs started by hand or by the release workflow. If a nightly failed on the
+candidate, the release stops. It does not try again until one passes.
 
 ## Choose the version
 
@@ -50,39 +51,34 @@ Release versions use one of two forms:
 - `X.Y.Z` for a final release
 - `X.Y.Z-rc.N` for a release candidate, where `N` starts at 1
 
-The release parser rejects aliases such as `alpha`, `beta`, `preview`, and `pre`. The release job
-validates the version and checks that its tag is free before it creates the version commit, so no
-local check is needed. Leaving `version` empty bumps the patch (or the part named by the `bump`
-input) from `VERSION`.
+Leave out the leading `v`. Other forms, such as `alpha`, `beta`, `preview`, and `pre`, are refused.
+The workflow checks the version and that its tag is free, so no local check is needed. Leaving
+`version` empty bumps the patch (or the part named by the `bump` input) from `VERSION`.
 
-A release candidate publishes every versioned artifact: the Python packages, the versioned image
-tags, the Helm charts and a GitHub prerelease with its evidence assets. It moves no channel default.
-The Homebrew tap and the AUR keep the current final release, the `latest` image tag stays where it
-is, and the GitHub release stays a prerelease that is not marked latest. The formula is still
-generated and install-tested and the PKGBUILD is still generated, and both are attached to the
-release. Publish treats any tag with a suffix as a candidate.
+A release candidate publishes the Python packages, the image tags with its version, the Helm charts,
+and a GitHub prerelease with its evidence files. People who do not ask for it by version do not get
+it: the Homebrew tap, the AUR, and the `latest` image tag keep the current final release. The
+Homebrew formula and the AUR `PKGBUILD` are generated and attached to the release, so you can check
+them.
 
 ## Check live project state
 
-Recompute the GitHub preflight immediately before the cut. This is a human judgment the workflow
-does not make. Record links to the queries and the time of the check in the release notes or
-operator log. Do not copy a transient pull request or Dependabot queue into a long-lived plan.
+Right before the real run, look at the open pull requests and issues. This is a judgment the
+workflow does not make. Note when you checked, with links, in the release notes or your own log.
 
 ```bash
 gh pr list --state open --json number,title,url,isDraft,reviewDecision,statusCheckRollup
 gh issue list --state open --json number,title,url,labels
 ```
 
-Resolve any open item that changes the release contract, upgrade path, security posture, or
-published artifacts. Ordinary follow-up work can remain open when the release notes name it
-explicitly.
+Resolve every open item that affects security, upgrading, or what is published. Other work can stay
+open; name it in the release notes if users should know.
 
 ## Dispatch the dry run
 
 Dispatch the workflow on `main` with `dry_run` enabled. Anyone with write access may do this,
-including an agent, because a dry run changes no remote release state. Its only side effect is the
-Nightly Regression run it may dispatch, which, through the nightly's own concurrency group, cancels
-any older nightly still running on the same branch.
+including an agent, because a dry run publishes nothing. Its only side effect is that it may start a
+Nightly Regression run, which cancels an older nightly still running on the same branch.
 
 ```bash
 gh workflow run release.yml --ref main -f version=X.Y.Z -f dry_run=true
@@ -95,9 +91,11 @@ one that is running, or dispatches Nightly Regression on the candidate and waits
 `nightly_run_id` only to cite one specific run. The workflow then validates that run and refuses it
 without falling back to a search.
 
-A dry run usually takes 25 to 35 minutes. The image, E2E and nightly jobs run in parallel, and the
-release job's forced RC bundle takes most of the rest. Each dry run gets its own concurrency group,
-so it never queues behind or cancels a real cut.
+Allow about an hour. Recent runs took 44 to 67 minutes. A dry run never waits for a real run or
+cancels one.
+
+You can also dispatch a dry run on another branch to rehearse. It then prints no command for the
+real run, which works only on `main`.
 
 Evidence never carries across commits. If `main` moves before the cut, the new head is the
 candidate, and it needs its own dry run.
@@ -143,35 +141,30 @@ Dispatch the command the dry run's summary printed. It names the commit the dry 
 gh workflow run release.yml --ref main -f version=X.Y.Z -f dry_run=false -f expected_sha=<sha>
 ```
 
-A real cut refuses to start without `expected_sha`, and refuses when `main` no longer points at it.
-If `main` moved after the dry run, the new head needs its own dry run and approval.
+The real run refuses to start without `expected_sha`, or when `main` no longer points at it. If
+`main` moved after the dry run, the new head needs its own dry run and approval.
 
-Once a real run has started, ordinary merges to `main` no longer cost the cut. Pushes to `main`
-never cancel each other's CI, so the candidate keeps its own CI run, and the landing step merges the
-version pins into whatever `main` has become. A merge that touches `tools/release/` or
-`publish.yml`, or edits a pin line or a line next to one, still stops the landing, with nothing
-pushed.
+Once the real run has started, others can keep merging to `main`. The landing step merges the
+version commit into whatever `main` has become. Some merges still stop it, with nothing pushed:
+those that touch `tools/release/` or `publish.yml`, and those that edit a version pin or a line next
+to one.
 
-The real run proves every gate again on the same candidate rather than replaying the dry run. It
-cites the same nightly when that run is still the latest verdict on the commit. Then it performs
-these state changes in order:
+The real run repeats every gate on the same commit. It uses the same nightly if that is still the
+latest result for the commit. Then it changes things, in this order:
 
-1. It creates a pin-only version commit when `VERSION` differs.
-2. It tags the candidate and lands it on `main` in one atomic push with the tag. When other work
-   merged to `main` while the gates ran, the version commit reaches `main` through a merge commit,
-   and the tag still names the candidate. The merge must add exactly the bump's line edits and pass
-   `sync-versions-check`. The landing refuses, with nothing pushed, when it would not, or when those
-   merges touched `tools/release/` or `publish.yml`; dispatch again on the new head.
+1. It creates the version commit, if `VERSION` changes.
+2. It pushes that commit to `main` together with the tag. Both arrive or neither does. If others
+   merged while the gates ran, the version commit reaches `main` through a merge commit, and the tag
+   still names the commit the gates ran on. If the landing refuses, nothing was pushed: start again
+   with a dry run on the new head.
 3. It creates a GitHub prerelease that is not marked latest.
 4. It dispatches `publish.yml` for the tag.
-5. The publish workflow runs its own RC gate on the tagged checkout, then scans, signs, and
-   publishes the exact release channels.
-6. The final publish job attaches the evidence assets while the release is still a prerelease. A
-   separate step that carries no files then promotes a final release to full and latest. A release
-   candidate skips the promotion and stays a prerelease.
+5. The publish workflow runs its own checks on the tagged commit, then scans, signs, and publishes.
+6. Its last job attaches the evidence files while the release is still a prerelease. Then it marks a
+   final release as full and latest. A release candidate stays a prerelease.
 
-Anything that fails before the promotion step leaves a visible prerelease that is never presented as
-the current version. Do not create or replace the tag by hand while either workflow is running.
+If anything fails before that last step, the release stays a prerelease, and nobody is offered it as
+the current version. **Do not create or replace the tag by hand while either workflow is running.**
 
 ## Verify the published release
 
@@ -209,18 +202,18 @@ receipt. Store it together with:
 - live pull request and issue preflight time and links
 - deferred work with issue links
 
-The receipt set must state whether benchmark work passed, failed, or remained inconclusive. A
-blocked benchmark does not block the product release, but it does block a benchmark score claim.
+Also record whether benchmark work passed, failed, or stayed inconclusive. An unfinished benchmark
+does not hold up the release, but then the release must not claim a benchmark score.
 
 ## Check release claims
 
-The workflow sends generated release notes through the public claim gate before it creates the
-release. A benchmark number is publishable only when the benchmark manifest marks its artifact
-citable and the doc claim gate passes against the same public claim corpus. A planned run, local
-console output, or historical score is not release evidence.
+The workflow checks the generated release notes for claims without evidence before it creates the
+release. A benchmark number may appear only when the benchmark manifest marks its result as citable
+and the doc claim gate passes. A planned run, output on your own machine, or an older score is not
+evidence.
 
-If the claim check fails, edit the source claim or its evidence. Do not weaken the scanner or
-paraphrase a rejected claim to evade it.
+If the check fails, correct the claim or its evidence. Do not weaken the check, or reword a refused
+claim to get past it.
 
 ## Stop and rollback points
 
@@ -228,20 +221,19 @@ Before the cut, record the last known-good version on every channel: its tag and
 release, both image registries, PyPI packages, Homebrew formula, AUR package, Helm charts, and the
 release and publish run IDs. A rollback needs named targets, not a search.
 
-Before the tag push, cancel the workflow and fix the candidate. No public release state exists.
+**Before the tag is pushed,** cancel the workflow and fix the problem. Nothing is public yet. The
+same is true after a failed landing: read its error, then use the same version again once a dry run
+on the new head passes.
 
-The version commit and the tag land in one atomic push, so `main` never carries the version commit
-without its tag. A failed landing pushed nothing; read its error, then rerun the same version after
-a dry run on the new head passes.
-
-After the tag or any package is public, do not move the tag or replace an immutable artifact. Mark a
+**After the tag or any package is public,** do not move the tag or replace a published file. Mark a
 broken GitHub release as a prerelease, pause remaining channels where possible, and fix forward with
 a new patch version. Use package yanks or registry-specific withdrawal controls only for a confirmed
 security or integrity problem, and record the reason in the incident and replacement release.
 
-For a runtime rollback, redeploy the last known-good immutable image and chart versions. Restore
-data only from a verified backup when the new release changed persisted state. Record the backup,
-write-freeze boundary, and replay decision before reopening writes.
+**To roll back a running server,** deploy the last known-good image and chart versions again. If the
+new release changed stored data, restore it from a verified backup as well. Before you let people
+write again, note which backup you used, when writes stopped, and whether later changes were entered
+again.
 
 ## Appendix: reproduce a failing gate locally
 

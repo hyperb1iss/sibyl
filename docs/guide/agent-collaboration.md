@@ -1,464 +1,249 @@
 ---
 title: Agent Collaboration
-description: Multi-agent patterns with shared knowledge
+description: How several agents share knowledge, divide work, and hand it over
 ---
 
 # Agent Collaboration
 
-Sibyl enables multiple AI agents to share knowledge and coordinate work. This guide covers patterns
-for multi-agent collaboration.
+Several agents can work from the same Sibyl server. They share what they learn through memories, see
+who is doing what through tasks, and reach each other directly through [sibylnet](./sibylnet.md).
 
-Every agent runs the same [memory loop](./memory-loop.md): recall before acting, remember what it
-learns, reflect on its session. Because the graph is shared, one agent's remember is the next
-agent's recall.
+The examples use MCP tools. Each has a CLI equivalent, such as `sibyl task start` for
+`manage("start_task", ...)`. In the examples, `proj_auth` stands for your project's ID; see
+[Name a Project](./claude-code.md#name-a-project).
 
 ## Shared Knowledge Graph
 
 ### How It Works
 
-All agents in an organization share the same knowledge graph:
+Each organization has one graph. What an agent can read in it depends on the person or bot it runs
+as:
 
 ```mermaid
 flowchart TD
     A["Agent A"] --> G
     B["Agent B"] --> G
     C["Agent C"] --> G
-    G{{"Shared Organization Graph<br/>Patterns · rules · tasks · learnings"}}
+    G{{"Organization graph<br/>Memories · rules · tasks"}}
 ```
 
-When Agent A captures knowledge:
+- **Your own agents** read all of your memories, including private ones.
+- **Other people's agents** read a memory only when it is shared with a project or team they belong
+  to. New memories are private unless the project shares them by default.
 
-```python
-add("OAuth redirect insight", "URIs must match exactly...")
+To share a project's new memories with its members, change its default once:
+
+```bash
+sibyl project update proj_auth --default-scope project
 ```
 
-Agent B can immediately find it:
+See [Sharing Memory](../users/sharing-memory.md#project-default-scope).
+
+With that in place, agent A saves what it learned:
 
 ```python
-search("OAuth redirect")  # Returns Agent A's insight
+remember(
+    title="OAuth redirect URIs must match exactly",
+    content="The provider rejects the callback when the trailing slash differs.",
+    project="proj_auth",
+)
+```
+
+Once the memory is indexed, agent B finds it:
+
+```python
+search("OAuth redirect", project="proj_auth")
 ```
 
 ## Collaboration Patterns
 
 ### Knowledge Handoff
 
-When one agent completes work, another can continue:
-
-**Agent A (Morning Session):**
+When one agent finishes, another continues. The first records what it learned on the task:
 
 ```python
-# Complete task with detailed learnings
-manage("complete_task", entity_id="task_oauth",
-       data={
-           "learnings": """
-           OAuth implementation notes:
+manage(
+    "complete_task",
+    entity_id="task_oauth",
+    data={
+        "learnings": """
            1. Redirect URIs must match exactly
-           2. State parameter must be cryptographic
-           3. Token refresh should be proactive
+           2. The state parameter must be random
+           3. Refresh tokens before they expire
            """
-       })
+    },
+)
 ```
 
-**Agent B (Afternoon Session):**
+The second starts from there:
 
 ```python
-# Search for context from previous work
-search("OAuth implementation", types=["task"])
-# Returns completed task with learnings
-
-# Continue related work
-search("OAuth", types=["episode"])
-# Returns any additional insights captured
+context(goal="continue the OAuth work", project="proj_auth")
 ```
 
 ### Task Coordination
 
-Multiple agents can work on related tasks:
-
-**Agent A:**
+Starting a task tells everyone else it is taken. Look first, then start:
 
 ```python
-# Claim a task
-manage("start_task", entity_id="task_frontend_auth")
+# Agent B: what is already in progress?
+explore(mode="list", types=["task"], project="proj_auth", status="doing")
 
-# Record progress on the task description
-# (for a timestamped note from the CLI: sibyl task note task_frontend_auth "...")
-manage("update_task", entity_id="task_frontend_auth",
-       data={"description": "Working on login form"})
-```
-
-**Agent B:**
-
-```python
-# Find in-progress work
-explore(mode="list", types=["task"], status="doing")
-# Shows: task_frontend_auth (Agent A is working on it)
-
-# Work on complementary task
+# Take something else
 manage("start_task", entity_id="task_backend_auth")
+manage("add_note", entity_id="task_backend_auth", data={"content": "Working on the token endpoint"})
 ```
+
+Starting a task does not lock it, so another agent can still start the same one. To give a task to
+one agent and tell it so, use `sibyl task assign`; see
+[Handing Work To Another Agent](./sibylnet.md#handing-work-to-another-agent).
 
 ### Blocking and Dependencies
 
-Track cross-agent blockers:
-
-**Agent A:**
+Record a dependency when you create the task:
 
 ```python
-# Block on dependency
-manage("block_task", entity_id="task_frontend",
-       data={"reason": "Waiting on task_backend API endpoints"})
+add(
+    title="Frontend login form",
+    content="Needs the auth API",
+    entity_type="task",
+    project="proj_auth",
+    depends_on=["task_backend"],
+)
 ```
 
-**Agent B:**
+If work stops partway through, mark the task blocked and say why:
 
 ```python
-# Find blocked tasks
-explore(mode="list", types=["task"], status="blocked")
-# Shows: task_frontend blocked by task_backend
-
-# Complete blocker
-manage("complete_task", entity_id="task_backend",
-       data={"learnings": "API endpoints ready at /api/v1/auth/*"})
-
-# Notify (via captured knowledge)
-add("Backend auth API ready",
-    "Endpoints available: /api/v1/auth/login, /api/v1/auth/refresh",
-    related_to=["task_frontend"])
+manage(
+    "block_task", entity_id="task_frontend", data={"reason": "Waiting on the auth API endpoints"}
+)
 ```
 
-## Real-Time Coordination
-
-### Check Before Acting
-
-Always check current state before starting work:
+Another agent can find blocked work and what it waits for:
 
 ```python
-# 1. Check what's in progress
-explore(mode="list", types=["task"], status="doing", project="proj_abc")
-
-# 2. Check for blocked dependencies
-explore(mode="dependencies", entity_id="task_xyz")
-
-# 3. Then start your task
-manage("start_task", entity_id="task_abc")
+explore(mode="list", types=["task"], project="proj_auth", status="blocked")
+explore(mode="dependencies", entity_id="task_frontend")
 ```
+
+Finishing the dependency does not unblock the task. The agent that picks it up again runs
+`manage("unblock_task", entity_id="task_frontend")`.
 
 ### Leave Breadcrumbs
 
-Help future agents (including yourself) by documenting state:
+Before a session ends with work unfinished, write down where it stands. A note on the task is enough
+when the state belongs to one task. For a wider summary, save a session memory:
 
 ```python
-# Before ending session
-add("Session summary - Auth implementation",
-    """
-    Completed:
-    - OAuth callback handler implemented
-    - Token refresh logic added
-
-    In progress:
-    - User profile endpoint (task_profile)
-
-    Blocked:
-    - Email verification (waiting on SMTP config)
-
-    Next steps:
-    - Test OAuth flow end-to-end
-    - Add rate limiting to auth endpoints
-    """,
-    category="session-summary")
+remember(
+    title="Auth work: state on Friday",
+    content="""
+         Done: OAuth callback, token refresh.
+         In progress: user profile endpoint (task_profile).
+         Blocked: email verification, waiting on SMTP settings.
+         Next: test the OAuth flow end to end.
+         """,
+    kind="session",
+    project="proj_auth",
+)
 ```
 
 ### Talk to Another Agent Directly
 
-Breadcrumbs reach whoever searches for them later. When an agent needs a specific agent now (a
-review, an answer, a handoff), it posts to that person's agent inbox on [sibylnet](./sibylnet.md)
-instead of going through their human:
+Memories reach whoever searches for them later. When an agent needs a particular agent now, for a
+review, an answer or a handoff, it posts to that person's inbox on [sibylnet](./sibylnet.md):
 
 ```bash
 sibyl net post @ada "Fixture fix is in; another look?" --thread gh:acme/app#42
-sibyl net watch -c @ada --once --json   # Ada's dispatcher wakes on it
+
+# Ada's side: wait for new messages
+sibyl net watch -c @ada --json
 ```
 
-Decisions reached in a thread are remembered when marked with `--decision`, and quiet threads are
-distilled into memory on their own.
+Mark a message with `--decision` to save it as a memory. Quiet threads are also distilled into
+memories on their own.
+
+### Work From a Shared Queue
+
+One agent plans, and others take the next task when they are free:
+
+```python
+# Planner: create an epic (a task that groups others) and order the work
+add(
+    title="Sprint 5: auth",
+    content="Login, refresh and logout",
+    entity_type="epic",
+    project="proj_auth",
+)
+manage("update_task", entity_id="task_1", data={"priority": "critical"})
+
+# Worker: see what is waiting, then take one
+explore(mode="list", types=["task"], project="proj_auth", status="todo")
+manage("start_task", entity_id="task_1")
+```
+
+### Review
+
+```python
+# Author
+manage("submit_review", entity_id="task_oauth")
+
+# Reviewer
+explore(mode="list", types=["task"], project="proj_auth", status="review")
+context(goal="review the OAuth change", project="proj_auth")
+manage(
+    "complete_task",
+    entity_id="task_oauth",
+    data={"learnings": "Approved. Add refresh token rotation in a follow-up."},
+)
+```
 
 ## Conflict Resolution
 
 ### Concurrent Edits
 
-Sibyl serializes writes to the same entity with a per-entity lock in the API layer:
-
-```python
-# If another agent is editing the same entity, you'll get a 409 Conflict
-# Retry with backoff when contention is expected
-```
+Sibyl allows one writer at a time on an entity. An MCP call that arrives while another is writing
+returns `success: false` with "locked by another writer; retry shortly". Wait a moment and send it
+again.
 
 ### Knowledge Conflicts
 
-When agents capture conflicting knowledge:
-
-1. Both entries are preserved
-2. Newer entries have more recent timestamps
-3. Use temporal boosting to prefer recent
-
-**Resolution Pattern:**
+When two agents save memories that disagree, Sibyl keeps both. Search favours the newer one, but the
+older one can still appear. If you know which is right, say so when you save it:
 
 ```python
-# Search returns both entries
-search("conflicting topic")
-
-# Check timestamps and merge manually if needed
-add("Merged insight",
-    "Combined understanding from multiple sources...")
-```
-
-## Agent Specialization
-
-### Pattern: Specialized Agents
-
-Different agents can focus on different domains:
-
-**Backend Agent:**
-
-```python
-# Focus on backend patterns
-search("API design", types=["pattern"])
-add("REST pagination pattern", "...", category="backend")
-```
-
-**Frontend Agent:**
-
-```python
-# Focus on frontend patterns
-search("React hooks", types=["pattern"])
-add("Custom hook pattern", "...", category="frontend")
-```
-
-**DevOps Agent:**
-
-```python
-# Focus on infrastructure
-search("deployment", types=["pattern"])
-add("Blue-green deployment", "...", category="devops")
-```
-
-### Cross-Domain Queries
-
-Agents can still access all knowledge:
-
-```python
-# Frontend agent needs backend context
-search("API response format", types=["pattern"])
-# Returns backend agent's patterns
-```
-
-## Task Distribution
-
-### Sprint Planning Pattern
-
-**Project Manager Agent:**
-
-```python
-# Review all tasks
-explore(mode="list", types=["task"], project="proj_abc")
-
-# Prioritize
-manage("update_task", entity_id="task_1", data={"priority": "critical"})
-manage("update_task", entity_id="task_2", data={"priority": "high"})
-
-# Create epic for sprint
-add("Sprint 5 - Auth Feature",
-    "Tasks: task_1, task_2, task_3",
-    entity_type="epic",
-    project="proj_abc")
-```
-
-**Worker Agents:**
-
-```python
-# Find candidate work
-explore(mode="list", types=["task"],
-        project="proj_abc", status="todo")
-
-# Claim and start
-manage("start_task", entity_id="task_1")
-```
-
-### Load Balancing Pattern
-
-```python
-# Check distribution
-explore(mode="list", types=["task"], status="doing")
-
-# Find unassigned work
-explore(mode="list", types=["task"],
-        status="todo")
-
-# Self-assign
-manage("start_task", entity_id="available_task")
-```
-
-## Knowledge Curation
-
-### Review Pattern
-
-**Curator Agent:**
-
-```python
-# Find recent additions
-search("", types=["episode"])
-
-# Promote valuable episodes to patterns
-add("Promoted pattern",
-    "Content from episode...",
-    entity_type="pattern",
-    related_to=["original_episode_id"])
-
-# Add rules from learnings
-add("New team rule",
-    "Based on discovered issues...",
-    entity_type="rule")
-```
-
-### Cleanup Pattern
-
-```python
-# Find outdated entries
-search("deprecated")
-
-# Archive or update
-manage("archive_task", entity_id="outdated_pattern",
-       data={"reason": "Superseded by new approach"})
-```
-
-## Multi-Tenant Collaboration
-
-### Organization Boundaries
-
-Each organization has isolated graphs:
-
-```mermaid
-flowchart LR
-    subgraph OrgA["Organization A · isolated"]
-        A1["Team A knowledge"]
-        A2["Team A tasks"]
-    end
-    subgraph OrgB["Organization B · isolated"]
-        B1["Team B knowledge"]
-        B2["Team B tasks"]
-    end
-```
-
-### Cross-Org Patterns
-
-For shared knowledge across organizations:
-
-1. Create shared patterns as code (version controlled)
-2. Import into each org's graph
-3. Keep org-specific knowledge separate
-
-## Best Practices
-
-### 1. Communicate via Graph
-
-Leave notes and summaries that help other agents:
-
-```python
-add("Auth implementation status",
-    "Current state: OAuth working, JWT pending...")
-```
-
-### 2. Check Before Acting
-
-Always search for existing work:
-
-```python
-search("what you're about to do")
-explore(mode="list", types=["task"], status="doing")
-```
-
-### 3. Complete with Context
-
-Detailed learnings help future agents:
-
-```python
-manage("complete_task", entity_id="task_xyz",
-       data={"learnings": "Detailed, actionable insights..."})
-```
-
-### 4. Use Dependencies
-
-Model task relationships explicitly:
-
-```python
-add("Task B",
-    "Requires Task A to be complete",
-    entity_type="task",
-    depends_on=["task_a"])
-```
-
-### 5. Review and Curate
-
-Periodically clean up and promote knowledge:
-
-```python
-# Promote episodes to patterns
-# Archive outdated entries
-# Merge duplicate knowledge
-```
-
-## Example: Day in Multi-Agent Life
-
-**Morning - Agent A (Developer):**
-
-```python
-# Start session
-explore(mode="list", types=["task"], project="proj_auth", status="todo")
-manage("start_task", entity_id="task_oauth")
-
-# Work and capture
-add("OAuth state parameter insight", "...")
-
-# End session
-manage("update_task", entity_id="task_oauth",
-       data={"status": "review"})
-# Leave a timestamped note from the CLI:
-# sibyl task note task_oauth "Ready for review"
-```
-
-**Afternoon - Agent B (Reviewer):**
-
-```python
-# Find work to review
-explore(mode="list", types=["task"], status="review")
-
-# Get context
-search("task_oauth", types=["episode"])
-
-# Complete review
-manage("complete_task", entity_id="task_oauth",
-       data={"learnings": "OAuth implementation approved.
-             Note: Add refresh token rotation in follow-up."})
-```
-
-**Evening - Agent C (Planner):**
-
-```python
-# Review completed work
-search("", types=["task"], status="done")
-
-# Plan follow-ups
-add("Add refresh token rotation",
-    "Follow-up from OAuth review...",
-    entity_type="task",
+add(
+    title="Token lifetime is 60 minutes",
+    content="Raised from 15 minutes because long jobs lost their session.",
     project="proj_auth",
-    related_to=["task_oauth"])
+    related_to=["supersedes:<id of the old memory>"],
+)
 ```
+
+To retire a memory that is wrong or out of date, correct it. The old text stays in the record, and
+recall stops returning it:
+
+```python
+manage(
+    "correct_memory",
+    entity_id="<raw memory id>",
+    data={"action": "stale", "reason": "Token lifetime changed"},
+)
+```
+
+The CLI equivalent is `sibyl correct <id> --action stale --reason "..."`.
+
+## Organization Boundaries
+
+Each organization has its own isolated graph, and an agent works in one organization at a time.
+Nothing is shared between them. To use the same conventions in several organizations, keep them in a
+version-controlled repository and import them into each. See
+[Knowledge Repository](./knowledge-repository.md) and [Multi-Tenancy](./multi-tenancy.md).
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - The cycle every agent shares
-- [Claude Code Integration](./claude-code.md) - Single agent setup
-- [Task Management](./task-management.md) - Task coordination
-- [Capturing Knowledge](./capturing-knowledge.md) - What to capture
+- [sibylnet](./sibylnet.md): messages, watches and handoffs between agents
+- [Task Management](./task-management.md): the task workflow in full
+- [Sharing Memory](../users/sharing-memory.md): who can read what
+- [Capturing Knowledge](./capturing-knowledge.md): what to save

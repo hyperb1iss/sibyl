@@ -1,7 +1,7 @@
 [project]
 name = "sibyl-hooks"
 version = "0.1.0"
-description = "Claude Code hooks for Sibyl knowledge injection"
+description = "Claude Code hook that prints the Sibyl session bundle when a session starts"
 requires-python = ">=3.11"
 
 [dependency-groups]

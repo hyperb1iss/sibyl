@@ -5,8 +5,9 @@ description: Projects, epics, and directory linking
 
 # Project Organization
 
-Sibyl organizes work hierarchically: **Projects** contain **Epics**, which contain **Tasks**. This
-guide explains how to structure and navigate your work.
+A **project** holds related work. Inside it, an **epic** groups the **tasks** for one feature. Epics
+are optional: a task can sit directly in the project. This page covers creating all three, and
+linking a directory to a project so commands know which one you mean.
 
 ## Hierarchy Overview
 
@@ -31,7 +32,8 @@ flowchart TD
 
 ### What is a Project?
 
-A project is a container for related work - a major initiative, product feature, or system.
+A project is a container for related work: a system, a product, or a large initiative. Memories can
+belong to a project too, so people and agents working on it can share what they learn.
 
 ### Creating Projects
 
@@ -50,10 +52,13 @@ sibyl project create \
 | Status      | Description        |
 | ----------- | ------------------ |
 | `planning`  | Not started yet    |
-| `active`    | Active development |
+| `active`    | In progress        |
 | `on_hold`   | Paused             |
 | `completed` | Finished           |
-| `archived`  | Historical record  |
+| `archived`  | Kept for reference |
+
+New projects start as `active`. The web UI can archive and restore a project; to set any other
+status, use the [REST API](../api/rest-entities.md).
 
 ### Listing Projects
 
@@ -68,21 +73,30 @@ sibyl project list --json
 ### Project Details
 
 ```bash
-sibyl project show proj_abc123
-
-# Shows:
-# - Project name and description
-# - Status
-# - Task counts (total, completed, in progress)
-# - Tech stack
-# - Repository URL
+sibyl show proj_abc123
 ```
+
+This prints the project's status, description, task counts, epics, and default write scope.
+
+### Where Captures Land
+
+A memory captured in a project is private to you unless you say otherwise. A project owner or
+maintainer, or an organization admin, can share a project so that captures naming no scope go to
+everyone who can read it:
+
+```bash
+sibyl project update proj_abc123 --default-scope project
+```
+
+You can still pass `--scope private` on a single `sibyl remember`. The web UI has the same setting
+under **Memory sharing** on the project page. See
+[Sharing Memory](../users/sharing-memory.md#project-default-scope).
 
 ## Epics
 
 ### What is an Epic?
 
-An epic groups related tasks within a project - a feature initiative or major deliverable.
+An epic groups related tasks within a project, usually one feature or deliverable.
 
 ### Creating Epics
 
@@ -102,10 +116,13 @@ sibyl epic create \
 | Status        | Description          |
 | ------------- | -------------------- |
 | `planning`    | Scoping, not started |
-| `in_progress` | Active development   |
+| `in_progress` | Work has started     |
 | `blocked`     | Waiting on something |
 | `completed`   | All work done        |
-| `archived`    | Historical record    |
+| `archived`    | Kept for reference   |
+
+New epics start as `planning`. Starting one of an epic's tasks moves it to `in_progress`, and
+finishing or archiving its last open task completes it.
 
 ### Listing Epics
 
@@ -121,40 +138,42 @@ sibyl epic list --project proj_abc --status in_progress
 
 ### Why Link Directories?
 
-Link your working directory to a project so task commands auto-scope:
+Link a directory to a project, and commands you run there use that project without being told:
 
 ```bash
-# Without linking
-sibyl task list --project proj_abc  # Must specify every time
+# Without a link, name the project every time
+sibyl task list --project proj_abc
 
-# With linking
+# With a link
 cd ~/projects/auth-system
 sibyl project link proj_abc
-
-# Now commands auto-scope
-sibyl task list  # Shows only auth-system tasks
+sibyl task list  # Shows only this project's tasks
 ```
 
 ### Linking a Directory
 
 ```bash
-# Interactive picker
-sibyl project link
+# Find the project's ID
+sibyl project list
 
-# Direct link
+# Link the current directory
 sibyl project link proj_abc123
+
+# Link another directory
+sibyl project link proj_abc123 --path ~/projects/auth-system
 ```
+
+The link also covers everything below that directory. Inside a Git worktree, the link is stored on
+the main repository, so every worktree of that repository shares it. Pass `--this-worktree` to link
+only the one you are in.
 
 ### Checking Current Context
 
 ```bash
-# Show every directory-to-project link
 sibyl project links
-
-# Lists each linked directory and its project:
-# /home/user/auth-system    -> proj_abc123
-# /home/user/api            -> proj_xyz789
 ```
+
+This lists every linked directory with its project, and marks the one that applies where you are.
 
 ### Unlinking
 
@@ -162,32 +181,37 @@ sibyl project links
 sibyl project unlink
 ```
 
-To repair a stale link after a directory moves, use `sibyl project relink`.
+To point a directory at a different project, link it again. To clean up links to directories that no
+longer exist, preview with `sibyl project links --prune`, then add `--apply`.
 
 ### Context Priority
 
-When determining project context:
+Task and epic commands pick a project in this order:
 
-1. `--project` flag (highest priority)
-2. Linked directory
-3. `default_project` on the selected context
-4. No context (shows all)
+1. The `--project` flag
+2. The linked directory
+3. Neither: `list` shows every project you can read, and `create` stops with an error
+
+Commands that read memory, such as `sibyl context`, look in one more place. After the flag and the
+linked directory, they use the `default_project` of the active
+[CLI context](../cli/setup.md#contexts). If there is none, they stop and ask you to name a project
+or pass `--all`.
 
 ### Bypassing Context
 
 ```bash
-# See all tasks regardless of context
+# List tasks from every project
 sibyl task list --all
 
-# Scope one command to another project
-sibyl --project proj_xyz task list
+# Use another project for one command
+sibyl task list --project proj_xyz
 ```
 
 ## Task Organization
 
 ### Tasks Within Projects
 
-Every task belongs to a project:
+Every new task needs a project, from the flag or from the linked directory:
 
 ```bash
 sibyl task create --title "Add login page" --project proj_abc
@@ -198,18 +222,14 @@ sibyl task create --title "Add login page" --project proj_abc
 Tasks can optionally belong to an epic:
 
 ```bash
-# Create task in epic
+# Create a task in an epic
 sibyl task create --title "OAuth callback handler" --project proj_abc --epic epic_oauth
 
-# Or via MCP
-add(
-    title="OAuth callback handler",
-    content="...",
-    entity_type="task",
-    project="proj_abc",
-    epic="epic_oauth"
-)
+# Move an existing task into an epic
+sibyl task update task_xyz --epic epic_oauth
 ```
+
+The MCP tools cannot put a task in an epic. Use the CLI, the web UI, or the REST API.
 
 ### Finding Orphaned Tasks
 
@@ -224,7 +244,7 @@ sibyl task list --no-epic
 
 ### Project-First Pattern
 
-Always start with project context:
+Link the directory once, then work without naming the project:
 
 ```bash
 # 1. List projects
@@ -240,17 +260,17 @@ sibyl task start task_xyz
 
 ### Epic-Based Planning
 
-Use epics for sprint planning:
+Use an epic to track a feature from plan to finish:
 
 ```bash
-# 1. Create epic for feature
-sibyl epic create --title "Q1 Auth Improvements" --project proj_abc
+# 1. Create an epic for the feature
+sibyl epic create --title "OAuth Integration" --project proj_abc
 
-# 2. Add tasks to epic
-sibyl task create --title "..." --project proj_abc --epic epic_q1auth
+# 2. Add tasks to it
+sibyl task create --title "..." --project proj_abc --epic epic_oauth
 
-# 3. Track epic progress
-sibyl epic show epic_q1auth
+# 3. Check progress
+sibyl show epic_oauth
 ```
 
 ### Feature Area Pattern
@@ -274,7 +294,7 @@ sibyl task list --feature backend
 # List all projects
 explore(mode="list", types=["project"])
 
-# Get project details
+# See what is connected to a project
 explore(mode="related", entity_id="proj_abc")
 ```
 
@@ -286,7 +306,7 @@ add(
     title="Auth System",
     content="Authentication and authorization",
     entity_type="project",
-    repository_url="https://github.com/..."
+    repository_url="https://github.com/...",
 )
 
 # Create epic in project
@@ -294,68 +314,50 @@ add(
     title="OAuth Integration",
     content="Add OAuth2 providers",
     entity_type="epic",
-    project="proj_abc"
+    project="proj_abc",
 )
 
-# Create task in epic
+# Create a task in the project
 add(
     title="OAuth callback handler",
     content="Handle OAuth callbacks",
     entity_type="task",
     project="proj_abc",
-    epic="epic_oauth"
 )
 ```
 
 ## Progress Tracking
 
-### Project Progress
-
 ```bash
-sibyl project show proj_abc
-
-# Shows:
-# - total_tasks: 25
-# - completed_tasks: 15
-# - in_progress_tasks: 5
-```
-
-### Epic Progress
-
-```bash
-sibyl epic show epic_oauth
-
-# Shows:
-# - total_tasks: 8
-# - completed_tasks: 3
-# - completion_pct: 37.5%
+sibyl show proj_abc                   # tasks in each status
+sibyl epic list --project proj_abc    # each epic and its progress
 ```
 
 ## Graph Relationships
 
-The hierarchy is stored as graph relationships:
+The hierarchy is stored as relationships in the [knowledge graph](./knowledge-graph.md):
 
 ```mermaid
 flowchart LR
     T["Task"] -->|BELONGS_TO| E["Epic"]
-    E -->|BELONGS_TO| P["Project"]
+    T -->|BELONGS_TO| P["Project"]
+    E -->|BELONGS_TO| P
 ```
 
-Query related entities:
+To find the tasks in an epic:
 
 ```bash
-# Find all tasks in an epic
-sibyl explore related epic_oauth --rel BELONGS_TO
-
-# Or use filter
 sibyl task list --epic epic_oauth
+
+# Or follow the relationships
+sibyl explore related epic_oauth --rel BELONGS_TO
 ```
 
 ## Best Practices
 
 ### 1. One Project Per Repository
 
-Match projects to repositories for clear ownership:
+Matching projects to repositories makes directory links obvious:
 
 ```bash
 sibyl project create --name "Auth API" --repo "https://github.com/org/auth-api"
@@ -363,20 +365,12 @@ sibyl project create --name "Auth API" --repo "https://github.com/org/auth-api"
 
 ### 2. Meaningful Epic Names
 
-Name epics after deliverables, not sprints:
-
-```bash
-# GOOD
-sibyl epic create --title "OAuth Integration"
-sibyl epic create --title "Admin Dashboard"
-
-# LESS GOOD
-sibyl epic create --title "Sprint 5"
-```
+Name an epic after what it delivers, such as "OAuth Integration" or "Admin Dashboard". A name like
+"Sprint 5" tells a later reader nothing about the work.
 
 ### 3. Link Your Directories
 
-Set up linking for each project you work on:
+Link each project you work on once:
 
 ```bash
 # Auth API project
@@ -388,46 +382,32 @@ cd ~/projects/ecommerce
 sibyl project link proj_ecom
 ```
 
-### 4. Review Orphaned Tasks
+### 4. Archive What You Won't Do
 
-Periodically check for tasks without epics:
-
-```bash
-sibyl task list --no-epic
-```
-
-### 5. Archive Completed Work
-
-Keep the active task list clean:
+Complete finished tasks so their learnings are kept, and archive the ones you have dropped:
 
 ```bash
-# Archive individual tasks
-sibyl task archive task_old --reason "Completed: deployed to production"
-
-# Archive a finished epic
-sibyl epic archive epic_old
+sibyl task archive task_old --reason "Superseded by the new login flow"
+sibyl epic update epic_old --status archived
 ```
 
-Project status is managed through the web UI or the REST API.
+An archived task leaves the task list. To bring it back, run
+`sibyl task update task_old --status todo`.
 
 ## Configuration File
 
-Project links are stored in `~/.sibyl/config.toml`:
+Project links are stored in `~/.sibyl/config.toml`, next to the CLI's server and context settings:
 
 ```toml
-[server]
-url = "http://localhost:3334/api"
-
 [paths]
 "/home/user/auth-api" = "proj_abc123"
 "/home/user/ecommerce" = "proj_xyz789"
-
-[context]
-active = "proj_abc123"
 ```
+
+The commands above keep this file up to date, so you rarely need to edit it.
 
 ## Next Steps
 
-- [Task Management](./task-management.md) - Task lifecycle details
-- [Capturing Knowledge](./capturing-knowledge.md) - Knowledge within projects
-- [Claude Code Integration](./claude-code.md) - AI agent workflows
+- [Task Management](./task-management.md): the task lifecycle
+- [Capturing Knowledge](./capturing-knowledge.md): recording what you learn
+- [Claude Code Integration](./claude-code.md): working with an AI agent

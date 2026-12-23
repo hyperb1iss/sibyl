@@ -5,13 +5,19 @@ description: SurrealDB snapshots, logical exports, and restore drills
 
 # Backup And Restore
 
-Enterprise Sibyl uses two backup lanes for SurrealDB:
+There are three ways to back up a Sibyl deployment, and each restores something different:
 
-- PVC snapshots for fast storage-level recovery.
-- Logical exports of every namespace and database on the server, for portable restore and drill
-  validation.
+- **Volume snapshots** copy the SurrealDB volume (its persistent volume claim, or PVC) through your
+  storage provider. They are the fastest way back, and the only copy taken at one moment.
+- **Logical exports** write every namespace and database on the SurrealDB server to files. They can
+  be restored anywhere, and the restore drill checks them.
+- **API backups** hold one organization in one archive, made from the web settings or on a schedule.
+  They leave out passwords, sessions, and API keys. See
+  [Restore an API backup](#restore-an-api-backup).
 
-The `charts/surrealdb` wrapper chart owns the reference CronJobs.
+The `sibyl-surrealdb` chart (`charts/surrealdb`) provides the snapshot, export, and restore-drill
+jobs. All three are off until you enable them. For a personal instance, see
+[Run Sibyl for Yourself](../guide/self-hosting.md).
 
 ## Snapshot CronJob
 
@@ -20,7 +26,8 @@ Enable snapshots when your cluster has a `VolumeSnapshotClass` for the SurrealDB
 ```yaml
 snapshot:
   enabled: true
-  persistentVolumeClaimName: sibyl-surrealdb-data
+  # Empty uses the PVC this chart created.
+  persistentVolumeClaimName: ""
   volumeSnapshotClassName: premium-block-snapshots
   retention:
     enabled: true
@@ -32,7 +39,7 @@ logical exports.
 
 ## Export CronJob
 
-Enable logical export and mount or sync the destination in your overlay:
+Enable the logical export and say where it goes:
 
 ```yaml
 export:
@@ -42,6 +49,16 @@ export:
     uri: s3://example-sibyl-backups/prod
   syncCommand: "aws s3 sync /backups s3://example-sibyl-backups/prod"
 ```
+
+::: warning Without storage, exports are deleted with the pod
+
+By default `destination.path` is an empty directory that lasts only as long as the job's pod
+(`export.workspace.emptyDir: true`). Keep the files in one of two ways: upload them with
+`syncCommand`, or set `export.workspace.emptyDir: false` and mount a persistent volume at
+`destination.path` through `export.extraVolumes` and `export.extraVolumeMounts`. `destination.uri`
+alone copies nothing; it is only passed to your hooks.
+
+:::
 
 Each run asks the server what exists (`INFO FOR ROOT`, then `INFO FOR NS` for every namespace) and
 exports every database it finds, so nobody maintains a list. An organization created yesterday is in
@@ -61,7 +78,7 @@ hung server cannot hold one run, and with it every later run under `concurrencyP
 
 Every database in every namespace that exists when the job runs:
 
-- `sibyl_auth/auth`: users, organizations, memberships, API keys and the rest of the auth plane.
+- `sibyl_auth/auth`: users, organizations, memberships, API keys and other sign-in data.
 - `sibyl_content/content`: crawled documents and chunks, raw captures, validation executions and the
   other content tables.
 - `org_<uuid>/graph` for each organization: that organization's knowledge graph.
@@ -80,8 +97,8 @@ The export does not capture:
 - Root and namespace definitions, such as root users and namespace-level users or accesses.
   Credentials come from your secret store.
 - One consistent moment across databases. Each database is exported on its own, seconds apart, so a
-  write that touches auth and a graph during the run can land in one file and not the other. PVC
-  snapshots are the crash-consistent lane.
+  write that touches auth and a graph during the run can land in one file and not the other. Use PVC
+  snapshots when you need every database at the same moment.
 
 The API backup archive is written once to the deployment's archive store: an S3 prefix
 (`SIBYL_BACKUP_ARCHIVE_URL`, the chart's `backend.backupArchives.url`) or a directory every API and
@@ -280,8 +297,8 @@ first, reads `$SIBYL_RESTORE_ENCRYPTED_FILE`, and writes the plaintext to `$SIBY
 The scratch server keeps its copy with SurrealKV under the pod's `/tmp` emptyDir
 (`restoreDrill.restore.path`), so the node needs ephemeral disk for a full copy of the data.
 
-For the enterprise evidence gate, enable a sampled recall check and have the command write a JSON
-sample to `$SIBYL_RESTORE_RECALL_SAMPLE_PATH`:
+The optional recall check runs a command of yours that searches for a known memory and writes the
+result as JSON to `$SIBYL_RESTORE_RECALL_SAMPLE_PATH`:
 
 ```yaml
 restoreDrill:
@@ -294,17 +311,22 @@ restoreDrill:
         > "$SIBYL_RESTORE_RECALL_SAMPLE_PATH"
 ```
 
-The sampled command can use your deployment's preferred helper image or mounted tools; the only
-contract is that it writes a non-empty `query` and `result_count > 0`. A restore process that has
-not been rehearsed is not a backup strategy. Keep the weekly drill enabled for production and page
-on failure.
+The drill passes this check when the file holds a non-empty `query` and a `result_count` above zero.
+The ops image has no `sibyl` command, so this example needs an `opsImage` of your own that includes
+the CLI and is signed in to a server. It also asks that server, not the scratch database the drill
+restored. To test the restored data itself, query the scratch server from the command, or add
+`fixtureChecks`.
 
-Capture the enterprise evidence bundle from a completed Kubernetes Job with:
+A restore process that has not been rehearsed is not a backup strategy. Keep the weekly drill
+enabled for production and page on failure.
+
+To save a completed drill's receipt as evidence for an enterprise review, run this in a source
+checkout with the name of the finished Job:
 
 ```bash
 moon run enterprise-readiness-evidence -- \
   --capture-kubernetes-restore-drill sibyl-surrealdb-restore-drill-manual \
-  --kubernetes-context kind-sibyl-enterprise \
+  --kubernetes-context <kubectl-context> \
   --kubernetes-namespace sibyl \
   --manual-captured-by "$(whoami)"
 ```
@@ -419,15 +441,16 @@ add a lifecycle rule that expires old runs and noncurrent versions on your reten
 export never deletes anything. The export needs only the age public key. Keep the identity in the
 secret the drill mounts and wherever a restore operator can reach it.
 
-## Manual Restore Shape
+## Manual Restore
 
-1. Freeze writes or take the service offline.
+1. Stop writes: scale the Sibyl backend and worker to zero.
 2. Choose a snapshot, or an export run directory that has a `manifest.json`.
 3. Restore storage from a PVC snapshot, or start a fresh SurrealDB server and import every database
    the manifest lists (below).
 4. Run fixture checks and a sampled recall query.
-5. Point Sibyl at the restored endpoint.
-6. Unfreeze writes after validation.
+5. Point Sibyl at the restored endpoint. Keep the same `SIBYL_SETTINGS_KEY`, or the provider keys
+   stored in the database cannot be read.
+6. Start the backend and worker again once the checks pass.
 
 To import an export run into a fresh server, decrypt every file first if the run is encrypted (the
 manifest's checksums describe the plaintext), check the files against the manifest, then define each
@@ -495,38 +518,57 @@ timestamp.
 ## Restore an API backup
 
 A backup downloaded from the web settings or `/api/backups/{id}/download` contains `metadata.json`
-and the enabled auth, content and graph JSON payloads. Any API replica serves the download. With
-archives in S3, an operator holding read access to the prefix can also fetch
+and JSON files for the organization's accounts, content and graph. Any API replica serves the
+download. With archives in S3, an operator holding read access to the prefix can also fetch
 `sibyl_<backup id>.tar.gz` from the bucket directly. The migration CLI accepts this version 2.0
 backup format directly, as well as its own manifest archives. Do not unpack or rename the metadata
 file.
 
-Stop writers and configure `sibyld` for the intended destination, then check the bundle before
-restoring it:
+Stop the backend and worker, and give `sibyld` the destination server's settings: the same
+`SIBYL_SURREAL_*` values, and the same validation receipt store. Check the archive, then review the
+restore without writing anything, then run it:
 
 ```bash
+# 1. Verify the archive's files, checksums, and organization.
 sibyld migrate check ./sibyl_backup.tar.gz
+
+# 2. Print what the restore would do.
+sibyld migrate import ./sibyl_backup.tar.gz \
+  --source-type surreal-archive --target-mode surreal \
+  --org-id YOUR_ORGANIZATION_UUID --clean --dry-run
+
+# 3. Restore.
 sibyld migrate import ./sibyl_backup.tar.gz \
   --source-type surreal-archive --target-mode surreal \
   --org-id YOUR_ORGANIZATION_UUID --clean
 ```
 
-The loader verifies the declared file inventory, checksums and organization before using the
-existing restore owners. The organization must match the backup; this command does not move
-protected memory into another organization.
+::: danger `--clean` deletes the organization's current data
+
+With `--clean`, the import first removes what the destination holds for that organization. Anything
+newer than the backup is lost, and so are the organization's API keys, sessions, and audit log. The
+backup cannot bring the API keys and sessions back, so clients need new keys and everyone signs in
+again. Take a fresh backup of the destination first. Without `--clean`, the archive is merged into
+what is there.
+
+:::
+
+The import verifies the archive's file list, checksums and organization before it writes. The
+organization must be the one the backup came from; this command does not move protected memory into
+another organization.
 
 An organization backup excludes reusable authentication secrets. Restoring one does not restore
 passwords, sessions, API keys, device authorizations or API key scope grants. The command reports
-credential-dependent rows as skipped, including rows from older backups. Invitation metadata is
-restored without acceptance tokens. Use the destination's supported account recovery or
-authentication setup. Source tombstones and newer destination revocations remain authoritative, so
-an older backup cannot make purged or hidden memory readable again. The command reports retained
-history and quarantined records instead of claiming every archived row was written.
+the rows it skips for that reason, including rows from older backups. Invitations are restored
+without their tokens, so their links no longer work. On a new server, people with local accounts set
+a password through a password reset. Memory that was deleted or hidden at the destination stays that
+way: an older backup cannot make it readable again. The command reports the records it held back, so
+its output can list fewer rows than the archive.
 
-Auth, content and graph restore in separate stages. A failure does not imply a cross-namespace
-rollback. Preserve the failed archive and destination, inspect the reported stage, and retry only
-after correcting the cause. The loader accepts only Sibyl archives and API backups; it does not read
-raw database dumps or archives from other memory systems.
+Accounts, content and graph are restored in that order, as separate stages. If one fails, the stages
+before it stay written. Keep the archive and the destination as they are, read which stage failed,
+and run the import again only after you correct the cause. The loader accepts only Sibyl archives
+and API backups; it does not read raw database dumps or archives from other memory systems.
 
 The content and graph stages each plan before they write, then write in bounded transactions, so no
 request or transaction grows with the organization. An archive the destination refuses from its
@@ -586,5 +628,5 @@ destination history.
 
 Protect the complete backup as secret material: the content payload includes the recovery keys
 needed to decrypt its receipts. The archive is not encrypted as a whole. Continue using encrypted
-backup storage and the configured private receipt store. Logical backup still does not claim
-cross-namespace crash atomicity.
+backup storage and the configured private receipt store. Like the logical export, an API backup does
+not capture all databases at one moment.

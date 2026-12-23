@@ -1,118 +1,112 @@
 # MCP Tool: add
 
-Add new knowledge to the Sibyl knowledge graph. Supports episodes, patterns, procedures, tasks,
-epics, projects, and domain-general memories with automatic relationship discovery.
+Creates an entity in the knowledge graph: a task, an epic, a project, or a piece of knowledge.
 
 ## Overview
 
-The `add` tool creates entities in the knowledge graph with:
+To save a decision, lesson, or fact, use [`remember`](./mcp-remember.md). It also keeps your exact
+words as a separate record that can be corrected and audited. Use `add` for work items, and for
+knowledge that needs fields `remember` lacks, such as `languages`.
 
-- Embedding generation for semantic search
-- Auto-discovery of related entities (RELATED_TO edges, similarity >= 0.75)
-- Relationship creation from `related_to` and `depends_on`
-- Auto-tagging based on content analysis (for tasks)
-- Conflict detection against semantically similar existing knowledge
-
-The MCP `add` tool runs against the SurrealDB-native graph runtime. There is no Graphiti or FalkorDB
-processing stage in the default memory loop.
+`add` always needs a `project`, even when it creates another project. Find the ID with
+`explore(mode="list", types=["project"])`.
 
 ## Input Schema
 
 ```typescript
 interface AddInput {
-  // Required
-  title: string; // Short title (max 200 chars)
-  content: string; // Full content (max 50,000 chars)
+  title: string; // Up to 200 characters
+  content: string; // Up to 50,000 characters
+  project: string; // Project ID. The schema marks it optional, but calls without it are refused
 
-  // Entity Configuration
-  entity_type?: string; // Default: "episode"
-  category?: string; // Domain category
+  // For any entity
+  entity_type?: string; // Default "episode"
+  category?: string;
   languages?: string[]; // Programming languages
-  tags?: string[]; // Browse-only metadata; no ranked retrieval effect
-  related_to?: string[]; // Entity IDs to link (RELATED_TO)
-  metadata?: Record<string, any>; // Additional structured data
+  tags?: string[]; // For browsing. Tags do not affect search ranking
+  related_to?: string[]; // IDs to link. See "Links" below
+  metadata?: Record<string, any>;
 
-  // Task-Specific
-  project?: string; // Project ID (REQUIRED for tasks and epics)
-  priority?: string; // critical, high, medium, low, someday
-  assignees?: string[]; // Assignee names
-  due_date?: string; // ISO date format
-  technologies?: string[]; // Technologies involved
-  depends_on?: string[]; // Task IDs for dependencies (DEPENDS_ON)
+  // For tasks and epics
+  priority?: string; // critical, high, medium (default), low, or someday
+  assignees?: string[];
+  due_date?: string; // ISO date
+  technologies?: string[];
+  depends_on?: string[]; // IDs of tasks that must be done first
 
-  // Project-Specific
-  repository_url?: string; // Repository URL
+  // For projects
+  repository_url?: string;
 
-  // Conflict Detection
-  check_conflicts?: boolean; // Check for duplicates (default: true)
-  skip_conflicts?: boolean; // Skip detection for latency-sensitive captures (default: false)
-  conflict_threshold?: number; // Similarity score required to flag a conflict (default: 0.85)
+  // Checking for existing knowledge
+  check_conflicts?: boolean; // Default true
+  skip_conflicts?: boolean; // Default false. true turns the check off
+  conflict_threshold?: number; // 0.85 (default and minimum) to 1
 }
 ```
 
-The MCP `add` tool does not accept `sync` or `epic` arguments. To attach a task to an epic, create
-the task and then set its epic through the REST tasks endpoint or `manage("update_task", ...)`. To
-create an entity and wait for it to be queryable, use the REST `POST /api/entities?sync=true`
-endpoint.
-
 ### Entity Types
 
-| Type        | Description                                       | Requirements           |
-| ----------- | ------------------------------------------------- | ---------------------- |
-| `episode`   | Temporal knowledge (default)                      | None                   |
-| `pattern`   | Coding pattern or best practice                   | None                   |
-| `procedure` | Repeatable workflow or runbook                    | None                   |
-| `decision`  | Chosen direction with rationale                   | None                   |
-| `plan`      | Strategy, sequencing, milestones, or project plan | None                   |
-| `idea`      | Brainstormed concept or unresolved option         | None                   |
-| `claim`     | Atomic fact or assertion with provenance          | None                   |
-| `artifact`  | File, object, document, asset, or work product    | None                   |
-| `session`   | Conversation or work-session checkpoint           | None                   |
-| `domain`    | Any modeled problem space                         | None                   |
-| `task`      | Work item with workflow state machine             | **Requires `project`** |
-| `epic`      | Feature initiative grouping tasks                 | **Requires `project`** |
-| `project`   | Container for related tasks                       | None                   |
+| Type                                | Use it for                                  |
+| ----------------------------------- | ------------------------------------------- |
+| `episode` (default)                 | Something learned or observed               |
+| `pattern`                           | A reusable approach                         |
+| `procedure`                         | Steps to follow                             |
+| `rule`                              | Something that must always or never be done |
+| `decision`, `plan`, `idea`, `claim` | Thinking worth keeping                      |
+| `artifact`, `session`, `domain`     | A work product, a conversation, a subject   |
+| `task`                              | One piece of work with a status             |
+| `epic`                              | A group of tasks                            |
+| `project`                           | A container for tasks and knowledge         |
 
-For capturing durable memory with verbatim raw provenance, prefer the
-[`remember`](./mcp-remember.md) tool over `add`.
-
-### Priority Values
-
-```
-critical, high, medium (default), low, someday
-```
+[Entity Types](../guide/entity-types.md) lists the rest. A type Sibyl does not know is saved as
+`episode` without an error.
 
 ## Response Schema
 
 ```typescript
 interface AddResponse {
   success: boolean;
-  id: string | null; // Created entity ID
+  id: string | null;
   message: string;
-  timestamp: string; // ISO timestamp
-  conflicts: ConflictWarning[]; // Duplicate detection warnings
+  timestamp: string;
+  conflicts: ConflictWarning[]; // Existing knowledge that looks similar
+  background_jobs: Record<string, any>; // Jobs that finish the write
+  probe_rehearsal: object | null; // Used by remember
+  revision: number | null;
+  policy_reason: string; // The rule that allowed the write
 }
 
 interface ConflictWarning {
-  id: string;
-  name: string;
-  score: number;
+  existing_id: string;
+  existing_name: string;
+  existing_content: string;
+  similarity_score: number;
+  conflict_type: "semantic_overlap" | "potential_contradiction" | "duplicate";
+  explanation: string;
 }
 ```
 
-## Entity Creation Examples
+`add` returns before the entity is stored, with a message that starts `Queued:`. The ID is final.
+The entity can be read and searched a moment later, once the job finishes. Creating a project is the
+exception: it is stored before the call returns.
 
-### Record a Learning (Episode)
+To wait for the write, use the REST endpoint with [`?sync=true`](./rest-entities.md#create-entity).
+
+## Examples
+
+### Create a Task
 
 ```json
 {
   "name": "add",
   "arguments": {
-    "title": "Redis connection pooling insight",
-    "content": "Discovered that pool size must be >= concurrent requests. When pool is exhausted, connections block until timeout. Solution: Set REDIS_POOL_SIZE to at least max_workers * 2.",
-    "category": "debugging",
-    "languages": ["python"],
-    "technologies": ["redis", "asyncio"]
+    "title": "Implement GitHub OAuth callback",
+    "content": "Handle the OAuth callback from GitHub:\n1. Validate state parameter\n2. Exchange code for access token\n3. Fetch user profile\n4. Create or link user account",
+    "entity_type": "task",
+    "project": "project_abc123",
+    "priority": "high",
+    "technologies": ["python", "fastapi"],
+    "depends_on": ["task_oauth_setup"]
   }
 }
 ```
@@ -122,41 +116,10 @@ interface ConflictWarning {
 ```json
 {
   "success": true,
-  "id": "episode_abc123def",
-  "message": "Queued: Redis connection pooling insight (processing in background)",
-  "timestamp": "2024-12-30T10:30:00Z"
-}
-```
-
-### Create a Pattern
-
-````json
-{
-  "name": "add",
-  "arguments": {
-    "title": "Error Boundary Pattern",
-    "content": "React error boundaries catch JavaScript errors in child components. Wrap critical UI sections to prevent full app crashes.\n\n```tsx\nclass ErrorBoundary extends Component {\n  state = { hasError: false };\n  static getDerivedStateFromError() { return { hasError: true }; }\n  render() {\n    if (this.state.hasError) return <FallbackUI />;\n    return this.props.children;\n  }\n}\n```",
-    "entity_type": "pattern",
-    "category": "error-handling",
-    "languages": ["typescript", "react"],
-    "tags": ["frontend", "resilience"]
-  }
-}
-````
-
-### Create a Project
-
-```json
-{
-  "name": "add",
-  "arguments": {
-    "title": "Auth System",
-    "content": "Backend authentication and authorization services including JWT, OAuth2, and RBAC.",
-    "entity_type": "project",
-    "repository_url": "https://github.com/org/auth-system",
-    "technologies": ["python", "fastapi", "postgresql"],
-    "tags": ["backend", "security"]
-  }
+  "id": "task_abc123def",
+  "message": "Queued: Implement GitHub OAuth callback (processing in background)",
+  "timestamp": "2026-12-30T10:30:00Z",
+  "conflicts": []
 }
 ```
 
@@ -167,178 +130,109 @@ interface ConflictWarning {
   "name": "add",
   "arguments": {
     "title": "OAuth Integration",
-    "content": "Implement OAuth2 flows for GitHub, Google, and Microsoft identity providers. Includes token management, refresh logic, and account linking.",
+    "content": "Sign-in through GitHub, Google, and Microsoft, including token refresh and account linking.",
     "entity_type": "epic",
-    "project": "proj_abc123",
-    "priority": "high",
-    "assignees": ["alice", "bob"]
+    "project": "project_abc123",
+    "priority": "high"
   }
 }
 ```
 
-### Create a Task
+MCP cannot attach a task to an epic. Use the REST API:
+[`PATCH /api/tasks/{task_id}`](./rest-tasks.md#update-task) with `epic_id`.
+
+### Create a Pattern
 
 ```json
 {
   "name": "add",
   "arguments": {
-    "title": "Implement GitHub OAuth callback",
-    "content": "Handle the OAuth callback from GitHub:\n1. Validate state parameter\n2. Exchange code for access token\n3. Fetch user profile\n4. Create or link user account\n5. Issue session token",
-    "entity_type": "task",
-    "project": "proj_abc123",
-    "priority": "high",
-    "technologies": ["python", "fastapi"],
-    "depends_on": ["task_oauth_setup"]
+    "title": "Error Boundary Pattern",
+    "content": "Wrap each critical part of the page in a React error boundary, so one failing component does not take down the whole app.",
+    "entity_type": "pattern",
+    "category": "error-handling",
+    "languages": ["typescript"],
+    "project": "project_abc123"
   }
 }
 ```
 
-### Create Task with Dependencies
+### Create a Project
 
 ```json
 {
   "name": "add",
   "arguments": {
-    "title": "Add user dashboard",
-    "content": "Create the main user dashboard showing recent activity, tasks, and notifications.",
-    "entity_type": "task",
-    "project": "proj_abc123",
-    "depends_on": ["task_user_model", "task_auth_flow", "task_notification_api"],
-    "priority": "medium",
-    "technologies": ["react", "typescript"]
+    "title": "Billing Service",
+    "content": "Invoices, subscriptions, and payment webhooks.",
+    "entity_type": "project",
+    "repository_url": "https://github.com/org/billing",
+    "project": "project_abc123"
   }
 }
 ```
 
-## Auto-Tagging
+`project` can be any project you can already use. An organization with no projects yet needs
+`sibyl project create` or [`POST /api/entities`](./rest-projects.md#create-project) for the first
+one.
 
-When creating tasks, Sibyl automatically generates tags based on:
+## Links
 
-1. **Title and description analysis** - Keywords mapped to domains
-2. **Technologies provided** - Mapped to relevant domains
-3. **Project context** - Existing tags from project's tasks
-4. **Explicit tags** - User-provided tags
+An ID alone in `related_to` makes a plain `RELATED_TO` link. Put a word in front of the ID to say
+what the new entity does to the other one:
 
-### Domain Keywords
+| Form             | Meaning                                     |
+| ---------------- | ------------------------------------------- |
+| `supersedes:ID`  | Replaces it. The old one is now out of date |
+| `contradicts:ID` | Says the opposite                           |
+| `requires:ID`    | Depends on it                               |
+| `supports:ID`    | Is evidence for it                          |
+| `decides:ID`     | Settles the question it raises              |
 
-| Domain        | Keywords                                               |
-| ------------- | ------------------------------------------------------ |
-| `frontend`    | ui, ux, component, react, vue, css, layout, responsive |
-| `backend`     | api, server, endpoint, route, middleware, database     |
-| `database`    | sql, postgres, mongodb, redis, migration, schema       |
-| `devops`      | deploy, docker, kubernetes, ci, cd, terraform          |
-| `testing`     | test, pytest, jest, e2e, integration, mock             |
-| `security`    | auth, permission, role, encryption, vulnerability      |
-| `performance` | optimize, cache, lazy, memoize, bundle, profil         |
+Any other word is read as part of the ID.
 
-### Task Type Detection
+Sibyl adds links of its own. `depends_on` becomes `DEPENDS_ON`, and everything except a project gets
+`BELONGS_TO` to its project. After the entity is stored, Sibyl also links it to up to five existing
+patterns, rules, templates, and topics that are close in meaning.
 
-| Type       | Keywords                                   |
-| ---------- | ------------------------------------------ |
-| `feature`  | add, implement, create, build, new         |
-| `bug`      | fix, bug, issue, error, broken, crash      |
-| `refactor` | refactor, clean, reorganize, simplify      |
-| `chore`    | update, upgrade, bump, dependency, config  |
-| `research` | research, investigate, explore, spike, poc |
+## Similar Knowledge
 
-## Auto-Linking
+Adding an `episode`, `pattern`, `rule`, `template`, or `procedure` compares it with others of the
+same type. Up to three close matches come back in `conflicts`. The new entity is saved either way,
+so read the matches and decide: correct the old one, or link with `supersedes:`.
 
-After the entity is created, Sibyl discovers and links semantically related entities. Auto-linking
-searches for:
+## Adding the Same Thing Twice
 
-- Patterns, rules, and templates with similarity >= 0.75
-- Matches against the entity title, content, technologies, and category
+An entity's ID is worked out from its type, title, and category. If you add the same title, type,
+and category again, your earlier entity is updated. If someone else already owns a project or epic
+with that name, the call is refused.
 
-Auto-linked entities are connected with `RELATED_TO` edges. When the response message includes
-`(linked: N)`, `N` relationships were created.
+## Automatic Task Tags
 
-**Response with auto-links:**
+A new task gets tags from its category, its technologies, and words in its title and content. For
+example, "pytest" adds `testing`, and a title with "fix" adds `bug`. Your own `tags` are kept.
 
-```json
-{
-  "success": true,
-  "id": "pattern_xyz789",
-  "message": "Added: JWT validation middleware (linked: 3)",
-  "timestamp": "2024-12-30T10:30:00Z"
-}
-```
+## Who Can Read It
 
-## Processing Model
+Tasks, epics, and projects are visible to everyone with access to the project. Other types follow
+the project's default memory scope, which is private to you unless the project shares by default.
+See [Project Settings](./auth-authorization.md#project-settings).
 
-The MCP `add` tool queues entity creation on the active coordination runtime and returns
-immediately. The coordination runtime is in-process by default, or a Redis worker when
-`SIBYL_COORDINATION_BACKEND=redis` is set.
+## Errors
 
-- The response returns right away with the entity ID.
-- The entity becomes fully queryable once the worker finishes processing.
-- A queued response carries a message like `Queued: <title> (processing in background)`.
-- If the job queue is unavailable, `add` falls back to a synchronous write and the message reads
-  `Added (sync fallback): <title>`.
+| Message                                                        | Cause                                                              |
+| -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential        |
+| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                          |
+| `organization_write_forbidden`                                 | You are a viewer in this organization                              |
+| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project |
 
-To create an entity and block until it is queryable (for example, before immediate workflow
-operations), use the REST endpoint `POST /api/entities?sync=true` documented in
-[rest-entities.md](./rest-entities.md).
-
-## Relationships Created
-
-### From Request Parameters
-
-| Relationship | Target     | Condition                   |
-| ------------ | ---------- | --------------------------- |
-| `RELATED_TO` | Any entity | For each ID in `related_to` |
-| `DEPENDS_ON` | Task       | For each ID in `depends_on` |
-
-Tasks and epics are bound to their project through the required `project` parameter.
-
-### Auto-Discovered
-
-| Relationship | Source     | Target                                        |
-| ------------ | ---------- | --------------------------------------------- |
-| `RELATED_TO` | New entity | Semantically similar patterns/rules/templates |
-
-## Validation
-
-| Field      | Constraint                           |
-| ---------- | ------------------------------------ |
-| `title`    | Required, max 200 characters         |
-| `content`  | Required, max 50,000 characters      |
-| `project`  | Required for `task` and `epic` types |
-| `priority` | Must be a valid priority value       |
-| `due_date` | Must be a valid ISO date             |
-
-## Error Handling
-
-| Error                      | Cause                | Resolution                                       |
-| -------------------------- | -------------------- | ------------------------------------------------ |
-| `Title cannot be empty`    | Missing title        | Provide title                                    |
-| `Content cannot be empty`  | Missing content      | Provide content                                  |
-| `Tasks require a project`  | Task without project | Use `explore(types=["project"])` to find project |
-| `Epics require a project`  | Epic without project | Specify `project` parameter                      |
-| `organization_id required` | No org context       | Ensure valid JWT with org claim                  |
-
-## Workflow Patterns
-
-### Create Task in Context
-
-```
-1. explore(mode="list", types=["project"])    // Find the project
-2. add(entity_type="task", project="<project_id>", ...)
-3. manage(action="start_task", entity_id="<task_id>")
-```
-
-### Capture Learning
-
-```
-1. add(title="...", content="<detailed learning>", category="debugging")
-```
-
-For durable memory that needs verbatim raw provenance and review, use
-[`remember`](./mcp-remember.md) or [`reflect`](./mcp-reflect.md) instead.
+An invalid `priority` becomes `medium`, and an unreadable `due_date` is dropped. Neither is an
+error.
 
 ## Related
 
+- [mcp-remember.md](./mcp-remember.md) - Save knowledge word for word
+- [mcp-manage.md](./mcp-manage.md) - Move tasks through their workflow
 - [mcp-explore.md](./mcp-explore.md) - Find projects and epics
-- [mcp-manage.md](./mcp-manage.md) - Task workflow operations
-- [mcp-remember.md](./mcp-remember.md) - Capture durable memory with raw provenance
-- [mcp-search.md](./mcp-search.md) - Find related knowledge
-- [rest-entities.md](./rest-entities.md) - REST entity creation with sync mode
+- [rest-entities.md](./rest-entities.md) - Create entities over REST

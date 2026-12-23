@@ -1,5 +1,5 @@
 # Sibyl daemon
-# Knowledge graph, semantic search, and task workflow server
+# Shared memory and tasks for AI coding tools: REST, MCP and background jobs
 
 [build-system]
 requires = ["hatchling"]
@@ -16,7 +16,7 @@ pattern = "(?P<version>.+)"
 [project]
 name = "sibyld"
 dynamic = ["version"]
-description = "Sibyl daemon - knowledge graph and task workflow server"
+description = "The Sibyl server: shared memory for AI coding tools over MCP and REST"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"

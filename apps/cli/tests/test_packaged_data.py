@@ -13,6 +13,7 @@ from typer._click import exceptions as click_errors
 from sibyl_cli.main import app
 from sibyl_cli.root_group import MOVED
 from sibyl_cli.skill import SKILL_PACKS
+from sibyl_core.integration import AGENT_PROMPT_SNIPPET, agent_setup_markdown
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STALE_AGENT_COMMAND = re.compile(
@@ -146,6 +147,9 @@ def _taught_commands(text: str) -> list[str]:
     for line in text.replace("\\\n", " ").splitlines():
         if line.lstrip().startswith("```"):
             in_block = not in_block
+        elif in_block and found and found[-1].count('"') % 2:
+            # The quoted text goes on for another line.
+            found[-1] += f" {line.strip()}"
         elif in_block:
             found.extend(re.findall(r"^\s*(sibyl .+)$", line))
         else:
@@ -170,6 +174,9 @@ def _problem(taught: str) -> str | None:
             skip_value = word in {"-C", "--context"}
             arguments += [word] if children is None else []
             continue
+        if word.startswith("<"):
+            # A placeholder for any command.
+            return None
         if word not in children:
             return f"{taught}: no command {word}"
         command = children[word]
@@ -180,6 +187,9 @@ def _problem(taught: str) -> str | None:
         command.make_context(command.name, arguments)
     except (click_errors.MissingParameter, click_errors.NoSuchOption) as exc:
         return f"{taught}: {exc.format_message()}"
+    except typer.Exit:
+        # It asks for --help.
+        return None
     except (click_errors.BadParameter, click_errors.BadOptionUsage):
         # A placeholder such as <n> for a number, or an option named without its value.
         return None
@@ -188,12 +198,56 @@ def _problem(taught: str) -> str | None:
     return None
 
 
+def _published_docs() -> list[Path]:
+    paths = [
+        *(REPO_ROOT / "docs").rglob("*.md"),
+        *(REPO_ROOT / name for name in ("README.md", "apps/cli/README.md", "hooks/README.md")),
+    ]
+    skipped = {"architecture", "research", "testing", "_archive", "node_modules"}
+    return [path for path in paths if not skipped & set(path.relative_to(REPO_ROOT).parts)]
+
+
+def test_the_docs_only_teach_commands_that_exist() -> None:
+    problems = [
+        f"{path.relative_to(REPO_ROOT)}: {problem}"
+        for path in _published_docs()
+        for command in _taught_commands(path.read_text())
+        if (problem := _problem(command))
+    ]
+
+    # Prose may name an option without the command's arguments.
+    assert [problem for problem in problems if ": no " in problem] == []
+
+
+def test_no_doc_has_a_box_the_formatter_joined_to_its_text() -> None:
+    """VitePress reads a box only when its opening and closing lines stand alone."""
+    joined = [
+        f"{path.relative_to(REPO_ROOT)}: {line[:80]}"
+        for path in _published_docs()
+        for line in path.read_text().splitlines()
+        if re.search(r"\S\s*:::$", line) or re.match(r"::: \w+ .{80,}", line)
+    ]
+
+    assert joined == []
+
+
 @pytest.mark.parametrize("path", _AGENT_GUIDANCE, ids=lambda path: path.name)
 def test_agent_guidance_only_teaches_commands_that_exist(path: Path) -> None:
     """An agent runs what the packs print, so a flag that is not there is a failed command."""
     taught = _taught_commands(path.read_text())
 
     assert len(taught) >= 5
+    assert [problem for command in taught if (problem := _problem(command))] == []
+
+
+def test_the_setup_texts_only_teach_commands_that_exist() -> None:
+    """The block `doctor` adds to an agent's instructions, and the page an agent sets up from."""
+    page = agent_setup_markdown(
+        "https://sibyl.example.com", minimum_client_version="1.0.0", sso=False
+    )
+    taught = [*_taught_commands(AGENT_PROMPT_SNIPPET), *_taught_commands(page)]
+
+    assert len(taught) >= 10
     assert [problem for command in taught if (problem := _problem(command))] == []
 
 

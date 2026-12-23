@@ -1,78 +1,96 @@
 # Authentication: API Keys
 
-Scoped API keys for programmatic access to Sibyl.
+An API key lets a script, a CI job, or an agent use Sibyl without signing in.
 
 ## Overview
 
-API keys provide:
+- A key acts as the person or [bot](#bot-accounts) it belongs to, inside one organization. It can
+  never do more than they can.
+- **Scopes** decide which interfaces the key may use and whether it may write.
+- **Bindings** can narrow a key further, to named projects or memory spaces.
+- A key can expire, and you can revoke it at any time.
 
-- Long-lived credentials for automation
-- Scoped permissions (read, write, MCP)
-- Organization-bound access
-- Revocation support
-
-**Key Format:** `sk_live_<random>` or `sk_test_<random>`
+**Key format:** `sk_live_<random>` or `sk_test_<random>`. The two behave the same. The prefix is a
+label for you.
 
 ## Key Scopes
 
-| Scope       | Description                                      |
-| ----------- | ------------------------------------------------ |
-| `mcp`       | Access to `/mcp` MCP endpoints                   |
-| `api:read`  | Read operations on `/api/*` (GET, HEAD, OPTIONS) |
-| `api:write` | All operations on `/api/*` (implies read)        |
+| Scope       | Allows                                                                   |
+| ----------- | ------------------------------------------------------------------------ |
+| `mcp`       | Calling `/mcp`                                                           |
+| `api:read`  | `GET`, `HEAD`, and `OPTIONS` requests under `/api`                       |
+| `api:write` | Every request under `/api`, and writes over MCP when combined with `mcp` |
 
-Beyond these access scopes, a key can also be bound to specific projects and memory spaces. Those
-bindings further restrict which projects and memory scopes the key can read or write, independent of
-the access scope. A key with no project or memory-space binding inherits the creating user's full
-access within the organization.
+A new key gets `["mcp"]` if you name no scopes.
 
-Project administration follows the same binding. A key bound to projects can read and change the
-settings and members of those projects only; any other project returns 403 `project_scope_denied`,
-whether or not it exists, even when the key's owner is an organization admin or the project owner.
-Changing a project's default write scope decides where every writer's unscoped captures land, and
-changing its members decides who reads and writes its memory. A key bound to memory spaces therefore
-also needs that project's memory space to change its settings or members; without it the request
-returns 403 `api_key_memory_space_denied`. Reading settings and listing members need only the
-project binding.
+### REST API Scopes
 
-Team project links follow the same rule, because a link hands every team member a role on the
-project and a share of its memory. A key bound to projects can link a team to, or unlink it from,
-only those projects, named by graph id or UUID; any other project returns 403
-`project_scope_denied`. A key bound to memory spaces also needs the project's memory space to change
-a link (403 `api_key_memory_space_denied`).
+The HTTP method decides which scope a request needs:
 
-Team members inherit every project the team is linked to and the team's memory space, so adding or
-removing a member, or deleting the team, changes who reaches all of them. A key bound to projects
-can do it only when every project the team is linked to is inside its binding. A key bound to memory
-spaces also needs each of those projects' memory spaces and the team's own.
+| HTTP Method              | Required Scope            |
+| ------------------------ | ------------------------- |
+| GET, HEAD, OPTIONS       | `api:read` or `api:write` |
+| POST, PUT, PATCH, DELETE | `api:write`               |
 
-Anything that reaches past every binding at once needs a session or a key with no project or
-memory-space binding. That covers organization members, roles and invitations, accepting an
-invitation, creating, switching, renaming or deleting an organization, creating or revoking API
-keys, account updates through `PATCH /api/auth/me`, and backups, restore and organization-wide
-backfills. A bound key gets 403 `api_key_scope_denied` for these, the same refusal bot management
-gives.
+::: tip Some reads are POST requests
 
-### Deleted scope targets and upgrades
+Search, explore, raw memory recall, and context packs send their query in a request body, so they
+are `POST` requests and need `api:write`. A key with only `api:read` can list and fetch entities but
+cannot search over REST.
 
-Deleting a bound project or memory space removes that grant. The key keeps its restriction,
-including when its last bound target disappears. A key with no remaining project grants cannot
-access other projects merely because its owner can. Other valid grants on the same key remain
-available.
+:::
 
-Auth schema version 8 records whether each new key was created with project or memory-space
-restrictions. During upgrade, retained scope declarations or a matching creation audit with a
-positive scope count establish a historical restriction. The migration preserves that fact without
-recreating deleted grants. Global auth archive imports apply the same repair to newly imported
-credentials; organization-scoped imports still exclude credentials.
+### MCP Scope
 
-Older project deletion removed the scope declaration itself. If both that declaration and its
-creation audit are missing, the original restriction cannot be recovered. Such keys keep their
-legacy behavior; the upgrade cannot distinguish them from genuinely unrestricted keys. Revoke and
-recreate any key known to have lost its last project binding before this fix, with its intended
-current restrictions.
+| Scopes on the key   | Over MCP                                      |
+| ------------------- | --------------------------------------------- |
+| `mcp` alone         | Read and write                                |
+| `mcp` + `api:read`  | Read only, including search and context packs |
+| `mcp` + `api:write` | Read and write                                |
+| No `mcp`            | Refused with 401                              |
+
+A key that has only `mcp` can write because keys were issued that way before read-only keys existed.
+For an agent that should only read, use `["mcp", "api:read"]`.
+
+## Project and Memory Space Bindings
+
+A key can be bound to projects, to memory spaces, or to both:
+
+- **Bound to projects:** the key reaches only those projects.
+- **Bound to memory spaces:** the key reads and writes only the memory in those spaces. A
+  [memory space](./rest-memory.md#memory-space-administration) is one audience for memory, such as a
+  person's private memory, a project's, or a team's.
+- **No bindings:** the key has all the access its owner has in the organization.
+
+Bindings limit administration as well:
+
+| To do this with a bound key                                                 | The key needs                                                                                                               |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Read a project's settings, or list its members                              | That project                                                                                                                |
+| Change a project's settings or members, or link it to a team                | That project, and its memory space if the key is bound to memory spaces                                                     |
+| Add or remove a team member, or delete a team                               | Every project linked to the team. If the key is bound to memory spaces, also each project's memory space and the team's own |
+| Manage organization members, roles, invitations, or the organization itself | Not possible with a bound key                                                                                               |
+| Create or revoke API keys, manage bots, or change account details           | Not possible with a bound key                                                                                               |
+| Run backups, restores, and organization-wide repairs                        | Not possible with a bound key                                                                                               |
+
+These rules hold even when the key's owner is an organization admin or owns the project. The last
+three rows need a session or a key with no bindings.
+
+Deleting a bound project or memory space removes it from the key, and the key stays restricted. A
+key whose last bound project was deleted reaches no projects at all.
+
+::: warning Keys from older servers
+
+Before the server recorded which keys were created with bindings, deleting a project could erase the
+only trace of a key's restriction. The upgrade restores the restriction wherever the audit log still
+shows it. If you know a key lost its last bound project on an older server, revoke it and create a
+new one.
+
+:::
 
 ## Creating API Keys
+
+Only organization owners and admins can create keys, signed in or using a key with no bindings.
 
 ### Via CLI
 
@@ -86,16 +104,23 @@ sibyl auth api-key create --name "CI/CD Pipeline" --scopes mcp,api:read
 POST /api/auth/api-keys
 ```
 
-**Request:**
-
 ```json
 {
   "name": "CI/CD Pipeline",
   "scopes": ["mcp", "api:read"],
-  "expires_days": 365,
-  "live": true
+  "project_ids": ["project_abc123"],
+  "expires_days": 90
 }
 ```
+
+| Field              | Default   | Description                                |
+| ------------------ | --------- | ------------------------------------------ |
+| `name`             | Required  | 1 to 255 characters                        |
+| `scopes`           | `["mcp"]` | Any of `mcp`, `api:read`, `api:write`      |
+| `project_ids`      | None      | Bind the key to these projects             |
+| `memory_space_ids` | None      | Bind the key to these memory spaces        |
+| `expires_days`     | Never     | 1 to 365                                   |
+| `live`             | `true`    | `false` gives the key an `sk_test_` prefix |
 
 **Response:**
 
@@ -103,49 +128,43 @@ POST /api/auth/api-keys
 {
   "id": "key_uuid",
   "name": "CI/CD Pipeline",
-  "prefix": "sk_live_abc123...",
+  "prefix": "sk_live_abc123de",
   "scopes": ["mcp", "api:read"],
-  "created_at": "2024-12-30T10:00:00Z",
-  "expires_at": "2025-12-31T23:59:59Z",
+  "project_ids": ["project_abc123"],
+  "memory_space_ids": [],
+  "expires_at": "2027-03-30T10:00:00Z",
   "api_key": "sk_live_abc123def456ghi789..."
 }
 ```
 
-> **Important:** The full key is only returned once on creation. Store it securely.
+::: warning Store the key now
+
+`api_key` appears only in this response. The server keeps a hash and cannot show the key again.
+
+:::
+
+A project or memory space you cannot use returns 400, with `invalid_api_key_project_scope` or
+`invalid_api_key_memory_space_scope`.
 
 ## Using API Keys
 
-### Authorization Header
+Send the key in the `Authorization` header, for REST and MCP alike:
 
 ```bash
-curl -X GET "http://localhost:3334/api/entities" \
-  -H "Authorization: Bearer sk_live_abc123def456ghi789..."
+curl "http://localhost:3334/api/entities" \
+  -H "Authorization: Bearer $SIBYL_API_KEY"
 ```
 
-### MCP Endpoint
+The `sibyl` command line reads a key from `SIBYL_AUTH_TOKEN`. In GitHub Actions:
 
-```bash
-curl -X POST "http://localhost:3334/mcp" \
-  -H "Authorization: Bearer sk_live_abc123..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "method": "tools/call",
-    "params": {
-      "name": "search",
-      "arguments": {"query": "OAuth patterns"}
-    }
-  }'
+```yaml
+- name: List Sibyl projects
+  env:
+    SIBYL_API_KEY: ${{ secrets.SIBYL_API_KEY }}
+  run: |
+    curl "https://sibyl.example.com/api/entities?entity_type=project" \
+      -H "Authorization: Bearer $SIBYL_API_KEY"
 ```
-
-## Key Storage
-
-API keys are stored securely:
-
-1. **Prefix stored in plaintext** - For lookup (`sk_live_abc123...`)
-2. **Full key hashed with PBKDF2** - For verification
-   - Algorithm: SHA-256
-   - Iterations: 210,000
-   - Salt: 16 random bytes
 
 ## Key Management
 
@@ -155,7 +174,7 @@ API keys are stored securely:
 GET /api/auth/api-keys
 ```
 
-**Response:**
+Lists your own keys.
 
 ```json
 {
@@ -163,16 +182,20 @@ GET /api/auth/api-keys
     {
       "id": "key_uuid",
       "name": "CI/CD Pipeline",
-      "prefix": "sk_live_abc123...",
+      "prefix": "sk_live_abc123de",
       "scopes": ["mcp", "api:read"],
-      "created_at": "2024-12-30T10:00:00Z",
-      "expires_at": "2025-12-31T23:59:59Z",
-      "last_used_at": "2024-12-30T15:30:00Z",
+      "project_ids": ["project_abc123"],
+      "memory_space_ids": [],
+      "created_at": "2026-12-30T10:00:00Z",
+      "expires_at": "2027-03-30T10:00:00Z",
+      "last_used_at": "2026-12-30T15:30:00Z",
       "revoked_at": null
     }
   ]
 }
 ```
+
+`last_used_at` is updated at most once a minute.
 
 ### Revoke Key
 
@@ -180,7 +203,8 @@ GET /api/auth/api-keys
 POST /api/auth/api-keys/{api_key_id}/revoke
 ```
 
-**Response:**
+You can revoke your own keys. Organization owners and admins can revoke any key in the organization.
+Any other ID returns 404.
 
 ```json
 {
@@ -189,171 +213,86 @@ POST /api/auth/api-keys/{api_key_id}/revoke
 }
 ```
 
-Revoked keys immediately stop working.
+### Replace a Key
 
-## Scope Enforcement
+1. Create a new key with the same scopes and bindings.
+2. Move your integration to it, and check that it works.
+3. Revoke the old key.
 
-### REST API Scopes
+## Bot Accounts
 
-| HTTP Method              | Required Scope            |
-| ------------------------ | ------------------------- |
-| GET, HEAD, OPTIONS       | `api:read` OR `api:write` |
-| POST, PUT, PATCH, DELETE | `api:write`               |
+A key you create for an agent makes that agent you: its writes carry your name, and it can read your
+private memory. A **bot** is a separate identity for an agent, with its own keys, sponsored by a
+member of the organization. On every project it holds the lowest of its own role, its sponsor's
+role, and `project_contributor`. [Bot Accounts](../users/bot-accounts.md) explains the rules and the
+CLI commands.
 
-### MCP Scope
+| Method | Path                                          | Purpose                                       | Who can call it             |
+| ------ | --------------------------------------------- | --------------------------------------------- | --------------------------- |
+| GET    | `/api/bots`                                   | List bots you sponsor. Admins see all of them | Any member                  |
+| POST   | `/api/bots`                                   | Create a bot that you sponsor                 | Owner, admin, or member     |
+| GET    | `/api/bots/{bot_id}`                          | Read one bot                                  | Its sponsor or an org admin |
+| DELETE | `/api/bots/{bot_id}`                          | Delete it and revoke its keys                 | Its sponsor or an org admin |
+| POST   | `/api/bots/{bot_id}/projects`                 | Grant it a role on a project                  | Its sponsor                 |
+| DELETE | `/api/bots/{bot_id}/projects/{project_id}`    | Remove that role                              | Its sponsor or an org admin |
+| GET    | `/api/bots/{bot_id}/keys`                     | List its keys                                 | Its sponsor or an org admin |
+| POST   | `/api/bots/{bot_id}/keys`                     | Issue a key                                   | Its sponsor                 |
+| POST   | `/api/bots/{bot_id}/keys/{api_key_id}/revoke` | Revoke a key                                  | Its sponsor or an org admin |
+| POST   | `/api/bots/{bot_id}/transfer`                 | Give it a new sponsor                         | Org admin                   |
 
-The `mcp` scope is required for `/mcp` endpoint access:
+These routes need a person who is signed in or using a key with no bindings. A bot cannot call them.
+If a bot's sponsor leaves the organization, its keys return 403 `bot_suspended` until an admin
+transfers it.
 
-```json
-{
-  "scopes": ["mcp"]
-}
-```
+## Key Storage
 
-Without `mcp` scope, MCP requests return 403.
-
-### Combined Scopes
-
-For full access:
-
-```json
-{
-  "scopes": ["mcp", "api:write"]
-}
-```
-
-## Authentication Flow
-
-1. Extract token from Authorization header
-2. Check if token starts with `sk_`
-3. Look up key by prefix in database
-4. Verify key hasn't been revoked
-5. Check key hasn't expired
-6. Verify full key hash matches
-7. Update last_used_at timestamp
-8. Return user and organization context
-
-## Organization Binding
-
-API keys are bound to:
-
-- **User** who created them
-- **Organization** active at creation time
-
-All operations use the bound organization context.
-
-## Expiration
-
-Keys can have optional expiration:
-
-```json
-{
-  "expires_at": "2025-12-31T23:59:59Z"
-}
-```
-
-Expired keys return 401 with the standard error envelope:
-
-```json
-{
-  "error": "authentication_required",
-  "message": "Authentication failed.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Run 'sibyl auth login' or set SIBYL_AUTH_TOKEN."
-}
-```
+The server stores the first 16 characters of each key, to find it, and an Argon2id hash of the whole
+key, to check it.
 
 ## Error Responses
 
-API key failures use the standard error envelope and echo an `X-Request-ID` header.
+| Status | `error`                   | Cause                                                                                     |
+| ------ | ------------------------- | ----------------------------------------------------------------------------------------- |
+| 401    | `authentication_required` | The key is unknown, expired, or revoked, or it was sent to `/mcp` without the `mcp` scope |
+| 403    | `insufficient_api_scope`  | The key lacks the REST scope this request needs                                           |
+| 403    | `api_key_scope_denied`    | The key has project or memory-space bindings, and this action does not accept a bound key |
+| 403    | `forbidden`               | `message` is `project_scope_denied`: the project is outside the key's binding             |
+| 403    | `forbidden`               | `message` is `api_key_memory_space_denied`: the memory is outside the key's binding       |
+| 403    | `bot_forbidden`           | A bot tried something only a person may do                                                |
+| 403    | `bot_suspended`           | The bot has no active sponsor                                                             |
 
-| Status | Error code                | Cause                            |
-| ------ | ------------------------- | -------------------------------- |
-| 401    | `authentication_required` | Invalid, expired, or revoked key |
-| 403    | `forbidden`               | Insufficient scope for operation |
-
-**Invalid Key:**
+An insufficient scope names both sides:
 
 ```json
 {
-  "error": "authentication_required",
-  "message": "Authentication failed.",
+  "error": "insufficient_api_scope",
+  "message": "Request is missing required REST scope.",
   "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Run 'sibyl auth login' or set SIBYL_AUTH_TOKEN."
+  "remediation": "Use a REST scope that matches this request.",
+  "details": {
+    "expected": "api:write",
+    "actual": "api:read"
+  }
 }
 ```
 
-**Insufficient Scope:**
+A project outside the key's binding gets the same 403 whether or not it exists.
 
-```json
-{
-  "error": "forbidden",
-  "message": "You don't have permission to perform this action.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Check your organization and project permissions."
-}
-```
+## Choosing Scopes
 
-## Best Practices
+| Use                                        | Scopes                 |
+| ------------------------------------------ | ---------------------- |
+| An agent that reads and writes over MCP    | `["mcp"]`              |
+| An agent that only reads                   | `["mcp", "api:read"]`  |
+| A script that lists and fetches records    | `["api:read"]`         |
+| The `sibyl` CLI, or a script that searches | `["api:write"]`        |
+| Everything                                 | `["mcp", "api:write"]` |
 
-### Scope Minimization
-
-Grant only required scopes:
-
-```json
-// Read-only automation
-{"scopes": ["api:read"]}
-
-// MCP agent only
-{"scopes": ["mcp"]}
-
-// Full access (use sparingly)
-{"scopes": ["mcp", "api:write"]}
-```
-
-### Key Rotation
-
-1. Create new key with same scopes
-2. Update integrations to use new key
-3. Verify new key works
-4. Revoke old key
-
-### Naming Pattern
-
-Use descriptive names:
-
-```
-"CI/CD - GitHub Actions"
-"Agent - Claude Code"
-"Monitoring - Datadog"
-```
-
-### Expiration Policy
-
-Set expiration for temporary access:
-
-```json
-{
-  "name": "Contractor Access",
-  "expires_at": "2025-03-31T23:59:59Z"
-}
-```
-
-## Environment Variables
-
-For CI/CD and automation, use environment variables:
-
-```bash
-# GitHub Actions
-- name: Query Sibyl
-  env:
-    SIBYL_API_KEY: ${{ secrets.SIBYL_API_KEY }}
-  run: |
-    curl -H "Authorization: Bearer $SIBYL_API_KEY" \
-      http://localhost:3334/api/entities
-```
+Give each integration its own key, name it after the integration, and set `expires_days` when the
+need is temporary.
 
 ## Related
 
-- [auth-jwt.md](./auth-jwt.md) - JWT session authentication
+- [auth-jwt.md](./auth-jwt.md) - Sessions and sign-in
+- [auth-authorization.md](./auth-authorization.md) - Roles and access
 - [index.md](./index.md) - API overview

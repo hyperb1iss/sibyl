@@ -1,50 +1,51 @@
 # MCP Tool: logs
 
-Read recent server logs for debugging and development. The `logs` tool exposes the server's
-in-memory log ring buffer to authorized callers.
+Returns recent log entries from the Sibyl server, so an agent can debug the server without a shell
+on its host.
 
-## Overview
-
-`logs` returns recent entries from the server's ring buffer, letting an agent debug Sibyl behavior
-without direct access to the host. It is a developer-introspection tool.
-
-This tool requires the **OWNER** role (the super-admin equivalent). Callers without OWNER membership
-receive an authorization error.
+Only an organization **owner** can call it. To read the same entries as a person, run
+`sibyl logs tail`.
 
 ## Input Schema
 
 ```typescript
 interface LogsInput {
-  limit?: number; // Max entries to return, clamped 1-500 (default 50)
-  service?: string; // Filter by service name ("api", "worker")
-  level?: string; // Filter by log level ("debug", "info", "warning", "error")
+  limit?: number; // 1 to 500 entries, default 50
+  service?: string; // Part of Sibyl that wrote the entry, e.g. "api"
+  level?: string; // debug, info, warning, or error
 }
 ```
 
-The `limit` argument is clamped to the range 1-500 regardless of the value supplied. The ring buffer
-retains the most recent entries only; older entries are dropped as new ones arrive. Entries below
-the configured log level never reach the buffer, so `level: "debug"` returns entries only when the
-server runs with `SIBYL_LOG_LEVEL=DEBUG` (the `moon run dev` stack does by default).
+`level` matches exactly. Asking for `warning` does not include errors.
 
 ## Response Schema
 
-The tool returns a list of log entries, newest last.
+A list of entries, newest last:
 
 ```typescript
-type LogsResponse = LogEntry[];
-
 interface LogEntry {
-  timestamp: string; // ISO 8601 timestamp
-  service: string; // "api" or "worker"
-  level: string; // "debug", "info", "warning", "error"
-  event: string; // Log event name
-  context: Record<string, any>; // Structured log context fields
+  timestamp: string; // The server's local time, without a time zone
+  service: string;
+  level: string;
+  event: string; // What happened
+  context: Record<string, any>; // Details
 }
 ```
 
-## Usage Examples
+## What It Can See
 
-### Recent Entries
+The server keeps its last 1,000 entries in memory. A restart empties them, and older entries are
+only in the server's own log output.
+
+Each server process keeps its own entries, and you get those of the process that answers. By default
+background jobs run inside the server, so their entries are included, with service `api`. If your
+deployment runs a separate worker, read its logs on its host.
+
+Debug entries exist only when the server runs with `SIBYL_LOG_LEVEL=DEBUG`.
+
+## Examples
+
+The last 50 entries:
 
 ```json
 {
@@ -53,27 +54,7 @@ interface LogEntry {
 }
 ```
 
-Returns the last 50 entries.
-
-### More Entries
-
-```json
-{
-  "name": "logs",
-  "arguments": { "limit": 200 }
-}
-```
-
-### Worker Logs Only
-
-```json
-{
-  "name": "logs",
-  "arguments": { "service": "worker" }
-}
-```
-
-### Errors Only
+Recent errors:
 
 ```json
 {
@@ -82,34 +63,23 @@ Returns the last 50 entries.
 }
 ```
 
-### Worker Errors
+## Over REST
 
-```json
-{
-  "name": "logs",
-  "arguments": { "service": "worker", "level": "error" }
-}
-```
+`GET /api/logs` takes the same three parameters and returns the same list. `GET /api/logs/stats`
+says how full the buffer is. Both need a **server administrator**, which is a different role from
+organization owner. See [Authorization](./auth-authorization.md).
 
-## Notes
+The WebSocket at `/api/logs/stream` sends entries as they are written. It accepts an
+`Authorization: Bearer` header or the `sibyl_access_token` cookie, never a credential in the URL.
 
-- The buffer is in-memory and per-process. In a multi-process deployment, `logs` returns entries
-  from the process that handled the call.
-- Use `level: "error"` first when diagnosing a failure, then widen to `warning` or `info`.
-- The CLI `sibyl logs tail` command exposes the same buffer with streaming support
-  (`sibyl logs tail -f`).
-- The REST equivalent is `GET /api/logs`, with a WebSocket stream at `/api/logs/stream`. WebSocket
-  clients authenticate with an `Authorization: Bearer` header or the existing `sibyl_access_token`
-  cookie. Credentials are never accepted in the URL.
+## Errors
 
-## Error Handling
-
-| Error                                | Cause                      | Resolution                            |
-| ------------------------------------ | -------------------------- | ------------------------------------- |
-| `Organization context required`      | No org-scoped token        | Authenticate with an org-scoped token |
-| `OWNER role required for log access` | Caller is not an org OWNER | Use an OWNER credential               |
+| Message                              | What to do                                   |
+| ------------------------------------ | -------------------------------------------- |
+| `OWNER role required for log access` | Use the credentials of an organization owner |
+| `Organization context required`      | Sign in to an organization first             |
 
 ## Related
 
-- [mcp-manage.md](./mcp-manage.md) - Admin actions (`health`, `stats`)
-- [auth-authorization.md](./auth-authorization.md) - Roles and the OWNER role
+- [Monitoring](../deployment/monitoring.md) - Health checks, metrics, and logs in production
+- [auth-authorization.md](./auth-authorization.md) - Roles

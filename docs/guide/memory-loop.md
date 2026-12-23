@@ -5,27 +5,26 @@ description: Context, act, remember, reflect - the cycle Sibyl is built around
 
 # The Memory Loop 🔮
 
-Sibyl is built around a durable cycle that both humans and AI agents follow: **context, act,
-remember, reflect.** Every interface (CLI, MCP tools, hooks, and the web workspace) exists to
-support this loop. Learn it once and the rest of Sibyl falls into place.
+People and AI agents use Sibyl through the same four steps: **context, act, remember, reflect.** You
+load what is already known, do the work, save what you learned, and turn the session's notes into
+memories the next session can find.
 
 ```mermaid
 flowchart LR
-    R(["CONTEXT<br/>Pull working context"])
-    A(["ACT<br/>Do the work with context in hand"])
-    M(["REMEMBER<br/>Capture decisions and durable knowledge"])
-    RF(["REFLECT<br/>Distill raw notes into candidates"])
+    R(["CONTEXT<br/>Load what is already known"])
+    A(["ACT<br/>Do the work"])
+    M(["REMEMBER<br/>Save decisions and lessons"])
+    RF(["REFLECT<br/>Turn session notes into memories"])
     R --> A --> M --> RF
-    RF -.->|the next context is sharper| R
+    RF -.->|the next session starts here| R
 ```
 
-Every completed loop makes the graph smarter. The next context is sharper because the last remember
-and reflect fed it.
+The examples below use the CLI. The same steps exist as [MCP tools](./claude-code.md).
 
 ## Context
 
-`sibyl context` compiles a compact working context pack for a goal. It fuses semantic search, raw
-memory, and one-hop graph context into a result sized for an agent's prompt budget.
+`sibyl context` takes a goal and lists the memories that bear on it, with a short preview of each.
+It searches by meaning and by keyword. Read one in full with `sibyl show <id>`.
 
 ```bash
 # Load context for a goal
@@ -34,29 +33,19 @@ sibyl context "implement OAuth refresh"
 # Tell Sibyl what kind of work this is
 sibyl context "design the rate limiter" --intent plan
 
-# Control how deep retrieval goes
-sibyl context "why is login flaky" --intent debug --layer deep_search
+# Get the whole text, to paste into another agent's prompt
+sibyl context "why is login flaky" --full --budget 1500
 ```
 
-Key flags:
-
-| Flag        | Purpose                                                     |
-| ----------- | ----------------------------------------------------------- |
-| `--intent`  | `build`, `plan`, `review`, `debug`, `general`               |
-| `--layer`   | Context depth: `wake`, `recall`, `deep_search`              |
-| `--project` | Scope recall to a project                                   |
-| `--limit`   | Maximum context items (1-50, default 12)                    |
-| `--raw`     | Recall verbatim raw memories instead of synthesized context |
-| `--diary`   | Recall a private agent diary                                |
-| `--json`    | Full structured output                                      |
-
-The `--layer` flag trades latency for depth. `wake` is a fast session-start pull, `recall` is the
-everyday default, and `deep_search` runs a wider, slower scan for hard questions.
+The command reads one project: the one linked to the current directory, or the one you name with
+`--project`. With neither, it uses your context's default project, or stops if there is none. Link a
+repository once with `sibyl project link`, or pass `--all` to read every project you can access.
+[The `context` reference](../cli/memory.md#context) covers the rest.
 
 ## Act
 
-The middle of the loop is the work itself. Sibyl tracks it through tasks so progress survives the
-session:
+The middle of the loop is the work itself. Track it as a task so the next session can see where it
+stands:
 
 ```bash
 sibyl task start <task_id>
@@ -67,110 +56,105 @@ See [Task Management](./task-management.md) for the full lifecycle.
 
 ## Remember
 
-`sibyl remember` captures durable memory. Unlike a quick note, a remembered entry is typed and
-source-grounded, so later recall and synthesis can cite it.
+`sibyl remember` saves one memory: a title, a body, and a kind that says what sort of knowledge it
+is.
 
 ```bash
-# Remember a learning (default kind: episode)
-sibyl remember "Redis pool sizing" "Pool size must be >= concurrent requests"
+# The default kind is episode: something that happened or that you learned
+sibyl remember "Embedded Surreal is single-writer" "Fine for local dev, not for shared servers"
 
-# Remember a decision
+# A decision, with its reason
 sibyl remember "Chose SurrealDB" "One engine replaces three backends" --kind decision
 
-# Remember a plan or an idea
-sibyl remember "Q3 reflection rollout" "Phased per-org enablement" --kind plan
+# A plan
+sibyl remember "Q3 reflection rollout" "Enable one organization at a time" --kind plan
 ```
 
-Useful kinds for the loop are `decision`, `plan`, `idea`, `claim`, `episode`, and `session`. See
-[Entity Types](./entity-types.md) for the full set.
+The kinds are `episode`, `decision`, `procedure`, `error_pattern`, `rule`, `plan`, `idea`, `claim`,
+`artifact`, `session` and `note`. See [Entity Types](./entity-types.md) for what each one means.
 
-For a quick thought mid-task, a short title and the default `episode` kind are enough:
+`remember` returns as soon as the server accepts the memory, and indexing finishes in the
+background. Add `--wait-searchable` when the next command has to find it.
 
-```bash
-sibyl remember "Embedded Surreal is single-writer" "Fine for local dev, not for shared servers"
-```
+A memory is private to you unless you or the project's settings share it. See
+[Sharing Memory](../users/sharing-memory.md).
 
 ## Reflect
 
-`sibyl reflect` turns a pile of raw notes into structured memory candidates. Instead of remembering
-one thing at a time, you hand Sibyl a session's worth of notes and it extracts the durable pieces.
+`sibyl reflect` reads a session's worth of notes and extracts the parts worth keeping. Each
+extracted part is a **candidate**: a suggested memory that has not been saved yet.
 
 ```bash
-# Reflect notes piped from a file or scratchpad
+# Show the candidates without saving them
 cat session-notes.md | sibyl reflect
 
-# Reflect and persist the candidates into the graph
+# Save the candidates as memories
 sibyl reflect --persist < session-notes.md
 
-# Persist into the review queue instead of promoting directly
+# Save them to the review queue, for someone to check first
 sibyl reflect --persist --review < session-notes.md
 ```
 
-`--review` routes the extracted candidates to a queue for inspection before they land as graph
-entities. Without `--review`, `--persist` promotes them directly.
-
 ## The Reflection Dream-Cycle 🌙
 
-Reflection also runs on its own. The dream-cycle is an org-scoped maintenance job that drains
-pending reflection candidates through automatic review, applies lifecycle findings, and records
-inspectable run receipts.
+The server also reflects on its own. Every night at 03:30 server time, a job called the dream cycle
+works through each organization's pending candidates. It saves those that pass automatic review,
+archives those it cannot support, and leaves the rest in the queue. It records a receipt for every
+decision.
+
+You can also start this work yourself. `drain` reviews the pending candidates; `dream` runs the
+whole nightly job and needs an organization owner or admin. Both change nothing until you add
+`--apply`:
 
 ```bash
-# Drain pending candidates through automatic review now
-sibyl admin memory review drain
+sibyl admin memory review drain            # preview the review
+sibyl admin memory review drain --apply    # review them now
 
-# Queue the nightly dream-cycle maintenance job
-sibyl admin memory review dream
+sibyl admin memory review dream            # queue a dry run of the whole job
+sibyl admin memory review dream --apply    # queue a real run
 
-# Inspect dream-cycle runs and their decision receipts
-sibyl admin memory review status
+sibyl admin memory review status           # past runs and their receipts
 ```
-
-The dream-cycle keeps the graph from accumulating unreviewed noise. Candidates that pass review
-become durable memory; the rest are surfaced for a human or owner agent to triage. Run receipts make
-every automatic decision auditable.
 
 ## Inspecting Memory
 
-Memory is auditable end to end. These commands trace where a memory came from and how it was
-reviewed:
+These commands show where a memory came from and what happened to it:
 
 ```bash
-sibyl admin memory audit              # Inspect memory audit receipts
-sibyl admin memory inspect <source>   # Inspect a memory source and its audit trail
-sibyl admin memory promote <candidate> --preview  # Preview candidate promotion
-sibyl archive                   # Browse archived raw quick captures
+sibyl correct <id>                       # its revisions, corrections and sources
+sibyl context "<words>" --raw            # the original text, as it was captured
+sibyl admin memory promote <candidate>   # what promoting a candidate would do
+sibyl admin memory audit                 # who read, saved or changed what
 ```
 
 ## Offline Writes
 
-When the server is unreachable, loop writes are buffered locally instead of lost. The buffer is
-encrypted and keyed for idempotent replay:
+When the CLI cannot reach the server, it keeps your writes in a local queue and sends them later.
 
 ```bash
-sibyl pending-writes list       # List buffered writes (payload bodies hidden)
-sibyl pending-writes flush      # Replay buffered writes when back online
-sibyl pending-writes discard    # Drop buffered writes without replaying
+sibyl pending-writes list            # what is queued, without the contents
+sibyl pending-writes retry           # send the queue now
+sibyl pending-writes discard <id>    # drop a queued write without sending it
 ```
+
+Queued writes are plain JSON files under `~/.config/sibyl/pending_writes`. They are not encrypted;
+file permissions limit them to your user account. See
+[`sibyl pending-writes`](../cli/pending-writes.md).
 
 ## The Loop in Other Surfaces
 
-The same loop runs everywhere:
+- **MCP tools:** `context`, `remember` and `reflect` match the CLI commands. See
+  [Agents & MCP](./claude-code.md).
+- **Claude Code hook:** when a session starts or resumes, the SessionStart hook prints the linked
+  project's active tasks and a few related memories. See [Skills & Hooks](./skills.md).
+- **Web app:** the [memory workspace](./memory-workspace.md) shows captures, imports, and synthesis.
 
-- **MCP tools:** `context` recalls, `remember` captures, `reflect` distills. See
-  [Claude Code Integration](./claude-code.md).
-- **Hooks:** the SessionStart hook performs a wake-layer recall automatically. See
-  [Skills & Hooks](./skills.md).
-- **Web UI:** the [memory workspace](./memory-workspace.md) shows captures, imports, and synthesis
-  for human oversight.
-
-Memory also grows from bulk feeds outside the per-entry loop: transcript ingestion
-(`sibyl ingest claude-code`/`codex`) replays past sessions, and document collections (`sibyl docs`)
-import reference material.
+You can also add knowledge in bulk: `sibyl ingest claude-code` and `sibyl ingest codex` import past
+agent transcripts, and [`sibyl docs`](../cli/sources.md#docs) imports reference documents.
 
 ## Next Steps
 
-- [Capturing Knowledge](./capturing-knowledge.md) - Quality patterns for remember
-- [Memory Workspace](./memory-workspace.md) - The web surface for the loop
-- [Synthesis](./synthesis.md) - Draft verified documents from remembered memory
-- [Task Management](./task-management.md) - The act phase in detail
+- [Capturing Knowledge](./capturing-knowledge.md): how to write a memory that is useful later
+- [Task Management](./task-management.md): the act step in detail
+- [Synthesis](./synthesis.md): draft verified documents from memory
+- [Memory Workspace](./memory-workspace.md): the loop in the web app

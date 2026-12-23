@@ -1,7 +1,11 @@
 # hyperb1iss.sibyl
 
 Ansible collection for deploying Sibyl on a single host. It carries one role, `sibyl`, which
-installs Docker, renders the compose stack and its environment, and runs it under a systemd unit.
+installs Docker, sets up a firewall, writes the Compose stack and its environment, and runs it under
+a systemd unit.
+
+**Before the first run,** connect the server to Tailscale and check that SSH works on its Tailscale
+address. The role's firewall allows SSH only on that interface by default.
 
 Install it straight from this repository, pinned to a release tag:
 
@@ -17,7 +21,9 @@ collections:
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Then apply `hyperb1iss.sibyl.sibyl` from a play. The tag decides both the role and the image
-versions it deploys, so upgrading is a one-line bump of `version`. The
-[single-host deployment guide](../../docs/deployment/ansible.md) covers variables, secrets, and
-operations.
+Then apply the role `hyperb1iss.sibyl.sibyl` from a playbook. The
+[single-host deployment guide](../../docs/deployment/ansible.md) covers the variables, the secrets
+it needs, and operations.
+
+The tag decides both the role and the image versions it deploys. To upgrade, change `version` and
+install again with `--force`.

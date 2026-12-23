@@ -1,11 +1,21 @@
 # Docker Compose Deployment
 
-Local development using Docker Compose for database services with the Python/Node applications
-running natively.
+Sibyl has four ways to run on Docker Compose. Pick the one that matches what you are doing:
+
+| You want to                                | Use                                                                | Sibyl runs                                |
+| ------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------- |
+| Try Sibyl on one machine                   | [`docker-compose.quickstart.yml`](#quickstart-compose-zero-config) | From published images                     |
+| Host it on one machine, managed by the CLI | [`sibyl docker init`](#managed-by-the-cli)                         | From published images                     |
+| Host it from a checkout you build yourself | [`docker-compose.prod.yml`](#full-stack-compose)                   | From images built on the machine          |
+| Work on Sibyl's code                       | [`docker-compose.yml`](#architecture)                              | Natively; Compose runs only the databases |
+
+For a server other people use, also read [Installing Sibyl](../admin/installing.md) and the
+[Ansible](./ansible.md) page, which sets up the same stack with TLS.
 
 ## Architecture
 
-Docker Compose runs the database services while applications run natively for hot reload:
+For work on Sibyl's code, Docker Compose runs the databases and the applications run natively, so
+they reload when you edit them:
 
 ```
 +------------------+     +------------------+
@@ -17,7 +27,7 @@ Docker Compose runs the database services while applications run natively for ho
 +------------------+     +------------------+
 ```
 
-`Redis` is opt-in for distributed or multi-process dev. The default local path only needs SurrealDB.
+Redis is optional. You need it only to run jobs in a separate worker process.
 
 ## Prerequisites
 
@@ -29,63 +39,53 @@ Docker Compose runs the database services while applications run natively for ho
 ## Quick Start
 
 ```bash
-# 1. Start database services
-docker compose --env-file /dev/null up -d surrealdb
+# 1. Install dependencies
+uv sync                           # Python packages
+(cd apps/web && pnpm install)     # Frontend packages
 
-# 2. Install dependencies
-uv sync                         # Python packages
-cd apps/web && pnpm install     # Frontend packages
-
-# 3. Configure your shell
+# 2. Configure your shell
 export SIBYL_OPENAI_API_KEY=sk-...
-# SIBYL_JWT_SECRET is auto-generated in dev.
+# SIBYL_JWT_SECRET is generated for you in development.
 
-# 4. Start all services
+# 3. Start SurrealDB, the API, and the web app
 moon run dev
 ```
 
-For Redis-backed coordination, opt into the `redis` profile explicitly:
+To start only the databases, with Redis:
 
 ```bash
 docker compose --env-file /dev/null --profile redis up -d surrealdb redis
-SIBYL_COORDINATION_BACKEND=redis moon run dev
 ```
 
 ## Service Definitions
 
 The root [`docker-compose.yml`](https://github.com/hyperb1iss/sibyl/blob/main/docker-compose.yml)
-defines a Surreal-first local stack plus opt-in `redis` and `eval` profiles. It runs only the data
-services; the API and web apps run natively for hot reload. Start from that file rather than a copy
-of its parts: its `surreal-init` one-shot carries the store guard described below, and a SurrealDB
+defines SurrealDB, with optional `redis` and `eval` profiles. Start from that file rather than a
+copy of its parts: its `surreal-init` container runs the checks described below, and a SurrealDB
 service started without it can open existing data as an empty database.
 
 - `surreal-init` checks the image and store path, then hands the data directory to uid 65532.
   `surrealdb` starts only after it exits cleanly.
 - `surrealdb` runs `${SIBYL_SURREAL_IMAGE:-surrealdb/surrealdb:v4.0.1}` on
   `${SIBYL_SURREAL_PATH:-surrealkv:///data/sibyl.db}`, published on `${SIBYL_SURREAL_PORT:-8000}`,
-  with its data in `${SURREAL_DATA_DIR:-./.moon/cache/surreal-dev}` and the value log off.
-- `surrealdb-eval` (the `eval` profile) runs the same pinned image behind its own guarded init, on
+  with its data in `${SURREAL_DATA_DIR:-./.moon/cache/surreal-dev}`.
+- `surrealdb-eval` (the `eval` profile) is a separate database for benchmark runs, on
   `127.0.0.1:8018`, with data under `${SIBYL_RELEASE_ROOT:-./.moon/cache/surreal-eval}`.
 - `redis` (the `redis` profile) runs Valkey 8 on `${SIBYL_REDIS_PORT:-6381}` without persistence.
 
-The default image is pinned to SurrealDB server `v4.0.1` for reproducible local and CI behavior, and
-it stores data with SurrealKV. Override `SIBYL_SURREAL_IMAGE` when rehearsing a newer server patch.
-The root compose stores SurrealDB data in a bind mount under `.moon/cache/surreal-dev` so it
-survives container churn and is easy to inspect.
+The data lives in a bind mount under `.moon/cache/surreal-dev`, so it survives when the containers
+are recreated and is easy to inspect. The SurrealDB image runs as uid and gid 65532, and
+`surreal-init` hands the directory to that user before the server starts. On Linux this means a
+plain `docker compose up` works with a directory your own user created.
 
-The SurrealDB image runs as uid and gid 65532, and a bind-mounted directory keeps its host owner, so
-the `surreal-init` one-shot hands the directory to 65532 before the server starts. A plain
-`docker compose up` therefore works on Linux with a directory your own user created.
+**Data from SurrealDB 3.x:** SurrealDB 4.0 refuses it until it is converted, and the conversion is
+one-way. Follow the [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md). To stay on 3.x for now, set
+both `SIBYL_SURREAL_IMAGE` to the 3.x image and `SIBYL_SURREAL_PATH=rocksdb:///data/sibyl.db`. Never
+set only one: a 3.x server opened with `surrealkv://` serves an empty database beside your data.
 
-A data directory a SurrealDB 3.x server wrote is refused by 4.0 until it is converted, and the
-conversion is one-way. Follow the [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md) runbook, which
-starts the server once with `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true` in the shell. To stay on a
-3.x server for now, set both `SIBYL_SURREAL_IMAGE` and
-`SIBYL_SURREAL_PATH=rocksdb:///data/sibyl.db`: a 3.x server opened with `surrealkv://` serves an
-empty database beside the data. The `surreal-init` one-shot checks the image and path before every
-start and stops with the reason instead of starting a pairing that would open the data wrong. The
-image must name its version, the path must be absolute, 3.x runs only on `rocksdb://` and 4.x only
-on `surrealkv://`; then the store in the directory has to be one that server opens.
+`surreal-init` checks the image, the path, and the store before every start, and stops with the
+reason instead of opening the data wrong. The [Compose section](./surrealdb-4-upgrade.md#compose) of
+the upgrade page lists what it refuses.
 
 ## Port Mappings
 
@@ -94,18 +94,18 @@ on `surrealkv://`; then the store in the directory has to be one that server ope
 | SurrealDB | 8000      | 8000           | Default local graph runtime   |
 | Redis     | 6381      | 6379           | Optional coordination backend |
 
-Ports are offset from defaults to avoid conflicts with local services.
+Redis uses 6381 on the host so that it does not collide with a Redis you already run.
 
 ## Moonrepo Commands
 
 ```bash
-# Start databases only
+# Start SurrealDB only
 moon run docker-up
 
 # Stop databases
 moon run docker-down
 
-# Start recommended Surreal local-dev stack
+# Start SurrealDB, the API with in-process jobs, and the web app
 moon run dev
 
 # Start API only with in-process jobs (no frontend)
@@ -123,154 +123,138 @@ moon run stop
 
 ## Full Stack Compose
 
-For a complete containerized deployment (backend + frontend + databases), use
-`docker-compose.prod.yml`:
+`docker-compose.prod.yml` builds and runs everything in containers: the API (`backend`), the web app
+(`frontend`), SurrealDB, and optionally Redis with a separate `worker`.
+
+::: warning The frontend does not build as shipped
+
+The `frontend` service builds from `./apps/web`, but its Dockerfile needs the repository root, so
+the build stops at the first `COPY`. The image also sends browser requests to a host named `api`,
+while this file names the service `backend`. Until the file is fixed, add this second file next to
+it:
+
+```yaml
+# docker-compose.prod.fix.yml
+services:
+  backend:
+    networks:
+      default:
+        aliases: [api]
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+```
+
+:::
 
 ```bash
-# Copy the production env-file example outside the repo
+# 1. Copy the example settings outside the repository
+mkdir -p ~/.sibyl
 cp .env.example ~/.sibyl/prod.env
+chmod 600 ~/.sibyl/prod.env
 
-# Edit ~/.sibyl/prod.env with required secrets:
-#   SIBYL_JWT_SECRET=<generate with: openssl rand -hex 32>
+# 2. Edit ~/.sibyl/prod.env. All of these are required:
+#   SIBYL_JWT_SECRET=<openssl rand -hex 32>
+#   SIBYL_SURREAL_USERNAME=<a name for the database root user>
+#   SIBYL_SURREAL_PASSWORD=<openssl rand -hex 32>
 #   SIBYL_OPENAI_API_KEY=sk-...
 #   SIBYL_ANTHROPIC_API_KEY=sk-ant-...
 
-# Start the repo production compose directly
-docker compose --env-file ~/.sibyl/prod.env -f docker-compose.prod.yml up -d
+# 3. Start
+docker compose --env-file ~/.sibyl/prod.env \
+  -f docker-compose.prod.yml -f docker-compose.prod.fix.yml up -d
+```
 
-# Or generate ~/.sibyl/docker/.env and a pinned compose file
-sibyl docker init
+What to know before you use it:
 
-# Optional: run a separate worker with Redis/Valkey coordination
-sibyl docker init --force --with-worker
+- **Password sign-in is off** unless `SIBYL_LOCAL_AUTH_ENABLED=true`. `.env.example` sets it.
+- **Only the variables the file names reach the containers.** `SIBYL_PUBLIC_URL`,
+  `SIBYL_FRONTEND_URL`, `SIBYL_OIDC`, the mail settings, and `SIBYL_METRICS_SCRAPE_TOKEN` are not
+  among them. Add those you need to the `environment` block of `backend`, and of `worker` if you run
+  it.
+- **Anthropic is the language model.** The file sets the provider and model itself, so another
+  provider means editing the file.
+- **SurrealDB's port is published** on every interface of the host, on
+  `${SIBYL_SURREAL_PORT:-8000}`, and so is the API on 3334. Block both in your firewall or remove
+  the `ports` entries if only a reverse proxy should reach Sibyl.
+- **Data** is in the `surreal_data` volume. Backups, the settings key, and other server files are in
+  `validation_receipts`. Compose puts the project name in front of both. Keep them together.
 
-# Or run the repo production compose with its worker: the backend and worker
-# then share the redis service for jobs, locks, events and rate limits
+### Separate worker
+
+Jobs run inside the backend by default. To run them in the `worker` container instead, set the
+coordination backend and start the `redis` profile:
+
+```bash
 SIBYL_COORDINATION_BACKEND=redis docker compose --env-file ~/.sibyl/prod.env \
-  -f docker-compose.prod.yml --profile redis up -d
+  -f docker-compose.prod.yml -f docker-compose.prod.fix.yml --profile redis up -d
+```
 
-# Start, follow logs, and stop
+Set both together. A worker without Redis coordination exits with an error, because the backend
+would run every job itself. Use `local` or `redis` in this file, never `auto`: the file always sets
+a Redis address, so `auto` picks `redis` even when no Redis runs.
+
+The worker's health check, `sibyld worker --check`, passes while any worker is reporting to Redis.
+With several workers it does not tell you which one.
+
+### Behind a reverse proxy
+
+Set `SIBYL_FORWARDED_ALLOW_IPS` to the proxy's own address, so sign-in rate limits count per client
+address instead of counting the proxy as one client. Run the proxy as a container on the same
+network and stop publishing port 3334. The
+[trusted proxy reference](./environment.md#trusted-proxies) explains why a Docker bridge range is
+never safe to list.
+
+The browser connects to `NEXT_PUBLIC_API_URL` for live updates only, and this file takes it from
+`SIBYL_SERVER_URL`. `SIBYL_API_URL` is the address the web server itself uses inside the network.
+
+### Amazon Bedrock
+
+Bedrock takes its Region, inference scope, API choice, and optional API key only from the
+environment; the settings page has no field for them. AWS credentials come from the standard AWS
+chain: environment keys, a shared profile (`SIBYL_BEDROCK_PROFILE` or `AWS_PROFILE`), AWS SSO, or an
+instance role. Each container reads these for itself, so add the
+[Bedrock variables](./environment.md#amazon-bedrock) and the credentials to the API container and to
+the worker if you run one. The [Helm chart](./helm-chart.md#amazon-bedrock) shares them for you.
+
+## Managed by the CLI
+
+`sibyl docker` writes a Compose file and an env file with generated secrets to `~/.sibyl/docker`,
+and runs the published images. Ports are published on `127.0.0.1` only.
+
+```bash
+sibyl docker init          # add --with-worker for a separate worker with Valkey
 sibyl docker up
 sibyl docker logs
 sibyl docker down
 ```
 
-The backend and worker read the same `SIBYL_COORDINATION_BACKEND`, defaulting to `local`. Set it to
-`redis` whenever the `redis` profile runs: a worker left on `local` exits with an error instead of
-idling while the backend runs every job itself. Use `local` or `redis` in these files rather than
-`auto`, because the compose files always set the Redis address and `auto` would resolve to `redis`.
-The worker's healthcheck runs `sibyld worker --check`, which passes while a worker heartbeat is live
-in Valkey (the heartbeat belongs to the queue, so with several workers it shows that one is live,
-not which). `sibyl docker upgrade` brings an older `--with-worker` bundle up to the same wiring and
-moves its settings key into the bundle's `.env`, keeping the key the API container generated,
-whether that container is running or stopped. If a key exists but cannot be read, the upgrade stops
-without changing anything.
+Open `http://localhost:3337` and create the first account. An admin enters the provider keys in the
+setup wizard or later in the AI settings; the generated files hold none.
 
-The repo's `docker-compose.prod.yml` refuses to start without both `SIBYL_OPENAI_API_KEY` and
-`SIBYL_ANTHROPIC_API_KEY`, and it pins Anthropic as the language model, so switching providers there
-means editing the file. The bundle `sibyl docker init` generates sets no provider keys: an admin
-enters keys and picks providers in the setup wizard and the admin AI settings.
+::: danger Do not run `init --force` on an installation with data
 
-Amazon Bedrock takes its settings (the Region, inference scope, API choice, and an optional Bedrock
-API key) only from the environment; the settings UI has no field for them. AWS credentials resolve
-through the standard AWS credential chain instead: environment keys, a shared profile
-(`SIBYL_BEDROCK_PROFILE` or `AWS_PROFILE`), SSO, or an instance role. Every process that calls a
-model reads these for itself, and a worker container has its own `environment` block, so on either
-stack add the [Bedrock variables](./environment.md#amazon-bedrock) and credential access to the API
-container and to every enabled worker. The [Helm chart](./helm-chart.md#amazon-bedrock) shares them
-across pods for you.
+`--force` writes a new SurrealDB password, signing secret, and settings key, but the `sibyl_surreal`
+volume keeps the old password. Sibyl then cannot open its database, and provider keys saved in the
+web app cannot be decrypted. Decide on `--with-worker` before the first start. If you must run
+`--force` later, save `~/.sibyl/docker/.env` first and put it back afterwards.
 
-### Production Compose Services
+:::
 
-```yaml
-services:
-  backend:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    ports:
-      - "3334:3334"
-    environment:
-      SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
-      SIBYL_JWT_SECRET: ${SIBYL_JWT_SECRET}
-      SIBYL_OPENAI_API_KEY: ${SIBYL_OPENAI_API_KEY}
-    depends_on:
-      surrealdb:
-        condition: service_healthy
+**Backups:** the generated file has no volume for backup archives, so they are lost when the API
+container is recreated, for example by an upgrade. Mount one at `/home/sibyl/.sibyl`, or download
+each archive. With `--with-worker`, scheduled backups are off until the API and the worker share a
+directory named in `SIBYL_BACKUP_DIR`. See [Backup and Restore](../admin/backup-restore.md).
 
-  worker:
-    profiles: ["redis"]
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    command: ["sibyld", "worker"]
-    environment:
-      SIBYL_COORDINATION_BACKEND: redis
-      SIBYL_REDIS_HOST: redis
-      SIBYL_REDIS_PORT: 6379
-      SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
-      SIBYL_JWT_SECRET: ${SIBYL_JWT_SECRET}
-      SIBYL_OPENAI_API_KEY: ${SIBYL_OPENAI_API_KEY}
-    depends_on:
-      surrealdb:
-        condition: service_healthy
-      redis:
-        condition: service_started
-
-  redis:
-    profiles: ["redis"]
-    image: valkey/valkey:8-alpine
-    ports:
-      - "6381:6379"
-
-  frontend:
-    build:
-      context: ./apps/web
-      dockerfile: Dockerfile
-    ports:
-      - "3337:3337"
-    environment:
-      NEXT_PUBLIC_API_URL: ${SIBYL_SERVER_URL:-http://localhost:3334}
-      SIBYL_API_URL: http://backend:3334/api
-    depends_on:
-      backend:
-        condition: service_healthy
-
-  surrealdb:
-    image: ${SIBYL_SURREAL_IMAGE:-surrealdb/surrealdb:v4.0.1}
-    ports:
-      - "${SIBYL_SURREAL_PORT:-8000}:8000"
-    volumes:
-      - surreal_data:/data
-    environment:
-      - SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X
-      - SURREAL_SURREALKV_ENABLE_VLOG=false
-    healthcheck:
-      test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://localhost:8000"]
-      start_period: 10m
-
-volumes:
-  surreal_data:
-```
-
-Behind nginx, Caddy, or another reverse proxy, set `SIBYL_FORWARDED_ALLOW_IPS` to the proxy's own
-address so logins rate-limit per user instead of per proxy. Run the proxy as a container on the same
-network and stop publishing port 3334; the
-[trusted proxy reference](./environment.md#trusted-proxies) explains why a Docker bridge range is
-never safe to list.
-
-The production compose persists SurrealDB to a named Docker volume (`surreal_data`) rather than a
-bind mount, and its `surreal-init` one-shot hands the volume to the image's 65532 user. The
-healthcheck's ten-minute `start_period` covers the one start that converts a 3.x store, when nothing
-listens on the port; see the [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md).
-`NEXT_PUBLIC_API_URL` is the browser-facing API URL; `SIBYL_API_URL` is the in-network URL the
-Next.js server uses for SSR fetches.
+**Bundles from before 1.5** with a worker: `sibyl docker upgrade` corrects the Redis address and
+moves the settings key from the API container into `.env`. If a key exists but cannot be read, the
+upgrade stops and changes nothing.
 
 ## Quickstart Compose (Zero-Config)
 
-For individual developers who want a running stack in minutes using pre-built images, use
-`docker-compose.quickstart.yml`. No `.env` file is required; API keys are entered through the web UI
-during onboarding and stored encrypted in the database.
+To try Sibyl on one machine with published images, use `docker-compose.quickstart.yml`. It needs no
+env file. You enter the API keys in the web app, which stores them encrypted in the database.
 
 ```bash
 # Start with pre-built images from ghcr.io
@@ -286,38 +270,34 @@ docker compose --env-file /dev/null \
 
 Differences from the production compose:
 
-- Pulls `ghcr.io/hyperb1iss/sibyl-api` and `sibyl-web` images instead of building locally
-- `SIBYL_JWT_SECRET` and `SIBYL_SETTINGS_KEY` auto-generate when unset (persisted in the
-  `sibyl_secrets` volume mounted at `/home/sibyl/.sibyl`). The `secrets-init` service writes the
-  settings key once, before the api and worker start, because a process on Redis coordination never
-  generates its own: it reads that shared key, or `SIBYL_SETTINGS_KEY`, and refuses to start with
-  neither
-- Runs with `SIBYL_ENVIRONMENT=development` and a `sibyl_quickstart` default Surreal password
-- The backend service is named `api` and the frontend `web`
+- It pulls the published `sibyl-api` and `sibyl-web` images instead of building.
+- `SIBYL_JWT_SECRET` and `SIBYL_SETTINGS_KEY` are generated when you do not set them, and kept in
+  the `sibyl_secrets` volume. The `secrets-init` container writes the settings key before the API
+  and worker start, because both must use the same one.
+- It runs with `SIBYL_ENVIRONMENT=development` and a default SurrealDB password, `sibyl_quickstart`,
+  and publishes its ports on every interface. Do not expose it to a network you do not trust.
+- The backend service is named `api` and the frontend `web`.
 
-When upgrading from a pre-1.0 RC quickstart compose file by hand, keep the `secrets-init` service
-from the current compose file. It chowns the persisted `/home/sibyl/.sibyl` volume to the current
-API service UID (`10001`) so older `1000:1000` volumes stay writable after the image upgrade. If you
-intentionally pin an older API image, set `SIBYL_API_UID=1000` and `SIBYL_API_GID=1000` while that
-older image is running.
+**Upgrading a file from before 1.0 by hand:** keep the `secrets-init` service from the current file.
+It gives the `sibyl_secrets` volume to the user the API runs as (uid `10001`; older images used
+`1000`). To run an older API image on purpose, set `SIBYL_API_UID=1000` and `SIBYL_API_GID=1000`
+while you do.
 
 ## Volume Persistence
 
-The root local-dev compose persists SurrealDB data in the bind mount configured by
-`SURREAL_DATA_DIR`, defaulting to `.moon/cache/surreal-dev`.
+| Setup                           | SurrealDB data                                           |
+| ------------------------------- | -------------------------------------------------------- |
+| `docker-compose.yml`            | `SURREAL_DATA_DIR`, by default `.moon/cache/surreal-dev` |
+| `docker-compose.prod.yml`       | Volume `<project>_surreal_data`                          |
+| `docker-compose.quickstart.yml` | Volume `sibyl_surreal`                                   |
+| `sibyl docker` and `sibyl up`   | Volume `sibyl_surreal`                                   |
+
+The quickstart file and the CLI share one volume name, so do not run both on one machine.
+
+To delete the data of a `sibyl docker` installation for good:
 
 ```bash
-# Inspect the default local Surreal data directory
-ls .moon/cache/surreal-dev
-```
-
-The production and quickstart compose files persist SurrealDB to named Docker volumes
-(`surreal_data` and `sibyl_surreal`):
-
-```bash
-docker volume ls | grep sibyl
-
-# Remove volumes (DESTROYS DATA)
+# DESTROYS ALL DATA
 sibyl docker down --volumes
 ```
 
@@ -357,9 +337,19 @@ lsof -i :6381
 docker compose --env-file /dev/null logs surrealdb
 docker compose --env-file /dev/null logs redis
 
-# Restart with clean state
-docker compose --env-file /dev/null down -v
+# Try again
 docker compose --env-file /dev/null up -d surrealdb
+```
+
+If `surrealdb` never starts, read `docker compose --env-file /dev/null logs surreal-init`. It names
+the reason when it refuses the image, the path, or the data.
+
+To start over with an empty development database, stop the services and move the data directory
+aside. `docker compose down -v` does not clear it, because it is a bind mount:
+
+```bash
+moon run stop
+mv .moon/cache/surreal-dev .moon/cache/surreal-dev.old
 ```
 
 ### Connection Refused

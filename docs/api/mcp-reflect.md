@@ -1,44 +1,42 @@
 # MCP Tool: reflect
 
-Reflect raw notes into reviewable durable memory candidates. Use `reflect` after planning, ideation,
-debugging, or building sessions to extract structured memory from unstructured notes.
+Splits a block of session notes into proposed memories, and saves them if you ask.
 
 ## Overview
 
-Where [`remember`](./mcp-remember.md) captures a single piece of memory you already know you want to
-keep, `reflect` takes a block of raw session notes and extracts multiple memory candidates from it:
-decisions, plans, ideas, claims, artifacts, procedures, and session checkpoints. Each candidate
-carries a confidence score and a reason.
+Use [`remember`](./mcp-remember.md) when you know the one thing you want to keep. Use `reflect` at
+the end of a session, when your notes hold several.
 
-By default `reflect` only extracts and returns candidates. Use the persistence flags to write them
-back into Sibyl.
+`reflect` divides the notes into sentences and points, and sorts each one by the words in it:
+"decided" makes a decision, "maybe" makes an idea, a file name makes an artifact. No language model
+reads the notes, so write plainly, one point at a time. Lines it does not recognize are left out. If
+it recognizes none, it proposes the notes as a single `session`.
+
+By default nothing is saved. You get the proposals back to look at.
 
 ## Input Schema
 
 ```typescript
 interface ReflectInput {
-  // Required
-  content: string; // Raw session notes to reflect on
+  content: string; // Your notes
 
-  // Source
-  source_title?: string; // Title for the reflection source (default "Session reflection")
-  intent?: ContextIntent; // Goal mode (default "general")
-  domain?: string; // Domain/category
-  project?: string; // Project ID (sets project memory scope)
+  source_title?: string; // Default "Session reflection"
+  intent?: ContextIntent; // Recorded with the proposals. Default "general"
+  domain?: string; // Subject area
+  project?: string; // Project ID. Required when persist is true
 
-  // Linking
-  related_to?: string[]; // Entity IDs to link
-  task_ids?: string[]; // Task IDs for exact task context
-  active_task?: boolean; // Link persisted output to the active doing task (default true)
-  cited_ids?: string[]; // Context/search IDs that materially informed the reflection
+  // Links
+  related_to?: string[];
+  task_ids?: string[];
+  active_task?: boolean; // Link to the task in progress (default true)
+  cited_ids?: string[]; // Memories that helped you in this session
 
-  // Persistence
-  persist?: boolean; // Write candidates back into Sibyl (default false)
-  persist_source?: boolean; // Persist the raw reflection source (default true)
-  persist_review?: boolean; // Store candidates in the raw review queue (default false)
+  // Saving
+  persist?: boolean; // Default false
+  persist_source?: boolean; // Also save the notes themselves (default true)
+  persist_review?: boolean; // Save as proposals waiting for review (default false)
 
-  // Limits
-  limit?: number; // Max candidates to extract (default 12)
+  limit?: number; // 1 to 25 proposals, default 12
 }
 ```
 
@@ -48,58 +46,60 @@ interface ReflectInput {
 build, plan, ideate, research, debug, decide, learn, general
 ```
 
-Intent guides which kinds of candidates the extractor emphasizes. Note that `review` is accepted by
-the REST endpoint and the CLI but is not an MCP intent; the MCP tool rejects it.
+The intent is stored with each proposal. It does not change what is extracted.
 
 ## Persistence Modes
 
-The persistence flags control what happens to the extracted candidates:
+| `persist` | `persist_review` | What happens                                                                                    |
+| --------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `false`   | either           | Nothing is saved                                                                                |
+| `true`    | `false`          | Each proposal becomes a memory, and search can find it                                          |
+| `true`    | `true`           | Proposals wait in the review queue until someone, or the scheduled reflection job, accepts them |
 
-| `persist` | `persist_review` | Outcome                                                   |
-| --------- | ---------------- | --------------------------------------------------------- |
-| `false`   | any              | Extract and return candidates only, no writes             |
-| `true`    | `false`          | Promote candidates into the knowledge graph               |
-| `true`    | `true`           | Store candidates in the raw review queue for later review |
+When `persist` is true, `persist_source` also saves your notes, and each memory names them as its
+source.
 
-`persist_source` (default `true`) controls whether the raw reflection source itself is stored as a
-provenance record. The review queue feeds the reflection dream-cycle, where candidates are reviewed
-and promoted automatically or by an operator.
+Saved memories follow the project's default memory scope, as they do for
+[`remember`](./mcp-remember.md#memory-scope).
+
+`cited_ids` records that those memories were useful, even when `persist` is false. Sibyl uses this
+when it ranks memories later.
 
 ## Active Task Linking
 
-With `persist=true` and a `project`, and `active_task=true` (default), `reflect` links persisted
-output to the single task in `doing` status for that project when exactly one exists. Supply
-`task_ids` for explicit linkage.
+With `persist` and `active_task` on, saved memories are linked to the project's task in `doing`
+status, if there is exactly one. Use `task_ids` to name tasks yourself.
 
 ## Response Schema
 
 ```typescript
 interface ReflectResponse {
   source_title: string;
-  source_id: string | null; // Raw reflection source ID (when persisted)
+  source_id: string | null; // The saved notes, when persist_source applied
   intent: string;
   domain: string | null;
   project: string | null;
   candidates: ReflectionCandidate[];
   total_candidates: number;
-  persisted_count: number; // Candidates written back (0 unless persist=true)
+  persisted_count: number; // How many were saved
+  citation_usage?: object; // Present when you sent cited_ids
   usage_hint: string;
-  markdown: string; // Rendered Markdown view of the reflection
+  markdown: string; // The same result as readable text
 }
 
 interface ReflectionCandidate {
-  kind: string; // decision, plan, idea, claim, artifact, procedure, session
+  kind: string; // decision, task, plan, idea, claim, procedure, artifact, or session
   title: string;
   content: string;
-  reason: string; // Why this candidate was extracted
-  confidence: number; // 0-1
+  reason: string; // Why it was extracted
+  confidence: number; // 0 to 1, fixed for each kind of match
   tags: string[];
   metadata: Record<string, any>;
   raw_source_ids: string[];
   suggested_memory_scope: string | null;
   suggested_scope_key: string | null;
   review_state: string; // pending, promoted, ...
-  persisted_id: string | null; // Set when the candidate was written back
+  persisted_id: string | null; // The saved memory
   claim_records: ClaimRecord[];
   reflection_findings: ReflectionFinding[];
   relationship_records: ReflectionRelationshipRecord[];
@@ -107,78 +107,64 @@ interface ReflectionCandidate {
 }
 ```
 
+If you may not write in the target scope, the proposals still come back, with `persisted_count: 0`
+and the reason in each one's `metadata`.
+
 ## Usage Examples
 
-### Extract Candidates Without Persisting
+### See What Would Be Saved
 
 ```json
 {
   "name": "reflect",
   "arguments": {
-    "content": "Spent the session debugging the crawler. Found that imports stall when the source has more than 5000 documents. Decided to add resumable jobs. Also noticed the adapter contract should expose a progress callback.",
+    "content": "Imports stall because the source has more than 5000 documents. Decided to add resumable jobs. Maybe the adapter contract should expose a progress callback.",
     "source_title": "Crawler debugging session",
     "intent": "debug",
-    "project": "proj_abc123"
+    "project": "project_abc123"
   }
 }
 ```
 
-The response returns candidates (a decision, a claim, an idea) with confidence scores. No writes
-occur.
-
-### Reflect and Promote into the Graph
+### Save the Results
 
 ```json
 {
   "name": "reflect",
   "arguments": {
-    "content": "Session notes: settled on Surreal-native storage, dropped the Postgres sidecar.",
-    "source_title": "Storage architecture session",
-    "intent": "decide",
-    "project": "proj_abc123",
+    "content": "Decided to store sessions in SurrealDB. Next: migrate the cache.",
+    "source_title": "Storage session",
+    "project": "project_abc123",
     "persist": true
   }
 }
 ```
 
-`persisted_count` reflects how many candidates were written into the knowledge graph.
-
-### Reflect into the Review Queue
+### Save Them for Review
 
 ```json
 {
   "name": "reflect",
   "arguments": {
-    "content": "Rough ideas from the planning call, not all confirmed yet.",
+    "content": "Maybe split the worker into two services. Possible: move the queue out of process.",
     "source_title": "Planning call notes",
-    "intent": "plan",
-    "project": "proj_abc123",
+    "project": "project_abc123",
     "persist": true,
     "persist_review": true
   }
 }
 ```
 
-Candidates land in the raw review queue instead of being promoted directly. They are later reviewed
-through the reflection dream-cycle.
+## Errors
 
-## Notes
-
-- `reflect` without `persist` is read-only and safe to call freely.
-- When `persist=true` and the credential is project-scoped, a `project` is required.
-- Every call is authorized against the memory policy and audited.
-- The `markdown` field is a rendered view of the reflection, convenient for prompt injection.
-
-## Error Handling
-
-| Error                                                         | Cause                                            | Resolution                              |
-| ------------------------------------------------------------- | ------------------------------------------------ | --------------------------------------- |
-| `Organization context required`                               | No org-scoped token                              | Authenticate with an org-scoped token   |
-| `Project is required when MCP credentials are project-scoped` | Project-scoped key, `persist=true`, no `project` | Supply a `project`                      |
-| `api_key_memory_space_denied`                                 | API key lacks the target memory scope            | Grant the key the required memory scope |
+| Message                                                        | Cause                                                                         |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Project is required when MCP credentials are project-scoped.` | `persist` is true and there is no `project`. You see this with any credential |
+| `organization_write_forbidden`                                 | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
+| `api_key_memory_space_denied`                                  | The API key is not allowed to write in the target scope                       |
 
 ## Related
 
-- [mcp-remember.md](./mcp-remember.md) - Capture a single durable memory directly
-- [mcp-context.md](./mcp-context.md) - Retrieve durable memory for a goal
-- [rest-memory.md](./rest-memory.md) - REST reflection endpoints (`/api/context/reflect`)
+- [mcp-remember.md](./mcp-remember.md) - Save one memory
+- [mcp-context.md](./mcp-context.md) - Bring memories back for a goal
+- [rest-memory.md](./rest-memory.md) - The REST endpoints, including review and promotion

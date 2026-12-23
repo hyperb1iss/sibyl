@@ -1,30 +1,56 @@
 ---
 title: LongMemEval-V2
-description: How Sibyl runs the official LongMemEval-V2 full-suite harness honestly
+description:
+  How Sibyl runs the official LongMemEval-V2 harness, and what must be true before a score
 ---
 
 # LongMemEval-V2
 
-LongMemEval-V2 is not the same shape as LongMemEval-S. V1 is a retrieval benchmark for finding the
-right memory item. V2 is an official memory-system harness: the memory backend ingests web-agent
-trajectories, returns compact context for a question, a fixed reader model answers, and the official
-scorers grade the answer.
+[LongMemEval-S](./longmemeval.md) tests whether a memory system can find the right past
+conversation. LongMemEval-V2 tests a complete pipeline on the work of web agents. The memory system
+stores trajectories (step-by-step records of an agent using a website) and returns compact context
+for a question. A fixed reader model then answers from that context, and the official scorers grade
+the answer.
 
-Sibyl's V2 path therefore uses the official `Memory` interface instead of a benchmark-only oracle.
-The adapter writes trajectories through the live Sibyl API and queries `/api/search`; it strips the
-gold answer from official query context before backend code can read it, and it never sees gold
-trajectory IDs.
+Sibyl plugs into the official harness through its `Memory` interface. The adapter, which is the code
+that connects the harness to Sibyl, writes each trajectory with `POST /api/memory/experience` and
+asks for context with `POST /api/context/pack`. It never receives the correct answer or the IDs of
+the trajectories that contain it.
+
+::: warning No published V2 score
+
+Sibyl has no published V2 score. The release experiment described below is blocked at its first
+stage: the workflow was started five times on 25 and 26 August 2026, and no builder run completed
+both domains. The committed
+[receipt](https://github.com/hyperb1iss/sibyl/blob/main/benchmarks/results/longmemeval-v2-release/sibyl-v1-3-aa-rig-blocked-receipt.json)
+records the status `RIG_BLOCKED` and allows neither further paid stages nor a score claim.
+
+:::
+
+This page is for people who run the benchmark. It covers the release experiment first, then the
+lower-level commands, the retrieval experiments, and the rules for a valid run.
 
 ## v1.3 sealed release experiment
 
-The authoritative initial A/A stage runs in GitHub Actions. The `LongMemEval V2 Release A/A`
-workflow dispatches six separate paid workflow runs, builds one frozen baseline for the other five
-arms, and publishes one digest-bound bundle after all six runs pass. A completion-triggered job
-handles aggregation, so no controller job has to remain alive while the builder and consumers
-execute.
+The experiment compares two Sibyl configurations, named `machine` and `naive`, and then an optional
+change to how context is rendered. It runs in fixed stages, and each stage must authorize the next
+one. A few terms recur:
 
-The local release runner remains available for later stages and investigation. Its lower-level
-commands are also useful during development, but neither path replaces the sealed CI A/A receipt.
+- An **arm** is one complete benchmark run of one configuration over both domains, `web` and
+  `enterprise`.
+- An **A/A stage** compares a configuration with itself. The difference it measures is noise, so
+  later stages know how large a real difference must be.
+- **Sealed** means that the inputs, seeds, commands, and cost limits are fixed and hashed before any
+  paid call, and that the runner rejects anything that differs.
+- A **receipt** is a JSON file that records what ran and the digests of its outputs.
+
+The first A/A stage runs in GitHub Actions. The `LongMemEval V2 Release A/A` workflow starts six
+paid workflow runs, one per arm. The first, called the builder, stores the trajectories and
+publishes the resulting databases; the other five, called consumers, restore those databases. When
+all six pass, a job triggered by their completion publishes one bundle with the evidence.
+
+You can also run stages locally, for the later stages and for investigation. A local run does not
+replace the receipt of the A/A stage that ran in CI.
 
 ### Run initial A/A in CI
 
@@ -43,15 +69,14 @@ gh workflow run longmemeval-v2-release-aa.yml \
   -f source_sha="$source_sha"
 ```
 
-The controller rejects a non-`main` ref or a requested SHA that differs from its checkout. The six
-child runs bind their workflow run IDs, source SHA, fixed A/A seeds, official dataset revision,
-reader, evaluator, runtime geometry, and shared baseline identity. The builder uploads each frozen
-database separately from scored evidence. Consumer jobs validate its manifest and byte digests
-before restoring it.
+The controller rejects any ref other than `main` and any requested SHA that differs from its
+checkout. Each child run records its workflow run ID, source SHA, seeds, dataset revision, reader,
+evaluator, runtime settings, and the baseline it used. The builder uploads each frozen database
+separately from the scored evidence. Consumer jobs check its manifest and digests before they
+restore it.
 
-After the completion-triggered controller publishes the authoritative bundle, download and import
-it. Replace the two run IDs with the dispatch run and the completion-triggered run that owns the
-bundle:
+After the bundle is published, download and import it. Replace the two run IDs with the dispatch run
+and the completion-triggered run that owns the bundle:
 
 ```bash
 controller_run_id=<dispatch-run-id>
@@ -69,22 +94,21 @@ moon run bench-longmemeval-v2-release-ci -- \
   --output /absolute/path/to/aa-authorization.json
 ```
 
-The import command rechecks every file size and digest. It also validates the six distinct workflow
-executions, builder binding, source identity, experiment, and orchestration against the bundle
-manifest before rewriting only the local artifact paths. Keep the downloaded bundle with the
-generated authorization. Frozen database artifacts expire after seven days. The final A/A bundle and
-controller evidence remain available for 30 days.
+The import command checks every file size and digest again. It also checks the six workflow runs,
+the builder they used, the source commit, and the experiment against the bundle manifest. It then
+writes the authorization file and changes only the local artifact paths. Keep the downloaded bundle
+with the generated authorization. Frozen database artifacts expire after seven days. The final A/A
+bundle and controller evidence remain available for 30 days.
 
-If a child run fails, preserve its diagnostics and rerun the controller with a new experiment ID. Do
-not mix successful arms from separate controller runs. The run map and bundle validator reject that
-splice.
+If a child run fails, keep its diagnostics and rerun the controller with a new experiment ID. Do not
+mix successful arms from separate controller runs; the bundle validator rejects them.
 
 ### Run a local sealed stage
 
-Do not generate a paid plan from a feature branch. Merge the runner first, create a clean checkout
-of `main`, fetch the remote, and confirm that local `main` and `origin/main` name the same commit.
-The planner repeats those checks against the live remote and rejects untracked files, dirty
-submodules, moved refs, and detached checkouts.
+Do not generate a paid plan from a feature branch. Create a clean checkout of `main`, fetch the
+remote, and confirm that local `main` and `origin/main` name the same commit. The planner repeats
+those checks against the live remote and rejects untracked files, dirty submodules, moved refs, and
+detached checkouts.
 
 ### Fixed inputs
 
@@ -98,8 +122,8 @@ The release contract accepts one exact input set:
 - The packaged adapter is `benchmarks/longmemeval_v2_memory/sibyl_memory.py`.
 - The reader is `qwen/qwen3.5-9b` through OpenRouter. The judge is `gpt-5.2`.
 - The Sibyl API points at a disposable local stack with a database reserved for this experiment.
-- The package publication path runs on macOS 26 or newer. Its evidence authority uses immutable
-  filesystem flags to protect completed arm and stage packages.
+- Packages are published on macOS 26 or newer. Completed arm and stage packages are protected with
+  immutable filesystem flags.
 
 The planner requires these dataset payload hashes:
 
@@ -109,10 +133,10 @@ The planner requires these dataset payload hashes:
 | `trajectories.jsonl`          | `363cec9a8e87aa8d9101ce4e600aadbf7031d674056ebe4f969e8424abc5f3c6` |
 | `haystacks/lme_v2_small.json` | `9b5301defb23a088a5f06e45ff8d5f35e569d78305a66d492046a9fff9b46593` |
 
-The stage spec also freezes the local API URL, runtime concurrency, retries, context geometry,
-retrieval mode, seeds, arm configuration, memory lineage, and per-domain cost caps. The planner
-stores paths in the private local plan, but the public execution identity contains only the
-repository, ref, commit, canonical run UUID, and attempt number.
+The stage spec also fixes the local API URL, concurrency, retries, context size limits, retrieval
+mode, seeds, arm configuration, the saved memory each arm uses, and the cost cap per domain. Local
+paths stay in the private plan. The public record of a run contains only the repository, ref,
+commit, run UUID, and attempt number.
 
 ### Credentials and approval
 
@@ -123,12 +147,11 @@ Set both provider variables in the parent shell before the paid command:
 : "${OPENAI_API_KEY:?set OPENAI_API_KEY in the parent shell}"
 ```
 
-Do not pass a token value or a credential-file path as a CLI argument. Plans, public identities,
-receipts, and redacted logs contain environment variable names only. The runner refuses provider
-work unless every domain first produces an exact official plan-only reservation for the full Small
-corpus. The fixed cap is \$4.25 per domain for machine, naive, and render-control arms. The
-render-treatment cap is \$4.75 per domain. Any reservation or actual summed cost above its sealed
-cap stops the stage.
+Do not pass a token value or a credential-file path as a CLI argument. Plans, receipts, and redacted
+logs contain environment variable names only. Before any paid call, each domain must complete a
+plan-only run over the full Small corpus that reserves its cost. The cap is \$4.25 per domain for
+machine, naive, and render-control arms, and \$4.75 per domain for render-treatment arms. A
+reservation or an actual cost above the cap stops the stage.
 
 ### One stage at a time
 
@@ -146,11 +169,18 @@ receipt. No command creates the next stage.
 The initial A/A stage always runs all three declared passes. The extension always runs both extra
 passes. Race and render always run every declared pass. Scores never stop a pass wave early.
 
-Create the next spec only after the prior stage package authorizes it. An A/A extension and the
-anchor bind the A/A authorization. The race binds the final A/A authorization and the race
-preregistration authorization issued by the anchor. The render stage binds the render
-preregistration authorization issued by the race. A zero-run render spec is valid only when that
-authorization says the treatment is not applicable.
+In the table, "machine" and "naive" are the two configurations, a "paired pass" runs both sides of a
+comparison with the same seed, and a "preregistration" is a decision rule written down before the
+scores exist.
+
+Create the next spec only after the prior stage package authorizes it. The A/A extension and the
+anchor each need the A/A authorization. The race needs the final A/A authorization and the race
+preregistration authorization that the anchor issues. The render stage needs the render
+preregistration authorization that the race issues. A render spec with zero runs is valid only when
+that authorization says the treatment is not applicable.
+
+When the A/A stage cannot complete at all, `release-rig-blocked-authority` turns the committed
+blocked receipt and its dispatch ledger into a formal `RIG_BLOCKED` result.
 
 ### Plan a stage
 
@@ -166,31 +196,29 @@ COMPOSE_PROJECT_NAME=sibyl-v13-eval SIBYL_REDIS_PORT=6393 \
   up -d surrealdb-eval redis
 ```
 
-The eval service binds SurrealDB to port 8018. Its 8 GiB block cache, 128 MiB write buffer, and four
-write buffers prevent the full small-corpus ingest from claiming the machine's entire memory limit.
-Root credentials stay in the container environment rather than its command arguments.
+The eval service listens on port 8018. Its block cache is limited to 8 GiB and its in-memory write
+table to 512 MiB, so that storing the full Small corpus does not use all of the machine's memory.
 
-Launch the release API and worker in two more terminals:
+Start the release API and worker in two more terminals:
 
 ```bash
 moon run api:serve-local-embeddings
 moon run api:worker-local-embeddings
 ```
 
-The sealed release path requires both tasks. Each task connects to SurrealDB on port 8018 and Valkey
-on port 6393, installs `sentence-transformers==6.0.0`, and pins the `local` provider with
-`sentence-transformers/all-MiniLM-L6-v2`. Do not substitute the generic API or worker task. Keep
-both processes running through release execution. The adapter rejects a worker that did not report
-observed MiniLM ingestion and requires observed MiniLM query usage from the API before accepting
-cache-only query receipts.
+The release experiment requires both tasks. Each connects to SurrealDB on port 8018 and Valkey on
+port 6393, installs `sentence-transformers==6.0.0`, and uses the `local` embedding provider with
+`sentence-transformers/all-MiniLM-L6-v2`. Do not substitute the generic API or worker task, and keep
+both processes running until the stage ends. The adapter checks that the worker and the API really
+used the MiniLM model, and rejects the run otherwise.
 
-Choose absolute, canonical paths that do not exist yet for the plan file and paid output root. The
-plan file's immediate parent must also be a fresh directory dedicated to that one plan. The
-publisher makes the directory immutable with the plan, so each later stage needs another fresh
-parent. Both paths must live outside and remain disjoint from the Sibyl checkout, official checkout,
-dataset, stage spec, and fixed package inputs. Neither path may traverse a symlink. The plan file
-and paid root must also be disjoint from each other. The planner binds the reviewed system
-description and adapter without override flags.
+Choose paths for the plan file and the paid output root that meet these conditions:
+
+- Both are absolute, do not exist yet, and do not pass through a symlink.
+- The plan file sits in its own new directory. That directory is made immutable together with the
+  plan, so each later stage needs another one.
+- Neither path overlaps the other, the Sibyl checkout, the official checkout, the dataset, the stage
+  spec, or the packaged description and adapter.
 
 ```bash
 moon run bench-longmemeval-v2-release -- release-plan \
@@ -201,14 +229,13 @@ moon run bench-longmemeval-v2-release -- release-plan \
   --output /absolute/path/to/plans/aa-initial/stage.json
 ```
 
-Planning makes no provider call and does not create the paid output root. It seals the source and
-input identities, allocates a distinct canonical execution UUID for each arm, expands both domains,
-and records every plan-only and paid command.
+Planning makes no paid call and does not create the paid output root. It records the source and
+input digests, a separate execution UUID for each arm, and every plan-only and paid command for both
+domains.
 
 ### Run the sealed stage
 
-The local-machine contract permits one through four workers. Four is the preregistered default, not
-a product throughput limit.
+The runner accepts one to four workers. Four is the default for this experiment.
 
 ```bash
 moon run bench-longmemeval-v2-release -- release-run \
@@ -216,16 +243,16 @@ moon run bench-longmemeval-v2-release -- release-run \
   --max-workers 4
 ```
 
-Before any paid wave, the runner executes and validates every sealed plan-only command. A later wave
-that reuses memory also reattests both domain memories before either domain can spend. The runner
-then joins the whole wave, validates the complete claimed root and every official artifact, and
-publishes domain exits atomically. A peer failure prevents later waves from starting.
+Paid runs execute in waves. Before the first wave, the runner executes and checks every plan-only
+command. A later wave that reuses saved memory first checks the memory of both domains again. When a
+wave ends, the runner validates its output and every official artifact before it records the
+results. If one run fails, no later wave starts.
 
 ### Package each official arm
 
-Run the arm command once for every `runs[].arm_id` in the sealed plan. All arms for a stage share
-one fresh canonical package root. The command creates one immutable official authority or validates
-the already published authority on retry. It does not package the stage outcome.
+Run the arm command once for every `runs[].arm_id` in the sealed plan. All arms of a stage share one
+new package root. The command publishes one immutable package per arm, or validates the existing
+package when you retry. It does not package the stage result.
 
 ```bash
 moon run bench-longmemeval-v2-release -- release-arm-package \
@@ -234,17 +261,16 @@ moon run bench-longmemeval-v2-release -- release-arm-package \
   --packages-root /absolute/path/to/official-packages/aa-initial
 ```
 
-Each arm package runs the official operating-point, submission, combined-metrics, and receipt
-builders under a write-confined staging directory. Its command receipts bind redacted logs, exact
-commands, return codes, outputs, the reviewed public description, and the adapter. Publication is
-atomic and content addressed.
+The command runs the official builders for the operating point, submission, combined metrics, and
+receipt in a staging directory they cannot write outside of. The package records the redacted logs,
+exact commands, return codes, outputs, the public system description, and the adapter.
 
 ### Package and verify the stage
 
-A/A and render packaging need no preregistration template. Anchor packaging needs the reviewed,
-scoreless race template. Race packaging needs the reviewed, scoreless render template. The package
-owner injects the canonical upstream receipts; a template cannot supply scores, stack identity, or
-producer-owned digests.
+A/A and render packaging need no preregistration template. Anchor packaging needs the race template,
+and race packaging needs the render template. Both templates must be reviewed and must contain no
+scores. The command adds the receipts of the earlier stages itself; a template cannot supply scores,
+stack details, or digests.
 
 ```bash
 moon run bench-longmemeval-v2-release -- release-package \
@@ -256,26 +282,28 @@ moon run bench-longmemeval-v2-release -- release-verify \
 ```
 
 Add `--preregistration-template /absolute/path/to/template.json` only for anchor or race packaging.
-The stage package contains the paired-pass artifacts, score-aware rig outcome, package claim, final
-stage receipt, and a scoreless downstream authorization when the stage issues one. The command
-freezes the completed tree before publishing `PACKAGED`. `release-verify` opens that immutable
-authority, reconstructs the outcome, revalidates the current execution inputs and status, and
-returns the canonical stage receipt.
+The stage package contains the paired-pass artifacts, the stage result with its scores, the stage
+receipt, and, when the stage issues one, an authorization for the next stage that contains no
+scores. The command makes the finished files immutable before it reports `PACKAGED`.
+`release-verify` opens that package, recomputes the result, checks the current inputs and status
+again, and prints the stage receipt.
 
 ### Restart and failure rules
 
-Retry only the exact command with the exact plan and roots. A valid completed arm or stage is
-consumed through its canonical validator. A stale command, changed source, moved remote, different
-model or runtime, changed dataset, modified saved memory, incomplete receipt, missing cost, foreign
-file, symlink escape, or partial output is a hard failure. The runner never deletes or silently
-repairs evidence.
+To retry, run the same command with the same plan and paths. The runner validates an arm or stage
+that already completed and does not run it again. It never deletes or silently repairs evidence. It
+stops with an error when it finds any of these:
 
-A terminal `FAIL` is resumable only when every existing paid domain has a complete receipt whose
-cost, artifacts, command log, and sealed execution identity still validate. The retry repeats all
-live planning and stage barriers before it reuses those domains, so a post-wave barrier failure does
-not repay valid provider work. A failed domain receipt, partial output, or drifted artifact still
-requires a new plan with an explicitly fresh output root. Preserve the failed root for audit, and do
-not advance until `release-verify` succeeds and its receipt authorizes the transition.
+- a changed command, source commit, remote, model, runtime, or dataset
+- modified saved memory
+- an incomplete receipt or a missing cost
+- a file it did not write, a symlink that leaves the output root, or partial output
+
+A stage that ended in `FAIL` can resume only when every domain already paid for has a complete
+receipt whose cost, artifacts, and command log still validate. The retry repeats all planning checks
+before it reuses those domains, so it does not pay for them twice. A failed domain, partial output,
+or a changed artifact needs a new plan with a new output root. Keep the failed root for audit. Do
+not start the next stage until `release-verify` succeeds and its receipt authorizes it.
 
 ## Lower-level commands
 
@@ -289,7 +317,7 @@ moon run bench-longmemeval-v2-download -- \
 Add `--include-trajectory-screenshots` only when testing a memory backend that returns image context
 items.
 
-Fast metadata check:
+Check the dataset files without model calls or a Sibyl server:
 
 ```bash
 moon run bench-longmemeval-v2-probe -- \
@@ -344,10 +372,9 @@ moon run bench-longmemeval-v2-official-full -- \
 
 ## Resumable Phase-0 Ablations
 
-The phase-0 workflow separates expensive memory construction from cheap retrieval and reader
-experiments. It builds three memory representations once, evaluates exactly five retrieval arms on
-the frozen diagnostic slice, then permits exactly three fixed-reader configurations only after a
-deterministic `GO` decision.
+This workflow tests retrieval settings before anyone pays for full reader runs. It stores the
+trajectories in three different forms once, compares five retrieval arms on 32 fixed questions, and
+allows three reader configurations only after the comparison returns `GO`.
 
 Validate that the official loader and its import-time dependencies are available:
 
@@ -356,7 +383,9 @@ moon run bench-longmemeval-v2-ablations -- doctor \
   --official-repo .moon/cache/longmemeval-v2-official
 ```
 
-Materialize the complete experiment plan without model calls or service changes:
+Write the complete experiment plan without model calls or service changes. Set `--api-url` to the
+isolated Sibyl server you use for the benchmark. The example uses port 3434, the default of this
+tool; a Sibyl server listens on 3334 unless you set `SIBYL_SERVER_PORT`.
 
 ```bash
 moon run bench-longmemeval-v2-ablations -- plan \
@@ -373,26 +402,27 @@ The plan contains executable Moon command arrays for:
 1. `trajectory_18k`, `state_18k`, and `state_8k` memory builds for both domains.
 2. Five retrieval-only arms over the 32 frozen questions.
 3. One diagnostic report per arm.
-4. The pre-registered `GO`, `NO-GO`, and `RESEARCH-MORE` thresholds.
+4. The `GO`, `NO-GO`, and `RESEARCH-MORE` thresholds, which are fixed before any run.
 
 Each memory-build command includes `--save-memory`, `--skip-evaluation`, and a dedicated
-`--checkpoint-dir`. After each completed trajectory, the adapter appends its local chunk catalog and
-atomically records the completed IDs, pending background job IDs, project, run, representation, and
-provider usage. Re-running the same command against the same isolated API and database resumes from
-the last durable trajectory. The checkpoint does not contain the SurrealDB data itself, so it cannot
-resume against a fresh or deleted database.
+`--checkpoint-dir`. After each completed trajectory, the adapter saves the chunks it wrote, the
+completed IDs, pending background job IDs, project, run, representation, and provider usage. Running
+the same command again with the same isolated API and database resumes after the last saved
+trajectory. The checkpoint does not contain the SurrealDB data itself, so it cannot resume against a
+fresh or deleted database.
 
 Each completed memory artifact contains:
 
 - `memory_config.json`, without API tokens, email addresses, or passwords.
-- `chunk_catalog.jsonl.gz`, used for neighbor stitching without another ingest.
+- `chunk_catalog.jsonl.gz`, which lets retrieval add neighboring chunks without storing the
+  trajectories again.
 - `memory_manifest.json`, with hashes, ingest provenance, and provider-reported embedding cost.
 
-Retrieval runs append and fsync one result per completed question. A restart validates the run and
-memory hashes, skips completed question IDs, and rewrites a deterministic final JSONL file. Query
-embedding cost and latency are summarized in `retrieval_summary.json`.
+Retrieval runs save one result per completed question. A restart checks the run and memory hashes,
+skips completed questions, and rewrites the final JSONL file in a fixed order. Query embedding cost
+and latency are summarized in `retrieval_summary.json`.
 
-After all five diagnostic reports exist, evaluate the frozen promotion gate:
+After all five diagnostic reports exist, run the comparison:
 
 ```bash
 moon run bench-longmemeval-v2-ablations -- gate \
@@ -405,11 +435,15 @@ moon run bench-longmemeval-v2-ablations -- gate \
   --output .moon/cache/evals/lme-v2-phase0/ablation_gate.json
 ```
 
-The initial experiment plan contains the two baseline fixed-reader commands. Run those only after
-the retrieval gate permits reader work. `reader-plan` rejects every decision except `GO`. With a
-passing gate and completed baseline reader runs, it derives the observed median baseline context
-budget and emits exactly three configurations: baseline, winner, and winner with matched context
-tokens.
+The comparison returns `GO` when any arm beats the `trajectory_18k` baseline by at least 15
+percentage points in exact context recall and by at least 10 points in multi-state evidence
+coverage, both in the top 10 results. It returns `NO-GO` when every arm gains less than 8 points in
+exact context recall, and `RESEARCH-MORE` otherwise.
+
+The experiment plan contains the two baseline reader commands. Run those only after the comparison
+returns `GO`. `reader-plan` rejects every decision except `GO`. With a `GO` and completed baseline
+reader runs, it plans three configurations: the baseline, the winner, and the winner limited to the
+median number of context tokens the baseline used.
 
 ```bash
 moon run bench-longmemeval-v2-ablations -- reader-plan \
@@ -420,11 +454,10 @@ moon run bench-longmemeval-v2-ablations -- reader-plan \
   --output .moon/cache/evals/lme-v2-phase1/reader_plan.json
 ```
 
-Replicate the primary baseline-versus-winner contrast with five fixed reader passes. Pass one reuses
-the completed reader artifacts. Passes two through five use predeclared question-order seeds and
-load the saved memory states, so they do not rebuild memory or regenerate stored embeddings. The
-plan freezes the source runtime configuration and requires every pass; there is no sequential
-stopping based on intermediate scores.
+Repeat the baseline-versus-winner comparison over five reader passes. Pass one reuses the completed
+reader runs. Passes two through five use fixed question-order seeds and load the saved memory, so
+they do not store trajectories or embed them again. Every pass must run; intermediate scores never
+stop the comparison early.
 
 ```bash
 moon run bench-longmemeval-v2-ablations -- reader-replication-plan \
@@ -446,9 +479,9 @@ OPENROUTER_API_KEY="$(tr -d '\r\n' < openrouter.key)" \
   --max-workers 4
 ```
 
-After all five passes validate, build the receipt-bound replication report. It summarizes per-pass
-and majority-vote accuracy, question-level stability, a predeclared question-cluster bootstrap,
-domain deltas, provider-reported cost, and the frozen `GO`, `NO-GO`, or `RESEARCH-MORE` decision.
+After all five passes validate, build the replication report. It contains per-pass and majority-vote
+accuracy, how stable each answer was, a bootstrap confidence interval over questions, the difference
+per domain, provider-reported cost, and the final `GO`, `NO-GO`, or `RESEARCH-MORE` decision.
 
 ```bash
 moon run bench-longmemeval-v2-ablations -- reader-replication-report \
@@ -456,7 +489,7 @@ moon run bench-longmemeval-v2-ablations -- reader-replication-report \
   --output .moon/cache/evals/lme-v2-phase2/reader_replication_report.json
 ```
 
-A leaderboard-valid operating point needs both domains at the same tier and method:
+A result that is valid for the leaderboard needs both domains at the same tier and method:
 
 ```bash
 moon run bench-longmemeval-v2-official-full -- ... --domain enterprise --tier small
@@ -519,14 +552,14 @@ moon run bench-gate -- \
 - Full dataset prepared with `questions.jsonl`, `haystacks/lme_v2_<tier>.json`,
   `trajectories.jsonl`, and screenshots if image evidence is enabled.
 - Live disposable SurrealDB 4.0.1 and Valkey services, plus the Sibyl API and worker started with
-  `api:serve-local-embeddings` and `api:worker-local-embeddings`. The adapter mutates the target
-  through `/entities` and `/search`.
+  `api:serve-local-embeddings` and `api:worker-local-embeddings`. The adapter creates projects and
+  memories in that database.
 - Reader model endpoint, normally OpenRouter `qwen/qwen3.5-9b` with `OPENROUTER_API_KEY`.
 - Evaluator key/model for LLM-graded categories, normally `gpt-5.2`.
 - Same method and tier for `web` and `enterprise` before combining metrics.
 - Combined receipt with official repo SHA, official harness presence, source web/enterprise run
-  artifacts, dataset hashes, reader and evaluator model pins, LAFS gain, latency, token/cost
-  accounting, and PASS checks for every required evidence surface.
+  artifacts, dataset hashes, reader and evaluator models, the LAFS gain (the benchmark's official
+  leaderboard metric), latency, token and cost accounting, and a PASS for every required check.
 
 ## Adapter Contract
 
@@ -535,31 +568,31 @@ harness.
 
 For each memory instance it:
 
-1. Authenticates once and reuses the token inside the process.
+1. Signs in once, reuses the token inside the process, and refreshes it when it expires.
 2. Creates an isolated Sibyl project unless `--project-id` is supplied.
-3. Converts each trajectory into state-aware `session` chunks.
-4. Writes chunks with `POST /api/entities/bulk`.
-5. Searches only that project with `POST /api/search`.
+3. Writes each trajectory with `POST /api/memory/experience`. The server splits it into linked
+   records.
+4. Waits for the background embedding jobs to finish.
+5. Requests context from that project only, with `POST /api/context/pack`.
 6. Returns text context items to the official reader.
 
-The project boundary is the V2 equivalent of the V1 per-question tenant boundary. It avoids
-cross-question leakage without relying on repeated local signups, which would fight the local-first
-single-user default.
+LongMemEval-S separates questions by giving each one its own organization. V2 separates memory
+instances by project, so the run does not need a new signup for each one.
 
 ## Claim Boundary
 
-The current V2 path proves we can run Sibyl inside the official full-suite contract. It is not yet a
+Sibyl can run inside the official harness, and that is all the current V2 work shows. There is no
 published V2 score until both domains complete with the official reader and evaluator.
 
-The PR and push workflow path is intentionally metadata-only. The paid official full-suite path is
-manual-only through `workflow_dispatch` with `run_official_full: true`; it requires a reachable
+On pull requests and pushes, the CI workflow only checks the dataset metadata. The paid official run
+is manual, through `workflow_dispatch` with `run_official_full: true`. It requires a reachable
 Qwen3.5-9B reader endpoint, `OPENROUTER_API_KEY`, and `OPENAI_API_KEY`.
 
 Known limits:
 
-- The adapter is text-context only today. It preserves screenshot references in text when requested,
-  but does not yet return image context items.
-- Medium haystacks can approach 500 trajectories per question; this is intentionally a stress test
-  of ingestion backpressure and search isolation.
+- The adapter returns text context only. It keeps screenshot references in the text when requested,
+  but it does not return images.
+- Medium haystacks can approach 500 trajectories per question, which puts heavy load on ingestion
+  and search.
 - The official harness loads trajectories into memory. Large runs should use a machine sized for the
   dataset and model endpoints.

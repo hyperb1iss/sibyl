@@ -1,114 +1,62 @@
 # REST API: Projects
 
-Project management via the unified entities endpoint.
+A project holds tasks, epics, and memories, and decides who can read them. Projects are entities, so
+you manage them through `/api/entities`. This page covers what is particular to projects.
+[Entities](./rest-entities.md) has the full reference for those endpoints.
 
-## Overview
+## Project Fields
 
-Projects are managed through the `/api/entities` endpoint with `entity_type: "project"`. Projects
-serve as containers for epics and tasks.
-
-**Note:** Projects use the general entities API. See [rest-entities.md](./rest-entities.md) for full
-endpoint documentation.
-
-## Project Model
-
-```typescript
-interface Project {
-  id: string;
-  entity_type: "project";
-  name: string; // Project title
-  description: string; // Project description
-  content: string; // Extended content/documentation
-  category?: string; // Optional category
-  languages: string[]; // Programming languages (tech stack)
-  tags: string[]; // Browse-only metadata; no ranked retrieval effect
-  metadata: {
-    status: ProjectStatus;
-    repository_url?: string;
-    tech_stack?: string[];
-    created_at: string;
-    updated_at: string;
-  };
-}
-```
+| Field                           | Description             |
+| ------------------------------- | ----------------------- |
+| `name`                          | The project's name      |
+| `description`                   | A short summary         |
+| `content`                       | A longer description    |
+| `category`, `languages`, `tags` | For browsing            |
+| `metadata.status`               | See below               |
+| `metadata.repository_url`       | Where the code is       |
+| `metadata.tech_stack`           | Technologies, as a list |
 
 ### Project Status Values
 
-| Status      | Description                |
-| ----------- | -------------------------- |
-| `active`    | Currently active (default) |
-| `on_hold`   | Paused                     |
-| `completed` | Finished                   |
-| `archived`  | Archived                   |
+| Status      | Description                  |
+| ----------- | ---------------------------- |
+| `planning`  | Not started                  |
+| `active`    | In progress (default)        |
+| `on_hold`   | Paused                       |
+| `completed` | Finished                     |
+| `archived`  | Put away. Lists leave it out |
 
 ## Endpoints
 
 ### List Projects
 
-```http
-GET /api/entities?entity_type=project
-```
-
-**Query Parameters:**
-
-| Parameter     | Type    | Default      | Description                |
-| ------------- | ------- | ------------ | -------------------------- |
-| `entity_type` | string  | -            | Set to `project`           |
-| `search`      | string  | -            | Search in name/description |
-| `page`        | integer | 1            | Page number                |
-| `page_size`   | integer | 50           | Items per page             |
-| `sort_by`     | string  | `updated_at` | Sort field                 |
-| `sort_order`  | string  | `desc`       | Sort direction             |
-
-**Example Request:**
-
 ```bash
-curl -X GET "http://localhost:3334/api/entities?entity_type=project" \
-  -H "Authorization: Bearer $TOKEN"
+curl "https://sibyl.example.com/api/entities?entity_type=project" \
+  -H "Authorization: Bearer $SIBYL_TOKEN"
 ```
 
-**Response:**
-
-```json
-{
-  "entities": [
-    {
-      "id": "proj_abc123",
-      "entity_type": "project",
-      "name": "Auth System",
-      "description": "Authentication and authorization services",
-      "content": "Complete auth system including JWT, OAuth, RBAC...",
-      "category": "backend",
-      "languages": ["python", "typescript"],
-      "tags": ["security", "api"],
-      "metadata": {
-        "status": "active",
-        "repository_url": "https://github.com/org/auth-system",
-        "tech_stack": ["fastapi", "postgresql", "redis"]
-      },
-      "created_at": "2024-12-01T10:00:00Z",
-      "updated_at": "2024-12-30T15:30:00Z"
-    }
-  ],
-  "total": 5,
-  "page": 1,
-  "page_size": 50,
-  "has_more": false
-}
-```
+The list has the projects you can access. [List Entities](./rest-entities.md#list-entities) has the
+other filters and the response.
 
 ### Get Project
 
-```http
-GET /api/entities/{project_id}
-```
-
-**Example Request:**
-
 ```bash
-curl -X GET "http://localhost:3334/api/entities/proj_abc123" \
-  -H "Authorization: Bearer $TOKEN"
+curl "https://sibyl.example.com/api/entities/project_abc123" \
+  -H "Authorization: Bearer $SIBYL_TOKEN"
 ```
+
+`metadata` also has a summary of the work:
+
+| Key                | Meaning                           |
+| ------------------ | --------------------------------- |
+| `total_tasks`      | How many tasks the project has    |
+| `status_counts`    | Tasks in each status              |
+| `progress_pct`     | Percentage done                   |
+| `actionable_tasks` | Tasks to work on next             |
+| `critical_tasks`   | Open tasks with critical priority |
+| `epics`            | Its epics                         |
+
+Add `?include_summary=false` to leave the summary out.
 
 ### Create Project
 
@@ -116,46 +64,22 @@ curl -X GET "http://localhost:3334/api/entities/proj_abc123" \
 POST /api/entities
 ```
 
-Projects are always created synchronously (blocking) to ensure they exist before tasks are added.
-
-**Request Body:**
-
 ```json
 {
-  "name": "E-Commerce API",
-  "description": "Backend services for e-commerce platform",
-  "content": "## E-Commerce API\n\nCore backend services including:\n- Product catalog\n- Shopping cart\n- Order management\n- Payment processing",
+  "name": "Storefront API",
+  "description": "Backend services for the online store",
+  "content": "Product catalog, shopping cart, orders, and payments.",
   "entity_type": "project",
-  "category": "backend",
   "languages": ["python", "go"],
-  "tags": ["api", "e-commerce"],
   "metadata": {
-    "repository_url": "https://github.com/org/ecommerce-api",
-    "tech_stack": ["fastapi", "postgresql", "stripe"]
+    "repository_url": "https://github.com/org/storefront-api",
+    "tech_stack": ["fastapi", "stripe"]
   }
 }
 ```
 
-**Response (201 Created):**
-
-```json
-{
-  "id": "proj_xyz789",
-  "entity_type": "project",
-  "name": "E-Commerce API",
-  "description": "Backend services for e-commerce platform",
-  "content": "## E-Commerce API\n\nCore backend services...",
-  "category": "backend",
-  "languages": ["python", "go"],
-  "tags": ["api", "e-commerce"],
-  "metadata": {
-    "status": "active",
-    "repository_url": "https://github.com/org/ecommerce-api"
-  },
-  "created_at": "2024-12-30T10:00:00Z",
-  "updated_at": "2024-12-30T10:00:00Z"
-}
-```
+Returns `201 Created` with the project. It is stored before the response, so you can add tasks to it
+at once. You become its owner. [Bots](./auth-api-keys.md#bot-accounts) cannot create projects.
 
 ### Update Project
 
@@ -163,34 +87,23 @@ Projects are always created synchronously (blocking) to ensure they exist before
 PATCH /api/entities/{project_id}
 ```
 
-**Request Body:**
-
 ```json
 {
-  "description": "Updated description",
-  "tags": ["api", "e-commerce", "microservices"],
-  "metadata": {
-    "status": "active",
-    "team_size": 5
-  }
+  "description": "Backend services for the online store and the mobile app",
+  "metadata": { "status": "on_hold" }
 }
 ```
 
+`metadata` is merged with what is there.
+
 ### Archive Project
 
-To archive a project, update its status:
-
-```http
-PATCH /api/entities/{project_id}
-```
-
-**Request Body:**
+Set the status to `archived`. Its tasks and memories stay as they are, and you can set the status
+back later.
 
 ```json
 {
-  "metadata": {
-    "status": "archived"
-  }
+  "metadata": { "status": "archived" }
 }
 ```
 
@@ -200,60 +113,52 @@ PATCH /api/entities/{project_id}
 DELETE /api/entities/{project_id}
 ```
 
-**Warning:** Deleting a project does not cascade to tasks/epics. Orphaned tasks may need cleanup.
+Needs `project_maintainer`.
 
-## Project Tasks via Explore
+::: warning
 
-Use the explore endpoint to list tasks within a project:
+Deleting a project does not delete its tasks, epics, and memories. They stay behind without a
+project. Archive the project unless you have moved or deleted them first.
 
-### List Project Tasks
+:::
+
+## Members and Settings
+
+Who can use a project, and whether new memories in it are private or shared, are set through
+`/api/projects/{project_id}`. See [Project Settings](./auth-authorization.md#project-settings).
+
+## Tasks and Epics in a Project
 
 ```http
 POST /api/search/explore
 ```
-
-**Request Body:**
 
 ```json
 {
   "mode": "list",
   "types": ["task"],
-  "project": "proj_abc123",
+  "project": "project_abc123",
   "status": "todo,doing"
 }
 ```
 
-### List Project Epics
-
-```http
-POST /api/search/explore
-```
-
-**Request Body:**
-
-```json
-{
-  "mode": "list",
-  "types": ["epic"],
-  "project": "proj_abc123"
-}
-```
+Use `"types": ["epic"]` for its epics. See [Graph Exploration](./rest-search.md#graph-exploration).
 
 ## Project Metrics
-
-Get project-level metrics:
 
 ```http
 GET /api/metrics/projects/{project_id}
 ```
+
+Needs the organization role owner, admin, or member. Viewers cannot use it.
 
 **Response:**
 
 ```json
 {
   "metrics": {
-    "project_id": "proj_abc123",
-    "project_name": "Auth System",
+    "project_id": "project_abc123",
+    "project_name": "Storefront API",
     "total_tasks": 42,
     "status_distribution": {
       "backlog": 5,
@@ -275,31 +180,23 @@ GET /api/metrics/projects/{project_id}
     "tasks_created_last_7d": 8,
     "tasks_completed_last_7d": 5,
     "velocity_trend": [
-      { "date": "2024-12-24", "value": 2 },
-      { "date": "2024-12-25", "value": 1 }
+      { "date": "2026-12-24", "value": 2 },
+      { "date": "2026-12-25", "value": 1 }
     ]
   }
 }
 ```
 
-## MCP Equivalent
+- `completion_rate` is a percentage.
+- `assignees` has the ten people with the most tasks.
+- `velocity_trend` has the tasks finished on each of the last 14 days. It is shortened here.
 
-### Create Project via MCP
+`GET /api/metrics/projects-summary` returns task counts for every project you can access, and
+`GET /api/metrics` returns the figures for the whole organization.
 
-```json
-{
-  "name": "add",
-  "arguments": {
-    "title": "E-Commerce API",
-    "content": "Backend services for e-commerce platform",
-    "entity_type": "project",
-    "repository_url": "https://github.com/org/ecommerce-api",
-    "technologies": ["python", "go"]
-  }
-}
-```
+## Over MCP
 
-### List Projects via MCP
+List projects with `explore`:
 
 ```json
 {
@@ -311,62 +208,16 @@ GET /api/metrics/projects/{project_id}
 }
 ```
 
+To create one over MCP, see [Create a Project](./mcp-add.md#create-a-project). It needs an existing
+project, so create the first one here or with `sibyl project create`.
+
 ## Audit Logging
 
-Project operations are logged for compliance:
-
-- `project.create` - Project creation
-- `project.update` - Project updates
-- `project.delete` - Project deletion
-
-Audit logs include:
-
-- User ID
-- Organization ID
-- Timestamp
-- Project details
-- Request metadata
-
-## Best Practices
-
-### Project Naming
-
-Use clear, descriptive names:
-
-```
-"Auth System"           // Good
-"auth"                  // Too vague
-"Project 1"             // Not descriptive
-```
-
-### Repository Links
-
-Always include repository URL when available:
-
-```json
-{
-  "metadata": {
-    "repository_url": "https://github.com/org/project"
-  }
-}
-```
-
-### Tech Stack Documentation
-
-Document the technology stack:
-
-```json
-{
-  "languages": ["python", "typescript"],
-  "metadata": {
-    "tech_stack": ["fastapi", "react", "postgresql", "redis"]
-  }
-}
-```
+Sibyl records `project.create`, `project.update`, and `project.delete`, and changes to settings and
+members, in the [audit log](../admin/audit-log.md).
 
 ## Related
 
-- [rest-entities.md](./rest-entities.md) - General entity operations
-- [rest-tasks.md](./rest-tasks.md) - Task management
-- [mcp-add.md](./mcp-add.md) - Create projects via MCP
-- [mcp-explore.md](./mcp-explore.md) - Browse projects via MCP
+- [rest-entities.md](./rest-entities.md) - The endpoints in full
+- [rest-tasks.md](./rest-tasks.md) - Tasks and epics
+- [auth-authorization.md](./auth-authorization.md) - Roles and access

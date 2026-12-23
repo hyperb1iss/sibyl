@@ -1,7 +1,6 @@
 """Sibyl API Server.
 
-SurrealDB-native knowledge graph and task workflow for development
-patterns, templates, and hard-won wisdom.
+Shared memory and tasks for AI coding tools, stored in SurrealDB.
 """
 
 import os

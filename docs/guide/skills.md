@@ -1,535 +1,180 @@
 ---
 title: Skills & Hooks
-description: Teaching agents how to work with Sibyl
+description:
+  The skill that teaches agents to use Sibyl, and the hook that loads context at session start
 ---
 
 # Skills & Hooks
 
-Sibyl's power comes from two complementary systems: **Skills** teach agents structured workflows,
-and **Hooks** inject knowledge automatically. Together they give your agent structured workflows and
-automatic context from your knowledge graph.
+Sibyl adds two things to an AI agent. The **skill** teaches it how to use the `sibyl` CLI. The
+**hook** shows it the project's current work when a session starts. [`sibyl setup`](../cli/setup.md)
+installs both.
 
-**Skills are not Claude-only.** The loader installs into Claude Code, Codex, and the generic
-`~/.agents` convention, so any agent that can run a shell command speaks Sibyl. Hooks, for now, are
-specific to Claude Code.
+|              | Skill                                                             | Hook                                              |
+| ------------ | ----------------------------------------------------------------- | ------------------------------------------------- |
+| **Runs**     | When you type `/sibyl`, or when the agent decides it is relevant  | When a session starts or resumes                  |
+| **Provides** | Instructions for using Sibyl                                      | The linked project, active tasks, recent memories |
+| **Works in** | Claude Code, Codex, and other agents that read `~/.agents/skills` | Claude Code                                       |
 
-## The Two Systems
+## The Sibyl Skill
 
-| System     | Purpose         | When it Runs                | User Action |
-| ---------- | --------------- | --------------------------- | ----------- |
-| **Skills** | Teach workflows | On `/skill-name` invocation | Manual      |
-| **Hooks**  | Inject context  | Automatically on triggers   | None needed |
-
-Think of it this way:
-
-- **Skills** = Training manual (agent reads when invoked)
-- **Hooks** = Invisible assistant (works behind the scenes)
-
----
-
-## Hooks: Automatic Context
-
-Hooks are the magic that makes Sibyl invisible on Claude Code. They run automatically at specific
-moments:
-
-### SessionStart Hook
-
-**Trigger:** When you start a new Claude Code session
-
-**What it does:**
-
-- Packages a wake-up context bundle (`sibyl session bundle`)
-- Loads your active tasks (status: `doing`, `blocked`, `review`)
-- Shows your project context
-- Reminds the agent about the memory loop
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  SESSION START                                               │
-│                                                              │
-│  Active Tasks:                                               │
-│  • task_abc123 [doing] Fix authentication token refresh      │
-│  • task_def456 [blocked] Add rate limiting (waiting on API)  │
-│                                                              │
-│  Project: Authentication System (proj_auth)                  │
-│  Remember: Use `sibyl remember` to capture learnings!        │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### What about per-prompt injection?
-
-An earlier `UserPromptSubmit` hook ran on every prompt, generated a semantic search query with
-Haiku, and injected a context pack inline. We removed it. The hook gave agents just-enough
-sibyl-shaped context to skip invoking the skill or reaching for the CLI on their own, which defeated
-the point of the skill. Agents now drive context and capture explicitly via `sibyl context`,
-`sibyl remember`, and `sibyl reflect`. The SessionStart bundle remains as a one-time wake-up nudge.
-
-### Installing Hooks
-
-[`sibyl setup`](../cli/setup.md) registers the SessionStart hook when Claude Code is installed. It
-replaces only hooks exactly as Sibyl's installer writes them and keeps every other hook. When
-`~/.claude/settings.json` already has hooks configured, it writes a timestamped backup first; a
-settings file with no hooks is updated without one. From a Sibyl checkout, the moon tasks install
-and remove the repo's hooks:
-
-```bash
-# Install hooks to ~/.claude/hooks/sibyl
-moon run hooks:install
-
-# Restart Claude Code to activate
-```
-
-### Uninstalling Hooks
-
-```bash
-moon run hooks:uninstall
-# Or: rm -rf ~/.claude/hooks/sibyl
-```
-
----
-
-## Skills: Teaching Workflows
-
-Skills are markdown documents that teach an agent specific workflows. On Claude Code and Codex you
-invoke them with slash commands:
-
-### sibyl
-
-The unified skill for all Sibyl operations:
+A skill is a Markdown file, `SKILL.md`, that an agent loads when it needs the instructions inside.
+In a client that supports skills, load Sibyl's with:
 
 ```
 /sibyl
 ```
 
-**Teaches the agent:**
+### Skill packs live in the CLI
 
-- CLI command syntax and patterns
-- Search-first workflow
-- Task lifecycle management
-- Knowledge capture best practices
-- Project audits and sprint planning
-- Common pitfalls to avoid
+The installed `SKILL.md` is short. It tells the agent to ask the CLI for the full guidance, which is
+split into **packs** built into the `sibyl` command:
 
-## Skill File Format
+| Pack        | What it covers                                                     |
+| ----------- | ------------------------------------------------------------------ |
+| `contract`  | The rules and commands an agent loads at the start of a session    |
+| `core`      | Every command an agent needs, with corrections and troubleshooting |
+| `net`       | Messages, reviews and tasks between people's agents                |
+| `migration` | Moving a project's memory to a team server, or merging two servers |
 
-### SKILL.md Structure
-
-```markdown
----
-name: skill-name
-description: Brief description of what the skill provides
-allowed-tools: Bash, Grep, Glob, Read
----
-
-# Skill Title
-
-Detailed content teaching Claude how to use this skill...
-
-## Quick Reference
-
-Command tables, examples...
-
-## Workflows
-
-Step-by-step processes...
-
-## Best Practices
-
-Guidelines and patterns...
+```bash
+sibyl skill list           # the packs this CLI version has
+sibyl skill get contract   # print one of them
 ```
 
-### Frontmatter
+Because the packs ship inside the CLI, upgrading the CLI also upgrades the guidance.
 
-```yaml
----
-name: sibyl
-description: Graph-RAG knowledge system with CLI interface
-allowed-tools: Bash, Grep, Glob, Read
----
-```
+### Installing the skill
 
-| Field           | Description                               |
-| --------------- | ----------------------------------------- |
-| `name`          | Skill identifier (must be unique)         |
-| `description`   | Brief description for skill discovery     |
-| `allowed-tools` | Tools available to the agent in the skill |
-
-## Installing Skills
-
-[`sibyl setup <url>`](../cli/setup.md) installs the loader as part of connecting a machine. To
-install it on its own:
+`sibyl setup <url>` installs the skill while it connects a machine. To install only the skill:
 
 ```bash
 sibyl skill install
 ```
 
-This drops the tiny `/sibyl` loader into every agent skill root it knows: Claude Code
-(`~/.claude/skills`), Codex (`~/.codex/skills`), and the generic `~/.agents/skills` convention. The
-same workflow follows you across tools. Pass `--force` to replace existing symlinked or
-non-directory targets.
-
-### Skill packs live in the CLI
-
-The loader is deliberately tiny. It points the agent back at the installed CLI, which serves the
-full, version-matched guidance as **skill packs built into the binary**:
-
-| Pack        | What it covers                                                          |
-| ----------- | ----------------------------------------------------------------------- |
-| `contract`  | Default five-verb agent contract (~1k tokens), loaded at session start  |
-| `core`      | The full context → act → remember → reflect loop and command contract   |
-| `quick`     | Minimal verb table for subagents (~500 tokens)                          |
-| `workflows` | Longer task, project, memory, and debugging workflows                   |
-| `examples`  | Concrete CLI examples for context, tasks, memory, and projects          |
-| `migration` | Consolidating instances and replaying project memory into a team server |
-
-```bash
-sibyl skill list           # List the packs this CLI version can serve
-sibyl skill get contract   # Compact five-verb contract at session start
-sibyl skill get core       # Print the core pack before the first write intent
-sibyl skill get workflows  # Any other pack on demand
-```
-
-Because the packs ship inside the CLI, the guidance always matches the exact Sibyl version on the
-machine. Upgrade the CLI and the skill content upgrades with it. No stale copies drift out of sync,
-and a subagent on any host gets the same source of truth from one command.
-
-Hooks are separate from skills because they execute automatically on session events, and only Claude
-Code has one. `sibyl setup` registers it by default; pass `--no-hooks` to leave it out.
-
-### Manual Installation
-
-```bash
-# Copy skill directory
-cp -r skills/sibyl ~/.claude/skills/
-
-# Or create symlink
-ln -s /path/to/sibyl/skills/sibyl ~/.claude/skills/
-```
-
-## Skill Location
-
-The loader installs to each agent's skill root:
+It writes the same file to each place an agent looks for skills:
 
 ```
 ~/.claude/skills/sibyl/SKILL.md     # Claude Code
 ~/.codex/skills/sibyl/SKILL.md      # Codex
-~/.agents/skills/sibyl/SKILL.md     # generic agents
+~/.agents/skills/sibyl/SKILL.md     # other agents
 ```
 
-`SKILL.md` is just the loader. The full version-matched guidance is served from the installed CLI
-with `sibyl skill get core` and the related pack commands above.
+If one of those `sibyl` folders is a symlink, the command leaves it alone, unless you pass
+`--force`. An ordinary folder is replaced, with any files you added to it.
+
+## The SessionStart Hook
+
+A hook is a command that Claude Code runs at a fixed moment. Sibyl's runs when a session starts or
+resumes, and adds a few lines to what the agent sees:
+
+- new messages in your [sibylnet](./sibylnet.md) inbox, if there are any
+- the project linked to the current directory
+- up to three of that project's tasks that are `doing` or `blocked`
+- up to two related memories, with their IDs
+- a reminder to save what the session learns
+
+With no linked project, and no default project in your context, it lists no tasks or memories. Link
+one with `sibyl project link <project_id>`. To see what the hook reads, run `sibyl session bundle`.
+
+If the server cannot be reached, the hook prints one line that tells the agent to work without Sibyl
+for this session. If you chose to keep agent memories in sync during `sibyl setup`, the hook also
+starts that import in the background.
+
+The hook runs only at session start. During the session, the agent asks for context itself with
+`sibyl context`.
+
+### Installing Hooks
+
+`sibyl setup` registers the hook when Claude Code is on the machine; `--no-hooks` skips it. It
+replaces only Sibyl's own hooks and keeps every other one. If `~/.claude/settings.json` already has
+hooks, setup saves a timestamped backup of the file first.
+
+From a Sibyl checkout, `moon run hooks:install` installs the repository's version instead.
+
+### Uninstalling Hooks
+
+1. Remove the `SessionStart` entries that run `~/.claude/hooks/sibyl/session-start.py` from
+   `~/.claude/settings.json`.
+2. Delete the `~/.claude/hooks/sibyl` directory.
+
+From a checkout, `moon run hooks:uninstall` does only the second step.
 
 ## Creating Custom Skills
 
-### 1. Create Directory
+You can write a skill of your own for a workflow your team repeats. Create a directory named after
+the skill, with a `SKILL.md` inside. For Claude Code, put it in `~/.claude/skills/` for yourself or
+in a repository's `.claude/skills/` for everyone who works there.
+
+### Skill File Format
+
+This example reviews code against what Sibyl already knows:
+
+````markdown
+---
+name: review-with-sibyl
+description: Review a code change against past decisions and team rules stored in Sibyl
+allowed-tools: Bash(sibyl:*)
+---
+
+# Review With Sibyl
+
+## Before reading the code
 
 ```bash
-mkdir -p skills/my-skill
-```
-
-### 2. Create SKILL.md
-
-```markdown
----
-name: my-skill
-description: Custom skill for specific workflow
-allowed-tools: Bash
----
-
-# My Custom Skill
-
-## Purpose
-
-Explain what this skill helps Claude do...
-
-## Commands
-
-### Primary Command
-
-\`\`\`bash command example \`\`\`
-
-### Secondary Command
-
-\`\`\`bash another command \`\`\`
-
-## Workflows
-
-### Common Workflow
-
-1. First step
-2. Second step
-3. Third step
-
-## Best Practices
-
-- Guideline one
-- Guideline two
-```
-
-### 3. Install
-
-```bash
-cp -r skills/my-skill ~/.claude/skills/
-```
-
-### 4. Use
-
-```
-/my-skill
-```
-
-## Skill Design Patterns
-
-### Command Reference Pattern
-
-Provide clear command tables:
-
-```markdown
-## CLI Reference
-
-| Command                 | Description     |
-| ----------------------- | --------------- |
-| `sibyl context "query"` | Semantic search |
-| `sibyl task list`       | List tasks      |
-```
-
-### Workflow Pattern
-
-Describe step-by-step processes:
-
-```markdown
-## Task Workflow
-
-1. **Find Tasks** \`\`\`bash sibyl task list --status todo \`\`\`
-
-2. **Start Working** \`\`\`bash sibyl task start task_xyz \`\`\`
-
-3. **Complete** \`\`\`bash sibyl task complete task_xyz --learnings "..." \`\`\`
-```
-
-### Common Mistakes Pattern
-
-Help Claude avoid errors:
-
-```markdown
-## Common Pitfalls
-
-| Wrong                    | Correct                           |
-| ------------------------ | --------------------------------- |
-| `sibyl task add "..."`   | `sibyl task create --title "..."` |
-| `sibyl task list --todo` | `sibyl task list --status todo`   |
-```
-
-### Memory Loop Pattern
-
-Teach the context, act, remember, reflect cycle:
-
-```markdown
-## The Memory Loop
-
-\`\`\`
-
-1. CONTEXT -> sibyl context "topic"
-2. ACT -> sibyl task start <id>
-3. REMEMBER -> sibyl remember "Title" "What, why, how"
-4. REFLECT -> sibyl reflect --persist --review \`\`\`
-```
-
-## Skill Content Guidelines
-
-### Be Specific
-
-```markdown
-# GOOD
-
-sibyl task list --status todo,doing,blocked
-
-# LESS GOOD
-
-sibyl task list (various options available)
-```
-
-### Show Examples
-
-```markdown
-# Search for patterns
-
-sibyl context "implement authentication using existing patterns" --intent build
-
-# Result:
-
-# pattern_abc OAuth callback handling 0.95
-
-# pattern_xyz JWT token refresh 0.89
-```
-
-### Include Error Handling
-
-```markdown
-## Troubleshooting
-
-### Connection Error
-
-If you see "connection refused":
-
-1. Check server is running: `sibyl health`
-2. Verify URL in config
-```
-
-### Provide Context
-
-```markdown
-## When to Use
-
-Use `episode` type for:
-
-- Debugging discoveries
-- One-time learnings
-- Context-specific insights
-
-Use `pattern` type for:
-
-- Reusable approaches
-- Best practices
-- Standard solutions
-```
-
-## Advanced Skill Features
-
-### Tool Restrictions
-
-Limit tools for safety:
-
-```yaml
-allowed-tools: Bash, Read
-# Claude can only use Bash and Read when this skill is active
-```
-
-### Conditional Guidance
-
-```markdown
-## Project-Specific Commands
-
-### If Working in `auth` Project
-
-\`\`\`bash sibyl task list --project proj_auth --status todo \`\`\`
-
-### If Working in `api` Project
-
-\`\`\`bash sibyl task list --project proj_api --status todo \`\`\`
-```
-
-### Integration with Other Skills
-
-```markdown
-## Related Skills
-
-- `/sibyl` - For all Sibyl operations (also handles auditing)
-- `/git-workflow` - For commit patterns
-```
-
-## Example: Complete Skill
-
-```markdown
----
-name: sibyl-code-review
-description: Code review workflow using Sibyl knowledge graph
-allowed-tools: Bash, Read, Grep
----
-
-# Sibyl Code Review Skill
-
-Guide Claude through code review using Sibyl's knowledge graph.
-
-## Purpose
-
-Use Sibyl to:
-
-- Find relevant patterns for the code being reviewed
-- Check for applicable rules
-- Track review tasks
-
-## Quick Start
-
-\`\`\`bash
-
-# 1. Search for relevant patterns
-
-sibyl context "review the code and relevant prior decisions" --intent review
-
-# 2. Check applicable rules
-
+sibyl context "<what the change does>" --intent review
 sibyl entity list --type rule
-
-# 3. Start review task
-
-sibyl task start task_review_xyz \`\`\`
-
-## Review Workflow
-
-### 1. Prepare
-
-\`\`\`bash
-
-# Find patterns for the domain
-
-sibyl context "review domain rules for this code" --intent review
-
-# Check rules
-
-sibyl entity list --type rule --category "domain" \`\`\`
-
-### 2. Review
-
-Check code against:
-
-- Discovered patterns
-- Applicable rules
-- Past learnings (episodes)
-
-### 3. Document
-
-\`\`\`bash
-
-# Capture new discoveries
-
-sibyl remember "Review finding" "What was discovered..."
-
-# Complete review task
-
-sibyl task complete task_xyz --learnings "Key insights from review..." \`\`\`
-
-## Best Practices
-
-- Search before reviewing
-- Reference specific patterns in feedback
-- Capture reusable insights
-- Complete review tasks with learnings
 ```
+
+## While reviewing
+
+Compare the change with the rules and past decisions you found. Quote the ID of any memory you rely
+on.
+
+## Afterwards
+
+Save anything the next reviewer should know:
+
+```bash
+sibyl remember "<finding>" "<what, why, and how to avoid it>"
+```
+````
+
+| Field           | Description                                                                               |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `name`          | The name you type after `/`                                                               |
+| `description`   | What the skill does and when to use it. The agent reads this to decide whether to load it |
+| `allowed-tools` | Tools the agent may use without asking you while the skill is active                      |
+
+`allowed-tools` grants permission in advance. It does not block other tools. To block a tool, use a
+deny rule in Claude Code's permission settings. See the
+[Claude Code skills documentation](https://code.claude.com/docs/en/skills) for every field.
+
+### Skill Content Guidelines
+
+- **Give exact commands.** `sibyl task list --status todo,doing` works better than "list the tasks".
+- **Show a real example** of a command and what its output means.
+- **List common mistakes** next to the right version.
+- **Say what to do when a step fails.**
 
 ## Debugging Skills
 
 ### Skill Not Found
 
-1. Check file location: `~/.claude/skills/skill-name/SKILL.md`
-2. Verify frontmatter syntax
-3. Restart Claude Code
+1. Check that the file is at `<skills directory>/<skill name>/SKILL.md`
+2. Check that the front matter is valid YAML between two `---` lines
+3. In Claude Code, run `/reload-skills`; in other clients, start a new session
 
-### Skill Not Working as Expected
-
-1. Review skill content for clarity
-2. Add more specific examples
-3. Include command output examples
+For Sibyl's own skill, `sibyl doctor` reports whether it is installed and current.
 
 ### Agent Ignoring Skill Guidance
 
-1. Make instructions more explicit
-2. Use numbered steps
-3. Add "IMPORTANT" markers for critical points
+1. Load it yourself with `/skill-name` to rule out the agent never choosing it
+2. Rewrite the description so it names the situations where the skill applies
+3. Turn general advice into numbered steps with exact commands
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - The cycle hooks support
-- [Claude Code Integration](./claude-code.md) - Full MCP setup
-- [Agent Collaboration](./agent-collaboration.md) - Shared-assistant patterns
-- [Capturing Knowledge](./capturing-knowledge.md) - What to teach your agent
+- [Setting Up Prompts](./setting-up-prompts.md): the instruction file agents read every session
+- [The Memory Loop](./memory-loop.md): the cycle the skill teaches
+- [Agents & MCP](./claude-code.md): for clients without a shell

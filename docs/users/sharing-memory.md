@@ -5,24 +5,24 @@ description: Choosing personal, project, and shared memory scopes
 
 # Sharing Memory
 
-MemorySpaces are Sibyl's policy boundary for recall. They decide who can read a memory before that
-memory reaches search, context packs, MCP, or an agent.
+Every memory has a **scope**, which decides who can read it. Sibyl checks the scope before a memory
+reaches search, a context pack, an MCP client, or an agent. A memory starts private unless you or
+the project's settings say otherwise.
 
 ## Scope Types
 
 | Scope          | Use it for                                                     | Visibility                                             |
 | -------------- | -------------------------------------------------------------- | ------------------------------------------------------ |
 | `private`      | Personal notes, unfinished thinking, agent diary entries       | Only the owning user or explicitly authorized actor    |
-| `delegated`    | A named agent acting for a user                                | The delegated agent under the configured authority     |
+| `delegated`    | A named agent acting for a user                                | Readers granted that delegation; needs a scope key     |
 | `project`      | Work tied to one project                                       | Members with access to that project                    |
-| `team`         | Knowledge a team shares across its projects                    | Members of that team; the scope key is the team's UUID |
-| `organization` | Future org-wide memory                                         | Disabled until explicit policy ships                   |
+| `team`         | Knowledge a team shares across its projects                    | The team's members, and organization owners and admins |
+| `organization` | Reserved for organization-wide memory                          | Not available; writes are refused                      |
 | `shared`       | Retired; see [Legacy shared captures](#legacy-shared-captures) | Nobody; new writes are refused                         |
-| `public`       | Future public memory                                           | Disabled until explicit policy ships                   |
+| `public`       | Reserved for public memory                                     | Not available; writes are refused                      |
 
-Private, delegated, project, and team scopes are the day-to-day production scopes. Organization and
-public scopes stay reserved until their review and promotion workflows are fully explicit. The CLI
-refuses `--scope org` (or `organization`) before sending anything; use `project` or `team` instead.
+Most memories are `private`, `project` or `team`. The CLI refuses `--scope org` (or `organization`)
+before sending anything; use `project` or `team` instead.
 
 ## Capture Into A Scope
 
@@ -54,8 +54,8 @@ sibyl remember "On-call escalation" \
   --scope-key 0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10
 ```
 
-API keys can also be limited to project IDs and memory-space IDs so MCP clients only recall the
-memory they should see.
+To limit what one client can read, limit its API key instead. `sibyl auth api-key create` takes
+`--projects` and `--memory-spaces`, and the key then reaches only those projects or memory spaces.
 
 ## Project Default Scope
 
@@ -65,7 +65,7 @@ or an organization admin can share a project once instead of every agent passing
 
 ```bash
 sibyl project update proj_oncall --default-scope project
-sibyl project show proj_oncall    # prints the current default
+sibyl show proj_oncall    # prints the current default
 ```
 
 The web app has the same switch under **Memory sharing** on the project page. With the project
@@ -73,13 +73,16 @@ shared, a contributor's unscoped capture lands in project scope. A viewer's capt
 private, because only contributors may write project memory. The receipt reports where each capture
 landed and why, and an explicit `--scope` always wins.
 
+An API key follows its own limits first. A key that may write to the project but not to your private
+memories saves to the project, even when the default is private. A key without access to the
+project's memory saves private memories, even when the project is shared.
+
 The default governs memories and reflections. Task learnings recorded with
 `sibyl task complete --learnings` belong to the task, so they follow the task's project like the
 task itself does.
 
-MCP tools take no scope argument, so an MCP agent shares only through this setting. Before this
-setting existed, MCP captures in a project always landed in project scope; they now land private
-until the project is shared.
+The MCP tools `remember` and `reflect` take no scope, so what an agent saves with them follows this
+setting.
 
 Projects default to organization visibility, so every organization member can read a project and its
 project-scoped memory. Shared project memory therefore reaches the whole organization unless the
@@ -91,18 +94,19 @@ when you ask for them with `--project <id>` or `--all`.
 
 ## Choosing A Scope
 
-Use private memory when the note is about your workflow, credentials, local machine, or unfinished
-reasoning. Use project memory when the note would help a teammate or a future agent working in that
-project.
+Use private memory when the note is about your workflow, local machine, or unfinished reasoning. Use
+project memory when the note would help a teammate or a future agent working in that project.
 
-Do not use project memory as a dumping ground for everything. The best shared memory is durable:
-decisions, gotchas, runbooks, domain language, interfaces, and tested failure modes.
+Share what will still be true and useful later: decisions, gotchas, runbooks, domain terms,
+interfaces, and failures you have reproduced.
+
+Never save a password or a key, not even privately. An organization owner can read every stored
+record, private ones too, with `sibyl debug query`.
 
 ## Time-Boxed Team Notices
 
-Some team memory is state, not knowledge: an active incident, a deploy freeze, a migration window.
-The team needs it while it is true, and nobody needs it once it is over. Give that kind of capture
-an expiry:
+Some team memory matters only for a while: an active incident, a deploy freeze, a migration window.
+Give that kind of capture an expiry:
 
 ```bash
 sibyl remember "Checkout outage" \
@@ -116,9 +120,9 @@ sibyl remember "Checkout outage" \
 time-boxed capture is stored verbatim, like `--raw`. Until it expires, it surfaces in team members'
 context packs when it is relevant to their goal, whatever repo they work in, and it carries an
 `expires=` marker so an agent can tell a live notice from history. A notice reaches a pack through
-recall, so write its title and body in the words an agent would search by. A scheduled sweep retires
-it within a minute of the deadline by applying the same `stale` correction an operator would, with
-the reason `expired`, so it drops out of every pack, search and recall lane.
+recall, so write its title and body in the words an agent would search by. Once it has expired, a
+sweep that runs every minute applies the same `stale` correction an operator would, with the reason
+`expired`, so it drops out of every pack, search and recall lane.
 
 Resolve a notice early with a correction. The sweep sees it is already retired and leaves it alone:
 
@@ -126,15 +130,16 @@ Resolve a notice early with a correction. The sweep sees it is already retired a
 sibyl correct <raw-memory-id> --action stale --reason resolved
 ```
 
-Once the sweep has expired a notice, `sibyl correct <raw-memory-id> --action restore` brings it back
-for good: the sweep has already handled it, so it does not expire again. Restoring a notice that was
-resolved early, before its deadline, leaves its expiry in place. Never use an expiry for durable
-knowledge. Write the lesson as a normal memory once the incident is over.
+Once the sweep has expired a notice,
+`sibyl correct <raw-memory-id> --action restore --reason "<why>"` brings it back for good: the sweep
+has already handled it, so it does not expire again. Restoring a notice that was resolved early,
+before its deadline, leaves its expiry in place. Never use an expiry for durable knowledge. Write
+the lesson as a normal memory once the incident is over.
 
 ## Promotion
 
-When a private note becomes useful to the team, rewrite it as a clean project memory instead of
-blindly copying raw notes. Good promotion answers:
+Promotion moves a private memory into a shared scope. Before you promote a note, rewrite it so that
+someone else can use it:
 
 - What was learned?
 - Why does it matter later?
@@ -147,18 +152,19 @@ checks team membership again at that point:
 
 ```bash
 sibyl remember "Review ritual" "Verifier passes are mandatory." --kind rule \
+  --scope private \
   --propose-scope team \
   --propose-scope-key 0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10
 ```
 
-Automatic review never publishes to a team. Auto-review and `sibyl memory review drain` report team
-candidates as exceptions for a person to decide. A member of the team publishes the nomination by
-promoting it explicitly. `--scope-key` can be left out, in which case promotion uses the team the
+Automatic review never publishes to a team. Auto-review and `sibyl admin memory review drain` report
+team candidates as exceptions for a person to decide. A member of the team publishes the nomination
+by promoting it explicitly. `--scope-key` can be left out, in which case promotion uses the team the
 capture nominated:
 
 ```bash
-sibyl memory promote <capture-id> --scope team --preview
-sibyl memory promote <capture-id> --scope team --apply
+sibyl admin memory promote <capture-id> --scope team            # preview
+sibyl admin memory promote <capture-id> --scope team --apply
 ```
 
 Promotion reads your team memberships from Sibyl's team records each time. Naming a team you do not
@@ -166,8 +172,7 @@ belong to, whether on the command line or in the nomination, is refused with
 `unverified_membership`. Organization owners and admins can promote to any team in their
 organization.
 
-Sibyl records policy and audit metadata around memory operations so recall can stay useful without
-leaking private project or user content.
+Sibyl records an audit entry for these operations; `sibyl admin memory audit` lists them.
 
 ## Legacy Shared Captures
 

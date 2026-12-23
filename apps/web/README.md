@@ -1,30 +1,35 @@
 # Sibyl Web UI
 
-Next.js 16 admin interface for Sibyl. Built with React 19, React Query, and the SilkCircuit design
-system.
+The Sibyl web app: browse and search shared memory, manage tasks and sources, follow what agents and
+teammates are doing, and administer the server. It is a Next.js 16 app that talks to the Sibyl API.
 
 ## Quick Reference
 
 ```bash
-# Development
-moon run web:dev              # Start on :3337
+moon run dev                  # Start SurrealDB, the API and the web app together
+moon run web:dev              # Start only the web app, on :3337
 moon run web:build            # Production build
 moon run web:lint             # Biome check
 moon run web:typecheck        # TypeScript check
 
-# Generate API types from OpenAPI
+# Generate API types from OpenAPI (needs the API running on :3334)
 moon run web:generate-types
 ```
+
+`web:dev` needs a running API to sign in and load data.
 
 ## Features
 
 - **Dashboard:** Stats, activity, onboarding checklist
+- **Team:** Who on the team did what, and when
+- **Net:** The messages agents send each other through Sibyl
 - **Tasks:** Kanban workflow with inline editing
 - **Projects & Epics:** Plan work across larger efforts
 - **Graph:** Interactive force-directed visualization
 - **Search:** Semantic search with filters
 - **Memory:** The memory workspace, raw captures, source imports, and synthesis
 - **Sources:** Documentation crawl management and document inspection
+- **Artifacts:** Reports an agent or a person published, at `/a/<artifact id>/<revision>`
 - **Settings:** Organizations, teams, API keys, security, language models, embeddings, backups,
   audit log, system settings, and preferences
 
@@ -32,16 +37,19 @@ moon run web:generate-types
 
 - **Framework:** Next.js 16 (App Router)
 - **UI:** React 19, Tailwind CSS v4
-- **State:** React Query + WebSocket
-- **Design:** SilkCircuit (OKLCH-based)
+- **State:** React Query, with live updates over a WebSocket
+- **Design:** SilkCircuit, Sibyl's own design system
 - **Tooling:** Biome, Vitest, Storybook, TypeScript
 
 ## Key Directories
 
 ```
 src/
+├── proxy.ts          # Sends visitors without a session to /login
 ├── app/
 │   ├── (main)/       # Authenticated routes
+│   │   ├── team/     # Team activity
+│   │   ├── net/      # Agent channels and messages
 │   │   ├── tasks/    # Task workflow
 │   │   ├── projects/ # Project management
 │   │   ├── epics/    # Epic planning
@@ -51,66 +59,73 @@ src/
 │   │   ├── archive/  # Raw capture archive
 │   │   ├── search/   # Semantic search
 │   │   ├── sources/  # Crawl sources and documents
-│   │   └── settings/ # Org, teams, AI, security, backups, audit log, system, preferences
+│   │   └── settings/ # Profile, preferences, org, teams, security, data, and admin pages
+│   ├── a/            # Published artifact pages
+│   ├── agent/        # Setup steps for coding agents, as Markdown
 │   ├── login/        # Authentication (incl. OIDC SSO providers)
+│   ├── reset-password/
 │   └── setup/        # First-run setup
-├── components/
-│   ├── graph/        # Force-directed visualization
-│   ├── memory/       # Memory workspace components
-│   ├── settings/     # AI model/provider controls
+├── components/       # One folder per feature, for example graph/, memory/ and tasks/
 │   └── ui/           # Base components
 └── lib/
-    ├── api.ts        # API client (talks to /api, proxied to the backend)
-    ├── hooks.ts      # React Query hooks
+    ├── api.ts        # API client; the code is in api/, one file per domain
+    ├── hooks.ts      # React Query hooks; the code is in hooks/
+    ├── constants/    # Entity, status, navigation and graph constants
     └── websocket.ts  # Real-time client
 ```
 
 ## Configuration
 
-The web app calls the backend through the relative `/api` base. `proxy.ts` rewrites `/api/*` to the
-API server, so the browser and server share one origin. No public API URL env var is required for
-the default setup.
+The browser calls the API at `/api` on the web app's own address. `next.config.ts` forwards `/api/*`
+to the API server, so the default setup needs no public API URL. When an ingress or gateway sits in
+front of both, it routes `/api/*` to the API itself.
 
-```bash
-SIBYL_WEB_PORT=3337           # Dev/start port (default 3337, set in scripts)
-SIBYL_SERVER_PORT=3334        # Backend port used by generate:types
-```
+| Variable            | Default                     | Use                                            |
+| ------------------- | --------------------------- | ---------------------------------------------- |
+| `SIBYL_BACKEND_URL` | `http://127.0.0.1:3334`     | Where `/api/*` is forwarded                    |
+| `SIBYL_API_URL`     | `http://127.0.0.1:3334/api` | API base URL for requests the web server makes |
 
-Port: **3337** (not 3000, to avoid conflicts).
+Set both when the API runs somewhere else.
+
+The moon tasks always serve the web app on port **3337** and read the API schema from port 3334.
 
 ## AI Settings
 
-The admin AI settings page puts language model controls beside the existing embedding and API-key
-controls. Language model settings are instance-wide and expose three surfaces:
+The **AI Services** page under **Settings** sets the language models, embeddings and provider API
+keys. Organization owners and admins see it in the menu, but only a server admin can read or change
+these settings. Language model settings apply to the whole server, and each job Sibyl uses a model
+for (a "surface") has its own:
 
 - `default`: shared fallback
-- `crawler`: structured extraction for crawled document chunks
-- `synthesis`: generated summaries, drafts, and synthesis artifacts
+- `crawler`: structured extraction for crawled documents
+- `memory`: entity extraction from saved memories and session text
+- `synthesis`: long-form generation and memory synthesis
 
-Each field shows its active source: `env`, `db`, or `default`. Environment-backed fields are
-disabled because the API rejects writes with `409 LOCKED_BY_ENV`. Operators can select curated
-registry models, open an advanced custom-model disclosure, and run per-surface tests that show
-latency, token counts, and structured failures.
+Each field shows where its value comes from: `env`, `db`, or `default`. A field set by an
+environment variable is disabled, because the API rejects the change with status `409` and error
+`locked_by_env`. Admins can pick a model from the built-in list or enter a custom one, and can test
+each surface, which shows latency, token counts, and any error.
 
-Custom models are saved only after explicit confirmation and show an unverified warning. Model
-configuration applies instance-wide.
+A custom model is saved only after explicit confirmation, and the page marks it as unverified.
 
 ## SilkCircuit Palette
 
-```css
---sc-purple: #e135ff; /* Primary */
---sc-cyan: #80ffea; /* Interactions */
---sc-coral: #ff6ac1; /* Secondary */
---sc-green: #50fa7b; /* Success */
---sc-red: #ff6363; /* Errors */
-```
+| Token         | Use                         |
+| ------------- | --------------------------- |
+| `--sc-purple` | Primary actions, importance |
+| `--sc-cyan`   | Interactions, focus, links  |
+| `--sc-coral`  | Data, hashes, numbers       |
+| `--sc-yellow` | Warnings, attention         |
+| `--sc-green`  | Success                     |
+| `--sc-red`    | Errors                      |
 
-Themes: Neon (default, dark), Dawn (light). See [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) for the full
-design system.
+There are two themes, Neon (dark) and Dawn (light). The default setting, System, follows the
+operating system. See [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) for the token values, components and
+rules.
 
 ## Testing
 
 ```bash
-moon run web:test      # Vitest
-pnpm storybook         # Component stories on :6006
+moon run web:test        # Vitest
+moon run web:storybook   # Component stories on :6006
 ```
