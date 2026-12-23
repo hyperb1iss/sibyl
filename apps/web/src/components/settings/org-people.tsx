@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { OrgMember, OrgSummary } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import {
   useCreateOrgInvitation,
   useDeleteOrgInvitation,
@@ -101,7 +102,7 @@ function Invites({ org }: { org: OrgSummary }) {
       setLatest({ email: address, url: inviteSignupUrl(result.invitation.accept_url) });
       setEmail('');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't create the invite");
+      toast.error(failureReason(error, "Couldn't create the invite."));
     }
   };
 
@@ -110,7 +111,7 @@ function Invites({ org }: { org: OrgSummary }) {
       await deleteInvitation.mutateAsync({ slug: org.slug, invitationId });
       toast.success('Invite deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't delete the invite");
+      toast.error(failureReason(error, "Couldn't delete the invite."));
     }
   };
 

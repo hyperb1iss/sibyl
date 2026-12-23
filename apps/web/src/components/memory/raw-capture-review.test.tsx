@@ -195,4 +195,17 @@ describe('RawCaptureReview', () => {
       '/memory/sources/raw-1'
     );
   });
+
+  it('hides the words of a deleted note, and the way to a memory that went with it', () => {
+    const [first] = captureList.captures;
+    const gone = { ...first, title: '', content_redacted: true };
+    hooks.useRawCaptures.mockReturnValue(listed([gone]));
+    hooks.useRawCapture.mockReturnValue({ data: { ...gone, raw_content: '' } });
+    render(<RawCaptureReview />);
+
+    expect(row(/the words are hidden/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'the words are hidden.' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'open the memory it became' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'see what happened' })).toBeInTheDocument();
+  });
 });

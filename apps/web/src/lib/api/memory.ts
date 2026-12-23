@@ -3,7 +3,9 @@ import { fetchApi } from './transport';
 export interface RawCaptureSummary {
   id: string;
   entity_id: string | null;
+  /** Empty once a correction deleted or hid the words. */
   title: string;
+  content_redacted?: boolean;
   entity_type: string;
   tags: string[];
   metadata: Record<string, unknown>;

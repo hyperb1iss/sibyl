@@ -7,8 +7,9 @@ import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { RawCaptureSummary } from '@/lib/api/memory';
-import { getEntityColorVar, getEntityFill } from '@/lib/constants/entities';
+import { getEntityColorVar } from '@/lib/constants/entities';
 import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useRawCapture, useRawCaptures } from '@/lib/hooks/memory';
 import { CaptureArticle } from './capture-article';
@@ -20,7 +21,7 @@ import {
 } from './capture-filters';
 import { captureHeadline } from './capture-headline';
 import { CapturesSkeleton } from './captures-skeleton';
-import { captureKind, captureLabel, utcTime } from './memory-words';
+import { captureFill, captureKind, captureLabel, captureTitle, utcTime } from './memory-words';
 import { usePeople, useProjectNames } from './use-people';
 
 const MAX_CAPTURE_RESULTS = 200;
@@ -72,18 +73,22 @@ function CaptureRow({
       }}
       className={`flex min-h-20 items-center gap-4.5 px-5 py-3 -outline-offset-3 transition-colors duration-100 ${
         selected
-          ? `${getEntityFill(kind)} max-lg:bg-sc-bg-elevated max-lg:text-sc-fg-primary`
+          ? `${captureFill(capture)} max-lg:bg-sc-bg-elevated max-lg:text-sc-fg-primary`
           : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
       <span
         aria-hidden="true"
         className={`hex w-6 shrink-0 ${selected ? 'lg:bg-fill-ink!' : ''}`}
-        style={{ backgroundColor: getEntityColorVar(kind) }}
+        style={{
+          backgroundColor: capture.content_redacted
+            ? 'var(--sc-fg-subtle)'
+            : getEntityColorVar(kind),
+        }}
       />
       <span className="min-w-0">
         <span className="line-clamp-2 text-lg leading-tight font-semibold font-wide text-pretty break-words">
-          {capture.title}
+          {captureTitle(capture)}
         </span>
         <span
           className={`mt-0.5 block text-[0.9375rem] ${selected ? 'max-lg:text-sc-fg-muted' : 'text-sc-fg-muted'}`}
@@ -207,7 +212,7 @@ export function RawCaptureReview() {
 
   const topRef = useFollowPick(pickedId, 'capture-');
 
-  if (error) return <ErrorState title="Couldn't load the notes" message={error.message} />;
+  if (error) return <ErrorState title="Couldn't load the notes" message={failureReason(error)} />;
   if (isLoading && !captures) return <CapturesSkeleton />;
 
   if (allCaptures?.length === 0 && !pickedId) {

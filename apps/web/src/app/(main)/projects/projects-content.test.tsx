@@ -6,6 +6,7 @@ const hooks = vi.hoisted(() => ({
   useDeleteEntity: vi.fn(),
   useCreateEntity: vi.fn(),
   useEntities: vi.fn(),
+  useEntity: vi.fn(),
   useMe: vi.fn(),
   useProjectMembers: vi.fn(),
   useProjectMetrics: vi.fn(),
@@ -99,6 +100,7 @@ describe('ProjectsContent', () => {
     hooks.useDeleteEntity.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     hooks.useCreateEntity.mockReturnValue({ mutateAsync: vi.fn() });
     hooks.useEntities.mockReturnValue({ data: undefined });
+    hooks.useEntity.mockImplementation((id: string) => ({ data: { id, description: '' } }));
     hooks.useMe.mockReturnValue({ data: undefined });
     hooks.useProjectMembers.mockReturnValue({ data: { members: [] } });
     hooks.useProjectMetrics.mockReturnValue({ data: undefined });
@@ -284,5 +286,24 @@ describe('ProjectsContent', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       "Its two tasks, epics and memories are deleted with it. This can't be undone. To keep them, archive the project instead."
     );
+  });
+
+  it('edits the whole description, not the short one the list carries', async () => {
+    navigation.searchParams = 'id=proj-a';
+    const whole = `First project. ${'It goes on. '.repeat(30)}`;
+    hooks.useEntity.mockReturnValue({ data: undefined });
+    const content = () => (
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+    const { user, rerender } = render(content());
+    expect(screen.getByRole('button', { name: 'edit' })).toBeDisabled();
+
+    hooks.useEntity.mockReturnValue({ data: { id: 'proj-a', description: whole } });
+    rerender(content());
+    await user.click(screen.getByRole('button', { name: 'edit' }));
+    expect(screen.getByDisplayValue(whole.trim(), { exact: false })).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import { use } from 'react';
 import { EntityBreadcrumb } from '@/components/layout/breadcrumb';
 import { TaskDetailPanel, TaskDetailSkeleton } from '@/components/tasks';
 import { ErrorState } from '@/components/ui/empty-state';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useProjects, useTask } from '@/lib/hooks';
 
 export default function TaskDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -16,7 +17,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
     return (
       <>
         <EntityBreadcrumb entityType="task" entityName="Error" />
-        <ErrorState title="Couldn't open this task" message={error.message} />
+        <ErrorState title="Couldn't open this task" message={failureReason(error)} />
       </>
     );
   }

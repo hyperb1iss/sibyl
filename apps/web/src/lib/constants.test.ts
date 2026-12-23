@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ENTITY_COLORS, getEntityColor } from './constants/entities';
+import { ENTITY_COLORS, entityHref, getEntityColor } from './constants/entities';
 import { formatDateTime, formatUptime } from './constants/formatting';
 import {
   TASK_PRIORITIES,
@@ -101,5 +101,12 @@ describe('formatUptime', () => {
   it('formats days for 24+ hours', () => {
     expect(formatUptime(86400)).toBe('1d');
     expect(formatUptime(172800)).toBe('2d');
+  });
+});
+
+describe('entityHref', () => {
+  it('opens a source memory as a memory, not as a crawled site', () => {
+    expect(entityHref('s1', 'source')).toBe('/entities/s1');
+    expect(entityHref('t1', 'task')).toBe('/tasks/t1');
   });
 });

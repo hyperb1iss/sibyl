@@ -15,6 +15,7 @@ import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
 import {
   useDeleteEntity,
   useEntities,
+  useEntity,
   useProjectMetrics,
   useTasks,
   useUpdateEntity,
@@ -88,7 +89,11 @@ function Finished({ projectId }: { projectId: string }) {
 
 /** One project: its state set large, then the work, then the people in it. */
 export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDeleted: () => void }) {
-  const { project, stats, archived } = item;
+  const { stats, archived } = item;
+  // The list cuts a description short. Editing that would lose the rest.
+  const { data: full, error: openError } = useEntity(item.project.id);
+  const loaded = full?.id === item.project.id;
+  const project = loaded ? { ...item.project, description: full.description } : item.project;
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const update = useUpdateEntity();
@@ -181,7 +186,15 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
                 open the repository
               </a>
             )}
-            <button type="button" onClick={() => setEditing(true)} className={HEAD_ACTION}>
+            <button
+              type="button"
+              disabled={!loaded}
+              title={
+                openError && !loaded ? "It didn't load. Reload the page to edit it." : undefined
+              }
+              onClick={() => setEditing(true)}
+              className={`${HEAD_ACTION} disabled:opacity-60`}
+            >
               edit
             </button>
           </div>

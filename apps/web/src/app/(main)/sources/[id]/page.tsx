@@ -8,7 +8,6 @@ import { Disclosure, Facts } from '@/components/memory/disclosure';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { BLOCK_ACTION } from '@/components/sources/block-action';
 import { CrawlBar } from '@/components/sources/crawl-bar';
-import { failureReason } from '@/components/sources/failure-reason';
 import { LimitsDialog } from '@/components/sources/limits-dialog';
 import { deleteWarning } from '@/components/sources/source-row';
 import {
@@ -26,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/empty-state';
 import { ExternalLink } from '@/components/ui/icons';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useAllCrawlProgress, useSource, useSourcePages } from '@/lib/hooks';
 
 const PAGES_AT_A_TIME = 50;

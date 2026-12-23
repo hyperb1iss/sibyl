@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -28,6 +29,9 @@ function Edit({
 }) {
   const id = useId();
   const update = useUpdateEntity();
+  const nameRef = useRef<HTMLInputElement>(null);
+  // The button that opened this form is gone, so the keyboard goes where the work is.
+  useEffect(() => nameRef.current?.focus(), []);
   // A memory often holds one text in both fields. Then there is one thing to
   // fix, and saving it must not leave the old words behind in the other.
   const oneText =
@@ -57,6 +61,7 @@ function Edit({
       <label className="block font-bold" htmlFor={`${id}-name`}>
         title
         <input
+          ref={nameRef}
           id={`${id}-name`}
           required
           value={name}
@@ -107,6 +112,7 @@ export function MemoryArticle({
   projectName,
   authorName,
   detailHref,
+  partial = false,
   onDeleted,
   children,
 }: {
@@ -115,10 +121,13 @@ export function MemoryArticle({
   authorName?: string;
   /** Where the memory's own page is, when this is not it. */
   detailHref?: string;
+  /** Only a list row so far, with its text cut short. Saving that would lose the rest. */
+  partial?: boolean;
   onDeleted: () => void;
   children?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
   const remove = useDeleteEntity();
   const { lead, body } = memoryText(memory);
@@ -157,7 +166,10 @@ export function MemoryArticle({
         {editing ? (
           <Edit
             memory={memory}
-            onDone={() => setEditing(false)}
+            onDone={() => {
+              flushSync(() => setEditing(false));
+              editButton.current?.focus();
+            }}
             onDelete={() => setConfirming(true)}
           />
         ) : (
@@ -197,7 +209,13 @@ export function MemoryArticle({
               )}
             </div>
             <div className="flex flex-wrap gap-1">
-              <button type="button" onClick={() => setEditing(true)} className={ACTION}>
+              <button
+                ref={editButton}
+                type="button"
+                disabled={partial}
+                onClick={() => setEditing(true)}
+                className={ACTION}
+              >
                 fix this memory
               </button>
               <Link href={`/graph?selected=${memory.id}`} className={ACTION}>

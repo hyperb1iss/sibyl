@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failureReason } from './failure-reason';
+import { failureReason } from '@/lib/api/failure-reason';
 
 describe('failureReason', () => {
   it('takes the message out of an API error', () => {
@@ -15,5 +15,9 @@ describe('failureReason', () => {
 
   it('keeps a plain message as it is', () => {
     expect(failureReason(new Error('Is that a real address?'))).toBe('Is that a real address?');
+  });
+
+  it("uses the caller's words when the server gave none", () => {
+    expect(failureReason(new Error('{}'), "That didn't save.")).toBe("That didn't save.");
   });
 });

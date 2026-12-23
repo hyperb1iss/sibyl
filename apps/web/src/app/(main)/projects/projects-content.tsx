@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { ProjectSummariesResponse, TaskListResponse } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useProjectSummaries, useProjects } from '@/lib/hooks';
 import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useClientPrefs } from '@/lib/storage';
@@ -78,7 +79,7 @@ export function ProjectsContent({
   );
 
   if (error) {
-    return <ErrorState title="Couldn't load your projects" message={error.message} />;
+    return <ErrorState title="Couldn't load your projects" message={failureReason(error)} />;
   }
   if (isLoading || summariesLoading) return <ProjectsSkeleton />;
 

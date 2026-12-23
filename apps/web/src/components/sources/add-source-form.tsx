@@ -4,9 +4,9 @@ import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'reac
 import { Button } from '@/components/ui/button';
 import { NavArrowDown } from '@/components/ui/icons';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import { failureReason } from '@/lib/api/failure-reason';
 import { sourcesApi } from '@/lib/api/sources';
 import { CrawlLimitFields, DEFAULT_LIMITS } from './crawl-limits';
-import { failureReason } from './failure-reason';
 import { patternLines, siteAddress } from './source-words';
 import type { NewSource } from './use-source-actions';
 

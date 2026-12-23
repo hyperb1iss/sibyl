@@ -7,6 +7,7 @@ import { SettingsPageHeader, SettingsProblem, SettingsRow } from '@/components/s
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { api, type BackupData } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 
 const count = (value: number) => value.toLocaleString('en-US');
 
@@ -162,7 +163,7 @@ export default function DataSettingsPage() {
           </div>
         )}
         {restore.isError && (
-          <SettingsProblem>The restore failed. {restore.error.message}</SettingsProblem>
+          <SettingsProblem>The restore failed. {failureReason(restore.error)}</SettingsProblem>
         )}
         {failures.length > 0 && (
           <SettingsProblem>

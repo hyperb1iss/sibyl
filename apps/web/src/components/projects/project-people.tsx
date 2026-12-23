@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { ProjectDefaultMemoryScope, ProjectMember, ProjectRole } from '@/lib/api/work-items';
 import {
   useMe,
@@ -76,7 +77,7 @@ function People({ projectId }: { projectId: string }) {
       toast.success('Removed');
       setLeaving(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "They weren't removed. Try again.");
+      toast.error(failureReason(error, "They weren't removed. Try again."));
     }
   };
 

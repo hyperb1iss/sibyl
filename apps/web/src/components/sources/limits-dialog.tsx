@@ -10,10 +10,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { CrawlSource } from '@/lib/api/sources';
 import { useUpdateSource } from '@/lib/hooks';
 import { CrawlLimitFields } from './crawl-limits';
-import { failureReason } from './failure-reason';
 import { patternLines } from './source-words';
 
 /** Changes how much of a site is read, from the next time it is. */

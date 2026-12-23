@@ -3,11 +3,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { failureReason } from '@/lib/api/failure-reason';
 import { sourcesApi } from '@/lib/api/sources';
 import { useCancelCrawl, useCreateSource, useDeleteSource, useSyncSource } from '@/lib/hooks';
 import { queryKeys } from '@/lib/hooks/query-keys';
 import { wsClient } from '@/lib/websocket';
-import { failureReason } from './failure-reason';
 
 export type NewSource = Parameters<ReturnType<typeof useCreateSource>['mutateAsync']>[0];
 

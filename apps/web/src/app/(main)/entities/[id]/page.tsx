@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
-
 import { MemoryPageSkeleton } from '@/components/entities/memory-page-skeleton';
 import { ErrorState } from '@/components/ui/empty-state';
+import { failureReason } from '@/lib/api/failure-reason';
 import { fetchEntity } from '@/lib/api-server';
 import { getEntityLabel } from '@/lib/constants/entities';
 import { EntityDetailContent } from './entity-detail-content';
@@ -45,7 +45,7 @@ export default async function EntityDetailPage({ params }: PageProps) {
     return (
       <ErrorState
         title="Couldn't open this memory"
-        message={error instanceof Error ? error.message : 'Reload the page to try again.'}
+        message={failureReason(error)}
         action={
           <Link
             href="/entities"

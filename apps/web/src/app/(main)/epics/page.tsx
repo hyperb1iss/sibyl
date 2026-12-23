@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { EpicStatus } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useEpics, useProjects } from '@/lib/hooks';
 import { useProjectFilters } from '@/lib/project-context';
 import { readStorage, writeStorage } from '@/lib/storage';
@@ -77,7 +78,7 @@ function EpicsPageContent() {
     (projectsData?.entities ?? []).map(project => [project.id, project.name])
   );
 
-  if (error) return <ErrorState title="Couldn't load your epics" message={error.message} />;
+  if (error) return <ErrorState title="Couldn't load your epics" message={failureReason(error)} />;
   if (isLoading) return <EpicsSkeleton />;
 
   const all = (data?.entities ?? []).map(epicItem);

@@ -11,6 +11,7 @@ import { MemoryHexes, projectHexes } from '@/components/home/memory-hexes';
 import { NeedsYou } from '@/components/home/needs-you';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import type { StatsResponse } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { OrgMetricsResponse } from '@/lib/api/work-items';
 import { countMemories, isMemoryType } from '@/lib/constants/entities';
 import {
@@ -48,7 +49,7 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
   const { data: stats } = useStats(initialStats);
   const { data: me } = useMe();
   const { data: setupStatus } = useSetupStatus();
-  const { data: metrics } = useOrgMetrics();
+  const { data: metrics, error: metricsError } = useOrgMetrics();
   const { data: projectsData } = useProjects();
   const { data: activity } = useTeamActivity({ window: '24h', projectIds });
   const { data: recent } = useEntities({
@@ -149,12 +150,19 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
           <h1 className="text-display text-balance">
             {work ? (
               headlineFor(work)
+            ) : metricsError ? (
+              "couldn't count your tasks."
             ) : (
               <span role="status" aria-label="Loading" className="block h-[1.9em]" />
             )}
           </h1>
           {work && (
             <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">{summaryFor(work, saved)}</p>
+          )}
+          {!work && metricsError && (
+            <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">
+              {failureReason(metricsError)}
+            </p>
           )}
           {waitingCount > 0 && waitingTasks && (
             <NeedsYou
@@ -179,6 +187,7 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
 
       <Learned
         memories={memories}
+        older={recent !== undefined && recent.total > recent.entities.length}
         total={projectIds?.length || !stats ? undefined : countMemories(stats.entity_counts)}
         projectNames={projectNames}
         authorNames={authorNames}

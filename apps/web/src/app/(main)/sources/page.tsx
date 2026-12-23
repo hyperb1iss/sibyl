@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { AddSourceDialog } from '@/components/sources/add-source-dialog';
 import { AddSiteForm } from '@/components/sources/add-source-form';
-import { failureReason } from '@/components/sources/failure-reason';
 import {
   DEFAULT_SHELF,
   SHELF_SHOWS,
@@ -26,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useAllCrawlProgress, useSources } from '@/lib/hooks';
 import { useClientPrefs } from '@/lib/storage';
 

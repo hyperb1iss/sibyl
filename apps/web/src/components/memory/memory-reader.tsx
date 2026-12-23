@@ -1,12 +1,13 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
 import type { Entity } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import {
   entityHref,
   getEntityColorVar,
@@ -117,10 +118,19 @@ export function MemoryReader() {
   const listed = memories.find(memory => memory.id === selectedId);
   // The list row draws the article at once; the full record fills in what it
   // is connected to.
-  const { data: full, error: openError } = useEntity(selectedId);
-  const memory = full?.id === selectedId ? full : listed;
+  const { data: full, error: openError, refetch: openAgain } = useEntity(selectedId);
+  const loaded = full?.id === selectedId;
+  const memory = loaded ? full : listed;
 
   const topRef = useFollowPick(pickedId, 'memory-');
+
+  // The list comes with tasks and projects mixed in. When those fill a whole
+  // page, look further back instead of showing an empty list.
+  const older = data !== undefined && data.total > data.entities.length;
+  const lookingFurther = older && memories.length === 0 && pageSize < PAGE_MAX;
+  useEffect(() => {
+    if (lookingFurther && !isPlaceholderData) setPageSize(Math.min(pageSize * 2, PAGE_MAX));
+  }, [lookingFurther, isPlaceholderData, pageSize]);
 
   const hrefFor = (id: string | null) => {
     const params = new URLSearchParams(searchParams);
@@ -133,11 +143,9 @@ export function MemoryReader() {
     window.history.pushState(null, '', hrefFor(id));
   };
 
-  if (error) return <ErrorState title="Couldn't load memories" message={error.message} />;
+  if (error) return <ErrorState title="Couldn't load memories" message={failureReason(error)} />;
 
   if (isLoading) return <MemoryReaderSkeleton />;
-
-  const older = data !== undefined && data.total > data.entities.length;
 
   if (memories.length === 0 && !pickedId && !older) {
     return (
@@ -212,11 +220,25 @@ export function MemoryReader() {
             projectName={projectNames.get(String(memory.metadata?.project_id ?? ''))}
             authorName={authorNames.get(String(memory.metadata?.created_by ?? ''))}
             detailHref={entityHref(memory.id, memory.entity_type)}
+            partial={!loaded}
             onDeleted={() => open(null)}
-          />
+          >
+            {!loaded && openError && (
+              <div role="alert" className="bg-sc-bg-elevated px-6.5 py-5 text-lg">
+                <p>The rest of this memory didn't load. {failureReason(openError)}</p>
+                <Button className="mt-3" onClick={() => void openAgain()}>
+                  try again
+                </Button>
+              </div>
+            )}
+          </MemoryArticle>
         ) : (
           <div className="flex min-h-full items-center bg-sc-bg-elevated px-6.5 py-12 text-lg text-sc-fg-muted">
-            {openError ? "That memory isn't here any more." : 'opening it…'}
+            {!selectedId && !lookingFurther
+              ? 'the newest things here are all tasks and projects. your memories are further back.'
+              : openError
+                ? "That memory isn't here any more."
+                : 'opening it…'}
           </div>
         )}
       </div>

@@ -258,6 +258,14 @@ function linksTo(ids: string[], isNote: (id: string) => boolean): TimelineLink[]
   }));
 }
 
+function noteSubject(note: RawCaptureSummary): TimelineEntry['subject'] {
+  return {
+    words: note.content_redacted ? 'a note whose words are hidden' : titleInline(note.title),
+    href: captureHref(note.id),
+    named: !note.content_redacted,
+  };
+}
+
 function entryFromEvent(
   event: MemoryAuditEvent,
   notes: Map<string, RawCaptureSummary>,
@@ -274,7 +282,7 @@ function entryFromEvent(
     if (here && ids.includes(here)) {
       subject = { words: 'this note', href: null, named: false };
     } else if (note) {
-      subject = { words: titleInline(note.title), href: captureHref(note.id), named: true };
+      subject = noteSubject(note);
     } else {
       const unread = event.policy_allowed !== false ? event.source_ids[0] : undefined;
       subject = {
@@ -329,7 +337,7 @@ function entryFromCapture(capture: RawCaptureSummary): TimelineEntry {
       : capture.capture_surface === 'source_import'
         ? 'imported'
         : 'saved',
-    subject: { words: titleInline(capture.title), href: captureHref(capture.id), named: true },
+    subject: noteSubject(capture),
     after: reviewed ? 'while going over a session' : '',
     kind: captureKind(capture),
     times: 1,

@@ -22,6 +22,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import type { BackupInfo } from '@/lib/api';
 import { api } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { formatActivityTime } from '@/lib/constants/activity';
 import { formatDateTime } from '@/lib/constants/formatting';
 import {
@@ -149,7 +150,7 @@ export default function BackupsPage() {
       toast.success('Backup started');
       list.refetch();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't start a backup");
+      toast.error(failureReason(error, "Couldn't start a backup."));
     }
   };
 
@@ -157,7 +158,7 @@ export default function BackupsPage() {
     try {
       await updateSettings.mutateAsync(updates);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't save that");
+      toast.error(failureReason(error, "Couldn't save that."));
     }
   };
 
@@ -167,7 +168,7 @@ export default function BackupsPage() {
       await deleteBackup.mutateAsync(deleting.backup_id);
       toast.success('Backup deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't delete the backup");
+      toast.error(failureReason(error, "Couldn't delete the backup."));
     } finally {
       setDeleting(null);
     }

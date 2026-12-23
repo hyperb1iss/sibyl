@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { BrowseSkeleton } from '@/components/entities/browse-skeleton';
 import type { EntitySortField, SortOrder } from '@/lib/api';
 import { fetchEntities, fetchStats } from '@/lib/api-server';
+import { projectIdsFrom } from '@/lib/projects-param';
 import { BROWSE_PAGE_SIZE } from './browse-page-size';
 import { EntitiesContent } from './entities-content';
 
@@ -30,7 +31,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const typeFilter = params.type;
   const search = params.search || '';
-  const projectIds = params.projects ? params.projects.split(',').filter(Boolean) : undefined;
+  const projectIds = projectIdsFrom(params.projects);
   const page = Math.max(1, Number.parseInt(params.page || '1', 10) || 1);
 
   // Validate and default sort params
@@ -58,6 +59,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
     <Suspense fallback={<BrowseSkeleton />}>
       <EntitiesContent
         initialEntities={entities}
+        initialProjectIds={projectIds}
         initialStats={stats}
         typeFilter={typeFilter}
         search={search}

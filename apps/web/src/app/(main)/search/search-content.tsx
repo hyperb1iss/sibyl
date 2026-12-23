@@ -18,12 +18,12 @@ import {
 } from '@/components/search/search-params';
 import { SearchResultCard } from '@/components/search/search-result';
 import { ResultsSkeleton } from '@/components/search/search-skeleton';
-import { failureReason } from '@/components/sources/failure-reason';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
 import { NavArrowDown, Search, X } from '@/components/ui/icons';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { StatsResponse } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useCodeExamples, useRAGHybridSearch, useSearch, useSources, useStats } from '@/lib/hooks';
 import { useProjectContext } from '@/lib/project-context';
 

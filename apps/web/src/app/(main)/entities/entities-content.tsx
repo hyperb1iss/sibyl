@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { EntityListResponse, EntitySortField, SortOrder, StatsResponse } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { countMemories, getEntityLabel, isMemoryType } from '@/lib/constants/entities';
 import { useEntities, useStats } from '@/lib/hooks';
 import { useProjectFilters } from '@/lib/project-context';
@@ -36,6 +37,8 @@ import { BROWSE_PAGE_SIZE } from './browse-page-size';
 
 interface EntitiesContentProps {
   initialEntities?: EntityListResponse;
+  /** The projects those rows came from. The server can't see a choice this browser remembers. */
+  initialProjectIds: string[];
   initialStats?: StatsResponse;
   typeFilter?: string;
   search: string;
@@ -59,6 +62,7 @@ const PAGER =
 
 export function EntitiesContent({
   initialEntities,
+  initialProjectIds,
   initialStats,
   typeFilter,
   search,
@@ -148,7 +152,7 @@ export function EntitiesContent({
       sort_by: sortBy,
       sort_order: sortOrder,
     },
-    initialEntities
+    initialProjectIds.join() === (projectIds ?? []).join() ? initialEntities : undefined
   );
   const { data: stats } = useStats(initialStats);
   const projectNames = useProjectNames();
@@ -249,7 +253,7 @@ export function EntitiesContent({
       {isLoading ? (
         <RowsSkeleton />
       ) : error ? (
-        <ErrorState title="Couldn't load memories" message={error.message} />
+        <ErrorState title="Couldn't load memories" message={failureReason(error)} />
       ) : rows.length === 0 ? (
         <div className="bg-sc-bg-elevated px-6.5 py-10">
           <p className="text-2xl font-bold font-wide">

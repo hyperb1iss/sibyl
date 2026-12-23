@@ -1,5 +1,5 @@
 import type { RawCaptureSummary } from '@/lib/api/memory';
-import { getEntityLabel } from '@/lib/constants/entities';
+import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 
 const READERS: Record<string, { short: string; who: string }> = {
   private: { short: 'only one person', who: 'only the person who saved it' },
@@ -86,4 +86,21 @@ export function isGraphId(id: string): boolean {
 export function recordHref(id: string): string {
   const bare = id.replace(/^(graph_entity|raw_capture):/, '');
   return `${isGraphId(id) ? '/entities' : '/memory/sources'}/${encodeURIComponent(bare)}`;
+}
+
+/** Stands in for the title of a note whose words were deleted or hidden. */
+export const HIDDEN_TITLE = 'the words are hidden.';
+
+/** What to call a raw note. The server leaves out a title whose words are gone. */
+export function captureTitle(capture: { title: string; content_redacted?: boolean }): string {
+  return capture.content_redacted ? HIDDEN_TITLE : capture.title;
+}
+
+/** The block a raw note is drawn on: its kind's color, or slate once its words are gone. */
+export function captureFill(
+  capture: Parameters<typeof captureKind>[0] & { content_redacted?: boolean }
+): string {
+  return capture.content_redacted
+    ? 'bg-fill-slate text-fill-paper'
+    : getEntityFill(captureKind(capture));
 }

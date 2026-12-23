@@ -2,13 +2,13 @@ import Link from 'next/link';
 import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelativeTime } from '@/components/net/net-primitives';
 import type { RawCapture } from '@/lib/api/memory';
-import { getEntityFill } from '@/lib/constants/entities';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
-  captureKind,
+  captureFill,
   captureLabel,
+  captureTitle,
   readersOf,
   textAfterTitle,
   utcTime,
@@ -49,7 +49,7 @@ export function CaptureArticle({
   return (
     <article className="flex min-h-full flex-col gap-1">
       <div
-        className={`flex flex-1 flex-col gap-6 pt-8 pb-9 ${ARTICLE_INSET} ${getEntityFill(captureKind(capture))}`}
+        className={`flex flex-1 flex-col gap-6 pt-8 pb-9 ${ARTICLE_INSET} ${captureFill(capture)}`}
       >
         <p className="text-lg font-semibold">
           {captureLabel(capture)}
@@ -57,7 +57,7 @@ export function CaptureArticle({
           {state && `, ${state}`}
         </p>
         <h2 className="text-[clamp(1.75rem,3.1vw,2.75rem)] leading-[1.05] font-extrabold break-words">
-          {capture.title}
+          {captureTitle(capture)}
         </h2>
         <dl className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-4">
           <div>
@@ -82,13 +82,13 @@ export function CaptureArticle({
         </dl>
         {automation && <p className="text-lg font-semibold">{automation}</p>}
         <div className="flex flex-wrap gap-1">
-          {capture.entity_id && (
+          {capture.entity_id && !capture.content_redacted && (
             <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
               open the memory it became
             </Link>
           )}
           <Link href={`/memory/sources/${encodeURIComponent(capture.id)}`} className={ACTION}>
-            correct or hide it
+            {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
           </Link>
         </div>
       </div>

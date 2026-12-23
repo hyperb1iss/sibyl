@@ -239,11 +239,10 @@ export function getEntityColorVar(type: string): string {
   return `var(--sc-${entityHue(type)})`;
 }
 
-/** The page for one thing in the graph. */
+/** The page for one thing in the graph. A `source` here is a memory, not a crawled site. */
 export function entityHref(id: string, type: string): string {
   if (type === 'task') return `/tasks/${id}`;
   if (type === 'project') return `/projects/${id}`;
   if (type === 'epic') return `/epics/${id}`;
-  if (type === 'source') return `/sources/${id}`;
   return `/entities/${id}`;
 }

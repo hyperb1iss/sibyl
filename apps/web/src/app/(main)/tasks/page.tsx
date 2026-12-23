@@ -13,6 +13,7 @@ import { ErrorState, TasksEmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { TagChip } from '@/components/ui/toggle';
 import type { TaskStatus } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useCreateEntity, useEpics, useProjects, useTasks, useTaskUpdateStatus } from '@/lib/hooks';
 import { useProjectFilters, useRevealProject } from '@/lib/project-context';
 
@@ -239,10 +240,7 @@ function TasksPageContent() {
       </div>
 
       {error ? (
-        <ErrorState
-          title="Failed to load tasks"
-          message={error instanceof Error ? error.message : 'Unknown error'}
-        />
+        <ErrorState title="Failed to load tasks" message={failureReason(error)} />
       ) : tasks.length === 0 && !isLoading ? (
         filtered ? (
           <div className="bg-sc-bg-elevated px-6.5 py-10">

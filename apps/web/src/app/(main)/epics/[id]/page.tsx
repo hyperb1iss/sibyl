@@ -11,6 +11,7 @@ import { TaskGroups } from '@/components/tasks/task-rows';
 import { HEAD_ACTION, WorkHead } from '@/components/tasks/work-head';
 import { ErrorState } from '@/components/ui/empty-state';
 import { Markdown } from '@/components/ui/markdown';
+import { failureReason } from '@/lib/api/failure-reason';
 import { withProjectsContext } from '@/lib/constants/navigation';
 import { useEpic, useEpicTasks, useProjects } from '@/lib/hooks';
 import { memoryText } from '@/lib/memory-text';
@@ -25,7 +26,7 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
     return (
       <>
         <EntityBreadcrumb entityType="epic" entityName="Error" />
-        <ErrorState title="Couldn't open this epic" message={error.message} />
+        <ErrorState title="Couldn't open this epic" message={failureReason(error)} />
       </>
     );
   }
@@ -99,7 +100,7 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
           </div>
         )}
         {tasksError && !tasksData && (
-          <ErrorState title="Couldn't load its tasks" message={tasksError.message} />
+          <ErrorState title="Couldn't load its tasks" message={failureReason(tasksError)} />
         )}
         {tasksData && total === 0 && (
           <div className="bg-sc-bg-elevated px-6.5 py-10">

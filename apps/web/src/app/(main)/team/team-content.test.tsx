@@ -431,9 +431,8 @@ describe('TeamContent', () => {
     renderTeam();
     const people = await screen.findByRole('region', PEOPLE);
 
-    expect(within(people).getByRole('button', { name: /Dennis Ritchie/ })).toHaveTextContent(
-      'can only read'
-    );
+    const name = within(people).getByRole('button', { name: /Dennis Ritchie/ });
+    expect(name.closest('li')).toHaveTextContent('can only read');
   });
 
   it('labels a bot in the people grid and on its own updates', async () => {

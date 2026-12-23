@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import type { ApiKey } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import {
   useApiKeys,
   useChangePassword,
@@ -69,7 +70,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
       toast.success('Password changed');
       onDone();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't change your password");
+      toast.error(failureReason(error, "Couldn't change your password."));
     }
   };
 
@@ -346,7 +347,7 @@ function ApiKeys() {
       setName('');
       setCreating(false);
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Couldn't create the key");
+      toast.error(failureReason(cause, "Couldn't create the key."));
     }
   };
 

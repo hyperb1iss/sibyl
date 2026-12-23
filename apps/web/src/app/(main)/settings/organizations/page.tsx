@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import type { OrgSummary } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import {
   useCreateOrg,
   useDeleteOrg,
@@ -46,7 +47,7 @@ function CreateOrgForm({ onDone }: { onDone: () => void }) {
       toast.success('Organization created');
       onDone();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't create the organization");
+      toast.error(failureReason(error, "Couldn't create the organization."));
     }
   };
 
@@ -109,7 +110,7 @@ function EditOrgForm({ org, onDone }: { org: OrgSummary; onDone: () => void }) {
       toast.success('Organization saved');
       onDone();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't save the organization");
+      toast.error(failureReason(error, "Couldn't save the organization."));
     }
   };
 
@@ -118,7 +119,7 @@ function EditOrgForm({ org, onDone }: { org: OrgSummary; onDone: () => void }) {
       await deleteOrg.mutateAsync(org.slug);
       toast.success('Organization deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't delete the organization");
+      toast.error(failureReason(error, "Couldn't delete the organization."));
     } finally {
       setConfirming(false);
     }

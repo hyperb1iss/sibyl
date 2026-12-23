@@ -181,4 +181,23 @@ describe('DashboardContent', () => {
       expect(screen.queryByText(/AI models/i)).not.toBeInTheDocument();
     });
   });
+
+  it('says why when the task counts never arrive', () => {
+    const body = { error: 'too_large', message: 'Too many tasks to count' };
+    hooks.useOrgMetrics.mockReturnValue({ error: new Error(JSON.stringify(body)) });
+    render(<DashboardContent initialStats={stats} />);
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      "couldn't count your tasks."
+    );
+    expect(screen.getByText('Too many tasks to count.')).toBeInTheDocument();
+  });
+
+  it("doesn't say nothing was learned when the newest things are all work", () => {
+    const task = { id: 't1', entity_type: 'task', name: 'Work', metadata: {} };
+    hooks.useEntities.mockReturnValue({ data: { entities: [task], total: 2 } });
+    render(<DashboardContent initialStats={stats} />);
+    expect(screen.getByText(/^Only tasks and projects lately/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Nothing saved here yet/)).toBeNull();
+  });
 });

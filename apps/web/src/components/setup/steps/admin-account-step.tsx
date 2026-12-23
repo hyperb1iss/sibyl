@@ -8,6 +8,7 @@ import {
   EntryHeading,
   EntryNotice,
 } from '@/components/entry/entry-parts';
+import { failureReason } from '@/lib/api/failure-reason';
 
 interface AdminAccountStepProps {
   onBack: () => void;
@@ -59,7 +60,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
       // Account created successfully - tokens are now in cookies
       onAccountCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn't work. Try again.");
+      setError(failureReason(err, "That didn't work. Try again."));
     } finally {
       setIsSubmitting(false);
     }

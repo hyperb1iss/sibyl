@@ -10,12 +10,15 @@ const SHOWN = 6;
 /** The newest memories, one row each, led by what kind of thing they are. */
 export function Learned({
   memories,
+  older,
   total,
   projectNames,
   authorNames,
   onSave,
 }: {
   memories: Entity[];
+  /** Whether there is more than what these were picked from. */
+  older: boolean;
   total: number | undefined;
   projectNames: Map<string, string>;
   authorNames: Map<string, string>;
@@ -38,7 +41,9 @@ export function Learned({
       </div>
       {memories.length === 0 ? (
         <p className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">
-          Nothing saved here yet. Decisions, gotchas and how-tos land here as your agents find them.
+          {older
+            ? 'Only tasks and projects lately. What was learned before is still there.'
+            : 'Nothing saved here yet. Decisions, gotchas and how-tos land here as your agents find them.'}
         </p>
       ) : (
         <ul className="flex flex-col gap-1">

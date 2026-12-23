@@ -17,6 +17,7 @@ import {
   cameFrom,
   captureKind,
   captureLabel,
+  captureTitle,
   readersOf,
   textAfterTitle,
   utcTime,
@@ -25,8 +26,6 @@ import { noteFindings, noteStanding } from './note-standing';
 import { SourceCorrectionDialog } from './source-correction-dialog';
 import { buildTimeline, captureHref, foldRepeats, noteHistory } from './timeline';
 import { usePeople, useProjectNames } from './use-people';
-
-const HIDDEN_TITLE = 'the words are hidden.';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate';
@@ -85,32 +84,38 @@ function PlumbingDetails({ source }: { source: MemorySourceInspectResponse }) {
   );
 }
 
+/** Uses that make a memory. The rest of a note's record is of being read next to other things. */
+const MAKES_A_MEMORY = /\.(promote|share\.apply|task_learning\.\w+)$/;
+
+function memoriesMadeFrom(source: MemorySourceInspectResponse): string[] {
+  const made = source.derived_records
+    .filter(record => MAKES_A_MEMORY.test(record.source_action))
+    .map(record => record.id);
+  const became = source.promotion_state.promoted_id;
+  if (typeof became === 'string' && became) made.unshift(became);
+  return [...new Set(made)].filter(id => id !== source.id && id !== source.source_id);
+}
+
 function CameOfIt({ source }: { source: MemorySourceInspectResponse }) {
   const findings = noteFindings(source);
-  const records = source.derived_records.filter(
-    ({ id }) => id !== source.id && id !== source.source_id
-  );
-  if (findings.length === 0 && records.length === 0) return null;
+  const memories = memoriesMadeFrom(source);
+  if (findings.length === 0 && memories.length === 0) return null;
   return (
     <section aria-labelledby="came-of-it-heading">
       <h2 id="came-of-it-heading" className="mb-5 text-title">
         what came of it
       </h2>
       <ul className="flex flex-col gap-1">
-        {records.map(record => (
-          <li key={record.id}>
+        {memories.map(id => (
+          <li key={id}>
             <Link
-              href={`/entities/${encodeURIComponent(record.id)}`}
+              href={`/entities/${encodeURIComponent(id)}`}
               className="flex min-h-14 flex-wrap items-baseline gap-x-5 bg-sc-bg-elevated px-5.5 py-4 text-lg transition-colors duration-100 -outline-offset-3 hover:bg-sc-bg-surface"
             >
               <span className="font-semibold">
-                {record.record_type === 'graph_entity'
-                  ? 'the memory it became'
-                  : 'something made from it'}
+                {memories.length === 1 ? 'the memory it became' : 'a memory it became'}
               </span>
-              <span className="min-w-0 font-mono text-sm break-all text-sc-fg-muted">
-                {record.id}
-              </span>
+              <span className="min-w-0 font-mono text-sm break-all text-sc-fg-muted">{id}</span>
             </Link>
           </li>
         ))}
@@ -161,7 +166,7 @@ export function SourceInspectPanel({
         : [],
     [source]
   );
-  const title = source && (source.content_redacted ? HIDDEN_TITLE : source.title);
+  const title = source && captureTitle(source);
 
   useSetBreadcrumb([
     { label: 'Home', href: '/' },
