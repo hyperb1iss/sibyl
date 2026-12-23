@@ -1,7 +1,7 @@
 """Log viewing commands for developer introspection.
 
 Provides access to server logs for debugging and monitoring.
-Requires organization OWNER role.
+Only the server's administrator can read them.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from sibyl_cli.common import (
 
 app = typer.Typer(
     name="logs",
-    help="View server logs (requires OWNER role)",
+    help="View server logs (server administrators only)",
     no_args_is_help=True,
 )
 
@@ -153,7 +153,7 @@ def tail(
 
         except SibylClientError as e:
             if e.status_code == 403:
-                error("Access denied - OWNER role required for log access")
+                error("Access denied. Only the server's administrator can read its logs")
                 raise typer.Exit(1) from None
             handle_client_error(e)
 

@@ -795,7 +795,7 @@ def archive_task(
 
     Examples:
         sibyl task archive task_xxx --yes
-        sibyl task list -s todo -q "test" | jq -r '.[].id' | sibyl task archive --stdin --yes
+        sibyl task list -s todo -q "test" --json | jq -r '.[].id' | sibyl task archive --stdin --yes
     """
     import sys
 

@@ -204,17 +204,16 @@ def list_document_collections(
 
 @app.command("show")
 def show_document(
-    document_id: Annotated[str, typer.Argument(help="Document ID (from search results metadata)")],
+    document_id: Annotated[
+        str, typer.Argument(help="Document ID, from `sibyl crawl documents list`")
+    ],
     raw: Annotated[bool, typer.Option("--raw", "-r", help="Show raw markdown content")] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
     """Show full document content.
 
-    Use the document_id from search result metadata to fetch the complete document.
-
     Example:
-        sibyl context "proto config"
-        # Note the document_id in metadata
+        sibyl crawl documents list
         sibyl crawl documents show 22d4cf79-8561-4be0-8067-da8673e3439d
     """
 
