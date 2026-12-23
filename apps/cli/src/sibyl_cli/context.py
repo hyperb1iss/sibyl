@@ -21,6 +21,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     info,
+    notice,
     print_json,
     run_async,
     success,
@@ -90,8 +91,8 @@ def callback(
     # If no named context and no path mapping, show helpful message
     if not active and not linked_project:
         error("No active context")
-        info("Link this directory: sibyl project link")
-        info("Or create a context: sibyl config context create local --use")
+        notice("Link this directory: sibyl project link")
+        notice("Or create a context: sibyl config context create local --use")
         raise typer.Exit(1)
 
     # If no named context but we have a path mapping, show that
@@ -466,7 +467,7 @@ def show_cmd(
         ctx = get_active_context()
         if not ctx:
             error("No active context")
-            info("Set one with: sibyl config context use <name>")
+            notice("Set one with: sibyl config context use <name>")
             raise typer.Exit(1)
 
     active_name = get_active_context_name()
@@ -558,7 +559,7 @@ def use_cmd(
         error(f"Context '{escape(name)}' not found")
         contexts = list_contexts()
         if contexts:
-            info(f"Available: {escape(', '.join(c.name for c in contexts))}")
+            notice(f"Available: {escape(', '.join(c.name for c in contexts))}")
         raise typer.Exit(1)
 
     set_active_context(name)
@@ -677,7 +678,7 @@ def link_cmd(
         error(f"Context '{escape(name)}' not found")
         contexts = list_contexts()
         if contexts:
-            info(f"Available: {escape(', '.join(c.name for c in contexts))}")
+            notice(f"Available: {escape(', '.join(c.name for c in contexts))}")
         raise typer.Exit(1)
 
     link_target = resolve_link_target(path, this_worktree=this_worktree, fields=("context",))

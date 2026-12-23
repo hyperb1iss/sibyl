@@ -351,7 +351,7 @@ def test_apply_without_prune_is_refused(home: Path) -> None:
     result = CliRunner().invoke(app, ["project", "links", "--apply"])
 
     assert result.exit_code == 1
-    assert "--apply only applies a --prune plan" in _flat(result.stdout)
+    assert "--apply only applies a --prune plan" in _flat(result.output)
 
 
 def test_prune_keeps_a_deeper_entry_whose_removal_would_expose_a_worktree_pin(

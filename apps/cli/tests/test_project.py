@@ -45,7 +45,7 @@ def test_project_relink_rejects_inaccessible_direct_id() -> None:
         )
 
     assert result.exit_code == 1
-    assert "Project not found: project_missing" in result.stdout
+    assert "Project not found: project_missing" in result.output
     mock_set_path_mapping.assert_not_called()
 
 

@@ -130,7 +130,7 @@ def test_expired_login_in_a_read_only_home_fails_with_one_actionable_line(
     result = CliRunner().invoke(app, ["context", "goal", "--all"])
 
     assert result.exit_code == 1
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "token_refresh_failed" in message
     assert "is read-only here" in message
     assert "Run 'sibyl auth status' outside the sandbox, then retry." in message
@@ -167,7 +167,7 @@ def test_refresh_token_is_not_spent_when_only_the_lock_is_writable(
     result = CliRunner().invoke(app, ["context", "goal", "--all"])
 
     assert result.exit_code == 1
-    assert "outside the sandbox" in " ".join(result.stdout.split())
+    assert "outside the sandbox" in " ".join(result.output.split())
     assert server.requests == []
     assert store.read_bytes() == before
 
@@ -181,7 +181,7 @@ def test_auth_status_explains_a_login_that_cannot_be_renewed_here(
     result = CliRunner().invoke(app, ["auth", "status"])
 
     assert result.exit_code == 1
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "is read-only here" in message
     assert "outside the sandbox" in message
     assert server.requests == []
@@ -226,7 +226,7 @@ def test_login_that_cannot_be_saved_says_so_and_stops(
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
-    message = " ".join(result.stdout.split())
+    message = " ".join(result.output.split())
     assert "The login could not be saved" in message
     assert "is read-only here" in message
     assert "unavailable" not in message

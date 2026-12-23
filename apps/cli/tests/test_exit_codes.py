@@ -142,7 +142,7 @@ def test_local_stop_exits_nonzero_when_compose_fails(tmp_path: Path) -> None:
         result = CliRunner().invoke(main_app, ["down"])
 
     assert result.exit_code == 1
-    assert "Failed to stop Sibyl" in result.stdout
+    assert "Failed to stop Sibyl" in result.output
 
 
 def test_an_empty_result_set_still_exits_zero() -> None:
@@ -171,7 +171,7 @@ def test_the_401_remediation_names_commands_that_exist() -> None:
     assert result.exit_code == 1
     suggested = {
         line.split("sibyl auth ", 1)[1].split()[0]
-        for line in result.stdout.splitlines()
+        for line in result.output.splitlines()
         if "sibyl auth " in line
     }
     registered = {command.name for command in auth.app.registered_commands if command.name} | {
@@ -230,7 +230,7 @@ def test_crawl_ingest_exits_nonzero_when_the_crawl_is_refused() -> None:
         result = CliRunner().invoke(crawl.app, ["ingest", "source_123"])
 
     assert result.exit_code == 1
-    assert "Crawl failed" in result.stdout
+    assert "Crawl failed" in result.output
 
 
 def test_crawl_ingest_json_exits_nonzero_when_the_crawl_is_refused() -> None:
@@ -287,7 +287,7 @@ def test_entity_list_exits_nonzero_on_an_invalid_type() -> None:
     result = CliRunner().invoke(entity.app, ["list", "--type", "not-a-real-type"])
 
     assert result.exit_code == 1
-    assert "Invalid entity type" in result.stdout
+    assert "Invalid entity type" in result.output
 
 
 def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) -> None:
@@ -295,7 +295,7 @@ def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
         result = CliRunner().invoke(task.app, ["update", TASK_ID])
 
     assert result.exit_code == 1
-    assert "No fields to update" in result.stdout
+    assert "No fields to update" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
@@ -329,7 +329,7 @@ def test_epic_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
         result = CliRunner().invoke(epic.app, ["update", "epic_123"])
 
     assert result.exit_code == 1
-    assert "No fields to update" in result.stdout
+    assert "No fields to update" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
@@ -455,11 +455,11 @@ def test_a_misspelled_context_flag_never_falls_back_to_the_active_one(
         )
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
-    assert "production" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
+    assert "production" in result.output
     # The flag outranks the active context, so switching it would not help.
-    assert "Pass a known name to --context." in result.stdout
-    assert "context use" not in result.stdout
+    assert "Pass a known name to --context." in result.output
+    assert "context use" not in result.output
     get.assert_not_called()
     _ = task_module
 
@@ -474,8 +474,8 @@ def test_a_misspelled_context_env_var_is_also_a_hard_error(
     result = CliRunner().invoke(main_app, ["task", "list"])
 
     assert result.exit_code == 1
-    assert "SIBYL_CONTEXT" in result.stdout
-    assert "Point SIBYL_CONTEXT at a known name, or unset it." in result.stdout
+    assert "SIBYL_CONTEXT" in result.output
+    assert "Point SIBYL_CONTEXT at a known name, or unset it." in result.output
 
 
 def test_a_directory_pin_at_a_deleted_context_is_a_hard_error(
@@ -490,8 +490,8 @@ def test_a_directory_pin_at_a_deleted_context_is_a_hard_error(
     result = CliRunner().invoke(main_app, ["task", "list"])
 
     assert result.exit_code == 1
-    assert "directory pin" in result.stdout
-    assert "sibyl config context link <name>" in result.stdout
+    assert "directory pin" in result.output
+    assert "sibyl config context link <name>" in result.output
 
 
 def test_a_broken_selection_still_lets_you_repair_it(
@@ -509,8 +509,8 @@ def test_a_broken_selection_still_lets_you_repair_it(
 
     # The repair command runs; the broken selection is dropped, not enforced.
     assert result.exit_code == 0
-    assert "does not exist; ignoring it" in result.stdout
-    assert "Unknown context" not in result.stdout
+    assert "does not exist; ignoring it" in result.output
+    assert "Unknown context" not in result.output
     assert state.context_selection_ignored()
     # Recovery reads the config file. It must never reach a server, because the
     # only server left to reach is the one the user did not select.
@@ -531,7 +531,7 @@ def test_the_recall_command_is_not_a_repair_command(
         result = CliRunner().invoke(main_app, ["-C", "stagingg", "context", "list"])
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
     get.assert_not_called()
     assert not state.context_selection_ignored()
 
@@ -621,7 +621,7 @@ def test_an_option_before_a_repair_leaf_fails_closed(
     result = CliRunner().invoke(main_app, ["-C", "stagingg", "config", "context", "--json", "list"])
 
     assert result.exit_code == 1
-    assert "Unknown context 'stagingg'" in result.stdout
+    assert "Unknown context 'stagingg'" in result.output
 
 
 def test_the_resolver_itself_refuses_to_fall_through(

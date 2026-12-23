@@ -78,7 +78,7 @@ class TestCrawlCliSurface:
         result = runner.invoke(crawl.app, ["documents", "show", "doc_123"])
 
         assert result.exit_code == 1
-        assert "Document not found: doc_123" in result.stdout
+        assert "Document not found: doc_123" in result.output
 
     @patch("sibyl_cli.crawl_shared.get_client")
     def test_crawl_ingest_treats_queued_as_success(self, mock_get_client: MagicMock) -> None:

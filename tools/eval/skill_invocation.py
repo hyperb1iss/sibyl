@@ -64,7 +64,6 @@ MULTI_WORD_VERBS: frozenset[str] = frozenset(
         "entity delete",
         "entity history",
         "explore related",
-        "explore traverse",
         "explore dependencies",
         "project list",
         "project show",

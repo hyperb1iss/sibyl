@@ -23,7 +23,7 @@ def test_serve_requires_local_context(tmp_path: Path, monkeypatch: pytest.Monkey
     result = CliRunner().invoke(app, ["serve"])
 
     assert result.exit_code == 1
-    assert "points to https://sibyl.example.com" in result.stdout
+    assert "points to https://sibyl.example.com" in result.output
 
 
 def test_serve_background_starts_embedded_daemon(

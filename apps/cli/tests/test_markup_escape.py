@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from sibyl_cli import task
 from sibyl_cli.client import SibylClientError
-from sibyl_cli.common import console, handle_client_error
+from sibyl_cli.common import console, err_console, handle_client_error
 from sibyl_cli.config_store import Context
 from sibyl_cli.main import app
 from sibyl_cli.memory_display import print_memory_source_inspect
@@ -164,7 +164,7 @@ def test_task_notes_escape_author_and_content(mock_get_client: MagicMock) -> Non
 def test_client_error_detail_prints_verbatim() -> None:
     err = SibylClientError("rejected", status_code=400, detail=f"bad input {BRACKETS}")
 
-    with console.capture() as captured, pytest.raises(typer.Exit):
+    with err_console.capture() as captured, pytest.raises(typer.Exit):
         handle_client_error(err)
 
     assert f"bad input {BRACKETS}" in captured.get()
@@ -177,8 +177,7 @@ def test_raw_memory_inspect_prints_content_verbatim() -> None:
                 "id": "raw_memory_1",
                 "title": "Title [/t]",
                 "raw_content": f"Content {BRACKETS}",
-            },
-            full_content=True,
+            }
         )
 
     output = captured.get()

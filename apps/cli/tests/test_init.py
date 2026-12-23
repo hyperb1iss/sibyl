@@ -70,7 +70,7 @@ def test_init_requires_force_for_existing_context(
     result = CliRunner().invoke(app, ["init"])
 
     assert result.exit_code == 1
-    assert "already exists" in result.stdout
+    assert "already exists" in result.output
 
 
 def test_init_force_updates_existing_context(

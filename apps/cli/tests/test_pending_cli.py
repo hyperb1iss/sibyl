@@ -92,9 +92,9 @@ def test_pending_writes_flush_refuses_corrupt_entry_with_remediation(
     result = CliRunner().invoke(pending.app, ["flush"])
 
     assert result.exit_code == 1
-    assert f"Cannot replay {write_id}.json" in result.stdout
-    assert "Repair" in result.stdout
-    assert f"sibyl pending-writes discard {write_id}" in result.stdout
+    assert f"Cannot replay {write_id}.json" in result.output
+    assert "Repair" in result.output
+    assert f"sibyl pending-writes discard {write_id}" in result.output
     assert path.exists()
     assert pending_writes.pending_write_count() == 1
 
@@ -172,7 +172,7 @@ def test_pending_writes_flush_never_sends_an_invalid_request_body(
     assert result.exit_code == 1
     assert result.exception is not None
     assert not isinstance(result.exception, AssertionError)
-    assert "Cannot replay" in result.stdout
+    assert "Cannot replay" in result.output
     assert path.read_bytes() == hostile
 
 
@@ -189,9 +189,9 @@ def test_noncanonical_queue_filename_gets_manual_exact_path_remediation(
     result = CliRunner().invoke(pending.app, ["flush"])
 
     assert result.exit_code == 1
-    assert "Inspect and remove this exact file manually" in result.stdout
-    assert str(path) in "".join(result.stdout.split())
-    assert "pending-writes discard not-a-queue-id" not in result.stdout
+    assert "Inspect and remove this exact file manually" in result.output
+    assert str(path) in "".join(result.output.split())
+    assert "pending-writes discard not-a-queue-id" not in result.output
     assert path.exists()
 
 
@@ -332,7 +332,7 @@ def test_pending_writes_claim_fails_when_replay_lock_is_busy(
     result = CliRunner().invoke(pending.app, ["adopt", "--yes"])
 
     assert result.exit_code == 1
-    assert "claim did not run" in result.stdout
+    assert "claim did not run" in result.output
     assert pending_writes.read_pending_write(str(item["id"]))["replay_scope"] is None
 
 
@@ -393,8 +393,8 @@ def test_pending_writes_claim_reports_a_concurrent_queue_change(
     result = CliRunner().invoke(pending.app, ["adopt", "--yes"])
 
     assert result.exit_code == 1
-    assert "Could not claim" in result.stdout
-    assert "Traceback" not in result.stdout
+    assert "Could not claim" in result.output
+    assert "Traceback" not in result.output
     assert pending_writes.resolve_pending_write_path(str(item["id"])).exists()
 
 
@@ -436,7 +436,7 @@ def test_pending_writes_flush_refuses_an_unclaimed_legacy_entry(
     result = CliRunner().invoke(pending.app, ["flush"])
 
     assert result.exit_code == 1
-    assert "no verified matching owner is signed in" in result.stdout
+    assert "no verified matching owner is signed in" in result.output
     assert pending_writes.pending_write_count() == 1
 
 
@@ -706,8 +706,8 @@ def test_pending_writes_discard_reports_what_it_removed_on_a_partial_match(
     result = CliRunner().invoke(pending.app, ["discard", str(item["id"]), "deadbeef"])
 
     assert result.exit_code == 1
-    assert "Discarded 1 pending write" in result.stdout
-    assert "No pending write matched 1" in result.stdout
+    assert "Discarded 1 pending write" in result.output
+    assert "No pending write matched 1" in result.output
 
 
 def _mock_authenticated_client(monkeypatch: pytest.MonkeyPatch, calls: list[httpx.Request]) -> None:
@@ -748,7 +748,7 @@ def test_unverified_adoption_requires_explicit_ids(
     item = _create_pending()
     result = CliRunner().invoke(pending.app, ["adopt", "--unverified", "--yes"])
     assert result.exit_code == 1
-    assert "explicit write IDs" in result.stdout
+    assert "explicit write IDs" in result.output
     assert pending_writes.read_pending_write(item["id"])["replay_scope"] == TEST_REPLAY_SCOPE
 
 
@@ -867,7 +867,7 @@ def test_unverified_adoption_requires_server_identity(
     monkeypatch.setattr("sibyl_cli.config_store.resolve_context_name", lambda: None)
     result = CliRunner().invoke(pending.app, ["adopt", item["id"], "--unverified", "--yes"])
     assert result.exit_code == 1
-    assert "Upgrade the server" in result.stdout
+    assert "Upgrade the server" in result.output
     assert pending_writes.resolve_pending_write_path(item["id"]).read_bytes() == original
 
 

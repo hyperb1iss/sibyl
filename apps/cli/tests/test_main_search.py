@@ -198,6 +198,6 @@ def test_recall_command_diary_requires_agent(
     result = runner.invoke(app, ["context", "implementation state", "--diary"])
 
     assert result.exit_code == 1
-    assert "Provide --agent" in result.stdout
+    assert "Provide --agent" in result.output
     mock_client.recall_raw_memory.assert_not_awaited()
     mock_resolve_project_from_cwd.assert_called_once_with()

@@ -20,14 +20,13 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
+    notice,
     print_json,
     run_async,
     success,
     truncate,
 )
-from sibyl_cli.memory_display import (
-    RAW_MEMORY_REFERENCE_PREFIX,
-)
+from sibyl_cli.memory_display import RAW_MEMORY_REFERENCE_PREFIX, format_memory_preview
 from sibyl_core.models.entities import EntityType
 
 app = typer.Typer(
@@ -40,52 +39,95 @@ app = typer.Typer(
 ENTITY_TYPES = [e.value for e in EntityType]
 
 
+# What a reader acts on. The rest of an entity's metadata is bookkeeping, which
+# --json still carries.
+_DETAIL_FIELDS = (
+    ("Status", "status"),
+    ("Priority", "priority"),
+    ("Project", "project_id"),
+    ("Epic", "epic_id"),
+    ("Assignees", "assignees"),
+    ("Scope", "memory_scope"),
+    ("Basis", "basis"),
+    ("State", "lifecycle_state"),
+    ("Expires", "expires_at"),
+    ("Superseded by", "superseded_by_raw_memory_id"),
+    ("Distilled from", "raw_source_ids"),
+)
+
+
+def _detail_lines(entity: dict[str, object]) -> list[str]:
+    metadata = cast("dict[str, object]", entity.get("metadata") or {})
+    fields = [(label, metadata.get(key)) for label, key in _DETAIL_FIELDS]
+    fields += [("Tags", entity.get("tags")), ("Created", str(entity.get("created_at") or "")[:10])]
+    lines = []
+    for label, value in fields:
+        text = ", ".join(map(str, value[:5])) if isinstance(value, list) else str(value or "")
+        if text and (label, text) != ("State", "active"):
+            lines.append(f"[{ELECTRIC_PURPLE}]{label}:[/{ELECTRIC_PURPLE}] {escape(text)}")
+    return lines
+
+
+def _body_text(entity: dict[str, object]) -> str:
+    """The content, after the description unless that is only its opening words."""
+    description, content = str(entity.get("description") or ""), str(entity.get("content") or "")
+    if " ".join(description.split()) in " ".join(content.split()):
+        return content
+    return "\n\n".join(text for text in (description, content) if text)
+
+
+def _links(entity: dict[str, object]) -> list[dict[str, object]]:
+    """Links worth following: not the project named above, nor a long memory's own passages."""
+    related = entity.get("related")
+    if not isinstance(related, list):
+        return []
+    links = [cast("dict[str, object]", item) for item in related if isinstance(item, dict)]
+    return [
+        link
+        for link in links
+        if link.get("entity_type") != "passage"
+        and (link.get("entity_type"), link.get("direction")) != ("project", "outgoing")
+    ]
+
+
 def print_entity_details(entity: dict[str, object]) -> None:
     lines = [
         f"[{ELECTRIC_PURPLE}]Name:[/{ELECTRIC_PURPLE}] {escape(str(entity.get('name', '')))}",
         f"[{ELECTRIC_PURPLE}]Type:[/{ELECTRIC_PURPLE}] {entity.get('entity_type', '')}",
         f"[{ELECTRIC_PURPLE}]ID:[/{ELECTRIC_PURPLE}] {entity.get('id', '')}",
+        *_detail_lines(entity),
         "",
-        f"[{NEON_CYAN}]Description:[/{NEON_CYAN}]",
-        escape(str(entity.get("description") or "")) or "[dim]No description[/dim]",
+        escape(_body_text(entity)) or "[dim]No content[/dim]",
     ]
 
-    content = entity.get("content", "")
-    if content and content != entity.get("description"):
-        lines.extend(
-            [
-                "",
-                f"[{NEON_CYAN}]Content:[/{NEON_CYAN}]",
-                escape(str(content)),
-            ]
+    if links := _links(entity):
+        lines.extend(["", f"[{NEON_CYAN}]Related:[/{NEON_CYAN}]"])
+    for link in links:
+        direction = "→" if link.get("direction") == "outgoing" else "←"
+        lines.append(
+            f"  [{CORAL}]{link.get('relationship', '')}[/{CORAL}] {direction} "
+            f"[{ELECTRIC_PURPLE}]{link.get('entity_type', '')}[/{ELECTRIC_PURPLE}]: "
+            f"{escape(str(link.get('name', '')))} [{CORAL}]{link.get('id', '')}[/{CORAL}]"
         )
 
-    meta = entity.get("metadata", {})
-    if isinstance(meta, dict) and meta:
-        lines.extend(["", f"[{CORAL}]Metadata:[/{CORAL}]"])
-        for k, v in list(meta.items())[:10]:
-            lines.append(f"  {escape(str(k))}: {escape(truncate(str(v), 60))}")
+    console.print(create_panel("\n".join(str(line) for line in lines)))
 
-    related_entities = entity.get("related", [])
-    if isinstance(related_entities, list) and related_entities:
-        lines.extend(["", f"[{NEON_CYAN}]Related:[/{NEON_CYAN}]"])
-        for item in related_entities:
-            if not isinstance(item, dict):
-                continue
-            rel = cast("dict[str, object]", item)
-            direction = "→" if rel.get("direction") == "outgoing" else "←"
-            lines.append(
-                f"  [{CORAL}]{rel.get('relationship', '')}[/{CORAL}] {direction} "
-                f"[{ELECTRIC_PURPLE}]{rel.get('entity_type', '')}[/{ELECTRIC_PURPLE}]: "
-                f"{escape(str(rel.get('name', '')))} [{CORAL}]{rel.get('id', '')}[/{CORAL}]"
-            )
 
-    entity_type = entity.get("entity_type", "entity")
-    panel = create_panel(
-        "\n".join(str(line) for line in lines),
-        title=f"{entity_type.title()} Details",
+def print_raw_memory(memory: dict[str, object], *, preview: bool = False) -> None:
+    """A raw memory, laid out like the graph entity made from it."""
+    lifecycle = cast("dict[str, object]", memory.get("lifecycle") or {})
+    metadata = cast("dict[str, object]", memory.get("metadata") or {})
+    content = str(memory.get("raw_content") or "")
+    if memory.get("content_redacted"):
+        content = "Hidden from you by its scope."
+    print_entity_details(
+        {
+            **memory,
+            "name": memory.get("title"),
+            "content": format_memory_preview(content) if preview else content,
+            "metadata": {**metadata, **memory, "lifecycle_state": lifecycle.get("state")},
+        }
     )
-    console.print(panel)
 
 
 @app.command("list")
@@ -107,7 +149,7 @@ def list_entities(
     format_ = "json" if json_out else ("csv" if csv_out else "table")
     if entity_type not in ENTITY_TYPES:
         error(f"Invalid entity type: {escape(entity_type)}")
-        info(f"Valid types: {', '.join(ENTITY_TYPES)}")
+        notice(f"Valid types: {', '.join(ENTITY_TYPES)}")
         raise typer.Exit(1)
 
     @run_async
@@ -197,7 +239,7 @@ def delete_entity(
         # a failed write is buffered for replay, so refuse before any request.
         raw_id = candidate[len(RAW_MEMORY_REFERENCE_PREFIX) :]
         error(f"{entity_id} is a raw memory, not a graph entity; entity delete cannot remove it.")
-        info(_raw_delete_hint(raw_id))
+        notice(_raw_delete_hint(raw_id))
         raise typer.Exit(code=1)
 
     @run_async
@@ -216,7 +258,7 @@ def delete_entity(
                         f"{entity_id} is a raw memory, not a graph entity; "
                         "entity delete cannot remove it."
                     )
-                    info(_raw_delete_hint(candidate))
+                    notice(_raw_delete_hint(candidate))
                     raise typer.Exit(code=1) from exc
                 raise
 

@@ -370,7 +370,7 @@ def test_post_refuses_an_empty_body(_mock_resolve: Any) -> None:
     result = _invoke(client, ["post", "#reviews"], stdin="   \n")
 
     assert result.exit_code == 1
-    assert "✗" in result.stdout
+    assert "✗" in result.output
     client.post_net_message.assert_not_awaited()
 
 
@@ -409,7 +409,7 @@ def test_post_refusal_is_a_cross_line_and_nonzero_exit(_mock_resolve: Any) -> No
     result = _invoke(client, ["post", "#reviews", "--decision", "Ship it"])
 
     assert result.exit_code == 1
-    assert "✗ Access denied: Contributor role required" in _plain(result.stdout)
+    assert "✗ Access denied: Contributor role required" in _plain(result.output)
 
 
 # ---------------------------------------------------------------------------
@@ -688,7 +688,7 @@ def test_watch_explicit_since_rejection_is_an_error() -> None:
     result = _invoke(client, ["watch", "--since", "garbage", "--once"])
 
     assert result.exit_code == 1
-    assert "✗" in result.stdout
+    assert "✗" in result.output
     assert client.net_feed.await_count == 1
 
 

@@ -4,6 +4,7 @@ import json
 import re
 import threading
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import typer
@@ -336,7 +337,7 @@ def test_oauth_login_that_cannot_be_saved_says_so(
         )
 
     assert exc.value.exit_code == 1
-    output = " ".join(_plain(capsys.readouterr().out).split())
+    output = " ".join(_plain(capsys.readouterr().err).split())
     assert "The login could not be saved" in output
     assert "OAuth login unavailable" not in output
     assert "No supported login methods" not in output
@@ -418,7 +419,7 @@ def test_login_auto_requires_complete_local_credentials(
         )
 
     assert exc.value.exit_code == 1
-    assert "Local login requires both --email and --password." in _plain(capsys.readouterr().out)
+    assert "Local login requires both --email and --password." in _plain(capsys.readouterr().err)
 
 
 def test_login_auto_exits_non_zero_when_local_login_is_rejected(
@@ -445,7 +446,7 @@ def test_login_auto_exits_non_zero_when_local_login_is_rejected(
         )
 
     assert exc.value.exit_code == 1
-    assert "invalid credentials" in _plain(capsys.readouterr().out)
+    assert "invalid credentials" in _plain(capsys.readouterr().err)
 
 
 def test_auth_status_exits_non_zero_without_a_stored_token(
@@ -459,7 +460,7 @@ def test_auth_status_exits_non_zero_without_a_stored_token(
     result = CliRunner().invoke(auth.app, ["status"])
 
     assert result.exit_code == 1
-    assert "No auth token found" in _plain(result.stdout)
+    assert "No auth token found" in _plain(result.output)
 
 
 def test_login_resolves_the_same_server_as_every_other_command(
@@ -696,7 +697,7 @@ def test_a_shared_server_the_selection_does_not_name_demands_disambiguation(
 
     assert result.exit_code == 1
     assert calls == []
-    plain = _plain(result.stdout)
+    plain = _plain(result.output)
     assert "alpha" in plain
     assert "beta" in plain
 
@@ -788,16 +789,53 @@ def test_set_token_for_another_server_saves_it_for_that_servers_context(
     assert saved[0]["credential_scope_name"] == "context:team:org:acme"
 
 
-def test_logging_out_of_another_server_clears_that_servers_context(
+def test_logging_out_of_another_server_leaves_nothing_that_still_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A context with no login of its own uses the one saved for its server."""
     _two_servers(tmp_path, monkeypatch)
-    cleared: list[tuple[str, object]] = []
-    monkeypatch.setattr(
-        auth, "clear_tokens", lambda url, credential_scope: cleared.append((url, credential_scope))
+    monkeypatch.setattr(auth_store.Path, "home", lambda: tmp_path)
+    home, team = "https://home.example.com/api", "https://team.example.com/api"
+    team_scope = "context:team:org:acme"
+    auth_store.write_server_credentials(team, {"access_token": "server"})
+    auth_store.write_server_credentials(
+        team, {"access_token": "scoped"}, credential_scope=team_scope
     )
+    auth_store.write_server_credentials(
+        team, {"access_token": "bystander"}, credential_scope="context:other:org:acme"
+    )
+    auth_store.write_server_credentials(home, {"access_token": "home"})
 
     result = CliRunner().invoke(app, ["auth", "logout", "--server", "https://team.example.com"])
 
     assert result.exit_code == 0, result.output
-    assert cleared == [("https://team.example.com/api", "context:team:org:acme")]
+    assert auth_store.read_server_credentials(team, credential_scope=team_scope) == {}
+    assert auth_store.read_server_credentials(team) == {}
+    other = auth_store.read_server_credentials(team, credential_scope="context:other:org:acme")
+    assert other == {"access_token": "bystander"}
+    assert auth_store.read_server_credentials(home) == {"access_token": "home"}
+
+
+@pytest.mark.parametrize("timeout", [1, 11, 32])
+def test_device_login_stops_waiting_at_the_timeout(
+    timeout: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        auth.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+    )
+    monkeypatch.setattr(
+        auth,
+        "_start_device_flow",
+        lambda **_kwargs: ("device-code", "USER-CODE", "https://verify.test", 5, 600),
+    )
+    pending = MagicMock(status_code=400, json=lambda: {"error": "authorization_pending"})
+    monkeypatch.setattr("httpx.post", lambda *_args, **_kwargs: pending)
+
+    with pytest.raises(TimeoutError):
+        auth._login_via_device_flow(
+            api_url="http://testserver/api", no_browser=True, timeout_seconds=timeout
+        )
+
+    assert clock[0] == 100 + timeout

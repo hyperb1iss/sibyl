@@ -495,7 +495,7 @@ def test_remember_command_rejects_symlink_content_file(
     result = runner.invoke(app, ["remember", "Snippet", "--content-file", str(link)])
 
     assert result.exit_code == 1
-    assert "Refusing to read through a symlink" in result.stdout
+    assert "Refusing to read through a symlink" in result.output
     mock_client.create_entity.assert_not_called()
 
 
@@ -1139,7 +1139,7 @@ def test_remember_command_diary_requires_agent(
     result = runner.invoke(app, ["remember", "Diary", "state", "--diary"])
 
     assert result.exit_code == 1
-    assert "Provide --agent" in result.stdout
+    assert "Provide --agent" in result.output
     mock_client.remember_raw_memory.assert_not_awaited()
     mock_resolve_project_from_cwd.assert_called_once_with()
 
@@ -1359,6 +1359,7 @@ def test_recall_command_outputs_markdown_context(
         related_limit=3,
         audit=False,
         markdown_token_budget=None,
+        record_exposure=True,
         replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()
@@ -1425,10 +1426,10 @@ def test_recall_command_reports_project_access_denied(
     result = runner.invoke(app, ["context", "ship faster"])
 
     assert result.exit_code == 1
-    assert "Access denied" in result.stdout
-    assert "Requires viewer access to project" in result.stdout
-    assert "Authentication required" not in result.stdout
-    assert "sibyl auth login" not in result.stdout
+    assert "Access denied" in result.output
+    assert "Requires viewer access to project" in result.output
+    assert "Authentication required" not in result.output
+    assert "sibyl auth login" not in result.output
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
@@ -1787,12 +1788,17 @@ def test_correct_command_renders_revision_and_lineage_history(
     result = CliRunner().invoke(app, ["correct", "raw_memory:memory-1"])
 
     assert result.exit_code == 0
-    assert "Content revisions" in result.stdout
-    assert "revision 1 → 2" in result.stdout
-    assert "Corrections" in result.stdout
-    assert "Import lineage" in result.stdout
-    assert "Supersessions" in result.stdout
-    assert "Audit trail" in result.stdout
+    for shown in (
+        "Content revisions",
+        "revision 1 → 2",
+        "Corrections",
+        "Imported by",
+        "Superseded",
+    ):
+        assert shown in result.stdout
+    # Every recall of a memory leaves an audit record; `admin memory inspect` lists them.
+    assert "Audit trail" not in result.stdout
+    assert "decision-1" not in result.stdout
     mock_client.memory_blame.assert_awaited_once_with("memory-1")
 
 
@@ -1887,7 +1893,7 @@ def test_show_command_renders_explicit_raw_memory_reference(
     result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
 
     assert result.exit_code == 0
-    assert "Memory source" in result.stdout
+    assert "Name: Raw source" in result.stdout
     assert "TAIL_SENTINEL" in result.stdout
     assert "..." not in result.stdout
     mock_client.resolve_id_prefix.assert_awaited_once_with(
@@ -1924,12 +1930,84 @@ def test_show_command_falls_back_to_raw_memory_for_bare_id(
     result = CliRunner().invoke(app, ["show", "memory-1"])
 
     assert result.exit_code == 0
-    assert "Memory source" in result.stdout
+    assert "Name: Raw source" in result.stdout
     assert "visible content" in result.stdout
     assert mock_client.resolve_id_prefix.await_args_list[0].kwargs == {"entity_type": None}
     assert mock_client.resolve_id_prefix.await_args_list[1].kwargs == {"entity_type": "raw_memory"}
     mock_client.get_entity.assert_not_called()
     mock_client.memory_inspect.assert_awaited_once_with("memory-1")
+
+
+@patch("sibyl_cli.main.get_client")
+def test_show_gives_a_member_the_text_of_a_raw_memory(mock_get_client: MagicMock) -> None:
+    """Only an admin may read a memory's history, but anyone who can see it may read it."""
+    mock_client = MagicMock()
+    mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
+    mock_client.memory_inspect = AsyncMock(
+        side_effect=SibylClientError("Forbidden", status_code=403)
+    )
+    mock_client.get_raw_capture = AsyncMock(
+        return_value={"id": "memory-1", "title": "Raw source", "raw_content": "visible content"}
+    )
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
+
+    assert result.exit_code == 0, result.output
+    assert "visible content" in result.stdout
+    mock_client.get_raw_capture.assert_awaited_once_with("memory-1")
+
+
+@patch("sibyl_cli.main.get_client")
+def test_show_prints_what_a_reader_acts_on_and_no_bookkeeping(mock_get_client: MagicMock) -> None:
+    content = "The first words of a long decision, and then the rest of it."
+    mock_client = MagicMock()
+    mock_client.get_entity = AsyncMock(
+        return_value={
+            "id": "decision_123456789abc",
+            "name": "Use one pool",
+            "entity_type": "decision",
+            "description": content[:30],
+            "content": content,
+            "tags": ["pool", "db"],
+            "created_at": "2026-11-06T03:59:50Z",
+            "metadata": {
+                "_direct_insert": True,
+                "embedding_metadata": {"model": "m"},
+                "project_id": "project_1",
+                "lifecycle_state": "superseded",
+                "raw_source_ids": ["raw-1", "raw-2"],
+            },
+            "related": [
+                {"id": "project_1", "name": "sibyl", "entity_type": "project"}
+                | {"relationship": "BELONGS_TO", "direction": "outgoing"},
+                {"id": "passage_1", "name": "Use one pool 1/2", "entity_type": "passage"}
+                | {"relationship": "PART_OF", "direction": "incoming"},
+                {"id": "task_1", "name": "Resize it", "entity_type": "task"}
+                | {"relationship": "RELATED_TO", "direction": "incoming"},
+            ],
+        }
+    )
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    result = CliRunner().invoke(app, ["show", "decision_123456789abc"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == [
+        "Name: Use one pool",
+        "Type: decision",
+        "ID: decision_123456789abc",
+        "Project: project_1",
+        "State: superseded",
+        "Distilled from: raw-1, raw-2",
+        "Tags: pool, db",
+        "Created: 2026-11-06",
+        "",
+        content,
+        "",
+        "Related:",
+        "  RELATED_TO ← task: Resize it task_1",
+    ]
 
 
 @patch("sibyl_cli.main.get_client")
@@ -2148,7 +2226,7 @@ def test_memory_promote_without_preview_is_denied(mock_get_client: MagicMock) ->
     result = runner.invoke(app, ["admin", "memory", "promote", "candidate-1"])
 
     assert result.exit_code == 1
-    assert "requires --preview, --apply, or --auto" in result.stdout
+    assert "requires --preview, --apply, or --auto" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -2686,6 +2764,7 @@ def test_recall_command_can_request_agent_diary_context(
         related_limit=0,
         audit=False,
         markdown_token_budget=800,
+        record_exposure=False,
         replay_pending=False,
     )
     mock_resolve_project_from_cwd.assert_called_once_with()

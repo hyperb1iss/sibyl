@@ -24,6 +24,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     mark_pending_writes_reported,
+    notice,
     pending_writes_notice_lines,
     print_json,
     run_async,
@@ -518,12 +519,12 @@ def flush_writes(
         error(f"Cannot replay {escape(str(item['filename']))}: {escape(str(item['error']))}")
         path = pending_writes_dir() / str(item["filename"])
         if is_canonical_pending_write_id(str(item["id"])):
-            warn(
+            notice(
                 f"Repair {escape(str(path))}, or discard it explicitly with: "
                 f"sibyl pending-writes discard {item['id']}"
             )
         else:
-            warn(f"Inspect and remove this exact file manually: {escape(str(path))}")
+            notice(f"Inspect and remove this exact file manually: {escape(str(path))}")
 
     replayable = valid
     if not replayable:

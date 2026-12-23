@@ -26,7 +26,7 @@ import typer
 
 from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
-from sibyl_cli.common import error, info, run_async, success, warn
+from sibyl_cli.common import error, info, notice, run_async, success, warn
 from sibyl_cli.memory_display import raw_memory_lookup_value
 from sibyl_core.backends.surreal.url_schemes import (
     redact_surreal_url,
@@ -1263,7 +1263,7 @@ def to_team(
                     f"Context '{target_context}' is signed in to your personal org, "
                     "so the team could not see what this migrates."
                 )
-                info(
+                notice(
                     f"Switch to the team org first: sibyl -C {target_context} org "
                     "switch <team-slug>, or pass --allow-personal-org to migrate there."
                 )

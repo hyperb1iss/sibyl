@@ -14,8 +14,12 @@ def test_verified_owner_cache_survives_refresh_but_not_new_login(tmp_path: Path)
         "user_id": str(uuid4()),
         "organization_id": str(uuid4()),
         "credential": {
-            "kind": "session", "api_key_id": None, "scopes": [],
-            "project_ids": None, "memory_space_ids": None, "memory_scope_keys": None,
+            "kind": "session",
+            "api_key_id": None,
+            "scopes": [],
+            "project_ids": None,
+            "memory_space_ids": None,
+            "memory_scope_keys": None,
         },
     }
     auth_store.set_tokens(url, "first", path=path)

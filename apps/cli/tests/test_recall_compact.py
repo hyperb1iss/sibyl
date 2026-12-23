@@ -127,7 +127,8 @@ def test_compact_sample_size_and_recall(request_pack: AsyncMock) -> None:
     assert call.args == ("POST", "/context/pack")
     assert call.kwargs["_replay_pending"] is False
     payload = call.kwargs["json"]
-    assert "record_exposure" not in payload
+    # The previews drop matches the server returned, which nobody then saw.
+    assert payload["record_exposure"] is False
     assert payload["include_related"] is False
     assert payload["project"] == "project_keys"
     assert payload["markdown_token_budget"] == 200
@@ -182,7 +183,7 @@ def test_json_keeps_the_complete_pack(request_pack: AsyncMock) -> None:
     assert payload["audit"] is True
     assert payload["include_related"] is True
     assert "markdown_token_budget" not in payload
-    assert "record_exposure" not in payload
+    assert payload["record_exposure"] is True
     assert request_pack.await_args.kwargs["_replay_pending"] is False
 
 

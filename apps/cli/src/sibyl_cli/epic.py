@@ -22,6 +22,7 @@ from sibyl_cli.common import (
     format_priority,
     handle_client_error,
     info,
+    notice,
     print_json,
     print_json_result,
     run_async,
@@ -443,7 +444,7 @@ def create_epic(
         effective_project = resolve_project_from_cwd()
     if not effective_project:
         error("No project specified and no linked project for current directory")
-        info("Either use --project/-p or link this directory: sibyl project link <project_id>")
+        notice("Either use --project/-p or link this directory: sibyl project link <project_id>")
         raise typer.Exit(1)
 
     @run_async

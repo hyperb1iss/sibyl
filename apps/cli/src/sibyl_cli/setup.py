@@ -25,6 +25,7 @@ from sibyl_cli.common import (
     SUCCESS_GREEN,
     console,
     create_panel,
+    err_console,
     error,
     info,
     success,
@@ -528,9 +529,9 @@ def setup_agent_integration(verbose: bool = True) -> bool:
     else:
         if verbose:
             error("Could not find skill/hook source files")
-            console.print()
-            console.print("Run this command from the Sibyl repository directory,")
-            console.print("or ensure the package includes embedded data.")
+            err_console.print()
+            err_console.print("Run this command from the Sibyl repository directory,")
+            err_console.print("or ensure the package includes embedded data.")
         return False
 
     if verbose:

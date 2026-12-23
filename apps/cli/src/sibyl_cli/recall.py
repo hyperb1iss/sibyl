@@ -203,7 +203,7 @@ def recall_context(
     audit: bool = typer.Option(
         False,
         "--audit",
-        help="Show why each item was picked",
+        help="With --json, keep the scoring details for each item",
     ),
     budget: int | None = typer.Option(
         None,
@@ -308,6 +308,9 @@ def recall_context(
                     related_limit=3 if include_related else 0,
                     audit=audit,
                     markdown_token_budget=budget if whole else budget or COMPACT_TOKEN_BUDGET,
+                    # The previews leave items out, so the server cannot count what
+                    # it returned as read.
+                    record_exposure=whole,
                     # A read should not wait for writes the next command delivers.
                     replay_pending=False,
                 )

@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 import sibyl_cli.client as client_module
 import sibyl_cli.client_transport as client_transport_module
-from sibyl_cli import config_store, continuity, pending_writes
+from sibyl_cli import config_store, continuity, pending_writes, state
 from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.common import handle_client_error
 
@@ -73,7 +73,7 @@ def test_handle_client_error_renders_request_id(capsys: pytest.CaptureFixture[st
     with pytest.raises(typer.Exit):
         handle_client_error(error)
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "constraint_violation: duplicate entity name in scope" in output
     assert "request_id: req_duplicate" in output
     assert "Use a different title." in output
@@ -85,7 +85,7 @@ def test_handle_client_error_points_a_bare_401_at_login(
     with pytest.raises(typer.Exit):
         handle_client_error(SibylClientError("Not authenticated", status_code=401))
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "Authentication required" in output
     assert "sibyl auth login" in output
     assert "sibyl auth local-signup" in output
@@ -1108,3 +1108,43 @@ async def test_a_supersede_waits_for_an_earlier_queued_write_to_its_replacement(
     # The supersede never left the machine; a memory neither write names is free.
     assert "/api/memory/inspect/mem-a/corrections" not in sent
     assert unrelated["applied"] is True
+
+
+@pytest.mark.parametrize(
+    ("send", "wrote"),
+    [
+        (lambda client: client.post_net_message(channel="@ada", body="hi"), True),
+        (lambda client: client.create_entity(name="n", content="c", entity_type="note"), True),
+        (lambda client: client.link_graph(dry_run=True), False),
+        (lambda client: client.context_pack(goal="keys"), False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_only_a_command_that_changes_something_counts_as_a_write(
+    send, wrote: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end-of-command notice about waiting writes hangs on this."""
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(state, "_wrote", False)
+    client = _client_with_transport(
+        httpx.MockTransport(lambda _request: httpx.Response(200, json={}))
+    )
+
+    await send(client)
+    await client.close()
+
+    assert state.wrote() is wrote
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_fails_is_not_queued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    client = _client_with_transport(httpx.MockTransport(lambda _request: httpx.Response(503)))
+
+    with pytest.raises(SibylClientError):
+        await client.link_graph(dry_run=True)
+    await client.close()
+
+    assert pending_writes.list_pending_writes() == []

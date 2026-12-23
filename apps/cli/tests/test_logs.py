@@ -32,7 +32,7 @@ def test_stream_logs_requires_resolved_client_token(capsys: pytest.CaptureFixtur
 
         asyncio.run(_stream_logs(client, None, None))
 
-    assert "Authentication required" in capsys.readouterr().out
+    assert "Authentication required" in capsys.readouterr().err
 
 
 def test_stream_logs_uses_resolved_client_url_and_token(
@@ -92,7 +92,7 @@ def test_stream_logs_exits_nonzero_when_the_connection_drops(
         asyncio.run(_stream_logs(client, None, None))
 
     assert exc.value.exit_code == 1
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "Connection closed" in out
     # The broad handler below must not relabel the clean exit.
     assert "WebSocket error" not in out

@@ -29,7 +29,15 @@ from sibyl_cli.auth import _login_auto, _settle_login_org
 from sibyl_cli.auth_store import credential_scope, normalize_api_url
 from sibyl_cli.client import SibylClient, SibylClientError, clear_client_cache
 from sibyl_cli.client_transport import _paired_automation_api_url
-from sibyl_cli.common import ELECTRIC_PURPLE, NEON_CYAN, console, error, run_async, warn
+from sibyl_cli.common import (
+    ELECTRIC_PURPLE,
+    NEON_CYAN,
+    console,
+    err_console,
+    error,
+    run_async,
+    warn,
+)
 from sibyl_cli.skill import install_canonical_skill
 from sibyl_cli.version_drift import client_version
 from sibyl_core.integration import (
@@ -142,7 +150,7 @@ def _new_context_name(server_url: str, name: str | None) -> str:
         if config_store.get_context(candidate) is None:
             return candidate
     error(f"Context '{escape(candidates[-1])}' already points at another server.")
-    console.print(
+    err_console.print(
         f"  Name a new one: sibyl setup {escape(shlex.quote(server_url))} --context <name>"
     )
     raise typer.Exit(1)

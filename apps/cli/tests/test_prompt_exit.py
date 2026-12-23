@@ -74,7 +74,7 @@ def test_recall_exits_while_the_lookup_is_still_blocked(signed_in_home: Path) ->
     result = _run_with_blocked_resolver(signed_in_home, "context", "goal", "--all")
 
     assert result.returncode == 1
-    assert f"Cannot connect to Sibyl API at {API_URL}: no answer within 0.3s" in result.stdout
+    assert f"Cannot connect to Sibyl API at {API_URL}: no answer within 0.3s" in result.stderr
     assert "executor" not in result.stderr
     assert "Traceback" not in result.stderr
 
@@ -85,7 +85,7 @@ def test_unsent_write_is_queued_before_the_prompt_exit(signed_in_home: Path) -> 
     )
 
     assert result.returncode == 1
-    assert "Cannot connect to Sibyl API" in result.stdout
+    assert "Cannot connect to Sibyl API" in result.stderr
     assert "1 buffered write has not reached the server yet" in result.stderr
     [queued] = (signed_in_home / ".config/sibyl/pending_writes").glob("*.json")
     write = json.loads(queued.read_text(encoding="utf-8"))

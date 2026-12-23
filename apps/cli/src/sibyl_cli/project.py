@@ -22,6 +22,7 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
+    notice,
     print_json,
     print_json_result,
     run_async,
@@ -483,7 +484,7 @@ def relink_project(
             _print_pinned_context(context_name)
         except (SibylClientError, ValueError) as exc:
             error(escape(str(exc)))
-            info(PROJECT_RELINK_HINT)
+            notice(PROJECT_RELINK_HINT)
             raise typer.Exit(1) from exc
 
     _relink()

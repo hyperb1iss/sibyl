@@ -252,9 +252,9 @@ config_store.update_config(append)
 
         captured = capsys.readouterr()
         assert exc_info.value.code == 1
-        assert "invalid" in captured.out
-        assert "TOML" in captured.out
-        assert "sibyl config reset" in captured.out
+        assert "invalid" in captured.err
+        assert "TOML" in captured.err
+        assert "sibyl config reset" in captured.err
         assert "Traceback" not in captured.out + captured.err
 
 

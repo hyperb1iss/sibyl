@@ -26,6 +26,7 @@ from sibyl_cli.common import (
     handle_client_error,
     info,
     mark_pending_writes_reported,
+    notice,
     notify_pending_writes,
     pending_writes_headline,
     pending_writes_notice_lines,
@@ -45,7 +46,7 @@ from sibyl_cli.docker import app as docker_app
 from sibyl_cli.doctor import doctor as doctor_cmd
 from sibyl_cli.document import docs_app
 from sibyl_cli.entity import app as entity_app
-from sibyl_cli.entity import print_entity_details
+from sibyl_cli.entity import print_entity_details, print_raw_memory
 from sibyl_cli.epic import app as epic_app
 from sibyl_cli.explore import app as explore_app
 from sibyl_cli.export import app as export_app
@@ -54,17 +55,13 @@ from sibyl_cli.host import serve as serve_cmd
 from sibyl_cli.host import service_app
 from sibyl_cli.host import start as start_cmd
 from sibyl_cli.host import stop as stop_cmd
-from sibyl_cli.id_resolution import resolve_id_prefix
+from sibyl_cli.id_resolution import resolve_id_prefix, resolve_raw_memory_id_prefix
 from sibyl_cli.ingest import app as ingest_app
 from sibyl_cli.local import app as local_app
 from sibyl_cli.local import start as up_cmd
 from sibyl_cli.local import stop as down_cmd
 from sibyl_cli.logs import app as logs_app
-from sibyl_cli.memory_display import (
-    inspect_raw_memory_source,
-    is_raw_memory_reference,
-    print_memory_source_inspect,
-)
+from sibyl_cli.memory_display import is_raw_memory_reference, raw_memory_lookup_value
 from sibyl_cli.migrate import app as migrate_app
 from sibyl_cli.net import app as net_app
 from sibyl_cli.org import app as org_app
@@ -217,18 +214,18 @@ def _reject_unknown_context() -> None:
         # resolver still refuses to fall through if a name is used later.
         return
     if state.command_path() in _CONTEXT_REPAIR_COMMANDS:
-        warn(f"Selected context '{escape(name)}' ({source}) does not exist; ignoring it.")
+        notice(f"Selected context '{escape(name)}' ({source}) does not exist; ignoring it.")
         state.ignore_context_selection()
         return
 
     known = [c.name for c in config_store.list_contexts()]
     error(f"Unknown context '{escape(name)}' selected by {source}.")
     if known:
-        info(f"Known contexts: {escape(', '.join(known))}")
+        notice(f"Known contexts: {escape(', '.join(known))}")
     else:
-        info("No contexts are configured. Create one with: sibyl init")
+        notice("No contexts are configured. Create one with: sibyl init")
     if remedy := _SELECTION_REMEDIES.get(source):
-        info(remedy)
+        notice(remedy)
     raise typer.Exit(1)
 
 
@@ -271,9 +268,20 @@ def main_callback(
 # ============================================================================
 
 
+async def _load_raw_memory(client: Any, reference: str) -> dict[str, object]:
+    """A raw memory with its history, or just its text for a reader who is no admin."""
+    raw_id = await resolve_raw_memory_id_prefix(client, raw_memory_lookup_value(reference))
+    try:
+        return cast("dict[str, object]", await client.memory_inspect(raw_id))
+    except SibylClientError as e:
+        if e.status_code != 403:
+            raise
+        return cast("dict[str, object]", await client.get_raw_capture(raw_id))
+
+
 async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[str, object]]:
     if is_raw_memory_reference(reference):
-        return "raw_memory", await inspect_raw_memory_source(client, reference)
+        return "raw_memory", await _load_raw_memory(client, reference)
 
     entity_error: SibylClientError | None = None
     try:
@@ -286,7 +294,7 @@ async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[s
         entity_error = e
 
     try:
-        return "raw_memory", await inspect_raw_memory_source(client, reference)
+        return "raw_memory", await _load_raw_memory(client, reference)
     except SibylClientError as e:
         if e.status_code == 404:
             detail = f"No entity or raw memory matches: {reference}"
@@ -312,7 +320,7 @@ def show_reference(
                 return
 
             if kind == "raw_memory":
-                print_memory_source_inspect(data, full_content=True)
+                print_raw_memory(data)
             else:
                 print_entity_details(data)
         except SibylClientError as e:

@@ -222,13 +222,18 @@ def success(message: str) -> None:
 
 
 def error(message: str) -> None:
-    """Print an error message."""
-    console.print(f"[{ERROR_RED}]✗[/{ERROR_RED}] {message}")
+    """Print an error message to stderr, so `--json | jq` still shows why it failed."""
+    err_console.print(f"[{ERROR_RED}]✗[/{ERROR_RED}] {message}")
 
 
 def warn(message: str) -> None:
     """Print a warning message."""
     console.print(f"[{ELECTRIC_YELLOW}]![/{ELECTRIC_YELLOW}] {message}")
+
+
+def notice(message: str) -> None:
+    """Print a note or a next step to stderr, where it cannot land in piped output."""
+    err_console.print(f"[{NEON_CYAN}]→[/{NEON_CYAN}] {message}")
 
 
 def info(message: str) -> None:
@@ -402,9 +407,7 @@ def create_table(title: str | None = None, *columns: str, expand: bool = True) -
     )
     for i, col in enumerate(columns):
         style = ELECTRIC_PURPLE if i == 0 else None
-        justify = (
-            "left" if i == 0 else "right" if col.lower() in ("count", "score", "value") else "left"
-        )
+        justify = "left" if i == 0 else "right" if col.lower() in ("count", "score") else "left"
         # Rich ellipsizes an over-wide cell by default, which silently drops the
         # tail of an identifier. Agents then complete the missing characters by
         # guessing and buffer writes against UUIDs that never existed (see the
@@ -558,17 +561,19 @@ def handle_client_error(
         if field := e.details.get("field"):
             expected = e.details.get("expected")
             problem = f"{field} ({expected})" if expected else str(field)
-            console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] field: {escape(problem)}")
+            err_console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] field: {escape(problem)}")
         if e.request_id:
-            console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] request_id: {escape(e.request_id)}")
+            err_console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] request_id: {escape(e.request_id)}")
         if e.remediation:
-            console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] {escape(e.remediation)}")
+            err_console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] {escape(e.remediation)}")
     elif "Cannot connect" in str(e):
         error(escape(str(e)))
     elif e.status_code == 401:
         error("Authentication required")
-        console.print(f"  [{NEON_CYAN}]→[/{NEON_CYAN}] sibyl auth login         [dim]Log in[/dim]")
-        console.print(
+        err_console.print(
+            f"  [{NEON_CYAN}]→[/{NEON_CYAN}] sibyl auth login         [dim]Log in[/dim]"
+        )
+        err_console.print(
             f"  [{NEON_CYAN}]→[/{NEON_CYAN}] sibyl auth local-signup  "
             "[dim]Create a local account[/dim]"
         )

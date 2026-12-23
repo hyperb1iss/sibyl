@@ -226,7 +226,7 @@ def test_export_memory_refuses_to_clobber_a_populated_directory(tmp_path: Path) 
         )
 
     assert refused.exit_code == 1
-    assert "Refusing to overwrite" in refused.stdout
+    assert "Refusing to overwrite" in refused.output
     assert readme.read_text(encoding="utf-8") == "# Their project\n"
 
     exit_code, stdout, _ = _run(tmp_path, "--force")
@@ -244,7 +244,7 @@ def test_export_memory_requires_a_project(tmp_path: Path) -> None:
         )
 
     assert result.exit_code == 1
-    assert "sibyl project link" in result.stdout
+    assert "sibyl project link" in result.output
 
 
 def test_export_memory_falls_back_to_the_linked_project(tmp_path: Path) -> None:

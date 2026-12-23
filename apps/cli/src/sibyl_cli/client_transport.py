@@ -688,13 +688,15 @@ class ClientTransportMixin:
         pending_write_id = _pending_write_id
         pending_write_created = _pending_write_created
         idempotency_key = _idempotency_key
-        if (
-            _buffer_pending
-            and self.buffer_writes
-            and pending_write_id is None
+        # A preview changes nothing, so there is nothing to queue or report.
+        is_write = (
+            pending_write_id is None
             and _should_buffer_request(method, path)
-        ):
+            and not (json or {}).get("dry_run")
+        )
+        if is_write:
             state.record_write()
+        if is_write and _buffer_pending and self.buffer_writes:
             identity_failure: SibylClientError | None = None
             try:
                 await self._ensure_pending_identity()

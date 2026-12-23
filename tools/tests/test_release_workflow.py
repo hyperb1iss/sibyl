@@ -1073,8 +1073,8 @@ def test_python_package_build_verifies_cli_bundle_data() -> None:
     assert "set -euo pipefail" in script
     assert "apps/cli/src/sibyl_cli/data/**/*" in input_paths
     assert "sibyl_cli/data/skills/sibyl/SKILL.md" in script
-    assert "sibyl_cli/data/skill-packs/core.md" in script
-    assert "sibyl_cli/data/skill-packs/workflows.md" in script
+    for pack in ("contract", "core", "migration", "net"):
+        assert f"sibyl_cli/data/skill-packs/{pack}.md" in script
     assert "Requires-Dist" in script
     assert "sibyl_dev-*.whl" in script
     assert "sibyld-*.whl" in script

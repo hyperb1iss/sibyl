@@ -16,6 +16,7 @@ from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     ELECTRIC_PURPLE,
     NEON_CYAN,
+    PIPED,
     console,
     error,
     handle_client_error,
@@ -367,7 +368,7 @@ def list_documents(
                 (
                     truncate(doc.get("id", ""), 36),
                     escape(truncate(doc.get("title", ""), 30)),
-                    escape(truncate(doc.get("url", ""), 40)),
+                    escape(doc.get("url", "") if PIPED else truncate(doc.get("url", ""), 40)),
                     str(len(doc.get("chunks", []))),
                 )
                 for doc in docs

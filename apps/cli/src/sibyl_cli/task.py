@@ -24,11 +24,13 @@ from sibyl_cli.common import (
     console,
     create_panel,
     create_table,
+    err_console,
     error,
     format_priority,
     format_status,
     handle_client_error,
     info,
+    notice,
     pagination_hint,
     print_json,
     print_json_result,
@@ -41,6 +43,9 @@ from sibyl_cli.config_store import resolve_project_from_cwd
 from sibyl_cli.id_resolution import resolve_id_prefix
 from sibyl_cli.net import detect_agent, detect_session
 from sibyl_cli.web_links import net_url
+
+# The search endpoint refuses more results than this in one page.
+SEARCH_LIMIT_MAX = 50
 
 app = typer.Typer(
     name="task",
@@ -131,6 +136,10 @@ def _validate_task_id(task_id: str) -> str:
 
 async def _resolve_task_id(client: Any, task_id: str) -> str:
     return await resolve_id_prefix(client, task_id, entity_type="task")
+
+
+async def _resolve_epic_id(client: Any, epic: str | None) -> str | None:
+    return await resolve_id_prefix(client, epic, entity_type="epic") if epic else None
 
 
 def _archive_error_detail(result: dict) -> str:
@@ -398,8 +407,9 @@ def list_tasks(
         effective_offset = (page - 1) * effective_limit
 
     # Auto-resolve project from context if not explicitly set
+    # (an epic already names its project, which need not be this one)
     effective_project = project
-    if not project and not all_projects:
+    if not project and not all_projects and not epic:
         effective_project = resolve_project_from_cwd()
 
     @run_async
@@ -407,13 +417,14 @@ def list_tasks(
         client = get_client()
 
         try:
+            epic_id = await _resolve_epic_id(client, epic)
             # Use semantic search if query provided, otherwise use explore
             if query:
                 response = await client.search(
                     query=query,
                     types=["task"],
                     project=effective_project,
-                    limit=effective_limit,
+                    limit=min(effective_limit, SEARCH_LIMIT_MAX),
                     offset=effective_offset,
                 )
                 # Search returns results directly
@@ -436,7 +447,7 @@ def list_tasks(
                     feature=feature,
                     tags=api_tags,
                     project=effective_project,
-                    epic=epic,
+                    epic=epic_id,
                     no_epic=no_epic,
                     limit=effective_limit,
                     offset=effective_offset,
@@ -454,7 +465,7 @@ def list_tasks(
                 feature,
                 tags,
                 effective_project,
-                epic,
+                epic_id,
                 no_epic,
                 assignee,
             )
@@ -753,7 +764,9 @@ def submit_review(
     _review()
 
 
-@app.command("complete")
+# `-h` was `--hours` here. Were it help, an old call would exit 0 without
+# completing the task.
+@app.command("complete", context_settings={"help_option_names": ["--help"]})
 def complete_task(
     task_id: Annotated[str, typer.Argument(help="Task ID or unambiguous prefix to complete")],
     hours: Annotated[float | None, typer.Option("--hours", help="Hours spent")] = None,
@@ -932,7 +945,7 @@ def archive_task(
                 failed_results = [result for result in results if not result.get("success")]
                 for result in failed_results:
                     detail = escape(_archive_error_detail(result))
-                    console.print(f"  [{CORAL}]{result['id']}[/{CORAL}] {detail}")
+                    err_console.print(f"  [{CORAL}]{result['id']}[/{CORAL}] {detail}")
 
         if failed:
             raise typer.Exit(1)
@@ -993,7 +1006,7 @@ def create_task(
         effective_project = resolve_project_from_cwd()
     if not effective_project:
         error("No project specified and no linked project for current directory")
-        info("Either use --project/-p or link this directory: sibyl project link <project_id>")
+        notice("Either use --project/-p or link this directory: sibyl project link <project_id>")
         raise typer.Exit(1)
     description = _read_description(description, content_file)
 
@@ -1006,6 +1019,7 @@ def create_task(
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             assignee_list = [assignee] if assignee else None
             dep_list = [d.strip() for d in depends_on.split(",")] if depends_on else None
+            epic_id = await _resolve_epic_id(client, epic)
 
             response = await client.create_task(
                 title=title,
@@ -1014,7 +1028,7 @@ def create_task(
                 priority=priority,
                 complexity=complexity,
                 assignees=assignee_list,
-                epic_id=epic,
+                epic_id=epic_id,
                 feature=feature,
                 tags=tag_list,
                 technologies=tech_list,
@@ -1028,7 +1042,7 @@ def create_task(
                 priority=priority,
                 complexity=complexity,
                 assignees=assignee_list,
-                epic_id=epic,
+                epic_id=epic_id,
                 feature=feature,
                 tags=tag_list,
                 technologies=tech_list,
@@ -1144,6 +1158,7 @@ def update_task(
                 raise typer.Exit(1)
 
             resolved_id = await _resolve_task_id(client, task_id)
+            epic_id = await _resolve_epic_id(client, epic)
             assignees = [assignee] if assignee else None
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             tech_list = [t.strip() for t in technologies.split(",")] if technologies else None
@@ -1161,7 +1176,7 @@ def update_task(
                 title=title,
                 description=description,
                 assignees=assignees,
-                epic_id=epic,
+                epic_id=epic_id,
                 feature=feature,
                 tags=tag_list,
                 technologies=tech_list,

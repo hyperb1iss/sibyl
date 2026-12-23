@@ -544,6 +544,7 @@ class ClientMemoryMixin:
         audit: bool = False,
         markdown_token_budget: int | None = None,
         *,
+        record_exposure: bool = True,
         replay_pending: bool = True,
     ) -> dict[str, Any]:
         """Compile a structured context pack for an agent goal."""
@@ -555,6 +556,7 @@ class ClientMemoryMixin:
             "include_related": include_related,
             "related_limit": related_limit,
             "audit": audit,
+            "record_exposure": record_exposure,
         }
         if domain:
             data["domain"] = domain

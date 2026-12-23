@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from sibyl_cli import task
 from sibyl_cli.client import SibylClientError
+from sibyl_cli.main import app
 
 
 def test_validate_task_id_accepts_api_uuid() -> None:
@@ -397,7 +398,7 @@ def test_task_archive_exits_non_zero_when_client_rejects_the_id(
     result = CliRunner().invoke(task.app, ["archive", "task_123456789abc"])
 
     assert result.exit_code == 1
-    assert "Failed" in result.stdout
+    assert "Failed" in result.output
 
 
 @patch("sibyl_cli.task.get_client")
@@ -420,7 +421,7 @@ def test_task_archive_bulk_exits_non_zero_when_every_id_fails(
     )
 
     assert result.exit_code == 1
-    assert "Failed: 2 task(s)" in result.stdout
+    assert "Failed: 2 task(s)" in result.output
 
 
 @patch("sibyl_cli.task.get_client")
@@ -443,3 +444,60 @@ def test_task_archive_stdin_accepts_uuid_ids(mock_get_client: MagicMock) -> None
     assert payload["failed_ids"] == []
     mock_client.archive_task.assert_any_await(task_id, None)
     mock_client.archive_task.assert_any_await("task_123456789abc", None)
+
+
+@patch("sibyl_cli.task.resolve_project_from_cwd", return_value="project_here")
+@patch("sibyl_cli.task.get_client")
+def test_an_epic_prefix_lists_its_tasks_from_any_directory(
+    mock_get_client: MagicMock, _project: MagicMock
+) -> None:
+    epic_id = "epic_123456789abc"
+    listed = {"id": "t1", "metadata": {"epic_id": epic_id, "project_id": "project_elsewhere"}}
+    client = mock_get_client.return_value
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": epic_id}]})
+    client.explore = AsyncMock(return_value={"entities": [listed], "total": 1})
+
+    result = CliRunner().invoke(task.app, ["list", "--epic", "epic_1234", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert "t1" in result.stdout
+    assert client.explore.await_args.kwargs["epic"] == epic_id
+    assert client.explore.await_args.kwargs["project"] is None
+
+
+@patch("sibyl_cli.task.get_client")
+def test_an_epic_prefix_is_resolved_before_a_write(mock_get_client: MagicMock) -> None:
+    epic_id, task_id = "epic_123456789abc", "13364346-8475-4664-8b52-eb963af2fda7"
+    client = mock_get_client.return_value
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": epic_id}]})
+    client.create_task = AsyncMock(return_value={"success": True, "id": task_id})
+    client.update_task = AsyncMock(return_value={"success": True, "data": {}})
+
+    created = CliRunner().invoke(task.app, ["create", "--title", "T", "-p", "p", "-e", "epic_1234"])
+    updated = CliRunner().invoke(task.app, ["update", task_id, "-e", "epic_1234"])
+
+    assert (created.exit_code, updated.exit_code) == (0, 0), created.output + updated.output
+    assert client.create_task.await_args.kwargs["epic_id"] == epic_id
+    assert client.update_task.await_args.kwargs["epic_id"] == epic_id
+
+
+@patch("sibyl_cli.task.resolve_project_from_cwd", return_value=None)
+@patch("sibyl_cli.task.get_client")
+def test_a_text_search_for_tasks_stays_inside_the_search_limit(
+    mock_get_client: MagicMock, _project: MagicMock
+) -> None:
+    client = mock_get_client.return_value
+    client.search = AsyncMock(return_value={"results": []})
+
+    result = CliRunner().invoke(task.app, ["list", "-q", "pool", "--limit", "200"])
+
+    assert result.exit_code == 0, result.output
+    assert client.search.await_args.kwargs["limit"] == 50
+
+
+@patch("sibyl_cli.task.get_client")
+def test_the_old_hours_flag_fails_instead_of_printing_help(mock_get_client: MagicMock) -> None:
+    result = CliRunner().invoke(app, ["task", "complete", "task_123456789abc", "-h", "2"])
+
+    assert result.exit_code == 2
+    mock_get_client.assert_not_called()

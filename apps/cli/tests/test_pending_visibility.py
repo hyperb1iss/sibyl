@@ -186,7 +186,7 @@ def test_an_empty_queue_stays_quiet(
 ) -> None:
     _finish_a_write(monkeypatch)
 
-    assert "buffered locally" not in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def test_a_command_that_only_reads_says_nothing_about_the_queue(
@@ -208,12 +208,13 @@ def test_the_pending_writes_commands_do_not_double_report(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _buffer(1)
+    monkeypatch.setattr(state, "_wrote", True)
     monkeypatch.setattr("sys.argv", ["sibyl", "pending-writes", "list"])
 
     with pytest.raises(SystemExit):
         cli_main()
 
-    assert "buffered locally" not in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def _health_client(payload: dict[str, Any]) -> MagicMock:
@@ -318,6 +319,7 @@ def test_health_reports_the_queue_exactly_once(
 ) -> None:
     """`sibyl health` renders the queue itself, so the global notice must stand down."""
     _buffer(1)
+    monkeypatch.setattr(state, "_wrote", True)
     client = _health_client({"status": "healthy", "server_name": "sibyl"})
 
     with patch("sibyl_cli.main.get_client", return_value=client):
@@ -325,7 +327,7 @@ def test_health_reports_the_queue_exactly_once(
 
     captured = capsys.readouterr()
     assert captured.out.count("1 write buffered locally") == 1
-    assert "buffered locally" not in captured.err
+    assert captured.err == ""
 
 
 def test_health_json_does_not_add_a_stderr_notice(
@@ -336,6 +338,7 @@ def test_health_json_does_not_add_a_stderr_notice(
     import json
 
     _buffer(1)
+    monkeypatch.setattr(state, "_wrote", True)
     client = _health_client({"status": "healthy", "server_name": "sibyl"})
 
     with patch("sibyl_cli.main.get_client", return_value=client):
@@ -343,19 +346,7 @@ def test_health_json_does_not_add_a_stderr_notice(
 
     captured = capsys.readouterr()
     assert json.loads(captured.out)["pending_writes"]["count"] == 1
-    assert "buffered locally" not in captured.err
-
-
-def test_the_pending_writes_group_reports_the_queue_exactly_once(
-    sandbox_home: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _buffer(1)
-
-    _run_entry_point(["sibyl", "pending-writes", "list"], monkeypatch)
-
-    assert "buffered locally" not in capsys.readouterr().err
+    assert captured.err == ""
 
 
 def test_the_notice_prints_only_once_per_process(

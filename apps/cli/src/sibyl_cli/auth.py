@@ -40,6 +40,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     info,
+    notice,
     print_json,
     run_async,
     success,
@@ -131,7 +132,7 @@ def _context_for_server(api_url: str) -> str | None:
             f"{escape(api_url)} is configured by more than one context: "
             f"{escape(', '.join(sorted(matches)))}."
         )
-        info("Name the one to log in to: sibyl -C <name> auth login")
+        notice("Name the one you mean: sibyl -C <name> auth ...")
         raise typer.Exit(1)
     return matches[0]
 
@@ -380,14 +381,14 @@ def _poll_device_token(
     import httpx
 
     poll_interval = max(1, interval)
-    while time.monotonic() < deadline:
+    while (remaining := deadline - time.monotonic()) > 0:
         token_resp = httpx.post(
             token_url,
             data={
                 "device_code": device_code,
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
             },
-            timeout=15,
+            timeout=min(15, max(1, remaining)),
             verify=not insecure,
         )
         data = token_resp.json()
@@ -396,12 +397,10 @@ def _poll_device_token(
             return data
 
         err = str(data.get("error", "")).strip() if isinstance(data, dict) else ""
-        if err in {"authorization_pending", ""}:
-            time.sleep(poll_interval)
-            continue
-        if err == "slow_down":
-            poll_interval = min(60, poll_interval + 2)
-            time.sleep(poll_interval)
+        if err in {"authorization_pending", "slow_down", ""}:
+            if err == "slow_down":
+                poll_interval = min(60, poll_interval + 2)
+            time.sleep(max(0, min(poll_interval, deadline - time.monotonic())))
             continue
 
         raise _DeviceLoginError(
@@ -475,7 +474,7 @@ def _oauth_pkce_login(
     else:
         webbrowser.open(auth_url, new=1, autoraise=True)
 
-    if not done.wait(timeout=max(10, timeout_seconds)):
+    if not done.wait(timeout=timeout_seconds):
         httpd.shutdown()
         raise TimeoutError("Timed out waiting for browser login")
 
@@ -560,7 +559,7 @@ def _login_via_device_flow(
         webbrowser.open(verify, new=1, autoraise=True)
         info(f"Opened browser to approve: {escape(verify)}")
 
-    deadline = time.monotonic() + min(max(10, timeout_seconds), expires_in)
+    deadline = time.monotonic() + min(timeout_seconds, expires_in)
     tok = _poll_device_token(
         token_url=token_url,
         device_code=device_code,
@@ -1000,7 +999,9 @@ def login_cmd(
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Print the login URL and wait, without opening a browser"
     ),
-    timeout_seconds: int = typer.Option(600, "--timeout", help="Seconds to wait for approval"),
+    timeout_seconds: int = typer.Option(
+        600, "--timeout", min=1, help="Seconds to wait for approval"
+    ),
     email: str | None = typer.Option(None, "--email", "-e", help="Email, for password login"),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Password, for password login"

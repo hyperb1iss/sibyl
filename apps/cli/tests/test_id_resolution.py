@@ -62,3 +62,40 @@ async def test_resolve_raw_memory_id_prefix_uses_raw_memory_type() -> None:
         "memory-123",
         entity_type="raw_memory",
     )
+
+
+def _graph_memory(metadata: dict[str, object]) -> MagicMock:
+    client = MagicMock()
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": []})
+    client.get_entity = AsyncMock(return_value={"id": GRAPH_ID, "metadata": metadata})
+    return client
+
+
+GRAPH_ID = "decision_123456789abc"
+
+
+@pytest.mark.asyncio
+async def test_a_graph_id_leads_to_the_memory_it_was_saved_from() -> None:
+    client = _graph_memory({"raw_memory_id": "1f45df42-7bef-4898-80e2-ac9781b2ee8b"})
+
+    resolved = await resolve_raw_memory_id_prefix(client, GRAPH_ID)
+
+    assert resolved == "1f45df42-7bef-4898-80e2-ac9781b2ee8b"
+    client.get_entity.assert_awaited_once_with(GRAPH_ID)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "says"),
+    [
+        ({"raw_source_ids": ["raw-1", "raw-2"]}, "distilled from other memories.*raw-1, raw-2"),
+        ({}, "no saved original"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_graph_id_without_an_original_says_what_to_do(
+    metadata: dict[str, object], says: str
+) -> None:
+    with pytest.raises(SibylClientError, match=says) as exc_info:
+        await resolve_raw_memory_id_prefix(_graph_memory(metadata), GRAPH_ID)
+
+    assert exc_info.value.status_code == 404

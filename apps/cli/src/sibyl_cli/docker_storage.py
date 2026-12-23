@@ -17,7 +17,7 @@ import yaml
 from packaging.version import InvalidVersion, Version
 from rich.markup import escape
 
-from sibyl_cli.common import console, error, info, success, warn
+from sibyl_cli.common import console, error, info, notice, success, warn
 from sibyl_core.backends.surreal.server_version import SURREAL_SERVER_IMAGE, SURREAL_STORE_GUARD
 from sibyl_core.backends.surreal.server_version import (
     SURREAL_STORAGE_ENV as SURREAL_STORAGE_ENV,  # both runtimes' surrealdb environment
@@ -561,12 +561,12 @@ def _bring_back(upgrade: SurrealMajorUpgrade, reason: str, *, copied: bool = Fal
     error(f"{escape(reason)} The store was not converted.")
     restart = (*upgrade.compose, "up", "-d")
     if _run(restart).returncode == 0:
-        info(f"The stack runs SurrealDB {upgrade.held} again, as before. Nothing changed.")
+        notice(f"The stack runs SurrealDB {upgrade.held} again, as before. Nothing changed.")
     else:
         error("Docker Compose could not start the stack again. Start it with:")
         _print_commands(restart)
     if copied:
-        info(f"Remove the copy in {SURREAL_BACKUP_VOLUME} before you run this again:")
+        notice(f"Remove the copy in {SURREAL_BACKUP_VOLUME} before you run this again:")
         _print_commands(("docker", "volume", "rm", SURREAL_BACKUP_VOLUME))
     raise typer.Exit(1)
 
@@ -580,10 +580,10 @@ def _stranded(
 ) -> NoReturn:
     error(escape(reason))
     if finish:
-        info(escape(finish[0]))
+        notice(escape(finish[0]))
         _print_commands(finish[1])
     logs = f"sibyl {upgrade.runtime} logs" + (f" {service}" if service else "")
-    info(f"Follow it with: {logs}. The runbook covers what comes next: {SURREAL_MAJOR_RUNBOOK}")
+    notice(f"Follow it with: {logs}. The runbook covers what comes next: {SURREAL_MAJOR_RUNBOOK}")
     _print_rollback(upgrade, "To go back")
     raise typer.Exit(1)
 

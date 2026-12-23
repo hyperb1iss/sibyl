@@ -3,23 +3,41 @@
 from __future__ import annotations
 
 import re
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
+from click import Command
 from typer.main import get_command
 from typer.testing import CliRunner
 
+from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
 from sibyl_cli.root_group import MOVED, PANELS
 
+# Commands this CLI shipped once and dropped. Instructions written for an older
+# release still name them, so each one has to keep pointing somewhere.
+DROPPED = """
+archive; archive show; auth clear-token; config context pack; config init; crawl show;
+crawl stats; entity create; entity related; entity show; epic roadmap; epic tasks;
+explore path; explore traverse; local start; local stop; login; logout; logs stats;
+project progress; recall; stats; version; whoami
+""".replace("\n", " ").split(";")
 
-def _lookup(words: list[str]) -> bool:
-    """Whether the leading command words all exist in the live tree."""
-    command = get_command(app)
+
+def _lookup(words: list[str]) -> Command | None:
+    """The command these words name in the live tree."""
+    command: Any = get_command(app)
     for word in words:
         command = getattr(command, "commands", {}).get(word)
         if command is None:
-            return False
-    return True
+            return None
+    return command
+
+
+@pytest.mark.parametrize("old", [name.strip() for name in DROPPED])
+def test_every_dropped_command_names_a_replacement(old: str) -> None:
+    assert old in MOVED
 
 
 @pytest.mark.parametrize("old", MOVED)
@@ -33,14 +51,19 @@ def test_an_old_name_says_what_to_run_instead(old: str) -> None:
 @pytest.mark.parametrize("old", MOVED)
 def test_every_replacement_is_a_command_that_exists(old: str) -> None:
     assert not _lookup(old.split()), f"{old} still exists"
-    command = re.match(r"[a-z][a-z-]*(?: [a-z][a-z-]*(?= |$))*", MOVED[old])
-    assert command or MOVED[old] == "--version"
-    assert not command or _lookup(command.group().split())
+    words = re.match(r"(?:[a-z][a-z-]*(?: |$))*", MOVED[old])
+    assert words
+    command = _lookup(words.group().split())
+    assert command
+    known = {option for param in command.params for option in param.opts}
+    assert set(re.findall(r"--[a-z-]+", MOVED[old])) <= known
 
 
-def test_an_old_name_inside_an_argument_is_left_alone() -> None:
-    result = CliRunner().invoke(app, ["skill", "list", "recall"])
+@patch("sibyl_cli.recall.get_client", side_effect=SibylClientError("stop here"))
+def test_an_old_name_inside_an_argument_is_left_alone(get_client: MagicMock) -> None:
+    result = CliRunner().invoke(app, ["context", "stats", "--all"])
 
+    get_client.assert_called_once()
     assert "is now" not in result.stderr
 
 

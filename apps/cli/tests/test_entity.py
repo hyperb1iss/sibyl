@@ -28,7 +28,7 @@ def test_entity_delete_refuses_a_raw_memory_before_sending_anything(
         app, ["delete", "raw_memory:3f1c2a9e-0000-4000-8000-000000000000", "-y"]
     )
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     assert "is a raw memory, not a graph entity" in output
     assert (
@@ -42,7 +42,7 @@ def test_entity_delete_refuses_a_raw_memory_before_sending_anything(
 def test_entity_delete_refuses_an_uppercase_raw_memory_prefix(mock_get_client: MagicMock) -> None:
     result = CliRunner().invoke(app, ["delete", "RAW_MEMORY:abc123", "-y"])
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     assert 'sibyl correct abc123 --action delete --reason "<why>" --yes' in output
     mock_get_client.assert_not_called()
@@ -65,7 +65,7 @@ def test_entity_delete_names_the_correct_command_when_a_bare_id_is_a_raw_memory(
 
     result = CliRunner().invoke(app, ["delete", raw_id, "-y"])
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     assert "is a raw memory, not a graph entity" in output
     assert f'sibyl correct {raw_id} --action delete --reason "<why>" --yes' in output

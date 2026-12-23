@@ -15,6 +15,7 @@ from sibyl_cli.common import (
     ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
+    PIPED,
     SUCCESS_GREEN,
     console,
     create_table,
@@ -83,7 +84,7 @@ def list_sources(
                 table.add_row(
                     src.get("id", ""),
                     escape(truncate(src.get("name", ""), 20)),
-                    escape(truncate(src.get("url", ""), 30)),
+                    escape(src.get("url", "") if PIPED else truncate(src.get("url", ""), 30)),
                     f"[{status_color}]{status_val}[/{status_color}]",
                     str(src.get("document_count", 0)),
                     str(src.get("chunk_count", 0)),

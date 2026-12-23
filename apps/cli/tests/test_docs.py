@@ -267,7 +267,7 @@ def test_docs_add_drain_failure_statuses_return_nonzero(
     )
 
     assert result.exit_code == 1
-    assert f"Document import {terminal_status}" in result.stdout
+    assert f"Document import {terminal_status}" in result.output
     mock_resolve_project.assert_called_once()
 
 
@@ -315,7 +315,7 @@ def test_docs_add_directory_requires_recursive(
     result = CliRunner().invoke(app, ["docs", "add", str(tmp_path)])
 
     assert result.exit_code == 1
-    assert "require --recursive" in result.stdout
+    assert "require --recursive" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -332,7 +332,7 @@ def test_docs_add_rejects_direct_symlink(
     result = CliRunner().invoke(app, ["docs", "add", str(source)])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -350,7 +350,7 @@ def test_docs_add_rejects_parent_symlink(
     result = CliRunner().invoke(app, ["docs", "add", str(source)])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -368,7 +368,7 @@ def test_docs_add_rejects_folder_symlink_entries(
     result = CliRunner().invoke(app, ["docs", "add", str(source), "--recursive"])
 
     assert result.exit_code == 1
-    assert "cannot include symlinks" in result.stdout
+    assert "cannot include symlinks" in result.output
     mock_get_client.assert_not_called()
 
 
@@ -427,7 +427,7 @@ def test_docs_paste_reports_file_read_errors(
     result = CliRunner().invoke(app, ["docs", "paste", "--file", str(missing)])
 
     assert result.exit_code == 1
-    assert "Content file not found" in result.stdout
+    assert "Content file not found" in result.output
     mock_get_client.assert_not_called()
 
 

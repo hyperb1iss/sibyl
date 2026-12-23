@@ -21,10 +21,11 @@ from sibyl_cli.common import (
     success,
 )
 from sibyl_cli.config_store import resolve_project_from_cwd
+from sibyl_cli.entity import print_raw_memory
 from sibyl_cli.id_resolution import resolve_raw_memory_id_prefix
 from sibyl_cli.memory_display import (
     inspect_raw_memory_source,
-    print_memory_source_blame,
+    print_memory_history,
     print_memory_source_inspect,
     raw_memory_lookup_value,
 )
@@ -244,7 +245,7 @@ def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
 
 
 def correct_memory(
-    source_id: str = typer.Argument(..., help="Raw memory source ID"),
+    source_id: str = typer.Argument(..., help="Memory ID, as `context` or `show` prints it"),
     action: str | None = typer.Option(
         None,
         "--action",
@@ -254,12 +255,12 @@ def correct_memory(
     replacement: str | None = typer.Option(
         None,
         "--replacement",
-        help="Replacement raw memory ID for --action superseded",
+        help="ID of the memory that replaces it, for --action superseded",
     ),
     duplicate_of: str | None = typer.Option(
         None,
         "--duplicate-of",
-        help="Canonical raw memory ID for --action duplicate",
+        help="ID of the memory to keep, for --action duplicate",
     ),
     content: str | None = typer.Option(None, "--content", help="Canonical body for revise"),
     content_file: str | None = typer.Option(
@@ -311,7 +312,9 @@ def correct_memory(
                 if json_output:
                     print_json(data)
                     return
-                print_memory_source_blame(cast("dict[str, object]", data))
+                print_raw_memory(cast("dict[str, object]", data.get("source") or {}), preview=True)
+                print_memory_history(cast("dict[str, object]", data))
+                info(f"To change it, add --reason and --action: {', '.join(CORRECTION_ACTIONS)}")
             except SibylClientError as e:
                 handle_client_error(e)
 

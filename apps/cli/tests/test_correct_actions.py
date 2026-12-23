@@ -179,7 +179,7 @@ def test_irreversible_actions_ask_first_and_a_no_applies_nothing(
         input="n\n",
     )
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     assert "irreversible" in output
     assert "cannot be undone" in output
@@ -221,7 +221,7 @@ def test_irreversible_json_apply_requires_yes_and_sends_nothing(
     )
 
     assert result.exit_code == 1
-    assert "pass --yes" in _flat(result.stdout)
+    assert "pass --yes" in _flat(result.output)
     mock_get_client.assert_not_called()
 
 
@@ -237,7 +237,7 @@ def test_a_denied_preview_stops_before_the_apply(mock_get_client: MagicMock) -> 
     )
 
     assert result.exit_code == 1
-    assert "Correction denied: not_restorable" in _flat(result.stdout)
+    assert "Correction denied: not_restorable" in _flat(result.output)
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
 
@@ -247,7 +247,7 @@ def test_an_unknown_action_names_every_action_and_alias(mock_get_client: MagicMo
         app, ["correct", SOURCE_ID, "--action", "obliterate", "--reason", "x"]
     )
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     for name in CORRECTION_ACTIONS:
         assert name in output
@@ -280,7 +280,7 @@ def test_irreversible_actions_refuse_up_front_when_nobody_can_confirm(
         app, ["correct", SOURCE_ID, "--action", action, "--reason", "Leaked a secret"]
     )
 
-    output = _flat(result.stdout)
+    output = _flat(result.output)
     assert result.exit_code == 1
     assert "stdin is not a terminal; pass --yes" in output
     mock_get_client.assert_not_called()
@@ -406,11 +406,11 @@ def test_a_change_between_preview_and_apply_is_refused_and_leaves_the_rerun_free
     assert first.exit_code == 1
     assert (
         "The memory changed since the preview (revision 3 → 4); rerun to preview the current state."
-        in _flat(first.stdout)
+        in _flat(first.output)
     )
     assert queued_after_first == []
-    assert second.exit_code == 0, second.stdout
-    assert "Memory corrected: hide" in _flat(second.stdout)
+    assert second.exit_code == 0, second.output
+    assert "Memory corrected: hide" in _flat(second.output)
     assert applied == [3, 4]
     assert pending_writes.list_pending_writes() == []
 
@@ -438,7 +438,7 @@ def test_a_lifecycle_apply_requires_an_observed_revision(mock_get_client: MagicM
         app, ["correct", SOURCE_ID, "--action", "delete", "--reason", "Cleanup", "--yes"]
     )
     assert result.exit_code == 1
-    assert "no observed revision" in _flat(result.stdout)
+    assert "no observed revision" in _flat(result.output)
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
 
@@ -461,10 +461,10 @@ def test_partial_corrections_return_failure_and_preserve_the_receipt(
     args = ["correct", SOURCE_ID, "--action", "delete", "--reason", "Cleanup", "--yes"]
     result = CliRunner().invoke(app, args + (["--json"] if json_output else []))
     assert result.exit_code == 1
-    assert "Memory corrected" not in result.stdout
-    assert "correct-1" in result.stdout
+    assert "Memory corrected" not in result.output
+    assert "correct-1" in result.output
     if not json_output:
-        assert "partially applied" in _flat(result.stdout)
+        assert "partially applied" in _flat(result.output)
 
 
 @pytest.mark.parametrize("receipt", [None, {"applied": False}])
@@ -479,7 +479,7 @@ def test_applied_response_requires_an_applied_receipt(
         app, ["correct", SOURCE_ID, "--action", "wrong", "--reason", "Incorrect"]
     )
     assert result.exit_code == 1
-    assert "outcome is unconfirmed" in _flat(result.stdout)
+    assert "outcome is unconfirmed" in _flat(result.output)
 
 
 @pytest.mark.parametrize("derived_ids", [[], ["visible-child"]])

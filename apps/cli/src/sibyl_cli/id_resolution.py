@@ -62,4 +62,26 @@ async def resolve_id_prefix(
 
 
 async def resolve_raw_memory_id_prefix(client: Any, value: str) -> str:
-    return await resolve_id_prefix(client, value, entity_type="raw_memory")
+    """The raw memory an ID stands for.
+
+    `context` and `show` print graph IDs, so one of those is followed to the
+    memory it was saved from.
+    """
+    try:
+        return await resolve_id_prefix(client, value, entity_type="raw_memory")
+    except SibylClientError as exc:
+        if exc.status_code != 404:
+            raise
+    entity_id = await resolve_id_prefix(client, value)
+    metadata = (await client.get_entity(entity_id)).get("metadata") or {}
+    if raw_memory_id := metadata.get("raw_memory_id"):
+        return str(raw_memory_id)
+    sources = [str(source) for source in metadata.get("raw_source_ids") or []]
+    detail = (
+        f"{entity_id} was distilled from other memories. Correct the one that is wrong: "
+        + ", ".join(sources[:5])
+        if sources
+        else f"{entity_id} has no saved original to correct. Save the right version with "
+        "'sibyl remember'."
+    )
+    raise SibylClientError(detail, status_code=404, detail=detail)

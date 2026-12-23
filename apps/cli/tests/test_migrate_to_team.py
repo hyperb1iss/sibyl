@@ -123,8 +123,8 @@ def test_a_personal_target_org_is_refused(
     result = _run()
 
     assert result.exit_code == 1
-    assert "signed in to your personal org" in result.stdout
-    assert "org switch <team-slug>" in result.stdout
+    assert "signed in to your personal org" in result.output
+    assert "org switch <team-slug>" in result.output
     client.remember_raw_memory.assert_not_awaited()
 
 
@@ -136,7 +136,7 @@ def test_a_personal_target_is_refused_even_for_a_dry_run(
     result = _run("--dry-run")
 
     assert result.exit_code == 1
-    assert "signed in to your personal org" in result.stdout
+    assert "signed in to your personal org" in result.output
 
 
 def test_allow_personal_org_is_an_explicit_override(
@@ -273,7 +273,7 @@ def test_an_unverifiable_receipt_stops_the_run(
     result = _run()
 
     assert result.exit_code == 1
-    assert "could not check receipt t-0" in result.stdout
+    assert "could not check receipt t-0" in result.output
     client.remember_raw_memory.assert_not_awaited()
 
 
@@ -413,7 +413,7 @@ def test_raw_dry_run_validates_content_before_claiming_it_can_migrate(
     )
     result = _run("--dry-run")
     assert result.exit_code == 1
-    assert "empty content" in result.stdout
+    assert "empty content" in result.output
     client.remember_raw_memory.assert_not_awaited()
 
 
@@ -439,7 +439,7 @@ def test_old_server_is_refused_before_migration_writes(
     )
     result = _run()
     assert result.exit_code == 1
-    assert "upgrade the target server" in result.stdout
+    assert "upgrade the target server" in result.output
     client.remember_raw_memory.assert_not_awaited()
     assert not ledger_dir.exists()
 
@@ -461,12 +461,12 @@ def test_replay_only_server_allows_raw_but_refuses_graph_before_writes(
     result = _run("--graph" if graph else "--no-graph")
     if graph:
         assert result.exit_code == 1
-        assert "upgrade the target server before migrating graph data" in result.stdout
+        assert "upgrade the target server before migrating graph data" in result.output
         client.remember_raw_memory.assert_not_awaited()
         client.post.assert_not_called()
         assert not ledger_dir.exists()
     else:
-        assert result.exit_code == 0, result.stdout
+        assert result.exit_code == 0, result.output
         assert client.remember_raw_memory.await_count == len(ROWS)
 
 
@@ -900,6 +900,6 @@ def test_a_refused_undo_stops_before_moving_the_routes_keys(
     result = _run("--undo")
 
     assert result.exit_code == 1
-    assert "maintainer" in result.stdout
+    assert "maintainer" in result.output
     graph_undo.assert_not_awaited()
     assert not list(ledger_dir.glob("*.epoch.json"))

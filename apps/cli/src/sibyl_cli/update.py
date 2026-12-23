@@ -29,8 +29,10 @@ from sibyl_cli.common import (
     SUCCESS_GREEN,
     console,
     create_panel,
+    err_console,
     error,
     info,
+    notice,
     success,
     warn,
 )
@@ -400,7 +402,7 @@ def update_cli() -> bool:
     else:
         error("Failed to update CLI")
         if result.stderr:
-            console.print(f"[dim]{escape(result.stderr.strip())}[/dim]")
+            err_console.print(f"[dim]{escape(result.stderr.strip())}[/dim]")
         return False
 
 
@@ -448,7 +450,7 @@ def upgrade_container_runtime(plan: ContainerPlan) -> bool:
         # `docker upgrade` does not wait for health, so an API that exits right
         # after `up -d` only shows up here.
         error(f"{shown} finished, but no {name} API container is running {target}.")
-        info(f"Inspect it with: sibyl {name} logs")
+        notice(f"Inspect it with: sibyl {name} logs")
         return False
     if result.returncode == 0:
         found = running_tag if running_tag != target else pinned
@@ -463,11 +465,11 @@ def upgrade_container_runtime(plan: ContainerPlan) -> bool:
     # `docker upgrade` pulls before it touches the pin, so an unchanged pin
     # means the pull failed and a moved one means the start did.
     if pinned != target:
-        info(f"Nothing changed; the {name} runtime still pins {pinned}.")
+        notice(f"Nothing changed; the {name} runtime still pins {pinned}.")
         return False
-    warn(f"The {target} images are pulled and pinned, but the {name} runtime did not start.")
-    info("Start it with: sibyl docker up")
-    info("Inspect the failure with: sibyl docker logs")
+    notice(f"The {target} images are pulled and pinned, but the {name} runtime did not start.")
+    notice("Start it with: sibyl docker up")
+    notice("Inspect the failure with: sibyl docker logs")
     return False
 
 

@@ -36,8 +36,10 @@ from sibyl_cli.common import (
     SUCCESS_GREEN,
     console,
     create_table,
+    err_console,
     error,
     info,
+    notice,
     success,
     warn,
 )
@@ -301,7 +303,7 @@ def check_docker() -> bool:
     """Check if Docker is available and running."""
     if not shutil.which("docker"):
         error("Docker is not installed")
-        console.print("\nInstall Docker from: https://docs.docker.com/get-docker/")
+        err_console.print("\nInstall Docker from: https://docs.docker.com/get-docker/")
         return False
 
     try:
@@ -314,11 +316,11 @@ def check_docker() -> bool:
         )
         if result.returncode != 0:
             error("Docker daemon is not running")
-            console.print("\nStart Docker and try again.")
+            err_console.print("\nStart Docker and try again.")
             return False
     except subprocess.TimeoutExpired:
         error(f"Docker did not answer within {DOCKER_PROBE_TIMEOUT_SECONDS}s")
-        console.print("\nCheck that the Docker daemon is healthy and try again.")
+        err_console.print("\nCheck that the Docker daemon is healthy and try again.")
         return False
     except Exception as e:
         error(f"Failed to check Docker: {escape(str(e))}")
@@ -815,7 +817,7 @@ def upgrade(
     if not SIBYL_LOCAL_COMPOSE.exists():
         if container_owner() == "docker":
             error("The running Sibyl belongs to the Docker runtime (`sibyl docker`).")
-            info("Upgrade it with: sibyl docker upgrade")
+            notice("Upgrade it with: sibyl docker upgrade")
         else:
             error("Sibyl is not configured. Run 'sibyl up' first.")
         raise typer.Exit(1)
@@ -843,7 +845,7 @@ def upgrade(
         running = _compose_project_running()
         if running is None:
             error("Docker could not report the local instance's state. Nothing changed.")
-            info("Inspect it with: sibyl local status")
+            notice("Inspect it with: sibyl local status")
             raise typer.Exit(1)
 
         current_text = SIBYL_LOCAL_COMPOSE.read_text()
@@ -868,7 +870,7 @@ def upgrade(
                 f"The local instance is on {current_tag}, newer than this CLI's {tag}. "
                 "Nothing changed."
             )
-            info("Upgrade the CLI first, or pass --tag to choose the version deliberately.")
+            notice("Upgrade the CLI first, or pass --tag to choose the version deliberately.")
             raise typer.Exit(1)
 
         if not running:
@@ -883,7 +885,7 @@ def upgrade(
                     "A sibyl-api container is running, but its Compose labels name neither "
                     "runtime's compose file, so its owner is unknown. Nothing changed."
                 )
-                info(
+                notice(
                     "Upgrade it with sibyl local upgrade or sibyl docker upgrade, "
                     "from whichever runtime started it."
                 )
@@ -919,7 +921,7 @@ def upgrade(
     console.print()
     if started:
         error(f"Sibyl is running {tag} but did not report healthy within 2 minutes.")
-        info("A long schema migration can take longer; check with: sibyl local status")
+        notice("A long schema migration can take longer; check with: sibyl local status")
     else:
         error(f"Docker Compose could not start every service on {tag}.")
     info(
