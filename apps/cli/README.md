@@ -23,7 +23,7 @@ brew install hyperb1iss/tap/sibyl
 uv tool install --upgrade sibyl-dev
 ```
 
-### Join a server
+### Join a Server
 
 ```bash
 sibyl setup https://sibyl.example.com
@@ -47,12 +47,12 @@ Connect card instead:
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
 ```
 
-### Run your own server
+### Run Your Own Server
 
 `sibyl up` starts a server on this machine, in Docker. `sibyl serve` runs one without Docker.
-[Run a Server](https://hyperb1iss.github.io/sibyl/cli/server.html) covers both, and the
-[installation guide](https://hyperb1iss.github.io/sibyl/guide/installation.html) covers everything
-else.
+[Run a Server](https://hyperb1iss.github.io/sibyl/cli/server.html) covers both, and
+[Quick Start](https://hyperb1iss.github.io/sibyl/guide/quick-start.html) goes from an empty machine
+to a first memory.
 
 ## The Memory Loop
 
@@ -123,15 +123,36 @@ cd ~/work && sibyl config context link work     # use it below this directory
 
 ## Development
 
-To work on the CLI, clone the [repository](https://github.com/hyperb1iss/sibyl) and run from its
-root:
+First [set up a checkout](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md). Then, from
+the root of the repository:
 
 ```bash
-moon run cli:install-dev  # Install it in editable mode
-moon run cli:lint         # Ruff
-moon run cli:typecheck    # ty
-moon run cli:test         # Tests
+uv run sibyl --help       # Run the CLI from the checkout
+moon run cli:check        # Lint, type check, and tests
+moon run cli:test         # Only the tests. No server needed
 ```
+
+Under `src/sibyl_cli/`:
+
+| Path                               | Purpose                                                         |
+| ---------------------------------- | --------------------------------------------------------------- |
+| `main.py`                          | Puts the commands together                                      |
+| `root_commands.py`                 | The top-level memory commands, such as `context` and `remember` |
+| `task.py`, `project.py`, `net.py`  | One file for each command group, named after it                 |
+| `connect.py`                       | `sibyl setup`                                                   |
+| `docker.py`, `host.py`             | `sibyl up` and `sibyl serve`                                    |
+| `client.py`, `client_*.py`         | Calls to the REST API                                           |
+| `config_store.py`, `auth_store.py` | Saved servers and logins, in `~/.sibyl`                         |
+| `pending_writes.py`                | Writes kept on this machine while the server cannot be reached  |
+| `data/`                            | The skill, its packs, and the hook that `sibyl setup` installs  |
+
+Two things surprise people:
+
+- **The skill and the hook in `data/` are copies** of `skills/sibyl/SKILL.md` and
+  `hooks/session-start.py`. Change both, or the tests fail. The packs in `data/skill-packs/` have no
+  other copy.
+- **The tests read the documentation.** They parse every `sibyl` command in the docs with the real
+  CLI, so renaming a command or an option means updating the docs in the same change.
 
 Sibyl is licensed under the
 [Apache License 2.0](https://github.com/hyperb1iss/sibyl/blob/main/LICENSE).

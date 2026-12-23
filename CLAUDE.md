@@ -1,251 +1,132 @@
 # Sibyl Development Guide
 
-## Project Overview
+Sibyl is shared memory for AI coding agents. A server (`sibyld`), a CLI (`sibyl`), an MCP endpoint
+and a web app give agents and people the same memory, search and task board. Graph, content and
+account data all live in SurrealDB.
 
-**Sibyl** is shared memory for AI coding agents. A server (`sibyld`), a CLI (`sibyl`), an MCP
-endpoint and a web app give agents and people the same persistent memory, search, and task
-coordination. Graph, content, and auth data all live in SurrealDB.
+| Read                                                                           | For                                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md)                                           | Setting up, checks, commits and pull requests          |
+| [`apps/api/README.md`](apps/api/README.md)                                     | The server: REST, MCP and background jobs              |
+| [`apps/cli/README.md`](apps/cli/README.md)                                     | The `sibyl` command                                    |
+| [`apps/web/README.md`](apps/web/README.md)                                     | The web app, its components and data hooks             |
+| [`packages/python/sibyl-core/README.md`](packages/python/sibyl-core/README.md) | Models, the graph client, search and model calls       |
+| [`docs/`](docs/index.md)                                                       | The published docs, for people who use or run a server |
 
-**See package READMEs for detailed documentation:**
+## Use Sibyl to build Sibyl
 
-- [`README.md`](README.md): project overview, quickstart, philosophy
-- [`apps/api/README.md`](apps/api/README.md): server daemon (`sibyld`), MCP API, REST endpoints
-- [`apps/cli/README.md`](apps/cli/README.md): client CLI (`sibyl`), user commands
-- [`apps/web/README.md`](apps/web/README.md): web UI, components, React Query hooks
-- [`packages/python/sibyl-core/README.md`](packages/python/sibyl-core/README.md): core library,
-  models, graph client
+This project's tasks, decisions and lessons are in Sibyl. Load the `sibyl` skill once per session,
+or run `sibyl skill get contract`, and then use the CLI:
 
----
+1. `sibyl context "<goal>"` before you start, and `sibyl task list --status doing,blocked`.
+2. `sibyl task start <id>` when you pick up a task.
+3. `sibyl remember "<title>" "<what, why, how>"` as soon as you learn something that took effort.
+4. `sibyl task complete <id> --learnings "<what the next person needs>"`.
 
-## Sibyl Integration
+## Commands
 
-**This project uses Sibyl as its own knowledge repository.**
-
-### ALWAYS Use Skills
-
-**Use `/sibyl`** for ALL Sibyl operations. This skill knows the correct patterns and handles
-authentication properly.
-
-- `/sibyl` - Search, explore, add knowledge, manage tasks, project audits, sprint planning
-
-**Never call Sibyl MCP tools or CLI directly** without going through a skill first.
-
-**Use `/uv`** before running any `uv` commands. The skill provides current best practices and
-prevents common mistakes.
-
-- **NEVER run `uv pip`**: it bypasses the project's dependency management. Use `uv add`, `uv sync`,
-  or `uv run` instead.
-
-### Research → Do → Reflect Cycle
-
-Every significant task follows this cycle:
-
-**1. RESEARCH** (before coding)
-
-```
-/sibyl context "topic"
-/sibyl search "patterns for topic"
-```
-
-**2. DO** (while coding)
-
-```
-/sibyl task start <id>
-```
-
-**3. REFLECT** (after completing)
-
-```
-/sibyl task complete <id> --learnings "What I learned"
-/sibyl remember "Pattern Title" "What, why, how, caveats"
-```
-
----
-
-## Quick Reference
-
-### Monorepo Structure
-
-```
-sibyl/
-├── apps/
-│   ├── api/              # sibyld - Server daemon (serve, worker, db)
-│   ├── cli/              # sibyl - Client CLI (context, remember, task, etc.)
-│   ├── web/              # Next.js 16 frontend
-│   └── e2e/              # End-to-end tests
-├── packages/python/
-│   └── sibyl-core/       # Shared library (models, graph, ai, retrieval, services)
-├── skills/               # Agent skills (installed for Claude Code and Codex)
-├── hooks/                # Claude Code SessionStart hook
-├── charts/               # Helm charts
-├── infra/                # Ansible self-host
-├── tools/                # Dev, test, release, and gate scripts behind the moon tasks
-├── benchmarks/           # Benchmark runners, cases, and recorded results
-├── docs/                 # Documentation site (VitePress)
-└── docker-compose*.yml   # Local, quickstart, and production compose files
-```
-
-### CLI Executables
-
-| Binary   | Package    | Purpose                                                                 |
-| -------- | ---------- | ----------------------------------------------------------------------- |
-| `sibyld` | `apps/api` | Server daemon (serve, worker, db, bootstrap, export, generate, migrate) |
-| `sibyl`  | `apps/cli` | Client CLI (context, remember, reflect, search, task, project, explore) |
-
-### Development Commands
-
-**⚡ Always use `moon` for monorepo operations.** Moon handles task orchestration, caching, and
-cross-package dependencies. Never use raw `pnpm`/`uv` commands for lint, test, build, or typecheck.
+**Use `moon` for lint, tests, types and builds, always.** It runs what changed, in the right order
+across packages. A bare `pnpm lint` or `pytest` misses problems in the packages that depend on
+yours.
 
 ```bash
-# Lifecycle
-moon run dev              # Start SurrealDB, API with in-process jobs, and web. Default.
-moon run stop             # Stop all services
+moon run dev              # SurrealDB, API with in-process jobs, and web
+moon run stop             # stop them
 
-# Quality (from any directory)
-moon run :lint            # Lint every project
-moon run :test            # Test every project (includes e2e, which needs a running stack)
-moon run :typecheck       # Typecheck every project
-moon run :check           # Lint + typecheck + test in every project except e2e
-moon run '~:check'        # Same, for the project you are in
+moon run :check           # lint, types and tests in every project except e2e
+moon run '~:check'        # the same, for the project you are in
+moon run core:check       # one project; or one task: web:lint, api:test
+moon run :test            # includes e2e, which needs a running stack
 
-# Target specific packages
-moon run web:lint         # Lint web app
-moon run api:test         # Test API
-moon run core:check       # Full check on sibyl-core
-
-# Build & Install
-moon run install-dev      # Install everything editable (sibyl, sibyld, skills)
-moon run install          # Install everything (production)
+moon run install-dev      # editable sibyl and sibyld, and the skills
 ```
 
-**Why moon?** Caches results, runs only what changed, handles dependencies between packages. A bare
-`pnpm lint` won't respect the monorepo graph and may miss cross-package issues.
+Python dependencies are managed by `uv`: `uv add`, `uv sync` (at the root, for every package) and
+`uv run`. **Never run `uv pip`**, because it bypasses the lockfile.
 
-### Dev Introspection Tools
+| Service      | Port |
+| ------------ | ---- |
+| API and MCP  | 3334 |
+| Web app      | 3337 |
+| SurrealDB    | 8000 |
+| Redis/Valkey | 6381 |
 
-**Use these when debugging Sibyl itself.** Requires OWNER role.
+### Looking inside a running server
+
+`sibyl debug` needs the organization owner, and `sibyl logs` the server's administrator. Add
+`--json` for scripts.
 
 ```bash
-# System health at a glance
-sibyl debug status              # API/worker/graph/queue health + recent errors
-
-# Inspect the graph directly
-sibyl debug schema              # Entity types and counts
-sibyl debug query "SELECT name, entity_type FROM entity LIMIT 5;"   # Run read-only SurrealQL queries
-
-# Server logs
-sibyl logs tail                 # Last 50 log entries
-sibyl logs tail -n 100          # More entries
-sibyl logs tail -l error        # Filter by level (debug/info/warning/error)
-sibyl logs tail -s api          # Filter by service (api/worker)
-sibyl logs tail -f              # Stream in real-time (Ctrl+C to stop)
-
-# JSON output for scripting
-sibyl debug status --json
-sibyl logs tail --json
+sibyl debug status              # health of the API, worker, graph and queue, and recent errors
+sibyl debug schema              # entity types and counts
+sibyl debug query "SELECT name, entity_type FROM entity LIMIT 5;"   # read-only SurrealQL
+sibyl logs tail -l error        # server log; -s api|worker, -n 100, -f to follow
 ```
 
-**When to use:**
+## Layout
 
-- Tests failing mysteriously → `sibyl logs tail -l error`
-- Graph queries returning unexpected results → `sibyl debug query "SELECT * FROM entity LIMIT 5;"`
-- Need to understand entity distribution → `sibyl debug schema`
-- Something feels broken → `sibyl debug status`
+```
+apps/api/                     sibyld, the server (serve, worker, db, export, migrate)
+apps/cli/                     sibyl, the client command
+apps/web/                     Next.js 16 web app
+apps/e2e/                     end-to-end tests
+packages/python/sibyl-core/   models, graph, retrieval, language model calls, services
+skills/, hooks/               what `sibyl setup` installs for agents
+charts/, infra/               Helm charts, and Ansible for one host
+tools/                        dev, release and gate scripts behind the moon tasks
+benchmarks/                   benchmark runners, cases and recorded results
+docs/                         documentation site (VitePress)
+```
 
-### Ports
+## Rules that prevent real bugs
 
-| Service             | Port |
-| ------------------- | ---- |
-| API + MCP           | 3334 |
-| Frontend            | 3337 |
-| SurrealDB (default) | 8000 |
-| Redis/Valkey        | 6381 |
-
----
-
-## Key Patterns
-
-### Multi-Tenancy
-
-**Every graph operation requires org context - NO defaults:**
+### Every graph operation names its organization
 
 ```python
+from sibyl_core.services.graph import EntityManager
+
 manager = EntityManager(client, group_id=str(org.id))
 ```
 
-Each organization gets its own isolated Surreal namespace (`org_<uuid_hex>`). Forgetting org scope
-queries the wrong namespace or breaks isolation.
+Each organization has its own SurrealDB namespace, `org_<uuid_hex>`. There is no default: a missing
+`group_id` queries the wrong namespace or breaks isolation.
 
-### Surreal Connection Pooling & Concurrency
+### One client per organization
 
-Each org gets a dedicated, connection-pooled SurrealDB client scoped to its namespace. Get it via
-`get_surreal_graph_client(group_id)` (or pass `group_id` to `EntityManager`); never share one client
-across orgs. The pool hands out independent sockets (one query per socket at a time), so queries
-within an org run concurrently. Clients are cached per `group_id` in an LRU
-(`surreal_graph_client_cache_size`, default 64). Evicting a client marks its schema dirty at once;
-the client itself closes after it has been idle for 60 seconds. Embedded URLs (`memory://`,
-`mem://`, `surrealkv://`, `surrealkv+versioned://`, `file://`) are clamped to a single connection,
-and that is a correctness boundary: the embedded engine misses write-write conflicts, so each
-namespace must write through one client. Don't lift the clamp as a tuning knob.
+Get it with `get_surreal_graph_client(group_id)`, or pass `group_id` to `EntityManager`. Never share
+one across organizations. Its pool gives each query its own socket, so queries within an
+organization run concurrently. Clients are kept in an LRU (`surreal_graph_client_cache_size`,
+default 64). Evicting one marks its schema dirty at once, and the client closes after 60 idle
+seconds.
 
-### Package Imports
+Embedded URLs (`memory://`, `mem://`, `surrealkv://`, `surrealkv+versioned://`, `file://`) are
+clamped to one connection. **Don't lift that clamp as a tuning knob:** the embedded engine misses
+write-write conflicts, so each namespace must write through one client.
 
-```python
-# Core library
-from sibyl_core.models import Task, Entity
-from sibyl_core.services.graph import EntityManager
+### SurrealDB
 
-# Server-side (apps/api)
-from sibyl.auth.dependencies import get_current_user
-from sibyl.cli.common import ELECTRIC_PURPLE
-```
-
----
-
-## Common Gotchas
-
-### SurrealDB (default)
-
-- **Port 8000** for ws/http; RPC path is `/rpc`
-- **Dev server:** `moon run dev` runs a SurrealKV-backed SurrealDB 4.0 server with data in
-  `.moon/cache/surreal-dev`. A directory a 3.x server wrote is refused until it is converted once:
-  back it up, then run `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true moon run dev`
-- **Embedded mode** (`SIBYL_SURREAL_DATA_DIR`, SurrealKV) is single-writer and single-process; give
-  it its own directory
-- **Namespace-per-org** (`org_<uuid_hex>`): missing group_id routes queries to the wrong namespace
-- **Memory mode** (`memory://`) is test-only; forbidden in production via config validator
+- The RPC path is `/rpc`, over ws or http.
+- `moon run dev` runs a SurrealDB 4.0 server with its data in `.moon/cache/surreal-dev`. It refuses
+  a directory that a 3.x server wrote until you convert it once: back it up, then run
+  `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true moon run dev`.
+- Embedded mode (`SIBYL_SURREAL_DATA_DIR`) has one writer in one process. Give it its own directory.
+- `memory://` is for tests. The config validator refuses it in production.
 
 ### Next.js 16
 
-- Server components are default - add `'use client'` only when needed
-- Middleware file is `proxy.ts` (not `middleware.ts`)
-- API rewrites: `/api/*` proxies to backend `:3334`
+- Components are server components. Add `'use client'` only where one is needed.
+- The middleware file is `proxy.ts`, not `middleware.ts`.
+- `/api/*` is forwarded to the API on port 3334.
 
-### Monorepo
+## Documentation
 
-- **Use `moon run` for everything**: lint, test, build, typecheck. No exceptions.
-- **Run `/uv` skill first** before any uv commands to get current best practices
-- **NEVER use `uv pip`**: always use `uv add`, `uv sync`, or `uv run` instead
-- Run from workspace root unless working on isolated package
-- `uv sync` at root syncs all Python deps
-- Raw `pnpm`/`uv` commands bypass moon's caching and dependency graph
-
----
-
-## Task Workflow
-
-When working on Sibyl itself:
-
-1. **Run `/sibyl`** at session start
-2. **Check current tasks:** `sibyl task list --status doing`
-3. **Start a task:** `sibyl task start <id>`
-4. **Search for context:** Query Sibyl for relevant patterns
-5. **Implement** following patterns in the READMEs
-6. **Complete with learnings:** `sibyl task complete <id> --learnings "..."`
-7. **Capture new knowledge:** Add patterns for gotchas discovered
-
----
+- `moon run docs-truth-test` holds the docs to the code: links, endpoints, request bodies, MCP
+  arguments, settings and their defaults, chart values, moon tasks and paths. The CLI tests do the
+  same for `sibyl` commands. When one fails, fix the page, or the code if the page is right.
+- When you move or merge a page, add its old address to `docs/.vitepress/redirects.mts`.
+- [`MARKETING_POSITIONING.md`](docs/architecture/MARKETING_POSITIONING.md) decides what the README,
+  the docs home and the website may claim.
+- Never put real people, companies, hostnames or private projects in an example.
 
 ## Releases
 
@@ -265,9 +146,7 @@ evidence, and the forced RC gate bundle.
   request, not the approval. The real run takes the `expected_sha` the dry run's summary prints, so
   it cuts only the approved commit. No agent dispatches `dry_run=false` on its own.
 
----
-
-## SilkCircuit Design System
+## Colors
 
 ```css
 --sc-purple: #e135ff; /* Primary, importance */
@@ -278,6 +157,6 @@ evidence, and the forced RC gate bundle.
 --sc-red: #ff6363; /* Errors */
 ```
 
-These hex values are for places that cannot read CSS variables, such as terminal output, email and
-the graph canvas. The web app defines OKLCH tokens with the same names; see
+Use these hex values where CSS variables can't be read: terminal output, email and the graph canvas.
+The web app has OKLCH tokens with the same names. See
 [`apps/web/DESIGN_SYSTEM.md`](apps/web/DESIGN_SYSTEM.md).

@@ -75,7 +75,7 @@ tasks:
       - scripts/capture-showcase.mjs
       - scripts/capture-showcase.test.mjs
       - /tools/showcase/**/*.py
-      - /docs/SCREENSHOTS_NEEDED.md
+      - /docs/SCREENSHOTS.md
     options:
       cache: false
       runInCI: false

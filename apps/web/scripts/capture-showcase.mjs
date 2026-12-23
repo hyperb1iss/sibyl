@@ -27,26 +27,22 @@ const CAPTURES = [
   {
     route: '/',
     output: 'docs/public/screenshots/web-dashboard.png',
-    copy: 'docs/images/dashboard.png',
     readyText: 'Task Overview',
   },
   {
     route: '/projects',
     output: 'docs/public/screenshots/web-projects.png',
-    copy: 'docs/images/projects.png',
     project: 'Hypercolor',
   },
   {
     route: '/graph',
     output: 'docs/public/screenshots/web-graph.png',
-    copy: 'docs/images/graph.png',
     canvas: true,
     graphCluster: /^Hypercolor,/,
   },
   {
     route: '/tasks',
     output: 'docs/public/screenshots/web-tasks.png',
-    copy: 'docs/images/tasks.png',
     readyText: 'Add relationship filters to graph search',
   },
   {
@@ -488,9 +484,6 @@ async function main() {
     for (const [index, capture] of CAPTURES.entries()) {
       const staged = join(captureDirectory, `${index}.png`);
       await copyFile(staged, join(ROOT, capture.output));
-      if (capture.copy) {
-        await copyFile(staged, join(ROOT, capture.copy));
-      }
       console.log(`captured ${capture.route} -> ${capture.output}`);
     }
   } finally {
