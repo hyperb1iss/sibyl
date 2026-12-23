@@ -47,6 +47,8 @@ class FakeDocker:
     used: int = GIB
     free: int = 4 * GIB
     ready_after: int = 2
+    # The API container, when it holds backups that no volume has.
+    api_container: str = ""
     calls: list[str] = field(default_factory=list)
     seen: dict[str, dict] = field(default_factory=dict)
     seen_init: dict[str, dict] = field(default_factory=dict)
@@ -63,10 +65,16 @@ class FakeDocker:
             return "measure"
         if "cp -a /data/. /backup/" in cmd[-1]:
             return "copy"
+        if cmd[:2] == ["docker", "cp"]:
+            return "save backups"
         return " ".join(cmd)
 
     def __call__(self, cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         name = self.name(cmd)
+        if name.startswith("ps --all"):
+            return subprocess.CompletedProcess(cmd, 0, stdout=self.api_container)
+        if cmd[:2] == ["docker", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
         self.calls.append(name)
         self.seen.setdefault(name, _surreal(self.compose_file))
         self.seen_init.setdefault(name, _surreal(self.compose_file, "surreal-init"))
@@ -160,6 +168,24 @@ def _pin_api(stack: Stack, tag: str) -> None:
 
 def _writers(stack: Stack) -> str:
     return "api worker web" if stack.compose_file.parent.name == "docker" else "api web"
+
+
+@pytest.mark.parametrize("fail", [None, "save backups"])
+def test_the_move_saves_the_backups_only_the_container_holds(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, fail: str | None
+) -> None:
+    """The way back it prints starts with `docker compose down`, which would delete them."""
+    docker = _docker(stack, monkeypatch, api_container="0f3c", fail=fail)
+
+    result = stack.upgrade("--yes")
+
+    # The API is stopped by then, so it cannot make another one afterwards.
+    assert docker.calls[:3] == ["pull", f"stop {_writers(stack)} surrealdb", "save backups"]
+    if fail:
+        assert (result.exit_code, docker.calls[3:]) == (1, ["up -d"])
+        assert "Could not save the backups in the container" in result.output
+    else:
+        assert (result.exit_code, docker.calls[3]) == (0, "copy")
 
 
 def test_the_move_converts_in_place_then_starts_sibyl_on_it(

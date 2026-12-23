@@ -26,6 +26,10 @@ DOCKER_PROBE_TIMEOUT_SECONDS = 10
 # ============================================================================
 
 
+class ContainerUnreadableError(Exception):
+    """A container exists, but what it holds could not be read."""
+
+
 def image_tag_version(tag: str | None) -> Version | None:
     """A Sibyl image tag as a comparable version (`1.0.0-rc.8` sorts below `1.0.0`)."""
     if not tag:
@@ -194,6 +198,12 @@ def _inspect(container_id: str, template: str) -> str | None:
 def created_image_tag(container_id: str) -> str | None:
     """The tag a container was created from, which survives the tag moving on."""
     return tag_of(_inspect(container_id, "{{.Config.Image}}"))
+
+
+def mount_targets(container_id: str) -> list[str]:
+    """The paths inside a container that a volume or a host folder provides."""
+    found = _inspect(container_id, "{{range .Mounts}}{{println .Destination}}{{end}}")
+    return found.splitlines() if found else []
 
 
 def was_given(container_id: str, variable: str) -> bool:

@@ -273,12 +273,19 @@ def test_the_first_up_takes_its_choices(docker: FakeDocker) -> None:
 
 def test_a_later_up_starts_the_server_as_it_is(docker: FakeDocker, opened: list[str]) -> None:
     deployment = install(docker, running=False)
-    before = deployment.compose_file.read_bytes(), deployment.env_file.read_bytes()
+    secrets = deployment.env_file.read_bytes()
+    images = [service["image"] for service in deployment.config()["services"].values()]
 
     result = sibyl("up")
 
     assert result.exit_code == 0, result.output
-    assert (deployment.compose_file.read_bytes(), deployment.env_file.read_bytes()) == before
+    assert deployment.env_file.read_bytes() == secrets
+    services = deployment.config()["services"]
+    assert [service["image"] for service in services.values()] == images
+    written = deployment.compose_file.read_bytes()
+    assert sibyl("up").exit_code == 0
+    assert deployment.compose_file.read_bytes() == written
+    docker.calls.pop()
     assert "Sibyl 1.6.0 is running" in result.output
     assert "This CLI is 1.7.0" in result.output
     assert opened == ["http://localhost:3337"]
@@ -1036,6 +1043,163 @@ def test_a_key_in_the_env_file_is_kept(docker: FakeDocker) -> None:
 
     assert sibyl("docker", "upgrade").exit_code == 0
     assert deployment.env_file.read_bytes() == before
+
+
+# ============================================================================
+# The files the server keeps outside the database
+# ============================================================================
+
+FILES_MOUNT = "sibyl_files:/home/sibyl"
+REPLACING = [("down",), ("up",), ("up", "--pull"), ("docker", "upgrade")]
+
+
+def saved_backups(deployment: Deployment) -> list[str]:
+    return sorted(path.name for path in (deployment.directory / "backups").glob("*"))
+
+
+def test_the_api_and_the_worker_keep_their_backups_in_one_volume() -> None:
+    config = docker_module.compose_config(image_tag="1.7.0", with_worker=True)
+
+    assert config["volumes"]["sibyl_files"] == {"name": "sibyl_files"}
+    for name in ("api", "worker"):
+        service = config["services"][name]
+        assert service["volumes"] == [FILES_MOUNT]
+        # Without a folder chosen for both, a server with a worker refuses to back up.
+        assert service["environment"]["SIBYL_BACKUP_DIR"] == "/home/sibyl/.sibyl/backups"
+
+
+@pytest.mark.parametrize("name", ["docker", "local"])
+@pytest.mark.parametrize("command", REPLACING)
+def test_removing_a_container_never_loses_its_backups(
+    docker: FakeDocker, command: tuple[str, ...], name: str
+) -> None:
+    """Until 1.7 nothing but the container held them, and the worker's could make some too."""
+    deployment = install(docker, name)
+    with_worker = "worker" in deployment.config()["services"]
+    docker.backups = {"sibyl-api": ["monday.tar.gz"]}
+    if with_worker:
+        docker.backups["sibyl-worker"] = ["tuesday.tar.gz"]
+    saved_before: list[list[str]] = []
+    docker.before_compose = lambda: saved_before.append(saved_backups(deployment))
+
+    result = sibyl(*command)
+
+    assert result.exit_code == 0, result.output
+    expected = ["monday.tar.gz", "tuesday.tar.gz"] if with_worker else ["monday.tar.gz"]
+    # They are safe by the time Compose replaces the container.
+    assert saved_before[-1] == expected
+    assert f"({len(expected)}) in {deployment.directory / 'backups'}" in text(result)
+    assert (deployment.directory / "backups").stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("command", REPLACING[1:])
+def test_an_older_server_gets_the_volume_when_it_starts(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    docker.backups = {"sibyl-api": ["monday.tar.gz"]}
+
+    assert sibyl(*command).exit_code == 0
+
+    assert "sibyl_files" in deployment.config()["volumes"]
+    for service in ("api", "worker"):
+        assert deployment.service(service)["volumes"] == [FILES_MOUNT]
+    # The new containers have it, so nothing is left to save.
+    docker.backups = {"sibyl-api": ["wednesday.tar.gz"]}
+    assert sibyl("up").exit_code == 0
+    assert sibyl("down").exit_code == 0
+    assert "wednesday.tar.gz" not in saved_backups(deployment)
+
+
+@pytest.mark.parametrize(
+    "chosen",
+    [
+        {"volumes": ["/srv/sibyl:/home/sibyl/.sibyl"]},
+        {"volumes": [{"type": "bind", "source": "/srv", "target": "/home/sibyl/.sibyl/backups"}]},
+        {"environment": {"SIBYL_BACKUP_ARCHIVE_URL": "s3://archives/sibyl"}},
+        {"environment": ["SIBYL_STORE=surreal"]},
+        {"env_file": ["sibyl.env"]},
+        {"image": "registry.example.com/sibyl:mine"},
+    ],
+    ids=["bind", "long-bind", "s3", "env-list", "env-file", "own-image"],
+)
+@pytest.mark.parametrize("command", [("up",), ("down",)])
+def test_a_file_edited_by_hand_stays_and_the_container_is_still_emptied(
+    docker: FakeDocker, chosen: dict[str, Any], command: tuple[str, ...]
+) -> None:
+    """The edit counts for the next container. The one that goes away has no volume yet."""
+    deployment = install(docker)
+    rewrite(deployment, "api", **chosen)
+    docker.backups = {"sibyl-api": ["monday.tar.gz"]}
+
+    assert sibyl(*command).exit_code == 0
+
+    assert "sibyl_files" not in deployment.compose_file.read_text()
+    assert saved_backups(deployment) == ["monday.tar.gz"]
+
+
+def test_backups_made_after_a_failed_start_are_saved_too(docker: FakeDocker) -> None:
+    """The file names the volume by then, but the container still running has none."""
+    deployment = install(docker)
+    docker.backups, docker.fail = {"sibyl-api": ["monday.tar.gz"]}, {"up -d"}
+    assert sibyl("up").exit_code == 1
+    docker.backups, docker.fail = {"sibyl-api": ["monday.tar.gz", "tuesday.tar.gz"]}, set()
+
+    assert sibyl("down").exit_code == 0
+
+    assert saved_backups(deployment) == ["monday.tar.gz", "tuesday.tar.gz"]
+
+
+@pytest.mark.parametrize("command", REPLACING)
+def test_backups_that_cannot_be_saved_stop_the_command(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    docker.backups_error = "write /home/ada/.sibyl: no space left on device"
+
+    result = sibyl(*command)
+
+    assert result.exit_code == 1
+    assert "Could not save the backups the server's container holds: write" in text(result)
+    assert not {"down", "up -d"} & set(docker.calls)
+    assert deployment.running_api() is not None
+
+
+@pytest.mark.parametrize("command", REPLACING)
+def test_containers_that_cannot_be_listed_stop_the_command(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    # With a settings key of its own, only the backups make the CLI look for the container.
+    with deployment.env_file.open("a") as env:
+        env.write("SIBYL_SETTINGS_KEY=a-key\n")
+    docker.ps_error = "yaml: line 3: mapping values are not allowed"
+
+    result = sibyl(*command)
+
+    assert result.exit_code == 1
+    assert "yaml: line 3" in text(result)
+    assert not {"down", "up -d"} & set(docker.calls)
+
+
+@pytest.mark.parametrize("command", [("up", "--pull"), ("docker", "upgrade")])
+def test_a_backup_that_finishes_during_the_pull_is_saved(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker)
+    docker.during_pull = lambda: docker.backups.update({"sibyl-api": ["nightly.tar.gz"]})
+
+    assert sibyl(*command).exit_code == 0
+
+    assert saved_backups(deployment) == ["nightly.tar.gz"]
+
+
+def test_a_server_without_backups_leaves_no_empty_folder(docker: FakeDocker) -> None:
+    deployment = install(docker)
+
+    assert sibyl("down").exit_code == 0
+
+    assert not (deployment.directory / "backups").exists()
 
 
 # ============================================================================
