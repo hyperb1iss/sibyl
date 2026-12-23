@@ -491,8 +491,11 @@ def status(
                 console.print()
 
                 # Recent errors
-                errors = data.get("recent_errors", [])
-                if errors:
+                errors = data.get("recent_errors")
+                if errors is None:
+                    console.print("  Recent errors are shown only to the server's administrator")
+                    console.print()
+                elif errors:
                     console.print(f"  [bold]Recent Errors ({len(errors)}):[/bold]")
                     for err in errors[-5:]:  # Show last 5
                         ts = err.get("timestamp", "")[:19]

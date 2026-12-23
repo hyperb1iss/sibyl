@@ -266,8 +266,9 @@ class DevStatusResponse(BaseModel):
     queue_depth: int = Field(default=0, description="Jobs in queue")
 
     # Recent activity
-    recent_errors: list[dict[str, Any]] = Field(
-        default_factory=list, description="Recent error log entries"
+    recent_errors: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Recent error log entries, or null unless the caller administers the server",
     )
     surreal_observability: dict[str, Any] = Field(
         default_factory=dict,

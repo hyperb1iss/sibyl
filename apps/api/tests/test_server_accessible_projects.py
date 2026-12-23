@@ -27,7 +27,6 @@ from sibyl.mcp_tools.memory import (
     _reflect_mcp_memory,
     _remember_mcp_memory,
 )
-from sibyl.mcp_tools.observability import require_owner_context as _require_owner_mcp_context
 from sibyl.mcp_tools.policy import (
     authorize_memory_request as _authorize_mcp_memory_write,
     resolve_capture_links as _resolve_mcp_capture_links,
@@ -1942,33 +1941,6 @@ async def test_get_mcp_context_drops_role_when_membership_revoked() -> None:
 
     assert result is None
     resolve_role.assert_awaited_once_with(claims={"org": org_id, "sub": user_id, "scopes": ["mcp"]})
-
-
-@pytest.mark.asyncio
-async def test_require_owner_mcp_context_uses_legacy_owner_check() -> None:
-    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()))
-
-    with patch(
-        "sibyl.mcp_tools.observability.has_owner_membership",
-        AsyncMock(return_value=True),
-    ) as has_owner:
-        await _require_owner_mcp_context(ctx)
-
-    has_owner.assert_awaited_once_with(org_id=ctx.org_id, user_id=ctx.user_id)
-
-
-@pytest.mark.asyncio
-async def test_require_owner_mcp_context_rejects_non_owner() -> None:
-    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()))
-
-    with (
-        patch(
-            "sibyl.mcp_tools.observability.has_owner_membership",
-            AsyncMock(return_value=False),
-        ),
-        pytest.raises(ValueError, match="OWNER role required for log access"),
-    ):
-        await _require_owner_mcp_context(ctx)
 
 
 @pytest.mark.asyncio

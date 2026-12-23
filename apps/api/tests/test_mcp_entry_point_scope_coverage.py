@@ -68,7 +68,6 @@ STORE_BOUNDARIES: tuple[tuple[str, str], ...] = (
 # Stubbed so the probes run without a live graph; none of them are mutations.
 READ_SCAFFOLDING: tuple[tuple[str, str, Any], ...] = (
     ("sibyl.mcp_tools.context", "get_accessible_projects", {"project-a"}),
-    ("sibyl.mcp_tools.observability", "has_owner_membership", True),
     ("sibyl.mcp_tools.context", "resolve_project_graph_grants", ({"project-a"}, {"project-a"})),
 )
 

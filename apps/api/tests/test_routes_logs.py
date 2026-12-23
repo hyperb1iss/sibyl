@@ -14,6 +14,9 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from sibyl.api.routes.logs import _validate_owner_websocket, router
+from sibyl.mcp_tools.context import McpContext
+from sibyl.server import create_mcp_server
+from sibyl_core.auth import AuthContext, AuthOrganization, AuthUser, OrganizationRole
 
 
 class TestValidateOwnerWebsocket:
@@ -195,3 +198,46 @@ class TestLogStreamRoute:
             pass
 
         assert exc_info.value.code == 1008
+
+
+class TestMcpLogsTool:
+    """The tool reads the same buffer as the routes, so it admits the same people."""
+
+    @staticmethod
+    async def _call(*, is_admin: bool) -> tuple[Any, MagicMock]:
+        authority = AuthContext(
+            user=AuthUser(id=uuid4(), email="ada@example.com", is_admin=is_admin),
+            organization=AuthOrganization(id=uuid4(), name="Ada", slug="ada"),
+            org_role=OrganizationRole.OWNER,
+        )
+        context = McpContext(
+            org_id=str(uuid4()),
+            user_id=str(uuid4()),
+            org_role="owner",
+            authority=authority,
+        )
+        buffer = MagicMock()
+        buffer.tail.return_value = [_FakeLogEntry({"event": "another organization's error"})]
+        tool = create_mcp_server()._tool_manager.get_tool("logs")
+        with (
+            patch("sibyl.mcp_tools.context.get_context", AsyncMock(return_value=context)),
+            patch("sibyl_core.logging.LogBuffer.get", return_value=buffer),
+        ):
+            try:
+                return await tool.fn(limit=5), buffer
+            except ValueError as error:
+                return error, buffer
+
+    @pytest.mark.asyncio
+    async def test_refuses_an_organization_owner(self) -> None:
+        result, buffer = await self._call(is_admin=False)
+
+        assert str(result) == "Server administrator required for log access"
+        buffer.tail.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_answers_the_server_administrator(self) -> None:
+        result, buffer = await self._call(is_admin=True)
+
+        assert result == [{"event": "another organization's error"}]
+        buffer.tail.assert_called_once_with(n=5, service=None, level=None)

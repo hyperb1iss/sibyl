@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl_cli import debug
@@ -250,3 +251,36 @@ def test_embedding_lines_count_provisional_vectors_still_holding_their_original(
     )
 
     assert any("2 of its vectors still hold their original embedding" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("recent_errors", "shown", "hidden"),
+    [
+        (None, "only to the server's administrator", "No recent errors"),
+        ([], "No recent errors", "administrator"),
+        (
+            [{"timestamp": "2026-12-01T10:00:00", "event": "crawl_failed"}],
+            "crawl_failed",
+            "No recent",
+        ),
+    ],
+)
+@patch("sibyl_cli.debug.pending_write_status")
+@patch("sibyl_cli.debug.get_client")
+def test_debug_status_says_when_errors_are_withheld(
+    mock_get_client: MagicMock,
+    mock_pending_write_status: MagicMock,
+    recent_errors: list[dict[str, str]] | None,
+    shown: str,
+    hidden: str,
+) -> None:
+    mock_client = MagicMock()
+    mock_client.get = AsyncMock(return_value={"api_healthy": True, "recent_errors": recent_errors})
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+    mock_pending_write_status.return_value = {"count": 0, "metrics": {}}
+
+    result = CliRunner().invoke(debug.app, ["status"])
+
+    assert result.exit_code == 0
+    assert shown in result.stdout
+    assert hidden not in result.stdout

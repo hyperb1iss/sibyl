@@ -151,7 +151,7 @@ sibyl --context <name> task list                    # one command against anothe
 | `No such command` or `No such option`             | Run `--help` on the command before it. Commands that moved name their replacement                                                                         |
 
 `sibyl doctor` checks the config, server, login, writes and agent setup, and says how to fix each.
-Organization owners can read the server's log with `sibyl logs tail -l error`.
+The server's administrator can read its log with `sibyl logs tail -l error`.
 
 ## The rest
 
