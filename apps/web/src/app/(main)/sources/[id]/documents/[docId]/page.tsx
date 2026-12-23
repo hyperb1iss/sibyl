@@ -1,465 +1,259 @@
 'use client';
 
 import Link from 'next/link';
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, use, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { KindHex } from '@/components/graph/kind-hex';
 import { ROUTE_CONFIG, useSetBreadcrumb } from '@/components/layout/breadcrumb';
-import { Button } from '@/components/ui';
-import {
-  ArrowLeft,
-  Calendar,
-  Check,
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  Hash,
-  Network,
-  Pencil,
-  X,
-} from '@/components/ui/icons';
+import { Disclosure, Facts } from '@/components/memory/disclosure';
+import { RelativeTime } from '@/components/net/net-primitives';
+import { plain, withoutTitle } from '@/components/sources/document-text';
+import { failureReason } from '@/components/sources/failure-reason';
+import { sourcePlace } from '@/components/sources/source-words';
+import { SourceDetailSkeleton } from '@/components/sources/sources-skeleton';
+import { Button } from '@/components/ui/button';
+import { ErrorState } from '@/components/ui/empty-state';
+import { ExternalLink } from '@/components/ui/icons';
+import { Input, Label, Textarea } from '@/components/ui/input';
 import { Markdown } from '@/components/ui/markdown';
-import { getEntityColorVar } from '@/lib/constants/entities';
-import { formatDateTime } from '@/lib/constants/formatting';
+import type { FullPageResponse } from '@/lib/api/search';
+import { entityHref, getEntityLabel } from '@/lib/constants/entities';
 import { useDocumentEntities, useFullPage, useUpdateDocument } from '@/lib/hooks';
 
-interface DocumentDetailPageProps {
+const MEMORIES_SHOWN = 12;
+const TEXT_LINK = 'inline-flex min-h-11 items-center gap-2 underline underline-offset-4';
+
+interface DocumentPageProps {
   params: Promise<{ id: string; docId: string }>;
 }
 
-export default function DocumentDetailPage({ params }: DocumentDetailPageProps) {
+export default function DocumentPage({ params }: DocumentPageProps) {
   const { id: sourceId, docId } = use(params);
-  const { data: document, isLoading, error } = useFullPage(docId);
-  const { data: entitiesData } = useDocumentEntities(docId);
-  const updateDocument = useUpdateDocument();
-
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [isEditingContent, setIsEditingContent] = useState(false);
-  const [editedTitle, setEditedTitle] = useState('');
-  const [editedContent, setEditedContent] = useState('');
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const contentRef = useRef<HTMLTextAreaElement>(null);
-
-  // Sync state when document loads
-  useEffect(() => {
-    if (document) {
-      setEditedTitle(document.title);
-      setEditedContent(document.content);
-    }
-  }, [document]);
-
-  // Focus inputs when edit mode starts
-  useEffect(() => {
-    if (isEditingTitle && titleInputRef.current) {
-      titleInputRef.current.focus();
-      titleInputRef.current.select();
-    }
-  }, [isEditingTitle]);
-
-  useEffect(() => {
-    if (isEditingContent && contentRef.current) {
-      contentRef.current.focus();
-    }
-  }, [isEditingContent]);
-
-  const handleSaveTitle = useCallback(async () => {
-    if (!document || editedTitle === document.title) {
-      setIsEditingTitle(false);
-      return;
-    }
-    try {
-      await updateDocument.mutateAsync({
-        documentId: docId,
-        updates: { title: editedTitle },
-      });
-      toast.success('Title updated');
-      setIsEditingTitle(false);
-    } catch {
-      toast.error('Failed to update title');
-      setEditedTitle(document.title);
-    }
-  }, [docId, editedTitle, document, updateDocument]);
-
-  const handleSaveContent = useCallback(async () => {
-    if (!document || editedContent === document.content) {
-      setIsEditingContent(false);
-      return;
-    }
-    try {
-      await updateDocument.mutateAsync({
-        documentId: docId,
-        updates: { content: editedContent },
-      });
-      toast.success('Content updated');
-      setIsEditingContent(false);
-    } catch {
-      toast.error('Failed to update content');
-      setEditedContent(document.content);
-    }
-  }, [docId, editedContent, document, updateDocument]);
-
-  const handleCancelTitle = useCallback(() => {
-    setEditedTitle(document?.title || '');
-    setIsEditingTitle(false);
-  }, [document]);
-
-  const handleCancelContent = useCallback(() => {
-    setEditedContent(document?.content || '');
-    setIsEditingContent(false);
-  }, [document]);
+  const { data: page, error } = useFullPage(docId);
+  const { data: memories } = useDocumentEntities(docId);
+  const [editing, setEditing] = useState(false);
+  const textRef = useRef<HTMLDivElement>(null);
 
   useSetBreadcrumb([
-    { label: ROUTE_CONFIG[''].label, href: '/', icon: ROUTE_CONFIG[''].icon },
-    { label: 'Sources', href: '/sources' },
-    { label: document?.source_name || 'Source', href: `/sources/${sourceId}` },
-    { label: document?.title || 'Document' },
+    { label: ROUTE_CONFIG[''].label, href: '/' },
+    { label: ROUTE_CONFIG.sources.label, href: '/sources' },
+    { label: page?.source_name || 'source', href: `/sources/${sourceId}`, isName: true },
+    { label: page?.title || 'Document' },
   ]);
 
   if (error) {
     return (
-      <div className="space-y-4 animate-fade-in">
-        <div className="bg-sc-bg-elevated rounded-xl p-8 text-center">
-          <p className="text-sc-red font-medium">Failed to load document</p>
-          <p className="text-sc-fg-muted text-sm mt-2">
-            {error instanceof Error ? error.message : 'Unknown error'}
-          </p>
+      <ErrorState
+        title="That page did not load"
+        message={failureReason(error)}
+        action={
           <Link
             href={`/sources/${sourceId}`}
-            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
+            className="font-semibold underline underline-offset-4"
           >
-            <ArrowLeft width={16} height={16} />
-            Back to Source
+            see the other pages
           </Link>
-        </div>
-      </div>
+        }
+      />
     );
   }
+  if (!page) return <SourceDetailSkeleton label="Loading the page" />;
 
-  if (isLoading || !document) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div className="bg-sc-bg-elevated rounded-xl p-8">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 bg-sc-bg-highlight rounded w-2/3" />
-            <div className="h-4 bg-sc-bg-highlight rounded w-1/3" />
-            <div className="h-64 bg-sc-bg-highlight rounded-xl mt-6" />
-          </div>
-        </div>
-      </div>
+  const goTo = (heading: string) => {
+    const match = [...(textRef.current?.querySelectorAll('h1, h2, h3, h4') ?? [])].find(
+      element => plain(element.textContent ?? '') === plain(heading)
     );
-  }
+    match?.scrollIntoView({ block: 'start' });
+  };
+  const headings = page.headings.filter(heading => plain(heading) !== plain(page.title));
+  const connected = memories?.entities ?? [];
+
+  if (editing) return <EditPage page={page} onDone={() => setEditing(false)} />;
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* Main Content */}
-        <div className="lg:col-span-3 space-y-6">
-          {/* Header Card */}
-          <div className="bg-sc-bg-elevated rounded-xl p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                {/* Title */}
-                <div className="flex items-center gap-3 mb-2">
-                  <FileText width={24} height={24} className="text-sc-cyan shrink-0" />
-                  {isEditingTitle ? (
-                    <div className="flex items-center gap-2 flex-1">
-                      <input
-                        ref={titleInputRef}
-                        type="text"
-                        value={editedTitle}
-                        aria-label="Document title"
-                        onChange={e => setEditedTitle(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') void handleSaveTitle();
-                          if (e.key === 'Escape') handleCancelTitle();
-                        }}
-                        className="flex-1 bg-sc-bg-highlight rounded-lg px-3 py-1.5 text-xl font-bold text-sc-fg-primary transition-colors duration-200"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveTitle}
-                        disabled={updateDocument.isPending}
-                        aria-label="Save title"
-                        className="p-1.5 text-sc-green hover:bg-sc-bg-surface rounded-lg transition-colors"
-                      >
-                        <Check width={18} height={18} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelTitle}
-                        aria-label="Cancel editing title"
-                        className="p-1.5 text-sc-fg-subtle hover:text-sc-red hover:bg-sc-bg-surface rounded-lg transition-colors"
-                      >
-                        <X width={18} height={18} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 flex-1 group">
-                      <h1 className="text-2xl font-bold text-sc-fg-primary truncate">
-                        {document.title}
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingTitle(true)}
-                        aria-label="Edit title"
-                        className="p-1.5 text-sc-fg-subtle opacity-0 group-hover:opacity-100 hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-lg transition-colors duration-200 focus-visible:opacity-100"
-                      >
-                        <Pencil width={14} height={14} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* URL */}
-                <a
-                  href={document.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 text-sm rounded"
-                >
-                  <ExternalLink width={14} height={14} />
-                  {document.url}
-                </a>
-
-                {/* Badges */}
-                <div className="flex flex-wrap items-center gap-2 mt-3">
-                  {document.has_code && (
-                    <span className="px-2 py-0.5 text-xs bg-fill-cyan text-fill-ink rounded">
-                      Code
-                    </span>
-                  )}
-                  {document.code_languages.map(lang => (
-                    <span
-                      key={lang}
-                      className="px-2 py-0.5 text-xs bg-fill-magenta text-fill-ink rounded"
-                    >
-                      {lang}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Content Card */}
-          <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
-            {/* Content Header */}
-            <div className="flex items-center justify-between px-6 py-3 border-b-4 border-sc-bg-dark">
-              <h2 className="text-sm font-semibold text-sc-fg-muted">Content</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  if (isEditingContent) {
-                    handleCancelContent();
-                  } else {
-                    setIsEditingContent(true);
-                  }
-                }}
-                aria-label={isEditingContent ? 'Cancel editing content' : 'Edit content'}
-                className={`flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg transition-colors duration-200 ${
-                  isEditingContent
-                    ? 'bg-sc-bg-highlight text-sc-fg-muted'
-                    : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
-                }`}
-              >
-                {isEditingContent ? (
-                  <>
-                    <X width={14} height={14} />
-                    Cancel
-                  </>
-                ) : (
-                  <>
-                    <Pencil width={14} height={14} />
-                    Edit
-                  </>
-                )}
-              </button>
-            </div>
-
-            {/* Content Body */}
-            <div className="p-6">
-              {isEditingContent ? (
-                <div className="space-y-4">
-                  <textarea
-                    ref={contentRef}
-                    value={editedContent}
-                    aria-label="Document content"
-                    onChange={e => setEditedContent(e.target.value)}
-                    className="w-full min-h-[400px] bg-sc-bg-dark rounded-xl p-4 text-sc-fg-primary font-mono text-sm leading-relaxed transition-colors duration-200 resize-y"
-                    placeholder="Document content (Markdown supported)..."
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <Button variant="ghost" onClick={handleCancelContent}>
-                      Cancel
-                    </Button>
-                    <Button
-                      variant="primary"
-                      onClick={handleSaveContent}
-                      loading={updateDocument.isPending}
-                      icon={<Check width={14} height={14} />}
-                    >
-                      Save Changes
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <Markdown content={document.content} className="max-w-none" />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Sidebar */}
-        <div className="space-y-6">
-          {/* Stats Card */}
-          <div className="bg-sc-bg-elevated rounded-xl p-5">
-            <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">Document Info</h3>
-            <div className="space-y-4">
-              <StatRow
-                icon={<FileText width={14} height={14} className="text-sc-cyan" />}
-                label="Words"
-                value={document.word_count.toLocaleString()}
-              />
-              <StatRow
-                icon={<Hash width={14} height={14} className="text-sc-coral" />}
-                label="Tokens"
-                value={document.token_count.toLocaleString()}
-              />
-              <StatRow
-                icon={<Calendar width={14} height={14} className="text-sc-violet" />}
-                label="Crawled"
-                value={formatDateTime(document.crawled_at)}
-              />
-            </div>
-          </div>
-
-          {/* Outline Card */}
-          {document.headings.length > 0 && (
-            <div className="bg-sc-bg-elevated rounded-xl p-5">
-              <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">Outline</h3>
-              <ul className="space-y-1.5">
-                {document.headings.slice(0, 15).map((heading, i) => (
-                  <li
-                    key={`heading-${i}-${heading.slice(0, 20)}`}
-                    className="flex items-center gap-2 text-sm text-sc-fg-muted truncate"
-                  >
-                    <ChevronRight width={12} height={12} className="text-sc-fg-subtle shrink-0" />
-                    <span className="truncate">{heading}</span>
-                  </li>
-                ))}
-                {document.headings.length > 15 && (
-                  <li className="text-xs text-sc-fg-muted mt-2">
-                    +{document.headings.length - 15} more
-                  </li>
-                )}
-              </ul>
-            </div>
+    <div className="grid gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <article className="min-w-0">
+        <h1 className="max-w-[18em] text-[clamp(2.375rem,4.3vw,3.875rem)] leading-[0.98] break-words">
+          {page.title}
+        </h1>
+        <p className="mt-4 flex flex-wrap items-center gap-x-6 text-lg text-sc-fg-muted">
+          <span>
+            {page.word_count.toLocaleString('en-US')} words, read{' '}
+            <RelativeTime iso={page.crawled_at} />
+          </span>
+          {/^https?:/.test(page.url) && (
+            <a href={page.url} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
+              the original
+              <ExternalLink width={18} height={18} aria-label="opens in a new tab" />
+            </a>
           )}
+          <button type="button" onClick={() => setEditing(true)} className={TEXT_LINK}>
+            edit
+          </button>
+        </p>
+        <div
+          ref={textRef}
+          className="mt-8 text-lg leading-relaxed [&_:is(h1,h2,h3,h4)]:scroll-mt-6"
+        >
+          <Markdown
+            content={withoutTitle(page.content, page.title)}
+            className="max-w-[42em] [overflow-wrap:anywhere]"
+          />
+        </div>
+      </article>
 
-          {/* Links Card */}
-          {document.links.length > 0 && (
-            <div className="bg-sc-bg-elevated rounded-xl p-5">
-              <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">
-                Links ({document.links.length})
-              </h3>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                {document.links.slice(0, 10).map(link => (
+      <aside className="flex flex-col gap-10 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-9rem)] lg:self-start lg:overflow-y-auto">
+        {connected.length > 0 && (
+          <section aria-labelledby="memories-heading">
+            <h2 id="memories-heading" className="mb-3 text-xl">
+              connected to {connected.length}
+            </h2>
+            <ul className="flex flex-col gap-0.5">
+              {connected.slice(0, MEMORIES_SHOWN).map(memory => (
+                <li key={memory.id}>
+                  <Link
+                    href={entityHref(memory.id, memory.entity_type)}
+                    className="flex min-h-12 items-center gap-3 bg-sc-bg-elevated px-3.5 py-2 font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
+                  >
+                    <KindHex type={memory.entity_type} />
+                    <span className="min-w-0">
+                      <span className="sr-only">{getEntityLabel(memory.entity_type)}: </span>
+                      {memory.name}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            {connected.length > MEMORIES_SHOWN && (
+              <p className="mt-2 text-sc-fg-muted">
+                and {connected.length - MEMORIES_SHOWN} more in the graph
+              </p>
+            )}
+          </section>
+        )}
+        {headings.length > 1 && (
+          <nav aria-labelledby="outline-heading" className="max-lg:order-first max-lg:hidden">
+            <h2 id="outline-heading" className="mb-2 text-xl">
+              on this page
+            </h2>
+            <ul>
+              {headings.map((heading, index) => (
+                <li key={`${index}-${heading}`}>
+                  <button
+                    type="button"
+                    onClick={() => goTo(heading)}
+                    className="min-h-11 w-full py-1.5 text-left leading-snug text-sc-fg-muted hover:text-sc-fg-primary"
+                  >
+                    {heading.replace(/[*_`#]/g, '')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+      </aside>
+
+      <div className="flex min-w-0 flex-col gap-1">
+        {page.links.length > 0 && (
+          <Disclosure label={page.links.length === 1 ? 'one link' : `${page.links.length} links`}>
+            <ul>
+              {page.links.map(link => (
+                <li key={link}>
                   <a
-                    key={link}
                     href={link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-2 text-xs text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 truncate rounded"
+                    className="block py-2.5 break-all text-sc-fg-muted hover:text-sc-fg-primary hover:underline"
                   >
-                    <ExternalLink width={10} height={10} className="shrink-0" />
-                    <span className="truncate">{link}</span>
+                    {sourcePlace(link)}
                   </a>
-                ))}
-                {document.links.length > 10 && (
-                  <p className="text-xs text-sc-fg-subtle mt-2">
-                    +{document.links.length - 10} more
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Graph Connections */}
-          {entitiesData && entitiesData.entities.length > 0 && (
-            <div className="bg-sc-bg-elevated rounded-xl p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <Network width={14} height={14} className="text-sc-violet" />
-                <h3 className="text-xs font-semibold text-sc-fg-subtle">
-                  Graph Connections ({entitiesData.total})
-                </h3>
-              </div>
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {entitiesData.entities.slice(0, 12).map(entity => {
-                  return (
-                    <Link
-                      key={entity.id}
-                      href={`/entities/${entity.id}`}
-                      className="flex items-center gap-3 p-2 -mx-2 rounded-lg hover:bg-sc-bg-surface transition-colors duration-200 group"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="hex w-3.5 shrink-0"
-                        style={{ backgroundColor: getEntityColorVar(entity.entity_type) }}
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm text-sc-fg-primary truncate group-hover:text-sc-cyan transition-colors">
-                          {entity.name}
-                        </p>
-                        <p className="text-xs text-sc-fg-subtle truncate">
-                          {entity.entity_type}
-                          {entity.chunk_count > 0 && (
-                            <span className="text-sc-fg-muted">
-                              {' '}
-                              · {entity.chunk_count} chunk{entity.chunk_count === 1 ? '' : 's'}
-                            </span>
-                          )}
-                        </p>
-                      </div>
-                      <ChevronRight
-                        width={12}
-                        height={12}
-                        className="text-sc-fg-subtle/50 group-hover:text-sc-cyan shrink-0 transition-colors"
-                      />
-                    </Link>
-                  );
-                })}
-                {entitiesData.entities.length > 12 && (
-                  <p className="text-xs text-sc-fg-subtle pt-2">
-                    +{entitiesData.entities.length - 12} more
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Actions */}
-          <div className="bg-sc-bg-elevated rounded-xl p-5">
-            <Link
-              href={`/sources/${sourceId}`}
-              className="flex items-center gap-2 w-full px-4 py-2.5 text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-xl transition-colors duration-200"
-            >
-              <ArrowLeft width={16} height={16} />
-              Back to Source
-            </Link>
-          </div>
-        </div>
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        )}
+        <Disclosure label="details">
+          <Facts
+            rows={[
+              { label: 'address', value: page.url },
+              { label: 'code in', value: page.code_languages.join(', ') },
+              { label: 'tokens', value: page.token_count.toLocaleString('en-US') },
+              { label: 'ID', value: page.document_id, mono: true },
+            ]}
+          />
+        </Disclosure>
       </div>
     </div>
   );
 }
 
-function StatRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function EditPage({ page, onDone }: { page: FullPageResponse; onDone: () => void }) {
+  const id = useId();
+  const update = useUpdateDocument();
+  const [title, setTitle] = useState(page.title);
+  const [content, setContent] = useState(page.content);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    const updates = {
+      ...(title.trim() && title.trim() !== page.title ? { title: title.trim() } : {}),
+      ...(content !== page.content ? { content } : {}),
+    };
+    if (Object.keys(updates).length === 0) {
+      onDone();
+      return;
+    }
+    try {
+      await update.mutateAsync({ documentId: page.document_id, updates });
+      toast.success('Saved');
+      onDone();
+    } catch (error) {
+      toast.error('That did not save', { description: failureReason(error) });
+    }
+  };
+
   return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-2">
-        {icon}
-        <span className="text-sm text-sc-fg-subtle">{label}</span>
+    <form onSubmit={save} className="flex max-w-4xl flex-col gap-6">
+      <h1 className="text-display">edit this page</h1>
+      <div>
+        <Label htmlFor={`${id}-title`}>title</Label>
+        <Input
+          id={`${id}-title`}
+          required
+          autoFocus
+          value={title}
+          onChange={event => setTitle(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== 'Escape') return;
+            if (title === page.title && content === page.content) onDone();
+            else setTitle(page.title);
+          }}
+          className="text-xl font-semibold"
+        />
       </div>
-      <span className="text-sm font-medium text-sc-fg-primary">{value}</span>
-    </div>
+      <div>
+        <Label
+          htmlFor={`${id}-text`}
+          description="Markdown. Your changes stay when Sibyl goes back to the site."
+        >
+          text
+        </Label>
+        <Textarea
+          id={`${id}-text`}
+          monospace
+          value={content}
+          onChange={event => setContent(event.target.value)}
+          className="min-h-[55dvh] resize-y text-base leading-relaxed"
+        />
+      </div>
+      <div className="flex gap-1">
+        <Button type="submit" size="lg" loading={update.isPending}>
+          save
+        </Button>
+        <Button size="lg" variant="secondary" onClick={onDone}>
+          cancel
+        </Button>
+      </div>
+    </form>
   );
 }

@@ -1,14 +1,18 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GRAPH_DEFAULTS } from '@/lib/constants/graph';
 import { useHierarchicalGraph, useProjects } from '@/lib/hooks';
 import { useProjectContext } from '@/lib/project-context';
-import type { Theme } from '@/lib/theme';
-import { getClusterLabel } from './cluster-legend';
-import { addNodeDegrees, createClusterColorMap, getRelatedEntities } from './graph-data';
-import type { GraphNode } from './graph-types';
-import { buildSemanticGraphData, collectClusters, withDomainLabels } from './semantic-graph';
+import { getRelatedEntities } from './graph-data';
+import type { GraphFocus, GraphNode } from './graph-types';
+import {
+  buildSemanticGraphData,
+  collectClusters,
+  findMatches,
+  type GraphQuery,
+} from './semantic-graph';
 import {
   type ClusterExtent,
   countCollapsedInView,
@@ -22,19 +26,36 @@ import {
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every(id => b.has(id));
 
-export function useGraphPageState(theme: Theme) {
+/** Mirrors the open memory in the address, so the view can be linked and reloaded. */
+function writeSelection(id: string | null) {
+  const url = new URL(window.location.href);
+  if ((url.searchParams.get('selected') ?? null) === id) return;
+  if (id) url.searchParams.set('selected', id);
+  else url.searchParams.delete('selected');
+  window.history.replaceState(null, '', url);
+}
+
+export function useGraphPageState() {
+  const requestedId = useSearchParams().get('selected');
   const { selectedProjects } = useProjectContext();
   const { data: projectsData } = useProjects();
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(requestedId);
+  const selectedRef = useRef(selectedNodeId);
+  // A memory to open its area for and bring into view. It waits until the map
+  // has settled: an area opened before that has no place to bloom from.
+  const [revealId, setRevealId] = useState<string | null>(requestedId);
+  const [focus, setFocus] = useState<GraphFocus | null>(null);
+  // The map that has reported a camera, by render key.
+  const [settledKey, setSettledKey] = useState<string | null>(null);
   const [selectedCluster, setSelectedCluster] = useState<string | null>(null);
   // Bubble clusters currently showing their members. Zoom drives this set; a
   // reader who opens one by hand pins it so panning away does not shut it.
   const [expandedClusters, setExpandedClusters] = useState<ReadonlySet<string>>(
     () => new Set<string>()
   );
-  const [pinnedClusters, setPinnedClusters] = useState<ReadonlySet<string>>(
-    () => new Set<string>()
-  );
+  // A ref, because the canvas can report a camera between a pin and the render
+  // that carries it, and must not shut what was just opened.
+  const pinnedRef = useRef<ReadonlySet<string>>(new Set<string>());
   // Open clusters whose satellite communities are out too: one stage past
   // expansion, so a domain blooms into its members before its long tail.
   const [satelliteHosts, setSatelliteHosts] = useState<ReadonlySet<string>>(
@@ -45,6 +66,10 @@ export function useGraphPageState(theme: Theme) {
   const [collapsedInView, setCollapsedInView] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+  const search = useMemo<GraphQuery>(
+    () => ({ term: searchTerm.trim(), types: selectedTypes }),
+    [searchTerm, selectedTypes]
+  );
   const [includeShared, setIncludeShared] = useState(true);
   const [focusProjects, setFocusProjects] = useState(false);
   const previousSelectedProjectsRef = useRef<string[]>(selectedProjects);
@@ -91,12 +116,32 @@ export function useGraphPageState(theme: Theme) {
   }, [focusProjects, selectedProjects, includeShared, sharedProjectId]);
 
   const projectKey = projectFilter?.join(',') || 'all';
-  const selectedTypesKey = selectedTypes.join(',');
-  const filterKey = `${projectKey}:${selectedTypesKey}`;
   // Expansion deliberately stays out of the render key: remounting the canvas
   // on every level change would throw away the layout that makes a bloom read
   // as one continuous move.
-  const graphRenderKey = `${theme}-${projectKey}-${selectedTypesKey}`;
+  const graphRenderKey = projectKey;
+
+  const select = useCallback((id: string | null) => {
+    selectedRef.current = id;
+    setSelectedNodeId(id);
+    writeSelection(id);
+  }, []);
+
+  const reveal = useCallback(
+    (id: string) => {
+      select(id);
+      setRevealId(id);
+    },
+    [select]
+  );
+
+  // A link to another memory while the map is already open.
+  useEffect(() => {
+    if (requestedId === selectedRef.current) return;
+    selectedRef.current = requestedId;
+    setSelectedNodeId(requestedId);
+    setRevealId(requestedId);
+  }, [requestedId]);
 
   // One request carries both levels: the detail sample with every node's
   // cluster_id, and inside it the domain map built from the same community
@@ -106,7 +151,6 @@ export function useGraphPageState(theme: Theme) {
     max_nodes: GRAPH_DEFAULTS.SEMANTIC_MAX_NODES,
     max_edges: GRAPH_DEFAULTS.MAX_EDGES,
     projects: projectFilter,
-    types: selectedTypes.length > 0 ? selectedTypes : undefined,
     resolution: 'detail',
   });
   // The query keeps the previous filter's payload as placeholder data while
@@ -143,15 +187,6 @@ export function useGraphPageState(theme: Theme) {
   );
   const zoomBounds = useMemo(() => zoomBoundsFor(expandableClusters), [expandableClusters]);
 
-  useEffect(() => {
-    if (!filterKey) return;
-    setSelectedCluster(null);
-    setSelectedNodeId(null);
-  }, [filterKey]);
-
-  const clusterColorMap = useMemo(() => createClusterColorMap(data?.clusters), [data?.clusters]);
-  const allNodesWithDegree = useMemo(() => addNodeDegrees(detailData), [detailData]);
-
   // d3-force writes positions onto the node objects it is handed, so the same
   // object has to come back on every rebuild for the layout to persist.
   const nodeCacheRef = useRef<Map<string, GraphNode>>(new Map());
@@ -162,28 +197,26 @@ export function useGraphPageState(theme: Theme) {
         clusters: semanticClusters,
         expanded: expandedClusters,
         satellites: satelliteHosts,
-        clusterColorMap,
-        searchTerm,
+        query: search,
         nodeCache: nodeCacheRef.current,
       }),
-    [
-      hierarchySource,
-      semanticClusters,
-      expandedClusters,
-      satelliteHosts,
-      clusterColorMap,
-      searchTerm,
-    ]
+    [hierarchySource, semanticClusters, expandedClusters, satelliteHosts, search]
   );
 
-  // Filters rebuild the world, so the cached layout no longer describes it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: filterKey is the intentional reset trigger
+  // Another set of projects is another world, so neither the cached layout nor what was open
+  // in it describes the new one. The first world keeps what its link asked for.
+  const drawnKeyRef = useRef(graphRenderKey);
   useEffect(() => {
+    if (drawnKeyRef.current === graphRenderKey) return;
+    drawnKeyRef.current = graphRenderKey;
     nodeCacheRef.current = new Map();
+    select(null);
+    setRevealId(null);
+    setSelectedCluster(null);
     setExpandedClusters(new Set());
     setSatelliteHosts(new Set());
-    setPinnedClusters(new Set());
-  }, [filterKey]);
+    pinnedRef.current = new Set();
+  }, [graphRenderKey, select]);
 
   // Mirrors for the viewport handler, which runs on every zoom tick and must
   // read the current sets without queuing a state updater to get at them.
@@ -196,6 +229,7 @@ export function useGraphPageState(theme: Theme) {
 
   const handleViewportChange = useCallback(
     (zoom: number, viewport: Viewport | null) => {
+      setSettledKey(graphRenderKey);
       const cache = nodeCacheRef.current;
       const extents: ClusterExtent[] = expandableClusters.map(cluster => {
         const bubble = cluster.nodeId ? cache.get(cluster.nodeId) : undefined;
@@ -211,7 +245,7 @@ export function useGraphPageState(theme: Theme) {
         zoom,
         viewport,
         previous,
-        pinned: pinnedClusters,
+        pinned: pinnedRef.current,
       });
       setCollapsedInView(countCollapsedInView(extents, next, viewport));
       const nextSatellites = resolveSatelliteHosts({
@@ -220,7 +254,7 @@ export function useGraphPageState(theme: Theme) {
         viewport,
         expanded: next,
         previous: satellitesRef.current,
-        pinned: pinnedClusters,
+        pinned: pinnedRef.current,
       });
       if (!sameSet(nextSatellites, satellitesRef.current)) {
         satellitesRef.current = nextSatellites;
@@ -230,7 +264,7 @@ export function useGraphPageState(theme: Theme) {
       expandedRef.current = next;
       setExpandedClusters(next);
     },
-    [expandableClusters, pinnedClusters]
+    [expandableClusters, graphRenderKey]
   );
 
   const expandedCount = useMemo(
@@ -258,12 +292,6 @@ export function useGraphPageState(theme: Theme) {
     return labels;
   }, [semanticClusters, expandedClusters]);
 
-  useEffect(() => {
-    if (!selectedNodeId) return;
-    if (graphData.nodes.some(node => node.id === selectedNodeId)) return;
-    setSelectedNodeId(null);
-  }, [graphData.nodes, selectedNodeId]);
-
   // Pins land on bubble clusters. Opening a tail cluster from the legend
   // means opening the domain it lives in.
   const pinCluster = useCallback(
@@ -271,11 +299,7 @@ export function useGraphPageState(theme: Theme) {
       const cluster = semanticClusters.find(item => item.id === clusterId);
       const target = cluster?.host ?? clusterId;
       if (!expandableClusters.some(item => item.id === target)) return;
-      setPinnedClusters(previous => {
-        const next = new Set(previous);
-        next.add(target);
-        return next;
-      });
+      pinnedRef.current = new Set(pinnedRef.current).add(target);
       setExpandedClusters(previous => {
         const next = new Set(previous);
         next.add(target);
@@ -292,21 +316,36 @@ export function useGraphPageState(theme: Theme) {
     [semanticClusters, expandableClusters]
   );
 
+  useEffect(() => {
+    if (!revealId || settledKey !== graphRenderKey || !detailData) return;
+    setRevealId(null);
+    const node = detailData.nodes.find(item => item.id === revealId);
+    if (!node) return;
+    if (node.cluster_id) pinCluster(node.cluster_id);
+    setFocus(previous => ({ id: node.id, token: (previous?.token ?? 0) + 1 }));
+  }, [revealId, settledKey, graphRenderKey, detailData, pinCluster]);
+
   const handleNodeClick = useCallback(
     (node: GraphNode) => {
       if (node.aggregate) {
         const clusterId = node.cluster_id || node.id;
-        setSelectedNodeId(null);
+        select(null);
         setSelectedCluster(clusterId);
         pinCluster(clusterId);
         return;
       }
-
-      const isDeselecting = selectedNodeId === node.id;
-      setSelectedNodeId(isDeselecting ? null : node.id);
+      select(selectedRef.current === node.id ? null : node.id);
     },
-    [selectedNodeId, pinCluster]
+    [select, pinCluster]
   );
+
+  // Goes through the matches one at a time, best connected first.
+  const revealNextMatch = useCallback(() => {
+    const matches = findMatches(detailData, search);
+    if (matches.length === 0) return;
+    const current = matches.indexOf(selectedRef.current ?? '');
+    reveal(matches[(current + 1) % matches.length]);
+  }, [detailData, search, reveal]);
 
   const handleClusterClick = useCallback(
     (clusterId: string | null) => {
@@ -315,7 +354,7 @@ export function useGraphPageState(theme: Theme) {
         pinCluster(clusterId);
       } else {
         setSelectedCluster(null);
-        setPinnedClusters(new Set());
+        pinnedRef.current = new Set();
         setExpandedClusters(new Set());
         setSatelliteHosts(new Set());
       }
@@ -325,31 +364,45 @@ export function useGraphPageState(theme: Theme) {
 
   const clearCluster = useCallback(() => {
     setSelectedCluster(null);
-    setPinnedClusters(new Set());
+    pinnedRef.current = new Set();
   }, []);
-  const closeNodeDetails = useCallback(() => setSelectedNodeId(null), []);
-  const resetState = useCallback(() => {
-    setSelectedNodeId(null);
-    setSelectedCluster(null);
-    setPinnedClusters(new Set());
-    setExpandedClusters(new Set());
-    setSatelliteHosts(new Set());
-  }, []);
+  const closeNodeDetails = useCallback(() => select(null), [select]);
 
   const selectedNodeRelated = useMemo(
-    () => getRelatedEntities(selectedNodeId, graphData),
-    [graphData, selectedNodeId]
+    () => getRelatedEntities(selectedNodeId, detailData),
+    [detailData, selectedNodeId]
   );
-  const legendClusters = useMemo(
-    () => withDomainLabels(data?.clusters ?? [], semanticClusters),
-    [data?.clusters, semanticClusters]
+  const selectedNode = useMemo(
+    () => detailData?.nodes.find(node => node.id === selectedNodeId),
+    [detailData, selectedNodeId]
   );
-  const selectedClusterLabel = useMemo(() => {
-    if (!selectedCluster) return null;
-    const cluster = legendClusters.find(item => item.id === selectedCluster);
-    if (cluster) return cluster.label || getClusterLabel(cluster, allNodesWithDegree);
-    return semanticClusters.find(item => item.id === selectedCluster)?.label ?? null;
-  }, [selectedCluster, legendClusters, allNodesWithDegree, semanticClusters]);
+  // The closed area a selected memory is inside of, so the map can still say
+  // where it is.
+  const selectedHostId = useMemo(() => {
+    const cluster = semanticClusters.find(item => item.id === selectedNode?.cluster_id);
+    const host = cluster?.host ? semanticClusters.find(item => item.id === cluster.host) : cluster;
+    return host?.nodeId ?? null;
+  }, [semanticClusters, selectedNode]);
+
+  const areas = useMemo(
+    () =>
+      semanticClusters
+        .filter(cluster => cluster.hasBubble)
+        .sort((a, b) => b.memberCount - a.memberCount),
+    [semanticClusters]
+  );
+
+  const kinds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const cluster of detailData?.clusters ?? []) {
+      for (const [type, count] of Object.entries(cluster.type_distribution ?? {})) {
+        counts.set(type, (counts.get(type) ?? 0) + count);
+      }
+    }
+    return [...counts]
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+  }, [detailData]);
 
   return {
     data,
@@ -357,7 +410,6 @@ export function useGraphPageState(theme: Theme) {
     graphError,
     graphData,
     graphRenderKey,
-    filterKey,
     zoomLevel,
     zoomBounds,
     expandedClusters,
@@ -365,12 +417,13 @@ export function useGraphPageState(theme: Theme) {
     expandedClusterLabels,
     semanticClusters,
     selectedNodeId,
+    selectedInGraph: Boolean(selectedNode),
+    selectedHostId,
     selectedCluster,
-    selectedClusterLabel,
-    legendClusters,
     selectedNodeRelated,
-    clusterColorMap,
-    allNodesWithDegree,
+    focus,
+    areas,
+    kinds,
     searchTerm,
     selectedTypes,
     includeShared,
@@ -388,6 +441,7 @@ export function useGraphPageState(theme: Theme) {
     handleClusterClick,
     clearCluster,
     closeNodeDetails,
-    resetState,
+    reveal,
+    revealNextMatch,
   };
 }

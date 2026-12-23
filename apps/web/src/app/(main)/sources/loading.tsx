@@ -1,5 +1,1 @@
-import { SourcesSkeleton } from '@/components/suspense-boundary';
-
-export default function Loading() {
-  return <SourcesSkeleton />;
-}
+export { SourcesSkeleton as default } from '@/components/sources/sources-skeleton';

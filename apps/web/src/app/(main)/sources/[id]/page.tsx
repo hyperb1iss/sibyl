@@ -1,44 +1,32 @@
 'use client';
 
 import Link from 'next/link';
-import { use, useCallback, useState } from 'react';
-import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
+import { use, useState } from 'react';
 import { ROUTE_CONFIG, useSetBreadcrumb } from '@/components/layout/breadcrumb';
+import { Disclosure, Facts } from '@/components/memory/disclosure';
+import { RelativeTime } from '@/components/net/net-primitives';
+import { BLOCK_ACTION } from '@/components/sources/block-action';
+import { CrawlBar } from '@/components/sources/crawl-bar';
+import { failureReason } from '@/components/sources/failure-reason';
+import { LimitsDialog } from '@/components/sources/limits-dialog';
+import { deleteWarning } from '@/components/sources/source-row';
 import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Tooltip,
-} from '@/components/ui';
-import {
-  ArrowLeft,
-  Calendar,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  FileText,
-  Folder,
-  Globe,
-  Hash,
-  Loader2,
-  Play,
-  RefreshCw,
-  Settings,
-  StopCircle,
-} from '@/components/ui/icons';
-import { formatDateTime } from '@/lib/constants/formatting';
-import { CRAWL_STATUS_CONFIG, SOURCE_TYPE_CONFIG } from '@/lib/constants/sources';
-import {
-  useCancelCrawl,
-  useCrawlSource,
-  useSource,
-  useSourcePages,
-  useSyncSource,
-  useUpdateSource,
-} from '@/lib/hooks';
+  isFolder,
+  pagesIn,
+  readAction,
+  SOURCE_STATES,
+  sourcePlace,
+  sourceState,
+} from '@/components/sources/source-words';
+import { SourceDetailSkeleton } from '@/components/sources/sources-skeleton';
+import { useSourceActions } from '@/components/sources/use-source-actions';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/empty-state';
+import { ExternalLink } from '@/components/ui/icons';
+import { useAllCrawlProgress, useSource, useSourcePages } from '@/lib/hooks';
+
+const PAGES_AT_A_TIME = 50;
 
 interface SourceDetailPageProps {
   params: Promise<{ id: string }>;
@@ -46,497 +34,227 @@ interface SourceDetailPageProps {
 
 export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   const { id } = use(params);
-  const { data: source, isLoading, error } = useSource(id);
-  const { data: pagesData, isLoading: pagesLoading } = useSourcePages(id);
-  const crawlSource = useCrawlSource();
-  const cancelCrawl = useCancelCrawl();
-  const syncSource = useSyncSource();
-  const updateSource = useUpdateSource();
-
-  const [isCrawling, setIsCrawling] = useState(false);
-  const [isEditOpen, setIsEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState({
-    crawl_depth: 2,
-    include_patterns: '',
-    exclude_patterns: '',
-  });
-
-  const openEditModal = useCallback(() => {
-    if (source) {
-      setEditForm({
-        crawl_depth: source.crawl_depth,
-        include_patterns: source.include_patterns?.join('\n') || '',
-        exclude_patterns: source.exclude_patterns?.join('\n') || '',
-      });
-      setIsEditOpen(true);
-    }
-  }, [source]);
-
-  const handleSaveSettings = useCallback(async () => {
-    try {
-      await updateSource.mutateAsync({
-        id,
-        updates: {
-          crawl_depth: editForm.crawl_depth,
-          include_patterns: editForm.include_patterns
-            .split('\n')
-            .map(p => p.trim())
-            .filter(Boolean),
-          exclude_patterns: editForm.exclude_patterns
-            .split('\n')
-            .map(p => p.trim())
-            .filter(Boolean),
-        },
-      });
-      setIsEditOpen(false);
-      toast.success('Settings updated');
-    } catch {
-      toast.error('Failed to update settings');
-    }
-  }, [id, editForm, updateSource]);
-
-  const handleCrawl = useCallback(async () => {
-    if (isCrawling || source?.crawl_status === 'in_progress') {
-      toast.info('Crawl already in progress');
-      return;
-    }
-    try {
-      setIsCrawling(true);
-      await crawlSource.mutateAsync(id);
-      toast.success('Started crawling');
-    } catch {
-      toast.error('Failed to start crawl');
-      setIsCrawling(false);
-    }
-  }, [id, isCrawling, source, crawlSource]);
-
-  const handleCancel = useCallback(async () => {
-    try {
-      await cancelCrawl.mutateAsync(id);
-      setIsCrawling(false);
-      toast.success('Cancelled crawl');
-    } catch {
-      toast.error('Failed to cancel crawl');
-    }
-  }, [id, cancelCrawl]);
-
-  const handleSync = useCallback(async () => {
-    try {
-      await syncSource.mutateAsync(id);
-      setIsCrawling(false);
-      toast.success('Synced source');
-    } catch {
-      toast.error('Failed to sync source');
-    }
-  }, [id, syncSource]);
+  const router = useRouter();
+  const [limit, setLimit] = useState(PAGES_AT_A_TIME);
+  const { data: source, error } = useSource(id);
+  const { data: pageList, isFetching } = useSourcePages(id, { limit });
+  const progress = useAllCrawlProgress().get(id);
+  const actions = useSourceActions();
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useSetBreadcrumb([
-    { label: ROUTE_CONFIG[''].label, href: '/', icon: ROUTE_CONFIG[''].icon },
-    { label: 'Sources', href: '/sources', icon: ROUTE_CONFIG.sources.icon },
+    { label: ROUTE_CONFIG[''].label, href: '/' },
+    { label: ROUTE_CONFIG.sources.label, href: '/sources' },
     { label: source?.name || 'Loading…' },
   ]);
 
   if (error) {
     return (
-      <div className="space-y-4 animate-fade-in">
-        <div className="bg-sc-bg-elevated rounded-xl p-8 text-center">
-          <p className="text-sc-red font-medium">Failed to load source</p>
-          <p className="text-sc-fg-muted text-sm mt-2">
-            {error instanceof Error ? error.message : 'Unknown error'}
-          </p>
-          <Link
-            href="/sources"
-            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
-          >
-            <ArrowLeft width={16} height={16} />
-            Back to Sources
+      <ErrorState
+        title="That source did not load"
+        message={failureReason(error)}
+        action={
+          <Link href="/sources" className="font-semibold underline underline-offset-4">
+            see every source
           </Link>
-        </div>
-      </div>
+        }
+      />
     );
   }
+  if (!source) return <SourceDetailSkeleton label="Loading the source" />;
 
-  if (isLoading || !source) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div className="bg-sc-bg-base rounded-xl p-8">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 bg-sc-bg-highlight rounded w-1/3" />
-            <div className="h-4 bg-sc-bg-highlight rounded w-2/3" />
-            <div className="grid grid-cols-4 gap-4 mt-6">
-              {[...Array(4)].map((_, i) => (
-                <div key={`skeleton-${i}`} className="h-20 bg-sc-bg-highlight rounded-xl" />
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const isActive = isCrawling || source.crawl_status === 'in_progress';
-  const statusConfig = CRAWL_STATUS_CONFIG[source.crawl_status] || CRAWL_STATUS_CONFIG.pending;
-  const typeConfig = SOURCE_TYPE_CONFIG[source.source_type] || SOURCE_TYPE_CONFIG.website;
-  const pages = pagesData?.pages || [];
+  const folder = isFolder(source.source_type);
+  const state = sourceState(source.crawl_status, actions.started.has(id));
+  const { label, fill } = SOURCE_STATES[state];
+  const pages = pageList?.pages ?? [];
+  const total = pageList?.total ?? source.document_count;
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Header */}
-      <div className="bg-sc-bg-base rounded-xl p-6">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-3 mb-2">
-              {source.source_type === 'local' ? (
-                <Folder width={24} height={24} className="text-sc-yellow shrink-0" />
-              ) : (
-                <Globe width={24} height={24} className="text-sc-violet shrink-0" />
-              )}
-              <h1 className="text-2xl font-bold text-sc-fg-primary truncate">{source.name}</h1>
-              <span className={`px-2.5 py-1 text-xs font-medium ${statusConfig.bgClass}`}>
-                {statusConfig.label}
-              </span>
-            </div>
-            {source.description && <p className="text-sc-fg-muted mt-2">{source.description}</p>}
-            {source.source_type === 'local' ? (
-              <div className="inline-flex items-center gap-1.5 mt-3 text-sc-fg-muted text-sm">
-                <Folder width={14} height={14} className="text-sc-yellow" />
-                <span className="font-mono">{source.url.replace('file://', '')}</span>
-              </div>
-            ) : (
-              <a
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 mt-3 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 text-sm rounded"
-              >
-                <ExternalLink width={14} height={14} />
-                {source.url}
-              </a>
-            )}
-          </div>
-
-          {/* Actions */}
-          <div className="flex items-center gap-2 shrink-0">
-            {isActive ? (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-fill-red text-fill-ink transition-colors duration-200"
-              >
-                <StopCircle width={16} height={16} />
-                Cancel {source.source_type === 'local' ? 'Sync' : 'Crawl'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleCrawl}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 ${
-                  source.source_type === 'local'
-                    ? 'bg-sc-yellow hover:bg-fill-paper text-sc-bg-dark'
-                    : 'bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink'
-                }`}
-              >
-                {source.crawl_status === 'completed' ? (
-                  <>
-                    <RefreshCw width={16} height={16} />
-                    {source.source_type === 'local' ? 'Re-sync' : 'Re-crawl'}
-                  </>
-                ) : (
-                  <>
-                    <Play width={16} height={16} />
-                    {source.source_type === 'local' ? 'Sync' : 'Start Crawl'}
-                  </>
-                )}
-              </button>
-            )}
-            {/* Sync is an incremental re-crawl; only show it for website sources,
-                where it is distinct from the full Start Crawl / Re-crawl above. */}
-            {source.source_type !== 'local' && !isActive && (
-              <Tooltip content="Re-crawl to pick up changes since the last crawl">
-                <button
-                  type="button"
-                  onClick={handleSync}
-                  aria-label="Sync source to pick up changes"
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200"
-                >
-                  <RefreshCw width={16} height={16} />
-                  Sync
-                </button>
-              </Tooltip>
-            )}
-            {source.source_type !== 'local' && (
-              <button
-                type="button"
-                onClick={openEditModal}
-                aria-label="Open crawl settings"
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
-              >
-                <Settings width={16} height={16} />
-                Settings
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
-          <StatCard
-            icon={<FileText width={18} height={18} className="text-sc-cyan" />}
-            label={source.source_type === 'local' ? 'Files' : 'Documents'}
-            value={source.document_count}
-          />
-          <StatCard
-            icon={<Hash width={18} height={18} className="text-sc-coral" />}
-            label="Chunks"
-            value={source.chunk_count}
-          />
-          <StatCard
-            icon={
-              source.source_type === 'local' ? (
-                <Folder width={18} height={18} className="text-sc-yellow" />
-              ) : (
-                <Globe width={18} height={18} className="text-sc-violet" />
-              )
-            }
-            label="Type"
-            value={typeConfig.label}
-          />
-          {source.source_type !== 'local' && (
-            <StatCard
-              icon={<Clock width={18} height={18} className="text-sc-yellow" />}
-              label="Crawl Depth"
-              value={source.crawl_depth}
-            />
+    <div className="flex flex-col gap-1">
+      <header className={`flex flex-col gap-5 px-[clamp(1.375rem,3vw,2.75rem)] pt-7 pb-8 ${fill}`}>
+        <p className="text-lg">
+          <span className="font-bold">{label}</span>
+          {source.last_crawled_at && state !== 'reading' && (
+            <>
+              {', '}
+              <RelativeTime iso={source.last_crawled_at} />
+            </>
           )}
-        </div>
-
-        {/* Timestamps */}
-        <div className="flex items-center gap-6 mt-6 text-xs text-sc-fg-subtle">
-          <div className="flex items-center gap-1.5">
-            <Calendar width={12} height={12} />
-            <span>Created {formatDateTime(source.created_at)}</span>
-          </div>
-          {source.last_crawled_at && (
-            <div className="flex items-center gap-1.5">
-              <Clock width={12} height={12} />
-              <span>
-                Last {source.source_type === 'local' ? 'synced' : 'crawled'}{' '}
-                {formatDateTime(source.last_crawled_at)}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Error Message */}
-        {source.last_error && (
-          <div className="mt-4 p-3 bg-sc-bg-highlight rounded-xl">
-            <p className="text-sm text-sc-red">{source.last_error}</p>
-          </div>
+        </p>
+        <h1 className="text-[clamp(2.375rem,4.3vw,3.875rem)] leading-[0.98] break-words">
+          {source.name}
+        </h1>
+        {source.description && (
+          <p className="max-w-[26em] text-2xl leading-snug font-medium">{source.description}</p>
         )}
-
-        {/* Crawl Patterns */}
-        {(source.include_patterns?.length > 0 || source.exclude_patterns?.length > 0) && (
-          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {source.include_patterns?.length > 0 && (
-              <div>
-                <h3 className="text-xs font-medium text-sc-fg-subtle mb-2">Include Patterns</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {source.include_patterns.map(p => (
-                    <span
-                      key={p}
-                      className="px-2 py-0.5 text-xs font-mono bg-fill-green text-fill-ink rounded"
-                    >
-                      {p}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            {source.exclude_patterns?.length > 0 && (
-              <div>
-                <h3 className="text-xs font-medium text-sc-fg-subtle mb-2">Exclude Patterns</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {source.exclude_patterns.map(p => (
-                    <span
-                      key={p}
-                      className="px-2 py-0.5 text-xs font-mono bg-fill-red text-fill-ink rounded"
-                    >
-                      {p}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Documents List */}
-      <div className="bg-sc-bg-base rounded-xl p-6">
-        <h2 className="text-lg font-semibold text-sc-fg-primary mb-4 flex items-center gap-2">
-          <FileText width={20} height={20} className="text-sc-cyan" />
-          {source.source_type === 'local' ? 'Files' : 'Documents'}
-          <span className="text-sc-fg-subtle font-normal">({pages.length})</span>
-        </h2>
-
-        {pagesLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 width={24} height={24} className="animate-spin text-sc-violet" />
-          </div>
-        ) : pages.length === 0 ? (
-          <div className="text-center py-8 text-sc-fg-subtle">
-            <FileText width={32} height={32} className="mx-auto mb-2 opacity-50" />
-            <p>No {source.source_type === 'local' ? 'files indexed' : 'documents crawled'} yet</p>
-            <p className="text-sm mt-1">
-              {source.source_type === 'local'
-                ? 'Sync the directory to index files'
-                : 'Start a crawl to fetch documents from this source'}
-            </p>
-          </div>
+        {folder ? (
+          <p className="text-lg break-words">{sourcePlace(source.url)}</p>
         ) : (
-          <div className="space-y-2">
-            {pages.map(page => (
-              <Link
-                key={page.id}
-                href={`/sources/${id}/documents/${page.id}`}
-                className="flex items-center justify-between gap-4 p-3 bg-sc-bg-dark rounded-xl hover:bg-sc-bg-surface transition-colors duration-200 group"
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-sc-fg-primary truncate group-hover:text-sc-cyan transition-colors">
-                    {page.title}
-                  </p>
-                  <p className="text-xs text-sc-fg-subtle truncate">{page.url}</p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {page.is_index && (
-                    <span className="px-2 py-0.5 text-xs bg-fill-magenta text-fill-ink rounded">
-                      Index
-                    </span>
-                  )}
-                  {page.has_code && (
-                    <span className="px-2 py-0.5 text-xs bg-fill-cyan text-fill-ink rounded">
-                      Code
-                    </span>
-                  )}
-                  <span className="text-xs text-sc-fg-subtle">
-                    {page.word_count.toLocaleString()} words
-                  </span>
-                  <button
-                    type="button"
-                    onClick={e => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      window.open(page.url, '_blank', 'noopener,noreferrer');
-                    }}
-                    aria-label={`Open ${page.title} in a new tab`}
-                    className="p-1.5 text-sc-fg-subtle hover:text-sc-cyan transition-colors duration-200"
-                  >
-                    <ExternalLink width={14} height={14} />
-                  </button>
-                  <ChevronRight
-                    width={16}
-                    height={16}
-                    className="text-sc-fg-subtle group-hover:text-sc-cyan transition-colors"
-                  />
-                </div>
-              </Link>
-            ))}
-          </div>
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-h-11 w-fit max-w-full items-center gap-2 text-lg font-semibold underline underline-offset-4"
+          >
+            <span className="truncate">{sourcePlace(source.url)}</span>
+            <ExternalLink width={18} height={18} aria-label="opens in a new tab" />
+          </a>
         )}
+        {source.last_error && state !== 'reading' && (
+          <p className="max-w-[42em] font-semibold">{source.last_error}</p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-1">
+          {state === 'reading' ? (
+            <button
+              type="button"
+              onClick={() => actions.stop(id, source.name)}
+              className={BLOCK_ACTION}
+            >
+              stop reading
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => actions.read(id, source.name, source.crawl_depth)}
+              className={BLOCK_ACTION}
+            >
+              {readAction(source.document_count, folder, state)}
+            </button>
+          )}
+          {!folder && (
+            <button type="button" onClick={() => setLimitsOpen(true)} className={BLOCK_ACTION}>
+              what to read
+            </button>
+          )}
+        </div>
+      </header>
+
+      {state === 'reading' && (
+        <div className="bg-sc-bg-elevated px-[clamp(1.375rem,3vw,2.75rem)] py-5 text-lg">
+          <CrawlBar progress={progress} folder={folder} name={source.name} />
+        </div>
+      )}
+
+      <section aria-labelledby="pages-heading" className="mt-9">
+        <h2 id="pages-heading" className="mb-4 text-title">
+          {total > 0 ? pagesIn(total, folder) : `no ${folder ? 'files' : 'pages'} yet`}
+        </h2>
+        {!pageList ? (
+          <div
+            role="status"
+            aria-label="Loading pages"
+            className="h-20 animate-pulse bg-sc-bg-elevated"
+          />
+        ) : pages.length === 0 ? (
+          <p className="bg-sc-bg-elevated px-5.5 py-8 text-lg">
+            {state === 'reading'
+              ? 'They show up here as Sibyl reads them.'
+              : `Every ${folder ? 'file' : 'page'} Sibyl reads shows up here, and any agent can look things up in it.`}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {pages.map(page => (
+              <li
+                key={page.id}
+                className="relative flex items-stretch bg-sc-bg-elevated transition-colors duration-100 hover:bg-sc-bg-surface"
+              >
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-8 gap-y-1 px-5.5 py-4">
+                  <div className="min-w-0 flex-[3_1_18rem]">
+                    <h3 className="text-xl leading-snug font-semibold font-wide [overflow-wrap:anywhere]">
+                      <Link
+                        href={`/sources/${id}/documents/${page.id}`}
+                        className="after:absolute after:inset-0"
+                      >
+                        {page.title}
+                      </Link>
+                    </h3>
+                    <p className="truncate text-sc-fg-muted">{pathOf(page.url)}</p>
+                  </div>
+                  <p className="flex-[1_1_9rem] text-sc-fg-muted">
+                    {page.word_count.toLocaleString('en-US')} words
+                    {page.has_code && ', with code'}
+                  </p>
+                </div>
+                {!folder && (
+                  <a
+                    href={page.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Open ${page.title} on its site in a new tab`}
+                    className="relative z-10 flex w-14 shrink-0 items-center justify-center -outline-offset-3 hover:bg-sc-bg-highlight"
+                  >
+                    <ExternalLink width={20} height={20} />
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {pages.length < total && pages.length > 0 && (
+          <button
+            type="button"
+            disabled={isFetching}
+            onClick={() => setLimit(shown => shown + PAGES_AT_A_TIME)}
+            className="mt-1 min-h-14 w-full bg-sc-bg-highlight text-lg font-semibold transition-colors duration-100 hover:bg-sc-bg-surface disabled:opacity-60"
+          >
+            show {Math.min(PAGES_AT_A_TIME, total - pages.length)} more
+          </button>
+        )}
+      </section>
+
+      <div className="mt-9">
+        <Disclosure label="details">
+          <Facts
+            rows={[
+              { label: 'added', value: <RelativeTime iso={source.created_at} /> },
+              { label: 'links deep', value: folder ? null : source.crawl_depth },
+              { label: 'only pages like', value: source.include_patterns.join(', '), mono: true },
+              { label: 'skips pages like', value: source.exclude_patterns.join(', '), mono: true },
+              { label: 'pieces in search', value: source.chunk_count.toLocaleString('en-US') },
+              { label: 'ID', value: source.id, mono: true },
+            ]}
+          />
+          <div className="mt-6 flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => actions.recount(id, source.name)}
+              className="min-h-11 bg-sc-bg-highlight px-4.5 font-semibold transition-colors duration-100 hover:bg-sc-bg-surface"
+            >
+              count the {folder ? 'files' : 'pages'} again
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeleting(true)}
+              className="min-h-11 bg-sc-bg-highlight px-4.5 font-semibold text-sc-red transition-colors duration-100 hover:bg-fill-red hover:text-fill-ink"
+            >
+              delete this source
+            </button>
+          </div>
+        </Disclosure>
       </div>
 
-      {/* Edit Settings Modal */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent size="md">
-          <DialogHeader>
-            <DialogTitle>Crawl Settings</DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="crawl_depth"
-                className="block text-sm font-medium text-sc-fg-muted mb-1.5"
-              >
-                Crawl Depth
-              </label>
-              <input
-                id="crawl_depth"
-                type="number"
-                min={1}
-                max={5}
-                value={editForm.crawl_depth}
-                onChange={e => setEditForm(f => ({ ...f, crawl_depth: Number(e.target.value) }))}
-                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary transition-colors duration-200"
-              />
-              <p className="text-xs text-sc-fg-muted mt-1">How many links deep to follow (1-5)</p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="include_patterns"
-                className="block text-sm font-medium text-sc-fg-muted mb-1.5"
-              >
-                Include Patterns
-              </label>
-              <textarea
-                id="include_patterns"
-                value={editForm.include_patterns}
-                onChange={e => setEditForm(f => ({ ...f, include_patterns: e.target.value }))}
-                placeholder="One pattern per line"
-                rows={3}
-                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 resize-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="exclude_patterns"
-                className="block text-sm font-medium text-sc-fg-muted mb-1.5"
-              >
-                Exclude Patterns
-              </label>
-              <textarea
-                id="exclude_patterns"
-                value={editForm.exclude_patterns}
-                onChange={e => setEditForm(f => ({ ...f, exclude_patterns: e.target.value }))}
-                placeholder="One pattern per line"
-                rows={3}
-                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 resize-none"
-              />
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setIsEditOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleSaveSettings} loading={updateSource.isPending}>
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LimitsDialog source={source} open={limitsOpen} onOpenChange={setLimitsOpen} />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${source.name}?`}
+        description={deleteWarning(source.document_count, folder)}
+        confirmLabel="Delete"
+        variant="danger"
+        loading={actions.removing}
+        onConfirm={async () => {
+          const gone = await actions.remove(id, source.name);
+          setDeleting(false);
+          if (gone) router.push('/sources');
+        }}
+      />
     </div>
   );
 }
 
-function StatCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string | number;
-}) {
-  return (
-    <div className="bg-sc-bg-elevated rounded-xl p-4">
-      <div className="flex items-center gap-2 mb-1">
-        {icon}
-        <span className="text-xs text-sc-fg-muted">{label}</span>
-      </div>
-      <p className="text-xl font-bold text-sc-fg-primary">{value}</p>
-    </div>
-  );
+function pathOf(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const { pathname, search } = new URL(url);
+  return decodeURI(pathname) + search;
 }

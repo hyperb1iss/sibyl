@@ -9,13 +9,13 @@ vi.mock('./entity-detail-panel', () => ({
     variant,
   }: {
     entityId: string;
-    queryMode: string;
+    queryMode?: string;
     variant?: string;
   }) => (
     <div
       data-testid="entity-detail-panel"
       data-entity-id={entityId}
-      data-query-mode={queryMode}
+      data-query-mode={queryMode ?? 'default'}
       data-variant={variant ?? 'default'}
     />
   ),
@@ -26,8 +26,10 @@ describe('GraphEntityDetails', () => {
     render(
       <GraphEntityDetails
         entityId="entity:desktop"
+        inGraph
         isMobile={false}
         onClose={vi.fn()}
+        onSelect={vi.fn()}
         relatedEntities={[]}
       />
     );
@@ -41,13 +43,30 @@ describe('GraphEntityDetails', () => {
     expect(screen.getByTestId('entity-detail-panel')).toHaveAttribute('data-variant', 'default');
   });
 
+  it('reads the connections itself when the map does not hold the memory', () => {
+    render(
+      <GraphEntityDetails
+        entityId="entity:elsewhere"
+        inGraph={false}
+        isMobile={false}
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        relatedEntities={[]}
+      />
+    );
+
+    expect(screen.getByTestId('entity-detail-panel')).toHaveAttribute('data-query-mode', 'default');
+  });
+
   it('renders the mobile sheet and closes it by pointer or Escape', async () => {
     const onClose = vi.fn();
     const { user } = render(
       <GraphEntityDetails
         entityId="entity:mobile"
+        inGraph
         isMobile
         onClose={onClose}
+        onSelect={vi.fn()}
         relatedEntities={[]}
       />
     );

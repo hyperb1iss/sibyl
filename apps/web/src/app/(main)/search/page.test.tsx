@@ -11,7 +11,7 @@ vi.mock('./search-content', () => ({ SearchContent: () => null }));
 describe('SearchPage project boundary', () => {
   beforeEach(() => vi.clearAllMocks());
   it('does not prefetch memory before the browser resolves its project selection', async () => {
-    await SearchPage({ searchParams: Promise.resolve({ q: 'telescope', mode: 'all' }) });
+    await SearchPage();
     expect(api.fetchSearchResults).not.toHaveBeenCalled();
     expect(api.fetchStats).toHaveBeenCalledOnce();
   });

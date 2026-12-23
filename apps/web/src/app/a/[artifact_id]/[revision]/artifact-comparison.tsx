@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { ArrowRight, RefreshCw } from '@/components/ui/icons';
 import { type ArtifactRevision, isVisibleTo } from '@/lib/api/artifacts';
 import type { AuthMeResponse } from '@/lib/api/auth';
 import { useArtifact } from '@/lib/hooks/artifacts';
@@ -14,7 +13,11 @@ export function ArtifactComparison({
 }) {
   const { snapshot } = useArtifact(current.artifact_id, current.revision - 1, me);
   if (snapshot.isPending || snapshot.fetchStatus !== 'idle') {
-    return <output aria-busy="true">Loading previous revision...</output>;
+    return (
+      <output className="block h-64 animate-pulse bg-sc-bg-elevated" aria-busy="true">
+        <span className="sr-only">Loading previous revision...</span>
+      </output>
+    );
   }
   if (
     snapshot.isError ||
@@ -22,13 +25,9 @@ export function ArtifactComparison({
     !isVisibleTo(snapshot.data, me.user.id)
   ) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <p className="text-sc-fg-secondary">Previous revision unavailable</p>
-        <Button
-          variant="secondary"
-          icon={<RefreshCw width={16} height={16} />}
-          onClick={() => snapshot.refetch()}
-        >
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-sc-bg-elevated px-6 py-6">
+        <p className="text-lg">Previous revision unavailable</p>
+        <Button variant="secondary" className="lowercase" onClick={() => snapshot.refetch()}>
           Try again
         </Button>
       </div>
@@ -113,55 +112,60 @@ function RevisionDiff({
   const changed = added + removed > 0;
 
   return (
-    <div className="space-y-4 text-sm">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 className="inline-flex items-center gap-2 font-semibold">
-          Revision {previous.revision}
-          <ArrowRight width={16} height={16} aria-hidden="true" />
-          <span className="sr-only">to revision </span>
-          {current.revision}
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <h2 className="text-title">
+          revision {previous.revision} to {current.revision}
         </h2>
         {changed && (
           <>
-            <span className="font-mono text-sc-green">+{added}</span>
-            <span className="font-mono text-sc-red">-{removed}</span>
-            <label className="inline-flex items-center gap-2 text-sc-fg-secondary sm:ml-auto">
+            <p className="flex gap-1 font-bold text-fill-ink tabular-nums">
+              <span className="bg-fill-green px-3 py-1">+{added}</span>
+              <span className="bg-fill-red px-3 py-1">-{removed}</span>
+            </p>
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-3 text-lg sm:ml-auto">
               <input
                 type="checkbox"
-                className="accent-sc-cyan"
+                className="size-5 accent-fill-magenta"
                 checked={changesOnly}
                 onChange={event => setChangesOnly(event.target.checked)}
               />
-              Changes only
+              <span className="lowercase">Changes only</span>
             </label>
           </>
         )}
       </div>
       {previous.title !== current.title && (
-        <p className="wrap-anywhere">
+        <p className="text-lg wrap-anywhere">
           Title <del className="text-sc-red">{previous.title}</del>{' '}
-          <ins className="text-sc-green">{current.title}</ins>
+          <ins className="font-semibold text-sc-green no-underline">{current.title}</ins>
         </p>
       )}
       {!changed ? (
-        <p className="text-sc-fg-secondary">No changes to the document text.</p>
+        <p className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">
+          No changes to the document text.
+        </p>
       ) : (
-        <div className="grid grid-cols-[auto_auto_auto_1fr] rounded-lg font-mono leading-6">
+        <div className="grid grid-cols-[auto_auto_auto_1fr] bg-sc-bg-elevated font-mono text-sm leading-7">
           {lines.map(({ before, after, text }, index) => {
             const sign = !before ? '+' : !after ? '-' : '';
             if (!sign && changesOnly) return null;
-            const tone =
+            const gutter = `px-2 text-right select-none ${
               sign === '+'
-                ? 'bg-fill-green text-fill-ink'
+                ? 'bg-fill-green font-bold text-fill-ink'
                 : sign === '-'
-                  ? 'bg-fill-red text-fill-ink'
-                  : 'text-sc-fg-secondary';
+                  ? 'bg-fill-red font-bold text-fill-ink'
+                  : 'text-sc-fg-muted'
+            }`;
             return (
-              <div key={index} className={`col-span-full grid grid-cols-subgrid py-0.5 ${tone}`}>
-                <span className="px-2 text-right text-sc-fg-muted select-none">{before}</span>
-                <span className="px-2 text-right text-sc-fg-muted select-none">{after}</span>
-                <span className="px-2 select-none">{sign}</span>
-                <span className="pr-2 whitespace-pre-wrap wrap-anywhere">{text}</span>
+              <div
+                key={index}
+                className={`col-span-full grid grid-cols-subgrid ${sign ? 'bg-sc-bg-highlight' : ''}`}
+              >
+                <span className={gutter}>{before}</span>
+                <span className={gutter}>{after}</span>
+                <span className={gutter}>{sign}</span>
+                <span className="px-4 whitespace-pre-wrap wrap-anywhere">{text}</span>
               </div>
             );
           })}

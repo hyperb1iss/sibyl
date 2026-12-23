@@ -1,5 +1,1 @@
-import { SearchSkeleton } from '@/components/suspense-boundary';
-
-export default function Loading() {
-  return <SearchSkeleton />;
-}
+export { SearchSkeleton as default } from '@/components/search/search-skeleton';
