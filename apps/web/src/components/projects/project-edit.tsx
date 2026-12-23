@@ -44,13 +44,14 @@ export function ProjectEdit({
 }) {
   const id = useId();
   const update = useUpdateEntity();
-  const before = {
+  // Changes are measured from here, not from what a teammate has saved since.
+  const [before] = useState({
     name: project.name,
     description: project.description === project.name ? '' : (project.description ?? ''),
     repo: (project.metadata.repository_url as string | undefined) ?? '',
     technologies: projectTechnologies(project).join(', '),
     features: wordList(project.metadata.features).join(', '),
-  };
+  });
   const [draft, setDraft] = useState(before);
   const field = (key: keyof typeof before) => ({
     id: `${id}-${key}`,
@@ -70,7 +71,10 @@ export function ProjectEdit({
     };
     const updates = {
       ...(changed('name') && draft.name.trim() && { name: draft.name.trim() }),
-      ...(changed('description') && { description: draft.description.trim() }),
+      // Without a description of its own a project holds its name there.
+      ...((changed('description') || (changed('name') && !before.description)) && {
+        description: draft.description.trim(),
+      }),
       ...(Object.keys(metadata).length > 0 && { metadata }),
     };
     if (Object.keys(updates).length > 0) {

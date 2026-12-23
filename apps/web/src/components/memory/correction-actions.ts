@@ -58,20 +58,29 @@ const REFUSALS: Record<string, string> = {
   replacement_source_self_reference: 'That is this same note. Name the other one.',
 };
 
+/** Whether an earlier correction can be taken back. A deleted note only says so in its metadata. */
+export function wasCorrected(state: unknown, flags: unknown): boolean {
+  return (state ?? 'active') !== 'active' || (Array.isArray(flags) && flags.length > 0);
+}
+
+export const COPY_IS_LEFT = 'Whoever saved it may still have a private copy in captures.';
+
 /** What a correction would do, one sentence per effect. */
-export function previewSentences(preview: MemoryCorrectionResponse): string[] {
+export function previewSentences(preview: MemoryCorrectionResponse, copied = false): string[] {
   if (!preview.allowed) {
     return [REFUSALS[preview.reason] ?? "You don't have the rights to change this note."];
   }
+  const comesBack = preview.recall_impact.excluded_from_recall === false;
   const alsoTouched = preview.affected_derived_ids.filter(id => id !== preview.source_id).length;
   return [
-    preview.recall_impact.excluded_from_recall === false
+    comesBack
       ? 'Agents can recall it again.'
       : 'Agents stop recalling it, and it stays out of anything written from memory.',
     alsoTouched > 0
-      ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
+      ? `So ${comesBack ? 'can' : alsoTouched === 1 ? 'does' : 'do'} the ${alsoTouched === 1 ? 'one thing' : `${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
-    preview.reversible ? 'You can bring it back later.' : "This can't be undone.",
+    copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
+    comesBack ? '' : preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
   ].filter(Boolean);
 }
 

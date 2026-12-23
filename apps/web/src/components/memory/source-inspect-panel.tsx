@@ -11,6 +11,7 @@ import type { MemorySourceInspectResponse } from '@/lib/api/memory';
 import { getEntityFill } from '@/lib/constants/entities';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useMemorySourceInspect } from '@/lib/hooks/memory';
+import { wasCorrected } from './correction-actions';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import { MemoryActivityFeed } from './memory-activity-feed';
 import {
@@ -253,7 +254,12 @@ export function SourceInspectPanel({
           </dl>
           <div>
             <SourceCorrectionDialog
-              source={source}
+              sourceId={source.id}
+              corrected={
+                wasCorrected(source.lifecycle.state, source.lifecycle.flags) ||
+                wasCorrected(source.metadata.lifecycle_state, source.metadata.lifecycle_flags)
+              }
+              copied={Boolean(source.metadata.projected_capture_id)}
               label={title || source.source_id}
               onApplied={() => void refetch()}
               className={ACTION}

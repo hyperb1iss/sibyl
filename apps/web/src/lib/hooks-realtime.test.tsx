@@ -95,6 +95,63 @@ describe('useRealtimeUpdates', () => {
     });
   });
 
+  it('keeps what an open import page knows when news of its progress arrives', async () => {
+    const queryClient = createTestQueryClient();
+    const key = queryKeys.memory.sourceImport('import-1');
+    // An open page holds the query, so it must not be collected.
+    queryClient.setQueryDefaults(key, { gcTime: Number.POSITIVE_INFINITY });
+    queryClient.setQueryData(key, {
+      import_id: 'import-1',
+      adapter_name: 'mbox',
+      source_identity: 'support.mbox',
+      status: 'running',
+      progress: { imported_count: 0 },
+      errors: [],
+    });
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+    render(<RealtimeHarness />, { queryClient });
+    await waitFor(() => {
+      expect(websocket.handlers.has('source_import_updated')).toBe(true);
+    });
+
+    // The server sends these fields and no others.
+    websocket.handlers.get('source_import_updated')?.({
+      import_id: 'import-1',
+      status: 'completed',
+      progress: { imported_count: 2 },
+      created_at: '2026-05-14T12:00:00Z',
+      updated_at: '2026-05-14T12:01:00Z',
+      completed_at: '2026-05-14T12:01:00Z',
+    });
+
+    expect(queryClient.getQueryData(key)).toMatchObject({
+      adapter_name: 'mbox',
+      source_identity: 'support.mbox',
+      status: 'completed',
+      progress: { imported_count: 2 },
+      errors: [],
+    });
+    // What was left out and what failed come with the full answer.
+    await vi.advanceTimersByTimeAsync(INVALIDATION_DEBOUNCE_MS);
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.memory.all });
+  });
+
+  it('leaves an import nobody has open to be read in full when somebody does', async () => {
+    const queryClient = createTestQueryClient();
+    render(<RealtimeHarness />, { queryClient });
+    await waitFor(() => {
+      expect(websocket.handlers.has('source_import_updated')).toBe(true);
+    });
+
+    websocket.handlers.get('source_import_updated')?.({
+      import_id: 'import-2',
+      status: 'running',
+      progress: { imported_count: 1 },
+    });
+
+    expect(queryClient.getQueryData(queryKeys.memory.sourceImport('import-2'))).toBeUndefined();
+  });
+
   it.each([
     ['note_created', { task_id: 'task_1', note_id: 'note_1' }],
     ['permission_changed', { user_id: 'user-1', change_type: 'org_member_added' }],

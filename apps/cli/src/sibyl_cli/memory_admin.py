@@ -259,8 +259,8 @@ def correct_memory(
     Actions: wrong, stale, duplicate, superseded and revise correct what a
     memory says; restore (or active, undo) reverses a correction; hide,
     mark_sensitive, redact and delete change who sees it. Redact and delete
-    withhold the text from everyone and ask first unless --yes is given. The
-    server keeps the stored text, so restore can bring it back.
+    hide the text and ask first unless --yes is given. The server keeps the
+    stored text, so restore can bring it back.
     """
     if action is None:
         mutation_inputs = (
@@ -307,8 +307,7 @@ def correct_memory(
     if normalized_action in HIDING_CORRECTIONS and not preview and not yes:
         if json_output:
             error(
-                f"--action {normalized_action} withholds the text from everyone; "
-                "pass --yes to apply it with --json"
+                f"--action {normalized_action} hides the text; pass --yes to apply it with --json"
             )
             raise typer.Exit(code=1)
         if not stdin_is_interactive():
@@ -407,7 +406,7 @@ def correct_memory(
                         normalized_action in HIDING_CORRECTIONS
                         and not yes
                         and not typer.confirm(
-                            f"Apply {normalized_action}? Nobody can read the text until it is restored."
+                            f"Apply {normalized_action}? The text stays hidden until it is restored."
                         )
                     ):
                         error("Correction not applied.")

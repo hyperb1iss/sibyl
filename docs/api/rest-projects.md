@@ -96,10 +96,11 @@ DELETE /api/entities/{project_id}
 
 Needs `project_maintainer`. Returns `204`.
 
-::: warning Its tasks and memories are deleted too
+::: warning Its tasks and epics are deleted too
 
-Deleting a project also deletes its tasks, epics, and memories, and there is no undo. To keep them,
-archive the project instead.
+Deleting a project also deletes its tasks and epics, and takes its memories out of the graph. There
+is no undo. The notes those memories were saved from stay, and `sibyl context` can still return
+them. To keep everything, archive the project instead.
 
 :::
 

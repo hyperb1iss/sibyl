@@ -1,3 +1,4 @@
+import type { Entity } from '@/lib/api/graph';
 import type { RawCaptureSummary } from '@/lib/api/memory';
 import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 
@@ -103,4 +104,10 @@ export function captureFill(
   return capture.content_redacted
     ? 'bg-fill-slate text-fill-paper'
     : getEntityFill(captureKind(capture));
+}
+
+/** The note a memory was saved from. Agents recall that too, so deleting a memory means deleting it. */
+export function noteBehind(memory: Entity | undefined): string | null {
+  const id = memory?.metadata?.raw_memory_id;
+  return typeof id === 'string' && id ? id : null;
 }

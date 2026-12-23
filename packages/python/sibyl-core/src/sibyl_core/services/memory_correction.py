@@ -84,9 +84,6 @@ _CORRECTION_RECALL_EXCLUDED_STATES = frozenset(
 _CORRECTION_RECALL_EXCLUDED_FLAGS = frozenset(flag.value for flag in MemoryLifecycleFlag)
 
 
-_CORRECTION_IRREVERSIBLE_ACTIONS = frozenset({"delete", "redact"})
-
-
 # What a retirement writes into a memory's metadata, and restoring it takes out.
 _RETIREMENT_METADATA_KEYS = (
     *RECALL_EXCLUDED_METADATA_KEYS,
@@ -573,7 +570,7 @@ async def _preview_loaded_memory_correction(
         target_lifecycle_flags=target_lifecycle_flags,
         affected_source_ids=affected_source_ids,
         affected_derived_ids=affected_derived_ids,
-        reversible=normalized_action not in _CORRECTION_IRREVERSIBLE_ACTIONS,
+        reversible=True,
         recall_impact=recall_impact,
         synthesis_impact=synthesis_impact,
         audit_action=_correction_audit_action(normalized_action),

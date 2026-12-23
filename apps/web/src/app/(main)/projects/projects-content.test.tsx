@@ -284,7 +284,7 @@ describe('ProjectsContent', () => {
     await user.click(screen.getByRole('button', { name: 'delete it' }));
 
     expect(screen.getByRole('dialog')).toHaveTextContent(
-      "Its two tasks, epics and memories are deleted with it. This can't be undone. To keep them, archive the project instead."
+      "Its two tasks, epics and memories leave the graph with it, and that can't be undone. The notes its memories were saved from stay, and agents can still recall those. To keep everything, archive the project instead."
     );
   });
 

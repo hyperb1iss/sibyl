@@ -1,21 +1,30 @@
 import Link from 'next/link';
 import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelativeTime } from '@/components/net/net-primitives';
+import { isNotFound } from '@/lib/api/errors';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { RawCapture } from '@/lib/api/memory';
 import { formatDateTime } from '@/lib/constants/formatting';
+import { useEntity } from '@/lib/hooks/graph';
+import { useOrgRole } from '@/lib/permissions';
+import { wasCorrected } from './correction-actions';
 import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
   captureFill,
   captureLabel,
   captureTitle,
+  noteBehind,
   readersOf,
   textAfterTitle,
   utcTime,
 } from './memory-words';
+import { SourceCorrectionDialog } from './source-correction-dialog';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate';
+
+const RAW_NOTE = 'raw_memory';
 
 const STATE_WORDS: Record<string, string> = {
   archived: 'archived',
@@ -45,6 +54,17 @@ export function CaptureArticle({
   const state = STATE_WORDS[capture.review_state];
   const outcome = capture.metadata.autonomy_outcome;
   const automation = typeof outcome === 'string' ? AUTOMATION[outcome] : undefined;
+  // This is often a copy that only its writer sees. While its memory exists,
+  // correct the note the memory names, because that is what agents recall. A
+  // memory without one is the thing to delete, and its own page does that.
+  const { metadata, content_redacted: hidden } = capture;
+  const memoryId = capture.entity_type === RAW_NOTE ? null : capture.entity_id;
+  const { data, error, refetch } = useEntity(memoryId ?? '');
+  const gone = !memoryId || isNotFound(error);
+  const memory = gone ? undefined : data;
+  const note = gone || hidden ? capture.id : memory && noteBehind(memory);
+  const role = useOrgRole();
+  const mayInspect = role === 'owner' || role === 'admin';
 
   return (
     <article className="flex min-h-full flex-col gap-1">
@@ -82,15 +102,41 @@ export function CaptureArticle({
         </dl>
         {automation && <p className="text-lg font-semibold">{automation}</p>}
         <div className="flex flex-wrap gap-1">
-          {capture.entity_id && !capture.content_redacted && (
+          {capture.entity_id && !hidden && !isNotFound(error) && (
             <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
               open the memory it became
             </Link>
           )}
-          <Link href={`/memory/sources/${encodeURIComponent(capture.id)}`} className={ACTION}>
-            {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
-          </Link>
+          {note && (
+            <SourceCorrectionDialog
+              key={note}
+              sourceId={note}
+              corrected={
+                note === capture.id &&
+                wasCorrected(metadata.lifecycle_state, metadata.lifecycle_flags)
+              }
+              copied={note !== capture.id || Boolean(metadata.projected_capture_id)}
+              label={captureTitle(capture)}
+              className={ACTION}
+            />
+          )}
+          {mayInspect && (
+            <Link
+              href={`/memory/sources/${encodeURIComponent(note ?? capture.id)}`}
+              className={ACTION}
+            >
+              {hidden ? 'see what happened' : 'its history'}
+            </Link>
+          )}
         </div>
+        {error && !gone && !memory && (
+          <div role="alert" className="text-lg font-semibold">
+            <p>The memory it became didn't load. {failureReason(error)}</p>
+            <button type="button" onClick={() => void refetch()} className={`${ACTION} mt-3`}>
+              try again
+            </button>
+          </div>
+        )}
       </div>
       {text && (
         <p

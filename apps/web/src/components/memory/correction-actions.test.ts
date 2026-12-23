@@ -28,7 +28,7 @@ describe('previewSentences', () => {
     ).toEqual([
       'Agents stop recalling it, and it stays out of anything written from memory.',
       'So do the 2 things made from it.',
-      'You can bring it back later.',
+      'It can be brought back later.',
     ]);
   });
 
@@ -38,10 +38,26 @@ describe('previewSentences', () => {
     );
   });
 
+  it('says whose copy is left when the words are meant to go', () => {
+    const copy = 'Whoever saved it may still have a private copy in captures.';
+    const words = (action: string, copied: boolean) =>
+      previewSentences({ ...preview, action }, copied);
+
+    expect(words('delete', true)).toContain(copy);
+    expect(words('redact', true)).toContain(copy);
+    expect(words('hide', true)).not.toContain(copy);
+    expect(words('restore', true)).not.toContain(copy);
+    expect(words('delete', false)).not.toContain(copy);
+  });
+
   it('says what a restore gives back', () => {
     expect(
-      previewSentences({ ...preview, recall_impact: { excluded_from_recall: false } })[0]
-    ).toBe('Agents can recall it again.');
+      previewSentences({
+        ...preview,
+        recall_impact: { excluded_from_recall: false },
+        affected_derived_ids: ['raw-1', 'pattern_1'],
+      })
+    ).toEqual(['Agents can recall it again.', 'So can the one thing made from it.']);
   });
 
   it('explains a refusal, and never repeats a code it does not know', () => {

@@ -105,6 +105,12 @@ export interface NetMessagePostedPayload {
   message_id: string;
 }
 
+/** How far an import has got. What it reads and what went wrong come with the full status. */
+export type SourceImportEventPayload = Pick<
+  SourceImportStatusResponse,
+  'import_id' | 'status' | 'progress' | 'created_at' | 'updated_at' | 'completed_at'
+>;
+
 export interface WebSocketErrorPayload {
   message: string;
 }
@@ -135,7 +141,7 @@ export interface WebSocketEventPayloadMap {
   backup_failed: BackupEventPayload;
   graph_updated: GraphUpdatedPayload;
   question_answered: Record<string, unknown>;
-  source_import_updated: SourceImportStatusResponse;
+  source_import_updated: SourceImportEventPayload;
   raw_capture_changed: RawCaptureChangedPayload;
   net_message_posted: NetMessagePostedPayload;
   pong: Record<string, unknown>;

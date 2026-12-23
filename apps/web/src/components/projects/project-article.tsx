@@ -212,7 +212,8 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
         title={`Delete ${project.name}?`}
         description={
           `${stats.total > 0 ? `Its ${countOf(stats.total, 'task')}` : 'Its tasks'}, epics and memories ` +
-          "are deleted with it. This can't be undone. To keep them, archive the project instead."
+          "leave the graph with it, and that can't be undone. The notes its memories were saved from " +
+          'stay, and agents can still recall those. To keep everything, archive the project instead.'
         }
         confirmLabel="Delete"
         loading={remove.isPending}

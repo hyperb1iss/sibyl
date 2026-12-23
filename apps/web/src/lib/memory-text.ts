@@ -11,6 +11,34 @@ export function descriptionRepeatsContent(
   return body === preview || body.startsWith(preview);
 }
 
+export interface EntityWords {
+  name: string;
+  summary: string;
+  content: string;
+}
+
+/**
+ * The fields a form changed. Sending only those leaves alone what somebody
+ * else saved while the form was open. One text kept in both fields is written
+ * to both, so the old words are left in neither. Something with no text of its
+ * own holds its title there, and a new title takes that along. The whole text
+ * goes with a new summary, because the server copies a task's summary over it
+ * when the summary comes alone.
+ */
+export function editedWords(before: EntityWords, after: EntityWords, oneText: boolean) {
+  const { content } = after;
+  const renamed = after.name !== before.name;
+  const rewritten = content !== before.content || (renamed && !before.content);
+  const resummed = !oneText && after.summary !== before.summary;
+  return {
+    ...(renamed && { name: after.name }),
+    ...(oneText
+      ? rewritten && { description: content }
+      : resummed && { description: after.summary }),
+    ...((rewritten || resummed) && { content }),
+  };
+}
+
 export interface MemoryText {
   /** Short enough to set large on the memory's own color. */
   lead: string | null;

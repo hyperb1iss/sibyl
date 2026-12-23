@@ -90,11 +90,12 @@ the first; both would keep coming back.
 | Saved twice                | `sibyl correct <id> --action duplicate --duplicate-of <id> --reason "<why>"` |
 | Right, but badly worded    | `sibyl correct <id> --action revise --content-file new.md --reason "<why>"`  |
 | Marked by mistake          | `sibyl correct <id> --action restore --reason "<why>"`                       |
-| Not for anyone to read     | `sibyl correct <id> --action delete --reason "<why>" --yes`                  |
+| Should not be recalled     | `sibyl correct <id> --action delete --reason "<why>" --yes`                  |
 
 - `--preview` shows what would change. Correcting a memory also retires the entries made from it.
-- `delete` and `redact` hide the text from everyone, but the server keeps it and `restore` brings it
-  back. If a password or key was saved, change it as well.
+- `delete` and `redact` hide the text, but the server keeps it and `restore` brings it back. Whoever
+  saved it may still have a private copy in the web app's captures. If a password or key was saved,
+  change it as well.
 - Before you revise, run `sibyl correct <id>` and pass the revision it prints as
   `--expected-revision <n>`, so you cannot overwrite someone's newer correction. The `rev=` in
   `context` output belongs to the graph entry and is a different number.

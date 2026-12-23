@@ -127,8 +127,8 @@ Add `--action` and `--reason` to change it:
 | `revise`         | The text needs fixing. Give the new text with `--content`, a file or stdin |
 | `hide`           | It is noise in recall                                                      |
 | `mark_sensitive` | It should stay out of recall because of what it contains                   |
-| `redact`         | Nobody should be able to read the text                                     |
-| `delete`         | It should leave recall and nobody should be able to read it                |
+| `redact`         | The text should be hidden                                                  |
+| `delete`         | It should leave recall, and its text should be hidden                      |
 | `restore`        | It belongs in recall after all. This does not undo a `revise`              |
 
 `redact` and `delete` ask first. Pass `--yes` with `--json` or without a terminal.
@@ -136,8 +136,9 @@ Add `--action` and `--reason` to change it:
 ::: warning The server keeps the text
 
 `redact` and `delete` hide the text from recall and from `sibyl show`, and `restore` brings it back.
-The organization's owner can still read it with `sibyl debug query`. If a memory holds a password or
-a key, change that password or key.
+Whoever saved the memory with the CLI has a private copy, which they can delete in the web app under
+[captures](../guide/web-app.md#correct-a-memory). The organization's owner can still read the text
+with `sibyl debug query`. If a memory holds a password or a key, change that password or key.
 
 :::
 

@@ -24,4 +24,14 @@ describe('invalidateByEntityType', () => {
     expect(refreshed('project', { deleted: true })).toEqual(expect.arrayContaining(held));
     for (const key of held) expect(refreshed('project')).not.toContainEqual(key);
   });
+
+  it.each(['project', 'task', 'epic', 'source', 'decision'])(
+    'refreshes an open %s, which reads the entity itself',
+    type => {
+      const covered = refreshed(type).some(key =>
+        queryKeys.entities.detail('x').every((part, i) => i >= key.length || part === key[i])
+      );
+      expect(covered).toBe(true);
+    }
+  );
 });

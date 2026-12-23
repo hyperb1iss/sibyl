@@ -11,16 +11,16 @@ import { useSetupStatus } from '@/lib/hooks';
 /**
  * Setup page - shown for fresh installs before any users exist.
  *
- * Checks setup status and either shows the wizard or redirects to login.
+ * Checks setup status and either shows the wizard or goes home, which asks
+ * anyone who isn't signed in to sign in.
  */
 export default function SetupPage() {
   const router = useRouter();
   const { data: status, isLoading, error } = useSetupStatus({ validateKeys: true });
 
-  // Redirect to login if setup is not needed
   useEffect(() => {
     if ((status && !status.needs_setup) || isSetupAlreadyInitializedError(error)) {
-      router.replace('/login');
+      router.replace('/');
     }
   }, [status, error, router]);
 
@@ -44,7 +44,7 @@ export default function SetupPage() {
   if (isLoading || !status?.needs_setup) {
     return (
       <EntryFrame lit={0}>
-        <EntrySkeleton label={isLoading ? 'Checking the server' : 'Opening sign-in'} />
+        <EntrySkeleton label={isLoading ? 'Checking the server' : 'Opening Sibyl'} />
       </EntryFrame>
     );
   }

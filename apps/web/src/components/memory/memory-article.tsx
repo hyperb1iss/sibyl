@@ -10,7 +10,10 @@ import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks';
-import { descriptionRepeatsContent, memoryText } from '@/lib/memory-text';
+import { descriptionRepeatsContent, editedWords, memoryText } from '@/lib/memory-text';
+import { COPY_IS_LEFT } from './correction-actions';
+import { noteBehind } from './memory-words';
+import { SourceCorrectionDialog } from './source-correction-dialog';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
@@ -22,38 +25,47 @@ function Edit({
   memory,
   onDone,
   onDelete,
+  onCorrected,
 }: {
   memory: Entity;
   onDone: () => void;
   onDelete: () => void;
+  onCorrected: () => void;
 }) {
   const id = useId();
+  const note = noteBehind(memory);
   const update = useUpdateEntity();
   const nameRef = useRef<HTMLInputElement>(null);
   // The button that opened this form is gone, so the keyboard goes where the work is.
   useEffect(() => nameRef.current?.focus(), []);
-  // A memory often holds one text in both fields. Then there is one thing to
-  // fix, and saving it must not leave the old words behind in the other.
-  const oneText =
-    !memory.description?.trim() ||
-    !memory.content?.trim() ||
-    descriptionRepeatsContent(memory.description, memory.content);
-  const [name, setName] = useState(memory.name);
-  const [summary, setSummary] = useState(memory.description ?? '');
-  const [content, setContent] = useState(memory.content || memory.description || '');
+  const [before] = useState({
+    name: memory.name,
+    summary: memory.description ?? '',
+    content: memory.content || memory.description || '',
+    // A memory often holds one text in both fields, and then there is one thing to fix.
+    oneText:
+      !memory.description?.trim() ||
+      !memory.content?.trim() ||
+      descriptionRepeatsContent(memory.description, memory.content),
+  });
+  const { oneText } = before;
+  const [name, setName] = useState(before.name);
+  const [summary, setSummary] = useState(before.summary);
+  const [content, setContent] = useState(before.content);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    try {
-      await update.mutateAsync({
-        id: memory.id,
-        updates: { name: name.trim(), description: oneText ? content : summary, content },
-      });
-      toast.success('Fixed');
-      onDone();
-    } catch {
-      toast.error("That didn't save. Try again.");
+    const updates = editedWords(before, { name: name.trim(), summary, content }, oneText);
+    if (Object.keys(updates).length > 0) {
+      try {
+        await update.mutateAsync({ id: memory.id, updates });
+        toast.success('Fixed');
+      } catch {
+        toast.error("That didn't save. Try again.");
+        return;
+      }
     }
+    onDone();
   };
 
   return (
@@ -91,6 +103,12 @@ function Edit({
           className={`${FIELD} mt-1.5 flex-1 text-lg font-normal`}
         />
       </label>
+      {note && (
+        <p className="font-semibold">
+          Agents can still recall the words it was saved with. If those were wrong, delete it and
+          save it again.
+        </p>
+      )}
       <div className="flex flex-wrap gap-1">
         <button type="submit" disabled={update.isPending} className={ACTION}>
           {update.isPending ? 'saving…' : 'save'}
@@ -98,9 +116,20 @@ function Edit({
         <button type="button" onClick={onDone} className={ACTION}>
           cancel
         </button>
-        <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
-          delete this memory
-        </button>
+        {note ? (
+          <SourceCorrectionDialog
+            sourceId={note}
+            copied
+            label={memory.name}
+            trigger="delete or hide it"
+            onApplied={onCorrected}
+            className={`${ACTION} ml-auto`}
+          />
+        ) : (
+          <button type="button" onClick={onDelete} className={`${ACTION} ml-auto`}>
+            delete this memory
+          </button>
+        )}
       </div>
     </form>
   );
@@ -171,6 +200,7 @@ export function MemoryArticle({
               editButton.current?.focus();
             }}
             onDelete={() => setConfirming(true)}
+            onCorrected={onDeleted}
           />
         ) : (
           <>
@@ -240,7 +270,7 @@ export function MemoryArticle({
         open={confirming}
         onOpenChange={setConfirming}
         title="Delete this memory?"
-        description="Every agent on the team forgets it. This can't be undone."
+        description={`Every agent on the team forgets it, and that can't be undone. ${COPY_IS_LEFT}`}
         confirmLabel="Delete"
         variant="danger"
         loading={remove.isPending}

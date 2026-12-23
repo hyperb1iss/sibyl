@@ -101,11 +101,13 @@ recalls and which agents have read memory.
 
 ### Correct a Memory
 
-To change a memory's words, open it and choose **fix this memory**.
+To change a memory's words, open it and choose **fix this memory**. For a memory saved with
+`sibyl remember`, agents can still recall the note it was saved from, with the old words. If those
+were wrong, delete the memory and save it again.
 
-To take it out of use, open its capture, choose **correct or hide it**, and pick what is the matter.
-Sibyl first shows what the change will affect. Every choice except **bring it back** stops the
-memory from being recalled.
+To take it out of use, choose **fix this memory**, then **delete or hide it**, and pick what is the
+matter. Sibyl first shows what the change will affect. Every choice except **bring it back** stops
+the memory from being recalled. **correct or hide it** on a capture does the same.
 
 | Choose                   | When                                         |
 | ------------------------ | -------------------------------------------- |
@@ -115,18 +117,29 @@ memory from being recalled.
 | another note replaces it | Something newer should be found instead      |
 | it's sensitive           | It should not be shown                       |
 | hide it from agents      | It is true, but gets in the way              |
-| black out the words      | Nobody should be able to read its text       |
+| black out the words      | Its text should be hidden                    |
 | delete it                | It should be gone from recall, text included |
 | bring it back            | You want to take back an earlier correction  |
 
+A memory you saved in the web app has only one choice: **delete this memory**. That cannot be
+undone.
+
+**bring it back** appears on a note that was corrected before. Owners and admins find the note under
+**activity**. Anyone who may correct it can run `sibyl correct <id> --action restore`.
+
+`sibyl correct` makes the same corrections on the [command line](../cli/memory.md).
+
 ::: warning Blacking out and deleting hide the text, and the server keeps it
 
-That is how a memory can be brought back. If a memory holds a password or a key, change that
-password or key.
+That is how a memory can be brought back. Whoever saved the memory may also have a private copy
+under **captures**. To hide those words too, they open the capture and choose **correct or hide it**
+once more. If a memory holds a password or a key, change that password or key.
 
 :::
 
-`sibyl correct` makes the same corrections on the [command line](../cli/memory.md).
+Deleting a project takes its tasks, epics and memories out of the graph. The notes those memories
+were saved from stay, and agents can still recall them. Delete the ones you do not want kept before
+you delete the project.
 
 ## Search
 
