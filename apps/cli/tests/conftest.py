@@ -71,6 +71,13 @@ class FakeDocker:
         # The settings key file inside the API container, as `docker cp` sends it.
         self.key_archive: bytes | None = None
         self.key_error = b"Error: Could not find the file in container"
+        # The backups folder in a container without the files volume, sent the
+        # same way, and what reached that volume.
+        self.backups: bytes | None = None
+        self.backups_error = b"Error: Could not find the file in container"
+        self.stored: list[bytes] = []
+        # The paths each container has a volume or a host folder on.
+        self.mounts: dict[str, list[str]] = {}
         self.answers = True
 
     def run(self, compose_file: Path) -> None:
@@ -79,6 +86,8 @@ class FakeDocker:
             if service != "surreal-init":
                 name = f"sibyl-{service}"
                 self.environment[f"id-{name}"] = self._environment(compose_file, spec)
+                volumes = [str(volume) for volume in spec.get("volumes") or []]
+                self.mounts[f"id-{name}"] = [volume.split(":")[1] for volume in volumes]
                 self.containers.append((compose_file, service, str(spec.get("image")), name))
 
     @staticmethod
@@ -106,10 +115,18 @@ class FakeDocker:
                 for file, service, image, name in self.containers
             )
         elif cmd[1] == "inspect":
-            answers = self.environment if "Env" in cmd[3] else self.created_from
-            stdout = answers.get(cmd[-1], "")
+            if "Mounts" in cmd[3]:
+                stdout = "\n".join(self.mounts.get(cmd[-1], []))
+            else:
+                answers = self.environment if "Env" in cmd[3] else self.created_from
+                stdout = answers.get(cmd[-1], "")
         elif cmd[1] == "volume":
             code = 0 if cmd[-1] in self.volumes else 1
+        elif cmd[1] == "cp" and cmd[2].endswith("/backups"):
+            if self.backups is not None:
+                kwargs["stdout"].write(self.backups)
+            code = 1 if self.backups is None else 0
+            return subprocess.CompletedProcess(cmd, code, None, self.backups_error)
         elif cmd[1] == "cp":
             code = 1 if self.key_archive is None else 0
             return subprocess.CompletedProcess(cmd, code, self.key_archive or b"", self.key_error)
@@ -122,6 +139,10 @@ class FakeDocker:
                 return subprocess.CompletedProcess(cmd, 0, stdout, "")
             self.calls.append(name)
             self.files.append(compose_file)
+            if cmd[6] == "run":
+                self.calls[-1] = name = "run"
+                self.stored.append(kwargs["stdin"].read())
+                stderr = b"tar: no space left on device"
             code = 1 if name in self.fail else 0
             if code == 0 and name == "up -d":
                 self.run(compose_file)

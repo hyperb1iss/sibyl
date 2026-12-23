@@ -196,6 +196,12 @@ def created_image_tag(container_id: str) -> str | None:
     return tag_of(_inspect(container_id, "{{.Config.Image}}"))
 
 
+def mount_targets(container_id: str) -> list[str]:
+    """The paths inside a container that a volume or a host folder provides."""
+    found = _inspect(container_id, "{{range .Mounts}}{{println .Destination}}{{end}}")
+    return found.splitlines() if found else []
+
+
 def was_given(container_id: str, variable: str) -> bool:
     """Whether a container was created with a value for this environment variable."""
     environment = _inspect(container_id, "{{range .Config.Env}}{{println .}}{{end}}") or ""
