@@ -78,9 +78,13 @@ describe('TeamsPage', () => {
   it('keeps the invite email field usable and enables invite after typing', async () => {
     const { user } = render(<TeamsPage />);
 
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'one person in Alice Example.' })
+    ).toBeInTheDocument();
+
     const emailInput = screen.getByRole('textbox', { name: 'Invite email for Alice Example' });
     const roleSelect = screen.getByRole('combobox', { name: 'Invite role' });
-    const inviteButton = screen.getByRole('button', { name: 'Invite' });
+    const inviteButton = screen.getByRole('button', { name: 'invite' });
     const inviteForm = emailInput.closest('form');
 
     expect(inviteForm).toHaveClass('grid');
@@ -105,5 +109,24 @@ describe('TeamsPage', () => {
       email: 'teammate@example.com',
       role: 'admin',
     });
+    expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveValue(
+      `${window.location.origin}/login?invite=invite-1`
+    );
+  });
+
+  it('lets a plain member see the team without changing it', () => {
+    hooks.useOrgs.mockReturnValue({
+      data: {
+        orgs: [{ id: 'org-1', slug: 'acme', name: 'Acme', is_personal: false, role: 'member' }],
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    render(<TeamsPage />);
+
+    expect(screen.getByText('Alice Example (you)')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove|invite/ })).not.toBeInTheDocument();
   });
 });

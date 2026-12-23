@@ -1,389 +1,101 @@
 'use client';
 
-import { toast } from 'sonner';
-import { SettingsPageHeader, SettingsSectionSkeleton } from '@/components/settings/primitives';
-import { StatusBadge } from '@/components/ui/badge';
+import type { ReactNode } from 'react';
+import { kindCounts } from '@/components/settings/kind-counts';
+import { Performance } from '@/components/settings/performance';
+import { SettingsPageSkeleton, SettingsSection } from '@/components/settings/primitives';
+import { Upkeep } from '@/components/settings/upkeep';
 import { Button } from '@/components/ui/button';
-import {
-  Activity,
-  Archive,
-  Clock,
-  Database,
-  Layers,
-  LightBulb,
-  Network,
-  RefreshDouble,
-} from '@/components/ui/icons';
-import { Spinner } from '@/components/ui/spinner';
-import type { BackgroundJobSummary } from '@/lib/api';
-import { formatDateTime, formatDistanceToNow } from '@/lib/constants/formatting';
-import { useHealth, useJobs, useRunMaintenanceJob, useStats } from '@/lib/hooks';
+import type { HealthResponse } from '@/lib/api';
+import { getEntityFill } from '@/lib/constants/entities';
+import { useHealth, useStats } from '@/lib/hooks';
 
-function formatUptime(seconds: number): string {
+function uptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0) parts.push(`${minutes}m`);
-  if (parts.length === 0) parts.push(`${seconds}s`);
-
-  return parts.join(' ');
+  const parts = [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`];
+  return parts.filter(Boolean).join(' ') || 'less than a minute';
 }
 
-function StatCard({
-  label,
-  value,
-  icon,
+function headline(health: HealthResponse): string {
+  if (!health.graph_connected) return "Sibyl can't reach its memory.";
+  if (health.status === 'healthy' && health.errors.length === 0) return "everything's working.";
+  return health.status === 'unknown' ? 'still checking.' : "something's wrong.";
+}
+
+const FILLS = { good: 'bg-fill-green', unsure: 'bg-fill-yellow', bad: 'bg-fill-red' };
+
+/** The whole answer as one block of color. */
+function Verdict({
+  tone,
+  title,
+  children,
 }: {
-  label: string;
-  value: string | number;
-  icon: React.ReactNode;
+  tone: keyof typeof FILLS;
+  title: string;
+  children?: ReactNode;
 }) {
   return (
-    <div className="bg-sc-bg-highlight rounded-lg p-4">
-      <div className="flex items-center gap-2 text-sc-fg-muted mb-2">
-        {icon}
-        <span className="text-xs font-medium">{label}</span>
-      </div>
-      <p className="text-2xl font-semibold text-sc-fg-primary">{value}</p>
-    </div>
+    <header className={`px-7 py-8 text-fill-ink sm:px-9 sm:py-10 ${FILLS[tone]}`}>
+      <h1 className="text-display">{title}</h1>
+      {children && <div className="mt-5 text-xl font-medium wrap-anywhere">{children}</div>}
+    </header>
   );
 }
 
-function maintenanceStatus(
-  status: BackgroundJobSummary['status']
-): 'healthy' | 'running' | 'warning' | 'unknown' {
-  if (status === 'complete') return 'healthy';
-  if (status === 'queued' || status === 'in_progress') return 'running';
-  if (status === 'deferred') return 'warning';
-  return 'unknown';
-}
+export default function SystemPage() {
+  const { data: health, isLoading, error, refetch } = useHealth();
+  const { data: stats } = useStats();
 
-function maintenanceLabel(fn: BackgroundJobSummary['function']): string {
-  return fn === 'priority_decay' ? 'Forgetting Sweep' : 'Reflection Dream';
-}
+  if (isLoading) return <SettingsPageSkeleton rows={4} />;
 
-function maintenanceTimestamp(job: BackgroundJobSummary): string | null {
-  return job.finish_time ?? job.start_time ?? job.enqueue_time;
-}
-
-export default function SystemStatusPage() {
-  const {
-    data: health,
-    isLoading: healthLoading,
-    error: healthError,
-    refetch: refetchHealth,
-  } = useHealth();
-  const { data: stats, isLoading: statsLoading } = useStats();
-  const { data: jobsData, isLoading: jobsLoading } = useJobs({ limit: 25 });
-  const runMaintenance = useRunMaintenanceJob();
-
-  const maintenanceJobs = (jobsData?.jobs ?? []).filter(
-    job => job.function === 'priority_decay' || job.function === 'run_reflection_dream_cycle'
-  );
-  const latestForgetting = maintenanceJobs.find(job => job.function === 'priority_decay');
-  const latestReflection = maintenanceJobs.find(
-    job => job.function === 'run_reflection_dream_cycle'
-  );
-
-  const isLoading = healthLoading || statsLoading;
-
-  async function handleRun(action: 'forget' | 'reflect') {
-    try {
-      const response = await runMaintenance.mutateAsync({ action });
-      toast.success(response.message);
-    } catch {
-      toast.error(
-        action === 'reflect'
-          ? 'Failed to queue reflection dream cycle'
-          : 'Failed to queue forgetting sweep'
-      );
-    }
-  }
-
-  if (isLoading) {
+  if (error || !health) {
     return (
-      <div className="space-y-6">
-        <SettingsPageHeader
-          icon={Activity}
-          iconColor="text-sc-cyan"
-          title="System"
-          description="Real-time health and diagnostics."
-        />
-        <SettingsSectionSkeleton rows={4} rowHeight={64} showHeader={false} />
-        <SettingsSectionSkeleton rows={2} rowHeight={56} />
-        <SettingsSectionSkeleton rows={2} rowHeight={72} />
-      </div>
+      <Verdict tone="bad" title="no answer from the server.">
+        <Button variant="secondary" onClick={() => refetch()}>
+          try again
+        </Button>
+      </Verdict>
     );
   }
 
-  if (healthError) {
-    return (
-      <div className="space-y-6">
-        <SettingsPageHeader
-          icon={Activity}
-          iconColor="text-sc-red"
-          title="System"
-          description="Real-time health and diagnostics."
-          actions={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => refetchHealth()}
-              icon={<RefreshDouble width={14} height={14} />}
-            >
-              Retry
-            </Button>
-          }
-        />
-        <div className="rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
-          Failed to load system status. The server may be unavailable.
-        </div>
-      </div>
-    );
-  }
+  const title = headline(health);
+  const good = health.status === 'healthy' && health.graph_connected && health.errors.length === 0;
+  const kinds = kindCounts(stats?.entity_counts ?? {});
 
   return (
-    <div className="space-y-6">
-      <SettingsPageHeader
-        icon={Activity}
-        iconColor="text-sc-cyan"
-        title="System"
-        description="Real-time health and diagnostics for the Sibyl server and its services."
-        actions={<StatusBadge status={health?.status ?? 'unknown'} variant="chip" />}
-      />
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard
-          label="Uptime"
-          value={formatUptime(health?.uptime_seconds || 0)}
-          icon={<Clock width={14} height={14} />}
-        />
-        <StatCard
-          label="Total Entities"
-          value={stats?.total_entities?.toLocaleString() || 0}
-          icon={<Database width={14} height={14} />}
-        />
-        <StatCard
-          label="Server"
-          value={health?.server_name || 'sibyl'}
-          icon={<Activity width={14} height={14} />}
-        />
-        <StatCard
-          label="Graph Status"
-          value={health?.graph_connected ? 'Connected' : 'Disconnected'}
-          icon={<Network width={14} height={14} />}
-        />
-      </div>
-
-      <div className="bg-sc-bg-elevated rounded-lg p-6">
-        <h3 className="font-semibold text-sc-fg-primary mb-4">Connections</h3>
-        <div className="space-y-3">
-          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
-            <div className="flex items-center gap-3">
-              <Network width={18} height={18} className="text-sc-coral" />
-              <div>
-                <p className="text-sm font-medium text-sc-fg-primary">Knowledge Graph</p>
-                <p className="text-xs text-sc-fg-muted">Graph runtime and retrieval</p>
-              </div>
-            </div>
-            <StatusBadge
-              status={health?.graph_connected ?? false}
-              label={health?.graph_connected ? 'Connected' : 'Disconnected'}
-              variant="chip"
-            />
-          </div>
-
-          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
-            <div className="flex items-center gap-3">
-              <Database width={18} height={18} className="text-sc-violet" />
-              <div>
-                <p className="text-sm font-medium text-sc-fg-primary">Storage Runtime</p>
-                <p className="text-xs text-sc-fg-muted">Auth, content, and services</p>
-              </div>
-            </div>
-            <StatusBadge
-              status={health?.status === 'healthy'}
-              label={health?.status === 'healthy' ? 'Connected' : 'Error'}
-              variant="chip"
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-sc-bg-elevated rounded-lg p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Layers width={18} height={18} className="text-sc-cyan" />
-              <h3 className="font-semibold text-sc-fg-primary">Memory Maintenance</h3>
-            </div>
-            <p className="text-sm text-sc-fg-muted max-w-2xl">
-              Trigger forgetting sweeps and automatic reflection dry-runs for the current
-              organization, then review the most recent maintenance activity below.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Button
-              variant="secondary"
-              loading={runMaintenance.isPending}
-              icon={<LightBulb width={16} height={16} />}
-              onClick={() => handleRun('reflect')}
-            >
-              Queue Reflection Dream (dry-run)
-            </Button>
-            <Button
-              variant="secondary"
-              loading={runMaintenance.isPending}
-              icon={<Archive width={16} height={16} />}
-              onClick={() => handleRun('forget')}
-            >
-              Run Forgetting Sweep
-            </Button>
-          </div>
-        </div>
-
-        <div className="grid gap-4 mt-6 md:grid-cols-2">
-          {[
-            {
-              title: 'Latest Reflection Dream',
-              icon: <LightBulb width={16} height={16} className="text-sc-violet" />,
-              job: latestReflection,
-              empty: 'No reflection dream run recorded yet.',
-            },
-            {
-              title: 'Latest Forgetting Sweep',
-              icon: <Archive width={16} height={16} className="text-sc-coral" />,
-              job: latestForgetting,
-              empty: 'No forgetting sweep recorded yet.',
-            },
-          ].map(section => (
-            <div key={section.title} className="rounded-lg bg-sc-bg-highlight p-4">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2">
-                  {section.icon}
-                  <h4 className="text-sm font-medium text-sc-fg-primary">{section.title}</h4>
-                </div>
-                <StatusBadge
-                  status={section.job ? maintenanceStatus(section.job.status) : 'unknown'}
-                  label={section.job ? maintenanceLabel(section.job.function) : 'Idle'}
-                  variant="chip"
-                />
-              </div>
-              {section.job ? (
-                <div className="space-y-1 text-sm">
-                  <p className="text-sc-fg-secondary">
-                    {section.job.error
-                      ? section.job.error
-                      : `Status: ${section.job.status.replace('_', ' ')}`}
-                  </p>
-                  {maintenanceTimestamp(section.job) && (
-                    <p className="text-sc-fg-muted">
-                      {formatDistanceToNow(maintenanceTimestamp(section.job) as string)}
-                      {' · '}
-                      {formatDateTime(maintenanceTimestamp(section.job) as string)}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <p className="text-sm text-sc-fg-muted">{section.empty}</p>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-6">
-          <h4 className="text-sm font-medium text-sc-fg-primary mb-3">Recent Activity</h4>
-          {jobsLoading && maintenanceJobs.length === 0 ? (
-            <div className="flex items-center justify-center rounded-lg bg-sc-bg-highlight py-6">
-              <Spinner size="sm" color="purple" />
-            </div>
-          ) : maintenanceJobs.length > 0 ? (
-            <div className="space-y-3">
-              {maintenanceJobs.slice(0, 6).map(job => {
-                const timestamp = maintenanceTimestamp(job);
-
-                return (
-                  <div
-                    key={job.job_id}
-                    className="flex flex-col gap-3 rounded-lg bg-sc-bg-highlight p-4 md:flex-row md:items-center md:justify-between"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-3">
-                        <p className="text-sm font-medium text-sc-fg-primary">
-                          {maintenanceLabel(job.function)}
-                        </p>
-                        <StatusBadge
-                          status={maintenanceStatus(job.status)}
-                          label={job.status.replace('_', ' ')}
-                          variant="chip"
-                        />
-                      </div>
-                      <p className="text-xs text-sc-fg-muted">{job.job_id}</p>
-                    </div>
-                    <div className="text-sm text-sc-fg-muted md:text-right">
-                      {timestamp ? (
-                        <>
-                          <p>{formatDistanceToNow(timestamp)}</p>
-                          <p>{formatDateTime(timestamp)}</p>
-                        </>
-                      ) : (
-                        <p>Waiting for timestamps</p>
-                      )}
-                      {job.error && <p className="text-sc-red mt-1">{job.error}</p>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-lg bg-sc-bg-highlight p-4 text-sm text-sc-fg-muted">
-              No maintenance jobs have run for this organization yet.
-            </div>
-          )}
-        </div>
-      </div>
-
-      {stats?.entity_counts && Object.keys(stats.entity_counts).length > 0 && (
-        <div className="bg-sc-bg-elevated rounded-lg p-6">
-          <h3 className="font-semibold text-sc-fg-primary mb-4">Entity Breakdown</h3>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            {Object.entries(stats.entity_counts)
-              .sort(([, a], [, b]) => b - a)
-              .map(([type, count]) => (
-                <div
-                  key={type}
-                  className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight"
-                >
-                  <span className="text-sm text-sc-fg-secondary lowercase">{type}</span>
-                  <span className="text-sm font-semibold text-sc-fg-primary">
-                    {count.toLocaleString()}
-                  </span>
-                </div>
-              ))}
-          </div>
-        </div>
-      )}
-
-      {health?.errors && health.errors.length > 0 && (
-        <div className="bg-sc-bg-elevated rounded-lg p-6">
-          <h3 className="font-semibold text-sc-red mb-4">Active Errors</h3>
-          <div className="space-y-2">
-            {health.errors.map((error, idx) => (
-              <div key={idx} className="p-3 rounded-lg bg-fill-red text-sm text-fill-ink">
-                {error}
-              </div>
+    <>
+      <Verdict tone={good ? 'good' : health.status === 'unknown' ? 'unsure' : 'bad'} title={title}>
+        {health.errors.length > 0 ? (
+          <ul className="flex flex-col gap-2">
+            {health.errors.map(message => (
+              <li key={message}>{message}</li>
             ))}
-          </div>
-        </div>
-      )}
+          </ul>
+        ) : (
+          `Up for ${uptime(health.uptime_seconds)}.`
+        )}
+      </Verdict>
 
-      <p className="text-xs text-sc-fg-subtle text-center">
-        Status auto-refreshes every 30 seconds
-      </p>
-    </div>
+      <div className="mt-14">
+        <Performance />
+        {kinds.length > 0 && (
+          <SettingsSection title="what it remembers">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-1">
+              {kinds.map(kind => (
+                <li key={kind.label} className={`px-4 pt-3 pb-3.5 ${getEntityFill(kind.type)}`}>
+                  <span className="block text-4xl leading-tight font-extrabold font-widest">
+                    {kind.count.toLocaleString('en-US')}
+                  </span>
+                  <span className="text-lg leading-tight font-bold font-wide">{kind.label}</span>
+                </li>
+              ))}
+            </ul>
+          </SettingsSection>
+        )}
+        <Upkeep />
+      </div>
+    </>
   );
 }

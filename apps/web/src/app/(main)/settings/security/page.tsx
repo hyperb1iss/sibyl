@@ -1,25 +1,24 @@
 'use client';
 
-import { useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
-import { SettingsPageHeader, SettingsSection } from '@/components/settings/primitives';
-import { Button, IconButton } from '@/components/ui/button';
+import { RelativeTime } from '@/components/net/net-primitives';
+import { deviceName } from '@/components/settings/device-name';
+import {
+  SettingsEmpty,
+  SettingsField,
+  SettingsForm,
+  SettingsPageHeader,
+  SettingsProblem,
+  SettingsRow,
+  SettingsRowsSkeleton,
+  SettingsSection,
+} from '@/components/settings/primitives';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import {
-  Check,
-  Clock,
-  Command,
-  Copy,
-  Key,
-  Plus,
-  RefreshDouble,
-  Settings,
-  Trash,
-  User,
-  Xmark,
-} from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
+import type { ApiKey } from '@/lib/api';
 import {
   useApiKeys,
   useChangePassword,
@@ -30,536 +29,403 @@ import {
   useSessions,
 } from '@/lib/hooks';
 
-function SectionSkeleton() {
+const MIN_PASSWORD = 8;
+const SESSIONS_SHOWN = 5;
+
+function LoadProblem({ what, retry }: { what: string; retry: () => void }) {
   return (
-    <div className="space-y-3 animate-pulse">
-      {[1, 2].map(i => (
-        <div key={i} className="h-16 bg-sc-bg-highlight rounded-lg" />
-      ))}
-    </div>
+    <SettingsProblem
+      action={
+        <Button variant="secondary" onClick={retry}>
+          try again
+        </Button>
+      }
+    >
+      {what} didn't load.
+    </SettingsProblem>
   );
 }
 
-// =============================================================================
-// Password Change Section
-// =============================================================================
-
-function PasswordSection() {
-  const [isEditing, setIsEditing] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPasswords, setShowPasswords] = useState(false);
+function PasswordForm({ onDone }: { onDone: () => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [visible, setVisible] = useState(false);
   const changePassword = useChangePassword();
+  const type = visible ? 'text' : 'password';
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (newPassword !== confirmPassword) {
-      toast.error('Passwords do not match');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (next !== repeat) {
+      toast.error("The new passwords don't match");
       return;
     }
-
-    if (newPassword.length < 8) {
-      toast.error('Password must be at least 8 characters');
+    if (next.length < MIN_PASSWORD) {
+      toast.error(`Use at least ${MIN_PASSWORD} characters`);
       return;
     }
-
     try {
-      await changePassword.mutateAsync({
-        current_password: currentPassword,
-        new_password: newPassword,
-      });
-      toast.success('Password changed successfully');
-      setIsEditing(false);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to change password');
+      await changePassword.mutateAsync({ current_password: current, new_password: next });
+      toast.success('Password changed');
+      onDone();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't change your password");
     }
-  };
-
-  const handleCancel = () => {
-    setIsEditing(false);
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
   };
 
   return (
-    <SettingsSection
-      title="Password"
-      icon={Settings}
-      iconColor="text-sc-violet"
-      actions={
-        !isEditing && (
-          <Button variant="secondary" size="sm" onClick={() => setIsEditing(true)}>
-            Change Password
-          </Button>
-        )
-      }
-    >
-      {isEditing ? (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="current-password" className="block text-xs text-sc-fg-subtle mb-1">
-              Current Password
-            </label>
-            <div className="relative">
-              <Input
-                id="current-password"
-                type={showPasswords ? 'text' : 'password'}
-                value={currentPassword}
-                onChange={e => setCurrentPassword(e.target.value)}
-                placeholder="Enter current password"
-                autoFocus
-              />
-            </div>
-          </div>
-          <div>
-            <label htmlFor="new-password" className="block text-xs text-sc-fg-subtle mb-1">
-              New Password
-            </label>
-            <Input
-              id="new-password"
-              type={showPasswords ? 'text' : 'password'}
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              placeholder="Enter new password (min 8 characters)"
-            />
-          </div>
-          <div>
-            <label htmlFor="confirm-password" className="block text-xs text-sc-fg-subtle mb-1">
-              Confirm New Password
-            </label>
-            <Input
-              id="confirm-password"
-              type={showPasswords ? 'text' : 'password'}
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              placeholder="Confirm new password"
-            />
-          </div>
-          <Checkbox
-            checked={showPasswords}
-            onCheckedChange={checked => setShowPasswords(checked === true)}
-            label="Show passwords"
+    <SettingsForm onSubmit={submit}>
+      <SettingsField label="current password" htmlFor="current-password">
+        <Input
+          id="current-password"
+          type={type}
+          autoComplete="current-password"
+          value={current}
+          onChange={event => setCurrent(event.target.value)}
+          autoFocus
+        />
+      </SettingsField>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <SettingsField
+          label="new password"
+          htmlFor="new-password"
+          hint={`At least ${MIN_PASSWORD} characters.`}
+        >
+          <Input
+            id="new-password"
+            type={type}
+            autoComplete="new-password"
+            value={next}
+            onChange={event => setNext(event.target.value)}
           />
-          <div className="flex gap-2 justify-end">
-            <Button variant="ghost" onClick={handleCancel} type="button">
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              loading={changePassword.isPending}
-              disabled={!currentPassword || !newPassword || !confirmPassword}
-            >
-              Update Password
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <p className="text-sc-fg-muted text-sm">Use a strong, unique password for your account.</p>
-      )}
-    </SettingsSection>
+        </SettingsField>
+        <SettingsField label="new password again" htmlFor="confirm-password">
+          <Input
+            id="confirm-password"
+            type={type}
+            autoComplete="new-password"
+            value={repeat}
+            onChange={event => setRepeat(event.target.value)}
+          />
+        </SettingsField>
+      </div>
+      <Checkbox
+        checked={visible}
+        onCheckedChange={checked => setVisible(checked === true)}
+        label="show passwords"
+      />
+      <div className="flex flex-wrap gap-1">
+        <Button
+          type="submit"
+          loading={changePassword.isPending}
+          disabled={!current || !next || !repeat}
+        >
+          change password
+        </Button>
+        <Button variant="ghost" onClick={onDone}>
+          cancel
+        </Button>
+      </div>
+    </SettingsForm>
   );
 }
 
-// =============================================================================
-// Sessions Section
-// =============================================================================
+function Password() {
+  const [editing, setEditing] = useState(false);
+  if (editing) return <PasswordForm onDone={() => setEditing(false)} />;
+  return (
+    <SettingsRow label="password">
+      <Button variant="secondary" onClick={() => setEditing(true)}>
+        change password
+      </Button>
+    </SettingsRow>
+  );
+}
 
-function SessionsSection() {
-  const { data, isLoading, error, refetch, isRefetching } = useSessions();
-  const revokeSession = useRevokeSession();
+function Sessions() {
+  const { data, isLoading, error, refetch } = useSessions();
+  const revoke = useRevokeSession();
   const revokeAll = useRevokeAllSessions();
-  const [confirmRevokeAll, setConfirmRevokeAll] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [showAll, setShowAll] = useState(false);
 
-  const handleRevoke = async (sessionId: string) => {
+  const sessions = [...(data?.sessions ?? [])].sort(
+    (a, b) => Number(b.is_current) - Number(a.is_current)
+  );
+  const shown = showAll ? sessions : sessions.slice(0, SESSIONS_SHOWN);
+
+  const signOut = async (id: string) => {
     try {
-      await revokeSession.mutateAsync(sessionId);
-      toast.success('Session revoked');
+      await revoke.mutateAsync(id);
+      toast.success('Signed out');
     } catch {
-      toast.error('Failed to revoke session');
+      toast.error("Couldn't sign that one out");
     }
   };
 
-  const handleRevokeAll = async () => {
+  const signOutOthers = async () => {
     try {
-      const result = await revokeAll.mutateAsync();
-      toast.success(`Revoked ${result.revoked} session(s)`);
+      await revokeAll.mutateAsync();
+      toast.success('Signed out everywhere else');
     } catch {
-      toast.error('Failed to revoke sessions');
+      toast.error("Couldn't sign out everywhere else");
     } finally {
-      setConfirmRevokeAll(false);
+      setConfirming(false);
     }
   };
-
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  const hasOtherSessions = !!data && data.sessions.length > 1;
 
   return (
     <SettingsSection
-      title="Active Sessions"
-      icon={User}
-      iconColor="text-sc-cyan"
+      title="where you're signed in"
       actions={
-        hasOtherSessions && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setConfirmRevokeAll(true)}
-            loading={revokeAll.isPending}
-            className="text-sc-red hover:text-sc-red"
-          >
-            Revoke All Others
+        sessions.length > 1 && (
+          <Button variant="danger" onClick={() => setConfirming(true)}>
+            sign out everywhere else
           </Button>
         )
       }
     >
-      {isLoading && <SectionSkeleton />}
-
-      {/* A failed fetch on the trust surface gets a quiet inline notice plus a
-          retry, never a hard red wall that reads like the account is broken. */}
-      {error && (
-        <div className="flex flex-col items-start gap-3 rounded-lg bg-sc-bg-highlight px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-sc-fg-muted">We couldn&apos;t load your sessions just now.</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<RefreshDouble width={14} height={14} />}
-            onClick={() => refetch()}
-            loading={isRefetching}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {data && data.sessions.length <= 1 && (
-        <p className="text-sc-fg-muted text-sm">
-          No other active sessions. You&apos;re only signed in on this device.
-        </p>
-      )}
-
-      {data && data.sessions.length > 0 && (
-        <div className="space-y-3">
-          {data.sessions.map(session => (
-            <div
-              key={session.id}
-              className={`flex items-center gap-3 p-3 rounded-lg ${
-                session.is_current ? 'bg-sc-bg-highlight' : 'bg-sc-bg-highlight'
-              }`}
-            >
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium text-sc-fg-primary truncate">
-                    {session.user_agent || 'Unknown Device'}
-                  </p>
-                  {session.is_current && (
-                    <span className="flex items-center gap-1 text-xs text-sc-green">
-                      <Check width={12} height={12} />
-                      Current
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-3 text-xs text-sc-fg-muted mt-1">
-                  {session.ip_address && <span>{session.ip_address}</span>}
-                  <span className="flex items-center gap-1">
-                    <Clock width={12} height={12} />
-                    {session.last_used_at ? formatDate(session.last_used_at) : 'Never used'}
-                  </span>
-                </div>
-              </div>
-              {!session.is_current && (
-                <IconButton
-                  icon={<Xmark width={14} height={14} />}
-                  label="Revoke session"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => handleRevoke(session.id)}
-                  className="text-sc-red hover:text-sc-red"
-                />
+      {isLoading && <SettingsRowsSkeleton rows={2} />}
+      {error && <LoadProblem what="Your sign-ins" retry={() => refetch()} />}
+      {shown.map(session => (
+        <SettingsRow
+          key={session.id}
+          label={
+            <span title={session.user_agent ?? undefined}>{deviceName(session.user_agent)}</span>
+          }
+          hint={
+            <>
+              {session.is_current ? (
+                <span className="font-semibold text-sc-green">you're here now</span>
+              ) : (
+                <>
+                  last used <RelativeTime iso={session.last_used_at ?? session.created_at} />
+                </>
               )}
-            </div>
-          ))}
-        </div>
+              {session.ip_address && `, from ${session.ip_address}`}
+            </>
+          }
+        >
+          {!session.is_current && (
+            <Button
+              variant="danger"
+              onClick={() => signOut(session.id)}
+              aria-label={`sign out ${deviceName(session.user_agent)}`}
+            >
+              sign out
+            </Button>
+          )}
+        </SettingsRow>
+      ))}
+      {sessions.length > shown.length && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="min-h-14 bg-sc-bg-elevated px-5.5 text-left text-lg font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
+        >
+          show all {sessions.length.toLocaleString('en-US')}
+        </button>
       )}
-
       <ConfirmDialog
-        open={confirmRevokeAll}
-        onOpenChange={setConfirmRevokeAll}
-        title="Revoke all other sessions?"
-        description="You'll remain logged in on this device. Every other signed-in session will be ended immediately."
-        confirmLabel="Revoke All Others"
-        variant="danger"
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="sign out everywhere else?"
+        description="You stay signed in here. Every other browser and program using your account has to sign in again."
+        confirmLabel="sign out everywhere else"
+        cancelLabel="cancel"
         loading={revokeAll.isPending}
-        onConfirm={handleRevokeAll}
+        onConfirm={signOutOthers}
       />
     </SettingsSection>
   );
 }
 
-// =============================================================================
-// API Keys Section
-// =============================================================================
+const SOON_MS = 7 * 24 * 60 * 60 * 1000;
 
-// A key is "near expiry" inside this window; past it, it's expired.
-const NEAR_EXPIRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-
-type KeyExpiry = 'active' | 'near' | 'expired';
-
-function keyExpiryState(expiresAt: string | null): KeyExpiry {
-  if (!expiresAt) return 'active';
-  const remaining = new Date(expiresAt).getTime() - Date.now();
-  if (remaining <= 0) return 'expired';
-  if (remaining <= NEAR_EXPIRY_WINDOW_MS) return 'near';
-  return 'active';
+function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
-function ApiKeysSection() {
-  const [showCreate, setShowCreate] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [newKey, setNewKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [pendingRevoke, setPendingRevoke] = useState<{ id: string; name: string } | null>(null);
+function KeyExpiry({ expiresAt }: { expiresAt: string }) {
+  const left = new Date(expiresAt).getTime() - Date.now();
+  if (left <= 0) {
+    return (
+      <span className="font-semibold text-sc-red">stopped working {shortDate(expiresAt)}</span>
+    );
+  }
+  return (
+    <span className={left <= SOON_MS ? 'font-semibold text-sc-yellow' : ''}>
+      works until {shortDate(expiresAt)}
+    </span>
+  );
+}
 
-  const { data, isLoading, error } = useApiKeys();
+function KeyRow({ apiKey, onRevoke }: { apiKey: ApiKey; onRevoke: () => void }) {
+  return (
+    <SettingsRow
+      label={apiKey.name}
+      hint={
+        <>
+          {apiKey.last_used_at ? (
+            <>
+              last used <RelativeTime iso={apiKey.last_used_at} />
+            </>
+          ) : (
+            'never used'
+          )}
+          {apiKey.expires_at && (
+            <>
+              , <KeyExpiry expiresAt={apiKey.expires_at} />
+            </>
+          )}
+          {apiKey.prefix && (
+            <>
+              , starts with <code className="text-[0.9em]">{apiKey.prefix}</code>
+            </>
+          )}
+        </>
+      }
+    >
+      <Button variant="danger" onClick={onRevoke} aria-label={`revoke ${apiKey.name}`}>
+        revoke
+      </Button>
+    </SettingsRow>
+  );
+}
+
+function NewKey({ value, onDone }: { value: string; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="bg-fill-green px-5.5 py-6 text-fill-ink">
+      <p className="text-2xl font-bold font-wide">copy this key now.</p>
+      <p className="mt-1 text-lg font-medium">It's shown once. Anyone who has it can act as you.</p>
+      <code className="mt-4 block text-lg font-medium break-all">{value}</code>
+      <div className="mt-5 flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={async () => {
+            await navigator.clipboard.writeText(value);
+            setCopied(true);
+            toast.success('Key copied');
+          }}
+          className="min-h-11 bg-fill-ink px-4.5 font-semibold font-wide text-fill-paper"
+        >
+          {copied ? 'copied' : 'copy key'}
+        </button>
+        <button
+          type="button"
+          onClick={onDone}
+          className="min-h-11 px-4.5 font-semibold font-wide underline underline-offset-4"
+        >
+          I've saved it
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ApiKeys() {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const { data, isLoading, error, refetch } = useApiKeys();
   const createKey = useCreateApiKey();
   const revokeKey = useRevokeApiKey();
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newKeyName.trim()) return;
-
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return;
     try {
-      const result = await createKey.mutateAsync({ name: newKeyName.trim() });
+      const result = await createKey.mutateAsync({ name: name.trim() });
       setNewKey(result.key);
-      setNewKeyName('');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create API key');
+      setName('');
+      setCreating(false);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Couldn't create the key");
     }
   };
 
-  const handleCopyKey = async () => {
-    if (!newKey) return;
-    await navigator.clipboard.writeText(newKey);
-    setCopied(true);
-    toast.success('API key copied to clipboard');
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleDismissNewKey = () => {
-    setNewKey(null);
-    setShowCreate(false);
-  };
-
-  const handleConfirmRevoke = async () => {
-    if (!pendingRevoke) return;
+  const revoke = async () => {
+    if (!revoking) return;
     try {
-      await revokeKey.mutateAsync(pendingRevoke.id);
-      toast.success('API key revoked');
+      await revokeKey.mutateAsync(revoking.id);
+      toast.success('Key revoked');
     } catch {
-      toast.error('Failed to revoke API key');
+      toast.error("Couldn't revoke the key");
     } finally {
-      setPendingRevoke(null);
+      setRevoking(null);
     }
-  };
-
-  const formatDate = (dateStr: string | null) => {
-    if (!dateStr) return 'Never';
-    const date = new Date(dateStr);
-    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
   return (
     <SettingsSection
-      title="API Keys"
-      icon={Command}
-      iconColor="text-sc-coral"
+      title="API keys"
+      lead="For scripts and agents that sign in as you."
       actions={
-        !showCreate &&
+        !creating &&
         !newKey && (
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Plus width={14} height={14} />}
-            onClick={() => setShowCreate(true)}
-          >
-            Create Key
+          <Button variant="secondary" onClick={() => setCreating(true)}>
+            new key
           </Button>
         )
       }
     >
-      <p className="text-sc-fg-muted text-sm mb-4">
-        API keys allow programmatic access to the Sibyl API. Keep them secret.
-      </p>
-
-      {/* New Key Display */}
-      {newKey && (
-        <div className="mb-4 p-4 bg-sc-bg-highlight rounded-lg">
-          <p className="text-sm font-medium text-sc-green mb-2">
-            New API key created! Copy it now—it won't be shown again.
-          </p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 px-3 py-2 bg-sc-bg-dark rounded font-mono text-sm text-sc-fg-primary break-all">
-              {newKey}
-            </code>
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={copied ? <Check width={14} height={14} /> : <Copy width={14} height={14} />}
-              onClick={handleCopyKey}
-            >
-              {copied ? 'Copied' : 'Copy'}
+      {newKey && <NewKey value={newKey} onDone={() => setNewKey(null)} />}
+      {creating && (
+        <SettingsForm onSubmit={create}>
+          <SettingsField label="what's it for?" htmlFor="api-key-name">
+            <Input
+              id="api-key-name"
+              value={name}
+              onChange={event => setName(event.target.value)}
+              placeholder="nightly backup script"
+              autoFocus
+            />
+          </SettingsField>
+          <div className="flex flex-wrap gap-1">
+            <Button type="submit" loading={createKey.isPending} disabled={!name.trim()}>
+              create key
+            </Button>
+            <Button variant="ghost" onClick={() => setCreating(false)}>
+              cancel
             </Button>
           </div>
-          <div className="mt-3 flex justify-end">
-            <Button variant="ghost" size="sm" onClick={handleDismissNewKey}>
-              Done
-            </Button>
-          </div>
-        </div>
+        </SettingsForm>
       )}
-
-      {/* Create Form */}
-      {showCreate && !newKey && (
-        <form onSubmit={handleCreate} className="mb-4 p-4 bg-sc-bg-highlight rounded-lg">
-          <label htmlFor="api-key-name" className="block text-xs text-sc-fg-subtle mb-1">
-            Key Name
-          </label>
-          <Input
-            id="api-key-name"
-            value={newKeyName}
-            onChange={e => setNewKeyName(e.target.value)}
-            placeholder="e.g., Production API, CI/CD Pipeline"
-            autoFocus
-          />
-          <div className="flex gap-2 justify-end mt-3">
-            <Button variant="ghost" onClick={() => setShowCreate(false)} type="button">
-              Cancel
-            </Button>
-            <Button type="submit" loading={createKey.isPending} disabled={!newKeyName.trim()}>
-              Create
-            </Button>
-          </div>
-        </form>
+      {isLoading && <SettingsRowsSkeleton rows={1} />}
+      {error && <LoadProblem what="Your keys" retry={() => refetch()} />}
+      {data?.api_keys.length === 0 && !creating && !newKey && (
+        <SettingsEmpty>No keys yet.</SettingsEmpty>
       )}
-
-      {isLoading && <SectionSkeleton />}
-
-      {error && (
-        <p className="text-sc-fg-muted text-sm">We couldn&apos;t load your API keys just now.</p>
-      )}
-
-      {data && data.api_keys.length === 0 && !showCreate && !newKey && (
-        <div className="text-center py-6">
-          <Command width={28} height={28} className="mx-auto text-sc-fg-muted mb-2" />
-          <p className="text-sc-fg-muted text-sm">No API keys yet.</p>
-        </div>
-      )}
-
-      {data && data.api_keys.length > 0 && (
-        <div className="space-y-3">
-          {data.api_keys.map(key => {
-            const expiry = keyExpiryState(key.expires_at);
-            const isExpired = expiry === 'expired';
-            return (
-              <div
-                key={key.id}
-                className={`flex items-center gap-3 p-3 rounded-lg ${
-                  isExpired ? 'bg-sc-bg-highlight opacity-75' : 'bg-sc-bg-highlight'
-                }`}
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-medium text-sc-fg-primary truncate">{key.name}</p>
-                    {isExpired && (
-                      <span className="shrink-0 bg-fill-red px-2 py-0.5 text-xs font-medium text-fill-ink">
-                        Expired
-                      </span>
-                    )}
-                    {expiry === 'near' && (
-                      <span className="shrink-0 bg-fill-yellow px-2 py-0.5 text-xs font-medium text-fill-ink">
-                        Expiring soon
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-sc-fg-muted mt-1">
-                    <code className="text-sc-fg-muted">{key.prefix}...</code>
-                    <span>Created {formatDate(key.created_at)}</span>
-                    {key.last_used_at && <span>Last used {formatDate(key.last_used_at)}</span>}
-                    {key.expires_at && (
-                      <span
-                        className={
-                          isExpired ? 'text-sc-red' : expiry === 'near' ? 'text-sc-yellow' : ''
-                        }
-                      >
-                        {isExpired ? 'Expired' : 'Expires'} {formatDate(key.expires_at)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <IconButton
-                  icon={<Trash width={14} height={14} />}
-                  label={`Revoke ${key.name}`}
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setPendingRevoke({ id: key.id, name: key.name })}
-                  className="text-sc-red hover:text-sc-red"
-                />
-              </div>
-            );
-          })}
-        </div>
-      )}
-
+      {data?.api_keys.map(key => (
+        <KeyRow key={key.id} apiKey={key} onRevoke={() => setRevoking(key)} />
+      ))}
       <ConfirmDialog
-        open={!!pendingRevoke}
-        onOpenChange={open => {
-          if (!open) setPendingRevoke(null);
-        }}
-        title="Revoke API key?"
-        description={
-          pendingRevoke
-            ? `Revoking "${pendingRevoke.name}" immediately breaks any integration using it. This cannot be undone.`
-            : undefined
-        }
-        confirmLabel="Revoke Key"
-        variant="danger"
+        open={!!revoking}
+        onOpenChange={open => !open && setRevoking(null)}
+        title={`revoke “${revoking?.name ?? ''}”?`}
+        description="Anything using this key stops working right away. You can't undo it."
+        confirmLabel="revoke key"
+        cancelLabel="cancel"
         loading={revokeKey.isPending}
-        onConfirm={handleConfirmRevoke}
+        onConfirm={revoke}
       />
     </SettingsSection>
   );
 }
 
-// =============================================================================
-// Main Page
-// =============================================================================
-
 export default function SecurityPage() {
   return (
-    <div className="space-y-6">
-      <SettingsPageHeader
-        icon={Key}
-        title="Security"
-        description="Password, active sessions, and API keys."
-      />
-
-      <PasswordSection />
-      <SessionsSection />
-      <ApiKeysSection />
-    </div>
+    <>
+      <SettingsPageHeader title="security" />
+      <Password />
+      <Sessions />
+      <ApiKeys />
+    </>
   );
 }

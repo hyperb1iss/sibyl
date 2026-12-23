@@ -95,10 +95,12 @@ const entries = [
 function renderCrawler(testSurface = surface('crawler', 'anthropic', 'claude-haiku-4-5')) {
   return render(
     <LLMSurfaceRow
-      id="crawler"
-      label="Crawler"
-      description="Structured entity extraction for crawled documents."
-      useCase="extraction"
+      job={{
+        id: 'crawler',
+        label: 'reading sources',
+        hint: 'Finds facts in pages.',
+        useCase: 'extraction',
+      }}
       surface={testSurface}
       entries={entries}
     />
@@ -140,14 +142,21 @@ describe('LLMSurfaceRow', () => {
     toast.warning.mockReset();
   });
 
-  it('renders a configured language model surface', () => {
+  it('names the job and says nothing about a key that is there', () => {
     renderCrawler();
 
-    expect(screen.getByText('Crawler')).toBeInTheDocument();
-    expect(screen.getByText('Key ready')).toBeInTheDocument();
-    expect(
-      screen.getByText('Structured entity extraction for crawled documents.')
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'reading sources' })).toBeInTheDocument();
+    expect(screen.getByText('Finds facts in pages.')).toBeInTheDocument();
+    expect(screen.queryByText(/needs a key/)).not.toBeInTheDocument();
+  });
+
+  it('says when the provider still needs a key', () => {
+    renderCrawler({
+      ...surface('crawler', 'anthropic', 'claude-haiku-4-5'),
+      api_key: secretField(false, 'default'),
+    });
+
+    expect(screen.getByText('Anthropic needs a key first.')).toBeInTheDocument();
   });
 
   it('saves changed routing through the LLM settings mutation', async () => {
@@ -155,7 +164,7 @@ describe('LLMSurfaceRow', () => {
 
     await user.click(screen.getAllByRole('combobox')[0]);
     await user.click(await screen.findByRole('option', { name: 'Gemini' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(screen.getByRole('button', { name: 'save' }));
 
     expect(updateMutateAsync).toHaveBeenCalledWith({
       surface: 'crawler',
@@ -175,10 +184,10 @@ describe('LLMSurfaceRow', () => {
 
     await user.click(screen.getAllByRole('combobox')[0]);
     await user.click(await screen.findByRole('option', { name: 'Gemini' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(screen.getByRole('button', { name: 'save' }));
 
     expect(
-      await screen.findByText('Locked by environment: model (SIBYL_LLM_CRAWLER_MODEL).')
+      await screen.findByText('SIBYL_LLM_CRAWLER_MODEL is set on the server, so change it there.')
     ).toBeInTheDocument();
   });
 
@@ -192,7 +201,7 @@ describe('LLMSurfaceRow', () => {
 
     await user.click(screen.getAllByRole('combobox')[0]);
     await user.click(await screen.findByRole('option', { name: 'Gemini' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(screen.getByRole('button', { name: 'save' }));
 
     expect(await screen.findByText('Global admin required')).toBeInTheDocument();
   });
@@ -200,12 +209,12 @@ describe('LLMSurfaceRow', () => {
   it('runs a surface test and renders latency plus token counts', async () => {
     const { user } = renderCrawler();
 
-    await user.click(screen.getByRole('button', { name: 'Test Crawler' }));
+    await user.click(screen.getByRole('button', { name: 'test reading sources' }));
 
     expect(testMutateAsync).toHaveBeenCalledWith('crawler');
-    expect(await screen.findByText('Test passed')).toBeInTheDocument();
-    expect(screen.getByText('42 ms')).toBeInTheDocument();
-    expect(screen.getByText('3 in / 4 out')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'It works. It answered in 42 ms and used 7 tokens.'
+    );
   });
 
   it('routes Claude through Amazon Bedrock without asking for a key', async () => {
@@ -213,7 +222,7 @@ describe('LLMSurfaceRow', () => {
 
     await user.click(screen.getAllByRole('combobox')[0]);
     await user.click(await screen.findByRole('option', { name: 'Amazon Bedrock' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(screen.getByRole('button', { name: 'save' }));
 
     expect(updateMutateAsync).toHaveBeenCalledWith({
       surface: 'crawler',
@@ -230,13 +239,43 @@ describe('LLMSurfaceRow', () => {
     const bedrock = surface('crawler', 'bedrock', 'claude-haiku-4-5');
     renderCrawler({ ...bedrock, api_key: secretField(false, 'default') });
 
-    expect(screen.getByText('AWS credentials')).toBeInTheDocument();
-    expect(screen.queryByText('Missing key')).not.toBeInTheDocument();
+    expect(screen.getByText(/AWS credentials on the server/)).toBeInTheDocument();
+    expect(screen.queryByText(/needs a key/)).not.toBeInTheDocument();
   });
 
   it('disables environment-locked fields', () => {
     renderCrawler(surface('crawler', 'anthropic', 'claude-haiku-4-5', 'env'));
 
     expect(screen.getAllByRole('combobox')[1]).toBeDisabled();
+    expect(screen.getByText('SIBYL_LLM_CRAWLER_MODEL')).toBeInTheDocument();
+  });
+
+  it('leaves a fixed model alone when the provider changes', async () => {
+    const { user } = renderCrawler(surface('crawler', 'anthropic', 'claude-haiku-4-5', 'env'));
+
+    await user.click(screen.getAllByRole('combobox')[0]);
+    await user.click(await screen.findByRole('option', { name: 'Amazon Bedrock' }));
+    await user.click(screen.getByRole('button', { name: 'save' }));
+
+    expect(updateMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({ provider: 'bedrock', model: 'claude-haiku-4-5' }),
+      })
+    );
+  });
+
+  it("asks before saving a model Sibyl hasn't been tested with", async () => {
+    const { user } = renderCrawler();
+
+    await user.click(screen.getByRole('button', { name: 'fine tuning' }));
+    await user.type(screen.getByLabelText('another model'), 'claude-next');
+    await user.click(screen.getByRole('button', { name: 'save' }));
+    expect(updateMutateAsync).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'save' }));
+    expect(updateMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ request: expect.objectContaining({ model: 'claude-next' }) })
+    );
   });
 });
