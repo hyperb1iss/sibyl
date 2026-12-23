@@ -18,10 +18,10 @@ web login screen with your email and password. If you forget the password, see
 
 ### Password Sign-In on a Docker Install
 
-Servers that `sibyl up` or `sibyl docker` started before version 1.7 stop accepting passwords as
-soon as their first account exists: "Local sign-in is disabled for this instance." To fix one,
-update the CLI and run `sibyl up`, or `sibyl docker upgrade`. Both turn password sign-in on and keep
-your data. Sessions and API keys that work now go on working.
+Servers that a CLI older than version 1.7 started with `sibyl up` or `sibyl docker` stop accepting
+passwords as soon as their first account exists: "Local sign-in is disabled for this instance." To
+fix one, update the CLI and run `sibyl docker upgrade`. It turns password sign-in on and keeps your
+data. Sessions and API keys that work now go on working.
 
 For other deployments, see [Authentication](../deployment/environment.md#authentication).
 

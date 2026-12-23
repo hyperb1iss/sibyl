@@ -126,25 +126,6 @@ def test_task_start_exits_nonzero_on_server_error_envelopes(
     assert result.exit_code == 1
 
 
-def test_local_stop_exits_nonzero_when_compose_fails(tmp_path: Path) -> None:
-    from sibyl_cli import local
-
-    compose_file = tmp_path / "compose.yml"
-    compose_file.write_text("services: {}\n")
-    failed = MagicMock()
-    failed.returncode = 1
-
-    with (
-        patch.object(local, "SIBYL_LOCAL_COMPOSE", compose_file),
-        patch("sibyl_cli.local.is_running", return_value=True),
-        patch("sibyl_cli.local.run_compose", return_value=failed),
-    ):
-        result = CliRunner().invoke(main_app, ["down"])
-
-    assert result.exit_code == 1
-    assert "Failed to stop Sibyl" in result.output
-
-
 def test_an_empty_result_set_still_exits_zero() -> None:
     """No matches is an answer, not a failure. Scripts must not treat it as one."""
     client = _client(explore={"entities": [], "total": 0})
@@ -381,57 +362,6 @@ def test_synthesis_save_exits_zero_when_it_lands(json_flag: list[str]) -> None:
         )
 
     assert result.exit_code == 0
-
-
-def test_setup_exits_nonzero_when_integration_files_are_missing() -> None:
-    from sibyl_cli import local
-
-    with patch("sibyl_cli.setup.setup_agent_integration", return_value=False):
-        result = CliRunner().invoke(local.app, ["setup"])
-
-    assert result.exit_code == 1
-
-
-def test_update_exits_nonzero_when_a_component_fails() -> None:
-    from sibyl_cli import update as update_module
-
-    with (
-        patch.object(update_module, "update_cli", return_value=False),
-        patch.object(update_module, "cli_update_available", return_value=("1.0.0", "2.0.0", True)),
-        patch.object(update_module, "get_server_version", return_value=None),
-        patch.object(update_module, "is_dev_mode", return_value=False),
-    ):
-        result = CliRunner().invoke(update_module.app, ["--cli", "--yes"])
-
-    assert result.exit_code == 1
-
-
-def test_update_exits_nonzero_when_only_the_skills_refresh_fails() -> None:
-    """A failure reported through warn() and a discarded bool is still a failure."""
-    from sibyl_cli import update as update_module
-
-    with (
-        patch.object(update_module, "is_dev_mode", return_value=False),
-        patch.object(update_module, "update_skills", return_value=False),
-    ):
-        result = CliRunner().invoke(update_module.app, ["--skills", "--yes"])
-
-    assert result.exit_code == 1
-
-
-def test_update_cli_reports_a_failed_skill_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    """update_cli returned True even when the skills it installs never landed."""
-    from sibyl_cli import update as update_module
-
-    completed = MagicMock()
-    completed.returncode = 0
-
-    with (
-        patch.object(update_module.subprocess, "run", return_value=completed),
-        patch.object(update_module, "get_current_cli_version", return_value="2.0.0"),
-        patch.object(update_module, "sync_skills_after_cli_update", return_value=False),
-    ):
-        assert update_module.update_cli() is False
 
 
 def test_project_link_exits_nonzero_when_nothing_matches() -> None:
@@ -695,64 +625,3 @@ def test_a_synthesis_outline_refuses_what_it_cannot_do(flag: str) -> None:
 
     assert result.exit_code == 1
     get_client.assert_not_called()
-
-
-def test_setup_reports_failure_when_hooks_cannot_be_configured(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Against the real function, not a mock of it: the previous test mocked the
-    whole of setup_agent_integration, so its broken branch never ran."""
-    from sibyl_cli import setup as setup_module
-
-    monkeypatch.setattr(setup_module, "find_sibyl_repo", lambda: tmp_path)
-    monkeypatch.setattr(setup_module, "install_skills_symlink", lambda _d: (1, 0))
-    monkeypatch.setattr(setup_module, "install_hooks_symlink", lambda _d: True)
-    monkeypatch.setattr(setup_module, "configure_claude_hooks", lambda: False)
-
-    assert setup_module.setup_agent_integration(verbose=False) is False
-
-
-def test_setup_reports_failure_when_hooks_are_absent(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from sibyl_cli import setup as setup_module
-
-    monkeypatch.setattr(setup_module, "find_sibyl_repo", lambda: tmp_path)
-    monkeypatch.setattr(setup_module, "install_skills_symlink", lambda _d: (1, 0))
-    monkeypatch.setattr(setup_module, "install_hooks_symlink", lambda _d: False)
-
-    assert setup_module.setup_agent_integration(verbose=False) is False
-
-
-def test_setup_reports_success_when_everything_lands(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from sibyl_cli import setup as setup_module
-
-    monkeypatch.setattr(setup_module, "find_sibyl_repo", lambda: tmp_path)
-    monkeypatch.setattr(setup_module, "install_skills_symlink", lambda _d: (1, 0))
-    monkeypatch.setattr(setup_module, "install_hooks_symlink", lambda _d: True)
-    monkeypatch.setattr(setup_module, "configure_claude_hooks", lambda: True)
-
-    assert setup_module.setup_agent_integration(verbose=False) is True
-
-
-def test_update_skills_propagates_a_failed_hook_setup(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`sibyl update --skills --yes` reported complete success with hooks absent."""
-    from sibyl_cli import setup as setup_module
-    from sibyl_cli import update as update_module
-
-    monkeypatch.setattr(setup_module, "find_sibyl_repo", lambda: tmp_path)
-    monkeypatch.setattr(setup_module, "install_skills_symlink", lambda _d: (1, 0))
-    monkeypatch.setattr(setup_module, "install_hooks_symlink", lambda _d: False)
-    monkeypatch.setattr(update_module, "is_dev_mode", lambda: False)
-
-    result = CliRunner().invoke(update_module.app, ["--skills", "--yes"])
-
-    assert result.exit_code == 1

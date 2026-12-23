@@ -349,8 +349,7 @@ def test_migrate_consolidate_plan_prints_safe_flow() -> None:
     assert "sibyld migrate import /tmp/sibyl-consolidated.tar.gz" in output
     assert "--target-mode surreal --skip-auth --yes --dry-run" in output
     assert "sibyld migrate verify /tmp/sibyl-consolidated.tar.gz" in output
-    assert "sibyl init --remote https://sibyl.example.test --name remote --force" in output
-    assert "sibyl auth login https://sibyl.example.test --context remote" in output
+    assert "sibyl setup https://sibyl.example.test --context remote" in output
 
 
 def test_migrate_consolidate_requires_sources_or_archives() -> None:

@@ -383,7 +383,9 @@ def ingest_memories(
     context = config_store.get_context(context_name) if context_name else None
     if keep_synced is not None and not dry_run:
         if context_name is None:
-            error("Keeping agent memories in sync needs a named context: run sibyl init")
+            error(
+                "Keeping agent memories in sync needs a named context: run sibyl setup <server-url>"
+            )
             raise typer.Exit(1)
         if context is None:
             error(f"Context '{escape(context_name)}' not found")

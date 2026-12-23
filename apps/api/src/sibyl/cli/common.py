@@ -115,9 +115,8 @@ def hint(message: str) -> None:
 
 
 def print_db_hint() -> None:
-    """Print the common local data-services hint."""
-    hint("Are the local data services running?")
-    console.print(f"  [{NEON_CYAN}]sibyld up[/{NEON_CYAN}]")
+    """Say which setting names the database this command could not use."""
+    hint("Is SurrealDB running at the address in SIBYL_SURREAL_URL?")
 
 
 def create_table(title: str | None = None, *columns: str) -> Table:

@@ -59,7 +59,9 @@ PENDING_WRITE_REMEDIATION = (
     "Use 'sibyl pending-writes list' to inspect writes needing attention or legacy ownership."
 )
 RENEW_OUTSIDE_SANDBOX = "Run 'sibyl auth status' outside the sandbox, then retry."
-INIT_REMEDIATION = "Run 'sibyl init' for local mode or 'sibyl init --remote <url>'."
+INIT_REMEDIATION = (
+    "Start a server on this machine with 'sibyl up', or run 'sibyl setup <server-url>'."
+)
 
 
 @dataclass

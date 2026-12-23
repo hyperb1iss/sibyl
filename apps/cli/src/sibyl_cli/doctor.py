@@ -146,7 +146,7 @@ def _load_config_context() -> tuple[list[DoctorCheck], DoctorContext | None]:
                 "config",
                 "fail",
                 "No Sibyl config exists.",
-                f"Run 'sibyl init' to create {path}.",
+                "Run 'sibyl setup <server-url>' to connect to a server.",
             )
         ], None
 
@@ -203,7 +203,7 @@ def _load_config_context() -> tuple[list[DoctorCheck], DoctorContext | None]:
                 "context",
                 "fail",
                 "No server URL is configured.",
-                "Run 'sibyl init' or 'sibyl config context create local --use'.",
+                "Run 'sibyl setup <server-url>' to connect to a server.",
             )
         )
         return checks, None
@@ -213,7 +213,7 @@ def _load_config_context() -> tuple[list[DoctorCheck], DoctorContext | None]:
             "context",
             "warn",
             "Using legacy server.url because no named context is active.",
-            "Run 'sibyl init --force' to create an explicit local or remote context.",
+            "Run 'sibyl setup' to create one for this server.",
         )
     )
     return checks, DoctorContext(name="legacy", server_url=server_url, source="legacy")
@@ -269,7 +269,7 @@ def _check_local_port(context: DoctorContext, timeout: float, health: DoctorChec
         "port",
         "fail",
         f"Port {host}:{port} is closed.",
-        "Run 'sibyl serve' for local mode or switch contexts.",
+        "Start the server with 'sibyl up', or 'sibyl serve' without Docker.",
     )
 
 
@@ -473,7 +473,7 @@ def _check_no_legacy_hook() -> DoctorCheck:
         "legacy-hook",
         "fail",
         "Legacy UserPromptSubmit hook still present.",
-        "Run 'sibyl local setup' to prune. " + " · ".join(detail_parts),
+        "Run 'sibyl setup' to remove it. " + " · ".join(detail_parts),
     )
 
 

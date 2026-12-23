@@ -45,19 +45,16 @@ on the API instead. See [Hand It To An Agent](../cli/setup.md#hand-it-to-an-agen
 
 The sign-in opens the browser. On a team server behind corporate SSO, that browser flow uses the
 same OIDC provider as the web app. You never enter provider API keys to connect; the server's
-operator configures models once. To do the steps by hand, run `sibyl init --remote <url>` and then
-`sibyl auth login`.
+operator configures models once.
 
 ### A Local Server
 
 A fresh Sibyl CLI defaults to `http://localhost:3334`, so if you run Sibyl locally with `sibyl up`,
-`sibyl setup` with no URL connects it. `sibyl up` does not change your CLI's active context, so if
-the CLI already points at another server, switch it first:
+`sibyl setup` with no URL connects it. `sibyl up` does not change which server your CLI uses, so if
+it already uses another one, name this one:
 
 ```bash
-sibyl config context use local    # if you already have a context named local
-sibyl init --local                # if you do not
-sibyl setup
+sibyl setup http://localhost:3334
 ```
 
 ### Signing In By Hand

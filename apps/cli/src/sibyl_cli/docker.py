@@ -1,13 +1,19 @@
-"""Self-hosted Docker runtime commands."""
+"""The Docker deployment on this machine: `sibyl up`, `sibyl down` and `sibyl docker`."""
 
 from __future__ import annotations
 
 import io
 import os
 import secrets
+import shutil
 import subprocess
 import tarfile
+import webbrowser
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass
+from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -15,7 +21,7 @@ import typer
 import yaml
 from rich.markup import escape
 
-from sibyl_cli import config_store
+from sibyl_cli import containers, host
 from sibyl_cli.common import NEON_CYAN, console, error, info, notice, success, warn
 from sibyl_cli.docker_storage import (
     MANAGED_SURREAL_IMAGE,
@@ -23,6 +29,7 @@ from sibyl_cli.docker_storage import (
     SURREAL_IMAGE_REFERENCE,
     SURREAL_STORAGE_ENV,
     SURREAL_STORE_PATH,
+    SURREAL_VOLUME,
     plan_surreal_major_upgrade,
     run_surreal_major_upgrade,
     surreal_data_mount,
@@ -32,46 +39,226 @@ from sibyl_cli.docker_storage import (
     surreal_kept_message,
     surreal_volume_initializer,
     upgraded_surreal_image,
+    write_atomically,
 )
-from sibyl_cli.local import (
-    DEFAULT_IMAGE_TAG,
-    check_docker,
-    check_docker_compose,
-    known_compose_files,
-    wait_for_healthy,
-)
+
+try:
+    import fcntl
+except ImportError:  # Windows has no flock.
+    fcntl = None
 
 app = typer.Typer(
-    name="docker",
-    help="Manage a self-hosted Sibyl Docker deployment",
+    help="Inspect and upgrade the server `sibyl up` started",
     no_args_is_help=True,
 )
-
-SIBYL_DOCKER_DIR = Path.home() / ".sibyl" / "docker"
-SIBYL_DOCKER_ENV = SIBYL_DOCKER_DIR / ".env"
-SIBYL_DOCKER_COMPOSE = SIBYL_DOCKER_DIR / "docker-compose.yml"
-MANAGED_IMAGE_REPOSITORIES = (
-    "ghcr.io/hyperb1iss/sibyl-api",
-    "ghcr.io/hyperb1iss/sibyl-api-crawler",
-    "ghcr.io/hyperb1iss/sibyl-web",
-)
-# The shape `init` writes for the SurrealDB image. Anything else in that slot
-# was edited by hand, and upgrade leaves it alone.
+# `sibyl update` up to 1.6 upgrades this CLI, then runs `sibyl local upgrade
+# --tag <version>` with it. Without this the server would stay behind.
+legacy_local_app = typer.Typer(help="Use `sibyl docker` instead")
 
 
-# Where the API and worker find the bundled Valkey. Settings read the host and
-# port; there is no URL setting, so a URL here would leave both on localhost.
-VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
-# The URL setting bundles before 1.5 wrote in its place, which Sibyl never read.
-LEGACY_VALKEY_URL = "redis://valkey:6379/0"
-# Password sign-in is off by default in production, and this bundle starts with
-# no other way to sign in.
-LOCAL_AUTH_ENV = {"SIBYL_LOCAL_AUTH_ENABLED": "true"}
+# ============================================================================
+# Where the deployment lives
+# ============================================================================
+
+
+API_IMAGE = "ghcr.io/hyperb1iss/sibyl-api"
+WEB_IMAGE = "ghcr.io/hyperb1iss/sibyl-web"
+
+
+@dataclass(frozen=True)
+class Deployment:
+    """A compose file and the secrets beside it."""
+
+    directory: Path
+
+    @property
+    def compose_file(self) -> Path:
+        return self.directory / "docker-compose.yml"
+
+    @property
+    def env_file(self) -> Path:
+        return self.directory / ".env"
+
+    @property
+    def exists(self) -> bool:
+        return self.compose_file.exists()
+
+    def config(self) -> dict[str, Any]:
+        """The compose file, or an exit when it cannot be read."""
+        try:
+            config = yaml.safe_load(self.compose_file.read_text())
+            if isinstance(config["services"]["api"], dict):
+                return config
+        except (OSError, yaml.YAMLError, KeyError, TypeError):
+            pass
+        error(f"Could not read the API service in {self.compose_file}.")
+        raise typer.Exit(1)
+
+    def write(self, config: dict[str, Any], path: Path | None = None) -> None:
+        text = yaml.dump(config, default_flow_style=False, sort_keys=False)
+        (path or self.compose_file).write_text(text)
+
+    def compose_command(self, args: Iterable[str], compose_file: Path | None = None) -> list[str]:
+        file = str(compose_file or self.compose_file)
+        return ["docker", "compose", "-f", file, "--env-file", str(self.env_file), *args]
+
+    def compose(self, *args: str, compose_file: Path | None = None) -> bool:
+        """Run Docker Compose with its output on the terminal; whether it succeeded."""
+        return subprocess.run(self.compose_command(args, compose_file), check=False).returncode == 0
+
+    def service(self, name: str) -> dict[str, Any]:
+        service = self.config()["services"].get(name)
+        return service if isinstance(service, dict) else {}
+
+    def pinned_tag(self) -> str | None:
+        """The tag of the API image the compose file names."""
+        return containers.tag_of(self.service("api").get("image"))
+
+    @property
+    def runs_published_api(self) -> bool:
+        """Whether the API runs an image Sibyl publishes, which an upgrade can move."""
+        return str(self.service("api").get("image")).startswith(f"{API_IMAGE}:")
+
+    def running_api(self) -> containers.ComposeContainer | None:
+        """This deployment's running API container, if there is one."""
+        ours = containers.containers_for(self.compose_file) or []
+        return next((container for container in ours if container.service == "api"), None)
+
+    def running_tag(self) -> str | None:
+        """The version the API runs, or None when it is stopped or Docker cannot tell."""
+        running = self.running_api()
+        if running is None:
+            return None
+        return containers.tag_of(running.image) or containers.created_image_tag(
+            running.container_id
+        )
+
+    def api_tag(self) -> str | None:
+        """The version in use: what the API runs, else what the compose file names.
+
+        An interrupted upgrade leaves the compose file ahead of the container.
+        """
+        return self.running_tag() or self.pinned_tag()
+
+    def url(self, service: str) -> str:
+        """Where this machine reaches a service, from the host port it publishes."""
+        ports = self.service(service).get("ports") or []
+        try:
+            port = int(str(ports[0]).split(":")[-2])
+        except (IndexError, ValueError):
+            port = {"api": 3334, "web": 3337}[service]
+        return f"http://localhost:{port}"
+
+    def wait_until_ready(self, timeout: int = 120) -> bool:
+        return containers.wait_until_ready(f"{self.url('api')}/api/health/ready", timeout)
+
+
+def deployment_folders() -> tuple[Path, Path]:
+    """Where a deployment can be: the current folder, then the one of older CLIs."""
+    home = Path.home() / ".sibyl"
+    return home / "docker", home / "local"
+
+
+def find_deployment() -> Deployment:
+    """This machine's deployment, or where `sibyl up` would write one.
+
+    `sibyl up` kept its files in ~/.sibyl/local until 1.7, and `sibyl docker`
+    kept its own in ~/.sibyl/docker. Both used the same containers and data,
+    so a machine has one deployment, in whichever folder it was written.
+    """
+    folders = deployment_folders()
+    found = [Deployment(folder) for folder in folders if Deployment(folder).exists]
+    if len(found) == 2:
+        in_use = [one for one in found if containers.containers_for(one.compose_file)]
+        if len(in_use) != 1:
+            error(f"Two setups share this machine's database: {folders[0]} and {folders[1]}.")
+            notice(
+                "Only the one that created the database has its password. "
+                "Move the other folder out of ~/.sibyl, then run this again."
+            )
+            raise typer.Exit(1)
+        return in_use[0]
+    return found[0] if found else Deployment(folders[0])
+
+
+def require_deployment() -> Deployment:
+    deployment = find_deployment()
+    if not deployment.exists:
+        error("There is no Docker deployment on this machine.")
+        notice("Start one with: sibyl up")
+        raise typer.Exit(1)
+    if not deployment.env_file.exists():
+        error(f"{deployment.env_file} is missing. It holds the database password and server keys.")
+        notice(f"Restore it from a backup, or move {deployment.directory} away to start over.")
+        raise typer.Exit(1)
+    return deployment
+
+
+def refuse_second_setup(deployment: Deployment) -> None:
+    """Keep a converted database away from a setup that may open it with SurrealDB 3."""
+    for folder in deployment_folders():
+        if folder != deployment.directory and Deployment(folder).exists:
+            error(
+                f"{folder} is a second setup on the same database. With an older SurrealDB, "
+                "it would open the converted data as an empty database. Nothing changed."
+            )
+            notice("Move that folder out of ~/.sibyl, then run this again.")
+            raise typer.Exit(1)
+
+
+def refuse_foreign_server(deployment: Deployment) -> None:
+    """Stop when a `sibyl-api` container runs that this deployment did not create."""
+    running = containers.running_containers()
+    if running is None:
+        error("Docker did not say which containers run. Nothing changed.")
+        raise typer.Exit(1)
+    ours = deployment.compose_file.resolve()
+    if any(one.name == "sibyl-api" and ours not in one.config_files for one in running):
+        error("A sibyl-api container that `sibyl up` did not start is already running.")
+        notice("Manage it with the Compose file that started it. Nothing changed.")
+        raise typer.Exit(1)
+
+
+# ============================================================================
+# What `sibyl up` writes the first time
+# ============================================================================
+
+SURREAL_LOGIN_ENV = {
+    "SIBYL_SURREAL_URL": "ws://surrealdb:8000/rpc",
+    "SIBYL_SURREAL_USERNAME": "${SIBYL_SURREAL_USERNAME:-root}",
+    "SIBYL_SURREAL_PASSWORD": "${SIBYL_SURREAL_PASSWORD}",
+}
+# From the env file, so stored secrets survive the container being recreated
+# and every process decrypts them alike.
 SETTINGS_KEY_ENV = {"SIBYL_SETTINGS_KEY": "${SIBYL_SETTINGS_KEY:-}"}
-WORKER_SECRETS_ENV = {
+# The API and the worker share these: the worker verifies the API's tokens and
+# decrypts the settings it saved.
+SERVER_KEYS_ENV = {
     "SIBYL_JWT_SECRET": "${SIBYL_JWT_SECRET}",
     **SETTINGS_KEY_ENV,
     "SIBYL_ENVIRONMENT": "production",
+}
+PROVIDER_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")
+PROVIDER_ENV = {f"SIBYL_{key}": f"${{SIBYL_{key}:-}}" for key in PROVIDER_KEYS}
+# Password sign-in is off by default in production, and this deployment starts
+# with no other way to sign in.
+LOCAL_AUTH_ENV = {"SIBYL_LOCAL_AUTH_ENABLED": "true"}
+# Where the API and worker find the bundled Valkey. Settings read the host and
+# port; there is no URL setting, so a URL here would leave both on localhost.
+VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
+API_HEALTHCHECK = {
+    "test": [
+        "CMD",
+        "python",
+        "-c",
+        "import httpx; httpx.get('http://localhost:3334/api/health/ready', trust_env=False).raise_for_status()",
+    ],
+    "interval": "10s",
+    "timeout": "5s",
+    "retries": 5,
+    # The first start on a new SurrealDB major rebuilds the auth and content
+    # indexes before it serves; dependents must not give up.
+    "start_period": "10m",
 }
 WORKER_COMMAND = ["sibyld", "worker", "--require-redis"]
 # The image's own healthcheck asks the API port, which a worker does not serve.
@@ -87,51 +274,55 @@ WORKER_HEALTHCHECK = {
 def compose_config(
     *,
     image_tag: str,
-    api_port: int,
-    web_port: int,
-    surreal_port: int,
-    with_worker: bool,
-    with_crawler: bool,
+    api_port: int = 3334,
+    web_port: int = 3337,
+    surreal_port: int = 8000,
+    with_worker: bool = False,
 ) -> dict[str, Any]:
-    api_image = (
-        f"ghcr.io/hyperb1iss/sibyl-api-crawler:{image_tag}"
-        if with_crawler
-        else f"ghcr.io/hyperb1iss/sibyl-api:{image_tag}"
-    )
+    server_image = f"{API_IMAGE}:{image_tag}"
+    server_env = {
+        "SIBYL_STORE": "surreal",
+        "SIBYL_AUTH_STORE": "surreal",
+        "SIBYL_COORDINATION_BACKEND": "redis" if with_worker else "local",
+        **(VALKEY_ADDRESS if with_worker else {}),
+        **SURREAL_LOGIN_ENV,
+        **SERVER_KEYS_ENV,
+        **PROVIDER_ENV,
+    }
     services: dict[str, Any] = {
         "api": {
-            "image": api_image,
+            "image": server_image,
             "container_name": "sibyl-api",
             "ports": [f"127.0.0.1:{api_port}:3334"],
             "depends_on": {"surrealdb": {"condition": "service_healthy"}},
             "environment": {
-                "SIBYL_STORE": "surreal",
-                "SIBYL_AUTH_STORE": "surreal",
-                "SIBYL_COORDINATION_BACKEND": "redis" if with_worker else "local",
-                "SIBYL_SURREAL_URL": "ws://surrealdb:8000/rpc",
-                "SIBYL_SURREAL_USERNAME": "${SIBYL_SURREAL_USERNAME:-root}",
-                "SIBYL_SURREAL_PASSWORD": "${SIBYL_SURREAL_PASSWORD}",
-                "SIBYL_JWT_SECRET": "${SIBYL_JWT_SECRET}",
-                # From the env file, so stored secrets survive the container
-                # being recreated and every process decrypts them alike.
-                **SETTINGS_KEY_ENV,
+                **server_env,
                 "SIBYL_PUBLIC_URL": f"http://localhost:{web_port}",
                 "SIBYL_SERVER_HOST": "0.0.0.0",
                 "SIBYL_SERVER_PORT": "3334",
-                "SIBYL_ENVIRONMENT": "production",
                 **LOCAL_AUTH_ENV,
             },
+            "healthcheck": deepcopy(API_HEALTHCHECK),
             "restart": "unless-stopped",
         },
         "web": {
-            "image": f"ghcr.io/hyperb1iss/sibyl-web:{image_tag}",
+            "image": f"{WEB_IMAGE}:{image_tag}",
             "container_name": "sibyl-web",
             "ports": [f"127.0.0.1:{web_port}:3337"],
-            "depends_on": {"api": {"condition": "service_started"}},
+            "depends_on": {"api": {"condition": "service_healthy"}},
             "environment": {
-                "SIBYL_API_URL": "http://api:3334/api",
-                "NEXT_PUBLIC_API_URL": f"http://localhost:{api_port}",
+                "SIBYL_API_URL": "http://api:3334/api",  # Server-side (SSR) fetches
+                "NEXT_PUBLIC_API_URL": f"http://localhost:{api_port}",  # Browser fetches
                 "NODE_ENV": "production",
+                # Next.js standalone binds 0.0.0.0 (IPv4 only) by default; :: makes
+                # the server dual-stack so it answers on both ::1 and 127.0.0.1.
+                "HOSTNAME": "::",
+            },
+            "healthcheck": {
+                "test": ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3337/"],
+                "interval": "10s",
+                "timeout": "5s",
+                "retries": 3,
             },
             "restart": "unless-stopped",
         },
@@ -145,9 +336,9 @@ def compose_config(
                 "--log",
                 "info",
                 "--user",
-                "${SIBYL_SURREAL_USERNAME:-root}",
+                SURREAL_LOGIN_ENV["SIBYL_SURREAL_USERNAME"],
                 "--pass",
-                "${SIBYL_SURREAL_PASSWORD}",
+                SURREAL_LOGIN_ENV["SIBYL_SURREAL_PASSWORD"],
                 SURREAL_STORE_PATH,
             ],
             "environment": dict(SURREAL_STORAGE_ENV),
@@ -157,7 +348,6 @@ def compose_config(
             "restart": "unless-stopped",
         },
     }
-
     if with_worker:
         services["valkey"] = {
             "image": "${SIBYL_VALKEY_IMAGE:-valkey/valkey:8-alpine}",
@@ -165,92 +355,108 @@ def compose_config(
             "restart": "unless-stopped",
         }
         services["worker"] = {
-            "image": deepcopy(api_image),
+            "image": server_image,
             "container_name": "sibyl-worker",
             "command": list(WORKER_COMMAND),
             "depends_on": {
                 "api": {"condition": "service_started"},
                 "valkey": {"condition": "service_started"},
             },
-            "environment": {
-                "SIBYL_STORE": "surreal",
-                "SIBYL_AUTH_STORE": "surreal",
-                "SIBYL_COORDINATION_BACKEND": "redis",
-                **VALKEY_ADDRESS,
-                "SIBYL_SURREAL_URL": "ws://surrealdb:8000/rpc",
-                "SIBYL_SURREAL_USERNAME": "${SIBYL_SURREAL_USERNAME:-root}",
-                "SIBYL_SURREAL_PASSWORD": "${SIBYL_SURREAL_PASSWORD}",
-                # The worker verifies the API's tokens and decrypts the
-                # settings it saved, so it carries the same two keys.
-                **WORKER_SECRETS_ENV,
-            },
+            "environment": dict(server_env),
             "healthcheck": deepcopy(WORKER_HEALTHCHECK),
             "restart": "unless-stopped",
         }
         services["api"]["depends_on"]["valkey"] = {"condition": "service_started"}
-        services["api"]["environment"].update(VALKEY_ADDRESS)
-
     return {
         "services": services,
-        "volumes": {"sibyl_surreal": {"name": "sibyl_surreal"}},
+        "volumes": {SURREAL_VOLUME: {"name": SURREAL_VOLUME}},
         "networks": {"default": {"name": "sibyl"}},
     }
 
 
-def write_env_file(
-    *,
-    image_tag: str,
-    surreal_password: str,
-    jwt_secret: str,
-    settings_key: str | None = None,
-) -> None:
-    SIBYL_DOCKER_DIR.mkdir(parents=True, exist_ok=True)
-    SIBYL_DOCKER_ENV.write_text(
-        "\n".join(
-            [
-                "# Sibyl Docker Configuration",
-                "# Generated by: sibyl docker init",
-                f"SIBYL_IMAGE_TAG={image_tag}",
-                "SIBYL_SURREAL_USERNAME=root",
-                f"SIBYL_SURREAL_PASSWORD={surreal_password}",
-                f"SIBYL_JWT_SECRET={jwt_secret}",
-                f"SIBYL_SETTINGS_KEY={settings_key or secrets.token_hex(32)}",
-                "",
-            ]
-        )
+def provider_keys_from_shell() -> dict[str, str]:
+    """The model provider keys this shell exports, under either name Sibyl reads."""
+    found = {key: os.environ.get(f"SIBYL_{key}") or os.environ.get(key) for key in PROVIDER_KEYS}
+    return {key: value for key, value in found.items() if value}
+
+
+def write_env_file(deployment: Deployment, provider_keys: dict[str, str]) -> None:
+    lines = [
+        "# Written by `sibyl up`. Back this file up: the database password and the",
+        "# keys below cannot be recovered from the server.",
+        "SIBYL_SURREAL_USERNAME=root",
+        # Hex, because SurrealDB takes a password that starts with a dash for an option.
+        f"SIBYL_SURREAL_PASSWORD={secrets.token_hex(32)}",
+        f"SIBYL_JWT_SECRET={secrets.token_hex(32)}",
+        f"SIBYL_SETTINGS_KEY={secrets.token_hex(32)}",
+        *(f"SIBYL_{key}={provider_keys.get(key, '')}" for key in PROVIDER_KEYS),
+    ]
+    handle = os.open(deployment.env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w") as stream:
+        stream.write("\n".join(lines) + "\n")
+
+
+def cli_image_tag() -> str:
+    """The server image this CLI was released with, or an exit when it has none."""
+    version = package_version("sibyl-dev")
+    if tag := containers.release_image_tag(version):
+        return tag
+    error(f"This CLI is {version}, which has no published server image.")
+    notice("Choose a release with --tag.")
+    raise typer.Exit(1)
+
+
+def _leftover_database() -> bool:
+    """Whether the data volume exists although no setup does."""
+    result = subprocess.run(
+        ["docker", "volume", "inspect", SURREAL_VOLUME], capture_output=True, check=False
     )
-    os.chmod(SIBYL_DOCKER_ENV, 0o600)
+    return result.returncode == 0
 
 
-def write_compose_file(config: dict[str, Any], path: Path | None = None) -> None:
-    SIBYL_DOCKER_DIR.mkdir(parents=True, exist_ok=True)
-    target = path or SIBYL_DOCKER_COMPOSE
-    target.write_text(yaml.dump(config, default_flow_style=False, sort_keys=False))
+def set_up(deployment: Deployment, **choices: Any) -> None:
+    """Write the compose file and new secrets for a first start."""
+    refuse_foreign_server(deployment)
+    if "image_tag" not in choices:
+        choices["image_tag"] = cli_image_tag()
+    if _leftover_database():
+        error(f"The Docker volume {SURREAL_VOLUME} holds a database, but its password is gone.")
+        notice(f"Put the folder that belongs to it back: {deployment.directory}")
+        notice(f"Or delete that data for good: docker volume rm {SURREAL_VOLUME}")
+        raise typer.Exit(1)
+    deployment.directory.mkdir(parents=True, exist_ok=True)
+    provider_keys = provider_keys_from_shell()
+    write_env_file(deployment, provider_keys)
+    deployment.write(compose_config(**choices))
+    success(f"Wrote {deployment.compose_file} and new secrets beside it")
+    if not provider_keys:
+        warn("No model provider key found in this shell. Add one in the web app.")
+
+
+# ============================================================================
+# Upgrading
+# ============================================================================
+
+# The URL setting files before 1.5 carried in place of VALKEY_ADDRESS, which
+# Sibyl never read.
+LEGACY_VALKEY_URL = "redis://valkey:6379/0"
+# `sibyl up` pinned these until 1.7. An environment value locks the model
+# setting in the web app, and a pinned model outlives its provider's support.
+LEGACY_MODEL_ENV = {
+    "SIBYL_LLM_PROVIDER": {"anthropic"},
+    "SIBYL_LLM_MODEL": {"claude-haiku-4-5", "claude-haiku-5-5"},
+}
 
 
 def _retag_managed_image(image: str, image_tag: str) -> str:
-    for repository in MANAGED_IMAGE_REPOSITORIES:
+    for repository in (API_IMAGE, WEB_IMAGE):
         if image.startswith(f"{repository}:"):
             return f"{repository}:{image_tag}"
+    warn(f"Leaving the image {escape(image)} as written")
     return image
 
 
-def write_env_image_tag(image_tag: str) -> None:
-    content = SIBYL_DOCKER_ENV.read_text()
-    lines = []
-    wrote_tag = False
-    for line in content.splitlines():
-        if line.startswith("SIBYL_IMAGE_TAG="):
-            lines.append(f"SIBYL_IMAGE_TAG={image_tag}")
-            wrote_tag = True
-        else:
-            lines.append(line)
-    if not wrote_tag:
-        lines.append(f"SIBYL_IMAGE_TAG={image_tag}")
-    SIBYL_DOCKER_ENV.write_text("\n".join(lines) + "\n")
-
-
-def _plan_surreal_image(service: dict[str, Any]) -> None:
+def _plan_surreal_image(service: dict[str, Any], env_file: Path) -> None:
     """Move an older CLI-written SurrealDB default up to the server this CLI runs.
 
     Only the default inside `${SIBYL_SURREAL_IMAGE:-...}` moves, never backwards
@@ -266,7 +472,7 @@ def _plan_surreal_image(service: dict[str, Any]) -> None:
     if image != SURREAL_IMAGE_REFERENCE:
         moved = upgraded_surreal_image(image)
         if moved is None:
-            warn(surreal_kept_message(image, "docker"))
+            warn(surreal_kept_message(image))
             return
         service["image"] = moved
         match = MANAGED_SURREAL_IMAGE.fullmatch(image)
@@ -275,7 +481,7 @@ def _plan_surreal_image(service: dict[str, Any]) -> None:
             f"Upgrading SurrealDB from {match['tag'] if match else escape(image)} to {shipped_tag}"
         )
 
-    override = surreal_image_override(SIBYL_DOCKER_ENV)
+    override = surreal_image_override(env_file)
     if override and override != SURREAL_IMAGE:
         warn(
             f"SIBYL_SURREAL_IMAGE keeps SurrealDB on {escape(override)}; "
@@ -283,66 +489,68 @@ def _plan_surreal_image(service: dict[str, Any]) -> None:
         )
 
 
-def _migrate_runtime_services(services: dict[str, Any]) -> None:
-    """Bring an older bundle's API and worker up to what init writes now.
+def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
+    """Bring an older API or worker service up to what `sibyl up` writes now.
 
-    Older bundles pointed both at Valkey through a URL setting Sibyl never
-    read, gave the worker no keys, kept the settings key inside the API
-    container, and refused password sign-in once setup was done. Only what
-    init itself wrote is rewritten; a value edited by hand stays.
+    Older files pointed both at Valkey through a URL setting Sibyl never read,
+    gave the worker no keys, kept the settings key inside the API container,
+    pinned the model, and refused password sign-in once setup was done. Only
+    what the CLI wrote is rewritten; a value edited by hand stays.
     """
-    for name in ("api", "worker"):
-        service = services.get(name)
-        if not isinstance(service, dict) or not isinstance(service.get("environment"), dict):
-            continue
-        environment = service["environment"]
-        if environment.get("SIBYL_REDIS_URL") == LEGACY_VALKEY_URL:
-            del environment["SIBYL_REDIS_URL"]
-            for key, value in VALKEY_ADDRESS.items():
-                environment.setdefault(key, value)
-        for key, value in (WORKER_SECRETS_ENV if name == "worker" else SETTINGS_KEY_ENV).items():
+    environment = service.get("environment")
+    if not isinstance(environment, dict):
+        return
+    if environment.get("SIBYL_REDIS_URL") == LEGACY_VALKEY_URL:
+        del environment["SIBYL_REDIS_URL"]
+        for key, value in VALKEY_ADDRESS.items():
             environment.setdefault(key, value)
-        # With SSO added by hand, or settings kept in a file of their own, an
-        # unset value may be how the operator keeps passwords off.
-        if name == "api" and not (
-            "env_file" in service or any(key.startswith("SIBYL_OIDC") for key in environment)
-        ):
-            for key, value in LOCAL_AUTH_ENV.items():
-                environment.setdefault(key, value)
-        if name == "worker":
-            if service.get("command") == ["sibyld", "worker"]:
-                service["command"] = list(WORKER_COMMAND)
-            service.setdefault("healthcheck", deepcopy(WORKER_HEALTHCHECK))
+    for key, written in LEGACY_MODEL_ENV.items():
+        if environment.get(key) in written:
+            del environment[key]
+    if name == "worker":
+        for key, value in SERVER_KEYS_ENV.items():
+            environment.setdefault(key, value)
+        if service.get("command") == ["sibyld", "worker"]:
+            service["command"] = list(WORKER_COMMAND)
+        service.setdefault("healthcheck", deepcopy(WORKER_HEALTHCHECK))
+        return
+
+    environment.setdefault(*next(iter(SETTINGS_KEY_ENV.items())))
+    # With SSO added by hand, or settings kept in a file of their own, an unset
+    # value may be how the operator keeps passwords off.
+    if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in environment):
+        for key, value in LOCAL_AUTH_ENV.items():
+            environment.setdefault(key, value)
+    probe = (service.get("healthcheck") or {}).get("test") or [""]
+    if "localhost:3334/api/health" in str(probe[-1]):
+        ours = deepcopy(API_HEALTHCHECK)
+        service["healthcheck"] = {**ours, **service["healthcheck"], "test": ours["test"]}
 
 
-def upgraded_compose_config(config: dict[str, Any], image_tag: str | None) -> dict[str, Any]:
+def upgraded_compose_config(
+    config: dict[str, Any], image_tag: str, env_file: Path
+) -> dict[str, Any]:
     """The compose config an upgrade moves to, leaving `config` as it is."""
     target = deepcopy(config)
-    services = target.get("services") or {}
+    services = target["services"]
     for name, service in services.items():
         if not isinstance(service, dict):
             continue
-        image = service.get("image")
-        if image_tag and isinstance(image, str):
-            service["image"] = _retag_managed_image(image, image_tag)
-        if name == "surrealdb":
-            _plan_surreal_image(service)
-    # The guard follows whatever SurrealDB service the upgrade leaves.
-    if isinstance(services.get("surrealdb"), dict) and "surreal-init" in services:
-        services["surreal-init"] = surreal_init_for(services["surrealdb"])
-    _migrate_runtime_services(services)
+        if name in ("api", "web", "worker") and isinstance(service.get("image"), str):
+            service["image"] = _retag_managed_image(service["image"], image_tag)
+        if name in ("api", "worker"):
+            _migrate_server_service(name, service)
+    surreal = services.get("surrealdb")
+    if isinstance(surreal, dict):
+        _plan_surreal_image(surreal, env_file)
+        # The guard follows whatever SurrealDB service the upgrade leaves. Files
+        # from before 1.4 have none.
+        if "surreal-init" in services or MANAGED_SURREAL_IMAGE.fullmatch(str(surreal.get("image"))):
+            services["surreal-init"] = surreal_init_for(surreal)
     return target
 
 
-def _env_settings_key() -> str | None:
-    for line in SIBYL_DOCKER_ENV.read_text().splitlines():
-        key, sep, value = line.removeprefix("export ").partition("=")
-        if sep and key.strip() == "SIBYL_SETTINGS_KEY":
-            return value.strip().strip("\"'") or None
-    return None
-
-
-# Where an older bundle's API kept the settings key it generated for itself.
+# Where an older API kept the settings key it generated for itself.
 API_SETTINGS_KEY_PATH = "/home/sibyl/.sibyl/settings.key"
 _MISSING_PATH_MARKERS = ("could not find the file", "no such container:path")
 
@@ -351,10 +559,20 @@ class SettingsKeyUnreadableError(Exception):
     """An API container exists, but the settings key in it could not be read."""
 
 
-def _api_container_ids() -> list[str]:
-    """The bundle's API containers, running or stopped."""
+def _env_assignment(line: str) -> tuple[str, str]:
+    name, _, value = line.removeprefix("export ").partition("=")
+    return name.strip(), value.strip().strip("\"'")
+
+
+def _env_settings_key(deployment: Deployment) -> str | None:
+    lines = deployment.env_file.read_text().splitlines()
+    return dict(map(_env_assignment, lines)).get("SIBYL_SETTINGS_KEY") or None
+
+
+def _api_container_ids(deployment: Deployment) -> list[str]:
+    """The deployment's API containers, running or stopped."""
     result = subprocess.run(
-        compose_command(["ps", "--all", "--quiet", "api"]),
+        deployment.compose_command(["ps", "--all", "--quiet", "api"]),
         text=True,
         capture_output=True,
         check=False,
@@ -364,12 +582,14 @@ def _api_container_ids() -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def _container_settings_key(container_id: str) -> str | None:
-    """The key file inside a container, or None if it has none.
+def _own_settings_key(container_id: str) -> str | None:
+    """The key an API container made for itself, or None if it was given one.
 
     ``docker cp`` reads a stopped container as well as a running one, which
     ``docker compose exec`` cannot.
     """
+    if containers.was_given(container_id, "SIBYL_SETTINGS_KEY"):
+        return None
     result = subprocess.run(
         ["docker", "cp", f"{container_id}:{API_SETTINGS_KEY_PATH}", "-"],
         capture_output=True,
@@ -392,203 +612,236 @@ def _container_settings_key(container_id: str) -> str | None:
     return key
 
 
-def _existing_api_settings_key() -> tuple[str | None, bool]:
-    """The key an older bundle's API generated, and whether an API container exists."""
-    container_ids = _api_container_ids()
-    for container_id in container_ids:
-        key = _container_settings_key(container_id)
-        if key is not None:
-            return key, True
-    return None, bool(container_ids)
+def _pass_settings_key_to_the_server(deployment: Deployment) -> None:
+    """Have the compose file hand the env file's settings key to the API and worker."""
+    config = deployment.config()
+    changed = False
+    for name in ("api", "worker"):
+        environment = (config["services"].get(name) or {}).get("environment")
+        if isinstance(environment, dict):
+            for key, value in SETTINGS_KEY_ENV.items():
+                changed = changed or key not in environment
+                environment.setdefault(key, value)
+    if changed:
+        deployment.write(config)
 
 
-def ensure_env_settings_key() -> None:
-    """Give the bundle's env file a settings key if it has none yet.
+def _write_settings_key(deployment: Deployment, key: str) -> None:
+    lines = deployment.env_file.read_text().splitlines()
+    kept = [line for line in lines if _env_assignment(line)[0] != "SIBYL_SETTINGS_KEY"]
+    # The same file holds the only copy of the database password.
+    text = "\n".join([*kept, f"SIBYL_SETTINGS_KEY={key}"]) + "\n"
+    write_atomically(deployment.env_file, text, mode=0o600)
 
-    An older bundle's API generated its key inside its container. That key,
-    read from the container whether it is running or stopped, goes into the
-    env file so the secrets it encrypted stay readable. A key that exists
-    but cannot be read stops the upgrade instead of being replaced.
+
+def keep_settings_key(deployment: Deployment, *, stopping: bool = False) -> None:
+    """Move the settings key out of the API container, before that is replaced.
+
+    An older API generated its key inside its container, so removing or
+    recreating the container made every saved provider key unreadable. The
+    key, read from the container whether it is running or stopped, goes into
+    the env file, even over one already there: a container that made its own
+    key was never given that one. A key that exists but cannot be read stops
+    the command instead of being lost.
     """
-    if _env_settings_key() is not None:
-        return
+    saved = _env_settings_key(deployment)
     try:
-        key, has_container = _existing_api_settings_key()
+        container_ids = _api_container_ids(deployment)
+        own = next(filter(None, map(_own_settings_key, container_ids)), None)
     except SettingsKeyUnreadableError as exc:
-        error(f"Could not read the settings key the API container holds: {escape(str(exc))}")
-        notice(
-            "Nothing was changed. Copy it into the env file yourself, as "
-            f"SIBYL_SETTINGS_KEY=<contents of {API_SETTINGS_KEY_PATH} in the API "
-            f"container> in {SIBYL_DOCKER_ENV}, then run the upgrade again."
-        )
-        raise typer.Exit(1) from exc
-    if key is not None:
+        if saved is None:
+            error(f"Could not read the settings key the API container holds: {escape(str(exc))}")
+            notice(
+                "Nothing was changed. Copy it into the env file yourself, as "
+                f"SIBYL_SETTINGS_KEY=<contents of {API_SETTINGS_KEY_PATH} in the API "
+                f"container> in {deployment.env_file}, then run this again."
+            )
+            raise typer.Exit(1) from exc
+        container_ids, own = [], None
+
+    if own is not None and own != saved:
         info("Keeping the settings key the API container generated, in the env file")
-    elif has_container:
-        key = secrets.token_hex(32)
-        info("The API never stored an encrypted setting; writing a new settings key")
-    else:
-        key = secrets.token_hex(32)
-        warn(
-            "No API container is left to read an earlier settings key from, so a new "
-            "one is written. Provider keys saved in the web app before must be "
-            "entered again."
-        )
-    content = SIBYL_DOCKER_ENV.read_text()
-    separator = "" if not content or content.endswith("\n") else "\n"
-    SIBYL_DOCKER_ENV.write_text(f"{content}{separator}SIBYL_SETTINGS_KEY={key}\n")
-    os.chmod(SIBYL_DOCKER_ENV, 0o600)
+        _write_settings_key(deployment, own)
+    elif saved is None:
+        if stopping and not container_ids:
+            return
+        if container_ids:
+            info("The API never stored an encrypted setting; writing a new settings key")
+        else:
+            warn(
+                "No API container is left to read an earlier settings key from, so a new "
+                "one is written. Provider keys saved in the web app before must be "
+                "entered again."
+            )
+        _write_settings_key(deployment, secrets.token_hex(32))
+    _pass_settings_key_to_the_server(deployment)
 
 
-def compose_command(args: list[str], compose_file: Path | None = None) -> list[str]:
-    return [
-        "docker",
-        "compose",
-        "-f",
-        str(compose_file or SIBYL_DOCKER_COMPOSE),
-        "--env-file",
-        str(SIBYL_DOCKER_ENV),
-        *args,
-    ]
+@contextmanager
+def _upgrade_lock(deployment: Deployment) -> Generator[None]:
+    """Hold the upgrade lock, or stop cleanly when another upgrade has it."""
+    with (deployment.directory / ".upgrade.lock").open("w") as handle:
+        if fcntl is not None:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                error("Another upgrade is running. Nothing changed.")
+                raise typer.Exit(1) from None
+        yield
 
 
-def run_compose(
-    args: list[str], compose_file: Path | None = None
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(compose_command(args, compose_file), text=True, check=False)
+# ============================================================================
+# Commands
+# ============================================================================
 
 
-def wait_for_api(timeout: int) -> bool:
-    """Wait for the API on the host port this bundle publishes to report ready."""
-    try:
-        mapping = yaml.safe_load(SIBYL_DOCKER_COMPOSE.read_text())["services"]["api"]["ports"][0]
-        port = int(str(mapping).split(":")[-2])
-    except (OSError, yaml.YAMLError, KeyError, IndexError, TypeError, ValueError):
-        port = 3334
-    return wait_for_healthy(timeout, url=f"http://localhost:{port}/api/health/ready")
+def _print_addresses(deployment: Deployment) -> None:
+    console.print(f"  [{NEON_CYAN}]Web app:[/{NEON_CYAN}]  {deployment.url('web')}")
+    console.print(f"  [{NEON_CYAN}]API:[/{NEON_CYAN}]      {deployment.url('api')}")
 
 
-def require_configured() -> None:
-    if not SIBYL_DOCKER_COMPOSE.exists() or not SIBYL_DOCKER_ENV.exists():
-        error("Docker runtime is not initialized.")
-        notice("Run 'sibyl docker init' first.")
-        raise typer.Exit(1)
-
-
-def require_docker() -> None:
-    if not check_docker() or not check_docker_compose():
-        raise typer.Exit(1)
-
-
-@app.command("init")
-def init_docker(
-    api_port: Annotated[int, typer.Option("--api-port", help="Host API port")] = 3334,
-    web_port: Annotated[int, typer.Option("--web-port", help="Host web port")] = 3337,
-    surreal_port: Annotated[int, typer.Option("--surreal-port", help="Host SurrealDB port")] = 8000,
-    image_tag: Annotated[str, typer.Option("--tag", help="Sibyl image tag")] = DEFAULT_IMAGE_TAG,
-    with_worker: Annotated[
-        bool, typer.Option("--with-worker", help="Add Valkey and worker")
-    ] = False,
-    with_crawler: Annotated[
-        bool,
-        typer.Option("--with-crawler", help="Use the crawler-enabled API image"),
-    ] = False,
-    context_name: Annotated[str, typer.Option("--context", help="Context name to create")] = (
-        "docker"
-    ),
-    activate: Annotated[
-        bool, typer.Option("--activate/--no-activate", help="Set context active")
-    ] = (True),
-    force: Annotated[bool, typer.Option("--force", "-f", help="Overwrite existing files")] = False,
-) -> None:
-    """Write Docker Compose files to ~/.sibyl/docker."""
-    if (SIBYL_DOCKER_ENV.exists() or SIBYL_DOCKER_COMPOSE.exists()) and not force:
-        error("Docker runtime already exists. Use --force to overwrite it.")
-        raise typer.Exit(1)
-
-    config = compose_config(
-        image_tag=image_tag,
-        api_port=api_port,
-        web_port=web_port,
-        surreal_port=surreal_port,
-        with_worker=with_worker,
-        with_crawler=with_crawler,
-    )
-    write_env_file(
-        image_tag=image_tag,
-        surreal_password=secrets.token_urlsafe(32),
-        jwt_secret=secrets.token_hex(32),
-        settings_key=secrets.token_hex(32),
-    )
-    write_compose_file(config)
-
-    server_url = f"http://localhost:{api_port}"
-    existing = config_store.get_context(context_name)
-    if existing:
-        config_store.update_context(context_name, server_url=server_url)
-        if activate:
-            config_store.set_active_context(context_name)
-    else:
-        config_store.create_context(context_name, server_url=server_url, set_active=activate)
-
-    success("Docker runtime initialized")
-    console.print(f"  [{NEON_CYAN}]Directory:[/{NEON_CYAN}] {SIBYL_DOCKER_DIR}")
-    console.print(f"  [{NEON_CYAN}]API:[/{NEON_CYAN}]       {server_url}")
-    console.print(f"  [{NEON_CYAN}]Web:[/{NEON_CYAN}]       http://localhost:{web_port}")
-    info("Next: sibyl docker up")
-
-
-@app.command("up")
 def up(
-    pull: Annotated[bool, typer.Option("--pull", help="Pull images before starting")] = False,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Don't open the web app afterwards")
+    ] = False,
+    pull: Annotated[bool, typer.Option("--pull", help="Pull the images first")] = False,
+    image_tag: Annotated[
+        str | None,
+        typer.Option("--tag", help="First start: Sibyl release to run (default: this CLI's)"),
+    ] = None,
+    api_port: Annotated[
+        int | None, typer.Option("--api-port", help="First start: API port (default: 3334)")
+    ] = None,
+    web_port: Annotated[
+        int | None, typer.Option("--web-port", help="First start: web app port (default: 3337)")
+    ] = None,
+    surreal_port: Annotated[
+        int | None,
+        typer.Option("--surreal-port", help="First start: database port (default: 8000)"),
+    ] = None,
+    with_worker: Annotated[
+        bool,
+        typer.Option("--with-worker", help="First start: run jobs in a container of their own"),
+    ] = False,
 ) -> None:
-    """Start the Docker deployment."""
-    require_configured()
-    require_docker()
-    if pull:
-        run_compose(["pull"])
-    result = run_compose(["up", "-d"])
-    if result.returncode != 0:
-        error("Failed to start Docker deployment.")
-        raise typer.Exit(result.returncode)
-    success("Docker deployment is running")
+    """Start Sibyl on this machine in Docker, setting it up the first time."""
+    containers.require_docker()
+    deployment = find_deployment()
+    choices = {
+        "image_tag": image_tag,
+        "api_port": api_port,
+        "web_port": web_port,
+        "surreal_port": surreal_port,
+        "with_worker": with_worker,
+    }
+    chosen = {key: value for key, value in choices.items() if value}
+    if not deployment.exists:
+        set_up(deployment, **chosen)
+    else:
+        deployment = require_deployment()
+        if chosen:
+            error(
+                f"Sibyl is already set up in {deployment.directory}, so those options do nothing."
+            )
+            notice(f"Edit {deployment.compose_file}, or change the release: sibyl docker upgrade")
+            raise typer.Exit(1)
+        refuse_foreign_server(deployment)
+        keep_settings_key(deployment)
+    was_running = deployment.running_api() is not None
+
+    if pull and not deployment.compose("pull", "--quiet"):
+        error("Could not pull the images. Nothing was started.")
+        raise typer.Exit(1)
+    info("Starting Sibyl...")
+    if not deployment.compose("up", "-d") or not deployment.wait_until_ready():
+        error("Sibyl did not come up.")
+        notice("See why with: sibyl docker logs")
+        raise typer.Exit(1)
+
+    console.print()
+    tag = deployment.api_tag()
+    success(f"Sibyl {tag or ''} is running".replace("  ", " "))
+    _print_addresses(deployment)
+    info(f"Connect this machine's CLI and agents: sibyl setup {deployment.url('api')}")
+    release = containers.release_image_tag(package_version("sibyl-dev"))
+    if containers.is_older(tag, release):
+        info(f"This CLI is {release}. Move the server to it: sibyl docker upgrade")
+    if not no_browser and not was_running:
+        webbrowser.open(deployment.url("web"))
+
+
+def down(
+    destroy: Annotated[
+        bool, typer.Option("--destroy", help="Also delete the Docker data, settings and secrets")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip the --destroy question")] = False,
+) -> None:
+    """Stop the server on this machine, started with `up` or `serve --background`."""
+    # First, so a stopped Docker or an old setup never keeps this one running.
+    stopped = not destroy and host.stop_background_server()
+    deployment = find_deployment()
+    if destroy and not deployment.exists:
+        error("There is no Docker deployment to delete.")
+        raise typer.Exit(1)
+    if stopped and (not deployment.exists or deployment.running_api() is None):
+        return
+    if not deployment.exists:
+        if containers.running_containers() is not None:
+            refuse_foreign_server(deployment)
+        info("Sibyl is not running here.")
+        return
+    deployment = require_deployment()
+    containers.require_docker()
+    refuse_foreign_server(deployment)
+    if destroy and not yes:
+        warn(f"This deletes every memory on this server, and {deployment.directory}.")
+        typer.confirm("Delete it all?", abort=True)
+    if not destroy:
+        keep_settings_key(deployment, stopping=True)
+
+    if not deployment.compose("down", *(("-v", "--remove-orphans") if destroy else ())):
+        error("Docker Compose could not stop Sibyl.")
+        raise typer.Exit(1)
+    if destroy:
+        shutil.rmtree(deployment.directory)
+        success("Sibyl stopped, and its data is deleted")
+    else:
+        success("Sibyl stopped. Your data stays")
+
+
+@app.command("status")
+def status() -> None:
+    """Show the containers and their health."""
+    deployment = require_deployment()
+    containers.require_docker()
+    if not deployment.compose("ps"):
+        raise typer.Exit(1)
 
 
 @app.command("logs")
 def logs(
-    service: Annotated[str | None, typer.Argument(help="Optional service name")] = None,
-    follow: Annotated[bool, typer.Option("-f", "--follow/--no-follow", help="Follow logs")] = True,
-    tail: Annotated[int, typer.Option("--tail", help="Number of lines to show")] = 100,
+    service: Annotated[
+        str | None, typer.Argument(help="Only this service, such as api, web or surrealdb")
+    ] = None,
+    follow: Annotated[
+        bool, typer.Option("--follow", "-f", help="Keep printing new lines until Ctrl+C")
+    ] = False,
+    tail: Annotated[int, typer.Option("--tail", "-n", help="Lines to show per service")] = 100,
 ) -> None:
-    """Show Docker deployment logs."""
-    require_configured()
-    args = ["logs", f"--tail={tail}"]
-    if follow:
-        args.append("-f")
-    if service:
-        args.append(service)
-    run_compose(args)
-
-
-@app.command("down")
-def down(
-    volumes: Annotated[bool, typer.Option("-v", "--volumes", help="Also remove volumes")] = False,
-) -> None:
-    """Stop the Docker deployment."""
-    require_configured()
-    args = ["down"]
-    if volumes:
-        args.append("-v")
-    result = run_compose(args)
-    if result.returncode != 0:
-        error("Failed to stop Docker deployment.")
-        raise typer.Exit(result.returncode)
-    success("Docker deployment stopped")
+    """Show what the containers logged."""
+    deployment = require_deployment()
+    containers.require_docker()
+    args = [f"--tail={tail}", *(["--follow"] if follow else []), *([service] if service else [])]
+    if not deployment.compose("logs", *args):
+        raise typer.Exit(1)
 
 
 @app.command("upgrade")
 def upgrade(
-    image_tag: Annotated[str | None, typer.Option("--tag", help="Write a new image tag")] = None,
+    image_tag: Annotated[
+        str | None,
+        typer.Option("--tag", help="Release to move to, older ones included (default: this CLI's)"),
+    ] = None,
     surreal_major: Annotated[
         bool,
         typer.Option(
@@ -600,49 +853,86 @@ def upgrade(
         bool, typer.Option("--yes", "-y", help="Skip the --surreal-major confirmation")
     ] = False,
 ) -> None:
-    """Pull this version's images and recreate the containers."""
-    require_configured()
-    require_docker()
-    if surreal_major:
-        if image_tag:
-            error("--surreal-major moves only SurrealDB; run it without --tag. Nothing changed.")
-            raise typer.Exit(1)
-        planned = plan_surreal_major_upgrade(
-            "docker",
-            SIBYL_DOCKER_COMPOSE,
-            SIBYL_DOCKER_ENV,
-            compose_command([]),
-            known_compose_files(),
-        )
-        if planned is not None:
-            run_surreal_major_upgrade(planned, yes=yes, wait_for_api=wait_for_api)
-        return
-    # Before anything is recreated: an older bundle's API holds its only copy.
-    ensure_env_settings_key()
-    current = yaml.safe_load(SIBYL_DOCKER_COMPOSE.read_text()) or {}
-    target = upgraded_compose_config(current, image_tag)
+    """Move the server to this CLI's version, and start it.
 
-    # Pull the target images from a staged copy first. A failed pull leaves the
-    # compose file describing the containers that are still running, so the
-    # pins never claim an upgrade that did not happen.
-    staged = SIBYL_DOCKER_DIR / "docker-compose.upgrade.yml"
+    Images are pulled while the current containers keep serving, so a failed
+    pull leaves the server as it was. Only then is the compose file rewritten and the
+    containers recreated. There is no rollback after that point: the new
+    SurrealDB may already have opened the data, and an older API must not
+    start against a schema a newer one migrated.
+    """
+    deployment = require_deployment()
+    containers.require_docker()
+    refuse_foreign_server(deployment)
+    if surreal_major and image_tag:
+        error("--surreal-major moves only SurrealDB; run it without --tag. Nothing changed.")
+        raise typer.Exit(1)
+    with _upgrade_lock(deployment):
+        if surreal_major:
+            refuse_second_setup(deployment)
+            planned = plan_surreal_major_upgrade(
+                deployment.compose_file, deployment.env_file, deployment.compose_command([])
+            )
+            if planned is not None:
+                run_surreal_major_upgrade(
+                    planned, yes=yes, wait_for_api=deployment.wait_until_ready
+                )
+            return
+        _upgrade_images(deployment, image_tag)
+
+
+def _upgrade_images(deployment: Deployment, image_tag: str | None) -> None:
+    tag = image_tag or cli_image_tag()
+    current = deployment.api_tag()
+    if image_tag is None and containers.is_older(tag, current):
+        # A CLI older than the server would move the API backwards onto a
+        # schema the newer one may already have migrated.
+        error(f"The server is on {current}, newer than this CLI's {tag}. Nothing changed.")
+        notice("Upgrade the CLI first with sibyl update, or choose the release with --tag.")
+        raise typer.Exit(1)
+
+    if not deployment.runs_published_api:
+        image = escape(str(deployment.service("api").get("image")))
+        error(f"The API runs {image}, an image of your own. Nothing changed.")
+        notice(f"Set the image you want in {deployment.compose_file}, then run: sibyl up")
+        raise typer.Exit(1)
+
+    keep_settings_key(deployment)
+    target = upgraded_compose_config(deployment.config(), tag, deployment.env_file)
+    staged = deployment.directory / "docker-compose.next.yml"
     try:
-        write_compose_file(target, staged)
-        pulled = run_compose(["pull"], staged)
-        if pulled.returncode != 0:
-            error("Failed to pull the upgrade images; the deployment and its pins are unchanged.")
-            raise typer.Exit(pulled.returncode)
-        if target != current:
-            staged.replace(SIBYL_DOCKER_COMPOSE)
+        deployment.write(target, staged)
+        info(f"Pulling {tag} while the current server keeps running...")
+        if not deployment.compose("pull", "--quiet", compose_file=staged):
+            error(f"Could not pull {tag}. The server is unchanged.")
+            raise typer.Exit(1)
+        staged.chmod(deployment.compose_file.stat().st_mode & 0o777)
+        staged.replace(deployment.compose_file)
     finally:
         staged.unlink(missing_ok=True)
-    if image_tag:
-        write_env_image_tag(image_tag)
 
-    # The api waits on `surrealdb: service_healthy`, so Compose recreates
-    # SurrealDB on its new image and waits for it before the new API starts.
-    result = run_compose(["up", "-d"])
-    if result.returncode != 0:
-        error("Failed to upgrade Docker deployment.")
-        raise typer.Exit(result.returncode)
-    success("Docker deployment upgraded")
+    info(f"Starting {tag}...")
+    # The API waits on a healthy SurrealDB, so Compose recreates that first.
+    started = deployment.compose("up", "-d")
+    ready = started and deployment.wait_until_ready()
+    now = deployment.running_tag()
+    console.print()
+    if ready and now == tag:
+        success(f"Sibyl {tag} is running")
+        return
+    if ready:
+        error(f"A server answers, but it runs {now or 'an unknown version'}, not {tag}.")
+    elif started:
+        error(f"Sibyl {tag} started but was not ready within 2 minutes.")
+        notice("A long migration can take longer. Check again with: sibyl docker status")
+    else:
+        error(f"Docker Compose could not start every service on {tag}.")
+    notice("See why with: sibyl docker logs. Then try again with: sibyl up")
+    notice(
+        f"The compose file stays on {tag}, because an older server must not open data "
+        "that a newer one may have changed."
+    )
+    raise typer.Exit(1)
+
+
+legacy_local_app.command("upgrade")(upgrade)

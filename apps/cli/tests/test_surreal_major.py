@@ -16,8 +16,8 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from sibyl_cli import docker as docker_module
-from sibyl_cli import docker_storage, local
+from sibyl_cli import containers, docker_storage
+from sibyl_cli.docker import Deployment
 from sibyl_cli.docker_storage import (
     SURREAL_4_MIN_SIBYL,
     SURREAL_BACKUP_VOLUME,
@@ -83,9 +83,7 @@ class FakeDocker:
 
 @dataclass
 class Stack:
-    runtime: str
     compose_file: Path
-    other_compose_file: Path
     held: dict
     api_waits: list[int]
     api_ready: list[bool]
@@ -96,56 +94,38 @@ class Stack:
 
     @property
     def compose_command(self) -> str:
-        module = local if self.runtime == "local" else docker_module
-        return shlex.join(module.compose_command([]))
+        return shlex.join(Deployment(self.compose_file.parent).compose_command([]))
 
     def files(self) -> dict[str, bytes]:
-        return {path.name: path.read_bytes() for path in self.compose_file.parent.iterdir()}
+        """What a refused move must leave alone; the lock beside it stays behind empty."""
+        folder = self.compose_file.parent.iterdir()
+        return {path.name: path.read_bytes() for path in folder if path.name != ".upgrade.lock"}
 
     def upgrade(self, *args: str, input: str | None = None):
-        return CliRunner().invoke(
-            app, [self.runtime, "upgrade", "--surreal-major", *args], input=input
-        )
+        return CliRunner().invoke(app, ["docker", "upgrade", "--surreal-major", *args], input=input)
 
 
 @pytest.fixture(params=["local", "docker"])
-def stack(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stack:
-    """A runtime whose compose file holds the surrealdb service a 3.x CLI wrote."""
-    runtime: str = request.param
-    home = tmp_path / ".sibyl"
-    for name, module in (("local", local), ("docker", docker_module)):
-        prefix = "SIBYL_LOCAL" if name == "local" else "SIBYL_DOCKER"
-        monkeypatch.setattr(module, f"{prefix}_DIR", home / name)
-        monkeypatch.setattr(module, f"{prefix}_ENV", home / name / ".env")
-        monkeypatch.setattr(module, f"{prefix}_COMPOSE", home / name / "docker-compose.yml")
-    monkeypatch.setattr(local, "check_docker", lambda: True)
-    monkeypatch.setattr(local, "check_docker_compose", lambda: True)
-    monkeypatch.setattr(docker_module, "require_docker", lambda: None)
-    monkeypatch.delenv("SIBYL_SURREAL_IMAGE", raising=False)
-    monkeypatch.delenv("SIBYL_IMAGE_TAG", raising=False)
+def stack(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Stack:
+    """A server whose compose file holds the surrealdb service a 3.x CLI wrote.
 
-    if runtime == "local":
-        config = local.compose_config_for("1.5.0")
-        local.SIBYL_LOCAL_DIR.mkdir(parents=True)
-        local.SIBYL_LOCAL_ENV.touch()
-    else:
-        docker_module.write_env_file(image_tag="1.5.0", surreal_password="p", jwt_secret="j")
-        config = docker_module.compose_config(
-            image_tag="1.5.0",
-            api_port=3334,
-            web_port=3337,
-            surreal_port=8000,
-            with_worker=True,
-            with_crawler=False,
-        )
+    The local file has an API and a web app; the docker one adds a worker.
+    """
+    deployment = Deployment(Path.home() / ".sibyl" / request.param)
+    deployment.directory.mkdir(parents=True)
+    deployment.env_file.write_text("SIBYL_SURREAL_PASSWORD=p\n")
+    monkeypatch.setattr(containers, "require_docker", lambda: None)
+    monkeypatch.setattr(containers, "running_containers", list)
+    monkeypatch.delenv("SIBYL_SURREAL_IMAGE", raising=False)
+
+    written = Path(__file__).parent / "fixtures" / f"compose-1.6-{request.param}.yml"
+    config = yaml.safe_load(written.read_text())
     held = config["services"]["surrealdb"]
     held["image"] = SURREAL_3X_IMAGE
     held["command"][-1] = "rocksdb:///data/sibyl.db"
     del held["environment"]
     del held["healthcheck"]["start_period"]
-    compose_file = home / runtime / "docker-compose.yml"
-    compose_file.write_text(yaml.dump(config, sort_keys=False))
-    other = home / ("docker" if runtime == "local" else "local") / "docker-compose.yml"
+    deployment.write(config)
 
     # Time only moves when the move sleeps, so its limits are exact.
     clock = [0.0]
@@ -157,13 +137,12 @@ def stack(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Mo
     api_waits: list[int] = []
     api_ready = [True]
 
-    def wait_for_api(timeout: int = 120, **_kwargs: object) -> bool:
+    def wait_until_ready(_url: str, timeout: int = 120) -> bool:
         api_waits.append(timeout)
         return api_ready[0]
 
-    monkeypatch.setattr(local, "wait_for_healthy", wait_for_api)
-    monkeypatch.setattr(docker_module, "wait_for_api", wait_for_api)
-    return Stack(runtime, compose_file, other, held, api_waits, api_ready)
+    monkeypatch.setattr(containers, "wait_until_ready", wait_until_ready)
+    return Stack(deployment.compose_file, held, api_waits, api_ready)
 
 
 def _docker(stack: Stack, monkeypatch: pytest.MonkeyPatch, **kwargs: object) -> FakeDocker:
@@ -180,17 +159,12 @@ def _pin_api(stack: Stack, tag: str) -> None:
 
 
 def _writers(stack: Stack) -> str:
-    return "api web" if stack.runtime == "local" else "api worker web"
+    return "api worker web" if stack.compose_file.parent.name == "docker" else "api web"
 
 
 def test_the_move_converts_in_place_then_starts_sibyl_on_it(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A runtime already on 4.0 shares the volume safely.
-    stack.other_compose_file.parent.mkdir(parents=True, exist_ok=True)
-    stack.other_compose_file.write_text(
-        yaml.dump({"services": {"surrealdb": {"image": SURREAL_IMAGE_REFERENCE}}})
-    )
     held_bytes = stack.compose_file.read_bytes()
     docker = _docker(stack, monkeypatch, used=20 * GIB, free=50 * GIB)
 
@@ -256,9 +230,37 @@ def test_a_declined_move_changes_nothing(stack: Stack, monkeypatch: pytest.Monke
     assert result.exit_code == 1
     output = " ".join(result.output.split())
     assert "converts its data in place, one way" in output
-    assert "twice the store's size must be free" in output
+    assert "three times the store's size must be free" in output
     assert docker.calls == []
-    assert {k: v for k, v in stack.files().items() if k != ".upgrade.lock"} == before
+    assert stack.files() == before
+
+
+@pytest.mark.parametrize("image", [SURREAL_3X_IMAGE, "surrealdb/surrealdb:v3.2.4", "mine:db"])
+def test_a_second_setup_stops_the_move(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, image: str
+) -> None:
+    """It shares the volume, and with 3.x opens the converted data as an empty database."""
+    ours = stack.compose_file.parent
+    other = Deployment(ours.with_name("local" if ours.name == "docker" else "docker"))
+    other.directory.mkdir()
+    config = Deployment(ours).config()
+    config["services"]["surrealdb"]["image"] = image
+    other.write(config)
+    monkeypatch.setattr(
+        containers,
+        "containers_for",
+        lambda file: [object()] if file == stack.compose_file else [],
+    )
+    before = stack.files()
+    docker = _docker(stack, monkeypatch)
+
+    result = stack.upgrade("--yes")
+
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert "would open the converted data as an empty database" in output
+    assert docker.calls == []
+    assert stack.files() == before
 
 
 def _customize_storage(config: dict, case: str) -> None:
@@ -279,7 +281,6 @@ def _customize_storage(config: dict, case: str) -> None:
 @pytest.mark.parametrize(
     ("case", "says"),
     [
-        ("other-runtime", "would open the converted data as an empty database"),
         ("override", "would override the move"),
         ("tag", "moves only SurrealDB"),
         ("hand-edited", "does not open rocksdb:///data/sibyl.db"),
@@ -295,12 +296,7 @@ def test_the_plan_refuses_before_touching_anything(
 ) -> None:
     args: tuple[str, ...] = ("--yes",)
     config = yaml.safe_load(stack.compose_file.read_text())
-    if case == "other-runtime":
-        stack.other_compose_file.parent.mkdir(parents=True, exist_ok=True)
-        stack.other_compose_file.write_text(
-            yaml.dump({"services": {"surrealdb": {"image": SURREAL_3X_IMAGE}}})
-        )
-    elif case == "override":
+    if case == "override":
         env = stack.compose_file.parent / ".env"
         env.write_text(env.read_text() + "SIBYL_SURREAL_IMAGE=surrealdb/surrealdb:v3.2.4\n")
     elif case == "tag":
@@ -343,30 +339,23 @@ def test_the_stock_volume_in_either_spelling_is_moved(
 
 
 @pytest.mark.parametrize(
-    ("api_tag", "image_tag_env", "refuses"),
+    ("api_tag", "refuses"),
     [
-        ("1.4.13", None, True),
-        ("main", None, True),  # a custom build cannot show it rebuilds the indexes
-        ("1.4.14-rc.1", None, True),
-        # SIBYL_IMAGE_TAG, whatever it names, never lowers the bar.
-        ("1.4.13", "1.3.0", True),
-        ("1.4.13", "main", True),
-        ("1.4.14", None, False),
-        ("1.5.0", "main", False),
+        ("1.4.13", True),
+        ("main", True),  # a custom build cannot show it rebuilds the indexes
+        ("1.5.0-rc.3", True),
+        ("1.5.0", False),
+        ("1.6.0", False),
     ],
 )
-def test_the_move_needs_an_api_of_at_least_1_4_14(
+def test_the_move_needs_an_api_new_enough_to_rebuild_the_indexes(
     stack: Stack,
     monkeypatch: pytest.MonkeyPatch,
     api_tag: str,
-    image_tag_env: str | None,
+    *,
     refuses: bool,
 ) -> None:
     _pin_api(stack, api_tag)
-    if image_tag_env:
-        monkeypatch.setenv("SIBYL_IMAGE_TAG", image_tag_env)
-        monkeypatch.setattr(local, "DEFAULT_IMAGE_TAG", image_tag_env)
-        monkeypatch.setattr(docker_module, "DEFAULT_IMAGE_TAG", image_tag_env)
     before = stack.files()
     docker = _docker(stack, monkeypatch)
 
@@ -377,7 +366,7 @@ def test_the_move_needs_an_api_of_at_least_1_4_14(
         return
     assert result.exit_code == 1
     output = " ".join(result.output.split())
-    assert f"sibyl {stack.runtime} upgrade --tag {SURREAL_4_MIN_SIBYL}" in output
+    assert f"sibyl docker upgrade --tag {SURREAL_4_MIN_SIBYL}" in output
     assert SURREAL_MAJOR_RUNBOOK in output and "Nothing changed" in output
     assert docker.calls == []
     assert stack.files() == before
@@ -461,7 +450,7 @@ def test_a_conversion_timeout_prints_the_rollback_and_deletes_nothing(
     assert "Still converting after" in result.stdout
     output = " ".join(result.stderr.split())
     assert "did not finish converting within 10 min" in output
-    assert f"sibyl {stack.runtime} logs surrealdb" in output
+    assert "sibyl docker logs surrealdb" in output
     assert f"cp {stack.held_compose_file} {stack.compose_file}" in output
     assert "Never start SurrealDB v3.2.4 on the converted volume" in output
 
@@ -480,23 +469,8 @@ def test_an_api_that_never_reports_ready_prints_the_rollback(
     assert _surreal(stack.compose_file)["environment"] == SURREAL_STORAGE_ENV
     output = " ".join(result.output.split())
     assert "may still be rebuilding the auth and content indexes" in output
-    assert f"sibyl {stack.runtime} logs api" in output
+    assert "sibyl docker logs api" in output
     assert "Never start SurrealDB v3.2.4 on the converted volume" in output
-
-
-def test_docker_waits_on_the_api_port_its_bundle_publishes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    compose = tmp_path / "docker-compose.yml"
-    compose.write_text(yaml.dump({"services": {"api": {"ports": ["127.0.0.1:4444:3334"]}}}))
-    monkeypatch.setattr(docker_module, "SIBYL_DOCKER_COMPOSE", compose)
-    urls: list[tuple[int, str]] = []
-    monkeypatch.setattr(
-        docker_module, "wait_for_healthy", lambda timeout, url: urls.append((timeout, url)) or True
-    )
-
-    assert docker_module.wait_for_api(900) is True
-    assert urls == [(900, "http://localhost:4444/api/health/ready")]
 
 
 @pytest.mark.parametrize(

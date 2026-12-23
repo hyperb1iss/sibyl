@@ -53,15 +53,14 @@ on the API instead. See [Hand It To An Agent](../cli/setup.md#hand-it-to-an-agen
 
 ## Run a Server
 
-| Option                              | Runs in | Web app | Data directory or bundle  | Choose it for                                     |
-| ----------------------------------- | ------- | ------- | ------------------------- | ------------------------------------------------- |
-| [`sibyl up`](#local-server)         | Docker  | Yes     | `~/.sibyl/local`          | Trying Sibyl on your own machine                  |
-| [`sibyl docker`](#docker-self-host) | Docker  | Yes     | `~/.sibyl/docker`         | A server whose compose file and image you control |
-| [Embedded daemon](#local-host-mode) | Host    | No      | `~/.sibyl/data/surreal`   | An API-only server without Docker                 |
-| [`moon run dev`](#development-mode) | Host    | Yes     | `.moon/cache/surreal-dev` | Working on Sibyl's code                           |
+| Option                              | Runs in | Web app | Data directory or bundle  | Choose it for                     |
+| ----------------------------------- | ------- | ------- | ------------------------- | --------------------------------- |
+| [`sibyl up`](#local-server)         | Docker  | Yes     | `~/.sibyl/docker`         | Your own machine                  |
+| [`sibyl serve`](#local-host-mode)   | Host    | No      | `~/.sibyl/data/surreal`   | An API-only server without Docker |
+| [`moon run dev`](#development-mode) | Host    | Yes     | `.moon/cache/surreal-dev` | Working on Sibyl's code           |
 
-Every option uses port 3334 for the API unless you change it, so run one at a time. `sibyl up` and
-`sibyl docker` are separate installs with separate data, and they use the same container names.
+Every option uses port 3334 for the API unless you change it, so run one at a time. Each keeps its
+own data.
 
 A server needs two model services before it can extract and search knowledge:
 
@@ -88,34 +87,21 @@ brew install hyperb1iss/tap/sibyl
 sibyl up
 ```
 
-Add `--no-browser` on a machine without a desktop. See [`sibyl local`](../cli/local.md) for the
-other commands that manage this server.
+Add `--no-browser` on a machine without a desktop. Add `--with-worker` the first time to run
+background jobs in a container of their own, with Valkey (a Redis-compatible store) between it and
+the API.
 
-When the setup wizard finishes, run `sibyl setup` to connect this machine. Without a URL it connects
-the server the CLI already talks to, `http://localhost:3334` on a fresh install.
-
-### Docker Self-Host
-
-`sibyl docker` writes a compose file with pinned image versions, and generated secrets, under
-`~/.sibyl/docker`. Your edits to that compose file stay in place across starts and upgrades.
-
-```bash
-sibyl docker init
-sibyl docker up
-sibyl docker logs
-```
-
-`sibyl docker init --with-worker` adds a separate worker for background jobs, with Valkey (a
-Redis-compatible store) between it and the API.
-
-To move to another release, name its tag:
+The compose file and generated secrets are in `~/.sibyl/docker`. Your edits to the compose file stay
+in place across starts and upgrades. To move to another release, name its tag:
 
 ```bash
 sibyl docker upgrade --tag 1.6.0
 ```
 
-With `--tag`, `upgrade` updates the generated `.env` and the pinned Sibyl image references in
-`~/.sibyl/docker/docker-compose.yml`. See [`sibyl docker`](../cli/docker.md) for every command.
+See [Run a Server](../cli/server.md) for the other commands.
+
+When the setup wizard finishes, run `sibyl setup` to connect this machine. Without a URL it connects
+the server the CLI already talks to, `http://localhost:3334` on a fresh install.
 
 ### Local Host Mode
 
@@ -129,19 +115,17 @@ curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | 
 Afterwards, control it with the CLI:
 
 ```bash
-sibyl start     # run in the background
-sibyl stop
-sibyl serve     # run in this terminal instead, until you press Ctrl+C
-sibyl doctor    # check the connection, sign-in, skill and hook
+sibyl doctor               # check the connection, sign-in, skill and hook
+sibyl down                 # stop it
+sibyl serve --background   # start it again
 ```
 
-These commands need a CLI context that points at this machine. The installer creates one named
-`local`; `sibyl init --local` creates it by hand. They also need the `sibyld` program, which the
-installer adds in `--daemon` mode. Homebrew and `uv tool install sibyl-dev` install only the `sibyl`
-client.
+`sibyl serve` needs the `sibyld` program, which the installer adds in `--daemon` mode. Homebrew and
+`uv tool install sibyl-dev` install only the `sibyl` client; `uv tool install sibyld` adds the
+server.
 
-`sibyl service install` writes a user-service file for your operating system without starting it.
-See [`sibyl service`](../cli/service.md).
+`sibyl serve --install` writes a file that starts the server when you log in. See
+[Run a Server](../cli/server.md#serve).
 
 ### Monorepo Development
 

@@ -48,13 +48,13 @@ These are the ports inside the containers. The ports you reach them on depend on
 
 ## Choose a Setup
 
-| You want to                              | Use                                                                                                                 | TLS              | More than one backend |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------- | --------------------- |
-| Try Sibyl or use it on your own computer | [`sibyl up`](../cli/local.md), or the [quickstart Compose file](./docker-compose.md#quickstart-compose-zero-config) | No               | No                    |
-| Run it on one server you manage yourself | [`sibyl docker` or the production Compose file](./docker-compose.md)                                                | Your own proxy   | No                    |
-| Run it on one server, set up for you     | [Ansible role](./ansible.md): Ubuntu, private access through Tailscale                                              | Included (Caddy) | No                    |
-| Run it for a larger team                 | [Kubernetes](./kubernetes.md) with the [Helm chart](./helm-chart.md)                                                | Your ingress     | Yes, with autoscaling |
-| Work on Sibyl's code                     | [Development setup](./docker-compose.md#architecture) with `moon run dev`                                           | No               | No                    |
+| You want to                              | Use                                                                                                                  | TLS              | More than one backend |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------- | --------------------- |
+| Try Sibyl or use it on your own computer | [`sibyl up`](../cli/server.md), or the [quickstart Compose file](./docker-compose.md#quickstart-compose-zero-config) | No               | No                    |
+| Run it on one server you manage yourself | [`sibyl up` or the production Compose file](./docker-compose.md)                                                     | Your own proxy   | No                    |
+| Run it on one server, set up for you     | [Ansible role](./ansible.md): Ubuntu, private access through Tailscale                                               | Included (Caddy) | No                    |
+| Run it for a larger team                 | [Kubernetes](./kubernetes.md) with the [Helm chart](./helm-chart.md)                                                 | Your ingress     | Yes, with autoscaling |
+| Work on Sibyl's code                     | [Development setup](./docker-compose.md#architecture) with `moon run dev`                                            | No               | No                    |
 
 For a server other people will use, start with [Installing Sibyl](../admin/installing.md). It covers
 sign-in, secrets, and the first owner.

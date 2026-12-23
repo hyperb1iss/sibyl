@@ -304,27 +304,29 @@ _UNDO_REFUSED = "undo refused: project maintainer access required"
 # timeouts, rate limits) says nothing about whether the original write landed.
 _NEVER_LANDED = {400, 422}
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
-# Where `sibyl local` publishes its SurrealDB (127.0.0.1:8000 in its compose file).
+# Where `sibyl up` publishes its SurrealDB unless told another port.
 _LOCAL_INSTALL_PORT = 8000
 
 
-def _local_install_credentials() -> tuple[str, str] | None:
-    """The SurrealDB login `sibyl local` generated on this machine, if there is one."""
-    from sibyl_cli.local import SIBYL_LOCAL_ENV
+def _local_install_logins() -> list[tuple[str, str]]:
+    """Each SurrealDB login `sibyl up` generated on this machine."""
+    from sibyl_cli.docker import deployment_folders
 
-    try:
-        text = SIBYL_LOCAL_ENV.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    values: dict[str, str] = {}
-    for line in text.splitlines():
-        key, separator, value = line.strip().partition("=")
-        if separator and not key.startswith("#"):
-            values[key.strip()] = value.strip().strip("\"'")
-    password = values.get("SIBYL_SURREAL_PASSWORD")
-    if not password:
-        return None
-    return values.get("SIBYL_SURREAL_USERNAME") or _DEFAULT_SOURCE_CREDENTIAL, password
+    logins = []
+    for folder in deployment_folders():
+        try:
+            text = (folder / ".env").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        values: dict[str, str] = {}
+        for line in text.splitlines():
+            key, separator, value = line.strip().partition("=")
+            if separator and not key.startswith("#"):
+                values[key.strip()] = value.strip().strip("\"'")
+        if password := values.get("SIBYL_SURREAL_PASSWORD"):
+            username = values.get("SIBYL_SURREAL_USERNAME") or _DEFAULT_SOURCE_CREDENTIAL
+            logins.append((username, password))
+    return logins
 
 
 def _resolve_source_credentials(
@@ -332,7 +334,7 @@ def _resolve_source_credentials(
 ) -> tuple[str | None, str | None]:
     """Find the login for a local source when none was given.
 
-    `sibyl local` generates a random SurrealDB password, so root:root fails
+    `sibyl up` generates a random SurrealDB password, so root:root fails
     against it, while a development server usually takes root:root. For a
     source at the local install's own address (loopback, port 8000) with no
     credentials in the arguments or the URL, the generated login is tried
@@ -351,10 +353,10 @@ def _resolve_source_credentials(
         or parsed.port != _LOCAL_INSTALL_PORT
     ):
         return username, password
-    local = _local_install_credentials()
-    if local is None:
+    logins = _local_install_logins()
+    if not logins:
         return username, password
-    for candidate in (local, (_DEFAULT_SOURCE_CREDENTIAL, _DEFAULT_SOURCE_CREDENTIAL)):
+    for candidate in (*logins, (_DEFAULT_SOURCE_CREDENTIAL, _DEFAULT_SOURCE_CREDENTIAL)):
         try:
             response = httpx.post(
                 f"{base}/sql",
@@ -440,8 +442,8 @@ def _source_sql(
             if exc.response.status_code in {401, 403}:
                 detail += (
                     "; pass the local SurrealDB login with --source-surreal-user and "
-                    "SIBYL_SOURCE_SURREAL_PASS (a `sibyl local` install keeps it in "
-                    "~/.sibyl/local/.env as SIBYL_SURREAL_PASSWORD)"
+                    "SIBYL_SOURCE_SURREAL_PASS (`sibyl up` keeps it in the .env file of "
+                    "~/.sibyl/docker, or ~/.sibyl/local, as SIBYL_SURREAL_PASSWORD)"
                 )
         else:
             detail = safe_error_detail(exc, base) or type(exc).__name__

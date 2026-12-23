@@ -7,7 +7,7 @@ description: How Sibyl connects to SurrealDB and when to pick each connection mo
 
 Sibyl keeps everything in one SurrealDB database: the graph, raw memories, documents, tasks, and
 accounts. This page is for people who run a Sibyl server and need to choose how it connects to that
-database. If you started Sibyl with `sibyl up` or `sibyl docker`, this is already set up for you.
+database. If you started Sibyl with `sibyl up`, this is already set up for you.
 
 | Mode                   | Setting                                 | Resolved URL                 | Use it for                |
 | ---------------------- | --------------------------------------- | ---------------------------- | ------------------------- |
@@ -53,9 +53,8 @@ The database runs inside the Sibyl process and stores its files in a directory y
 SIBYL_SURREAL_DATA_DIR=./data/surreal
 ```
 
-- `sibyl serve` and `sibyl start` use this mode, with their data in `~/.sibyl/data/surreal`. In
-  version 1.4.1 and earlier they kept the graph in memory and lost it on restart, so upgrade before
-  you rely on them.
+- `sibyl serve` uses this mode, with its data in `~/.sibyl/data/surreal`. In version 1.4.1 and
+  earlier it kept the graph in memory and lost it on restart, so upgrade before you rely on it.
 - Use a directory of its own. The `moon run dev` server keeps its store in
   `.moon/cache/surreal-dev`, and the embedded engine is a different SurrealDB release than that
   server, so never point embedded mode there.

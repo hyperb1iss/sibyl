@@ -1038,8 +1038,7 @@ jobs:
           **Remote CLI**
           ```bash
           curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --remote --version ${{ steps.version.outputs.version }}
-          sibyl init --remote https://sibyl.example.com
-          sibyl auth login
+          sibyl setup https://sibyl.example.com
           ```
           EOF
           if [[ "$RELEASE_CANDIDATE" != "true" ]]; then

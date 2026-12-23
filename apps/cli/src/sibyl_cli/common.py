@@ -379,12 +379,6 @@ def notify_pending_writes() -> None:
     mark_pending_writes_reported()
 
 
-def print_db_hint() -> None:
-    """Print the common local data-services hint."""
-    hint("Are the local data services running?")
-    console.print(f"  [{NEON_CYAN}]sibyld up[/{NEON_CYAN}]")
-
-
 def _is_identifier_column(header: str) -> bool:
     name = header.strip().lower()
     return name.endswith("id") or name.endswith("ids") or name.endswith("uuid")

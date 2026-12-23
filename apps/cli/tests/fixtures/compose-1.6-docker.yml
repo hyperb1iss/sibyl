@@ -1,0 +1,178 @@
+services:
+  api:
+    image: ghcr.io/hyperb1iss/sibyl-api:1.6.0
+    container_name: sibyl-api
+    ports:
+    - 127.0.0.1:3334:3334
+    depends_on:
+      surrealdb:
+        condition: service_healthy
+      valkey:
+        condition: service_started
+    environment:
+      SIBYL_STORE: surreal
+      SIBYL_AUTH_STORE: surreal
+      SIBYL_COORDINATION_BACKEND: redis
+      SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
+      SIBYL_SURREAL_USERNAME: ${SIBYL_SURREAL_USERNAME:-root}
+      SIBYL_SURREAL_PASSWORD: ${SIBYL_SURREAL_PASSWORD}
+      SIBYL_JWT_SECRET: ${SIBYL_JWT_SECRET}
+      SIBYL_SETTINGS_KEY: ${SIBYL_SETTINGS_KEY:-}
+      SIBYL_PUBLIC_URL: http://localhost:3337
+      SIBYL_SERVER_HOST: 0.0.0.0
+      SIBYL_SERVER_PORT: '3334'
+      SIBYL_ENVIRONMENT: production
+      SIBYL_REDIS_HOST: valkey
+      SIBYL_REDIS_PORT: '6379'
+    restart: unless-stopped
+  web:
+    image: ghcr.io/hyperb1iss/sibyl-web:1.6.0
+    container_name: sibyl-web
+    ports:
+    - 127.0.0.1:3337:3337
+    depends_on:
+      api:
+        condition: service_started
+    environment:
+      SIBYL_API_URL: http://api:3334/api
+      NEXT_PUBLIC_API_URL: http://localhost:3334
+      NODE_ENV: production
+    restart: unless-stopped
+  surreal-init:
+    image: busybox:1.37
+    container_name: sibyl-surreal-init
+    user: 0:0
+    command:
+    - sh
+    - -c
+    - "# Refuse a SurrealDB image and store path that would open the data wrong.\n\
+      refuse() {\n  echo \"surreal-init: $$1\" >&2\n  echo \"surreal-init: nothing\
+      \ was started; see docs/deployment/surrealdb-4-upgrade.md\" >&2\n  exit 1\n\
+      }\n# First, the pairing itself, whatever the directory holds: Sibyl runs 3.x\n\
+      # only on rocksdb:// and 4.x only on surrealkv://, at an absolute path.\nref=\"\
+      $${SURREAL_IMAGE%%@*}\"\ntag=\"$${ref##*/}\"\ncase \"$$tag\" in *:*) tag=\"\
+      $${tag##*:}\" ;; *) tag=\"\" ;; esac\ntag=\"$${tag#v}\"\nmajor=\"$${tag%%.*}\"\
+      \ncase \"$$major\" in \"\" | *[!0-9]*) refuse \"the image $$SURREAL_IMAGE names\
+      \ no version; pin a tag such as v4.0.1\" ;; esac\ncase \"$$SURREAL_STORE\" in\n\
+      \  rocksdb:///*) scheme=rocksdb ;;\n  surrealkv:///*) scheme=surrealkv ;;\n\
+      \  *) refuse \"the store path $$SURREAL_STORE is not an absolute rocksdb://\
+      \ or surrealkv:// path\" ;;\nesac\nstore=\"$${SURREAL_STORE#*://}\"\nif [ \"\
+      $$major\" -lt 4 ] && [ \"$$scheme\" != rocksdb ]; then\n  refuse \"a $$major.x\
+      \ server runs only on a rocksdb:// path; on $$SURREAL_STORE it serves an empty\
+      \ database beside the data\"\nfi\nif [ \"$$major\" -ge 4 ] && [ \"$$scheme\"\
+      \ != surrealkv ]; then\n  refuse \"a $$major.x server runs on a surrealkv://\
+      \ path, not $$SURREAL_STORE\"\nfi\n# Then what the directory holds.\nreadable()\
+      \ { (cd \"$$1\" && ls . > /dev/null) 2> /dev/null; }\nif ! readable \"$${store%/*}/\"\
+      ; then\n  refuse \"cannot read $${store%/*}/ to check which store it holds\"\
+      \nfi\nif [ -e \"$$store\" ] && ! readable \"$$store\"; then\n  refuse \"cannot\
+      \ read $$store to check which store it holds\"\nfi\nif [ \"$$major\" -lt 4 ]\
+      \ && { [ -e \"$$store/manifest\" ] || [ -e \"$$store/_rocksdb_backup\" ]; };\
+      \ then\n  refuse \"$$store holds a store SurrealDB 4 wrote, which a 3.x server\
+      \ opens as an empty database\"\nfi\nif [ -e \"$$store/_rocksdb_backup\" ] &&\
+      \ [ ! -e \"$$store/manifest\" ]; then\n  refuse \"$$store holds only the 3.x\
+      \ copy a conversion keeps in _rocksdb_backup/, so any server would start an\
+      \ empty database beside it; restore or remove it first\"\nfi\nif [ \"$$major\"\
+      \ -ge 4 ] && [ -e \"$$store/CURRENT\" ] && [ \"$${SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X:-}\"\
+      \ != true ]; then\n  refuse \"$$store holds a store a SurrealDB 3.x server wrote;\
+      \ 4.0 converts it once and for good: back it up, then start once with SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true\"\
+      \nfi\nchown 65532:65532 /data"
+    environment:
+      SURREAL_IMAGE: ${SIBYL_SURREAL_IMAGE:-surrealdb/surrealdb:v4.0.1}
+      SURREAL_STORE: surrealkv:///data/sibyl.db
+    volumes:
+    - type: volume
+      source: sibyl_surreal
+      target: /data
+      volume:
+        nocopy: true
+    network_mode: none
+    read_only: true
+    cap_drop:
+    - ALL
+    cap_add:
+    - CHOWN
+    security_opt:
+    - no-new-privileges:true
+    restart: 'no'
+  surrealdb:
+    image: ${SIBYL_SURREAL_IMAGE:-surrealdb/surrealdb:v4.0.1}
+    container_name: sibyl-surrealdb
+    depends_on:
+      surreal-init:
+        condition: service_completed_successfully
+    command:
+    - start
+    - --log
+    - info
+    - --user
+    - ${SIBYL_SURREAL_USERNAME:-root}
+    - --pass
+    - ${SIBYL_SURREAL_PASSWORD}
+    - surrealkv:///data/sibyl.db
+    environment:
+      SURREAL_SURREALKV_ENABLE_VLOG: 'false'
+    ports:
+    - 127.0.0.1:8000:8000
+    volumes:
+    - type: volume
+      source: sibyl_surreal
+      target: /data
+      volume:
+        nocopy: true
+    healthcheck:
+      test:
+      - CMD
+      - /surreal
+      - is-ready
+      - --endpoint
+      - http://localhost:8000
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10m
+    restart: unless-stopped
+  valkey:
+    image: ${SIBYL_VALKEY_IMAGE:-valkey/valkey:8-alpine}
+    container_name: sibyl-valkey
+    restart: unless-stopped
+  worker:
+    image: ghcr.io/hyperb1iss/sibyl-api:1.6.0
+    container_name: sibyl-worker
+    command:
+    - sibyld
+    - worker
+    - --require-redis
+    depends_on:
+      api:
+        condition: service_started
+      valkey:
+        condition: service_started
+    environment:
+      SIBYL_STORE: surreal
+      SIBYL_AUTH_STORE: surreal
+      SIBYL_COORDINATION_BACKEND: redis
+      SIBYL_REDIS_HOST: valkey
+      SIBYL_REDIS_PORT: '6379'
+      SIBYL_SURREAL_URL: ws://surrealdb:8000/rpc
+      SIBYL_SURREAL_USERNAME: ${SIBYL_SURREAL_USERNAME:-root}
+      SIBYL_SURREAL_PASSWORD: ${SIBYL_SURREAL_PASSWORD}
+      SIBYL_JWT_SECRET: ${SIBYL_JWT_SECRET}
+      SIBYL_SETTINGS_KEY: ${SIBYL_SETTINGS_KEY:-}
+      SIBYL_ENVIRONMENT: production
+    healthcheck:
+      test:
+      - CMD
+      - sibyld
+      - worker
+      - --check
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+volumes:
+  sibyl_surreal:
+    name: sibyl_surreal
+networks:
+  default:
+    name: sibyl

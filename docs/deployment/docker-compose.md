@@ -5,7 +5,7 @@ Sibyl has four ways to run on Docker Compose. Pick the one that matches what you
 | You want to                                | Use                                                                | Sibyl runs                                |
 | ------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------- |
 | Try Sibyl on one machine                   | [`docker-compose.quickstart.yml`](#quickstart-compose-zero-config) | From published images                     |
-| Host it on one machine, managed by the CLI | [`sibyl docker init`](#managed-by-the-cli)                         | From published images                     |
+| Host it on one machine, managed by the CLI | [`sibyl up`](#managed-by-the-cli)                                  | From published images                     |
 | Host it from a checkout you build yourself | [`docker-compose.prod.yml`](#full-stack-compose)                   | From images built on the machine          |
 | Work on Sibyl's code                       | [`docker-compose.yml`](#architecture)                              | Natively; Compose runs only the databases |
 
@@ -220,25 +220,24 @@ the worker if you run one. The [Helm chart](./helm-chart.md#amazon-bedrock) shar
 
 ## Managed by the CLI
 
-`sibyl docker` writes a Compose file and an env file with generated secrets to `~/.sibyl/docker`,
-and runs the published images. Ports are published on `127.0.0.1` only.
+`sibyl up` writes a Compose file and an env file with generated secrets to `~/.sibyl/docker`, and
+runs the published images. Ports are published on `127.0.0.1` only.
 
 ```bash
-sibyl docker init          # add --with-worker for a separate worker with Valkey
-sibyl docker up
+sibyl up            # add --with-worker the first time for a separate worker with Valkey
 sibyl docker logs
-sibyl docker down
+sibyl down
 ```
 
-Open `http://localhost:3337` and create the first account. An admin enters the provider keys in the
-setup wizard or later in the AI settings; the generated files hold none.
+Open `http://localhost:3337` and create the first account. Provider keys come from your shell on the
+first start, or an admin enters them in the setup wizard or later in the AI settings. See
+[Run a Server](../cli/server.md) for the options and for upgrades.
 
-::: danger Do not run `init --force` on an installation with data
+::: danger Keep `~/.sibyl/docker/.env`
 
-`--force` writes a new SurrealDB password, signing secret, and settings key, but the `sibyl_surreal`
-volume keeps the old password. Sibyl then cannot open its database, and provider keys saved in the
-web app cannot be decrypted. Decide on `--with-worker` before the first start. If you must run
-`--force` later, save `~/.sibyl/docker/.env` first and put it back afterwards.
+The `sibyl_surreal` volume opens only with the password in that file, and provider keys saved in the
+web app are encrypted with the key in it. Back it up, and do not delete the folder while you want
+the data.
 
 :::
 
@@ -290,15 +289,15 @@ while you do.
 | `docker-compose.yml`            | `SURREAL_DATA_DIR`, by default `.moon/cache/surreal-dev` |
 | `docker-compose.prod.yml`       | Volume `<project>_surreal_data`                          |
 | `docker-compose.quickstart.yml` | Volume `sibyl_surreal`                                   |
-| `sibyl docker` and `sibyl up`   | Volume `sibyl_surreal`                                   |
+| `sibyl up`                      | Volume `sibyl_surreal`                                   |
 
 The quickstart file and the CLI share one volume name, so do not run both on one machine.
 
-To delete the data of a `sibyl docker` installation for good:
+To delete the data of a `sibyl up` server for good, together with its settings and secrets:
 
 ```bash
 # DESTROYS ALL DATA
-sibyl docker down --volumes
+sibyl down --destroy
 ```
 
 ## Connecting to Databases

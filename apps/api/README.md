@@ -57,9 +57,6 @@ endpoints, and how to authenticate.
 sibyld serve                # Start the server
 sibyld serve --embedded     # Start it with its own built-in database, in ~/.sibyl/data/surreal
 sibyld worker               # Start a separate job worker (needs Redis)
-sibyld up                   # Start the local database and the API
-sibyld down                 # Stop them
-sibyld setup                # Check this machine and guide you through setup
 sibyld db backup            # Back up the graph database
 sibyld migrate export ...   # Write a migration archive
 sibyld migrate import ...   # Read one into another server

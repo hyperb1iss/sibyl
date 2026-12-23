@@ -36,12 +36,6 @@ The block goes between two markers, `<!-- sibyl:agent-setup -->` and `<!-- /siby
 Run the command again after you upgrade the CLI: it replaces only what is between the markers and
 leaves the rest of the file alone. Make your own edits outside them.
 
-To read the block first, or paste it yourself, print it:
-
-```bash
-sibyl local setup --snippet
-```
-
 The block calls the first step of the loop "recall". It is the step these docs call **context**, and
 the command is `sibyl context`.
 

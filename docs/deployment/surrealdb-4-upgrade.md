@@ -11,7 +11,7 @@ on it and needs nothing from this page.
 If your data was written by a SurrealDB 3.x server, it has to be converted once before 4.0 opens it.
 **The conversion is one-way:** 3.x cannot open the data afterwards, so you take a copy first. Go
 straight to the section for your deployment if you know the background: [Compose](#compose),
-[Ansible](#ansible), [Helm](#helm), or [`sibyl docker` and `sibyl local`](#cli-runtimes).
+[Ansible](#ansible), [Helm](#helm), or [a server the CLI runs](#cli-runtimes).
 
 ## What happens
 
@@ -268,14 +268,13 @@ name its version (such as `v3.2.4`, not `latest`), the path must be absolute, a 
 
 ## CLI runtimes
 
-`sibyl docker` and `sibyl local` (`sibyl up`) do the move for you.
+For a server that `sibyl up` started, the CLI does the move.
 
-`sibyl update`, `sibyl local upgrade`, `sibyl docker upgrade`, and `sibyl up` never move SurrealDB
-to a new major version by themselves. They upgrade the Sibyl images, leave SurrealDB on 3.x, and say
-so. When you are ready:
+`sibyl up`, `sibyl update` and an ordinary `sibyl docker upgrade` never move SurrealDB to a new
+major version. They leave it on 3.x and say so. When you are ready:
 
-1. Upgrade Sibyl: `sibyl docker upgrade` or `sibyl local upgrade`.
-2. Run the move: `sibyl docker upgrade --surreal-major` or `sibyl local upgrade --surreal-major`.
+1. Upgrade Sibyl: `sibyl docker upgrade`.
+2. Run the move: `sibyl docker upgrade --surreal-major`.
 
 The second command asks for confirmation, then stops the stack, copies the `sibyl_surreal` volume
 into `sibyl_surreal_3x_backup`, checks free disk, converts, starts the stack, and waits for the API
@@ -287,8 +286,9 @@ to rebuild its indexes. At the end it prints the cleanup and rollback commands.
 - `SIBYL_SURREAL_IMAGE` is set in the shell or the `.env` file;
 - SurrealDB keeps its data anywhere but the `sibyl_surreal` volume the CLI creates. Move that data
   by hand with the [Compose](#compose) steps;
-- the other runtime's compose file still runs SurrealDB 3.x. `sibyl docker` and `sibyl local` share
-  the `sibyl_surreal` volume, and 3.x would open the converted data as an empty database.
+- an older CLI left a second setup on this machine, in `~/.sibyl/local` or `~/.sibyl/docker`. Both
+  use the `sibyl_surreal` volume, and one that runs 3.x would open the converted data as an empty
+  database. Move the folder you don't use out of `~/.sibyl`.
 
 **Disk space:** the check runs after the copy. With Docker's volumes on one disk, have about three
 times the store's size free when you start.
@@ -298,8 +298,7 @@ it says a copy was left behind, remove it before you try again:
 `docker volume rm sibyl_surreal_3x_backup`. **If it fails later,** it prints how to finish or roll
 back; nothing is deleted.
 
-See [`sibyl local`](../cli/local.md#local-upgrade) and
-[`sibyl docker`](../cli/docker.md#docker-upgrade).
+See [Run a Server](../cli/server.md#move-from-surrealdb-3-to-4).
 
 ## Memory
 

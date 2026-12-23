@@ -1,7 +1,7 @@
 """Sibyld CLI - Server daemon commands.
 
 This is the entry point for the sibyld daemon CLI.
-Server-only commands: serve, worker, db, up/down/status, setup, generate.
+Server-only commands: serve, worker, db, bootstrap, export, generate, migrate.
 
 For client commands (task, search, add, etc.), use the `sibyl` CLI.
 """
@@ -9,11 +9,9 @@ For client commands (task, search, add, etc.), use the `sibyl` CLI.
 import asyncio
 import contextlib
 import os
-import shutil
-import socket
 from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 
@@ -21,7 +19,6 @@ from sibyl.cli.bootstrap import app as bootstrap_app
 from sibyl.cli.common import (
     ELECTRIC_PURPLE,
     NEON_CYAN,
-    SUCCESS_GREEN,
     console,
     create_panel,
     info,
@@ -32,13 +29,6 @@ from sibyl.cli.db import app as db_app
 from sibyl.cli.export import app as export_app
 from sibyl.cli.generate import app as generate_app
 from sibyl.cli.migrate import app as migrate_app
-from sibyl.cli.up_cmd import down, status as up_status, up
-from sibyl_core.backends.surreal.url_schemes import (
-    REMOTE_SCHEMES,
-    redact_surreal_url,
-    surreal_url_host_port,
-    surreal_url_scheme,
-)
 
 # Main app
 app = typer.Typer(
@@ -54,11 +44,6 @@ app.add_typer(bootstrap_app, name="bootstrap")
 app.add_typer(export_app, name="export")
 app.add_typer(generate_app, name="generate")
 app.add_typer(migrate_app, name="migrate")
-
-# Register top-level commands from up_cmd
-app.command("up")(up)
-app.command("down")(down)
-app.command("status")(up_status)
 
 
 def get_version() -> str:
@@ -329,132 +314,6 @@ def _worker_heartbeat_live() -> bool:
             await broker.close_pool()
 
     return asyncio.run(heartbeat())
-
-
-def _tcp_service_running(host: str, port: int) -> bool:
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1)
-        result = sock.connect_ex((host, port))
-        sock.close()
-        return result == 0
-    except Exception:
-        return False
-
-
-def _check_openai_api_key_configured(settings: Any) -> bool:
-    from sibyl.cli.common import error, success
-
-    api_key = settings.openai_api_key.get_secret_value()
-    if api_key and not api_key.startswith("sk-your"):
-        success("OpenAI API key configured")
-        return True
-
-    error("OpenAI API key not set")
-    console.print(f"  [{NEON_CYAN}]Export SIBYL_OPENAI_API_KEY in your shell[/{NEON_CYAN}]")
-    return False
-
-
-def _check_docker_available() -> bool:
-    from sibyl.cli.common import error, success
-
-    if shutil.which("docker") is not None:
-        success("Docker available")
-        return True
-
-    error("Docker not found")
-    console.print(
-        f"  [{NEON_CYAN}]Install Docker: https://docs.docker.com/get-docker/[/{NEON_CYAN}]"
-    )
-    return False
-
-
-def _check_surreal_services(settings: Any) -> bool:
-    from sibyl.cli.common import error, success
-
-    all_good = True
-    surreal_url = settings.resolved_surreal_url
-    # Parsed through the guarded helpers: urlparse and .port raise, quoting
-    # the netloc or port text, on some malformed URLs.
-    location = (
-        surreal_url_host_port(surreal_url)
-        if surreal_url_scheme(surreal_url) in REMOTE_SCHEMES
-        else None
-    )
-
-    if location is not None:
-        surreal_host, parsed_port = location
-        surreal_port = parsed_port or 8000
-        if _tcp_service_running(surreal_host, surreal_port):
-            success(f"SurrealDB running on {surreal_host}:{surreal_port}")
-        else:
-            error(f"SurrealDB not running on {surreal_host}:{surreal_port}")
-            console.print(f"  [{NEON_CYAN}]Start with: sibyld up[/{NEON_CYAN}]")
-            all_good = False
-    else:
-        # Never the raw URL: its userinfo, path, or query can carry a secret.
-        info(f"SurrealDB configured via {redact_surreal_url(surreal_url)}")
-
-    return _check_coordination_services(settings) and all_good
-
-
-def _check_coordination_services(settings: Any) -> bool:
-    from sibyl.cli.common import error, success
-
-    all_good = True
-
-    if _resolved_coordination_backend(settings) == "redis":
-        redis_host = settings.redis_host or "127.0.0.1"
-        redis_port = settings.redis_port or 6381
-        if _tcp_service_running(redis_host, redis_port):
-            success(f"Redis/Valkey running on {redis_host}:{redis_port}")
-        else:
-            error(f"Redis/Valkey not running on {redis_host}:{redis_port}")
-            console.print(f"  [{NEON_CYAN}]Start with: sibyld up --with-worker[/{NEON_CYAN}]")
-            all_good = False
-
-    return all_good
-
-
-def _resolved_coordination_backend(settings: Any) -> str:
-    backend = getattr(settings, "resolved_coordination_backend", None)
-    if backend in {"local", "redis"}:
-        return backend
-    return "redis" if getattr(settings, "coordination_backend", None) == "redis" else "local"
-
-
-def _check_runtime_services(settings: Any) -> bool:
-    return _check_surreal_services(settings)
-
-
-@app.command()
-def setup() -> None:
-    """Check environment and guide first-time setup."""
-    from sibyl.config import settings
-
-    console.print(create_panel(f"[{ELECTRIC_PURPLE}]Sibyl Setup[/{ELECTRIC_PURPLE}]"))
-
-    all_good = _check_openai_api_key_configured(settings)
-    all_good = _check_docker_available() and all_good
-    all_good = _check_runtime_services(settings) and all_good
-
-    # Summary
-    console.print()
-    if all_good:
-        console.print(
-            create_panel(
-                f"[{SUCCESS_GREEN}]All checks passed![/{SUCCESS_GREEN}]\n\n"
-                f"[{NEON_CYAN}]Next steps:[/{NEON_CYAN}]\n"
-                f"  1. Run [{ELECTRIC_PURPLE}]sibyld serve[/{ELECTRIC_PURPLE}] to start the daemon"
-            )
-        )
-    else:
-        console.print(
-            create_panel(
-                f"[{NEON_CYAN}]Setup incomplete[/{NEON_CYAN}]\n\n"
-                "Please resolve the issues above, then run setup again."
-            )
-        )
 
 
 @app.command()
