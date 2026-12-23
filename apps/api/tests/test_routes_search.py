@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from sibyl.api.routes.search import explore, search
 from sibyl.api.schemas import ExploreRequest, SearchRequest
@@ -48,6 +49,11 @@ def _ctx(
 class TestSearchRoute:
     def test_search_records_exposure_by_default(self) -> None:
         assert SearchRequest(query="seam").record_exposure is True
+
+    def test_search_refuses_a_since_it_cannot_read(self) -> None:
+        assert SearchRequest(query="seam", since="7d").since == "7d"
+        with pytest.raises(ValidationError, match="since must be a date"):
+            SearchRequest(query="seam", since="last week")
 
     @pytest.mark.asyncio
     async def test_search_without_project_passes_default_accessible_scope(self) -> None:

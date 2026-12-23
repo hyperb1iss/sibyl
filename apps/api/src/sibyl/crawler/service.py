@@ -155,6 +155,20 @@ async def _safe_browser_route(route: Route, request: Request) -> None:
         await route.abort()
 
 
+def _crawl_filters(source: CrawlSourceRecord) -> FilterChain:
+    """The links a crawl follows: any include pattern, and no exclude pattern.
+
+    A chain keeps a URL only if every filter does, so patterns that are
+    alternatives to each other have to share one filter.
+    """
+    # Documentation is full of example links to the reader's own machine.
+    excluded = ["*localhost*", "*127.0.0.1*", "*0.0.0.0*", *source.exclude_patterns]
+    filters = [URLPatternFilter(patterns=excluded, reverse=True)]
+    if source.include_patterns:
+        filters.append(URLPatternFilter(patterns=source.include_patterns))
+    return FilterChain(filters=filters)
+
+
 class CrawlerService:
     """Service for crawling documentation sites and storing results.
 
@@ -311,26 +325,12 @@ class CrawlerService:
         if self._crawler is None:
             raise RuntimeError("Crawler not started. Use 'async with' or call start()")
 
-        # Build filter chain from source patterns
-        filters: list[URLPatternFilter] = [
-            # Always exclude localhost/loopback URLs (common in docs as examples)
-            URLPatternFilter(
-                patterns=["*localhost*", "*127.0.0.1*", "*0.0.0.0*"],
-                reverse=True,  # reverse=True means EXCLUDE matching URLs
-                use_glob=True,
-            ),
-        ]
-        if source.include_patterns:
-            filters.extend(
-                URLPatternFilter(patterns=[pattern]) for pattern in source.include_patterns
-            )
-
         # Configure deep crawl strategy with filter chain
         strategy_kwargs = {
             "max_depth": max_depth,
             "include_external": False,
             "max_pages": max_pages,
-            "filter_chain": FilterChain(filters=filters),
+            "filter_chain": _crawl_filters(source),
         }
 
         strategy = BFSDeepCrawlStrategy(**strategy_kwargs)

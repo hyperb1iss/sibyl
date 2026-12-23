@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
+from sibyl_core.tools.search import parse_since
 
 
 class SearchRequest(BaseModel):
@@ -63,6 +64,13 @@ class SearchRequest(BaseModel):
     since: str | None = Field(
         default=None, description="Filter by creation date (ISO: 2024-03-15 or relative: 7d, 2w)"
     )
+
+    @field_validator("since")
+    @classmethod
+    def validate_since(cls, value: str | None) -> str | None:
+        parse_since(value)
+        return value
+
     reference_time: str | None = Field(
         default=None,
         description="Query as-of timestamp for relative temporal ranking",
