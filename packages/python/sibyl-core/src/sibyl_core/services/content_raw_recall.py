@@ -249,6 +249,7 @@ class _RawMemoryRecallFilters:
     thread_id: str | None = None
     occurred_after: str | None = None
     occurred_before: str | None = None
+    created_after: datetime | None = None
     as_of: datetime | None = None
     as_of_text: str | None = None
 
@@ -386,6 +387,9 @@ def _raw_memory_recall_where(
     if filters.occurred_before:
         clauses.append("metadata.occurred_at <= $occurred_before")
         params["occurred_before"] = filters.occurred_before
+    if filters.created_after:
+        clauses.append("created_at >= $created_after")
+        params["created_after"] = filters.created_after
     if filters.as_of:
         for field, comparison in (
             ("created_at", "<="),
@@ -874,6 +878,7 @@ def _raw_recall_filters(
     thread_id: str | None,
     occurred_after: datetime | str | None,
     occurred_before: datetime | str | None,
+    created_after: datetime | None,
     as_of: datetime | str | None,
 ) -> _RawMemoryRecallFilters:
     as_of_datetime = _as_of_filter_value(as_of)
@@ -892,6 +897,7 @@ def _raw_recall_filters(
         thread_id=models.coerce_optional_str(thread_id),
         occurred_after=_datetime_filter_value(occurred_after),
         occurred_before=_datetime_filter_value(occurred_before),
+        created_after=created_after,
         as_of=as_of_datetime,
         as_of_text=as_of_datetime.isoformat() if as_of_datetime else None,
     )
@@ -937,6 +943,7 @@ async def _recall_raw_memory_result(
     thread_id: str | None = None,
     occurred_after: datetime | str | None = None,
     occurred_before: datetime | str | None = None,
+    created_after: datetime | None = None,
     as_of: datetime | str | None = None,
     limit: int = 10,
     raise_on_source_failure: bool,
@@ -957,6 +964,7 @@ async def _recall_raw_memory_result(
         thread_id=thread_id,
         occurred_after=occurred_after,
         occurred_before=occurred_before,
+        created_after=created_after,
         as_of=as_of,
     )
     effective_as_of = filters.as_of or datetime.now(UTC)
@@ -1181,6 +1189,7 @@ async def recall_raw_memory_with_sources(
     thread_id: str | None = None,
     occurred_after: datetime | str | None = None,
     occurred_before: datetime | str | None = None,
+    created_after: datetime | None = None,
     as_of: datetime | str | None = None,
     limit: int = 10,
 ) -> RawMemoryRecallResult:
@@ -1205,6 +1214,7 @@ async def recall_raw_memory_with_sources(
         thread_id=thread_id,
         occurred_after=occurred_after,
         occurred_before=occurred_before,
+        created_after=created_after,
         as_of=as_of,
         limit=limit,
         raise_on_source_failure=False,
@@ -1230,6 +1240,7 @@ async def recall_raw_memory(
     thread_id: str | None = None,
     occurred_after: datetime | str | None = None,
     occurred_before: datetime | str | None = None,
+    created_after: datetime | None = None,
     as_of: datetime | str | None = None,
     limit: int = 10,
 ) -> list[RawMemory]:
@@ -1254,6 +1265,7 @@ async def recall_raw_memory(
         thread_id=thread_id,
         occurred_after=occurred_after,
         occurred_before=occurred_before,
+        created_after=created_after,
         as_of=as_of,
         limit=limit,
         raise_on_source_failure=True,

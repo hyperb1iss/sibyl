@@ -1,10 +1,11 @@
 """Search tool for unified semantic search across Sibyl knowledge graph and documentation."""
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
 import structlog
@@ -63,6 +64,8 @@ DOCUMENT_SEARCH_GRAPH_JOIN_TIMEOUT_SECONDS = min(2.0, DOCUMENT_SEARCH_TIMEOUT_SE
 DEFAULT_SEARCH_CONTENT_MAX_CHARS = 500
 MAX_SEARCH_CONTENT_MAX_CHARS = 50_000
 SEARCH_PREVIEW_MAX_CHARS = 200
+_SINCE_AGE = re.compile(r"(\d+)\s*([hdw])")
+_SINCE_UNITS = {"h": "hours", "d": "days", "w": "weeks"}
 
 
 async def _timed_search_source(
@@ -278,6 +281,21 @@ def _normalize_temporal_datetime(value: str | datetime | None) -> datetime | Non
     return parsed.astimezone(UTC)
 
 
+def parse_since(value: str | None, *, now: datetime | None = None) -> datetime | None:
+    """Read `since` as an age (`24h`, `7d`, `2w`) or as an ISO date or time."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if age := _SINCE_AGE.fullmatch(text.lower()):
+        try:
+            return (now or datetime.now(UTC)) - timedelta(**{_SINCE_UNITS[age[2]]: int(age[1])})
+        except OverflowError:
+            pass
+    elif parsed := _normalize_temporal_datetime(text):
+        return parsed
+    raise ValueError(f"since must be a date such as 2026-03-15, or an age such as 7d, not {text!r}")
+
+
 def _matches_as_of(entity: Any, as_of: datetime | None) -> bool:
     if as_of is None:
         return True
@@ -440,15 +458,9 @@ def _matches_graph_filters(
             return False
 
     if since_date:
-        entity_created = _get_field(entity, "created_at")
-        if entity_created:
-            try:
-                if isinstance(entity_created, str):
-                    entity_created = datetime.fromisoformat(entity_created)
-                if entity_created < since_date:
-                    return False
-            except (ValueError, TypeError):
-                pass
+        created_at = _normalize_temporal_datetime(_get_field(entity, "created_at"))
+        if created_at is not None and created_at < since_date:
+            return False
 
     return _matches_as_of(entity, as_of)
 
@@ -660,6 +672,7 @@ async def _search_raw_memories(
     thread_id: str | None,
     occurred_after: datetime | str | None,
     occurred_before: datetime | str | None,
+    created_after: datetime | None,
     as_of: datetime | str | None,
     limit: int,
     include_content: bool,
@@ -681,6 +694,7 @@ async def _search_raw_memories(
         thread_id=thread_id,
         occurred_after=occurred_after,
         occurred_before=occurred_before,
+        created_after=created_after,
         as_of=as_of,
         limit=limit,
     )
@@ -784,7 +798,8 @@ async def search(
         source_id: Filter documents by source UUID.
         source_name: Filter documents by source name (partial match).
         assignee: Filter tasks by assignee name.
-        since: Temporal filter - only return entities created after this ISO date.
+        since: Only return entries created after this ISO date, or within this
+               age (7d, 2w, 24h). Raises ValueError when it is neither.
         limit: Maximum results to return (1-50, default 10).
         offset: Offset for pagination (default 0).
         include_content: Include content in results (default True).
@@ -879,6 +894,7 @@ async def search(
         filters["occurred_before"] = str(occurred_before)
     if assignee:
         filters["assignee"] = assignee
+    since_date = parse_since(since)
     if since:
         filters["since"] = since
     resolved_reference_time = parse_temporal_datetime(reference_time)
@@ -1019,6 +1035,7 @@ async def search(
                         thread_id=thread_id,
                         occurred_after=occurred_after,
                         occurred_before=occurred_before,
+                        created_after=since_date,
                         as_of=resolved_as_of,
                         limit=limit,
                         include_content=include_content,
@@ -1074,14 +1091,6 @@ async def search(
             # Every lifecycle gate on this request, inside hybrid search and
             # the final pass below, proves each row once through this memo.
             read_memo = GraphReadMemo(organization_id)
-
-            # Parse since date if provided
-            since_date = None
-            if since:
-                try:
-                    since_date = datetime.fromisoformat(since)
-                except ValueError:
-                    log.warning("invalid_since_date", since=since)
 
             def graph_result_allowed(entity: Any) -> bool:
                 return _matches_graph_filters(

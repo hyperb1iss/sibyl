@@ -1408,6 +1408,7 @@ class TestSearchTool:
             thread_id="thread-1",
             occurred_after=occurred_after,
             occurred_before=occurred_before,
+            created_after=None,
             as_of=as_of,
             limit=5,
         )
