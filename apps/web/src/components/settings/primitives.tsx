@@ -1,334 +1,196 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import type { IconComponent } from '@/components/ui/icons';
-import { Database, Globe, InfoCircle, Key } from '@/components/ui/icons';
-import { Skeleton } from '@/components/ui/spinner';
-import { Tooltip } from '@/components/ui/tooltip';
+import { type ReactNode, useId, useState } from 'react';
+import { NavArrowDown } from '@/components/ui/icons';
 
 interface SettingsPageHeaderProps {
-  icon?: IconComponent;
-  iconColor?: string;
-  title: string;
-  description?: string;
+  title: ReactNode;
+  /** Only for something the page itself cannot show. */
+  lead?: ReactNode;
   actions?: ReactNode;
 }
 
-export function SettingsPageHeader({
-  icon: Icon,
-  iconColor = 'text-sc-purple',
-  title,
-  description,
-  actions,
-}: SettingsPageHeaderProps) {
+export function SettingsPageHeader({ title, lead, actions }: SettingsPageHeaderProps) {
   return (
-    <header className="flex flex-col gap-3 pb-5 border-b border-sc-fg-subtle/10 sm:flex-row sm:items-start sm:justify-between">
-      <div className="flex items-start gap-3 min-w-0">
-        {Icon && (
-          <span
-            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sc-bg-highlight ${iconColor}`}
-            aria-hidden="true"
-          >
-            <Icon width={18} height={18} />
-          </span>
-        )}
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold text-sc-fg-primary leading-tight">{title}</h1>
-          {description && (
-            <p className="mt-1 text-sm text-sc-fg-muted leading-relaxed">{description}</p>
-          )}
-        </div>
+    <header className="mb-10 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+      <div className="min-w-0">
+        <h1 className="text-display wrap-anywhere">{title}</h1>
+        {lead && <p className="mt-4 max-w-2xl text-xl text-sc-fg-muted">{lead}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-1">{actions}</div>}
     </header>
   );
 }
 
 interface SettingsSectionProps {
-  title?: string;
-  description?: string;
-  icon?: IconComponent;
-  iconColor?: string;
+  title: string;
+  lead?: ReactNode;
   actions?: ReactNode;
-  aside?: ReactNode;
   children: ReactNode;
-  /** Pull children flush against the card edge (e.g., row lists). */
-  flush?: boolean;
-  className?: string;
 }
 
-export function SettingsSection({
-  title,
-  description,
-  icon: Icon,
-  iconColor = 'text-sc-cyan',
-  actions,
-  aside,
-  children,
-  flush = false,
-  className = '',
-}: SettingsSectionProps) {
-  const showHeader = !!(title || description || actions || aside);
+/** A heading and the rows under it, 4px apart. */
+export function SettingsSection({ title, lead, actions, children }: SettingsSectionProps) {
+  const headingId = useId();
   return (
-    <section
-      className={`rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card ${className}`}
-    >
-      {showHeader && (
-        <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-2.5 min-w-0">
-            {Icon && <Icon width={16} height={16} className={`mt-1 shrink-0 ${iconColor}`} />}
-            <div className="min-w-0">
-              {title && (
-                <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-sc-fg-secondary">
-                  {title}
-                </h2>
-              )}
-              {description && (
-                <p className="mt-1 text-sm text-sc-fg-muted leading-relaxed">{description}</p>
-              )}
-            </div>
-          </div>
-          {(actions || aside) && (
-            <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
-              {aside}
-              {actions}
-            </div>
-          )}
+    <section aria-labelledby={headingId} className="mt-14 first:mt-0">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0">
+          <h2 id={headingId} className="text-title">
+            {title}
+          </h2>
+          {lead && <p className="mt-2 max-w-2xl text-lg text-sc-fg-muted">{lead}</p>}
         </div>
-      )}
-      <div className={flush ? '' : 'px-6 pb-5 pt-1'}>
-        {showHeader && !flush && <div className="border-t border-sc-fg-subtle/5 mb-5" />}
-        {children}
+        {actions && <div className="flex flex-wrap gap-1">{actions}</div>}
       </div>
+      <div className="flex flex-col gap-1">{children}</div>
     </section>
   );
 }
 
 interface SettingsRowProps {
-  label: string;
-  description?: string;
-  control: ReactNode;
-  /** Stack control beneath the label on narrow screens (default true). */
-  stack?: boolean;
-  /** Render a subtle divider beneath. */
-  divider?: boolean;
+  label: ReactNode;
+  hint?: ReactNode;
+  /** The control this row's label names, when it is a single field. */
+  htmlFor?: string;
+  children?: ReactNode;
 }
 
-export function SettingsRow({
-  label,
-  description,
-  control,
-  stack = true,
-  divider = false,
-}: SettingsRowProps) {
+/** One setting: what it is on the left, the control on the right. */
+export function SettingsRow({ label, hint, htmlFor, children }: SettingsRowProps) {
+  const Label = htmlFor ? 'label' : 'span';
   return (
-    <div
-      className={`flex flex-col gap-3 py-4 first:pt-0 last:pb-0 ${
-        stack ? 'sm:flex-row sm:items-center sm:justify-between' : ''
-      } ${divider ? 'border-b border-sc-fg-subtle/5' : ''}`}
-    >
-      <div className="min-w-0 sm:pr-6">
-        <p className="text-sm font-medium text-sc-fg-primary">{label}</p>
-        {description && <p className="mt-0.5 text-xs text-sc-fg-muted">{description}</p>}
+    <div className="flex min-h-19 flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-sc-bg-elevated px-5.5 py-4 sm:gap-x-8">
+      <div className="min-w-0 flex-[1_1_11rem]">
+        <Label
+          {...(htmlFor && { htmlFor })}
+          className="block text-xl leading-snug font-semibold font-wide wrap-anywhere"
+        >
+          {label}
+        </Label>
+        {hint && <div className="mt-0.5 text-sc-fg-muted wrap-anywhere">{hint}</div>}
       </div>
-      <div className="shrink-0">{control}</div>
+      {children && <div className="flex max-w-full flex-wrap items-center gap-1">{children}</div>}
     </div>
   );
 }
 
-export type SettingsFieldSource = 'env' | 'db' | 'default' | 'none';
+/** A block of fields that belong to one action, in place of a row. */
+export function SettingsForm({
+  onSubmit,
+  children,
+}: {
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-5 bg-sc-bg-elevated px-5.5 py-6">
+      {children}
+    </form>
+  );
+}
 
 interface SettingsFieldProps {
   label: string;
-  hint?: string;
-  source?: SettingsFieldSource;
-  locked?: boolean;
-  envVar?: string | null;
+  hint?: ReactNode;
   htmlFor?: string;
   children: ReactNode;
-  className?: string;
 }
 
-export function SettingsField({
-  label,
-  hint,
-  source,
-  locked,
-  envVar,
-  htmlFor,
-  children,
-  className = '',
-}: SettingsFieldProps) {
+export function SettingsField({ label, hint, htmlFor, children }: SettingsFieldProps) {
+  const Label = htmlFor ? 'label' : 'span';
   return (
-    <div className={`block ${className}`}>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label
-          htmlFor={htmlFor}
-          className="text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle"
-        >
-          {label}
-        </label>
-        {source && source !== 'none' && (
-          <SourceIndicator source={source} locked={locked} envVar={envVar} />
-        )}
-      </div>
+    <div className="min-w-0">
+      <Label {...(htmlFor && { htmlFor })} className="mb-1.5 block font-semibold">
+        {label}
+      </Label>
       {children}
-      {hint && <p className="mt-1.5 text-xs text-sc-fg-muted">{hint}</p>}
+      {hint && <div className="mt-1.5 text-sm text-sc-fg-muted">{hint}</div>}
     </div>
   );
 }
 
-interface SourceIndicatorProps {
-  source: SettingsFieldSource;
-  locked?: boolean;
-  envVar?: string | null;
+/** Names the variable that owns a setting the server's environment controls. */
+export function ServerOwnedNote({ envVar }: { envVar: string }) {
+  return (
+    <>
+      Set by <code className="break-all text-[0.9em] text-sc-fg-primary">{envVar}</code> on the
+      server.
+    </>
+  );
 }
 
-export function SourceIndicator({ source, locked, envVar }: SourceIndicatorProps) {
-  if (source === 'none') return null;
+interface DisclosureProps {
+  label: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}
 
-  let Icon: IconComponent = InfoCircle;
-  let color = 'text-sc-fg-subtle';
-  let label = 'Default value';
-
-  if (source === 'env') {
-    Icon = locked ? Key : Globe;
-    color = 'text-sc-purple';
-    label = locked && envVar ? `Locked by ${envVar}` : 'Set via environment variable';
-  } else if (source === 'db') {
-    Icon = Database;
-    color = 'text-sc-cyan';
-    label = 'Stored in database';
-  }
-
+/** Rarely needed things, one press away. The content stays mounted, so closing it loses nothing. */
+export function Disclosure({ label, children, defaultOpen = false }: DisclosureProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const contentId = useId();
   return (
-    <Tooltip content={label}>
-      <span
-        className={`inline-flex h-4 w-4 items-center justify-center ${color}`}
-        role="img"
-        aria-label={label}
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={() => setOpen(value => !value)}
+        className="flex min-h-14 items-center justify-between gap-4 bg-sc-bg-elevated px-5.5 text-left text-lg font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
       >
-        <Icon width={11} height={11} />
-      </span>
-    </Tooltip>
-  );
-}
-
-interface HelpNoteProps {
-  children: ReactNode;
-  tone?: 'muted' | 'warning' | 'info';
-  icon?: IconComponent;
-}
-
-export function HelpNote({ children, tone = 'muted', icon: Icon }: HelpNoteProps) {
-  const palette = {
-    muted: 'border-sc-fg-subtle/10 bg-sc-bg-highlight/40 text-sc-fg-muted',
-    warning: 'border-sc-yellow/20 bg-sc-yellow/5 text-sc-fg-secondary',
-    info: 'border-sc-cyan/20 bg-sc-cyan/5 text-sc-fg-secondary',
-  }[tone];
-
-  const iconColor = {
-    muted: 'text-sc-fg-subtle',
-    warning: 'text-sc-yellow',
-    info: 'text-sc-cyan',
-  }[tone];
-
-  return (
-    <div className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${palette}`}>
-      {Icon && <Icon width={14} height={14} className={`mt-0.5 shrink-0 ${iconColor}`} />}
-      <div className="leading-relaxed">{children}</div>
+        {label}
+        <NavArrowDown
+          width={20}
+          height={20}
+          className={`shrink-0 text-sc-fg-muted transition-transform duration-100 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      <div id={contentId} hidden={!open} className="flex flex-col gap-1">
+        {children}
+      </div>
     </div>
   );
 }
 
-type StatusTone = 'success' | 'danger' | 'warning' | 'neutral' | 'info';
-
-interface StatusPillProps {
-  tone: StatusTone;
-  icon?: IconComponent;
-  children: ReactNode;
-}
-
-export function StatusPill({ tone, icon: Icon, children }: StatusPillProps) {
-  const palette = {
-    success: 'border-sc-green/30 bg-sc-green/10 text-sc-green',
-    danger: 'border-sc-red/30 bg-sc-red/10 text-sc-red',
-    warning: 'border-sc-yellow/30 bg-sc-yellow/10 text-sc-yellow',
-    neutral: 'border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-muted',
-    info: 'border-sc-cyan/30 bg-sc-cyan/10 text-sc-cyan',
-  }[tone];
-
+/** What went wrong and the way out of it, on solid color. */
+export function SettingsProblem({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${palette}`}
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 bg-fill-red px-5.5 py-5 text-lg font-semibold text-fill-ink wrap-anywhere"
     >
-      {Icon && <Icon width={11} height={11} />}
-      {children}
-    </span>
+      <div className="min-w-0">{children}</div>
+      {action}
+    </div>
   );
 }
 
-interface SettingsSectionSkeletonProps {
-  rows?: number;
-  rowHeight?: number;
-  showHeader?: boolean;
+/** A quiet sentence where a list has nothing to show. */
+export function SettingsEmpty({ children }: { children: ReactNode }) {
+  return <p className="bg-sc-bg-elevated px-5.5 py-6 text-lg text-sc-fg-muted">{children}</p>;
 }
 
-export function SettingsSectionSkeleton({
-  rows = 3,
-  rowHeight = 56,
-  showHeader = true,
-}: SettingsSectionSkeletonProps) {
+export function SettingsRowsSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card">
-      {showHeader && (
-        <div className="flex items-start gap-2.5 px-6 py-4">
-          <Skeleton className="mt-1 h-4 w-4 rounded" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-24" />
-            <Skeleton className="h-3 w-56" />
-          </div>
-        </div>
-      )}
-      <div className="border-t border-sc-fg-subtle/5">
-        {Array.from({ length: rows }).map((_, i) => (
-          <div
-            key={`row-${i}`}
-            className="flex items-center justify-between border-b border-sc-fg-subtle/5 px-6 last:border-b-0"
-            style={{ height: rowHeight }}
-          >
-            <div className="space-y-1.5">
-              <Skeleton className="h-3 w-32" />
-              <Skeleton className="h-2.5 w-48" />
-            </div>
-            <Skeleton className="h-7 w-28 rounded-lg" />
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-interface SettingsPageSkeletonProps {
-  /** Approximate number of sections to draw. */
-  sections?: number;
-  /** Optional title for the header skeleton (left blank by default). */
-  title?: string;
-}
-
-export function SettingsPageSkeleton({ sections = 3 }: SettingsPageSkeletonProps) {
-  return (
-    <div className="space-y-6">
-      <div className="flex items-start gap-3 border-b border-sc-fg-subtle/10 pb-5">
-        <Skeleton className="h-9 w-9 rounded-lg" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-3 w-72" />
-        </div>
-      </div>
-      {Array.from({ length: sections }).map((_, i) => (
-        <SettingsSectionSkeleton key={`section-${i}`} rows={i === 0 ? 3 : 2} />
+    <div className="flex animate-pulse flex-col gap-1" aria-hidden="true">
+      {Array.from({ length: rows }, (_, index) => (
+        <div key={index} className="h-19 bg-sc-bg-elevated" />
       ))}
     </div>
+  );
+}
+
+/** Pass the title when the page already knows it, so it does not move once data lands. */
+export function SettingsPageSkeleton({ title, rows = 4 }: { title?: string; rows?: number }) {
+  return (
+    <output className="block" aria-busy="true" aria-label="Loading">
+      {title ? (
+        <SettingsPageHeader title={title} />
+      ) : (
+        <div className="mb-10 h-[clamp(2.6rem,5.3vw,4.75rem)] w-3/5 animate-pulse bg-sc-bg-elevated" />
+      )}
+      <SettingsRowsSkeleton rows={rows} />
+    </output>
   );
 }

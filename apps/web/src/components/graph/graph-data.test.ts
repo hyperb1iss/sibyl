@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HierarchicalGraphResponse } from '@/lib/api';
-import { addNodeDegrees, getRelatedEntities } from './graph-data';
-import type { GraphData, GraphLink } from './graph-types';
+import { getRelatedEntities } from './graph-data';
 
 const graphResponse: HierarchicalGraphResponse = {
   nodes: [
@@ -44,6 +43,7 @@ const graphResponse: HierarchicalGraphResponse = {
   ],
   edges: [
     { source: 'alpha', target: 'beta', type: 'contains' },
+    { source: 'beta', target: 'alpha', type: 'duplicate' },
     { source: 'alpha', target: 'gamma', type: 'relates_to' },
     { source: 'beta', target: 'delta', type: 'blocks' },
   ],
@@ -68,25 +68,9 @@ const graphResponse: HierarchicalGraphResponse = {
   total_edges: 3,
 };
 
-describe('graph data helpers', () => {
-  it('calculates legend degrees from the complete graph', () => {
-    const nodes = addNodeDegrees(graphResponse);
-
-    expect(nodes.find(node => node.id === 'alpha')?.degree).toBe(2);
-    expect(nodes.find(node => node.id === 'delta')?.degree).toBe(1);
-  });
-
-  it('resolves mutated object and numeric endpoints into deduplicated relationships', () => {
-    const nodes = addNodeDegrees(graphResponse);
-    const alpha = nodes.find(node => node.id === 'alpha');
-    const betaIndex = nodes.findIndex(node => node.id === 'beta');
-    const links = [
-      { source: alpha, target: betaIndex, type: 'contains' },
-      { source: alpha, target: betaIndex, type: 'duplicate' },
-    ] as GraphLink[];
-    const graphData: GraphData = { nodes, links, maxDegree: 1, matchCount: 0 };
-
-    expect(getRelatedEntities('alpha', graphData)).toEqual([
+describe('getRelatedEntities', () => {
+  it('names each neighbor once, with the direction of its first connection', () => {
+    expect(getRelatedEntities('alpha', graphResponse)).toEqual([
       {
         id: 'beta',
         name: 'Beta',
@@ -94,6 +78,21 @@ describe('graph data helpers', () => {
         relationship: 'contains',
         direction: 'outgoing',
       },
+      {
+        id: 'gamma',
+        name: 'Gamma',
+        entity_type: 'pattern',
+        relationship: 'relates_to',
+        direction: 'outgoing',
+      },
     ]);
+    expect(getRelatedEntities('delta', graphResponse)).toMatchObject([
+      { id: 'beta', direction: 'incoming' },
+    ]);
+  });
+
+  it('has nothing to say without a selection or a graph', () => {
+    expect(getRelatedEntities(null, graphResponse)).toEqual([]);
+    expect(getRelatedEntities('alpha', undefined)).toEqual([]);
   });
 });

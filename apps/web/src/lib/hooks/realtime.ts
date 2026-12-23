@@ -75,7 +75,10 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       queryClient.removeQueries({ queryKey: queryKeys.tasks.detail(data.id) });
       queryClient.removeQueries({ queryKey: queryKeys.projects.detail(data.id) });
       queryClient.removeQueries({ queryKey: queryKeys.sources.detail(data.id) });
-      invalidateByEntityType(invalidate, entityType, data.id, { includeStats: true });
+      invalidateByEntityType(invalidate, entityType, data.id, {
+        includeStats: true,
+        deleted: true,
+      });
     });
 
     // Health update

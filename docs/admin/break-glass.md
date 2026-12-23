@@ -99,8 +99,8 @@ that account, then update the Secret to match.
 4. Sign in with the break-glass owner and enter the incident or change record as the reason.
 5. Fix the IdP, OIDC secret, role assignment, or admin membership issue.
 6. Confirm normal OIDC admin login works in a separate browser session.
-7. Still signed in as the break-glass owner, change its password under **Settings**, **Security**,
-   choose **Revoke All Others** there, and update the Secret.
+7. Still signed in as the break-glass owner, change its password under **settings**, **security**,
+   choose **sign out everywhere else** there, and update the Secret.
 8. Sign out of the break-glass account.
 9. Disable the break-glass values and run `helm upgrade`.
 10. Export the relevant audit log window and attach it to the incident record.

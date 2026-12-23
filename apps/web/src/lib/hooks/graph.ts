@@ -66,30 +66,30 @@ export function useDeleteEntity() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) => entitiesApi.delete(id),
-    onSuccess: (_data, id) => {
-      // Check cache for entity type before it's removed
-      const cachedEntity = queryClient.getQueryData(queryKeys.entities.detail(id)) as
-        | { entity_type?: string }
-        | undefined;
-      const entityType = cachedEntity?.entity_type;
+    mutationFn: ({ id }: { id: string; entityType: string }) => entitiesApi.delete(id),
+    onSuccess: (_data, { id, entityType }) => {
       invalidateByEntityType(queryClientInvalidator(queryClient), entityType, id, {
         includeStats: true,
+        deleted: true,
       });
     },
   });
 }
 
-export function useHierarchicalGraph(params?: {
-  max_nodes?: number;
-  max_edges?: number;
-  projects?: string[];
-  types?: string[];
-  refresh?: boolean;
-  resolution?: 'overview' | 'detail';
-  cluster_id?: string;
-}) {
+export function useHierarchicalGraph(
+  params?: {
+    max_nodes?: number;
+    max_edges?: number;
+    projects?: string[];
+    types?: string[];
+    refresh?: boolean;
+    resolution?: 'overview' | 'detail';
+    cluster_id?: string;
+  },
+  options?: { enabled?: boolean }
+) {
   return useQuery({
+    enabled: options?.enabled,
     queryKey: queryKeys.graph.hierarchical(params),
     queryFn: ({ signal }) => graphApi.hierarchical(params, { signal }),
     staleTime: 5 * 60 * 1000,

@@ -348,9 +348,10 @@ it in every Region the profile can route to. For example:
 The `mantle` API needs `bedrock-mantle:CreateInference` instead. It serves single-Region model IDs
 only and is available in fewer Regions, which is why `invoke` is the default.
 
-**Test it** with the provider's **Test** button in the AI settings. It checks the Region and
-credentials, then makes one small Claude Haiku 5.5 call. `missing_credentials` means the Region or
-the credentials are missing, and `model_not_found` that the model is not available to you.
+**Test it** with **check keys** under **settings**, **AI models**, once a job uses Bedrock. It
+checks the Region and credentials, then makes one small Claude Haiku 5.5 call. `missing_credentials`
+means the Region or the credentials are missing, and `model_not_found` that the model is not
+available to you.
 
 ### Consolidation Input Budget
 

@@ -1,354 +1,165 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { EpicList } from '@/components/epics';
-import { PageHeader } from '@/components/layout/page-header';
+import { Suspense, useEffect, useState } from 'react';
+import { EpicFilter, EpicList, EpicsSkeleton, NoEpics } from '@/components/epics';
+import {
+  EPIC_SORTS,
+  EPIC_STATUSES,
+  type EpicSort,
+  epicItem,
+  epicsHeadline,
+  sortEpics,
+} from '@/components/epics/epic-state';
+import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
-import { ChevronDown, Search, X } from '@/components/ui/icons';
-import { LoadingState } from '@/components/ui/spinner';
-import { FilterChip } from '@/components/ui/toggle';
+import { Search } from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type { EpicStatus } from '@/lib/api';
-import { EPIC_STATUS_CONFIG } from '@/lib/constants/epics';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useEpics, useProjects } from '@/lib/hooks';
 import { useProjectFilters } from '@/lib/project-context';
 import { readStorage, writeStorage } from '@/lib/storage';
 
-const EPIC_STATUSES: EpicStatus[] = ['planning', 'in_progress', 'blocked', 'completed', 'archived'];
-
-type SortOption = 'name_asc' | 'name_desc' | 'updated_desc' | 'priority' | 'progress';
-const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: 'updated_desc', label: 'Recently Updated' },
-  { value: 'name_asc', label: 'Name (A–Z)' },
-  { value: 'name_desc', label: 'Name (Z–A)' },
-  { value: 'priority', label: 'Priority' },
-  { value: 'progress', label: 'Progress' },
-];
-
-// Priority order for sorting (lower = higher priority)
-const PRIORITY_ORDER: Record<string, number> = {
-  critical: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-};
+const DEFAULT_SORT: EpicSort = 'pressing';
 
 function EpicsPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const projectIds = useProjectFilters();
 
-  // Project filtering is handled by global context (header selector)
-  const projectFilters = useProjectFilters();
-
-  // Parse multi-status filter from URL (comma-separated)
   const statusParam = searchParams.get('status');
-  const selectedStatuses = useMemo(() => {
-    if (!statusParam) return new Set<EpicStatus>();
-    return new Set(
-      statusParam.split(',').filter(s => EPIC_STATUSES.includes(s as EpicStatus)) as EpicStatus[]
-    );
-  }, [statusParam]);
+  const picked = new Set(
+    (statusParam?.split(',') ?? []).filter((status): status is EpicStatus =>
+      EPIC_STATUSES.includes(status as EpicStatus)
+    )
+  );
+  const sortParam = searchParams.get('sort');
+  const sort = EPIC_SORTS.find(option => option.value === sortParam)?.value ?? DEFAULT_SORT;
 
-  // Sort option from URL
-  const sortOption = (searchParams.get('sort') as SortOption) || 'updated_desc';
+  const [query, setQuery] = useState('');
+  const [restored, setRestored] = useState(false);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isSortOpen, setIsSortOpen] = useState(false);
-  const [hasRestoredFromStorage, setHasRestoredFromStorage] = useState(false);
-
-  // Restore filters from localStorage on mount (only if URL has no filter params)
+  // Bring back the last filters, unless the link came with its own.
   useEffect(() => {
-    if (hasRestoredFromStorage) return;
-    setHasRestoredFromStorage(true);
-
-    // If URL already has params, don't override with stored values
+    if (restored) return;
+    setRestored(true);
     if (searchParams.get('status') || searchParams.get('sort')) return;
 
     const stored = readStorage<{ status?: string; sort?: string }>('epics:filters');
-    if (stored) {
-      // Build on the current URL so the project scope a link arrived with survives
-      const params = new URLSearchParams(searchParams);
-      if (stored.status) params.set('status', stored.status);
-      if (stored.sort && stored.sort !== 'updated_desc') params.set('sort', stored.sort);
-      if (params.has('status') || params.has('sort')) {
-        router.replace(`/epics?${params.toString()}`);
-      }
-    }
-  }, [hasRestoredFromStorage, router, searchParams]);
-
-  // Save filters to localStorage when they change
-  useEffect(() => {
-    if (!hasRestoredFromStorage) return; // Don't save during initial restore
-    const toStore =
-      statusParam || sortOption !== 'updated_desc'
-        ? {
-            status: statusParam || undefined,
-            sort: sortOption !== 'updated_desc' ? sortOption : undefined,
-          }
-        : undefined;
-    writeStorage('epics:filters', toStore);
-  }, [hasRestoredFromStorage, statusParam, sortOption]);
-
-  // Fetch all epics (filtering done client-side for multi-status)
-  const { data: epicsData, isLoading, error } = useEpics({ project_ids: projectFilters });
-  const { data: projectsData } = useProjects();
-
-  const projects = projectsData?.entities ?? [];
-  const allEpics = epicsData?.entities ?? [];
-
-  // Build project name lookup
-  const projectNames = useMemo(() => {
-    const lookup: Record<string, string> = {};
-    for (const project of projects) {
-      lookup[project.id] = project.name;
-    }
-    return lookup;
-  }, [projects]);
-
-  // Filter epics by status and search query, then sort
-  const epics = useMemo(() => {
-    let filtered = allEpics;
-
-    // Filter by statuses (if any selected)
-    if (selectedStatuses.size > 0) {
-      filtered = filtered.filter(epic => {
-        const status = epic.metadata?.status as EpicStatus | undefined;
-        return status && selectedStatuses.has(status);
-      });
-    }
-
-    // Filter by search query
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(epic => {
-        const name = epic.name?.toLowerCase() ?? '';
-        const description = epic.description?.toLowerCase() ?? '';
-        return name.includes(query) || description.includes(query);
-      });
-    }
-
-    // Sort
-    return [...filtered].sort((a, b) => {
-      switch (sortOption) {
-        case 'name_asc':
-          return (a.name ?? '').localeCompare(b.name ?? '');
-        case 'name_desc':
-          return (b.name ?? '').localeCompare(a.name ?? '');
-        case 'priority': {
-          const aPri = PRIORITY_ORDER[a.metadata?.priority as string] ?? 99;
-          const bPri = PRIORITY_ORDER[b.metadata?.priority as string] ?? 99;
-          return aPri - bPri;
-        }
-        case 'progress': {
-          const aProgress =
-            (a.metadata?.completion_pct as number | undefined) ??
-            (((a.metadata?.completed_tasks as number) ?? 0) /
-              ((a.metadata?.total_tasks as number) || 1)) *
-              100;
-          const bProgress =
-            (b.metadata?.completion_pct as number | undefined) ??
-            (((b.metadata?.completed_tasks as number) ?? 0) /
-              ((b.metadata?.total_tasks as number) || 1)) *
-              100;
-          return bProgress - aProgress; // Higher progress first
-        }
-        default: {
-          // Sort by updated_at, falling back to ID for consistent ordering
-          const aTime = new Date((a.metadata?.updated_at as string) ?? 0).getTime();
-          const bTime = new Date((b.metadata?.updated_at as string) ?? 0).getTime();
-          return bTime - aTime || a.id.localeCompare(b.id);
-        }
-      }
-    });
-  }, [allEpics, selectedStatuses, searchQuery, sortOption]);
-
-  // Toggle a status in the multi-select
-  const handleStatusToggle = useCallback(
-    (status: EpicStatus) => {
-      const params = new URLSearchParams(searchParams);
-      const newStatuses = new Set(selectedStatuses);
-
-      if (newStatuses.has(status)) {
-        newStatuses.delete(status);
-      } else {
-        newStatuses.add(status);
-      }
-
-      if (newStatuses.size > 0) {
-        params.set('status', Array.from(newStatuses).join(','));
-      } else {
-        params.delete('status');
-      }
-      router.push(`/epics?${params.toString()}`);
-    },
-    [router, searchParams, selectedStatuses]
-  );
-
-  // Clear all status filters
-  const handleClearStatuses = useCallback(() => {
+    if (!stored) return;
+    // Build on the current URL so the project scope a link arrived with survives
     const params = new URLSearchParams(searchParams);
-    params.delete('status');
-    router.push(`/epics?${params.toString()}`);
-  }, [router, searchParams]);
+    if (stored.status) params.set('status', stored.status);
+    if (stored.sort && stored.sort !== DEFAULT_SORT) params.set('sort', stored.sort);
+    if (params.has('status') || params.has('sort')) router.replace(`/epics?${params.toString()}`);
+  }, [restored, router, searchParams]);
 
-  // Handle sort change
-  const handleSortChange = useCallback(
-    (sort: SortOption) => {
-      const params = new URLSearchParams(searchParams);
-      if (sort === 'updated_desc') {
-        params.delete('sort'); // Default, no need to persist
-      } else {
-        params.set('sort', sort);
-      }
-      router.push(`/epics?${params.toString()}`);
-      setIsSortOpen(false);
-    },
-    [router, searchParams]
+  useEffect(() => {
+    if (!restored) return;
+    writeStorage(
+      'epics:filters',
+      statusParam || sort !== DEFAULT_SORT
+        ? { status: statusParam || undefined, sort: sort === DEFAULT_SORT ? undefined : sort }
+        : undefined
+    );
+  }, [restored, statusParam, sort]);
+
+  const { data, isLoading, error } = useEpics({ project_ids: projectIds });
+  const { data: projectsData } = useProjects();
+  const projectNames = new Map(
+    (projectsData?.entities ?? []).map(project => [project.id, project.name])
   );
+
+  if (error) return <ErrorState title="Couldn't load your epics" message={failureReason(error)} />;
+  if (isLoading) return <EpicsSkeleton />;
+
+  const all = (data?.entities ?? []).map(epicItem);
+  if (all.length === 0) {
+    const only = projectIds?.length === 1 ? projectNames.get(projectIds[0]) : undefined;
+    return <NoEpics project={only} />;
+  }
+
+  const words = query.trim().toLowerCase();
+  const matching = all.filter(({ epic }) =>
+    `${epic.name}\n${epic.description ?? ''}`.toLowerCase().includes(words)
+  );
+  const shown = sortEpics(
+    matching.filter(item => picked.size === 0 || picked.has(item.status)),
+    sort
+  );
+
+  const go = (key: 'status' | 'sort', value: string | null) => {
+    const params = new URLSearchParams(searchParams);
+    if (value) params.set(key, value);
+    else params.delete(key);
+    const next = params.toString();
+    router.push(next ? `/epics?${next}` : '/epics');
+  };
+  const toggle = (status: EpicStatus) => {
+    const next = new Set(picked);
+    if (!next.delete(status)) next.add(status);
+    go('status', [...next].join(',') || null);
+  };
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <PageHeader
-        description="Feature initiatives that group related tasks"
-        meta={`${epics.length} epic${epics.length === 1 ? '' : 's'}`}
-      />
-
-      {/* Search + Filters */}
-      <div className="space-y-3">
-        {/* Search + Sort Row */}
-        <div className="flex gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1">
-            <Search
-              width={16}
-              height={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-sc-fg-muted"
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search epics..."
+    <div>
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+        <h1 className="min-w-0 text-display text-balance">{epicsHeadline(all)}</h1>
+        <div className="flex flex-wrap gap-1 max-sm:w-full">
+          <div className="max-sm:w-full sm:w-60">
+            <Input
+              type="search"
               aria-label="Search epics"
-              className="w-full pl-9 pr-3 py-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              placeholder="search epics"
+              icon={<Search width={18} height={18} />}
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              className="bg-sc-bg-elevated!"
             />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-              >
-                <X width={14} height={14} />
-              </button>
-            )}
           </div>
-
-          {/* Sort Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsSortOpen(!isSortOpen)}
-              aria-label="Sort epics"
-              aria-haspopup="listbox"
-              aria-expanded={isSortOpen}
-              className="flex items-center gap-2 px-3 py-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:border-sc-fg-subtle/40 transition-colors duration-200 min-w-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-            >
-              <span className="flex-1 text-left">
-                {SORT_OPTIONS.find(o => o.value === sortOption)?.label ?? 'Sort'}
-              </span>
-              <ChevronDown
-                width={14}
-                height={14}
-                className={`transition-transform duration-200 ${isSortOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-            {isSortOpen && (
-              <>
-                {/* Backdrop to close dropdown */}
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setIsSortOpen(false)}
-                  onKeyDown={e => e.key === 'Escape' && setIsSortOpen(false)}
-                />
-                <div
-                  role="listbox"
-                  className="absolute right-0 top-full mt-1 z-20 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-card-elevated py-1 min-w-[160px]"
-                >
-                  {SORT_OPTIONS.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="option"
-                      aria-selected={sortOption === option.value}
-                      onClick={() => handleSortChange(option.value)}
-                      className={`w-full px-3 py-1.5 text-left text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
-                        sortOption === option.value
-                          ? 'text-sc-purple bg-sc-purple/10'
-                          : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          <Select
+            value={sort}
+            onValueChange={value => go('sort', value === DEFAULT_SORT ? null : value)}
+          >
+            <SelectTrigger aria-label="Sort epics" className="w-auto! bg-sc-bg-elevated!">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {EPIC_SORTS.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+      </header>
 
-        {/* Status Filter (Multi-select) */}
-        <div className="flex items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
-            <span className="text-xs text-sc-fg-muted font-medium">Status:</span>
-            {EPIC_STATUSES.map(status => {
-              const config = EPIC_STATUS_CONFIG[status];
-              const isActive = selectedStatuses.has(status);
-              return (
-                <FilterChip
-                  key={status}
-                  active={isActive}
-                  onClick={() => handleStatusToggle(status)}
-                >
-                  <span className="flex items-center gap-1">
-                    <span>{config?.icon}</span>
-                    {config?.label ?? status}
-                  </span>
-                </FilterChip>
-              );
-            })}
-            {selectedStatuses.size === 0 && (
-              <span className="text-xs text-sc-fg-muted italic">All</span>
-            )}
-          </div>
-          {selectedStatuses.size > 0 && (
-            <button
-              type="button"
-              onClick={handleClearStatuses}
-              aria-label="Clear status filters"
-              className="text-xs text-sc-fg-muted hover:text-sc-fg-primary flex items-center gap-1 px-2 py-1 rounded bg-sc-bg-elevated hover:bg-sc-bg-highlight transition-colors duration-200 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-            >
-              <X width={12} height={12} />
-              Clear
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Epic Grid */}
-      {error ? (
-        <ErrorState
-          title="Failed to load epics"
-          message={error instanceof Error ? error.message : 'Unknown error'}
-        />
+      <EpicFilter items={matching} picked={picked} onToggle={toggle} />
+      {shown.length > 0 ? (
+        <EpicList items={shown} projectNames={projectNames} />
       ) : (
-        <EpicList
-          epics={epics}
-          projectNames={projectNames}
-          showProject={projectFilters?.length !== 1}
-          isLoading={isLoading}
-          isFiltered={!!searchQuery || !!projectFilters?.length || selectedStatuses.size > 0}
-        />
+        <div className="bg-sc-bg-elevated px-6.5 py-10">
+          <h2 className="text-title">nothing matches.</h2>
+          <Button
+            variant="secondary"
+            className="mt-5"
+            onClick={() => {
+              setQuery('');
+              if (picked.size > 0) go('status', null);
+            }}
+          >
+            show every epic
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -356,7 +167,7 @@ function EpicsPageContent() {
 
 export default function EpicsPage() {
   return (
-    <Suspense fallback={<LoadingState />}>
+    <Suspense fallback={<EpicsSkeleton />}>
       <EpicsPageContent />
     </Suspense>
   );

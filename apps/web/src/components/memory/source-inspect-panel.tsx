@@ -1,301 +1,154 @@
 'use client';
 
 import Link from 'next/link';
+import { useMemo } from 'react';
+import { MemoryPageSkeleton } from '@/components/entities/memory-page-skeleton';
+import { MetadataFields } from '@/components/entities/metadata-fields';
+import { useSetBreadcrumb } from '@/components/layout/breadcrumb';
+import { RelativeTime } from '@/components/net/net-primitives';
 import { ErrorState } from '@/components/ui/empty-state';
-import { ExternalLink, FileText, Hash, WarningCircle } from '@/components/ui/icons';
-import { LoadingState } from '@/components/ui/spinner';
 import type { MemorySourceInspectResponse } from '@/lib/api/memory';
+import { getEntityFill } from '@/lib/constants/entities';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useMemorySourceInspect } from '@/lib/hooks/memory';
+import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import { MemoryActivityFeed } from './memory-activity-feed';
+import {
+  cameFrom,
+  captureKind,
+  captureLabel,
+  captureTitle,
+  readersOf,
+  textAfterTitle,
+  utcTime,
+} from './memory-words';
+import { noteFindings, noteStanding } from './note-standing';
 import { SourceCorrectionDialog } from './source-correction-dialog';
-import { SourceVisibilitySummary } from './source-visibility-summary';
+import { buildTimeline, captureHref, foldRepeats, noteHistory } from './timeline';
+import { usePeople, useProjectNames } from './use-people';
 
-interface SourceInspectPanelProps {
+const ACTION =
+  'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate';
+
+const LINK = 'underline underline-offset-4 hover:text-sc-fg-primary';
+
+function readable(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/_/g, ' ') : String(value);
+}
+
+function PlumbingDetails({ source }: { source: MemorySourceInspectResponse }) {
+  const allowed = source.available_actions
+    .filter(action => action.available)
+    .map(action => readable(action.action));
+  return (
+    <Disclosure label="details" inset={ARTICLE_INSET}>
+      <Facts
+        rows={[
+          { label: 'ID', value: source.id, mono: true },
+          { label: 'source ID', value: source.source_id, mono: true },
+          { label: 'scope', value: source.memory_scope, mono: true },
+          { label: 'scope key', value: source.scope_key, mono: true },
+          { label: 'project ID', value: source.project_id, mono: true },
+          { label: 'saved by', value: source.principal_id, mono: true },
+          { label: 'agent', value: source.agent_id, mono: true },
+          {
+            label: 'saved',
+            value: source.created_at && formatDateTime(utcTime(source.created_at)),
+          },
+          { label: 'review', value: readable(source.review_state) },
+          {
+            label: source.policy_allowed ? 'you can read it because' : 'you cannot read it because',
+            value: readable(source.policy_reason),
+          },
+          { label: 'you can', value: allowed.join(', ') },
+          {
+            label: 'length',
+            value: `${source.raw_content_length.toLocaleString('en-US')} characters`,
+          },
+          {
+            label: 'made by',
+            value: Object.entries(source.transform_versions)
+              .map(([key, value]) => `${readable(key)} ${readable(value)}`)
+              .join(', '),
+          },
+          { label: 'tags', value: source.tags.join(', ') },
+        ]}
+      />
+      {Object.keys(source.metadata).length > 0 && (
+        <div className="mt-8">
+          <h3 className="mb-3 text-xl font-bold font-wide">metadata</h3>
+          <MetadataFields metadata={source.metadata} />
+        </div>
+      )}
+    </Disclosure>
+  );
+}
+
+/** Uses that make a memory. The rest of a note's record is of being read next to other things. */
+const MAKES_A_MEMORY = /\.(promote|share\.apply|task_learning\.\w+)$/;
+
+function memoriesMadeFrom(source: MemorySourceInspectResponse): string[] {
+  const made = source.derived_records
+    .filter(record => MAKES_A_MEMORY.test(record.source_action))
+    .map(record => record.id);
+  const became = source.promotion_state.promoted_id;
+  if (typeof became === 'string' && became) made.unshift(became);
+  return [...new Set(made)].filter(id => id !== source.id && id !== source.source_id);
+}
+
+function CameOfIt({ source }: { source: MemorySourceInspectResponse }) {
+  const findings = noteFindings(source);
+  const memories = memoriesMadeFrom(source);
+  if (findings.length === 0 && memories.length === 0) return null;
+  return (
+    <section aria-labelledby="came-of-it-heading">
+      <h2 id="came-of-it-heading" className="mb-5 text-title">
+        what came of it
+      </h2>
+      <ul className="flex flex-col gap-1">
+        {memories.map(id => (
+          <li key={id}>
+            <Link
+              href={`/entities/${encodeURIComponent(id)}`}
+              className="flex min-h-14 flex-wrap items-baseline gap-x-5 bg-sc-bg-elevated px-5.5 py-4 text-lg transition-colors duration-100 -outline-offset-3 hover:bg-sc-bg-surface"
+            >
+              <span className="font-semibold">
+                {memories.length === 1 ? 'the memory it became' : 'a memory it became'}
+              </span>
+              <span className="min-w-0 font-mono text-sm break-all text-sc-fg-muted">{id}</span>
+            </Link>
+          </li>
+        ))}
+        {findings.map(finding => (
+          <li key={finding.id} className="bg-sc-bg-elevated px-5.5 py-4 text-lg">
+            <p className="font-semibold">{finding.text}</p>
+            {finding.reason && (
+              <p className="text-sc-fg-muted [overflow-wrap:anywhere]">{finding.reason}</p>
+            )}
+            {finding.relatedIds.map((id, index) => (
+              <Link
+                key={id}
+                href={`/memory/sources/${encodeURIComponent(id)}`}
+                className={`mr-6 inline-flex min-h-11 items-center text-sc-fg-muted ${LINK}`}
+              >
+                {finding.relatedIds.length === 1 ? 'open the other note' : `open note ${index + 1}`}
+              </Link>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** One raw note in full: its words, who can read it, what came of it and every use since. */
+export function SourceInspectPanel({
+  sourceId,
+  initialData,
+}: {
   sourceId: string;
   initialData?: MemorySourceInspectResponse;
-}
-
-function valueLabel(value: unknown): string {
-  if (value === null || value === undefined) return 'None';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
-}
-
-function metadataRecords(value: unknown): Record<string, unknown>[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (item): item is Record<string, unknown> => typeof item === 'object' && item !== null
-  );
-}
-
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string' && item.length > 0);
-}
-
-function shortId(value: string): string {
-  if (value.length <= 28) return value;
-  return `${value.slice(0, 12)}...${value.slice(-8)}`;
-}
-
-function DetailGrid({ source }: { source: MemorySourceInspectResponse }) {
-  const details = [
-    ['Raw ID', source.id],
-    ['Source ID', source.source_id],
-    ['Scope key', source.scope_key],
-    ['Project', source.project_id],
-    ['Agent', source.agent_id],
-    ['Captured', source.captured_at ? formatDateTime(source.captured_at) : null],
-    ['Created', source.created_at ? formatDateTime(source.created_at) : null],
-    ['Audit events', source.audit_event_count],
-  ] as const;
-
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Source Metadata</h2>
-      </div>
-      <dl className="grid gap-px bg-sc-fg-subtle/10 sm:grid-cols-2">
-        {details.map(([label, value]) => (
-          <div key={label} className="bg-sc-bg-base px-4 py-3">
-            <dt className="text-xs uppercase tracking-[0.1em] text-sc-fg-subtle">{label}</dt>
-            <dd className="mt-1 truncate text-sm text-sc-fg-primary">{valueLabel(value)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-function ReflectionFindings({ source }: { source: MemorySourceInspectResponse }) {
-  const findings = metadataRecords(source.reflection_findings);
-
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Reflection Findings</h2>
-        <span className="text-xs text-sc-fg-subtle">{findings.length}</span>
-      </div>
-      {findings.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-sc-fg-muted">No reflection findings recorded</p>
-      ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
-          {findings.map((finding, index) => {
-            const sourceIds = stringList(finding.source_ids);
-            const relatedIds = stringList(finding.related_source_ids);
-            return (
-              <article key={String(finding.id ?? index)} className="px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-medium text-sc-fg-primary">
-                    {valueLabel(finding.kind)}
-                  </p>
-                  <span className="rounded border border-sc-coral/20 bg-sc-coral/10 px-1.5 py-0.5 text-[10px] text-sc-coral">
-                    {valueLabel(finding.status)}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-sc-fg-muted">{valueLabel(finding.reason)}</p>
-                {(sourceIds.length > 0 || relatedIds.length > 0) && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                    {sourceIds.slice(0, 3).map(id => (
-                      <Link
-                        key={`source-${id}`}
-                        href={`/memory/sources/${encodeURIComponent(id)}`}
-                        className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 text-sc-cyan"
-                        title={id}
-                      >
-                        source:{shortId(id)}
-                      </Link>
-                    ))}
-                    {relatedIds.slice(0, 3).map(id => (
-                      <Link
-                        key={`related-${id}`}
-                        href={`/memory/sources/${encodeURIComponent(id)}`}
-                        className="rounded border border-sc-purple/20 bg-sc-purple/10 px-1.5 py-0.5 text-sc-purple"
-                        title={id}
-                      >
-                        related:{shortId(id)}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function RawContentPanel({ source }: { source: MemorySourceInspectResponse }) {
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Raw Source</h2>
-        <span className="text-xs text-sc-fg-subtle">{source.raw_content_length} bytes</span>
-      </div>
-      {source.content_redacted || !source.raw_content ? (
-        <div className="flex items-start gap-3 px-4 py-5 text-sm text-sc-fg-muted">
-          <WarningCircle width={18} height={18} className="mt-0.5 shrink-0 text-sc-yellow" />
-          <p>Content hidden by policy or lifecycle state.</p>
-        </div>
-      ) : (
-        <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap p-4 font-mono text-sm leading-6 text-sc-fg-primary">
-          {source.raw_content}
-        </pre>
-      )}
-    </section>
-  );
-}
-
-function DerivedRecords({ source }: { source: MemorySourceInspectResponse }) {
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Derived Records</h2>
-        <span className="text-xs text-sc-fg-subtle">{source.derived_records.length}</span>
-      </div>
-      {source.derived_records.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-sc-fg-muted">No derived records yet</p>
-      ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
-          {source.derived_records.map(record => (
-            <article
-              key={record.id}
-              className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 px-4 py-3"
-            >
-              <FileText width={17} height={17} className="mt-0.5 text-sc-cyan" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-sc-fg-primary">{record.id}</p>
-                <p className="mt-1 text-xs text-sc-fg-subtle">
-                  {record.record_type} · {record.source_action}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function CorrectionHistory({ source }: { source: MemorySourceInspectResponse }) {
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Correction History</h2>
-        <span className="text-xs text-sc-fg-subtle">{source.correction_history.length}</span>
-      </div>
-      {source.correction_history.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-sc-fg-muted">No lifecycle corrections yet</p>
-      ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
-          {source.correction_history.map((entry, index) => (
-            <article key={`${valueLabel(entry.audit_event_id)}-${index}`} className="px-4 py-3">
-              <p className="text-sm font-medium text-sc-fg-primary">
-                {valueLabel(entry.action || entry.audit_event_id)}
-              </p>
-              <p className="mt-1 truncate text-xs text-sc-fg-subtle">
-                {valueLabel(entry.policy_reason || entry.created_at)}
-              </p>
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function AvailableActions({ source }: { source: MemorySourceInspectResponse }) {
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Lifecycle Actions</h2>
-      </div>
-      <div className="divide-y divide-sc-fg-subtle/10">
-        {source.available_actions.map(action => (
-          <article
-            key={valueLabel(action.action)}
-            className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-4 py-3"
-          >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-sc-fg-primary">
-                {valueLabel(action.action)}
-              </p>
-              <p className="mt-1 text-xs text-sc-fg-subtle">
-                {action.preview_required ? 'preview required' : 'direct action'}
-              </p>
-            </div>
-            <span
-              className={`rounded border px-2 py-0.5 text-xs ${
-                action.available
-                  ? 'border-sc-green/25 bg-sc-green/10 text-sc-green'
-                  : 'border-sc-red/25 bg-sc-red/10 text-sc-red'
-              }`}
-            >
-              {action.available ? 'available' : 'blocked'}
-            </span>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function MetadataPanel({ source }: { source: MemorySourceInspectResponse }) {
-  const metadata = Object.entries(source.metadata).slice(0, 10);
-  const versions = Object.entries(source.transform_versions);
-  return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Metadata</h2>
-      </div>
-      <div className="grid gap-4 p-4">
-        <div className="flex flex-wrap gap-2">
-          {source.tags.map(tag => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-1 rounded border border-sc-cyan/20 bg-sc-cyan/10 px-2 py-0.5 text-xs text-sc-cyan"
-            >
-              <Hash width={12} height={12} />
-              {tag}
-            </span>
-          ))}
-          {source.tags.length === 0 && <span className="text-sm text-sc-fg-muted">No tags</span>}
-        </div>
-        {metadata.length > 0 && (
-          <dl className="grid gap-2 text-sm">
-            {metadata.map(([key, value]) => (
-              <div key={key} className="grid grid-cols-[140px_minmax(0,1fr)] gap-3">
-                <dt className="truncate text-sc-fg-muted">{key}</dt>
-                <dd className="truncate text-sc-fg-primary">{valueLabel(value)}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {versions.length > 0 && (
-          <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/50 p-3">
-            <p className="text-xs font-medium uppercase tracking-[0.1em] text-sc-fg-subtle">
-              Transform Versions
-            </p>
-            <dl className="mt-2 grid gap-1 text-sm">
-              {versions.map(([key, value]) => (
-                <div key={key} className="flex items-center justify-between gap-3">
-                  <dt className="text-sc-fg-muted">{key}</dt>
-                  <dd className="truncate text-sc-fg-primary">{valueLabel(value)}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-export function SourceInspectPanel({ sourceId, initialData }: SourceInspectPanelProps) {
+}) {
   const {
     data: source,
     isLoading,
@@ -304,51 +157,131 @@ export function SourceInspectPanel({ sourceId, initialData }: SourceInspectPanel
   } = useMemorySourceInspect(sourceId, {
     initialData,
   });
+  const people = usePeople();
+  const projectNames = useProjectNames();
+  const history = useMemo(
+    () =>
+      source
+        ? foldRepeats(buildTimeline({ events: noteHistory(source), captures: [], here: source.id }))
+        : [],
+    [source]
+  );
+  const title = source && captureTitle(source);
+
+  useSetBreadcrumb([
+    { label: 'Home', href: '/' },
+    { label: 'Memory', href: '/memory' },
+    {
+      label: 'Captures',
+      href: source ? captureHref(source.id) : '/memory/captures',
+    },
+    { label: title || 'A note', isName: Boolean(title) },
+  ]);
 
   if (isLoading) {
-    return <LoadingState message="Loading source inspection..." />;
+    return (
+      <div>
+        <h1 className="sr-only">Loading a note</h1>
+        <MemoryPageSkeleton />
+      </div>
+    );
   }
 
   if (error || !source) {
     return (
       <ErrorState
-        title="Failed to load source"
-        message={error instanceof Error ? error.message : 'Unknown source inspect error'}
+        title="this note didn't open"
+        message="It may be gone, or you may not be allowed to read it."
+        action={
+          <Link href="/memory/captures" className={LINK}>
+            every note
+          </Link>
+        }
       />
     );
   }
 
+  const hidden = source.content_redacted || !source.raw_content;
+  const text = hidden ? null : textAfterTitle(source.title, source.raw_content ?? '');
+  const standing = noteStanding(source);
+  const projectName = projectNames.get(source.project_id ?? '');
+  const authorName = people.get(source.principal_id)?.name;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0">
-          <Link
-            href="/memory"
-            className="inline-flex items-center gap-1.5 text-sm text-sc-fg-muted transition-colors hover:text-sc-purple"
+    <div className="flex flex-col gap-16">
+      <article className="flex flex-col gap-1">
+        {standing && (
+          <p
+            role="status"
+            className={`bg-fill-yellow py-4 text-lg font-semibold text-fill-ink ${ARTICLE_INSET}`}
           >
-            <ExternalLink width={14} height={14} />
-            Memory Workspace
-          </Link>
+            {standing}
+          </p>
+        )}
+        <div
+          className={`flex flex-col gap-7 pt-8 pb-9 ${ARTICLE_INSET} ${hidden ? 'bg-fill-slate text-fill-paper' : getEntityFill(captureKind(source))}`}
+        >
+          <p className="text-lg font-semibold">
+            {captureLabel(source)}, as it was saved
+            {projectName && ` in ${projectName}`}
+          </p>
+          <h1 className="max-w-[20em] text-[clamp(1.75rem,4vw,3.5rem)] leading-[1.02] font-extrabold font-wide break-words">
+            {title || source.source_id}
+          </h1>
+          <dl className="flex flex-wrap gap-x-14 gap-y-5">
+            <div>
+              <dt className="font-bold">saved by</dt>
+              <dd>
+                {authorName ?? 'someone'}
+                {source.created_at && (
+                  <>
+                    , <RelativeTime iso={utcTime(source.created_at)} />
+                  </>
+                )}
+              </dd>
+            </div>
+            {source.capture_surface && (
+              <div>
+                <dt className="font-bold">came from</dt>
+                <dd>{cameFrom(source.capture_surface)}</dd>
+              </div>
+            )}
+            <div>
+              <dt className="font-bold">who can read it</dt>
+              <dd>{readersOf(source.memory_scope)}</dd>
+            </div>
+          </dl>
+          <div>
+            <SourceCorrectionDialog
+              source={source}
+              label={title || source.source_id}
+              onApplied={() => void refetch()}
+              className={ACTION}
+            />
+          </div>
         </div>
-        <SourceCorrectionDialog source={source} onApplied={() => void refetch()} />
-      </div>
+        {text && (
+          <p
+            className={`bg-sc-bg-elevated py-8 text-lg whitespace-pre-wrap [overflow-wrap:anywhere] ${ARTICLE_INSET}`}
+          >
+            {text}
+          </p>
+        )}
+        <PlumbingDetails source={source} />
+      </article>
 
-      <SourceVisibilitySummary source={source} />
+      <CameOfIt source={source} />
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-4">
-          <RawContentPanel source={source} />
-          <DerivedRecords source={source} />
-          <MemoryActivityFeed events={source.recent_audit_events} title="Audit Summary" />
-        </div>
-        <div className="space-y-4">
-          <DetailGrid source={source} />
-          <MetadataPanel source={source} />
-          <ReflectionFindings source={source} />
-          <CorrectionHistory source={source} />
-          <AvailableActions source={source} />
-        </div>
-      </div>
+      <section aria-labelledby="history-heading">
+        <h2 id="history-heading" className="mb-6 text-title">
+          its history
+        </h2>
+        <MemoryActivityFeed
+          entries={history}
+          people={people}
+          emptyLabel="Nobody has read or changed it since it was saved."
+        />
+      </section>
     </div>
   );
 }

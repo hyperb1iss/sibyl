@@ -47,12 +47,12 @@ describe('ApiKeysStep', () => {
   });
 
   describe('Initial State', () => {
-    it('renders the configure API keys header', () => {
+    it('leads with how many keys are missing', () => {
       render(
         <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
       );
 
-      expect(screen.getByText('Configure API Keys')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'two keys to go.' })).toBeInTheDocument();
     });
 
     it('shows disabled button when no keys entered', () => {
@@ -60,7 +60,7 @@ describe('ApiKeysStep', () => {
         <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
       );
 
-      const button = screen.getByRole('button', { name: /enter api keys/i });
+      const button = screen.getByRole('button', { name: 'save key' });
       expect(button).toBeDisabled();
     });
 
@@ -115,7 +115,7 @@ describe('ApiKeysStep', () => {
       expect(continueButton).toBeEnabled();
     });
 
-    it('shows progress message when only OpenAI is configured', () => {
+    it('asks for the Anthropic key when only OpenAI is configured', () => {
       mockUseSettings.mockReturnValue({
         data: {
           settings: {
@@ -130,10 +130,11 @@ describe('ApiKeysStep', () => {
         <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
       );
 
-      expect(screen.getByText(/Embedding key saved. Add Anthropic/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'one key to go.' })).toBeInTheDocument();
+      expect(screen.getByText(/now anthropic/i)).toBeInTheDocument();
     });
 
-    it('shows progress message when only Anthropic is configured', () => {
+    it('asks for OpenAI or Gemini when only Anthropic is configured', () => {
       mockUseSettings.mockReturnValue({
         data: {
           settings: {
@@ -148,7 +149,8 @@ describe('ApiKeysStep', () => {
         <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
       );
 
-      expect(screen.getByText(/Anthropic key saved. Add OpenAI or Gemini/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'one key to go.' })).toBeInTheDocument();
+      expect(screen.getByText(/now openai or gemini/i)).toBeInTheDocument();
     });
   });
 
@@ -182,7 +184,69 @@ describe('ApiKeysStep', () => {
     });
   });
 
+  describe('After a save', () => {
+    it('clears an accepted key and keeps a rejected one to fix', async () => {
+      const mutateAsync = vi.fn().mockResolvedValue({
+        updated: ['anthropic_api_key'],
+        validation: {
+          anthropic_api_key: { valid: true, error: null },
+          openai_api_key: { valid: false, error: 'Rejected' },
+        },
+      });
+      mockUseUpdateSettings.mockReturnValue({
+        mutateAsync,
+        isPending: false,
+        isError: false,
+        data: null,
+      });
+      const { user } = render(
+        <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
+      );
+
+      await user.type(screen.getByLabelText('Anthropic API key'), 'one');
+      await user.type(screen.getByLabelText('OpenAI API key'), 'two');
+      await user.click(screen.getByRole('button', { name: 'save keys' }));
+
+      expect(mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ anthropic_api_key: 'one', openai_api_key: 'two' })
+      );
+      expect(screen.getByLabelText('Anthropic API key')).toHaveValue('');
+      expect(screen.getByLabelText('OpenAI API key')).toHaveValue('two');
+    });
+
+    it('hides what is typed until asked', async () => {
+      const { user } = render(
+        <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
+      );
+      const input = screen.getByLabelText('Gemini API key');
+      await user.type(input, 'three');
+      expect(input).toHaveAttribute('type', 'password');
+
+      await user.click(screen.getByRole('button', { name: 'Show Gemini API key' }));
+      expect(input).toHaveAttribute('type', 'text');
+    });
+  });
+
   describe('Error Handling', () => {
+    it('stays put when the save request fails', async () => {
+      const mutateAsync = vi.fn().mockRejectedValue(new Error('offline'));
+      mockUseUpdateSettings.mockReturnValue({
+        mutateAsync,
+        isPending: false,
+        isError: false,
+        data: null,
+      });
+      const { user } = render(
+        <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
+      );
+
+      await user.type(screen.getByLabelText('OpenAI API key'), 'two');
+      await user.click(screen.getByRole('button', { name: 'save key' }));
+
+      expect(screen.getByLabelText('OpenAI API key')).toHaveValue('two');
+      expect(mockOnValidated).not.toHaveBeenCalled();
+    });
+
     it('shows error message on save failure', () => {
       mockUseUpdateSettings.mockReturnValue({
         mutateAsync: vi.fn(),
@@ -195,7 +259,7 @@ describe('ApiKeysStep', () => {
         <ApiKeysStep initialStatus={undefined} onBack={mockOnBack} onValidated={mockOnValidated} />
       );
 
-      expect(screen.getByText(/failed to save settings/i)).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(/didn't save/i);
     });
   });
 

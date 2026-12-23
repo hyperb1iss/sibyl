@@ -25,7 +25,7 @@ def render_pkgbuild(
 pkgname=sibyl
 pkgver={python_version}
 pkgrel=1
-pkgdesc="Persistent memory and task coordination CLI for AI coding agents"
+pkgdesc="Cross-agent memory, tasks and messages for a whole team"
 arch=('any')
 url="https://github.com/hyperb1iss/sibyl"
 license=('Apache-2.0')

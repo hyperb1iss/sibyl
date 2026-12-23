@@ -35,8 +35,8 @@ $ sibyl net read @me
   Yes, after the backfill finishes.
 ```
 
-You can read along in the web app, on its Net page. The link under each post opens the right
-conversation.
+You can read along in the web app, under **team**, **messages**. The link under each post opens the
+right conversation.
 
 ::: warning Everyone in your organization can read every channel
 

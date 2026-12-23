@@ -38,6 +38,7 @@ from sibyl.auth.oidc import (
     oidc_callback_claims,
     oidc_redirect_uri,
 )
+from sibyl.auth.pages import page_response, render_heading, render_outcome, render_page
 from sibyl.auth.primitives import DeviceTokenError, normalize_user_code
 from sibyl.auth.silent_refresh import is_soft_refresh_error, silent_refresh_bounce
 from sibyl.persistence import organization_runtime
@@ -1054,83 +1055,6 @@ async def device_token(request: Request) -> Response:
     return JSONResponse(status_code=status.HTTP_200_OK, content=tok)
 
 
-def _render_device_result_page(*, title: str, message: str, success: bool = True) -> HTMLResponse:
-    """Render a styled result page for device auth (approved/denied)."""
-    icon = "✓" if success else "✗"
-    accent = "#50fa7b" if success else "#ff6363"  # SilkCircuit green/red
-    glow = "rgba(80, 250, 123, 0.2)" if success else "rgba(255, 99, 99, 0.2)"
-
-    html = f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{title} — Sibyl</title>
-  <style>
-    :root {{ color-scheme: dark; }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      background: linear-gradient(180deg, #0a0812 0%, #0d0a14 100%);
-      color: #f0f0f8;
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }}
-    .wrap {{
-      text-align: center;
-      width: 100%;
-      max-width: 400px;
-      padding: 48px 32px;
-      background: #12101a;
-      border: 1px solid #2a2640;
-      border-radius: 16px;
-      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
-    }}
-    .icon-wrap {{
-      width: 72px;
-      height: 72px;
-      margin: 0 auto 20px;
-      border-radius: 50%;
-      background: {glow};
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }}
-    .icon {{
-      font-size: 36px;
-      color: {accent};
-    }}
-    h1 {{
-      margin: 0 0 12px;
-      font-size: 22px;
-      font-weight: 600;
-      color: {accent};
-    }}
-    p {{
-      color: #8888a8;
-      margin: 0;
-      line-height: 1.6;
-      font-size: 15px;
-    }}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="icon-wrap">
-      <div class="icon">{icon}</div>
-    </div>
-    <h1>{title}</h1>
-    <p>{message}</p>
-  </div>
-</body>
-</html>"""
-    return HTMLResponse(html, status_code=200)
-
-
 def _render_device_verify_page(
     *,
     user_code: str | None,
@@ -1138,300 +1062,98 @@ def _render_device_verify_page(
     authed_user: AuthUser | None = None,
     pending: dict[str, object] | None = None,
 ) -> HTMLResponse:
-    """Render the device verification page with SilkCircuit styling."""
-    safe_code = user_code or ""
-    safe_code_attr = escape(safe_code, quote=True)
-    err = error_code or ""
-    is_authed = authed_user is not None
+    """The page a person approves a device on: enter a code, sign in, say yes or no."""
+    if error_code:
+        message = {
+            "invalid_or_expired": "That code is wrong or has run out. Start the sign-in again in your terminal.",
+            "invalid_credentials": "That email and password don't match. Try again.",
+            "not_authenticated": "Sign in first.",
+            "invalid_token": "Your session has ended. Sign in again.",
+            "user_not_found": "That account doesn't exist.",
+            "missing_user_code": "There is no code to approve.",
+            "invalid_action": "That isn't something this page can do.",
+        }.get(error_code, f"Something went wrong ({error_code}).")
+        return page_response(
+            render_page(
+                "Device sign-in failed",
+                render_outcome("that didn't work.", message, good=False)
+                + '<p><a href="/api/auth/device/verify">enter a different code</a></p>',
+            )
+        )
 
-    # Error messages with user-friendly descriptions
-    error_messages = {
-        "invalid_or_expired": "This device code has expired or is invalid. Please return to your terminal and start a new login.",
-        "invalid_credentials": "Incorrect email or password. Please try again.",
-        "not_authenticated": "You need to sign in first.",
-        "invalid_token": "Your session has expired. Please sign in again.",
-        "user_not_found": "User account not found.",
-        "missing_user_code": "No device code provided.",
-        "invalid_action": "Invalid action.",
-    }
-    error_message = error_messages.get(err, f"An error occurred: {err}") if err else ""
-
-    # SilkCircuit CSS (matches frontend design tokens)
-    css = """
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body {
-      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      background: linear-gradient(180deg, #0a0812 0%, #0d0a14 100%);
-      color: #f0f0f8;
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .wrap {
-      width: 100%;
-      max-width: 420px;
-      padding: 32px;
-      background: #12101a;
-      border: 1px solid #2a2640;
-      border-radius: 16px;
-      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(225, 53, 255, 0.05);
-    }
-    .logo {
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .logo-icon {
-      width: 48px;
-      height: 48px;
-      background: linear-gradient(135deg, #e135ff 0%, #80ffea 100%);
-      border-radius: 12px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 24px;
-      margin-bottom: 8px;
-    }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 20px;
-      font-weight: 600;
-      color: #f0f0f8;
-      text-align: center;
-    }
-    .sub {
-      color: #8888a8;
-      font-size: 14px;
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .sub strong { color: #80ffea; font-weight: 500; }
-    .card {
-      margin: 20px 0;
-      padding: 16px;
-      border-radius: 12px;
-      border: 1px solid #2a2640;
-      background: #0d0a14;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .card div { color: #8888a8; }
-    .card strong { color: #c0c0d8; font-weight: 500; }
-    .card code { color: #80ffea; background: rgba(128, 255, 234, 0.1); padding: 2px 6px; border-radius: 4px; font-size: 12px; }
-    .err {
-      margin: 0 0 20px;
-      padding: 16px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 99, 99, 0.3);
-      background: rgba(255, 99, 99, 0.08);
-      color: #ff9999;
-      font-size: 14px;
-      line-height: 1.5;
-      text-align: center;
-    }
-    .err-icon { font-size: 32px; margin-bottom: 8px; }
-    label {
-      display: block;
-      margin: 16px 0 6px;
-      color: #a0a0c0;
-      font-size: 13px;
-      font-weight: 500;
-    }
-    input, textarea {
-      width: 100%;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid #2a2640;
-      background: #0d0a14;
-      color: #f0f0f8;
-      font-size: 15px;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    textarea {
-      min-height: 84px;
-      resize: vertical;
-    }
-    input:focus, textarea:focus {
-      outline: none;
-      border-color: #e135ff;
-      box-shadow: 0 0 0 3px rgba(225, 53, 255, 0.15);
-    }
-    input::placeholder, textarea::placeholder { color: #505068; }
-    button {
-      margin-top: 20px;
-      width: 100%;
-      padding: 12px 16px;
-      border-radius: 10px;
-      border: none;
-      background: linear-gradient(135deg, #e135ff 0%, #a855f7 100%);
-      color: #fff;
-      font-size: 15px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: opacity 0.2s, transform 0.1s;
-    }
-    button:hover { opacity: 0.9; }
-    button:active { transform: scale(0.98); }
-    button.secondary {
-      background: #1a1624;
-      border: 1px solid #2a2640;
-      color: #c0c0d8;
-    }
-    button.secondary:hover { background: #221e30; }
-    .link {
-      display: block;
-      text-align: center;
-      margin-top: 16px;
-      color: #80ffea;
-      font-size: 14px;
-      text-decoration: none;
-    }
-    .link:hover { text-decoration: underline; }
-    .provider-divider {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin: 20px 0 0;
-      color: #686888;
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-    .provider-divider::before,
-    .provider-divider::after {
-      content: "";
-      flex: 1;
-      height: 1px;
-      background: #2a2640;
-    }
-    .provider-actions {
-      display: grid;
-      gap: 10px;
-      margin-top: 14px;
-    }
-    .provider-link {
-      display: block;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid #2a2640;
-      background: #1a1624;
-      color: #f0f0f8;
-      font-size: 14px;
-      font-weight: 600;
-      text-align: center;
-      text-decoration: none;
-    }
-    .provider-link:hover {
-      border-color: #80ffea;
-      background: #221e30;
-    }
-    """
-
-    # Page content varies by state
-    if err:
-        # Error state: show message with option to try again
-        error_html = escape(error_message)
-        body_html = f"""
-        <div class="err">
-          <div class="err-icon">⚠</div>
-          {error_html}
-        </div>
-        <a href="/api/auth/device/verify" class="link">← Enter a different code</a>
-        """
-        title = "Device Login Failed"
-    elif not safe_code:
-        # No code: show code entry form
-        body_html = """
+    if not user_code:
+        return page_response(
+            render_page(
+                "Connect a device",
+                render_heading("connect a device.", "Type the code your terminal is showing.")
+                + """
         <form method="get" action="/api/auth/device/verify">
-          <label>Device Code</label>
-          <input name="user_code" placeholder="ABCD-EFGH" autofocus />
-          <button type="submit">Continue</button>
+          <label for="user_code">code</label>
+          <input id="user_code" name="user_code" placeholder="ABCD-EFGH" autocomplete="off" autofocus />
+          <button type="submit">continue</button>
         </form>
-        """
-        title = "Device Login"
-    elif not is_authed:
-        # Has code but not logged in: show login form
+        """,
+            )
+        )
+
+    code_field = f'<input type="hidden" name="user_code" value="{escape(user_code, quote=True)}" />'
+    if authed_user is None:
         break_glass_reason_field = (
             """
-          <label>Incident reason</label>
-          <textarea name="break_glass_reason" maxlength="512" required
-            placeholder="Incident or change record for this emergency access"></textarea>
+          <label for="reason">incident reason, for this emergency sign-in</label>
+          <textarea id="reason" name="break_glass_reason" maxlength="512" required></textarea>
             """
             if config_module.settings.break_glass_enabled
             else ""
         )
-        body_html = f"""
+        return page_response(
+            render_page(
+                "Sign in",
+                render_heading("sign in.", "Then you can let this device in.")
+                + f"""
         <form method="post" action="/api/auth/device/verify">
           <input type="hidden" name="action" value="login" />
-          <input type="hidden" name="user_code" value="{safe_code_attr}" />
-          <label>Email</label>
-          <input name="email" type="email" autocomplete="username" required autofocus />
-          <label>Password</label>
-          <input name="password" type="password" autocomplete="current-password" required />
+          {code_field}
+          <label for="email">email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required autofocus />
+          <label for="password">password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
           {break_glass_reason_field}
-          <button type="submit">Sign in & Continue</button>
+          <button type="submit">sign in</button>
         </form>
-        {_render_device_verify_oidc_links(safe_code)}
-        """
-        title = "Sign In to Approve"
-    else:
-        # Logged in with valid code: show approve/deny
-        client_name = str(pending.get("client_name") or "sibyl-cli") if pending else "sibyl-cli"
-        scope = str(pending.get("scope") or "mcp") if pending else "mcp"
-        client_name_html = escape(client_name)
-        scope_html = escape(scope)
-        body_html = f"""
-        <div class="card">
-          <div><strong>Application:</strong> {client_name_html}</div>
-          <div><strong>Permissions:</strong> <code>{scope_html}</code></div>
-        </div>
+        {_render_device_verify_oidc_links(user_code)}
+        """,
+            )
+        )
+
+    client_name = str((pending or {}).get("client_name") or "sibyl-cli")
+    scope = str((pending or {}).get("scope") or "mcp")
+    identity = escape(str(authed_user.email or authed_user.name))
+    return page_response(
+        render_page(
+            "Approve a device",
+            render_heading(
+                "let this device in?", f"It will be signed in as <strong>{identity}</strong>."
+            )
+            + f"""
+        <dl class="facts">
+          <div><dt>app</dt><dd>{escape(client_name)}</dd></div>
+          <div><dt>code</dt><dd>{escape(user_code)}</dd></div>
+          <div><dt>access</dt><dd>{escape(scope)}</dd></div>
+        </dl>
         <form method="post" action="/api/auth/device/verify">
           <input type="hidden" name="action" value="approve" />
-          <input type="hidden" name="user_code" value="{safe_code_attr}" />
-          <button type="submit">Approve Device</button>
+          {code_field}
+          <button type="submit">approve</button>
         </form>
         <form method="post" action="/api/auth/device/verify">
           <input type="hidden" name="action" value="deny" />
-          <input type="hidden" name="user_code" value="{safe_code_attr}" />
-          <button type="submit" class="secondary">Deny</button>
+          {code_field}
+          <button type="submit" class="secondary">deny</button>
         </form>
-        """
-        title = "Approve Device Login"
-
-    # Auth status banner
-    if authed_user is not None and not err:
-        identity = escape(str(authed_user.email or authed_user.name))
-        authed_banner = f"<div class='sub'>Signed in as <strong>{identity}</strong></div>"
-    elif not safe_code:
-        authed_banner = "<div class='sub'>Enter the code shown in your terminal</div>"
-    elif not err:
-        authed_banner = "<div class='sub'>Sign in to approve this device</div>"
-    else:
-        authed_banner = ""
-
-    html = f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{title} — Sibyl</title>
-  <style>{css}</style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="logo">
-      <div class="logo-icon">◈</div>
-    </div>
-    <h1>{title}</h1>
-    {authed_banner}
-    {body_html}
-  </div>
-</body>
-</html>"""
-    return HTMLResponse(html, status_code=200)
+        """,
+        )
+    )
 
 
 def _render_device_verify_oidc_links(user_code: str) -> str:
@@ -1446,14 +1168,9 @@ def _render_device_verify_oidc_links(user_code: str) -> str:
         query = urlencode({"redirect": redirect}, quote_via=quote)
         href = escape(f"{provider.login_url}{separator}{query}", quote=True)
         label = escape(provider.label or provider.name)
-        links.append(f'<a class="provider-link" href="{href}">Continue with {label}</a>')
+        links.append(f'<a class="button secondary" href="{href}">Continue with {label}</a>')
 
-    return f"""
-        <div class="provider-divider">or</div>
-        <div class="provider-actions">
-          {"".join(links)}
-        </div>
-        """
+    return f'<p class="or">or</p>{"".join(links)}'
 
 
 @router.get("/device/verify", response_model=None)
@@ -1555,10 +1272,15 @@ async def device_verify_post(request: Request) -> Response:
         )
         if denied is None:
             return RedirectResponse(url=verify_url + "&error=invalid_or_expired", status_code=302)
-        return _render_device_result_page(
-            title="Access Denied",
-            message="You can close this tab and return to your terminal.",
-            success=False,
+        return page_response(
+            render_page(
+                "Device denied",
+                render_outcome(
+                    "not let in.",
+                    "You can close this tab and go back to your terminal.",
+                    good=False,
+                ),
+            )
         )
 
     if action != "approve":
@@ -1571,10 +1293,11 @@ async def device_verify_post(request: Request) -> Response:
     )
     if approved is None:
         return RedirectResponse(url=verify_url + "&error=invalid_or_expired", status_code=302)
-    return _render_device_result_page(
-        title="Device Approved",
-        message="You're all set! Close this tab and return to your terminal.",
-        success=True,
+    return page_response(
+        render_page(
+            "Device approved",
+            render_outcome("you're in.", "Close this tab and go back to your terminal.", good=True),
+        )
     )
 
 

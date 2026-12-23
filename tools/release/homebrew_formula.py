@@ -124,7 +124,7 @@ def render_formula(
 class Sibyl < Formula
   include Language::Python::Virtualenv
 
-  desc "Persistent memory and task coordination for AI coding agents"
+  desc "Cross-agent memory, tasks and messages for a whole team"
   homepage "https://github.com/hyperb1iss/sibyl"
   url "{cli.url}"
   sha256 "{cli.sha256}"

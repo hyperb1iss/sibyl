@@ -8,36 +8,34 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import type { ForceGraphMethods } from 'react-force-graph-2d';
-import { ErrorState, GraphEmptyState } from '@/components/ui/empty-state';
-import { Loader2 } from '@/components/ui/icons';
-import { canvasNodeColor, GRAPH_DEFAULTS } from '@/lib/constants/graph';
-import type {
-  CanvasColors,
-  GraphData,
-  GraphLink,
-  GraphNode,
-  KnowledgeGraphRef,
-} from './graph-types';
+import { GRAPH_DEFAULTS } from '@/lib/constants/graph';
+import type { Theme } from '@/lib/theme';
+import {
+  GRAPH_PALETTES,
+  type GraphMarks,
+  type GraphView,
+  LabelPainter,
+  type OpenArea,
+  paintHitArea,
+  paintLinks,
+  paintNodes,
+  paintOpenAreas,
+} from './graph-paint';
+import type { GraphData, GraphFocus, GraphLink, GraphNode, KnowledgeGraphRef } from './graph-types';
 import { clusterRadius, SEMANTIC_ZOOM, type Viewport, type ZoomBounds } from './semantic-zoom';
 
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), {
   ssr: false,
-  loading: () => (
-    <div className="flex items-center justify-center h-full bg-sc-bg-base">
-      <div className="text-sc-fg-muted">Loading graph...</div>
-    </div>
-  ),
+  loading: () => null,
 });
 
-/** Smallest a bubble paints on screen, so its count stays legible far out. */
-const MIN_BUBBLE_SCREEN_RADIUS = 12;
-/** Largest an entity paints on screen, so a close zoom shows labels, not discs. */
-const MAX_NODE_SCREEN_RADIUS = 16;
-const MAX_PROJECT_SCREEN_RADIUS = 24;
+/** Pixels the fitted map leaves free above and below itself. */
+const FIT_ROOM = { top: 12, bottom: 48 } as const;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 10;
 
@@ -47,38 +45,48 @@ const MAX_ZOOM = 10;
  * not retune the forces on the rest of the map.
  */
 const LAYOUT = {
-  BUBBLE_CHARGE: -420,
-  MEMBER_CHARGE: -40,
-  CHARGE_REACH: 700,
+  BUBBLE_CHARGE: -150,
+  MEMBER_CHARGE: -16,
+  CHARGE_REACH: 400,
   /** Gravity on bubbles, which gives repulsion something to balance against. */
-  BUBBLE_GRAVITY: 0.06,
+  BUBBLE_GRAVITY: 0.09,
   /** Pull on an opened member toward where its bubble sat. */
   ANCHOR_GRAVITY: 0.18,
   /** Gravity on a node with no cluster, so it cannot drift off the map. */
   LOOSE_GRAVITY: 0.03,
-  BUBBLE_PADDING: 40,
-  MEMBER_COLLISION: 9,
-  BUBBLE_LINK: 230,
-  BRIDGE_LINK: 120,
-  MEMBER_LINK: 45,
+  BUBBLE_PADDING: 18,
+  MEMBER_COLLISION: 8,
+  BUBBLE_LINK: 110,
+  BRIDGE_LINK: 80,
+  MEMBER_LINK: 22,
   BUBBLE_LINK_STRENGTH: 0.03,
 } as const;
 
 interface GraphCanvasProps {
   graphData: GraphData;
   graphRenderKey: string;
-  filterKey: string;
-  /** Labels for clusters currently showing members, drawn under the nodes. */
-  expandedClusterLabels: Map<string, string>;
+  /** Names of the areas currently showing their members. */
+  openAreaLabels: ReadonlyMap<string, string>;
   /** Zooms that produce each level, derived from the bubble sizes. */
   zoomBounds: ZoomBounds;
   onViewportChange: (zoom: number, viewport: Viewport | null) => void;
   selectedNodeId: string | null;
-  colors: CanvasColors;
-  theme: 'neon' | 'dawn';
-  isLoading: boolean;
-  graphError: unknown;
+  /** The closed area the selected memory is inside of. */
+  selectedHostId: string | null;
+  /** Whether the reader is looking for something, by name or by kind. */
+  searching: boolean;
+  types: readonly string[];
+  /** A memory to bring into view. */
+  focus: GraphFocus | null;
+  /** Pixels at the bottom that something else sits on top of. */
+  coveredBottom?: number;
+  theme: Theme;
   onNodeClick: (node: GraphNode) => void;
+}
+
+/** The zoom just past where an area of this size opens. */
+function openingZoom(radius: number): number {
+  return (SEMANTIC_ZOOM.EXPAND_SCREEN_RADIUS / radius) * 1.15;
 }
 
 interface CameraTarget {
@@ -91,15 +99,16 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
   {
     graphData,
     graphRenderKey,
-    filterKey,
-    expandedClusterLabels,
+    openAreaLabels,
     zoomBounds,
     onViewportChange,
     selectedNodeId,
-    colors,
+    selectedHostId,
+    searching,
+    types,
+    focus,
+    coveredBottom = 0,
     theme,
-    isLoading,
-    graphError,
     onNodeClick,
   },
   ref
@@ -132,7 +141,6 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     setGraphReady(Boolean(instance));
   }, []);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
-  const showCanvas = !isLoading && graphData.nodes.length > 0;
 
   // The library sizes its canvas to the window unless told otherwise, which
   // puts the camera's centre well outside the wrapper's. Every fit, pan, and
@@ -140,7 +148,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null);
   useEffect(() => {
     const element = canvasWrapperRef.current;
-    if (!element || !showCanvas) return;
+    if (!element) return;
     const measure = () => {
       const { clientWidth, clientHeight } = element;
       if (clientWidth > 0 && clientHeight > 0) {
@@ -156,12 +164,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [showCanvas]);
-
-  useEffect(() => {
-    if (!filterKey) return;
-    setHoveredNode(null);
-  }, [filterKey]);
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new render key mounts a fresh instance with a fresh camera
   useEffect(() => {
@@ -169,6 +172,8 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     fitSettledRef.current = false;
     interactedRef.current = false;
     levelZoomRef.current = 1;
+    followRef.current = null;
+    setHoveredNode(null);
     fitLogRef.current = [];
     if (flightRef.current !== null) {
       window.clearTimeout(flightRef.current);
@@ -197,6 +202,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
         .forceManyBody()
         .strength(node => (isBubble(node) ? LAYOUT.BUBBLE_CHARGE : LAYOUT.MEMBER_CHARGE))
         .distanceMax(LAYOUT.CHARGE_REACH)
+        .theta(1.1)
     );
     const gravityStrength = (node: d3Force.SimulationNodeDatum) => {
       const graphNode = node as GraphNode;
@@ -261,8 +267,12 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     if (typeof reheat.d3ReheatSimulation === 'function') reheat.d3ReheatSimulation();
   }, [graphRenderKey, graphReady]);
 
+  // The memory or area the camera went to, held in the middle until the layout
+  // around it comes to rest or the reader moves the map.
+  const followRef = useRef<{ id: string; isArea: boolean } | null>(null);
   const markInteracted = useCallback(() => {
     interactedRef.current = true;
+    followRef.current = null;
   }, []);
 
   // The camera that frames the domain map, capped so the largest bubble
@@ -301,13 +311,20 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     }
     if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
 
-    // Extra room below for the labels painted under each node.
-    const pad = GRAPH_DEFAULTS.FIT_PADDING + 20;
+    // Names need room at the sides, and below, where the controls sit too.
+    const side = Math.min(GRAPH_DEFAULTS.FIT_PADDING, width * 0.12);
     const spanX = Math.max(maxX - minX, 1);
     const spanY = Math.max(maxY - minY, 1);
-    const fit = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY);
+    const fit = Math.min(
+      (width - side * 2) / spanX,
+      (height - FIT_ROOM.top - FIT_ROOM.bottom) / spanY
+    );
     const k = Math.min(Math.max(fit, MIN_ZOOM), zoomBoundsRef.current.domainCap, MAX_ZOOM);
-    return { k, x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+    return {
+      k,
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2 + (FIT_ROOM.bottom - FIT_ROOM.top) / 2 / k,
+    };
   }, []);
 
   // Pan, then zoom. The library runs centerAt and zoom as two transitions on
@@ -324,6 +341,11 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     const element = canvasWrapperRef.current;
     if (element) element.dataset.fitLog = JSON.stringify(fitLogRef.current);
     if (flightRef.current !== null) window.clearTimeout(flightRef.current);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      graph.centerAt(target.x, target.y);
+      graph.zoom(target.k);
+      return;
+    }
     const half = Math.round(durationMs / 2);
     graph.centerAt(target.x, target.y, half);
     flightRef.current = window.setTimeout(() => {
@@ -386,6 +408,13 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     [onViewportChange, effectiveZoom]
   );
 
+  // The library also moves the camera while React renders it, when the canvas
+  // changes size, and state cannot change in the middle of that.
+  const handleZoom = useCallback(
+    (transform: { k: number }) => queueMicrotask(() => reportViewport(transform)),
+    [reportViewport]
+  );
+
   // Frame the domain map once the layout has a shape. The fit is recorded
   // even when it is not applied, so a reader who started zooming before the
   // layout settled still gets label thresholds measured against the map.
@@ -407,6 +436,59 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     [computeFit, flyTo, reportViewport]
   );
 
+  // A memory is read above whatever covers the bottom of the map, at a zoom
+  // where its name and neighbors fit.
+  const flyToNode = useCallback(
+    (id: string, durationMs: number) => {
+      const graph = graphRef.current;
+      const node = graphDataRef.current.nodes.find(item => item.id === id);
+      if (!graph || node?.x === undefined || node.y === undefined) return;
+      const open = node.clusterAnchor
+        ? openingZoom(node.clusterAnchor.radius)
+        : (fitZoomRef.current ?? 1) * 2;
+      const k = Math.min(Math.max(graph.zoom(), open), MAX_ZOOM);
+      flyTo({ k, x: node.x, y: node.y + coveredBottom / 2 / k }, durationMs, 'memory');
+    },
+    [flyTo, coveredBottom]
+  );
+
+  // Goes just past the zoom where an area crosses its own opening radius, so
+  // the pin and the zoom agree about what the reader sees. A closed area is
+  // its bubble; an open one is wherever its members have spread to.
+  const flyToArea = useCallback(
+    (areaId: string, durationMs: number) => {
+      const graph = graphRef.current;
+      if (!graph) return;
+      const nodes = graphDataRef.current.nodes;
+      const bubble = nodes.find(node => node.aggregate && (node.cluster_id || node.id) === areaId);
+      const drawn = bubble ? [bubble] : nodes.filter(node => node.areaId === areaId);
+      const radius = bubble
+        ? clusterRadius(bubble.member_count || 1)
+        : drawn[0]?.clusterAnchor?.radius;
+      if (radius === undefined) return;
+      const xs = drawn.map(node => node.x ?? 0);
+      const ys = drawn.map(node => node.y ?? 0);
+      const target = {
+        k: Math.min(Math.max(graph.zoom(), openingZoom(radius)), MAX_ZOOM),
+        x: (Math.min(...xs) + Math.max(...xs)) / 2,
+        y: (Math.min(...ys) + Math.max(...ys)) / 2,
+      };
+      flyTo(target, durationMs, 'area');
+    },
+    [flyTo]
+  );
+
+  // Its neighbors open on the way in and push it aside, so the camera looks
+  // again once the map has settled.
+  const followArea = useCallback(
+    (areaId: string) => {
+      interactedRef.current = true;
+      followRef.current = { id: areaId, isArea: true };
+      flyToArea(areaId, 800);
+    },
+    [flyToArea]
+  );
+
   // The layout keeps spreading for a few seconds after the first frame, so
   // the fit runs early (a short delay, so the reader is not staring at an
   // off-centre map) and again once the simulation actually stops. Neither
@@ -416,9 +498,11 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
   // reader just opened.
   const handleEngineStop = useCallback(() => {
     freezeBubbles();
+    const follow = followRef.current;
+    if (follow) (follow.isArea ? flyToArea : flyToNode)(follow.id, 400);
     if (fitSettledRef.current && interactedRef.current) return;
     settleFit(400, 'engine-stop');
-  }, [freezeBubbles, settleFit]);
+  }, [freezeBubbles, settleFit, flyToNode, flyToArea]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: graphRenderKey is the intentional re-fit trigger
   useEffect(() => {
@@ -427,299 +511,95 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
     return () => clearTimeout(timer);
   }, [graphRenderKey, graphReady, settleFit]);
 
-  // Clean node rendering - entity colors + degree-based sizing
-  // Labels scale with zoom: more labels appear as you zoom in
-  const paintNode = useCallback(
-    (node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const x = node.x || 0;
-      const y = node.y || 0;
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = node.id === hoveredNode;
-      const isProject = node.isProject;
-      const isNeighbor = node.isNeighbor;
-      const isSearchMatch = node.isSearchMatch;
-      const isAggregate = Boolean(node.aggregate);
-      const degree = node.degree || 0;
-      const maxDegree = graphData.maxDegree || 1;
-      const memberCount = node.member_count || 1;
+  // An area may have to open before the memory exists on the map, so this looks
+  // again whenever the map changes until the request is met.
+  const focusedTokenRef = useRef(0);
+  const focusTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!focus || focus.token === focusedTokenRef.current) return;
+    if (!graphData.nodes.some(node => node.id === focus.id)) return;
+    focusedTokenRef.current = focus.token;
+    interactedRef.current = true;
+    followRef.current = { id: focus.id, isArea: false };
+    // The library lays new members out on its next tick; before that they are
+    // still stacked where their area was.
+    focusTimerRef.current = window.setTimeout(() => flyToNode(focus.id, 700), 80);
+  }, [focus, graphData, flyToNode]);
+  useEffect(() => () => window.clearTimeout(focusTimerRef.current), []);
 
-      // Size based on degree (connections) - more connections = bigger
-      const degreeScale = Math.sqrt(degree / maxDegree);
-      const logDegree = degree > 0 ? Math.log2(degree + 1) / Math.log2(maxDegree + 1) : 0;
-      const combinedScale = (degreeScale + logDegree) / 2;
-
-      // Minimum size of 5px ensures all nodes are visible
-      // Neighbors are slightly smaller to emphasize cluster nodes
-      // Search matches are enlarged for visibility
-      let size: number;
-      if (isProject) {
-        size = 14 + combinedScale * 10;
-      } else if (isAggregate) {
-        // A bubble paints at the radius the expansion rule measures, so the
-        // reader watches it grow toward its opening size. A floor keeps the
-        // count legible when the camera is far out.
-        size = Math.max(clusterRadius(memberCount), MIN_BUBBLE_SCREEN_RADIUS / globalScale);
-      } else if (isSelected) {
-        size = Math.max(12, 6 + combinedScale * 10);
-      } else if (isHovered) {
-        size = Math.max(10, 5 + combinedScale * 9);
-      } else if (isSearchMatch) {
-        size = Math.max(10, 6 + combinedScale * 10); // Enlarged for visibility
-      } else if (isNeighbor) {
-        size = 4 + combinedScale * 8; // Smaller context nodes
-      } else {
-        size = 5 + combinedScale * 12;
-      }
-      // Entities are sized in graph units for the layout; on screen they stop
-      // growing once the camera is close, so a deep zoom reads as labels with
-      // room between them rather than overlapping discs.
-      if (!isAggregate) {
-        const cap = isProject ? MAX_PROJECT_SCREEN_RADIUS : MAX_NODE_SCREEN_RADIUS;
-        size = Math.min(size, cap / globalScale);
-      }
-
-      const isDawn = theme === 'dawn';
-      // Color by entity type so projects, tasks, and memory are distinguishable
-      // at a glance. Canvas can't read CSS vars, so darken hues for dawn.
-      const baseColor = canvasNodeColor(node.entityColor || '#8b85a0', theme);
-      // Neighbors are rendered at 40% opacity to fade into background
-      // Search matches keep full opacity
-      const color =
-        isNeighbor && !isSelected && !isHovered && !isSearchMatch ? `${baseColor}66` : baseColor;
-
-      // Outer glow for search matches (electric purple pulse)
-      if (isSearchMatch && !isSelected && !isHovered) {
-        ctx.beginPath();
-        ctx.arc(x, y, size + 8, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(225, 53, 255, 0.15)'; // Electric purple outer
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(x, y, size + 4, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(225, 53, 255, 0.3)'; // Electric purple inner
-        ctx.fill();
-      }
-
-      // Glow for selected/hovered
-      if (isSelected || isHovered) {
-        ctx.beginPath();
-        ctx.arc(x, y, size + 4, 0, 2 * Math.PI);
-        ctx.fillStyle = `${color}40`;
-        ctx.fill();
-      }
-
-      if (isAggregate) {
-        // Cluster bubble: translucent fill, solid ring, member count inside.
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, 2 * Math.PI);
-        ctx.fillStyle = `${baseColor}2e`;
-        ctx.fill();
-        ctx.strokeStyle = baseColor;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        const countText =
-          memberCount >= 1000 ? `${(memberCount / 1000).toFixed(1)}k` : String(memberCount);
-        const countFont = Math.max(6, Math.min(size * 0.8, 22));
-        ctx.font = `600 ${countFont}px "Space Grotesk", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = colors.fgPrimary;
-        ctx.fillText(countText, x, y);
-
-        // A bubble close to its opening threshold says so, so the reader knows
-        // the zoom is about to buy them something rather than just scale.
-        const screenRadius = size * globalScale;
-        if (screenRadius > SEMANTIC_ZOOM.EXPAND_SCREEN_RADIUS * SEMANTIC_ZOOM.DOMAIN_FIT_FRACTION) {
-          const hintFont = Math.max(5, 9 / globalScale);
-          ctx.font = `${hintFont}px "Fira Code", monospace`;
-          ctx.fillStyle = `${colors.fgMuted}cc`;
-          ctx.fillText('zoom to open', x, y + size * 0.55);
-        }
-      } else {
-        // Main node
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, 2 * Math.PI);
-        ctx.fillStyle = color;
-        ctx.fill();
-
-        // On the light dawn canvas a thin dark outline keeps pale nodes legible.
-        if (isDawn && !isSelected && !isHovered && !isSearchMatch) {
-          ctx.strokeStyle = 'rgba(43, 37, 64, 0.55)';
-          ctx.lineWidth = 0.6;
-          ctx.stroke();
-        }
-      }
-
-      // Border for selected/hovered/search match
-      if (isSelected) {
-        ctx.strokeStyle = isDawn ? '#2b2540' : '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      } else if (isHovered) {
-        ctx.strokeStyle = isDawn ? 'rgba(43, 37, 64, 0.5)' : 'rgba(255, 255, 255, 0.5)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      } else if (isSearchMatch) {
-        ctx.strokeStyle = '#e135ff'; // Electric purple border
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-
-      // =================================================================
-      // LABEL VISIBILITY - Progressive reveal based on zoom level
-      // =================================================================
-      // Thresholds are in multiples of the fitted map, not the raw d3 scale:
-      // the map fits at wildly different scales depending on how spread the
-      // layout is, and "labels appear two notches in" has to hold on all of
-      // them. Font sizes still counter-scale on globalScale below.
-      const levelZoom = levelZoomRef.current;
-
-      const isHubNode = degree > Math.max(3, maxDegree * 0.05) || (isAggregate && memberCount >= 3);
-
-      // Determine if label should show based on zoom + importance
-      // Neighbors only show labels when hovered/selected to keep focus on cluster
-      // Search matches always show labels for discoverability
-      let showLabel = false;
-
-      if (isSelected || isHovered || isSearchMatch) {
-        showLabel = true;
-      } else if (isNeighbor) {
-        // Neighbors only show label when zoomed in very close
-        showLabel = levelZoom >= 6;
-      } else if (isAggregate) {
-        // Domain bubbles are always named — the label is the meaningful part.
-        showLabel = true;
-      } else if (isProject) {
-        // Projects are the anchors — always name them.
-        showLabel = true;
-      } else if (isHubNode && levelZoom >= 1.5) {
-        showLabel = true;
-      } else if (degree >= 5 && levelZoom >= 2.2) {
-        showLabel = true;
-      } else if (degree >= 3 && levelZoom >= 3) {
-        showLabel = true;
-      } else if (degree >= 1 && levelZoom >= 4) {
-        showLabel = true;
-      } else if (levelZoom >= 5.5) {
-        showLabel = true;
-      }
-
-      if (showLabel) {
-        const label = node.label || node.name || node.id.slice(0, 8);
-
-        // Truncate based on zoom - show more text as you zoom in. Domain
-        // names are the map's main text and there are only a dozen or two,
-        // so they get room from the start.
-        const maxLen = Math.min(40, Math.floor((isAggregate ? 24 : 10) + levelZoom * 4));
-        const displayLabel = label.length > maxLen ? `${label.slice(0, maxLen - 3)}...` : label;
-
-        // Font size: DIVIDE by globalScale to keep consistent screen size
-        // Canvas is scaled by globalScale, so counter-scale the font
-        const screenFontSize = 11; // desired size on screen in pixels
-        const fontSize = screenFontSize / globalScale;
-
-        ctx.font = `${fontSize}px "Fira Code", monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-
-        const labelY = y + size + 2 / globalScale; // small gap below node
-
-        // Text shadow for readability
-        const shadowOffset = 0.5 / globalScale;
-        ctx.fillStyle = theme === 'neon' ? 'rgba(0, 0, 0, 0.8)' : 'rgba(255, 255, 255, 0.9)';
-        ctx.fillText(displayLabel, x + shadowOffset, labelY + shadowOffset);
-
-        // Text color - slightly transparent for non-priority labels
-        const textColor = colors.fgPrimary;
-        const isPriority = isSelected || isHovered || isProject || isHubNode || isSearchMatch;
-        ctx.fillStyle = isPriority ? textColor : `${textColor}bb`;
-        ctx.fillText(displayLabel, x, labelY);
-      }
-    },
-    [selectedNodeId, hoveredNode, graphData.maxDegree, theme, colors]
+  const palette = GRAPH_PALETTES[theme];
+  const marks = useMemo<GraphMarks>(
+    () => ({
+      selectedId: selectedNodeId,
+      hostId: selectedHostId,
+      hoveredId: hoveredNode,
+      searching,
+      types,
+    }),
+    [selectedNodeId, selectedHostId, hoveredNode, searching, types]
+  );
+  const openAreas = useMemo<OpenArea[]>(
+    () =>
+      [...openAreaLabels].map(([id, label]) => {
+        const members = graphData.nodes.filter(node => !node.aggregate && node.areaId === id);
+        const namesake = members.find(node => node.label === label);
+        return { id, label, members, ...(namesake ? { namesake } : {}) };
+      }),
+    [openAreaLabels, graphData]
   );
 
-  // An opened cluster loses its bubble, and with it the reader's sense of
-  // which domain they are inside. Its name is painted under the nodes at the
-  // centre of its members so the answer stays on screen while the contents
-  // are what is being read.
-  const paintClusterContext = useCallback(
-    (ctx: CanvasRenderingContext2D, globalScale: number) => {
-      if (expandedClusterLabels.size === 0) return;
+  const [labels, setLabels] = useState<LabelPainter | null>(null);
+  // Names are measured once, so they wait for the face they will be set in.
+  useEffect(() => {
+    let current = true;
+    const family =
+      getComputedStyle(document.documentElement).getPropertyValue('--font-saira').trim() ||
+      'Saira, sans-serif';
+    const ready = () => current && setLabels(new LabelPainter(family));
+    if (document.fonts?.load) {
+      Promise.all([
+        document.fonts.load(`600 15px ${family}`),
+        document.fonts.load(`800 19px ${family}`),
+      ]).then(ready, ready);
+    } else {
+      ready();
+    }
+    return () => {
+      current = false;
+    };
+  }, []);
 
-      const sums = new Map<string, { x: number; y: number; count: number }>();
-      for (const node of graphData.nodes) {
-        if (node.aggregate) continue;
-        const clusterId = node.cluster_id;
-        if (!clusterId || !expandedClusterLabels.has(clusterId)) continue;
-        if (node.x === undefined || node.y === undefined) continue;
-        const sum = sums.get(clusterId) ?? { x: 0, y: 0, count: 0 };
-        sum.x += node.x;
-        sum.y += node.y;
-        sum.count += 1;
-        sums.set(clusterId, sum);
-      }
+  // One view object, refreshed per frame, shared by everything that paints.
+  const viewRef = useRef<GraphView>({ scale: 1, minX: 0, minY: 0, maxX: 0, maxY: 0 });
 
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (const [clusterId, sum] of sums) {
-        if (sum.count < 2) continue;
-        const label = expandedClusterLabels.get(clusterId);
-        if (!label) continue;
-        const fontSize = Math.min(34, 15 / globalScale + 9);
-        ctx.font = `700 ${fontSize}px "Space Grotesk", sans-serif`;
-        ctx.fillStyle = theme === 'neon' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(43, 37, 64, 0.11)';
-        ctx.fillText(label.toUpperCase(), sum.x / sum.count, sum.y / sum.count);
-      }
-      ctx.restore();
+  const paintUnder = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number) => {
+      const view = viewRef.current;
+      const { a, e, f } = ctx.getTransform();
+      view.scale = scale;
+      view.minX = -e / a;
+      view.minY = -f / a;
+      view.maxX = (ctx.canvas.width - e) / a;
+      view.maxY = (ctx.canvas.height - f) / a;
+      paintOpenAreas(ctx, openAreas, view, palette);
+      paintLinks(ctx, graphData.links, view, marks, palette);
     },
-    [expandedClusterLabels, graphData.nodes, theme]
+    [graphData, openAreas, marks, palette]
   );
 
-  // Use the library's native link renderer for robustness; only customize
-  // width/color callbacks for highlight behavior.
-  const getLinkEndpointId = useCallback(
-    (endpoint: string | number | GraphNode | undefined): string | null => {
-      if (typeof endpoint === 'string') return endpoint;
-      if (typeof endpoint === 'number') return graphData.nodes[endpoint]?.id ?? null;
-      if (endpoint && typeof endpoint === 'object') return endpoint.id;
-      return null;
+  const paintOver = useCallback(
+    (ctx: CanvasRenderingContext2D) => {
+      const view = viewRef.current;
+      paintNodes(ctx, graphData.nodes, view, marks, palette);
+      labels?.paint(ctx, graphData.nodes, openAreas, view, levelZoomRef.current, marks, palette);
     },
-    [graphData.nodes]
+    [graphData, openAreas, marks, palette, labels]
   );
 
-  const linkColor = useCallback(
-    (link: GraphLink) => {
-      const sourceId = getLinkEndpointId(link.source);
-      const targetId = getLinkEndpointId(link.target);
-      const isHighlighted =
-        sourceId === selectedNodeId ||
-        targetId === selectedNodeId ||
-        sourceId === hoveredNode ||
-        targetId === hoveredNode;
-
-      if (isHighlighted) {
-        return theme === 'neon' ? 'rgba(255, 255, 255, 0.72)' : 'rgba(43, 37, 64, 0.78)';
-      }
-      return theme === 'neon' ? 'rgba(255, 255, 255, 0.52)' : 'rgba(43, 37, 64, 0.6)';
-    },
-    [getLinkEndpointId, selectedNodeId, hoveredNode, theme]
-  );
-
-  const linkWidth = useCallback(
-    (link: GraphLink) => {
-      const sourceId = getLinkEndpointId(link.source);
-      const targetId = getLinkEndpointId(link.target);
-      const isHighlighted =
-        sourceId === selectedNodeId ||
-        targetId === selectedNodeId ||
-        sourceId === hoveredNode ||
-        targetId === hoveredNode;
-      return isHighlighted ? 2 : 1.2;
-    },
-    [getLinkEndpointId, selectedNodeId, hoveredNode]
-  );
+  // The library repaints when this callback changes, and only then: its frame
+  // hooks do not count as a change. It draws nothing itself.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every paint input is a reason to repaint
+  const paintNothing = useMemo(() => () => undefined, [paintUnder, paintOver]);
 
   const handleCanvasNodeClick = useCallback(
     (node: GraphNode) => {
@@ -729,48 +609,35 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
       interactedRef.current = true;
 
       if (node.aggregate) {
-        // Fly to just past the zoom where this bubble crosses its own opening
-        // radius, so the pin and the zoom agree about what the reader sees.
-        const opening =
-          (SEMANTIC_ZOOM.EXPAND_SCREEN_RADIUS / clusterRadius(node.member_count || 1)) * 1.2;
-        const k = Math.min(Math.max(graph.zoom(), opening), MAX_ZOOM);
-        flyTo({ k, x: node.x, y: node.y }, 800, 'bubble');
+        followArea(node.cluster_id || node.id);
         return;
       }
 
       if (selectedNodeId === node.id) return;
-      // An entity is read at a zoom where its label and neighbours fit.
-      const readable = Math.min((fitZoomRef.current ?? 1) * 6, MAX_ZOOM);
-      flyTo({ k: Math.max(graph.zoom(), readable), x: node.x, y: node.y }, 800, 'entity');
+      flyToNode(node.id, 700);
     },
-    [onNodeClick, selectedNodeId, flyTo]
+    [onNodeClick, selectedNodeId, followArea, flyToNode]
   );
 
   const zoomIn = useCallback(() => {
     const graph = graphRef.current;
     if (!graph) return;
-    interactedRef.current = true;
+    markInteracted();
     graph.zoom(Math.min(graph.zoom() * 1.5, MAX_ZOOM), 300);
-  }, []);
+  }, [markInteracted]);
 
   const zoomOut = useCallback(() => {
     const graph = graphRef.current;
     if (!graph) return;
-    interactedRef.current = true;
+    markInteracted();
     graph.zoom(Math.max(graph.zoom() / 1.5, MIN_ZOOM), 300);
-  }, []);
-
-  const fitView = useCallback(() => {
-    interactedRef.current = true;
-    const target = computeFit();
-    if (target) flyTo(target, 400, 'fit');
-  }, [computeFit, flyTo]);
+  }, [markInteracted]);
 
   const zoomToLevel = useCallback(
     (level: 'domains' | 'entities') => {
       const graph = graphRef.current;
       if (!graph) return;
-      interactedRef.current = true;
+      markInteracted();
       if (level === 'domains') {
         // The fit frames the map by bubble positions and anchors, so it is
         // the same camera whether the clusters have folded yet or not.
@@ -783,101 +650,59 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
       const entityZoom = zoomBoundsRef.current.entity;
       if (entityZoom) graph.zoom(Math.min(entityZoom, MAX_ZOOM), 600);
     },
-    [computeFit, flyTo]
+    [computeFit, flyTo, markInteracted]
   );
 
-  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, fitView, resetView: fitView, zoomToLevel }), [
+  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomToLevel, flyToArea: followArea }), [
     zoomIn,
     zoomOut,
-    fitView,
     zoomToLevel,
+    followArea,
   ]);
 
   return (
-    <>
-      {isLoading && (
-        <div
-          className="absolute inset-0 flex items-center justify-center z-20"
-          style={{ backgroundColor: `${colors.bg}cc` }}
-          suppressHydrationWarning
-        >
-          <div className="flex items-center gap-3 text-sc-fg-muted">
-            <Loader2 width={20} height={20} className="animate-spin text-sc-purple" />
-            <span>Detecting communities & building graph...</span>
-          </div>
-        </div>
-      )}
-
-      {!isLoading && graphError && graphData.nodes.length === 0 && (
-        <div
-          className="flex items-center justify-center h-full"
-          style={{ backgroundColor: colors.bg }}
-          suppressHydrationWarning
-        >
-          <ErrorState
-            title="Couldn't load the graph"
-            message={
-              graphError instanceof Error
-                ? graphError.message
-                : 'The graph request failed. Check your connection and try again.'
-            }
-          />
-        </div>
-      )}
-
-      {!isLoading && !graphError && graphData.nodes.length === 0 && (
-        <div
-          className="flex items-center justify-center h-full"
-          style={{ backgroundColor: colors.bg }}
-          suppressHydrationWarning
-        >
-          <GraphEmptyState />
-        </div>
-      )}
-
-      {showCanvas && (
-        <div
-          ref={canvasWrapperRef}
-          className="absolute inset-0"
-          onWheelCapture={markInteracted}
-          onPointerDownCapture={markInteracted}
-        >
-          <ForceGraph2D
-            key={graphRenderKey}
-            ref={attachGraph as unknown as MutableRefObject<ForceGraphMethods | undefined>}
-            graphData={graphData as { nodes: object[]; links: object[] }}
-            width={canvasSize?.width}
-            height={canvasSize?.height}
-            nodeLabel={() => ''}
-            nodeCanvasObject={
-              paintNode as (
-                node: object,
-                ctx: CanvasRenderingContext2D,
-                globalScale: number
-              ) => void
-            }
-            nodeCanvasObjectMode={() => 'replace'}
-            linkColor={linkColor as (link: object) => string}
-            linkWidth={linkWidth as (link: object) => number}
-            onNodeClick={handleCanvasNodeClick as (node: object, event: MouseEvent) => void}
-            onNodeHover={node => setHoveredNode((node as GraphNode)?.id || null)}
-            onEngineStop={handleEngineStop}
-            cooldownTicks={GRAPH_DEFAULTS.COOLDOWN_TICKS}
-            warmupTicks={GRAPH_DEFAULTS.WARMUP_TICKS}
-            backgroundColor={colors.bg}
-            enableZoomInteraction={true}
-            enablePanInteraction={true}
-            enableNodeDrag={true}
-            minZoom={MIN_ZOOM}
-            maxZoom={MAX_ZOOM}
-            d3AlphaDecay={GRAPH_DEFAULTS.ALPHA_DECAY}
-            d3VelocityDecay={GRAPH_DEFAULTS.VELOCITY_DECAY}
-            onZoom={reportViewport}
-            onRenderFramePre={paintClusterContext}
-            onZoomEnd={reportViewport}
-          />
-        </div>
-      )}
-    </>
+    <div
+      ref={canvasWrapperRef}
+      className="absolute inset-0"
+      onWheelCapture={markInteracted}
+      onPointerDownCapture={markInteracted}
+    >
+      <ForceGraph2D
+        key={graphRenderKey}
+        ref={attachGraph as unknown as MutableRefObject<ForceGraphMethods | undefined>}
+        graphData={graphData as { nodes: object[]; links: object[] }}
+        width={canvasSize?.width}
+        height={canvasSize?.height}
+        nodeLabel={() => ''}
+        nodeCanvasObject={paintNothing}
+        nodeCanvasObjectMode={() => 'replace'}
+        nodePointerAreaPaint={
+          paintHitArea as (
+            node: object,
+            color: string,
+            ctx: CanvasRenderingContext2D,
+            globalScale: number
+          ) => void
+        }
+        linkVisibility={false}
+        onRenderFramePre={paintUnder}
+        onRenderFramePost={paintOver}
+        onNodeClick={handleCanvasNodeClick as (node: object, event: MouseEvent) => void}
+        onNodeHover={node => setHoveredNode((node as GraphNode)?.id || null)}
+        onEngineStop={handleEngineStop}
+        cooldownTicks={GRAPH_DEFAULTS.COOLDOWN_TICKS}
+        warmupTicks={GRAPH_DEFAULTS.WARMUP_TICKS}
+        backgroundColor={palette.page}
+        enableZoomInteraction={true}
+        enablePanInteraction={true}
+        enableNodeDrag={true}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
+        d3AlphaDecay={GRAPH_DEFAULTS.ALPHA_DECAY}
+        d3VelocityDecay={GRAPH_DEFAULTS.VELOCITY_DECAY}
+        onZoom={handleZoom}
+        onZoomEnd={handleZoom}
+      />
+    </div>
   );
 });

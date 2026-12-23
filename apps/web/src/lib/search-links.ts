@@ -33,5 +33,9 @@ export function getSearchResultHref(result: LinkableSearchResult): string {
     return `/epics/${result.id}`;
   }
 
+  if (result.type === 'project') {
+    return `/projects?id=${encodeURIComponent(result.id)}`;
+  }
+
   return `/entities/${result.id}`;
 }

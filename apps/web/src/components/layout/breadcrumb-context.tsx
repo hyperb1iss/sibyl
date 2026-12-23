@@ -10,12 +10,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { IconComponent } from '@/components/ui/icons';
 
 export interface BreadcrumbItem {
   label: string;
   href?: string;
-  icon?: IconComponent;
+  /** Something a person named, so it keeps its own casing. */
+  isName?: boolean;
 }
 
 interface BreadcrumbContextValue {
@@ -52,12 +52,7 @@ export function useSetBreadcrumb(items: BreadcrumbItem[] | null | undefined) {
   });
 
   const key =
-    items
-      ?.map(item => {
-        const iconName = item.icon?.displayName ?? item.icon?.name ?? '';
-        return `${item.label}\u001f${item.href ?? ''}\u001f${iconName}`;
-      })
-      .join('\u001e') ?? '';
+    items?.map(item => [item.label, item.href, item.isName].join('\u001f')).join('\u001e') ?? '';
 
   // Stabilize the item list so identical-but-different references don't
   // thrash the override on every render.

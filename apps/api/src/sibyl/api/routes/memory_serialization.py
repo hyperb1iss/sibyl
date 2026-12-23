@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -37,6 +38,7 @@ from sibyl.auth.context import AuthContext
 from sibyl.persistence.auth_runtime import (
     list_memory_audit_events,
 )
+from sibyl.persistence.content_common import RawCaptureRecord
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
@@ -66,6 +68,10 @@ from sibyl_core.services.surreal_content import (
 )
 
 log = structlog.get_logger()
+
+_QUOTING_METADATA_KEYS = frozenset(
+    {"claim_records", "content_revisions", "memory_lifecycle", "reflection_findings"}
+)
 
 _READ_ROLES = (
     OrganizationRole.OWNER,
@@ -560,13 +566,23 @@ def _memory_lifecycle_state(memory: RawMemory) -> str:
     )
 
 
-def _memory_lifecycle_redacts_content(memory: RawMemory) -> bool:
+def lifecycle_redacts_content(memory: RawMemory | RawCaptureRecord) -> bool:
+    """Whether a correction (deleted, redacted) took the words out of reach."""
     lifecycle = memory_lifecycle_from_metadata(
         memory.metadata,
-        source_id=memory.id,
+        source_id=str(memory.id),
         review_state=memory.review_state,
     )
     return str(lifecycle.state).lower() == "deleted" or "redacted" in lifecycle.flags
+
+
+def redacted_memory_metadata(metadata: Mapping[str, object]) -> dict[str, Any]:
+    """Public metadata without the fields that quote the words."""
+    return {
+        key: value
+        for key, value in public_memory_metadata(metadata).items()
+        if key not in _QUOTING_METADATA_KEYS
+    }
 
 
 def agent_memory_copy(
@@ -583,7 +599,7 @@ def agent_memory_copy(
         source_id=memory.id,
         review_state=memory.review_state,
     )
-    withheld = not readable or _memory_lifecycle_redacts_content(memory)
+    withheld = not readable or lifecycle_redacts_content(memory)
     value = memory.metadata.get("agent_memory")
     origin = value if isinstance(value, dict) else {}
     replacement = lifecycle.replacement_source_id
@@ -807,13 +823,12 @@ def memory_source_inspect_response(
     policy_decision: MemoryPolicyDecision,
     audit_events: list[MemoryAuditEventResponse],
 ) -> MemorySourceInspectResponse:
-    content_redacted = not policy_decision.allowed or _memory_lifecycle_redacts_content(memory)
-    metadata = public_memory_metadata(memory.metadata)
-    if content_redacted:
-        metadata.pop("memory_lifecycle", None)
-        metadata.pop("reflection_findings", None)
-        metadata.pop("claim_records", None)
-        metadata.pop("content_revisions", None)
+    content_redacted = not policy_decision.allowed or lifecycle_redacts_content(memory)
+    metadata = (
+        redacted_memory_metadata(memory.metadata)
+        if content_redacted
+        else public_memory_metadata(memory.metadata)
+    )
     visible_audit_events = _audit_events_for_visibility(
         audit_events,
         content_visible=policy_decision.allowed,

@@ -5,6 +5,7 @@ import type {
   TeamActivityResponse,
   TeamActivityWindow,
 } from '@/lib/api/activity';
+import type { NetFeedResponse, NetMessage, NetPresenceResponse } from '@/lib/api/net';
 
 /** Sample data for stories and tests. Never imported by the app. */
 
@@ -288,4 +289,64 @@ export function fixtureQuietTeam(now: number, window: TeamActivityWindow = '7d')
     people: fixturePeople(now).map(person => ({ ...person, counts: counts({}) })),
     recent: [],
   });
+}
+
+/** Ada's agent listening, and Grace's from an hour of talk ago. */
+export function fixturePresence(now: number): NetPresenceResponse {
+  return {
+    watching: [
+      {
+        channel: '@ada',
+        user_id: 'user_ada',
+        name: 'Ada Lovelace',
+        agent: 'Claude Code',
+        session: 'session-ada',
+        last_seen: new Date(now - 20_000).toISOString(),
+      },
+    ],
+    recent: [
+      {
+        channel: '#reviews',
+        user_id: 'user_grace',
+        name: 'Grace Hopper',
+        agent: 'Codex',
+        last_post_at: new Date(now - 12 * MINUTE).toISOString(),
+      },
+    ],
+  };
+}
+
+const SAID: [userId: string, name: string, agent: string, body: string, agoMs: number][] = [
+  [
+    'user_ada',
+    'Ada Lovelace',
+    'Claude Code',
+    'Rebased on main. Another look when you can?',
+    40 * MINUTE,
+  ],
+  [
+    'user_grace',
+    'Grace Hopper',
+    'Codex',
+    'The race is fixed. One naming nit, nothing blocking.',
+    12 * MINUTE,
+  ],
+];
+
+/** A short exchange between two people's agents, oldest first. */
+export function fixtureMessages(now: number): NetFeedResponse {
+  const messages: NetMessage[] = SAID.map(([userId, name, agent, body, agoMs], index) => ({
+    id: `message_${index + 1}`,
+    channel: '#reviews',
+    thread: 'gh:acme/app#42',
+    kind: 'message',
+    body,
+    project_id: null,
+    api_key_id: null,
+    decision_memory_id: null,
+    created_at: new Date(now - agoMs).toISOString(),
+    cursor: `cursor_${index + 1}`,
+    author: { user_id: userId, name, email: null, agent, session: null },
+  }));
+  return { messages, next_since: 'cursor_end', more: false };
 }

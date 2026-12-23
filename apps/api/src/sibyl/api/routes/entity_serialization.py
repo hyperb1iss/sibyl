@@ -8,6 +8,10 @@ import structlog
 from fastapi import HTTPException
 
 from sibyl.api.errors import unprocessable_entity
+from sibyl.api.routes.memory_serialization import (
+    lifecycle_redacts_content,
+    redacted_memory_metadata,
+)
 from sibyl.api.schemas import (
     EntityCreate,
     EntityResponse,
@@ -92,13 +96,19 @@ def _raw_capture_project_id(capture: RawCaptureRecord) -> str | None:
 
 
 def serialize_raw_capture_summary(capture: RawCaptureRecord) -> RawCaptureSummary:
+    redacted = lifecycle_redacts_content(capture)
     return RawCaptureSummary(
         id=str(capture.id),
         entity_id=capture.entity_id,
-        title=capture.title,
+        title="" if redacted else capture.title,
+        content_redacted=redacted,
         entity_type=capture.entity_type,
         tags=list(capture.tags or []),
-        metadata=public_memory_metadata(capture.metadata),
+        metadata=(
+            redacted_memory_metadata(capture.metadata)
+            if redacted
+            else public_memory_metadata(capture.metadata)
+        ),
         capture_surface=capture.capture_surface,
         review_state=_raw_capture_review_state(capture),
         memory_scope=capture.memory_scope,
@@ -109,9 +119,10 @@ def serialize_raw_capture_summary(capture: RawCaptureRecord) -> RawCaptureSummar
 
 
 def serialize_raw_capture(capture: RawCaptureRecord) -> RawCaptureResponse:
+    summary = serialize_raw_capture_summary(capture)
     return RawCaptureResponse(
-        **serialize_raw_capture_summary(capture).model_dump(),
-        raw_content=capture.raw_content,
+        **summary.model_dump(),
+        raw_content="" if summary.content_redacted else capture.raw_content,
     )
 
 

@@ -85,48 +85,53 @@ describe('BackupsPage', () => {
     });
   });
 
-  it('renders tracked backup management controls and archive rows', () => {
+  it('leads with the state of the newest backup and lists them newest first', () => {
     render(<BackupsPage />);
 
-    expect(screen.getByRole('heading', { name: 'Backups' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /create backup/i })).toBeInTheDocument();
-    expect(screen.getByText('Scheduled Backups')).toBeInTheDocument();
-    expect(screen.getByText('Full Organization')).toBeInTheDocument();
-    expect(screen.getByText('Archives (2)')).toBeInTheDocument();
-    expect(screen.getByText('backup_123')).toBeInTheDocument();
-    expect(screen.getByText('backup_124')).toBeInTheDocument();
-    expect(screen.getByText('In Progress')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'backing up now.' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'back up automatically' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Backup schedule' })).toHaveTextContent(
+      'every day at 2 AM'
+    );
+    expect(screen.getByRole('combobox', { name: 'Backup retention' })).toHaveTextContent('30 days');
+    expect(screen.getByText('still running')).toBeInTheDocument();
+    expect(screen.getByText(/42 memories and tasks, 1 KB, made by hand/)).toBeInTheDocument();
+    // One that is still running has nothing to download or delete.
+    expect(screen.getAllByRole('button', { name: /^download the backup/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^delete the backup/ })).toHaveLength(1);
+  });
+
+  it('shows a schedule set outside the page', () => {
+    hooks.useBackupSettings.mockReturnValue({
+      data: { enabled: true, schedule: '15 4 * * 3', retention_days: 45, last_backup_at: null },
+      isLoading: false,
+    });
+    render(<BackupsPage />);
+
+    expect(screen.getByRole('combobox', { name: 'Backup schedule' })).toHaveTextContent(
+      '15 4 * * 3'
+    );
+    expect(screen.getByRole('combobox', { name: 'Backup retention' })).toHaveTextContent('45 days');
+  });
+
+  it('deletes a backup only after asking', async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({});
+    hooks.useDeleteBackup.mockReturnValue({ mutateAsync, isPending: false });
+    const { user } = render(<BackupsPage />);
+
+    await user.click(screen.getByRole('button', { name: /^delete the backup/ }));
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'delete backup' }));
+    expect(mutateAsync).toHaveBeenCalledWith('backup_123');
   });
 
   it('creates full organization backups without include switches', async () => {
     const { user } = render(<BackupsPage />);
 
-    await user.click(screen.getByRole('button', { name: /create backup/i }));
+    await user.click(screen.getByRole('button', { name: 'back up now' }));
 
-    expect(screen.getByText('Full Surreal Archive')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Auth, content, crawl data, API keys, settings, and the knowledge graph for this organization.'
-      )
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Backups are compressed and include auth.json, content.json, graph.json, metadata.json.'
-      )
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /start backup/i }));
-
+    expect(createBackupMutateAsync).toHaveBeenCalledTimes(1);
     expect(createBackupMutateAsync).toHaveBeenCalledWith({});
-    const legacyDatabaseDumpKey = `include_${'postgres'}`;
-    expect(createBackupMutateAsync).not.toHaveBeenCalledWith(
-      expect.objectContaining({ [legacyDatabaseDumpKey]: expect.anything() })
-    );
-    expect(createBackupMutateAsync).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        include_database_dump: expect.anything(),
-        include_graph: expect.anything(),
-      })
-    );
   });
 });

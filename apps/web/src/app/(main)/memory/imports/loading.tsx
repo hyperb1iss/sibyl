@@ -1,5 +1,5 @@
-import { ArchiveSkeleton } from '@/components/suspense-boundary';
+import { FormPageSkeleton } from '@/components/memory/form-page-skeleton';
 
 export default function Loading() {
-  return <ArchiveSkeleton />;
+  return <FormPageSkeleton heading="bring in what you have." />;
 }

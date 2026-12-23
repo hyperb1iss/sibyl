@@ -24,11 +24,10 @@ function labelFor(key: string): string {
 }
 
 /**
- * Entity metadata as readable fields instead of a JSON dump. Scalars render
- * as label/value rows (dates humanized), nested values render compact, and
- * the verbatim JSON stays one click away for anyone who needs the exact
- * bytes. Keys prefixed with an underscore are internal bookkeeping and sort
- * to the end.
+ * Metadata as readable fields instead of a JSON dump. Scalars render as
+ * label/value rows (dates humanized), nested values render compact, and the
+ * verbatim JSON stays one click away for anyone who needs the exact bytes.
+ * Keys prefixed with an underscore are internal bookkeeping and sort to the end.
  */
 export function MetadataFields({ metadata }: MetadataFieldsProps) {
   const keys = Object.keys(metadata).sort((a, b) => {
@@ -41,31 +40,20 @@ export function MetadataFields({ metadata }: MetadataFieldsProps) {
   if (keys.length === 0) return null;
 
   return (
-    <div className="space-y-3">
-      <dl className="space-y-2.5">
+    <div>
+      <dl className="flex flex-col gap-3">
         {keys.map(key => {
           const value = metadata[key];
-          const isInternal = key.startsWith('_');
           return (
-            <div key={key} className="min-w-0">
-              <dt
-                className={`text-xs uppercase tracking-wide ${
-                  isInternal ? 'text-sc-fg-subtle/70' : 'text-sc-fg-subtle'
-                }`}
-              >
-                {labelFor(key)}
-              </dt>
-              <dd className="mt-0.5 text-sm text-sc-fg-muted break-words">
-                {value === null || value === undefined ? (
-                  <span className="italic text-sc-fg-subtle">none</span>
+            <div key={key} className="flex min-w-0 flex-col gap-x-6 sm:flex-row">
+              <dt className="shrink-0 font-semibold break-words sm:w-44">{labelFor(key)}</dt>
+              <dd className="min-w-0 flex-1 text-sc-fg-muted [overflow-wrap:anywhere]">
+                {value === null || value === undefined || value === '' ? (
+                  'none'
                 ) : isScalar(value) ? (
-                  <span
-                    className={typeof value === 'string' && value.length > 48 ? 'break-all' : ''}
-                  >
-                    {formatScalar(value)}
-                  </span>
+                  formatScalar(value)
                 ) : (
-                  <code className="block max-h-32 overflow-auto rounded-md border border-sc-fg-subtle/15 bg-sc-bg-highlight px-2 py-1 font-mono text-xs whitespace-pre-wrap">
+                  <code className="block max-h-40 overflow-auto bg-sc-bg-highlight px-3 py-2 font-mono text-sm whitespace-pre-wrap">
                     {JSON.stringify(value, null, 1)}
                   </code>
                 )}
@@ -74,11 +62,11 @@ export function MetadataFields({ metadata }: MetadataFieldsProps) {
           );
         })}
       </dl>
-      <details className="group">
-        <summary className="cursor-pointer text-xs text-sc-fg-subtle transition-colors hover:text-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan rounded">
-          Raw JSON
+      <details className="mt-3">
+        <summary className="flex min-h-11 w-fit cursor-pointer items-center font-semibold text-sc-fg-muted hover:text-sc-fg-primary">
+          raw JSON
         </summary>
-        <pre className="mt-2 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight p-3 font-mono text-xs text-sc-fg-muted whitespace-pre-wrap overflow-x-auto">
+        <pre className="mt-1 overflow-x-auto bg-sc-bg-highlight p-4 font-mono text-sm whitespace-pre-wrap text-sc-fg-muted [overflow-wrap:anywhere]">
           {JSON.stringify(metadata, null, 2)}
         </pre>
       </details>

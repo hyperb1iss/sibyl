@@ -53,9 +53,9 @@ export const SpinnerColors: StoryObj = {
         <Spinner color="cyan" />
         <p className="text-xs text-sc-fg-muted mt-2">Cyan</p>
       </div>
-      <div className="text-center bg-sc-purple p-4 rounded-lg">
+      <div className="text-center bg-fill-ink p-4">
         <Spinner color="white" />
-        <p className="text-xs text-white mt-2">White</p>
+        <p className="text-xs text-fill-paper mt-2">White</p>
       </div>
       <div className="text-center text-sc-coral">
         <Spinner color="current" />
@@ -65,28 +65,9 @@ export const SpinnerColors: StoryObj = {
   ),
 };
 
-export const SpinnerVariants: StoryObj = {
-  render: () => (
-    <div className="flex items-center gap-12">
-      <div className="text-center">
-        <Spinner variant="default" size="lg" />
-        <p className="text-xs text-sc-fg-muted mt-4">Default</p>
-      </div>
-      <div className="text-center">
-        <Spinner variant="orbital" size="lg" />
-        <p className="text-xs text-sc-fg-muted mt-4">Orbital</p>
-      </div>
-      <div className="text-center">
-        <Spinner variant="gradient" size="lg" />
-        <p className="text-xs text-sc-fg-muted mt-4">Gradient</p>
-      </div>
-    </div>
-  ),
-};
-
 export const LoadingStateDefault: StoryObj = {
   render: () => (
-    <div className="w-[400px] border border-sc-fg-subtle/20 rounded-xl">
+    <div className="w-[400px] rounded-xl">
       <LoadingState message="Loading entities..." />
     </div>
   ),
@@ -94,24 +75,8 @@ export const LoadingStateDefault: StoryObj = {
 
 export const LoadingStatePlayful: StoryObj = {
   render: () => (
-    <div className="w-[400px] border border-sc-fg-subtle/20 rounded-xl">
+    <div className="w-[400px] rounded-xl">
       <LoadingState playful />
-    </div>
-  ),
-};
-
-export const LoadingStateVariants: StoryObj = {
-  render: () => (
-    <div className="grid grid-cols-3 gap-4 w-[600px]">
-      <div className="border border-sc-fg-subtle/20 rounded-xl">
-        <LoadingState variant="default" size="md" message="Default" />
-      </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl">
-        <LoadingState variant="orbital" size="md" message="Orbital" />
-      </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl">
-        <LoadingState variant="gradient" size="md" message="Gradient" />
-      </div>
     </div>
   ),
 };
@@ -157,16 +122,6 @@ export const SkeletonBasic: StoryObj = {
           <Skeleton className="h-3 w-32" />
         </div>
       </div>
-    </div>
-  ),
-};
-
-export const SkeletonNoShimmer: StoryObj = {
-  render: () => (
-    <div className="space-y-4 w-[300px]">
-      <Skeleton className="h-4 w-full" shimmer={false} />
-      <Skeleton className="h-4 w-3/4" shimmer={false} />
-      <Skeleton className="h-4 w-1/2" shimmer={false} />
     </div>
   ),
 };

@@ -171,6 +171,23 @@ describe('CommandPalette', () => {
     ).toBeInTheDocument();
   });
 
+  it('finds pages by the names they have in the address', async () => {
+    const { user } = render(<CommandPalette isOpen onClose={vi.fn()} />);
+
+    await user.keyboard('dashboard');
+    expect(screen.getByRole('option', { name: /go to home/i })).toBeInTheDocument();
+  });
+
+  it('does not claim nothing is saved when the search failed', async () => {
+    search.useSearch.mockReturnValue({ data: undefined, isFetching: false, isError: true });
+    const { user } = render(<CommandPalette isOpen onClose={vi.fn()} />);
+
+    await user.keyboard('zebra');
+
+    expect(await screen.findByText("Search isn't working right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/nothing saved/i)).not.toBeInTheDocument();
+  });
+
   it('moves selection with arrow keys and navigates on Enter with project context', async () => {
     const onClose = vi.fn();
     const { user } = render(<CommandPalette isOpen onClose={onClose} />);
@@ -202,16 +219,16 @@ describe('CommandPalette', () => {
     await user.keyboard('surreal');
 
     const dialog = screen.getByRole('dialog', { name: /command palette/i });
-    const work = await within(dialog).findByRole('group', { name: 'Work' });
+    const work = await within(dialog).findByRole('group', { name: 'work' });
     expect(within(work).getByRole('option', { name: /ship the omnibox/i })).toBeInTheDocument();
     expect(within(work).getByText('task')).toBeInTheDocument();
 
-    const memory = within(dialog).getByRole('group', { name: 'Memory' });
+    const memory = within(dialog).getByRole('group', { name: 'memory' });
     expect(
       within(memory).getByRole('option', { name: /surreal namespace per org/i })
     ).toBeInTheDocument();
 
-    const docs = within(dialog).getByRole('group', { name: 'Docs' });
+    const docs = within(dialog).getByRole('group', { name: 'docs' });
     expect(within(docs).getByRole('option', { name: /surrealql reference/i })).toBeInTheDocument();
 
     // Highlight markup is stripped from snippets.
@@ -229,6 +246,21 @@ describe('CommandPalette', () => {
 
     await user.click(within(docs).getByRole('option', { name: /surrealql reference/i }));
     expect(router.push).toHaveBeenCalledWith('/sources/src_1/documents/doc_1');
+  });
+
+  it('says so when nothing saved matches', async () => {
+    search.useSearch.mockReturnValue({
+      data: { results: [], total: 0, query: 'zebra', filters: {} },
+      isFetching: false,
+    });
+    const { user } = render(<CommandPalette isOpen onClose={vi.fn()} />);
+
+    await user.keyboard('zebra');
+
+    expect(await screen.findByText('Nothing saved about "zebra" yet.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', { name: /search everything for "zebra"/i, selected: true })
+    ).toBeInTheDocument();
   });
 
   it('routes the new task command to the board with project context', async () => {

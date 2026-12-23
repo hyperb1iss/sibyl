@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -10,6 +11,7 @@ from structlog.testing import capture_logs
 from sibyl.api.idempotency import idempotency_request_hash
 from sibyl.api.routes.entity_mutations import create_entity
 from sibyl.api.routes.entity_policy import raw_capture_visible_to_reader
+from sibyl.api.routes.entity_serialization import serialize_raw_capture
 from sibyl.api.schemas import EntityCreate, EntityResponse
 from sibyl.persistence.content_common import ApiIdempotencyRecord, RawCaptureRecord
 from sibyl_core.models.entities import EntityType
@@ -745,3 +747,31 @@ def test_raw_capture_visibility_denies_unknown_scope() -> None:
         )
         is False
     )
+
+
+@pytest.mark.parametrize(
+    "correction",
+    [{"lifecycle_state": "deleted"}, {"lifecycle_flags": ["redacted"]}],
+)
+def test_a_deleted_or_redacted_capture_keeps_its_words_back(correction: dict[str, object]) -> None:
+    capture = RawCaptureRecord(
+        organization_id=uuid4(),
+        title="Secret title",
+        raw_content="Secret text",
+        entity_type="raw_memory",
+        metadata={
+            "capture_surface": "cli",
+            "content_revisions": [{"content": "Secret draft"}],
+            **correction,
+        },
+    )
+
+    redacted = serialize_raw_capture(capture)
+    assert redacted.content_redacted is True
+    assert (redacted.title, redacted.raw_content) == ("", "")
+    assert "Secret" not in redacted.model_dump_json()
+    assert redacted.metadata["capture_surface"] == "cli"
+
+    kept = serialize_raw_capture(replace(capture, metadata={"capture_surface": "cli"}))
+    assert kept.content_redacted is False
+    assert (kept.title, kept.raw_content) == ("Secret title", "Secret text")

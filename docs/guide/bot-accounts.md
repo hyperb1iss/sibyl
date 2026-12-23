@@ -97,8 +97,8 @@ log records that. You cannot manage bots with a key that is limited to projects 
 
 ## See What a Bot Did
 
-Everything a bot writes is credited to the bot. The **Team** page in the web app lists it beside
-people, with a Bot label. The [audit log](../admin/audit-log.md) marks each event's actor as a
+Everything a bot writes is credited to the bot. The **team** page in the web app lists it beside
+people, as its sponsor's bot. The [audit log](../admin/audit-log.md) marks each event's actor as a
 person or a bot, and records every change a person makes to a bot under that person.
 
 ## When a Sponsor Leaves

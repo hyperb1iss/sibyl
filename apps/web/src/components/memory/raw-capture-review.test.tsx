@@ -1,28 +1,37 @@
+import { useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@/test/utils';
-
-const replace = vi.fn();
-const navigationState = vi.hoisted(() => ({
-  searchParams: new URLSearchParams(),
-}));
-const toast = vi.hoisted(() => ({
-  success: vi.fn(),
-  error: vi.fn(),
-}));
+import { render, screen, within } from '@/test/utils';
 
 const hooks = vi.hoisted(() => ({
   useRawCaptures: vi.fn(),
   useRawCapture: vi.fn(),
 }));
 
+const address = vi.hoisted(() => ({ changed: () => undefined as unknown }));
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace }),
   usePathname: () => '/memory/captures',
-  useSearchParams: () => navigationState.searchParams,
+  // Next keeps the search params in step with the history API.
+  useSearchParams: () => {
+    const search = useSyncExternalStore(
+      changed => {
+        address.changed = changed;
+        return () => undefined;
+      },
+      () => window.location.search
+    );
+    return new URLSearchParams(search);
+  },
 }));
 
+vi.mock('@/components/layout/capture-memory-context', () => ({
+  useCaptureMemory: () => ({ openCaptureMemory: vi.fn() }),
+}));
 vi.mock('@/lib/hooks/memory', () => hooks);
-vi.mock('sonner', () => ({ toast }));
+vi.mock('./use-people', () => ({
+  usePeople: () => new Map([['user-1', { user_id: 'user-1', name: 'Ada' }]]),
+  useProjectNames: () => new Map(),
+}));
 
 import { RawCaptureReview } from './raw-capture-review';
 
@@ -58,118 +67,145 @@ const captureList = {
   has_more: false,
 };
 
+const words: Record<string, string> = {
+  'raw-1': 'remember this exact text from the dashboard',
+  'raw-2': 'remember this exact text from the terminal',
+};
+
+function visit(search: string) {
+  window.history.replaceState(null, '', `/memory/captures${search}`);
+}
+
+function row(name: RegExp) {
+  return within(screen.getByRole('navigation', { name: 'Raw notes' })).queryByRole('link', {
+    name,
+  });
+}
+
+function listed(captures: unknown[], rest = {}) {
+  return { data: { ...captureList, captures, ...rest }, isLoading: false, error: null };
+}
+
 describe('RawCaptureReview', () => {
   beforeEach(() => {
-    replace.mockReset();
-    toast.success.mockReset();
-    toast.error.mockReset();
-    navigationState.searchParams = new URLSearchParams();
-    hooks.useRawCaptures.mockReturnValue({
-      data: captureList,
-      isLoading: false,
-      error: null,
+    visit('');
+    for (const method of ['pushState', 'replaceState'] as const) {
+      vi.spyOn(window.history, method).mockImplementation((...args) => {
+        History.prototype[method].apply(window.history, args);
+        address.changed();
+      });
+    }
+    hooks.useRawCaptures.mockReturnValue(listed(captureList.captures));
+    hooks.useRawCapture.mockImplementation((id: string) => {
+      const found = captureList.captures.find(capture => capture.id === id);
+      return {
+        data: found && { ...found, raw_content: words[id] },
+        isLoading: false,
+        error: found ? null : new Error('404'),
+      };
     });
-    hooks.useRawCapture.mockImplementation((id: string) => ({
-      data:
-        id === 'raw-2'
-          ? {
-              ...captureList.captures[1],
-              raw_content: 'remember this exact text from the terminal',
-            }
-          : {
-              ...captureList.captures[0],
-              raw_content: 'remember this exact text from the dashboard',
-            },
-      isLoading: false,
-      error: null,
-    }));
   });
 
-  it('renders the memory capture detail pane with verbatim content', () => {
+  it('opens the newest note with its exact words', () => {
     render(<RawCaptureReview />);
 
-    expect(screen.getByText('Memory Captures')).toBeInTheDocument();
-    expect(screen.getByText('Verbatim Content')).toBeInTheDocument();
-    expect(screen.getByText('remember this exact text from the dashboard')).toBeInTheDocument();
-    expect(screen.getAllByText('Quick memory').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Unlinked').length).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('two raw notes.');
+    expect(screen.getByRole('heading', { level: 2, name: 'Quick memory' })).toBeInTheDocument();
+    expect(screen.getByText(words['raw-1'])).toBeInTheDocument();
   });
 
-  it('updates the memory captures route when selecting a different capture', async () => {
+  it('puts the note someone opens in the address', async () => {
     const { user } = render(<RawCaptureReview />);
 
-    await user.click(screen.getByRole('button', { name: /select capture deep thought/i }));
+    await user.click(row(/deep thought/i) as HTMLElement);
 
-    expect(replace).toHaveBeenCalledWith('/memory/captures?id=raw-2', { scroll: false });
+    expect(window.location.search).toBe('?id=raw-2');
+    expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
   });
 
-  it('replaces a filtered-out selection with the visible capture id', async () => {
-    navigationState.searchParams = new URLSearchParams('id=raw-2');
-
+  it('moves on from a note the search hides', async () => {
+    visit('?id=raw-2');
     const { user } = render(<RawCaptureReview />);
 
-    await user.type(screen.getByPlaceholderText(/search titles, tags, metadata/i), 'alpha');
+    await user.type(screen.getByRole('searchbox', { name: 'Find a note' }), 'alpha');
 
-    expect(replace).toHaveBeenCalledWith('/memory/captures?id=raw-1', { scroll: false });
+    expect(window.location.search).toBe('?id=raw-1');
+    expect(screen.getByText(words['raw-1'])).toBeInTheDocument();
   });
 
-  it('filters captures down to entries that still need linking', async () => {
+  it('narrows to notes that did not become a memory yet, and keeps that in the address', async () => {
     const { user } = render(<RawCaptureReview />);
 
-    await user.click(screen.getByRole('button', { name: /unlinked1/i }));
+    await user.click(screen.getByRole('button', { name: 'filter' }));
+    await user.click(screen.getByRole('button', { name: 'not yet' }));
+
+    expect(window.location.search).toBe('?link=unlinked');
+    expect(row(/deep thought/i)).toBeInTheDocument();
+    expect(row(/quick memory/i)).not.toBeInTheDocument();
+    expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
+  });
+
+  it('starts filtered when the address says so', () => {
+    visit('?link=unlinked');
+    render(<RawCaptureReview />);
+
+    expect(screen.getByRole('button', { name: 'filter (1)' })).toBeInTheDocument();
+    expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
+    expect(screen.queryByText(words['raw-1'])).not.toBeInTheDocument();
+  });
+
+  it('steps to the next note', async () => {
+    const { user } = render(<RawCaptureReview />);
+
+    expect(screen.getByRole('button', { name: 'newer' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'older' }));
+
+    expect(window.location.search).toBe('?id=raw-2');
+  });
+
+  it('does not silently hide notes that were put off', () => {
+    visit('?link=unlinked');
+    hooks.useRawCaptures.mockReturnValue(
+      listed(captureList.captures.map(capture => ({ ...capture, review_state: 'deferred' })))
+    );
+    render(<RawCaptureReview />);
+
+    expect(row(/deep thought/i)).toBeInTheDocument();
+  });
+
+  it('opens a linked note that is older than the list reaches', () => {
+    visit('?id=raw-2');
+    hooks.useRawCaptures.mockReturnValue(
+      listed(captureList.captures.slice(0, 1), { has_more: true })
+    );
+    render(<RawCaptureReview />);
+
+    expect(window.location.search).toBe('?id=raw-2');
+    expect(screen.getByText(words['raw-2'])).toBeInTheDocument();
+  });
+
+  it('asks nothing of anyone, and links to where a note can be corrected', () => {
+    render(<RawCaptureReview />);
 
     expect(
-      screen.getByRole('button', { name: /select capture deep thought/i })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /select capture quick memory/i })
+      screen.queryByRole('button', { name: /defer|return to queue/i })
     ).not.toBeInTheDocument();
-    expect(screen.getByText('remember this exact text from the terminal')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'correct or hide it' })).toHaveAttribute(
+      'href',
+      '/memory/sources/raw-1'
+    );
   });
 
-  it('starts in the unlinked view when requested in the url', () => {
-    navigationState.searchParams = new URLSearchParams('link=unlinked');
-
+  it('hides the words of a deleted note, and the way to a memory that went with it', () => {
+    const [first] = captureList.captures;
+    const gone = { ...first, title: '', content_redacted: true };
+    hooks.useRawCaptures.mockReturnValue(listed([gone]));
+    hooks.useRawCapture.mockReturnValue({ data: { ...gone, raw_content: '' } });
     render(<RawCaptureReview />);
 
-    expect(screen.getByText('Unlinked Captures')).toBeInTheDocument();
-    expect(screen.getByText('remember this exact text from the terminal')).toBeInTheDocument();
-    expect(
-      screen.queryByText('remember this exact text from the dashboard')
-    ).not.toBeInTheDocument();
-  });
-
-  it('advances capture navigation from the detail pane', async () => {
-    const { user } = render(<RawCaptureReview />);
-
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-
-    expect(replace).toHaveBeenCalledWith('/memory/captures?id=raw-2', { scroll: false });
-  });
-
-  it('does not silently hide deferred unlinked captures', () => {
-    navigationState.searchParams = new URLSearchParams('link=unlinked');
-    hooks.useRawCaptures.mockReturnValue({
-      data: {
-        ...captureList,
-        captures: captureList.captures.map(capture => ({ ...capture, review_state: 'deferred' })),
-      },
-      isLoading: false,
-      error: null,
-    });
-    render(<RawCaptureReview />);
-    expect(
-      screen.getByRole('button', { name: /select capture deep thought/i })
-    ).toBeInTheDocument();
-  });
-
-  it('keeps inspection optional and links to existing correction controls', () => {
-    render(<RawCaptureReview />);
-    expect(screen.queryByRole('button', { name: 'Defer' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Return to Queue' })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('link', { name: /inspect source or make a correction/i })
-    ).toHaveAttribute('href', '/memory/sources/raw-1');
-    expect(screen.getByText(/inspection is optional/i)).toBeInTheDocument();
+    expect(row(/the words are hidden/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'the words are hidden.' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'open the memory it became' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'see what happened' })).toBeInTheDocument();
   });
 });

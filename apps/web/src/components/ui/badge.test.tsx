@@ -81,7 +81,7 @@ describe('StatusBadge', () => {
 
     expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(container.querySelector('svg')).toBeInTheDocument();
-    expect(container.firstElementChild).toHaveClass('border');
+    expect(container.firstElementChild).toHaveClass('bg-fill-green');
   });
 
   it.each(['healthy', 'unhealthy', 'warning', 'idle', 'running', 'unknown'] as const)(

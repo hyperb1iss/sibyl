@@ -27,7 +27,7 @@ const CAPTURES = [
   {
     route: '/',
     output: 'docs/public/screenshots/web-dashboard.png',
-    readyText: 'Task Overview',
+    readyText: 'your team, right now',
   },
   {
     route: '/projects',
@@ -38,7 +38,7 @@ const CAPTURES = [
     route: '/graph',
     output: 'docs/public/screenshots/web-graph.png',
     canvas: true,
-    graphCluster: /^Hypercolor,/,
+    graphArea: 'Hypercolor',
   },
   {
     route: '/tasks',
@@ -54,7 +54,7 @@ const CAPTURES = [
     route: '/search',
     output: 'docs/public/screenshots/web-search.png',
     search: true,
-    searchTab: /Knowledge/,
+    searchTab: 'memory',
   },
   {
     route: '/sources',
@@ -302,7 +302,7 @@ async function bindShowcaseSession(page, manifest, forbiddenTerms) {
 }
 
 async function dismissFirstRunTour(page) {
-  const skipButton = page.getByRole('button', { name: 'Skip for now', exact: true });
+  const skipButton = page.getByRole('button', { name: 'skip for now', exact: true });
   try {
     await skipButton.waitFor({ state: 'visible', timeout: 5_000 });
   } catch {
@@ -358,38 +358,29 @@ async function waitForCaptureSurface(page, capture, forbiddenTerms) {
   if (capture.canvas) {
     await page.locator('canvas').waitFor({ state: 'visible', timeout: 20_000 });
     await page.waitForTimeout(3_000);
-    await page.getByRole('button', { name: capture.graphCluster }).click();
-    await page
-      .getByTitle('Back to all clusters', { exact: true })
-      .filter({ hasText: capture.graphCluster })
-      .waitFor({ state: 'visible', timeout: 20_000 });
+    const areas = page.getByRole('region', { name: 'Areas', exact: true });
+    await page.getByRole('button', { name: 'more', exact: true }).click();
+    await areas.getByRole('button').filter({ hasText: capture.graphArea }).click();
+    await areas.waitFor({ state: 'hidden' });
     await page.waitForTimeout(5_000);
-    await page.getByRole('button', { name: 'Fit to view', exact: true }).click();
-    await page.waitForTimeout(700);
-    const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
-    await zoomOut.click();
-    await page.waitForTimeout(500);
-    await page.mouse.move(600, 300);
-    await page.mouse.down();
-    await page.mouse.move(450, 210, { steps: 12 });
-    await page.mouse.up();
-    await page.waitForTimeout(400);
   } else if (capture.search) {
-    await page.getByRole('tab', { name: capture.searchTab }).click();
+    await page.getByRole('tab', { name: capture.searchTab, exact: true }).click();
     const form = page.getByRole('main').locator('form').first();
     await form.getByLabel('Search', { exact: true }).fill(
       'Project scope belongs on every graph write'
     );
-    await form.getByRole('button', { name: 'Search', exact: true }).click();
+    await form.getByRole('button', { name: 'search', exact: true }).click();
     await page.getByRole('heading', {
       name: 'Project scope belongs on every graph write',
       exact: true,
     }).first().waitFor({ state: 'visible', timeout: 20_000 });
   } else if (capture.project) {
     await page
-      .getByRole('button', { name: `Open project ${capture.project}`, exact: true })
+      .getByRole('navigation', { name: 'Projects', exact: true })
+      .getByRole('link')
+      .filter({ hasText: capture.project })
       .click();
-    await page.getByRole('heading', { name: 'Progress', exact: true }).waitFor({
+    await page.getByRole('heading', { name: capture.project, exact: true }).waitFor({
       state: 'visible',
       timeout: 20_000,
     });

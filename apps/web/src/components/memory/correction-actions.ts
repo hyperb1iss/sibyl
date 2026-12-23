@@ -1,0 +1,84 @@
+import type { MemoryCorrectionAction, MemoryCorrectionResponse } from '@/lib/api/memory';
+
+export interface CorrectionChoice {
+  action: MemoryCorrectionAction;
+  /** What is the matter, or what to do, as the choice reads. */
+  label: string;
+  /** What the button that does it says. */
+  verb: string;
+  /** What the message afterwards says. */
+  done: string;
+  /** A second note this choice needs, and how to ask for it. */
+  other?: { field: 'replacement_source_id' | 'duplicate_of_source_id'; label: string };
+}
+
+export const CORRECTIONS: CorrectionChoice[] = [
+  { action: 'mark_wrong', label: "it's wrong", verb: 'mark it wrong', done: 'Marked wrong' },
+  {
+    action: 'mark_stale',
+    label: "it's out of date",
+    verb: 'mark it out of date',
+    done: 'Marked out of date',
+  },
+  {
+    action: 'mark_duplicate',
+    label: 'it repeats another note',
+    verb: 'mark it a repeat',
+    done: 'Marked a repeat',
+    other: { field: 'duplicate_of_source_id', label: 'which note does it repeat?' },
+  },
+  {
+    action: 'supersede',
+    label: 'another note replaces it',
+    verb: 'replace it',
+    done: 'Replaced',
+    other: { field: 'replacement_source_id', label: 'which note replaces it?' },
+  },
+  {
+    action: 'mark_sensitive',
+    label: "it's sensitive",
+    verb: 'mark it sensitive',
+    done: 'Marked sensitive',
+  },
+  { action: 'hide', label: 'hide it from agents', verb: 'hide it', done: 'Hidden' },
+  { action: 'redact', label: 'black out the words', verb: 'black it out', done: 'Blacked out' },
+  { action: 'delete', label: 'delete it', verb: 'delete it', done: 'Deleted' },
+  { action: 'restore', label: 'bring it back', verb: 'bring it back', done: 'Brought back' },
+];
+
+const REFUSALS: Record<string, string> = {
+  duplicate_source_not_found: "The note it repeats isn't here, or you can't read it.",
+  duplicate_source_not_recallable: 'The note it repeats is hidden or retired itself.',
+  duplicate_source_self_reference: 'That is this same note. Name the other one.',
+  memory_source_not_found: "This note isn't here any more.",
+  missing_duplicate_source: 'Say which note it repeats.',
+  missing_replacement_source: 'Say which note replaces it.',
+  replacement_source_not_found: "The note that replaces it isn't here, or you can't read it.",
+  replacement_source_not_recallable: 'The note that replaces it is hidden or retired itself.',
+  replacement_source_self_reference: 'That is this same note. Name the other one.',
+};
+
+/** What a correction would do, one sentence per effect. */
+export function previewSentences(preview: MemoryCorrectionResponse): string[] {
+  if (!preview.allowed) {
+    return [REFUSALS[preview.reason] ?? "You don't have the rights to change this note."];
+  }
+  const alsoTouched = preview.affected_derived_ids.filter(id => id !== preview.source_id).length;
+  return [
+    preview.recall_impact.excluded_from_recall === false
+      ? 'Agents can recall it again.'
+      : 'Agents stop recalling it, and it stays out of anything written from memory.',
+    alsoTouched > 0
+      ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
+      : '',
+    preview.reversible ? 'You can bring it back later.' : "This can't be undone.",
+  ].filter(Boolean);
+}
+
+/** A note's ID, from the ID itself or from a link to the note. */
+export function noteIdFrom(text: string): string | null {
+  const given = text.trim();
+  if (!given) return null;
+  const linked = /[?&]id=([^&#]+)/.exec(given) ?? /\/memory\/sources\/([^/?#]+)/.exec(given);
+  return linked ? decodeURIComponent(linked[1]) : given;
+}

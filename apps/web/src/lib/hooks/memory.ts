@@ -9,7 +9,6 @@ import type {
   MemorySpaceListResponse,
   RawCapture,
   RawCaptureListResponse,
-  SessionBundleResponse,
   SourceAdapterListResponse,
   SourceImportResumeRequest,
   SourceImportStartRequest,
@@ -17,13 +16,7 @@ import type {
   SynthesisDraftRequest,
   SynthesisRequest,
 } from '../api/memory';
-import {
-  memoryApi,
-  rawCapturesApi,
-  sessionApi,
-  sourceImportsApi,
-  synthesisApi,
-} from '../api/memory';
+import { memoryApi, rawCapturesApi, sourceImportsApi, synthesisApi } from '../api/memory';
 import { queryKeys } from './query-keys';
 import { useWebSocketStatus } from './realtime';
 
@@ -52,18 +45,6 @@ export function useRawCapture(
     queryKey: queryKeys.rawCaptures.detail(id),
     queryFn: () => rawCapturesApi.get(id),
     enabled: (options?.enabled ?? true) && !!id,
-    initialData: options?.initialData,
-  });
-}
-
-export function useSessionBundle(
-  params?: Parameters<typeof sessionApi.bundle>[0],
-  options?: { enabled?: boolean; initialData?: SessionBundleResponse }
-) {
-  return useQuery({
-    queryKey: queryKeys.session.bundle(params),
-    queryFn: () => sessionApi.bundle(params),
-    enabled: options?.enabled ?? true,
     initialData: options?.initialData,
   });
 }

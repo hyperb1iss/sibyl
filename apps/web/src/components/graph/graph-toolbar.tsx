@@ -1,66 +1,270 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Card } from '@/components/ui/card';
-import {
-  Check,
-  ChevronDown,
-  Filter,
-  Focus,
-  Layers,
-  Maximize2,
-  Minimize2,
-  MinusCircle,
-  PlusCircle,
-  RotateCcw,
-  Search,
-  X,
-} from '@/components/ui/icons';
-import { ENTITY_TYPES, getEntityColor } from '@/lib/constants/entities';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Search, X } from '@/components/ui/icons';
+import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
+import { KindHex } from './kind-hex';
 import type { ZoomLevelName } from './semantic-zoom';
 
-const ENTITY_TYPE_LABELS: Record<string, string> = {
-  task: 'Tasks',
-  project: 'Projects',
-  epic: 'Epics',
-  pattern: 'Patterns',
-  procedure: 'Procedures',
-  episode: 'Episodes',
-  topic: 'Topics',
-  note: 'Notes',
-  concept: 'Concepts',
-  rule: 'Rules',
-  template: 'Templates',
-  guide: 'Guides',
-  tool: 'Tools',
-  language: 'Languages',
-  source: 'Sources',
-  document: 'Documents',
-  file: 'Files',
-  function: 'Functions',
-  error_pattern: 'Errors',
-  milestone: 'Milestones',
-  team: 'Teams',
-};
+const BLOCK =
+  'flex min-h-12 shrink-0 items-center justify-center bg-sc-bg-highlight font-semibold transition-colors duration-100 hover:bg-sc-bg-surface';
+const ROW =
+  'flex min-h-11 w-full items-center gap-3 px-3.5 text-left font-semibold -outline-offset-3 transition-colors duration-100';
 
-export function GraphToolbar({
-  zoomLevel,
-  onJumpToLevel,
-  selectedClusterLabel,
-  onClearCluster,
-  onZoomIn,
-  onZoomOut,
-  onFitView,
-  onReset,
-  isFullscreen,
-  onToggleFullscreen,
-  searchTerm,
-  onSearchChange,
+export interface GraphAreaOption {
+  id: string;
+  label: string;
+  memberCount: number;
+}
+
+export interface GraphKindOption {
+  type: string;
+  count: number;
+}
+
+interface GraphToolbarProps {
+  zoomLevel: ZoomLevelName;
+  onJumpToLevel: (level: 'domains' | 'entities') => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  searchTerm: string;
+  onSearchChange: (term: string) => void;
+  /** Goes to the next thing that matches the search. */
+  onSearchSubmit: () => void;
+  areas: GraphAreaOption[];
+  /** The kinds are on screen next to the map already, where there is room for them. */
+  kindsBeside: boolean;
+  selectedArea: string | null;
+  onSelectArea: (id: string | null) => void;
+  kinds: GraphKindOption[];
+  selectedTypes: string[];
+  onTypesChange: (types: string[]) => void;
+  includeShared: boolean;
+  onIncludeSharedChange: (next: boolean) => void;
+  sharedLabel: string;
+  sharedAvailable: boolean;
+  focusProjects: boolean;
+  onFocusProjectsChange: (next: boolean) => void;
+  focusedProjectCount: number;
+  focusAvailable: boolean;
+}
+
+function MenuToggle({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`min-h-11 px-4 font-semibold -outline-offset-3 transition-colors duration-100 ${
+        pressed ? 'bg-fill-magenta text-fill-ink' : 'bg-sc-bg-highlight hover:bg-sc-bg-elevated'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** What each color stands for. Picking one leaves only that kind on the map. */
+export function KindFilter({
+  kinds,
   selectedTypes,
   onTypesChange,
-  matchCount,
-  nodeCount,
-  edgeCount,
+  className = '',
+}: {
+  kinds: GraphKindOption[];
+  selectedTypes: string[];
+  onTypesChange: (types: string[]) => void;
+  className?: string;
+}) {
+  const toggle = (type: string) =>
+    onTypesChange(
+      selectedTypes.includes(type)
+        ? selectedTypes.filter(selected => selected !== type)
+        : [...selectedTypes, type]
+    );
+
+  return (
+    <div className={`flex flex-col gap-0.5 overflow-y-auto ${className}`}>
+      {kinds.map(({ type, count }) => {
+        const selected = selectedTypes.includes(type);
+        return (
+          <button
+            key={type}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => toggle(type)}
+            className={`${ROW} shrink-0 ${
+              selected ? getEntityFill(type) : 'bg-sc-bg-highlight hover:bg-sc-bg-elevated'
+            }`}
+          >
+            <KindHex type={type} solid={selected} />
+            <span className="min-w-0 flex-1 truncate">{getEntityLabel(type)}</span>
+            <span className="font-extrabold font-widest">{count.toLocaleString()}</span>
+          </button>
+        );
+      })}
+      {selectedTypes.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onTypesChange([])}
+          className={`${ROW} shrink-0 underline underline-offset-4`}
+        >
+          show everything
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The map's controls along its bottom edge: find, zoom, go back out, and one menu. */
+export function GraphToolbar(props: GraphToolbarProps) {
+  const { searchTerm, onSearchChange, selectedTypes, focusProjects, focusAvailable } = props;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const onlyPicked = focusAvailable && focusProjects ? 1 : 0;
+  const filters = selectedTypes.length + onlyPicked;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setMenuOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, [menuOpen]);
+
+  return (
+    <div className="relative z-10 shrink-0">
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          className="absolute bottom-full left-0 mb-1 max-h-[calc(100dvh-14rem)] w-full overflow-y-auto bg-sc-bg-surface p-4 sm:max-w-2xl"
+        >
+          <GraphMenu {...props} onDone={() => setMenuOpen(false)} />
+        </div>
+      )}
+      <div className="flex w-full gap-1 sm:max-w-2xl">
+        <form
+          className="relative min-w-0 flex-1"
+          onSubmit={event => {
+            event.preventDefault();
+            props.onSearchSubmit();
+          }}
+        >
+          <Search
+            width={20}
+            height={20}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2"
+          />
+          <input
+            type="text"
+            aria-label="Find on the map"
+            placeholder="find"
+            value={searchTerm}
+            onChange={event => onSearchChange(event.target.value)}
+            className="min-h-12 w-full border-b-3 border-transparent bg-sc-bg-highlight pr-12 pl-12 text-lg focus:border-sc-cyan focus:outline-none"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              aria-label="Clear"
+              onClick={() => onSearchChange('')}
+              className="absolute inset-y-0 right-0 flex w-12 items-center justify-center hover:bg-sc-bg-surface"
+            >
+              <X width={18} height={18} />
+            </button>
+          )}
+        </form>
+        <button
+          type="button"
+          aria-label="Zoom out"
+          onClick={props.onZoomOut}
+          className={`${BLOCK} w-12 max-sm:hidden`}
+        >
+          <span aria-hidden="true" className="text-2xl font-bold">
+            −
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          onClick={props.onZoomIn}
+          className={`${BLOCK} w-12 max-sm:hidden`}
+        >
+          <span aria-hidden="true" className="text-2xl font-bold">
+            +
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => props.onJumpToLevel('domains')}
+          className={`${BLOCK} px-4.5`}
+        >
+          whole map
+        </button>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
+          onClick={() => setMenuOpen(open => !open)}
+          className={`${BLOCK} px-4.5 ${menuOpen ? 'bg-sc-bg-surface' : ''}`}
+        >
+          more
+          {filters > 0 && (
+            <span
+              className={`-mr-1.5 ml-3 min-w-7 bg-fill-magenta px-2 text-center font-extrabold text-fill-ink ${
+                props.kindsBeside && onlyPicked === 0 ? 'lg:hidden' : ''
+              }`}
+            >
+              <span className="sr-only">filters on: </span>
+              {filters}
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GraphMenu({
+  zoomLevel,
+  onJumpToLevel,
+  isFullscreen,
+  onToggleFullscreen,
+  areas,
+  selectedArea,
+  onSelectArea,
+  kinds,
+  kindsBeside,
+  selectedTypes,
+  onTypesChange,
   includeShared,
   onIncludeSharedChange,
   sharedLabel,
@@ -69,459 +273,81 @@ export function GraphToolbar({
   onFocusProjectsChange,
   focusedProjectCount,
   focusAvailable,
-  stats,
-}: {
-  zoomLevel: ZoomLevelName;
-  onJumpToLevel: (level: 'domains' | 'entities') => void;
-  selectedClusterLabel?: string | null;
-  onClearCluster?: () => void;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
-  onFitView: () => void;
-  onReset: () => void;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => void;
-  searchTerm: string;
-  onSearchChange: (term: string) => void;
-  selectedTypes: string[];
-  onTypesChange: (types: string[]) => void;
-  matchCount: number;
-  nodeCount: number;
-  edgeCount: number;
-  includeShared?: boolean;
-  onIncludeSharedChange?: (next: boolean) => void;
-  sharedLabel?: string;
-  sharedAvailable?: boolean;
-  focusProjects?: boolean;
-  onFocusProjectsChange?: (next: boolean) => void;
-  focusedProjectCount?: number;
-  focusAvailable?: boolean;
-  /** Graph totals, shown beside the desktop toolbar or under it when it fills the row. */
-  stats?: ReactNode;
-}) {
-  const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const canToggleFocus = Boolean(focusAvailable && onFocusProjectsChange);
-  const focusActive = Boolean(focusProjects);
-  const canToggleShared = Boolean(focusActive && sharedAvailable && onIncludeSharedChange);
-  const sharedActive = Boolean(includeShared);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setTypeDropdownOpen(false);
-      }
-    }
-    if (typeDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [typeDropdownOpen]);
-
-  const toggleType = (type: string) => {
-    if (selectedTypes.includes(type)) {
-      onTypesChange(selectedTypes.filter(t => t !== type));
-    } else {
-      onTypesChange([...selectedTypes, type]);
-    }
-  };
-
-  const clearTypes = () => onTypesChange([]);
-
-  const primaryTypes = [
-    'task',
-    'project',
-    'epic',
-    'pattern',
-    'procedure',
-    'episode',
-    'topic',
-    'note',
-    'concept',
-  ];
-  const secondaryTypes = ENTITY_TYPES.filter(t => !primaryTypes.includes(t));
-
+  onDone,
+}: GraphToolbarProps & { onDone: () => void }) {
   return (
-    <>
-      {/* Mobile compact toolbar */}
-      <div className="absolute top-2 left-2 right-2 z-10 flex items-center gap-2 md:hidden">
-        <div className="flex-1 flex items-center justify-center gap-3 text-xs bg-sc-bg-base/90 rounded-lg px-3 py-2 border border-sc-fg-subtle/20">
-          <span>
-            <span className="text-sc-purple font-medium">{nodeCount}</span>
-            <span className="text-sc-fg-subtle ml-1">nodes</span>
-          </span>
-          <span>
-            <span className="text-sc-cyan font-medium">{edgeCount}</span>
-            <span className="text-sc-fg-subtle ml-1">edges</span>
-          </span>
-        </div>
-        {canToggleShared && (
-          <button
-            type="button"
-            onClick={() => onIncludeSharedChange?.(!sharedActive)}
-            aria-pressed={sharedActive}
-            title={sharedActive ? 'Hide shared knowledge' : 'Include shared knowledge'}
-            className={`p-2.5 rounded-lg border transition-colors ${
-              sharedActive
-                ? 'bg-sc-cyan/15 text-sc-cyan border-sc-cyan/40'
-                : 'bg-sc-bg-base/90 text-sc-fg-subtle border-sc-fg-subtle/20 hover:text-sc-fg-primary'
-            }`}
+    <div
+      className={`grid grid-cols-1 gap-6 ${kindsBeside ? 'sm:max-lg:grid-cols-2' : 'sm:grid-cols-2'}`}
+    >
+      {kinds.length > 0 && (
+        <section aria-label="Kinds" className={kindsBeside ? 'lg:hidden' : ''}>
+          <h2 className="mb-2 text-xl">show only</h2>
+          <KindFilter
+            kinds={kinds}
+            selectedTypes={selectedTypes}
+            onTypesChange={onTypesChange}
+            className="sm:max-h-80"
+          />
+        </section>
+      )}
+
+      {areas.length > 0 && (
+        <section aria-label="Areas">
+          <h2 className="mb-2 text-xl">go to</h2>
+          <div className="flex flex-col gap-0.5 sm:max-h-80 overflow-y-auto">
+            {areas.map(area => {
+              const selected = area.id === selectedArea;
+              return (
+                <button
+                  key={area.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    onSelectArea(selected ? null : area.id);
+                    if (!selected) onDone();
+                  }}
+                  className={`${ROW} shrink-0 ${
+                    selected
+                      ? 'bg-fill-magenta text-fill-ink'
+                      : 'bg-sc-bg-highlight hover:bg-sc-bg-elevated'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{area.label}</span>
+                  <span className="font-extrabold font-widest">
+                    {area.memberCount.toLocaleString()}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="col-span-full flex flex-wrap gap-1">
+        {areas.length > 0 && (
+          <MenuToggle
+            pressed={zoomLevel === 'entities'}
+            onClick={() => onJumpToLevel(zoomLevel === 'entities' ? 'domains' : 'entities')}
           >
-            <Layers width={18} height={18} />
-          </button>
+            open every area
+          </MenuToggle>
         )}
-        {canToggleFocus && (
-          <button
-            type="button"
-            onClick={() => onFocusProjectsChange?.(!focusActive)}
-            aria-pressed={focusActive}
-            title={focusActive ? 'Show all projects in graph' : 'Focus graph to selected projects'}
-            className={`p-2.5 rounded-lg border transition-colors ${
-              focusActive
-                ? 'bg-sc-purple/15 text-sc-purple border-sc-purple/40'
-                : 'bg-sc-bg-base/90 text-sc-fg-subtle border-sc-fg-subtle/20 hover:text-sc-fg-primary'
-            }`}
-          >
-            <Focus width={18} height={18} />
-          </button>
+        {focusAvailable && (
+          <MenuToggle pressed={focusProjects} onClick={() => onFocusProjectsChange(!focusProjects)}>
+            {focusedProjectCount === 1
+              ? 'only the picked project'
+              : `only the ${focusedProjectCount} picked projects`}
+          </MenuToggle>
         )}
-        <button
-          type="button"
-          onClick={onToggleFullscreen}
-          className="p-2.5 rounded-lg bg-sc-bg-base/90 text-sc-fg-subtle hover:text-sc-fg-primary border border-sc-fg-subtle/20 transition-colors"
-        >
-          {isFullscreen ? (
-            <Minimize2 width={18} height={18} />
-          ) : (
-            <Maximize2 width={18} height={18} />
-          )}
-        </button>
+        {focusProjects && sharedAvailable && (
+          <MenuToggle pressed={includeShared} onClick={() => onIncludeSharedChange(!includeShared)}>
+            with {sharedLabel}
+          </MenuToggle>
+        )}
+        <MenuToggle pressed={isFullscreen} onClick={onToggleFullscreen}>
+          full screen
+        </MenuToggle>
       </div>
-
-      {/* Desktop unified toolbar. One wrapping row, so the totals can never sit on
-          top of the controls. Only the toolbar takes pointer events; the gaps
-          still pan the canvas. */}
-      <div className="pointer-events-none absolute inset-x-4 top-4 z-10 hidden flex-wrap items-start justify-between gap-2 md:flex">
-        <Card className="!p-1.5 pointer-events-auto flex max-w-full flex-wrap items-center gap-2">
-          {/* Resolution toggle: aggregate overview vs. node detail */}
-          <div className="flex items-center gap-1 rounded-lg bg-sc-bg-highlight/40 p-0.5">
-            <button
-              type="button"
-              onClick={() => onJumpToLevel('domains')}
-              aria-pressed={zoomLevel === 'domains'}
-              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
-                zoomLevel === 'domains'
-                  ? 'bg-sc-purple/20 text-sc-purple'
-                  : 'text-sc-fg-muted hover:text-sc-fg-primary'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base`}
-              title="Zoom out to the domain map"
-            >
-              Domains
-            </button>
-            <span
-              className={`px-2 py-1 text-xs font-medium rounded-lg ${
-                zoomLevel === 'mixed' ? 'bg-sc-cyan/15 text-sc-cyan' : 'text-sc-fg-subtle'
-              }`}
-              title="Zoom in on a domain to open it; the rest stay summarized"
-            >
-              Mixed
-            </span>
-            <button
-              type="button"
-              onClick={() => onJumpToLevel('entities')}
-              aria-pressed={zoomLevel === 'entities'}
-              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
-                zoomLevel === 'entities'
-                  ? 'bg-sc-purple/20 text-sc-purple'
-                  : 'text-sc-fg-muted hover:text-sc-fg-primary'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base`}
-              title="Zoom in until every domain in view is open"
-            >
-              Entities
-            </button>
-          </div>
-
-          {selectedClusterLabel && (
-            <button
-              type="button"
-              onClick={onClearCluster}
-              className="flex items-center gap-1 max-w-[12rem] px-2 py-1 text-xs rounded-lg bg-sc-cyan/10 text-sc-cyan hover:bg-sc-cyan/20 transition-colors"
-              title="Back to all clusters"
-            >
-              <X width={12} height={12} className="flex-shrink-0" />
-              <span className="truncate">{selectedClusterLabel}</span>
-            </button>
-          )}
-
-          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
-
-          {/* Zoom controls */}
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onZoomIn}
-              className="p-1.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-              title="Zoom in"
-            >
-              <PlusCircle width={16} height={16} />
-            </button>
-            <button
-              type="button"
-              onClick={onZoomOut}
-              className="p-1.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-              title="Zoom out"
-            >
-              <MinusCircle width={16} height={16} />
-            </button>
-            <button
-              type="button"
-              onClick={onFitView}
-              className="p-1.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-              title="Fit to view"
-            >
-              <Focus width={16} height={16} />
-            </button>
-            <button
-              type="button"
-              onClick={onReset}
-              className="p-1.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-              title="Reset view"
-            >
-              <RotateCcw width={16} height={16} />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleFullscreen}
-              className="p-1.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            >
-              {isFullscreen ? (
-                <Minimize2 width={16} height={16} />
-              ) : (
-                <Maximize2 width={16} height={16} />
-              )}
-            </button>
-          </div>
-
-          {/* Divider */}
-          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
-
-          {/* Search input */}
-          <div className="relative">
-            <Search
-              width={14}
-              height={14}
-              className="absolute left-2 top-1/2 -translate-y-1/2 text-sc-fg-subtle"
-            />
-            <input
-              type="text"
-              placeholder="Search nodes..."
-              value={searchTerm}
-              onChange={e => onSearchChange(e.target.value)}
-              className="pl-7 pr-7 py-1 w-44 text-xs bg-sc-bg-base border border-sc-fg-subtle/20 rounded-lg focus-visible:outline-none focus-visible:border-sc-cyan focus-visible:ring-2 focus-visible:ring-sc-cyan/20 text-sc-fg-primary placeholder:text-sc-fg-subtle"
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-sc-fg-subtle hover:text-sc-fg-primary"
-              >
-                <X width={12} height={12} />
-              </button>
-            )}
-          </div>
-
-          {/* Search result count */}
-          {searchTerm && (
-            <span className="text-xs text-sc-fg-muted whitespace-nowrap">
-              {matchCount}/{nodeCount}
-            </span>
-          )}
-
-          {/* Divider */}
-          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
-
-          {/* Entity type filter dropdown */}
-          <div ref={dropdownRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setTypeDropdownOpen(!typeDropdownOpen)}
-              className={`flex items-center gap-1.5 px-2 py-1 text-xs rounded-lg transition-colors ${
-                selectedTypes.length > 0
-                  ? 'bg-sc-purple/10 text-sc-purple'
-                  : 'text-sc-fg-muted hover:text-sc-fg-primary'
-              }`}
-            >
-              <Filter width={14} height={14} />
-              <span>Types</span>
-              {selectedTypes.length > 0 && (
-                <span className="px-1 rounded bg-sc-purple/20 text-[10px]">
-                  {selectedTypes.length}
-                </span>
-              )}
-              <ChevronDown
-                width={12}
-                height={12}
-                className={`transition-transform ${typeDropdownOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            {typeDropdownOpen && (
-              <div className="absolute top-full left-0 mt-1 w-56 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl shadow-lg overflow-hidden z-50 animate-fade-in">
-                {selectedTypes.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={clearTypes}
-                      className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-elevated transition-colors"
-                    >
-                      <X width={12} height={12} />
-                      Clear filter
-                    </button>
-                    <div className="border-t border-sc-fg-subtle/10" />
-                  </>
-                )}
-                <div className="max-h-64 overflow-y-auto p-2 space-y-0.5">
-                  {primaryTypes.map(type => {
-                    const isSelected = selectedTypes.includes(type);
-                    const color = getEntityColor(type);
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => toggleType(type)}
-                        className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-sc-purple/10 text-sc-fg-primary'
-                            : 'text-sc-fg-muted hover:bg-sc-bg-elevated hover:text-sc-fg-primary'
-                        }`}
-                      >
-                        <div
-                          className={`w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
-                            isSelected ? 'bg-sc-purple border-sc-purple' : 'border-sc-fg-subtle/40'
-                          }`}
-                        >
-                          {isSelected && <Check width={10} height={10} className="text-white" />}
-                        </div>
-                        <div
-                          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                          style={{ backgroundColor: color }}
-                        />
-                        <span className="flex-1 text-left">{ENTITY_TYPE_LABELS[type] || type}</span>
-                      </button>
-                    );
-                  })}
-                  <div className="border-t border-sc-fg-subtle/10 my-1" />
-                  {secondaryTypes.map(type => {
-                    const isSelected = selectedTypes.includes(type);
-                    const color = getEntityColor(type);
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => toggleType(type)}
-                        className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-sc-purple/10 text-sc-fg-primary'
-                            : 'text-sc-fg-muted hover:bg-sc-bg-elevated hover:text-sc-fg-primary'
-                        }`}
-                      >
-                        <div
-                          className={`w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
-                            isSelected ? 'bg-sc-purple border-sc-purple' : 'border-sc-fg-subtle/40'
-                          }`}
-                        >
-                          {isSelected && <Check width={10} height={10} className="text-white" />}
-                        </div>
-                        <div
-                          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                          style={{ backgroundColor: color }}
-                        />
-                        <span className="flex-1 text-left">{ENTITY_TYPE_LABELS[type] || type}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {canToggleFocus && (
-            <>
-              <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
-              <button
-                type="button"
-                onClick={() => onFocusProjectsChange?.(!focusActive)}
-                aria-pressed={focusActive}
-                title={
-                  focusActive ? 'Show all projects in graph' : 'Focus graph to selected projects'
-                }
-                className={`flex items-center gap-1.5 px-2 py-1 text-xs rounded-lg transition-colors ${
-                  focusActive
-                    ? 'bg-sc-purple/15 text-sc-purple'
-                    : 'text-sc-fg-muted hover:text-sc-fg-primary'
-                }`}
-              >
-                <Focus width={14} height={14} />
-                <span>
-                  {focusActive
-                    ? `Focused (${focusedProjectCount || 0})`
-                    : `Focus (${focusedProjectCount || 0})`}
-                </span>
-              </button>
-            </>
-          )}
-
-          {canToggleShared && (
-            <>
-              <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
-              <button
-                type="button"
-                onClick={() => onIncludeSharedChange?.(!sharedActive)}
-                aria-pressed={sharedActive}
-                title={sharedActive ? 'Hide shared knowledge' : 'Include shared knowledge'}
-                className={`flex items-center gap-1.5 px-2 py-1 text-xs rounded-lg transition-colors ${
-                  sharedActive
-                    ? 'bg-sc-cyan/15 text-sc-cyan'
-                    : 'text-sc-fg-muted hover:text-sc-fg-primary'
-                }`}
-              >
-                <Layers width={14} height={14} />
-                <span>{sharedLabel || 'Shared'}</span>
-              </button>
-            </>
-          )}
-        </Card>
-        {stats}
-      </div>
-
-      {/* Mobile zoom controls (bottom) */}
-      <div className="absolute bottom-4 right-4 z-10 flex md:hidden">
-        <Card className="!p-1 flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onZoomOut}
-            className="p-2.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-          >
-            <MinusCircle width={20} height={20} />
-          </button>
-          <button
-            type="button"
-            onClick={onFitView}
-            className="p-2.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-          >
-            <Focus width={20} height={20} />
-          </button>
-          <button
-            type="button"
-            onClick={onZoomIn}
-            className="p-2.5 rounded hover:bg-sc-bg-highlight text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
-          >
-            <PlusCircle width={20} height={20} />
-          </button>
-        </Card>
-      </div>
-    </>
+    </div>
   );
 }

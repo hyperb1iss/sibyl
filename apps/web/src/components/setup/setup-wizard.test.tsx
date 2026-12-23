@@ -106,21 +106,22 @@ describe('setupSteps', () => {
     const user = userEvent.setup();
     render(<SetupWizard initialStatus={status(true)} onComplete={vi.fn()} />);
 
-    expect(screen.getByText(/models are configured on the server/i)).toBeInTheDocument();
-    expect(screen.getByText('bedrock')).toBeInTheDocument();
-    expect(screen.getByText('Step 1 of 2')).toBeInTheDocument();
+    expect(screen.getByText(/models are ready through/i)).toBeInTheDocument();
+    expect(screen.getByText('Amazon Bedrock')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
 
-    await user.click(screen.getByRole('button', { name: "Let's Get Started" }));
+    await user.click(screen.getByRole('button', { name: 'get started' }));
 
-    expect(await screen.findByText('Create Admin Account')).toBeInTheDocument();
-    expect(screen.queryByText('Configure API Keys')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'now, you.' })).toHaveFocus();
+    expect(screen.getByText('step 1 of 2')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
   });
 
   it('continues to the admin account after saving keys refreshes the status', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<SetupWizard initialStatus={status(false)} onComplete={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: "Let's Get Started" }));
-    expect(await screen.findByText('Configure API Keys')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'get started' }));
+    expect(await screen.findByLabelText('Anthropic API key')).toBeInTheDocument();
 
     // The page refetches setup status after the save and passes the new one down.
     rerender(
@@ -136,9 +137,9 @@ describe('setupSteps', () => {
       />
     );
 
-    expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('step 1 of 3')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'continue' }));
 
-    expect(await screen.findByText('Create Admin Account')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'now, you.' })).toBeInTheDocument();
   });
 });

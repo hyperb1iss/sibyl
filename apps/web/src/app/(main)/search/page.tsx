@@ -1,28 +1,21 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
-
-import { SearchSkeleton } from '@/components/suspense-boundary';
+import { SearchSkeleton } from '@/components/search/search-skeleton';
 import { fetchStats } from '@/lib/api-server';
 import { SearchContent } from './search-content';
 
 export const metadata: Metadata = {
   title: 'Search',
-  description: 'Semantic search across your knowledge graph',
+  description: 'Search everything your team and its agents have written down',
 };
 
-interface PageProps {
-  searchParams: Promise<{ mode?: string; q?: string }>;
-}
-
-export default async function SearchPage({ searchParams }: PageProps) {
-  const params = await searchParams;
-  const query = params.q || '';
-  // Project selection hydrates on the client; prefetching here would widen it.
+// Project selection hydrates on the client; prefetching results here would widen it.
+export default async function SearchPage() {
   const stats = await fetchStats().catch(() => undefined);
 
   return (
     <Suspense fallback={<SearchSkeleton />}>
-      <SearchContent initialQuery={query} initialStats={stats} />
+      <SearchContent {...(stats ? { initialStats: stats } : {})} />
     </Suspense>
   );
 }

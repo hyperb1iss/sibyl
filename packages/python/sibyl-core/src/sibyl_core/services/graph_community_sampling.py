@@ -164,7 +164,7 @@ def _pick_connected_node_ids(
     set, so every added node carries at least one surviving edge.
     """
     # Only nodes that actually connect to something. Isolated singletons (no
-    # focused edge) add no signal and render as a starfield halo around the
+    # edge in the projects in view) add no signal and render as a starfield halo around the
     # connected core, so they are excluded from the displayed subgraph.
     connected_ids = {entity_id for entity_id in focused_ids if degrees.get(entity_id, 0) > 0}
     ranked_ids = sorted(

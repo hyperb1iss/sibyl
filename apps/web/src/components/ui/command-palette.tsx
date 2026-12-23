@@ -1,18 +1,14 @@
 'use client';
 
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { HalfMoon, SunLight } from 'iconoir-react';
-import { motion, useReducedMotion } from 'motion/react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { EntityBadge } from '@/components/ui/badge';
 import { DialogOverlay } from '@/components/ui/dialog';
-import { EntityIcon } from '@/components/ui/entity-icon';
-import { Command, Plus, Search } from '@/components/ui/icons';
+import { Search, X } from '@/components/ui/icons';
 import { Spinner } from '@/components/ui/spinner';
 import { THEME_OPTIONS } from '@/components/ui/theme-toggle';
 import type { SearchResult } from '@/lib/api/search';
+import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { NAVIGATION, withProjectsContext } from '@/lib/constants/navigation';
 import { useSearch } from '@/lib/hooks/search';
 import { useDebouncedValue } from '@/lib/hooks/shared';
@@ -35,11 +31,8 @@ interface PaletteItem {
   group: PaletteGroupId;
   label: string;
   description?: string;
-  icon: ReactNode;
-  /** Right-aligned keyboard hint. */
-  hint?: string;
-  /** Right-aligned entity type badge for live results. */
-  badgeType?: string;
+  /** What a live result is, on its own color. */
+  kind?: { label: string; fill: string };
   /** Extra lowercase text that should match the query. */
   keywords?: string;
   run: () => void;
@@ -60,12 +53,12 @@ const GROUP_ORDER: PaletteGroupId[] = [
   'search',
 ];
 const GROUP_LABELS: Record<PaletteGroupId, string> = {
-  commands: 'Commands',
-  navigation: 'Navigation',
-  work: 'Work',
-  memory: 'Memory',
-  docs: 'Docs',
-  search: 'Search',
+  commands: 'commands',
+  navigation: 'pages',
+  work: 'work',
+  memory: 'memory',
+  docs: 'docs',
+  search: 'search',
 };
 
 const LIVE_SEARCH_DEBOUNCE_MS = 150;
@@ -95,9 +88,6 @@ function matchesQuery(item: PaletteItem, needle: string): boolean {
   return haystack.includes(needle);
 }
 
-const KBD_CLASS =
-  'rounded border border-sc-fg-subtle/20 bg-sc-bg-highlight px-1.5 py-0.5 font-mono text-[10px] text-sc-fg-muted';
-
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
@@ -106,7 +96,6 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ isOpen, onClose, onCreateTask }: CommandPaletteProps) {
-  const reduceMotion = useReducedMotion();
   // Whatever had focus when the palette opened. Radix restores focus to a
   // Dialog.Trigger on close and this palette has none (it opens from a chord
   // or the header button), so the restore is done here instead.
@@ -135,17 +124,10 @@ export function CommandPalette({ isOpen, onClose, onCreateTask }: CommandPalette
               opener.focus();
             }
           }}
-          className="fixed left-1/2 top-[15vh] z-50 w-[calc(100vw-2rem)] max-w-[640px] -translate-x-1/2 focus:outline-none"
+          className="fixed top-4 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-3xl -translate-x-1/2 flex-col bg-sc-bg-dark focus:outline-none sm:top-[10vh] sm:max-h-[80vh]"
         >
           <DialogPrimitive.Title className="sr-only">Command palette</DialogPrimitive.Title>
-          <motion.div
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: -6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="overflow-hidden rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-glow-purple"
-          >
-            <PaletteBody onClose={onClose} onCreateTask={onCreateTask} />
-          </motion.div>
+          <PaletteBody onClose={onClose} onCreateTask={onCreateTask} />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -168,7 +150,11 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
   const liveEnabled = debouncedQuery.length >= LIVE_QUERY_MIN_CHARS;
   const projects = searchParams.get('projects');
 
-  const { data: liveData, isFetching: liveFetching } = useSearch(
+  const {
+    data: liveData,
+    isFetching: liveFetching,
+    isError: liveFailed,
+  } = useSearch(
     {
       query: debouncedQuery,
       limit: LIVE_FETCH_LIMIT,
@@ -199,10 +185,8 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       {
         id: 'cmd-new-task',
         group: 'commands',
-        label: 'New task',
-        description: 'Create a task on the board',
-        icon: <Plus width={16} height={16} />,
-        keywords: 'create add todo',
+        label: 'new task',
+        keywords: 'create add todo board',
         run: () => {
           if (onCreateTask) {
             onClose();
@@ -215,14 +199,8 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       {
         id: 'cmd-toggle-theme',
         group: 'commands',
-        label: 'Toggle theme',
+        label: 'toggle theme',
         description: `Switch to ${nextThemeLabel}`,
-        icon:
-          theme === 'dawn' ? (
-            <HalfMoon width={16} height={16} />
-          ) : (
-            <SunLight width={16} height={16} />
-          ),
         keywords: 'dark light neon dawn appearance',
         run: () => {
           onClose();
@@ -234,9 +212,9 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
     const navigation: PaletteItem[] = NAVIGATION.map(item => ({
       id: `nav-${item.href}`,
       group: 'navigation',
-      label: item.name,
-      description: `Go to ${item.name}`,
-      icon: <item.icon width={16} height={16} />,
+      label: `go to ${item.name.toLowerCase()}`,
+      // The names these pages have in the address, and had in older versions.
+      keywords: item.href === '/' ? 'dashboard' : item.href,
       run: () => navigate(withProjectsContext(item.href, projects)),
     }));
 
@@ -255,8 +233,10 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
           label: result.name,
           // Many work items carry their title as content; skip the echo.
           description: snippet === result.name ? undefined : snippet,
-          icon: <EntityIcon type={result.type} size={16} />,
-          badgeType: result.type,
+          kind: {
+            label: group === 'docs' ? 'docs' : getEntityLabel(result.type),
+            fill: getEntityFill(result.type),
+          },
           run: () => navigate(getSearchResultHref(result)),
         });
       }
@@ -266,9 +246,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
     const searchRow: PaletteItem = {
       id: 'search-everything',
       group: 'search',
-      label: trimmedQuery ? `Search everything for "${trimmedQuery}"` : 'Open search',
-      description: 'Full results with filters and facets',
-      icon: <Search width={16} height={16} />,
+      label: trimmedQuery ? `search everything for "${trimmedQuery}"` : 'open search',
       run: () => navigate(withProjectsContext(searchHref, projects)),
     };
 
@@ -343,9 +321,13 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
 
   return (
     <>
-      {/* Query */}
-      <div className="flex items-center gap-3 border-b border-sc-fg-subtle/15 px-4 py-3">
-        <Search width={18} height={18} className="shrink-0 text-sc-purple" aria-hidden="true" />
+      <div className="relative shrink-0">
+        <Search
+          width={26}
+          height={26}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 max-sm:hidden"
+        />
         <input
           type="text"
           role="combobox"
@@ -360,36 +342,36 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
           aria-activedescendant={activeItem ? optionId(activeItem) : undefined}
           aria-autocomplete="list"
           aria-label="Search or run a command"
-          placeholder="Search memory, tasks, docs, or run a command..."
+          placeholder="ask your memory anything"
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent text-[15px] text-sc-fg-primary outline-none placeholder:text-sc-fg-muted/70"
+          className="min-h-17 w-full border-b-3 border-sc-cyan bg-sc-bg-highlight pr-24 pl-5 text-xl text-sc-fg-primary placeholder:text-sc-fg-muted focus:outline-none sm:pl-15 sm:text-2xl"
         />
-        {liveFetching && <Spinner size="sm" />}
-        <kbd className={KBD_CLASS}>esc</kbd>
+        <div className="absolute inset-y-0 right-0 flex items-center">
+          {liveFetching && <Spinner size="sm" />}
+          <DialogPrimitive.Close
+            aria-label="Close"
+            className="flex h-full w-14 items-center justify-center -outline-offset-3 hover:bg-sc-bg-surface"
+          >
+            <X width={22} height={22} />
+          </DialogPrimitive.Close>
+        </div>
       </div>
 
-      {/* Results */}
       <div
         ref={listRef}
         id={listId}
         role="listbox"
         aria-label="Palette results"
-        className="max-h-[min(60vh,440px)] overflow-y-auto p-2"
+        className="flex min-h-0 flex-col gap-3 overflow-y-auto pt-1"
       >
         {groups.map(group => (
           <div
             key={group.id}
             role="group"
-            aria-labelledby={`${listId}-group-${group.id}`}
-            className="mb-1 last:mb-0"
+            aria-label={group.label}
+            className="flex flex-col gap-0.5"
           >
-            <div
-              id={`${listId}-group-${group.id}`}
-              className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-sc-fg-subtle"
-            >
-              {group.label}
-            </div>
             {group.items.map(item => {
               const index = indexById.get(item.id) ?? 0;
               return (
@@ -405,31 +387,19 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
             })}
           </div>
         ))}
-        {liveEnabled && liveFetching && liveCount === 0 && (
-          <div className="px-3 py-2 text-xs text-sc-fg-muted">
-            Searching memory, tasks, and docs...
-          </div>
-        )}
       </div>
-
-      {/* Footer */}
-      <div className="flex items-center gap-4 border-t border-sc-fg-subtle/15 px-4 py-2 text-[11px] text-sc-fg-muted">
-        <span className="flex items-center gap-1.5">
-          <kbd className={KBD_CLASS}>↑↓</kbd> navigate
-        </span>
-        <span className="flex items-center gap-1.5">
-          <kbd className={KBD_CLASS}>↵</kbd> open
-        </span>
-        <span className="flex items-center gap-1.5">
-          <kbd className={KBD_CLASS}>esc</kbd> close
-        </span>
-        <span
-          className="ml-auto hidden items-center gap-1 text-sc-fg-subtle sm:flex"
-          aria-hidden="true"
+      {liveEnabled && liveCount === 0 && (
+        <p
+          role="status"
+          className="shrink-0 bg-sc-bg-elevated px-5 py-3.5 text-lg text-sc-fg-muted"
         >
-          <Command width={10} height={10} />K
-        </span>
-      </div>
+          {liveFetching
+            ? 'Looking through everything saved.'
+            : liveFailed
+              ? "Search isn't working right now."
+              : `Nothing saved about "${debouncedQuery}" yet.`}
+        </p>
+      )}
     </>
   );
 }
@@ -452,37 +422,33 @@ function PaletteRow({ item, index, optionId, selected, onHover }: PaletteRowProp
       data-index={index}
       onClick={item.run}
       onMouseMove={() => onHover(index)}
-      className={`relative flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 transition-colors duration-150 ${
-        selected ? 'bg-sc-purple/15 text-sc-fg-primary' : 'text-sc-fg-primary'
+      className={`flex min-h-12 shrink-0 cursor-pointer ${
+        selected ? 'bg-fill-magenta text-fill-ink' : 'bg-sc-bg-elevated text-sc-fg-primary'
       }`}
     >
-      {selected && (
+      {item.kind && (
         <span
-          aria-hidden="true"
-          className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-sc-purple shadow-[0_0_8px_color-mix(in_oklch,var(--sc-purple)_60%,transparent)]"
-        />
+          className={`flex w-24 shrink-0 items-center px-3.5 font-bold font-wide sm:w-30 sm:px-4.5 ${
+            selected ? '' : item.kind.fill
+          }`}
+        >
+          {item.kind.label}
+        </span>
       )}
       <span
-        aria-hidden="true"
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
-          selected
-            ? 'border-sc-purple/40 bg-sc-purple/10 text-sc-purple'
-            : 'border-sc-fg-subtle/15 bg-sc-bg-highlight text-sc-fg-muted'
-        }`}
+        className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 px-5 ${item.kind ? 'py-2.5' : 'py-1.5'}`}
       >
-        {item.icon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{item.label}</span>
+        <span className="max-w-full text-lg leading-snug font-semibold font-wide max-sm:line-clamp-2 sm:truncate">
+          {item.label}
+        </span>
         {item.description && (
-          <span className="block truncate text-xs text-sc-fg-muted">{item.description}</span>
+          <span
+            className={`truncate ${item.kind ? 'w-full max-sm:hidden' : ''} ${selected ? '' : 'text-sc-fg-muted'}`}
+          >
+            {item.description}
+          </span>
         )}
       </span>
-      {item.badgeType ? (
-        <EntityBadge type={item.badgeType} />
-      ) : item.hint ? (
-        <kbd className={KBD_CLASS}>{item.hint}</kbd>
-      ) : null}
     </div>
   );
 }

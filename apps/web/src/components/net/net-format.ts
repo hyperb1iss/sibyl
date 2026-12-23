@@ -1,3 +1,4 @@
+import { agentName } from '@/lib/agent-name';
 import type {
   NetAuthor,
   NetMessage,
@@ -14,13 +15,18 @@ export function channelParts(channel: string): { sigil: '@' | '#' | ''; name: st
   return { sigil: '', name: channel };
 }
 
-/** The Net page at a channel, or a thread in it; no channel means every channel. */
+/** The Messages page at a channel, or a thread in it; no channel means the page itself. */
 export function netHref(channel?: string | null, thread?: string | null): string {
   const params = new URLSearchParams();
   if (channel) params.set('channel', channel);
   if (channel && thread) params.set('thread', thread);
   const query = params.toString();
   return query ? `/net?${query}` : '/net';
+}
+
+/** Every conversation, asked for by name: a phone shows it instead of the channel list. */
+export function everythingHref(): string {
+  return '/net?all=1';
 }
 
 /** A message that decided something links to the memory it was saved as. */
@@ -267,6 +273,30 @@ export function foldRuns(messages: NetMessage[], minRun = MIN_FOLD_RUN): NetList
   return items;
 }
 
+export interface Conversation {
+  key: string;
+  channel: string;
+  /** Null for what was said in the channel outside any thread. */
+  thread: string | null;
+  /** Oldest first. */
+  messages: NetMessage[];
+}
+
+/** Messages, oldest first, gathered into the conversations they belong to: latest to speak first. */
+export function groupConversations(messages: NetMessage[]): Conversation[] {
+  const byKey = new Map<string, Conversation>();
+  for (const message of messages) {
+    const { channel, thread } = message;
+    const key = `${channel}\u0000${thread ?? ''}`;
+    const conversation = byKey.get(key) ?? { key, channel, thread, messages: [] };
+    conversation.messages.push(message);
+    // Setting it again moves it to the end, where the latest speaker belongs.
+    byKey.delete(key);
+    byKey.set(key, conversation);
+  }
+  return [...byKey.values()].reverse();
+}
+
 /** "in 5 seconds", "over 6 minutes": how long a run of messages took. */
 export function runSpanPhrase(messages: NetMessage[]): string {
   const times = messages.map(message => Date.parse(message.created_at));
@@ -339,7 +369,7 @@ export function presenceFor(
   channel: string | null
 ): ChannelPresence {
   const who = (row: { user_id: string; agent: string | null }) =>
-    `${row.user_id}\u0000${row.agent ?? ''}`;
+    `${row.user_id}\u0000${agentName(row.agent ?? '')}`;
   return {
     listening: latestPer(
       presence.watching.filter(
@@ -356,10 +386,10 @@ export function presenceFor(
   };
 }
 
-/** "Ada Lovelace (claude-code)", the way a listener reads in a tooltip. */
+/** "Ada Lovelace (Claude Code)", the way a listener reads in a tooltip. */
 export function listenerLabel(listener: Pick<NetWatcher, 'name' | 'user_id' | 'agent'>): string {
   const name = authorName({ name: listener.name, email: null, user_id: listener.user_id });
-  return listener.agent ? `${name} (${listener.agent})` : name;
+  return listener.agent ? `${name} (${agentName(listener.agent)})` : name;
 }
 
 export function continuityHref(projectId?: string | null, source = '', subject = '') {

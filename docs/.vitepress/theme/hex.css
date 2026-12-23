@@ -1,0 +1,508 @@
+/* =============================================================================
+   Hex for the docs: flat color, wide type, square edges, no lines.
+   The app's rules and values live in apps/web/DESIGN_SYSTEM.md and
+   apps/web/src/app/globals.css. VitePress is steered through its own variables
+   first; the selectors below cover what those can't reach.
+   ============================================================================= */
+
+:root {
+  --vp-font-family-base: "Saira", system-ui, sans-serif;
+  --vp-font-family-mono: "Fira Code", ui-monospace, monospace;
+
+  /* Solid blocks. The same in both themes, always with ink on top. */
+  --hex-ink: #07050d;
+  --hex-magenta: #e135ff;
+  --hex-cyan: #80ffea;
+  --hex-coral: #ff6ac1;
+  --hex-yellow: #f1fa8c;
+  --hex-green: #50fa7b;
+  --hex-red: #ff6363;
+  --hex-violet: #9d78ff;
+  --hex-sky: #3aa9f5;
+  --hex-orange: #ffb86c;
+
+  --vp-shadow-1: none;
+  --vp-shadow-2: none;
+  --vp-shadow-3: none;
+  --vp-shadow-4: none;
+  --vp-shadow-5: none;
+
+  --vp-button-brand-text: var(--hex-ink);
+  --vp-button-brand-bg: var(--hex-magenta);
+  --vp-button-brand-hover-text: var(--hex-ink);
+  --vp-button-brand-hover-bg: #ee7bff;
+  --vp-button-brand-active-text: var(--hex-ink);
+  --vp-button-brand-active-bg: #ee7bff;
+  --vp-button-alt-bg: var(--vp-c-bg-elv);
+  --vp-button-alt-hover-bg: var(--vp-c-default-1);
+  --vp-button-alt-active-bg: var(--vp-c-default-1);
+
+  --vp-code-font-size: 0.9em;
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-bg: var(--vp-c-default-2);
+  --vp-code-block-bg: var(--vp-c-bg-elv);
+  --vp-code-copy-code-bg: var(--vp-c-default-2);
+  --vp-code-copy-code-hover-bg: var(--vp-c-default-1);
+  --vp-code-copy-code-border-color: transparent;
+  --vp-code-copy-code-hover-border-color: transparent;
+
+  --vp-custom-block-font-size: 1em;
+  --vp-custom-block-code-font-size: 0.9em;
+  --vp-input-bg-color: var(--vp-c-default-2);
+  --vp-input-border-color: transparent;
+
+  --vp-c-divider: transparent;
+  --vp-c-gutter: transparent;
+  --vp-c-border: transparent;
+  --vp-nav-divider-color: transparent;
+  --vp-nav-logo-height: 34px;
+
+  --vp-home-hero-name-color: var(--vp-c-text-1);
+  --vp-home-hero-image-background-image: none;
+  --vp-home-hero-image-filter: none;
+}
+
+/* Dawn */
+:root {
+  --hex-floor: #0fa9b8;
+
+  --vp-c-bg: #f3eeff;
+  --vp-c-bg-alt: #e6dcfb;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #e6dcfb;
+  --vp-c-default-1: #cbbcf0;
+  --vp-c-default-2: #e6dcfb;
+  --vp-c-default-3: #e6dcfb;
+  --vp-c-default-soft: #e6dcfb;
+
+  --vp-c-text-1: #120a24;
+  --vp-c-text-2: #574a78;
+  --vp-c-text-3: #6f6194;
+
+  --vp-c-brand-1: #08727e;
+  --vp-c-brand-2: #120a24;
+  --vp-c-brand-3: #08727e;
+  --vp-c-brand-soft: #cbbcf0;
+}
+
+/* Neon */
+.dark {
+  --hex-floor: #80ffea;
+
+  --vp-c-bg: #07050d;
+  --vp-c-bg-alt: #0d0819;
+  --vp-c-bg-elv: #130c26;
+  --vp-c-bg-soft: #130c26;
+  --vp-c-default-1: #2a1d4d;
+  --vp-c-default-2: #1d1338;
+  --vp-c-default-3: #1d1338;
+  --vp-c-default-soft: #1d1338;
+
+  --vp-c-text-1: #f4f0ff;
+  --vp-c-text-2: #b3a8cf;
+  --vp-c-text-3: #8c80ad;
+
+  --vp-c-brand-1: #80ffea;
+  --vp-c-brand-2: #f4f0ff;
+  --vp-c-brand-3: #80ffea;
+  --vp-c-brand-soft: #2a1d4d;
+}
+
+/* -----------------------------------------------------------------------------
+   Everywhere
+   ----------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  border-radius: 0 !important;
+}
+
+:focus-visible {
+  outline: 3px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--hex-magenta);
+  color: var(--hex-ink);
+}
+
+/* -----------------------------------------------------------------------------
+   Navigation
+   ----------------------------------------------------------------------------- */
+
+.VPNavBarMenuLink,
+.VPNavBarMenuGroup .text {
+  font-size: 1rem !important;
+  font-weight: 600 !important;
+}
+
+.VPNavBarMenuLink.active {
+  color: var(--vp-c-text-1) !important;
+  box-shadow: inset 0 -4px var(--hex-magenta);
+}
+
+.VPSidebarItem.level-0 > .item > .text {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  font-stretch: 112%;
+}
+
+.VPSidebarItem .link .text {
+  font-size: 1rem !important;
+}
+
+/* The page you are on is a magenta block that runs to the text's own edges. */
+.VPSidebarItem.is-active > .item {
+  margin-inline: -12px;
+  padding-inline: 12px;
+  background: var(--hex-magenta);
+}
+
+.VPSidebarItem.is-active > .item > .link > .text {
+  color: var(--hex-ink) !important;
+  font-weight: 650;
+}
+
+.VPSidebarItem.is-active > .item > .indicator {
+  display: none;
+}
+
+.VPDocAsideOutline .content {
+  border: 0;
+}
+
+.VPDocOutlineItem .outline-link,
+.VPDocAsideOutline .outline-title {
+  font-size: 0.9375rem;
+}
+
+.VPDocOutlineItem .outline-link.active {
+  color: var(--vp-c-text-1);
+  font-weight: 650;
+}
+
+.pager-link {
+  border: 0 !important;
+  background: var(--vp-c-bg-elv);
+}
+
+.pager-link:hover {
+  background: var(--vp-c-default-1);
+}
+
+.pager-link .title {
+  color: var(--vp-c-text-1) !important;
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+
+/* -----------------------------------------------------------------------------
+   Reading
+   ----------------------------------------------------------------------------- */
+
+.vp-doc {
+  font-size: 1.0625rem;
+}
+
+.vp-doc :is(p, summary, blockquote p) {
+  line-height: 1.65;
+}
+
+.vp-doc :is(h1, h2, h3, h4) {
+  font-stretch: 114%;
+  text-wrap: balance;
+}
+
+.vp-doc h1 {
+  font-size: clamp(2.375rem, 5vw, 3.5rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.vp-doc h2 {
+  margin-top: 3.5rem;
+  border-top: 0;
+  padding-top: 0;
+  font-size: 2rem;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h3 {
+  margin-top: 2.25rem;
+  font-size: 1.4375rem;
+  font-weight: 700;
+}
+
+.vp-doc a:not(.header-anchor, .VPButton) {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.vp-doc a > code {
+  color: inherit;
+}
+
+.vp-doc :not(pre) > code {
+  padding: 2px 6px;
+}
+
+/* Rows with a sliver of page between them, not a ruled grid. */
+.vp-doc table {
+  border-collapse: separate;
+  border-spacing: 0 4px;
+}
+
+.vp-doc :is(tr, tr:nth-child(2n)) {
+  border: 0;
+  background: var(--vp-c-bg-elv);
+}
+
+.vp-doc thead tr {
+  background: transparent;
+}
+
+.vp-doc :is(th, td) {
+  border: 0;
+  padding: 12px 16px;
+  font-size: 1rem;
+}
+
+.vp-doc th {
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-weight: 600;
+}
+
+.vp-doc td code {
+  white-space: nowrap;
+}
+
+.vp-doc blockquote {
+  border: 0;
+  padding: 4px 24px;
+  background: var(--vp-c-bg-elv);
+}
+
+.vp-doc blockquote > p {
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .vp-code-group .tabs {
+  box-shadow: none;
+}
+
+/* Callouts are solid color, so they say how much they matter at a glance. */
+.vp-doc .custom-block {
+  border: 0;
+  padding: 18px 24px;
+  color: var(--hex-ink);
+}
+
+.vp-doc .custom-block:is(.tip, .info, .note, .important) {
+  background: var(--hex-cyan);
+}
+
+.vp-doc .custom-block.warning {
+  background: var(--hex-yellow);
+}
+
+.vp-doc .custom-block:is(.danger, .caution) {
+  background: var(--hex-red);
+}
+
+.vp-doc .custom-block.details {
+  background: var(--vp-c-bg-elv);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block:not(.details) :is(p, a, a:hover, li, code, .custom-block-title) {
+  color: inherit;
+}
+
+.vp-doc .custom-block:not(.details) :not(pre) > code {
+  background: rgb(7 5 13 / 0.12);
+}
+
+.vp-doc .custom-block-title {
+  font-size: 1.1875rem;
+  font-weight: 750;
+}
+
+.vp-doc img:not(.VPImage) {
+  display: block;
+}
+
+/* -----------------------------------------------------------------------------
+   Front page
+   ----------------------------------------------------------------------------- */
+
+.VPHero .heading :is(.name, .text) {
+  max-width: none;
+  font-weight: 800;
+  font-stretch: 122%;
+  line-height: 0.94;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.VPHero .heading .name {
+  font-size: clamp(2.5rem, 6.4vw, 5.25rem);
+}
+
+.VPHero .tagline {
+  padding-top: 1.75rem;
+  max-width: 30em;
+  font-size: 1.3125rem;
+  line-height: 1.5;
+}
+
+.VPHero .VPButton {
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.VPHero .container {
+  gap: 3rem;
+}
+
+.VPHero .main {
+  order: 0;
+}
+
+.VPHero .image {
+  margin: 0;
+}
+
+/* Start-aligned at every width; the default theme centers a hero with a picture. */
+.VPHero.has-image .container {
+  text-align: start !important;
+}
+
+.VPHero.has-image :is(.heading .name, .tagline) {
+  margin-inline: 0 !important;
+}
+
+.VPHero.has-image .main .actions {
+  justify-content: flex-start !important;
+}
+
+.VPHero .image-container {
+  width: 100%;
+  height: auto;
+  transform: none;
+}
+
+.VPFeatures .items {
+  margin: -2px;
+}
+
+.VPFeatures .item {
+  padding: 2px;
+}
+
+.VPFeature {
+  border: 0;
+  color: var(--hex-ink);
+}
+
+.VPFeatures .item:nth-child(1) .VPFeature {
+  background: var(--hex-violet);
+}
+
+.VPFeatures .item:nth-child(2) .VPFeature {
+  background: var(--hex-cyan);
+}
+
+.VPFeatures .item:nth-child(3) .VPFeature {
+  background: var(--hex-coral);
+}
+
+.VPFeatures .item:nth-child(4) .VPFeature {
+  background: var(--hex-yellow);
+}
+
+.VPFeatures .item:nth-child(5) .VPFeature {
+  background: var(--hex-orange);
+}
+
+.VPFeatures .item:nth-child(6) .VPFeature {
+  background: var(--hex-sky);
+}
+
+.VPFeature .box {
+  padding: 28px;
+}
+
+.VPFeature .title {
+  font-size: 1.625rem;
+  font-weight: 750;
+  font-stretch: 114%;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.VPFeature .details {
+  color: inherit;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+/* -----------------------------------------------------------------------------
+   Mermaid diagrams, drawn in the browser from ```mermaid fences
+   ----------------------------------------------------------------------------- */
+
+.mermaid-diagram {
+  margin: 1.5rem 0;
+  padding: 28px;
+  overflow: auto;
+  background: var(--vp-c-bg-elv);
+}
+
+.mermaid-diagram svg {
+  display: block;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 auto;
+  background: transparent !important;
+}
+
+.mermaid-diagram .nodeLabel,
+.mermaid-diagram .edgeLabel,
+.mermaid-diagram .cluster-label,
+.mermaid-diagram text {
+  font-family: var(--vp-font-family-base) !important;
+}
+
+.mermaid-diagram .nodeLabel {
+  font-weight: 600;
+}
+
+.mermaid-diagram :is(.edgeLabel, .cluster-label),
+.mermaid-diagram :is(.edgeLabel, .cluster-label) :is(span, p) {
+  color: var(--vp-c-text-1) !important;
+}
+
+.mermaid-zoom-modal {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 2rem;
+  background: var(--vp-c-bg);
+  cursor: zoom-out;
+}
+
+.mermaid-zoom-modal svg {
+  width: 95vw !important;
+  max-width: 95vw !important;
+  height: auto !important;
+  max-height: 95vh;
+}

@@ -441,7 +441,7 @@ def _run_setup(
 
     console.print()
     console.print(
-        f"[{ELECTRIC_PURPLE}]◈[/{ELECTRIC_PURPLE}] [bold]Sibyl setup[/bold] {escape(server_url)}"
+        f"[{ELECTRIC_PURPLE}]⬢[/{ELECTRIC_PURPLE}] [bold]Sibyl setup[/bold] {escape(server_url)}"
     )
     console.print()
 

@@ -77,21 +77,21 @@ export const EmptyStateDefault: StoryObj = {
 export const EmptyStateVariants: StoryObj = {
   render: () => (
     <div className="grid grid-cols-2 gap-8 w-[800px]">
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <EmptyState
           variant="search"
           title="No results found"
           description="Try adjusting your search query"
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <EmptyState
           variant="data"
           title="No data yet"
           description="Data will appear here once available"
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <EmptyState
           variant="create"
           title="Get started"
@@ -99,7 +99,7 @@ export const EmptyStateVariants: StoryObj = {
           action={<Button>Create</Button>}
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <EmptyState variant="default" title="Nothing here" description="This section is empty" />
       </div>
     </div>
@@ -110,21 +110,21 @@ export const EmptyStateVariants: StoryObj = {
 export const ErrorStateVariants: StoryObj = {
   render: () => (
     <div className="space-y-8 w-[500px]">
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <ErrorState
           variant="error"
           message="Failed to load entities. Please try again."
           action={<Button variant="secondary">Retry</Button>}
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <ErrorState
           variant="warning"
           title="Rate limited"
           message="You've made too many requests. Please wait a moment."
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <ErrorState
           variant="offline"
           message="Check your internet connection and try again."
@@ -139,15 +139,15 @@ export const ErrorStateVariants: StoryObj = {
 export const SuccessStateExamples: StoryObj = {
   render: () => (
     <div className="space-y-8 w-[500px]">
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
+      <div className="rounded-xl p-4">
         <SuccessState
           title="Entity created!"
           message="Your new pattern has been added to the knowledge graph."
           action={<Button>View Entity</Button>}
         />
       </div>
-      <div className="border border-sc-fg-subtle/20 rounded-xl p-4">
-        <SuccessState title="Task completed!" celebratory={false} />
+      <div className="rounded-xl p-4">
+        <SuccessState title="Task completed!" />
       </div>
     </div>
   ),

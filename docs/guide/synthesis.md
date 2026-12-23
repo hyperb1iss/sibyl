@@ -73,8 +73,9 @@ To give somebody a page with a link instead, use [`sibyl publish`](../cli/docume
 
 ## From the Web App or an Agent
 
-In the [web app](./web-app.md), open **Memory** and click **Synthesize**. You plan the outline, edit
-its sections, and then draft. **Remember draft** saves the result.
+In the [web app](./web-app.md), open **memory**, then **activity**, and choose **write a document**.
+Say what you want and choose **plan it**, change the outline if you like, and then **write it**.
+**keep it in memory** saves the result.
 
 Over MCP, use `synthesis_plan` for the outline, `synthesis_draft` for the document, and
 `synthesis_verify` for the gaps. See the [tool reference](../api/mcp-synthesis.md).

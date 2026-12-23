@@ -3,21 +3,22 @@
 import { useState } from 'react';
 
 const SIZES = {
-  xs: 'h-5 w-5 text-[9px]',
-  sm: 'h-8 w-8 text-xs',
-  md: 'h-11 w-11 text-sm',
+  xs: 'w-5 text-[0.625rem]',
+  sm: 'w-8 text-sm',
+  md: 'w-12 text-lg',
+  lg: 'w-20 text-3xl font-extrabold font-widest @md:w-30 @md:text-5xl',
 } as const;
 
-// A stable tint per person, so the same teammate reads the same everywhere.
+// A stable color per person, so the same teammate reads the same everywhere.
 const TONES = [
-  'from-sc-purple/30 to-sc-magenta/15 text-sc-purple border-sc-purple/30',
-  'from-sc-cyan/25 to-sc-purple/15 text-sc-cyan border-sc-cyan/30',
-  'from-sc-coral/30 to-sc-purple/15 text-sc-coral border-sc-coral/30',
-  'from-sc-green/25 to-sc-cyan/15 text-sc-green border-sc-green/30',
-  'from-sc-yellow/25 to-sc-coral/15 text-sc-yellow border-sc-yellow/30',
+  'bg-fill-violet',
+  'bg-fill-cyan',
+  'bg-fill-coral',
+  'bg-fill-green',
+  'bg-fill-amber',
 ] as const;
 
-export function initialsFor(name: string): string {
+function initialsFor(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '?';
   const first = words[0].charAt(0);
@@ -25,41 +26,45 @@ export function initialsFor(name: string): string {
   return `${first}${last}`.toUpperCase();
 }
 
-/** Which of the five person tints a seed gets, so other surfaces can match it. */
-export function toneIndexFor(seed: string): number {
+/** The solid block color a person gets, the same everywhere. Text on it is `text-fill-ink`. */
+export function personFill(seed: string): string {
   let hash = 0;
   for (let index = 0; index < seed.length; index++) {
     hash = (hash * 31 + seed.charCodeAt(index)) | 0;
   }
-  return Math.abs(hash) % TONES.length;
-}
-
-function toneFor(seed: string): string {
-  return TONES[toneIndexFor(seed)];
+  return TONES[Math.abs(hash) % TONES.length];
 }
 
 interface PersonAvatarProps {
   name: string;
-  /** Seeds the fallback tint; the user id keeps it stable across renames. */
+  /** Seeds the fallback color; the user id keeps it stable across renames. */
   seed?: string;
   avatarUrl?: string | null;
   size?: keyof typeof SIZES;
   /** Neutral and dimmed, for someone with nothing in the window. */
   muted?: boolean;
+  /** Sitting on a solid block, so the initials turn dark to stand out. */
+  onFill?: boolean;
   className?: string;
 }
 
-/** Profile photo, or initials on a per-person tint when there is none. */
+/** Profile photo in a hexagon, or initials on the person's color when there is none. */
 export function PersonAvatar({
   name,
   seed,
   avatarUrl,
   size = 'sm',
   muted = false,
+  onFill = false,
   className = '',
 }: PersonAvatarProps) {
   const [failed, setFailed] = useState(false);
-  const base = `${SIZES[size]} shrink-0 rounded-full border ${className}`;
+  const base = `hex shrink-0 self-start ${SIZES[size]} ${className}`;
+  const colors = onFill
+    ? 'bg-fill-ink text-fill-paper'
+    : muted
+      ? 'bg-sc-bg-surface text-sc-fg-muted'
+      : `${personFill(seed ?? name)} text-fill-ink`;
 
   if (avatarUrl && !failed) {
     return (
@@ -68,7 +73,7 @@ export function PersonAvatar({
         alt=""
         aria-hidden="true"
         onError={() => setFailed(true)}
-        className={`${base} border-sc-fg-subtle/20 object-cover ${muted ? 'opacity-60 grayscale' : ''}`}
+        className={`${base} object-cover ${muted ? 'opacity-60 grayscale' : ''}`}
       />
     );
   }
@@ -76,11 +81,7 @@ export function PersonAvatar({
   return (
     <span
       aria-hidden="true"
-      className={`${base} inline-flex items-center justify-center font-semibold ${
-        muted
-          ? 'border-sc-fg-subtle/25 bg-sc-bg-highlight text-sc-fg-muted'
-          : `bg-gradient-to-br ${toneFor(seed ?? name)}`
-      }`}
+      className={`${base} inline-flex items-center justify-center font-bold ${colors}`}
     >
       {initialsFor(name)}
     </span>

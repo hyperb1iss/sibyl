@@ -107,6 +107,7 @@ export const sourcesApi = {
           crawl_status: s.crawl_status,
           document_count: s.document_count,
           last_crawled: s.last_crawled_at ?? undefined,
+          crawl_error: s.last_error ?? undefined,
           crawl_depth: s.crawl_depth,
           crawl_patterns: s.include_patterns,
           exclude_patterns: s.exclude_patterns,

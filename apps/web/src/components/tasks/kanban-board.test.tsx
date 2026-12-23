@@ -37,7 +37,7 @@ describe('KanbanBoard', () => {
       const rail = column(label);
       expect(rail).toHaveAttribute('data-collapsed');
       expect(within(rail).getByText(label)).toBeInTheDocument();
-      expect(within(rail).queryByText('No tasks')).not.toBeInTheDocument();
+      expect(within(rail).queryByText('drop it here')).not.toBeInTheDocument();
     }
     expect(within(column('Todo')).getByText('Task a')).toBeInTheDocument();
   });
@@ -48,7 +48,7 @@ describe('KanbanBoard', () => {
     const dataTransfer = { setData: vi.fn(), effectAllowed: 'none' };
     fireEvent.dragStart(screen.getByText('Task a'), { dataTransfer });
     expect(column('Blocked')).not.toHaveAttribute('data-collapsed');
-    expect(within(column('Blocked')).getByText('Drag tasks here')).toBeInTheDocument();
+    expect(within(column('Blocked')).getByText('drop it here')).toBeInTheDocument();
 
     fireEvent.dragEnd(screen.getByText('Task a'), { dataTransfer });
     expect(column('Blocked')).toHaveAttribute('data-collapsed');
@@ -62,7 +62,7 @@ describe('KanbanBoard', () => {
     expect(within(todo).getByText('55')).toBeInTheDocument();
     expect(within(todo).getAllByText(/^Task t/)).toHaveLength(40);
 
-    fireEvent.click(within(todo).getByRole('button', { name: /Show 15 more/ }));
+    fireEvent.click(within(todo).getByRole('button', { name: 'show 15 more' }));
     expect(within(todo).getAllByText(/^Task t/)).toHaveLength(55);
     expect(within(todo).queryByRole('button', { name: /more/ })).not.toBeInTheDocument();
   });

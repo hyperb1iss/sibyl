@@ -1,10 +1,15 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { Button } from '@/components/ui';
-import { Check, HelpCircle, Key, WarningTriangle, Xmark } from '@/components/ui/icons';
-import { Spinner } from '@/components/ui/spinner';
-import type { SetupStatus, UpdateSettingsRequest } from '@/lib/api/admin';
+import {
+  ENTRY_BUTTON,
+  ENTRY_BUTTON_QUIET,
+  ENTRY_LINK,
+  EntryHeading,
+  EntryNotice,
+} from '@/components/entry/entry-parts';
+import { Input } from '@/components/ui/input';
+import type { SetupStatus, UpdateSettingsRequest, UpdateSettingsResponse } from '@/lib/api/admin';
 import { useSettings, useUpdateSettings, useValidateApiKeys } from '@/lib/hooks/admin';
 
 interface ApiKeysStepProps {
@@ -18,9 +23,6 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
   const [openaiKey, setOpenaiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
-  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
-  const [showAnthropicKey, setShowAnthropicKey] = useState(false);
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
 
   // API hooks
   const { data: settings } = useSettings();
@@ -70,18 +72,11 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
     key => key.trim().length > 0
   ).length;
   const hasKeyInput = enteredKeyCount > 0;
-  const progressMessage =
-    anthropicConfigured && !embeddingsConfigured
-      ? 'Anthropic key saved. Add OpenAI or Gemini for embeddings.'
-      : embeddingsConfigured && !anthropicConfigured
-        ? 'Embedding key saved. Add Anthropic for extraction workflows.'
-        : null;
-  const disabledPrompt =
-    !anthropicConfigured && !embeddingsConfigured
-      ? 'Enter API Keys'
-      : !anthropicConfigured
-        ? 'Enter Anthropic Key'
-        : 'Enter OpenAI or Gemini Key';
+  const { heading, lead } = keysCopy({
+    llm: anthropicConfigured || bedrockLlm,
+    embeddings: embeddingsConfigured || bedrockEmbeddings,
+    bedrock: bedrockLlm && bedrockEmbeddings,
+  });
 
   const handleSaveKeys = useCallback(async () => {
     const request: UpdateSettingsRequest = {};
@@ -107,40 +102,18 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
       return;
     }
 
-    const result = await updateSettings.mutateAsync(request);
-
-    const openaiNowValid =
-      result.validation.openai_api_key?.valid === true ||
-      (result.validation.openai_api_key === undefined &&
-        (openaiValid === true || openaiConfigured));
-    const anthropicNowValid =
-      result.validation.anthropic_api_key?.valid === true ||
-      (result.validation.anthropic_api_key === undefined &&
-        (anthropicValid === true || anthropicConfigured));
-    const geminiNowValid =
-      result.validation.gemini_api_key?.valid === true ||
-      (result.validation.gemini_api_key === undefined &&
-        (geminiValid === true || geminiConfigured));
-    const requiredNowValid = anthropicNowValid && (openaiNowValid || geminiNowValid);
-
-    if (requiredNowValid) {
-      // Clear input fields on success
-      setOpenaiKey('');
-      setAnthropicKey('');
-      setGeminiKey('');
+    let result: UpdateSettingsResponse;
+    try {
+      result = await updateSettings.mutateAsync(request);
+    } catch {
+      // The mutation's error state is what the page shows.
+      return;
     }
-  }, [
-    openaiKey,
-    anthropicKey,
-    geminiKey,
-    openaiConfigured,
-    anthropicConfigured,
-    geminiConfigured,
-    updateSettings,
-    openaiValid,
-    anthropicValid,
-    geminiValid,
-  ]);
+    // An accepted key leaves its field; a rejected one stays to be fixed.
+    if (result.validation.openai_api_key?.valid) setOpenaiKey('');
+    if (result.validation.anthropic_api_key?.valid) setAnthropicKey('');
+    if (result.validation.gemini_api_key?.valid) setGeminiKey('');
+  }, [openaiKey, anthropicKey, geminiKey, openaiConfigured, geminiConfigured, updateSettings]);
 
   const handleContinue = useCallback(() => {
     if (requiredConfigured) {
@@ -149,296 +122,204 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
   }, [requiredConfigured, onValidated]);
 
   return (
-    <div className="p-8">
-      {/* Header */}
-      <div className="text-center mb-8">
-        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-gradient-to-br from-sc-cyan/20 to-sc-purple/20 flex items-center justify-center">
-          <Key width={28} height={28} className="text-sc-cyan" />
-        </div>
-        <h2 className="text-xl font-semibold text-sc-fg-primary mb-2">Configure API Keys</h2>
-        <p className="text-sc-fg-muted text-sm max-w-md mx-auto">
-          {bedrockLlm && bedrockEmbeddings
-            ? 'Claude and embeddings run through Amazon Bedrock with AWS credentials, so these keys are optional.'
-            : 'Sibyl needs Anthropic for entity extraction and either OpenAI or Gemini for embeddings. Enter keys below to save them securely.'}
-        </p>
-      </div>
+    <>
+      <EntryHeading focus lead={lead}>
+        {heading}
+      </EntryHeading>
 
-      {/* API Key Inputs */}
-      <div className="space-y-4 mb-6">
-        <ApiKeyInput
-          name="OpenAI"
-          description="Embeddings and semantic search when OpenAI is selected"
-          placeholder="sk-..."
-          value={openaiKey}
-          onChange={setOpenaiKey}
-          showValue={showOpenaiKey}
-          onToggleShow={() => setShowOpenaiKey(!showOpenaiKey)}
-          configured={openaiConfigured}
-          valid={openaiValid}
-          error={openaiError}
-          masked={settings?.settings?.openai_api_key?.masked}
-          isValidating={isSaving}
-        />
-        <ApiKeyInput
-          name="Gemini"
-          description="Embeddings and semantic search when Gemini is selected"
-          placeholder="AIza..."
-          value={geminiKey}
-          onChange={setGeminiKey}
-          showValue={showGeminiKey}
-          onToggleShow={() => setShowGeminiKey(!showGeminiKey)}
-          configured={geminiConfigured}
-          valid={geminiValid}
-          error={geminiError}
-          masked={settings?.settings?.gemini_api_key?.masked}
-          isValidating={isSaving}
-        />
-        <ApiKeyInput
+      <div className="flex flex-col gap-6">
+        {updateSettings.isError && (
+          <EntryNotice tone="bad">Those didn't save. Check them and try again.</EntryNotice>
+        )}
+        <KeyField
           name="Anthropic"
-          description="Used for entity extraction workflows"
+          href="https://console.anthropic.com/settings/keys"
           placeholder="sk-ant-..."
           value={anthropicKey}
           onChange={setAnthropicKey}
-          showValue={showAnthropicKey}
-          onToggleShow={() => setShowAnthropicKey(!showAnthropicKey)}
           configured={anthropicConfigured}
           valid={anthropicValid}
           error={anthropicError}
           masked={settings?.settings?.anthropic_api_key?.masked}
-          isValidating={isSaving}
+          checking={isSaving && anthropicKey.trim().length > 0}
         />
+        <div className="grid gap-6 sm:grid-cols-2">
+          <KeyField
+            name="OpenAI"
+            href="https://platform.openai.com/api-keys"
+            placeholder="sk-..."
+            value={openaiKey}
+            onChange={setOpenaiKey}
+            configured={openaiConfigured}
+            valid={openaiValid}
+            error={openaiError}
+            masked={settings?.settings?.openai_api_key?.masked}
+            checking={isSaving && openaiKey.trim().length > 0}
+          />
+          <KeyField
+            name="Gemini"
+            prefix="or "
+            href="https://aistudio.google.com/apikey"
+            placeholder="AIza..."
+            value={geminiKey}
+            onChange={setGeminiKey}
+            configured={geminiConfigured}
+            valid={geminiValid}
+            error={geminiError}
+            masked={settings?.settings?.gemini_api_key?.masked}
+            checking={isSaving && geminiKey.trim().length > 0}
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          {(hasKeyInput || !requiredConfigured) && (
+            <button
+              type="button"
+              onClick={handleSaveKeys}
+              disabled={isSaving || !hasKeyInput}
+              className={ENTRY_BUTTON}
+            >
+              {isSaving ? 'checking…' : enteredKeyCount > 1 ? 'save keys' : 'save key'}
+            </button>
+          )}
+          {requiredConfigured && (
+            <button
+              type="button"
+              onClick={handleContinue}
+              className={hasKeyInput ? ENTRY_BUTTON_QUIET : ENTRY_BUTTON}
+            >
+              continue
+            </button>
+          )}
+        </div>
+        <button type="button" onClick={onBack} className={`${ENTRY_LINK} self-start`}>
+          back
+        </button>
       </div>
-
-      {/* Status message */}
-      {updateSettings.isError && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-red/10 border border-sc-red/20">
-          <div className="flex gap-3">
-            <Xmark width={20} height={20} className="text-sc-red flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-sc-red">
-              Failed to save settings. Please check your keys and try again.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Progress message */}
-      {!requiredConfigured && progressMessage && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-green/10 border border-sc-green/20">
-          <div className="flex gap-3">
-            <Check width={20} height={20} className="text-sc-green flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-sc-green">{progressMessage}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Help text */}
-      {!requiredConfigured && !hasKeyInput && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-cyan/10 border border-sc-cyan/20">
-          <div className="flex gap-3">
-            <HelpCircle width={20} height={20} className="text-sc-cyan flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm font-medium text-sc-cyan mb-1">Need API Keys?</p>
-              <p className="text-sm text-sc-fg-muted">
-                Get your API keys from{' '}
-                <a
-                  href="https://platform.openai.com/api-keys"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sc-cyan hover:underline"
-                >
-                  OpenAI
-                </a>{' '}
-                ,{' '}
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sc-cyan hover:underline"
-                >
-                  Google AI Studio
-                </a>
-                , and{' '}
-                <a
-                  href="https://console.anthropic.com/settings/keys"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sc-cyan hover:underline"
-                >
-                  Anthropic
-                </a>
-                .
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Buttons */}
-      <div className="flex gap-3">
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={onBack}
-          className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
-        >
-          Back
-        </Button>
-
-        {requiredConfigured ? (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={handleContinue}
-            className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
-          >
-            Continue
-          </Button>
-        ) : hasKeyInput ? (
-          <button
-            type="button"
-            onClick={handleSaveKeys}
-            disabled={isSaving}
-            className="flex-1 py-2.5 px-4 rounded-lg bg-sc-cyan text-sc-bg-dark font-medium text-sm transition-colors duration-200 hover:bg-sc-cyan/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
-          >
-            {isSaving ? (
-              <>
-                <Spinner size="sm" color="current" />
-                Validating & Saving...
-              </>
-            ) : (
-              `Save ${enteredKeyCount > 1 ? 'Keys' : 'Key'}`
-            )}
-          </button>
-        ) : (
-          <Button type="button" variant="primary" disabled className="flex-1">
-            {disabledPrompt}
-          </Button>
-        )}
-      </div>
-    </div>
+    </>
   );
 }
 
-function ApiKeyInput({
+/** Which keys are still missing, said as a headline and what to do about it. */
+function keysCopy(ready: { llm: boolean; embeddings: boolean; bedrock: boolean }) {
+  if (ready.bedrock) {
+    return {
+      heading: 'no keys needed.',
+      lead: 'Models run through Amazon Bedrock with the credentials this server already has. You can still add your own keys.',
+    };
+  }
+  if (ready.llm && ready.embeddings) {
+    return {
+      heading: 'your keys are in.',
+      lead: 'Sibyl can read what you save and find it again.',
+    };
+  }
+  if (ready.llm) {
+    return {
+      heading: 'one key to go.',
+      lead: 'Now OpenAI or Gemini, so Sibyl can find it all again.',
+    };
+  }
+  if (ready.embeddings) {
+    return {
+      heading: 'one key to go.',
+      lead: 'Now Anthropic, so Sibyl can understand what you save.',
+    };
+  }
+  return {
+    heading: 'two keys to go.',
+    lead: 'Anthropic, so Sibyl understands what you save. OpenAI or Gemini, so it can find it again. Keys are encrypted on this server.',
+  };
+}
+
+function KeyField({
   name,
-  description,
+  prefix,
+  href,
   placeholder,
   value,
   onChange,
-  showValue,
-  onToggleShow,
   configured,
   valid,
   error,
   masked,
-  isValidating,
+  checking,
 }: {
   name: string;
-  description: string;
+  /** Joins it to the field beside it. */
+  prefix?: string;
+  /** Where to get one. */
+  href: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  showValue: boolean;
-  onToggleShow: () => void;
   configured: boolean;
   valid: boolean | null | undefined;
   error: string | null | undefined;
   masked: string | null | undefined;
-  isValidating: boolean;
+  checking: boolean;
 }) {
-  let statusIcon: React.ReactNode = null;
-  let statusColor = '';
-  let statusText = '';
-
-  if (isValidating) {
-    statusIcon = <Spinner size="sm" color="cyan" />;
-    statusColor = 'text-sc-cyan';
-    statusText = 'Validating...';
-  } else if (valid === false) {
-    // Explicit validation failure - show error
-    statusIcon = <WarningTriangle aria-hidden="true" width={16} height={16} />;
-    statusColor = 'text-sc-red';
-    statusText = error || 'Invalid';
-  } else if (configured) {
-    // Key is configured in DB - it was validated before being saved
-    statusIcon = <Check aria-hidden="true" width={16} height={16} />;
-    statusColor = 'text-sc-green';
-    statusText = 'Saved';
-  }
-  // When not configured, no badge is shown (statusIcon remains null)
-
+  const [shown, setShown] = useState(false);
   const inputId = `api-key-${name.toLowerCase()}`;
+  const rejected = !checking && valid === false && (configured || value.trim() !== '');
 
   return (
-    <div className="p-4 rounded-xl bg-sc-bg-highlight border border-sc-fg-subtle/10">
-      <div className="flex items-center justify-between mb-2">
-        <div>
-          <label htmlFor={inputId} className="font-medium text-sc-fg-primary">
-            {name}
-          </label>
-          <p className="text-xs text-sc-fg-muted">{description}</p>
-        </div>
-        {statusIcon && (
-          <div className={`flex items-center gap-1.5 ${statusColor}`}>
-            {statusIcon}
-            <span className="text-xs font-medium">{statusText}</span>
-          </div>
-        )}
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-4">
+        <span className="text-lg font-semibold font-wide">
+          {prefix}
+          <label htmlFor={inputId}>{name}</label>
+        </span>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Get a key from ${name}`}
+          className="text-sc-fg-muted underline underline-offset-4 hover:text-sc-fg-primary"
+        >
+          get a key
+        </a>
       </div>
-
       <div className="relative">
-        <input
+        <Input
           id={inputId}
-          type={showValue ? 'text' : 'password'}
+          type={shown ? 'text' : 'password'}
+          autoComplete="off"
+          spellCheck={false}
           value={value}
-          onChange={e => onChange(e.target.value)}
+          onChange={event => onChange(event.target.value)}
           placeholder={configured && masked ? masked : placeholder}
           aria-label={`${name} API key`}
-          className="w-full px-3 py-2 rounded-lg bg-sc-bg-dark border border-sc-fg-subtle/20 text-sc-fg-primary text-sm placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-highlight"
+          aria-describedby={`${inputId}-status`}
+          aria-invalid={rejected || undefined}
+          className="h-15 pl-5 pr-20 font-mono"
         />
-        <button
-          type="button"
-          onClick={onToggleShow}
-          aria-label={showValue ? `Hide ${name} API key` : `Show ${name} API key`}
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-sc-fg-subtle hover:text-sc-fg-secondary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-highlight"
-        >
-          {showValue ? (
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              role="img"
-            >
-              <title>Hide</title>
-              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-              <line x1="1" y1="1" x2="23" y2="23" />
-            </svg>
-          ) : (
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              role="img"
-            >
-              <title>Show</title>
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-          )}
-        </button>
+        {value && (
+          <button
+            type="button"
+            onClick={() => setShown(!shown)}
+            aria-label={shown ? `Hide ${name} API key` : `Show ${name} API key`}
+            className="absolute inset-y-0 right-0 min-w-16 px-4 font-semibold text-sc-fg-muted hover:text-sc-fg-primary"
+          >
+            {shown ? 'hide' : 'show'}
+          </button>
+        )}
       </div>
+      <p
+        id={`${inputId}-status`}
+        aria-live="polite"
+        className={`font-semibold not-empty:mt-2 ${
+          checking ? 'text-sc-fg-muted' : rejected ? 'text-sc-red' : 'text-sc-green'
+        }`}
+      >
+        {checking
+          ? 'checking…'
+          : rejected
+            ? error || "This key didn't work."
+            : configured
+              ? 'saved'
+              : ''}
+      </p>
     </div>
   );
 }

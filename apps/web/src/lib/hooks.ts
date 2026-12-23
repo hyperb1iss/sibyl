@@ -76,7 +76,6 @@ export {
   useRawCapture,
   useRawCaptures,
   useResumeSourceImport,
-  useSessionBundle,
   useSourceImportAdapters,
   useStartSourceImport,
   useSynthesisDraft,
@@ -99,7 +98,6 @@ export type { CrawlProgressData } from './hooks/sources';
 export {
   useAllCrawlProgress,
   useCancelCrawl,
-  useCrawlSource,
   useCreateSource,
   useDeleteSource,
   useSource,

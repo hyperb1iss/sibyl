@@ -96,10 +96,10 @@ DELETE /api/entities/{project_id}
 
 Needs `project_maintainer`. Returns `204`.
 
-::: warning Its tasks and memories stay behind
+::: warning Its tasks and memories are deleted too
 
-Deleting a project does not delete its tasks, epics, and memories. They are left without a project.
-Archive the project instead, unless you have moved or deleted them first.
+Deleting a project also deletes its tasks, epics, and memories, and there is no undo. To keep them,
+archive the project instead.
 
 :::
 

@@ -4,6 +4,7 @@ import { render, screen } from '@/test/utils';
 import { SearchContent } from './search-content';
 
 const hooks = vi.hoisted(() => ({
+  searchParams: new URLSearchParams(),
   projectContext: { selectedProjects: ['a'], isAll: false, scopeReady: true },
   useSearch: vi.fn((_params: Record<string, unknown>, _options?: Record<string, unknown>) => ({
     data: undefined as SearchResponse | undefined,
@@ -15,6 +16,13 @@ const hooks = vi.hoisted(() => ({
 vi.mock('@/lib/project-context', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/project-context')>()),
   useProjectContext: () => hooks.projectContext,
+}));
+
+vi.mock('next/navigation', () => ({ useSearchParams: () => hooks.searchParams }));
+
+vi.mock('@/components/memory/use-people', () => ({
+  usePeople: () => new Map([['user-1', { user_id: 'user-1', name: 'Ada' }]]),
+  useProjectNames: () => new Map([['a', 'Billing']]),
 }));
 
 vi.mock('@/lib/hooks', () => ({
@@ -37,6 +45,12 @@ vi.mock('@/lib/hooks', () => ({
   }),
 }));
 
+function renderSearch(search = '') {
+  hooks.searchParams = new URLSearchParams(search);
+  window.history.replaceState(null, '', `/search?${search}`);
+  return render(<SearchContent />);
+}
+
 describe('SearchContent', () => {
   beforeEach(() => {
     hooks.useSearch.mockClear();
@@ -46,21 +60,21 @@ describe('SearchContent', () => {
 
   it('scopes every memory search lane to all selected projects', () => {
     hooks.projectContext.selectedProjects = ['a', 'b'];
-    render(<SearchContent initialQuery="telescope" />);
+    renderSearch('q=telescope');
     for (const [params, options] of hooks.useSearch.mock.calls) {
       expect(params).toMatchObject({ project_ids: ['a', 'b'] });
       expect(options).toMatchObject({ keepPreviousResults: false });
     }
-    expect(screen.getByText(/2 selected projects/)).toBeInTheDocument();
+    expect(screen.getByText(/in two projects/)).toBeInTheDocument();
   });
 
-  it('labels explicit All Projects and omits selection filters', () => {
+  it('names every project and omits selection filters', () => {
     hooks.projectContext = { selectedProjects: [], isAll: true, scopeReady: true };
-    render(<SearchContent initialQuery="telescope" />);
+    renderSearch('q=telescope');
     for (const [params] of hooks.useSearch.mock.calls) {
       expect(params).toMatchObject({ project_ids: undefined });
     }
-    expect(screen.getByText(/All Projects/)).toBeInTheDocument();
+    expect(screen.getByText(/in every project/)).toBeInTheDocument();
   });
 
   it('labels organization documents when an explicit source adds them to scoped search', () => {
@@ -74,27 +88,27 @@ describe('SearchContent', () => {
       isLoading: false,
       error: null,
     });
-    render(<SearchContent initialQuery="telescope" />);
-    expect(screen.getByText(/1 selected project.*Organization documentation/)).toBeInTheDocument();
+    renderSearch('q=telescope');
+    expect(screen.getByText(/in one project and your organization's docs/)).toBeInTheDocument();
   });
 
   it('does not fetch until a project selection is ready', () => {
     hooks.projectContext = { selectedProjects: [], isAll: false, scopeReady: false };
-    render(<SearchContent initialQuery="telescope" />);
+    renderSearch('q=telescope');
     for (const [, options] of hooks.useSearch.mock.calls) {
       expect(options).toMatchObject({ enabled: false });
     }
   });
 
   it('keeps document search out of knowledge type filters', () => {
-    render(<SearchContent initialQuery="" />);
+    renderSearch();
 
     expect(screen.getByRole('tab', { name: /docs/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /document/i })).not.toBeInTheDocument();
   });
 
   it('uses unified search for all mode', () => {
-    render(<SearchContent initialQuery="surreal" />);
+    renderSearch('q=surreal');
 
     expect(hooks.useSearch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -108,17 +122,20 @@ describe('SearchContent', () => {
     );
   });
 
-  it('renders memory facets in all mode', () => {
-    render(<SearchContent initialQuery="" />);
+  it('keeps the note filters behind one button', async () => {
+    const { user } = renderSearch('q=surreal');
+
+    expect(screen.queryByLabelText(/people/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'filter' }));
 
     expect(screen.getByLabelText(/source id/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/people/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/labels/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/occurred after/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/happened after/i)).toBeInTheDocument();
   });
 
   it('prepares raw-memory-only search for memory mode', () => {
-    render(<SearchContent initialQuery="surreal" />);
+    renderSearch('q=surreal');
 
     expect(hooks.useSearch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -133,7 +150,7 @@ describe('SearchContent', () => {
   });
 
   it('uses graph-only search for knowledge mode', () => {
-    render(<SearchContent initialQuery="surreal" />);
+    renderSearch('q=surreal');
 
     expect(hooks.useSearch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -143,5 +160,91 @@ describe('SearchContent', () => {
       }),
       expect.any(Object)
     );
+  });
+
+  it('opens the filters by itself when the address sets one, and searches with it', () => {
+    renderSearch('q=surreal&people=ada,nova&after=2026-12-01');
+
+    expect(screen.getByRole('button', { name: /filter/, expanded: true })).toHaveTextContent('2');
+    expect(screen.getByLabelText('people')).toHaveValue('ada,nova');
+    expect(hooks.useSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        participants: ['ada', 'nova'],
+        occurred_after: '2026-12-01T00:00:00Z',
+      }),
+      expect.objectContaining({ enabled: true })
+    );
+  });
+
+  it('writes the question, the place to look and the filters to the address', async () => {
+    const { user } = renderSearch('projects=a');
+
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'late refunds{Enter}');
+    await user.click(screen.getByRole('button', { name: 'filter' }));
+    await user.type(screen.getByLabelText('labels'), 'launch{Enter}');
+    await user.click(screen.getByRole('tab', { name: 'raw notes' }));
+
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      projects: 'a',
+      q: 'late refunds',
+      labels: 'launch',
+      mode: 'memory',
+    });
+  });
+
+  it('drops the task status along with the task kind', async () => {
+    const { user } = renderSearch('q=refund&mode=knowledge&types=task&status=doing');
+
+    await user.click(screen.getByRole('button', { name: /^task/, pressed: true }));
+
+    expect(window.location.search).toBe('?q=refund&mode=knowledge');
+  });
+
+  it('leads with what was found and says who saved it', () => {
+    hooks.useSearch.mockReturnValue({
+      data: {
+        results: [
+          {
+            id: 'error_pattern_1',
+            type: 'error_pattern',
+            name: 'Late refunds reopen a closed month',
+            content: 'The <mark>refund</mark> date is local.',
+            score: 1,
+            source: null,
+            url: null,
+            result_origin: 'graph',
+            metadata: { created_by: 'user-1', project_id: 'a' },
+          },
+        ],
+        total: 1,
+        query: 'refund',
+        filters: {},
+      },
+      isLoading: false,
+      error: null,
+    });
+    renderSearch('q=refund');
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one thing about refund.');
+    expect(
+      screen.getByRole('link', { name: 'Late refunds reopen a closed month' })
+    ).toHaveAttribute('href', '/entities/error_pattern_1');
+    expect(screen.getByText('gotcha')).toBeInTheDocument();
+    expect(screen.getByText('Billing')).toBeInTheDocument();
+    expect(screen.getByText('Ada')).toBeInTheDocument();
+  });
+
+  it('says what to try when nothing matches', () => {
+    hooks.useSearch.mockReturnValue({
+      data: { results: [], total: 0, query: 'xyz', filters: {} },
+      isLoading: false,
+      error: null,
+    });
+    renderSearch('q=xyz&mode=knowledge&types=decision');
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('nothing about xyz.');
+    expect(screen.getByRole('button', { name: 'turn off the filter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'look in everything' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'look in every project' })).toBeInTheDocument();
   });
 });

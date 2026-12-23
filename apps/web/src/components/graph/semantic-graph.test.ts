@@ -7,7 +7,6 @@ import {
   type HierarchySource,
   LOOSE_CLUSTER_ID,
   LOOSE_NODE_ID,
-  withDomainLabels,
 } from './semantic-graph';
 import { clusterRadius } from './semantic-zoom';
 
@@ -46,11 +45,6 @@ function response(
     resolution: 'detail',
   } as unknown as HierarchicalGraphResponse;
 }
-
-const COLORS = new Map<string, string>([
-  ['a', '#ff0000'],
-  ['b', '#00ff00'],
-]);
 
 /**
  * Two named domains plus two tail communities: `tail` links into domain a,
@@ -96,8 +90,7 @@ function build(
     clusters: collectClusters(hierarchy),
     expanded: new Set(expanded),
     satellites: new Set(satellites),
-    clusterColorMap: COLORS,
-    searchTerm: '',
+    query: { term: '', types: [] },
     nodeCache,
   });
 }
@@ -105,55 +98,6 @@ function build(
 function ids(graph: { nodes: GraphNode[] }): string[] {
   return graph.nodes.map(node => node.id).sort();
 }
-
-describe('withDomainLabels', () => {
-  it('names unlabeled clusters with their domain-map label and keeps explicit labels', () => {
-    const clusters = response(
-      [],
-      [],
-      [
-        { id: 'a', member_count: 5 },
-        { id: 'b', member_count: 3, label: 'Explicit' },
-        { id: 'c', member_count: 2 },
-      ]
-    ).clusters;
-    const semantic = collectClusters({
-      overview: response(
-        [bubble('a', 5, 'Hypercolor, Profile a dense room scene'), bubble('b', 3, 'Map b')],
-        []
-      ),
-      detail: undefined,
-    });
-
-    expect(withDomainLabels(clusters, semantic).map(cluster => cluster.label)).toEqual([
-      'Hypercolor, Profile a dense room scene',
-      'Explicit',
-      undefined,
-    ]);
-  });
-});
-
-describe('withDomainLabels with the legend response as detail', () => {
-  it('leaves an unlabeled tail cluster for the member-name fallback', () => {
-    const detail = response(
-      [member('m1', 'c_bubble'), member('m2', 'c_tail')],
-      [{ source: 'm2', target: 'm1' }],
-      [
-        { id: 'c_bubble', member_count: 1 },
-        { id: 'c_tail', member_count: 1 },
-      ]
-    );
-    const semantic = collectClusters({
-      overview: response([bubble('c_bubble', 1, 'Hypercolor, Profile a dense room scene')], []),
-      detail,
-    });
-
-    expect(withDomainLabels(detail.clusters, semantic).map(cluster => cluster.label)).toEqual([
-      'Hypercolor, Profile a dense room scene',
-      undefined,
-    ]);
-  });
-});
 
 describe('collectClusters', () => {
   it('lists bubbles first, then a loose-ends bubble, then the hosted tail', () => {
@@ -177,7 +121,7 @@ describe('collectClusters', () => {
       {
         id: LOOSE_CLUSTER_ID,
         memberCount: 1,
-        label: 'Loose ends',
+        label: 'loose ends',
         loadedMembers: 1,
         hasBubble: true,
         nodeId: LOOSE_NODE_ID,
@@ -192,6 +136,27 @@ describe('collectClusters', () => {
         host: LOOSE_CLUSTER_ID,
       },
     ]);
+  });
+
+  it('calls an area by its projects, best connected first', () => {
+    const [area] = collectClusters({
+      overview: response([bubble('a', 4, 'Refund the unused d…, Billing')], []),
+      detail: response(
+        [
+          member('Orders', 'a', 'project'),
+          member('Billing', 'a', 'project'),
+          member('t1', 'a'),
+          member('t2', 'a'),
+        ],
+        [
+          { source: 't1', target: 'Billing' },
+          { source: 't2', target: 'Billing' },
+          { source: 't2', target: 'Orders' },
+        ]
+      ),
+    });
+
+    expect(area.label).toBe('Billing and Orders');
   });
 
   it('hosts a tail cluster on the domain its members link to most', () => {
@@ -293,8 +258,7 @@ describe('buildSemanticGraphData', () => {
       clusters: collectClusters(wide),
       expanded: new Set(['a']),
       satellites: new Set(),
-      clusterColorMap: COLORS,
-      searchTerm: '',
+      query: { term: '', types: [] },
       nodeCache: new Map(),
     });
 
@@ -322,8 +286,7 @@ describe('buildSemanticGraphData', () => {
       clusters: collectClusters(renamed),
       expanded: new Set(),
       satellites: new Set(),
-      clusterColorMap: COLORS,
-      searchTerm: '',
+      query: { term: '', types: [] },
       nodeCache: cache,
     });
 
@@ -393,8 +356,7 @@ describe('buildSemanticGraphData', () => {
       clusters: collectClusters(hierarchy),
       expanded: new Set(['a']),
       satellites: new Set(['a']),
-      clusterColorMap: COLORS,
-      searchTerm: 'a1',
+      query: { term: 'a1', types: [] },
       nodeCache: new Map(),
     });
 
@@ -403,6 +365,45 @@ describe('buildSemanticGraphData', () => {
     expect(a1?.isSearchMatch).toBe(true);
     expect(a1?.degree).toBe(3);
     expect(graph.maxDegree).toBe(3);
+  });
+
+  it('counts matches inside a closed area and lights the area up', () => {
+    const hierarchy = source();
+    const graph = buildSemanticGraphData({
+      source: hierarchy,
+      clusters: collectClusters(hierarchy),
+      expanded: new Set(),
+      satellites: new Set(),
+      query: { term: 'a', types: [] },
+      nodeCache: new Map(),
+    });
+
+    expect(graph.matchCount).toBe(2);
+    expect(graph.nodes.filter(node => node.isSearchMatch).map(node => node.id)).toEqual([
+      'cluster:a',
+    ]);
+  });
+
+  it('keeps the kinds asked for and says how many there are', () => {
+    const hierarchy = source();
+    hierarchy.detail?.nodes.push(member('d1', 'b', 'decision'));
+    const graph = buildSemanticGraphData({
+      source: hierarchy,
+      clusters: collectClusters(hierarchy),
+      expanded: new Set(['b']),
+      satellites: new Set(),
+      query: { term: '', types: ['decision'] },
+      nodeCache: new Map(),
+    });
+
+    expect(graph.matchCount).toBe(1);
+    expect(graph.nodes.filter(node => node.isSearchMatch).map(node => node.id)).toEqual(['d1']);
+  });
+
+  it('draws an area as its members, one cell each', () => {
+    const area = build([]).nodes.find(node => node.id === LOOSE_NODE_ID);
+
+    expect(area?.honeycomb?.cells.map(cell => cell.type)).toEqual(['task']);
   });
 
   it('keeps an unsampled domain and its overview edges visible despite a stale expansion', () => {
@@ -418,8 +419,7 @@ describe('buildSemanticGraphData', () => {
       clusters: collectClusters(hierarchy),
       expanded: new Set(['a']),
       satellites: new Set(['a']),
-      clusterColorMap: COLORS,
-      searchTerm: '',
+      query: { term: '', types: [] },
       nodeCache: new Map(),
     });
 
@@ -433,8 +433,7 @@ describe('buildSemanticGraphData', () => {
       clusters: [],
       expanded: new Set(),
       satellites: new Set(),
-      clusterColorMap: COLORS,
-      searchTerm: '',
+      query: { term: '', types: [] },
       nodeCache: new Map(),
     });
 

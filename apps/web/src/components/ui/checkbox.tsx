@@ -18,25 +18,14 @@ const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, CheckboxP
       <CheckboxPrimitive.Root
         ref={ref}
         id={id}
-        className={`
-          peer h-5 w-5 shrink-0 rounded
-          border border-sc-fg-subtle/30
-          bg-sc-bg-highlight
-          transition-all duration-150
-          hover:border-sc-purple/50
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-          disabled:cursor-not-allowed disabled:opacity-50
-          data-[state=checked]:bg-sc-purple data-[state=checked]:border-sc-purple
-          data-[state=indeterminate]:bg-sc-purple data-[state=indeterminate]:border-sc-purple
-          ${className}
-        `}
+        className={`peer size-6 shrink-0 bg-sc-bg-surface transition-colors duration-100 hover:bg-sc-fg-subtle disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-fill-magenta data-[state=indeterminate]:bg-fill-magenta ${className}`}
         {...props}
       >
-        <CheckboxPrimitive.Indicator className="flex items-center justify-center text-sc-on-accent">
+        <CheckboxPrimitive.Indicator className="flex items-center justify-center text-fill-ink">
           {props.checked === 'indeterminate' ? (
-            <span className="h-0.5 w-2.5 bg-current rounded-full" />
+            <span className="h-1 w-3 bg-current" />
           ) : (
-            <Check className="h-3.5 w-3.5" />
+            <Check className="size-4.5 stroke-3" />
           )}
         </CheckboxPrimitive.Indicator>
       </CheckboxPrimitive.Root>
@@ -53,12 +42,12 @@ const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, CheckboxP
           {label && (
             <label
               htmlFor={id}
-              className="text-sm font-medium text-sc-fg-primary cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+              className="text-base font-medium text-sc-fg-primary cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
             >
               {label}
             </label>
           )}
-          {description && <p className="text-xs text-sc-fg-muted">{description}</p>}
+          {description && <p className="text-sm text-sc-fg-muted">{description}</p>}
         </div>
       </div>
     );

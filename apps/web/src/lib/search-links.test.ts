@@ -27,6 +27,9 @@ describe('getSearchResultHref', () => {
     expect(getSearchResultHref({ id: 'epic_1', type: 'epic', result_origin: 'graph' })).toBe(
       '/epics/epic_1'
     );
+    expect(getSearchResultHref({ id: 'project_1', type: 'project', result_origin: 'graph' })).toBe(
+      '/projects?id=project_1'
+    );
   });
 
   it('falls back to entity detail for graph knowledge', () => {

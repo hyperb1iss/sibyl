@@ -37,7 +37,7 @@ what a type filter returns, and which commands apply. In daily use you meet abou
 | ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `artifact`         | A finished piece of work, such as a report                 | You; `sibyl synthesis draft --save`                                                              |
 | `claim`            | A statement of fact that can be checked                    | You; the server, from what you save                                                              |
-| `community`        | A cluster of connected entities                            | Nobody. The web app works clusters out when you open the **Graph** page, and does not store them |
+| `community`        | A cluster of connected entities                            | Nobody. The web app works clusters out when you open the **graph** page, and does not store them |
 | `config_file`      | A configuration file worth remembering                     | Only you                                                                                         |
 | `decision`         | A choice and its reasons                                   | You                                                                                              |
 | `document`         | A page or file of documentation                            | The server, from imported documents and from [linked pages](./sources.md#graph-linking)          |
@@ -110,7 +110,7 @@ sibyl explore dependencies <task-id>                                     # what 
 sibyl entity history <id> --as-of 2026-03-01                             # its links on that day
 ```
 
-The **Graph** page of the [web app](./web-app.md) draws the same graph. MCP clients use
+The **graph** page of the [web app](./web-app.md) draws the same graph. MCP clients use
 [`explore`](../api/mcp-explore.md).
 
 You need the graph less often than you might think, because search uses it for you. From the best

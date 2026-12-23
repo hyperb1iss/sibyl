@@ -19,15 +19,15 @@ describe('NavLink', () => {
     navigationState.searchParams = new URLSearchParams();
   });
 
-  it('renders an optional description block', () => {
+  it('shows a count without putting it in the accessible name', () => {
     render(
-      <NavLink href="/settings/profile" icon={LayoutDashboard} description="Personal settings">
-        Profile
+      <NavLink href="/tasks" icon={LayoutDashboard} count={1204}>
+        Tasks
       </NavLink>
     );
 
-    expect(screen.getByText('Profile')).toBeInTheDocument();
-    expect(screen.getByText('Personal settings')).toBeInTheDocument();
+    expect(screen.getByText('1,204')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tasks' })).toBeInTheDocument();
   });
 
   it('preserves project context by default', () => {
@@ -77,15 +77,5 @@ describe('NavLink rail mode', () => {
     const link = screen.getByRole('link', { name: 'Tasks' });
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Tasks')).toHaveClass('sr-only');
-  });
-
-  it('hides the description block when collapsed', () => {
-    render(
-      <NavLink href="/settings/profile" icon={LayoutDashboard} description="Personal" collapsed>
-        Profile
-      </NavLink>
-    );
-
-    expect(screen.queryByText('Personal')).not.toBeInTheDocument();
   });
 });

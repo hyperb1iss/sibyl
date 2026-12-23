@@ -1,7 +1,7 @@
 # Sibyl Development Guide
 
-Sibyl is shared memory for AI coding agents. A server (`sibyld`), a CLI (`sibyl`), an MCP endpoint
-and a web app give agents and people the same memory, search and task board. Graph, content and
+Sibyl is cross-agent memory for a whole team. A server (`sibyld`), a CLI (`sibyl`), an MCP endpoint
+and a web app give agents and people the same memory, search, tasks and messages. Graph, content and
 account data all live in SurrealDB.
 
 | Read                                                                           | For                                                    |
@@ -146,17 +146,24 @@ evidence, and the forced RC gate bundle.
   request, not the approval. The real run takes the `expected_sha` the dry run's summary prints, so
   it cuts only the approved commit. No agent dispatches `dry_run=false` on its own.
 
-## Colors
+## Design: Hex
+
+SilkCircuit colors as flat, solid blocks: wide Saira type, square edges, hexagons, 4px gaps instead
+of borders, and lowercase headings with real names in their real casing. Magenta means one thing:
+selected, or the action you are about to take.
 
 ```css
---sc-purple: #e135ff; /* Primary, importance */
---sc-cyan: #80ffea; /* Interactions */
---sc-coral: #ff6ac1; /* Secondary, data */
---sc-yellow: #f1fa8c; /* Warnings */
---sc-green: #50fa7b; /* Success */
---sc-red: #ff6363; /* Errors */
+--color-fill-magenta: #e135ff; /* selected, your action */
+--color-fill-cyan: #80ffea; /* projects, decisions, live */
+--color-fill-coral: #ff6ac1; /* rules, gotchas */
+--color-fill-yellow: #f1fa8c; /* tasks, warnings */
+--color-fill-green: #50fa7b; /* done, sources */
+--color-fill-red: #ff6363; /* blocked, errors */
 ```
 
-Use these hex values where CSS variables can't be read: terminal output, email and the graph canvas.
-The web app has OKLCH tokens with the same names. See
-[`apps/web/DESIGN_SYSTEM.md`](apps/web/DESIGN_SYSTEM.md).
+Those are solid blocks, always with near-black text on them. Text and icons use the `sc-*` tokens,
+which each theme (Neon, Dawn) tunes for its own background. Read
+[`apps/web/DESIGN_SYSTEM.md`](apps/web/DESIGN_SYSTEM.md) before building any screen.
+
+The logo files are in `docs/public/brand/`. The tagline is "collective intelligence", and
+[`MARKETING_POSITIONING.md`](docs/architecture/MARKETING_POSITIONING.md) says where it goes.

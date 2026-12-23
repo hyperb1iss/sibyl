@@ -1,89 +1,63 @@
 'use client';
 
-import { Button } from '@/components/ui';
-import { ClipboardCheck, Code, LightBulb, Page } from '@/components/ui/icons';
+import { ENTRY_BUTTON, EntryHeading } from '@/components/entry/entry-parts';
 
 interface WelcomeStepProps {
   onNext: () => void;
+  needsKeys: boolean;
   /** Model providers the server already configured, so no keys are needed. */
   configuredProviders?: string[];
 }
 
-export function WelcomeStep({ onNext, configuredProviders = [] }: WelcomeStepProps) {
+const KEYS = { title: 'add your model keys', fill: 'bg-fill-amber' };
+const REST = [
+  { title: 'make your account', fill: 'bg-fill-coral' },
+  { title: 'connect your tools', fill: 'bg-fill-cyan' },
+];
+
+export function WelcomeStep({ onNext, needsKeys, configuredProviders = [] }: WelcomeStepProps) {
+  const steps = needsKeys ? [KEYS, ...REST] : REST;
   return (
-    <div className="p-8">
-      {/* Icon */}
-      <div className="w-16 h-16 mx-auto mb-6 rounded-xl bg-gradient-to-br from-sc-purple/20 to-sc-cyan/20 flex items-center justify-center">
-        <LightBulb width={32} height={32} className="text-sc-purple" />
-      </div>
-
-      {/* Content */}
-      <div className="text-center mb-8">
-        <h2 className="text-2xl font-semibold text-sc-fg-primary mb-3">Welcome to Sibyl</h2>
-        <p className="text-sc-fg-muted leading-relaxed max-w-md mx-auto">
-          Sibyl is a memory system for you and your AI agents. Knowledge, context, and tasks that
-          persist across every session.
-        </p>
-      </div>
-
-      {/* Features */}
-      <div className="grid gap-4 mb-8">
-        <Feature
-          icon={<Page aria-hidden="true" width={20} height={20} />}
-          title="Knowledge Graph"
-          description="Capture patterns, decisions, and learnings in a persistent knowledge base"
-        />
-        <Feature
-          icon={<ClipboardCheck aria-hidden="true" width={20} height={20} />}
-          title="Task Tracking"
-          description="Manage development tasks with full lifecycle tracking and learnings capture"
-        />
-        <Feature
-          icon={<Code aria-hidden="true" width={20} height={20} />}
-          title="Works With Any Agent"
-          description="Claude Code, Codex, and any other coding agent connect with one command"
-        />
-      </div>
-
+    <>
+      <EntryHeading lead="This server is new. Set it up once and everything your team and its agents learn lands in one shared memory.">
+        you're first.
+      </EntryHeading>
+      <ol className="mb-9 flex flex-col gap-1">
+        {steps.map((step, index) => (
+          <li key={step.title} className="flex items-stretch bg-sc-bg-elevated">
+            <span
+              aria-hidden="true"
+              className={`flex w-18 shrink-0 items-center justify-center text-4xl font-extrabold font-widest text-fill-ink ${step.fill}`}
+            >
+              {index + 1}
+            </span>
+            <span className="px-6 py-5 text-2xl font-bold font-wide">{step.title}</span>
+          </li>
+        ))}
+      </ol>
       {configuredProviders.length > 0 && (
-        <p className="mb-6 text-center text-sm text-sc-fg-muted">
-          Models are configured on the server:{' '}
-          <span className="text-sc-green">{configuredProviders.join(', ')}</span>
+        <p className="mb-9 text-lg text-sc-fg-muted">
+          Models are ready through{' '}
+          <span className="font-semibold text-sc-fg-primary">
+            {configuredProviders.map(providerName).join(', ')}
+          </span>
+          , so there are no keys to add.
         </p>
       )}
-
-      {/* CTA */}
-      <Button
-        type="button"
-        variant="primary"
-        size="lg"
-        onClick={onNext}
-        className="w-full focus-visible:ring-offset-sc-bg-elevated"
-      >
-        Let's Get Started
-      </Button>
-    </div>
+      <button type="button" onClick={onNext} className={ENTRY_BUTTON}>
+        get started
+      </button>
+    </>
   );
 }
 
-function Feature({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="flex gap-4 p-4 rounded-xl bg-sc-bg-highlight border border-sc-fg-subtle/10">
-      <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-sc-purple/10 flex items-center justify-center text-sc-purple">
-        {icon}
-      </div>
-      <div>
-        <h3 className="font-medium text-sc-fg-primary mb-0.5">{title}</h3>
-        <p className="text-sm text-sc-fg-muted">{description}</p>
-      </div>
-    </div>
-  );
+const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: 'Anthropic',
+  bedrock: 'Amazon Bedrock',
+  gemini: 'Gemini',
+  openai: 'OpenAI',
+};
+
+function providerName(provider: string): string {
+  return PROVIDER_NAMES[provider] ?? provider;
 }

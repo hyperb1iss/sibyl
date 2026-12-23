@@ -15,7 +15,7 @@ const AccordionItem = forwardRef<
   <AccordionPrimitive.Item
     ref={ref}
     className={`
-      border-b border-sc-fg-subtle/20
+      border-b-4 border-sc-bg-dark
       last:border-b-0
       ${className}
     `}
@@ -42,10 +42,7 @@ const AccordionTrigger = forwardRef<
         py-4 text-left text-sm font-medium
         text-sc-fg-primary
         transition-all duration-200
-        hover:text-sc-purple
-
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-
+        hover:text-sc-fg-primary
         [&[data-state=open]>svg]:rotate-180
         [&[data-state=open]>.accordion-icon]:rotate-180
 
@@ -54,7 +51,7 @@ const AccordionTrigger = forwardRef<
       {...props}
     >
       <div className="flex items-center gap-3">
-        {icon && <span className="text-sc-purple flex-shrink-0">{icon}</span>}
+        {icon && <span className="text-sc-violet flex-shrink-0">{icon}</span>}
         <span>{children}</span>
       </div>
       <NavArrowDown className="accordion-icon h-4 w-4 shrink-0 text-sc-fg-muted transition-transform duration-200" />
@@ -114,8 +111,8 @@ function AccordionCard({
     <Accordion
       {...rootProps}
       className={`
-        rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-base
-        divide-y divide-sc-fg-subtle/20
+        rounded-xl bg-sc-bg-base
+        divide-y-4 divide-sc-bg-dark
         ${className}
       `}
     >
@@ -153,10 +150,7 @@ const AccordionCardTrigger = forwardRef<
         px-6 py-4 text-left text-sm font-medium
         text-sc-fg-primary
         transition-all duration-200
-        hover:bg-sc-bg-highlight/50
-
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-inset
-
+        hover:bg-sc-bg-surface
         [&[data-state=open]>.accordion-icon]:rotate-180
 
         ${className}
@@ -164,7 +158,7 @@ const AccordionCardTrigger = forwardRef<
       {...props}
     >
       <div className="flex items-center gap-3">
-        {icon && <span className="text-sc-purple flex-shrink-0">{icon}</span>}
+        {icon && <span className="text-sc-violet flex-shrink-0">{icon}</span>}
         <span>{children}</span>
       </div>
       <NavArrowDown className="accordion-icon h-4 w-4 shrink-0 text-sc-fg-muted transition-transform duration-200" />

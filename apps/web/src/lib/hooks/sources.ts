@@ -43,17 +43,6 @@ export function useDeleteSource() {
   });
 }
 
-export function useCrawlSource() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) => sourcesApi.crawl(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.sources.all });
-    },
-  });
-}
-
 export function useSyncSource() {
   const queryClient = useQueryClient();
 

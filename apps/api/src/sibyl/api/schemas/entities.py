@@ -289,7 +289,10 @@ class RawCaptureSummary(BaseModel):
 
     id: str = Field(..., description="Raw capture ID")
     entity_id: str | None = Field(default=None, description="Created graph entity ID")
-    title: str = Field(..., description="Captured title")
+    title: str = Field(..., description="Captured title, empty once redacted")
+    content_redacted: bool = Field(
+        default=False, description="Whether a correction hid or deleted the captured words"
+    )
     entity_type: str = Field(..., description="Captured entity type")
     tags: list[str] = Field(default_factory=list, description="Captured tags")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Original request metadata")

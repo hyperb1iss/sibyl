@@ -73,7 +73,6 @@ it routes `/api/*` to the API itself. Set both variables when the API runs somew
 themes work. [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) has the tokens, the components, and the rules
 for new interface code.
 
-**Some settings pages need a server admin.** Organization owners and admins see **AI Services** in
-the menu, but only a server admin can read or change it. A field that an environment variable
-controls is disabled, because the API rejects the change with status `409` and error
-`locked_by_env`.
+**Some settings pages need a server admin.** Organization owners and admins see **AI models** in the
+menu, but only a server admin can read or change it. A field that an environment variable controls
+is disabled, because the API rejects the change with status `409` and error `locked_by_env`.

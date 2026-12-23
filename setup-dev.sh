@@ -22,16 +22,8 @@ ELECTRIC_YELLOW='\033[38;2;241;250;140m'
 SUCCESS_GREEN='\033[38;2;80;250;123m'
 ERROR_RED='\033[38;2;255;99;99m'
 DIM='\033[2m'
-ITALIC='\033[3m'
 BOLD='\033[1m'
 RESET='\033[0m'
-
-# Banner gradient (electric purple → neon cyan, sampled across the wordmark)
-GRAD_1='\033[38;2;225;53;255m'
-GRAD_2='\033[38;2;201;88;247m'
-GRAD_3='\033[38;2;176;130;241m'
-GRAD_4='\033[38;2;152;172;238m'
-GRAD_5='\033[38;2;128;255;234m'
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -130,12 +122,16 @@ check_os() {
 
 print_banner() {
     echo
-    echo -e "         ${CORAL}✦${RESET}"
-    echo -e "      ${GRAD_1}╔═╗${GRAD_2}╦${GRAD_3}╔╗ ${GRAD_4}╦ ╦${GRAD_5}╦${RESET}"
-    echo -e "      ${GRAD_1}╚═╗${GRAD_2}║${GRAD_3}╠╩╗${GRAD_4}╚╦╝${GRAD_5}║${RESET}"
-    echo -e "      ${GRAD_1}╚═╝${GRAD_2}╩${GRAD_3}╚═╝ ${GRAD_4}╩ ${GRAD_5}╩═╝${RESET}"
-    echo -e "      ${DIM}${ELECTRIC_PURPLE}─────────────────${RESET}"
-    echo -e "      ${DIM}${ITALIC}${NEON_CYAN}collective intelligence runtime${RESET}"
+    echo -e "     ${ELECTRIC_PURPLE}▄▄███▄▄     ${RESET}███  ███                       ███"
+    echo -e "  ▄▄${ELECTRIC_PURPLE}█████████▄▄       ${RESET}███                       ███"
+    echo -e "  █████▄▄  ${ELECTRIC_PURPLE}▀███  ${RESET}███  ████████▄▄   ███     ███  ███"
+    echo -e "    ▀▀█████▄▄    ███  ███▀   ▀███  ███     ███  ███"
+    echo -e "  ${NEON_CYAN}███▄  ${RESET}▀▀█████  ███  ███     ███  ███     ███  ███"
+    echo -e "  ${NEON_CYAN}▀▀█████████${RESET}▀▀  ███  ███▄   ▄███  ███▄    ███  ███"
+    echo -e "     ${NEON_CYAN}▀▀███▀▀     ${RESET}███   ▀▀█████▀▀    ▀▀████████  ███"
+    echo -e "                                          ▄███"
+    echo -e "                                     ███████▀▀"
+    echo "  collective intelligence"
     echo
 }
 

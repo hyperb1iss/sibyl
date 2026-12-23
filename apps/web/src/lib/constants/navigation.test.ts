@@ -1,28 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
-import { NAVIGATION, NAVIGATION_SECTIONS, ROUTE_CONFIG, withProjectsContext } from './navigation';
+import {
+  isInArea,
+  NAVIGATION,
+  NAVIGATION_AREAS,
+  ROUTE_CONFIG,
+  tabsFor,
+  withProjectsContext,
+} from './navigation';
+
+const areaFor = (pathname: string) =>
+  NAVIGATION_AREAS.filter(area => isInArea(pathname, area)).map(area => area.id);
 
 describe('navigation constants', () => {
-  it('derives dashboard navigation from the shared route config', () => {
-    expect(ROUTE_CONFIG[''].label).toBe('Home');
-    expect(NAVIGATION[0]).toMatchObject({ name: 'Dashboard', href: '/' });
+  it('keeps every page reachable from the command palette', () => {
+    const hrefs = NAVIGATION.map(item => item.href);
+    for (const href of ['/', '/epics', '/entities', '/memory', '/net', '/search', '/settings']) {
+      expect(hrefs).toContain(href);
+    }
   });
 
-  it('keeps epics in the shared navigation list', () => {
-    expect(NAVIGATION.map(item => item.href)).toContain('/epics');
-  });
-
-  it('keeps the legacy archive path as a hidden memory captures redirect', () => {
-    expect(ROUTE_CONFIG.archive).toMatchObject({
-      label: 'Memory Captures',
-      href: '/archive',
-    });
+  it('keeps the legacy archive path out of navigation', () => {
+    expect(ROUTE_CONFIG.archive).toMatchObject({ label: 'Memory Captures', href: '/archive' });
     expect(NAVIGATION.map(item => item.href)).not.toContain('/archive');
-  });
-
-  it('surfaces the memory workspace in shared navigation', () => {
-    expect(ROUTE_CONFIG.memory.label).toBe('Memory');
-    expect(NAVIGATION.map(item => item.href)).toContain('/memory');
   });
 
   it('does not expose a dead top-level documents route', () => {
@@ -45,43 +45,43 @@ describe('navigation constants', () => {
   });
 });
 
-describe('navigation sections', () => {
-  it('groups navigation into overview, work, memory, explore, and system', () => {
-    expect(NAVIGATION_SECTIONS.map(section => section.id)).toEqual([
-      'overview',
-      'work',
+describe('navigation areas', () => {
+  it('lists seven places, home first', () => {
+    expect(NAVIGATION_AREAS.map(area => area.id)).toEqual([
+      'home',
+      'tasks',
       'memory',
-      'explore',
-      'system',
+      'projects',
+      'graph',
+      'team',
+      'sources',
     ]);
-    expect(NAVIGATION_SECTIONS.find(s => s.id === 'overview')?.items.map(i => i.href)).toEqual([
-      '/',
-      '/team',
-      '/net',
-    ]);
-    expect(NAVIGATION_SECTIONS.find(s => s.id === 'work')?.items.map(i => i.href)).toEqual([
-      '/projects',
-      '/epics',
-      '/tasks',
-    ]);
-    expect(NAVIGATION_SECTIONS.find(s => s.id === 'memory')?.items.map(i => i.href)).toEqual([
+  });
+
+  it('puts every page in exactly one area, detail pages included', () => {
+    expect(areaFor('/')).toEqual(['home']);
+    expect(areaFor('/tasks/task_1')).toEqual(['tasks']);
+    expect(areaFor('/entities/ent_1')).toEqual(['memory']);
+    expect(areaFor('/memory/synthesize')).toEqual(['memory']);
+    expect(areaFor('/epics/epic_1')).toEqual(['projects']);
+    expect(areaFor('/net')).toEqual(['team']);
+    expect(areaFor('/sources/src_1')).toEqual(['sources']);
+    expect(areaFor('/settings/profile')).toEqual([]);
+  });
+
+  it('does not match a path that only shares a prefix', () => {
+    expect(areaFor('/teamwork')).toEqual([]);
+  });
+
+  it('shows tabs on the pages they point at and nowhere deeper', () => {
+    expect(tabsFor('/net')?.map(tab => tab.href)).toEqual(['/team', '/net', '/net/continuity']);
+    expect(tabsFor('/entities')?.map(tab => tab.href)).toEqual([
       '/memory',
-      '/sources',
       '/entities',
-      '/graph',
+      '/memory/captures',
+      '/memory/activity',
     ]);
-  });
-
-  it('surfaces settings as a system navigation item', () => {
-    expect(NAVIGATION.map(item => item.href)).toContain('/settings');
-    expect(NAVIGATION_SECTIONS.find(s => s.id === 'system')?.items).toEqual([
-      expect.objectContaining({ name: 'Settings', href: '/settings' }),
-    ]);
-  });
-
-  it('keeps every navigation item inside exactly one section', () => {
-    const sectioned = NAVIGATION_SECTIONS.flatMap(section => section.items.map(i => i.href));
-    expect([...sectioned].sort()).toEqual(NAVIGATION.map(item => item.href).sort());
-    expect(new Set(sectioned).size).toBe(sectioned.length);
+    expect(tabsFor('/entities/ent_1')).toBeUndefined();
+    expect(tabsFor('/')).toBeUndefined();
   });
 });

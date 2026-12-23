@@ -1,5 +1,5 @@
-import { MemoryCapturesSkeleton } from '@/components/suspense-boundary';
+import { CapturesSkeleton } from '@/components/memory/captures-skeleton';
 
 export default function Loading() {
-  return <MemoryCapturesSkeleton />;
+  return <CapturesSkeleton />;
 }

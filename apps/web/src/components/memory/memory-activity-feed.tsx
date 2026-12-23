@@ -1,302 +1,218 @@
 'use client';
 
 import Link from 'next/link';
-import {
-  Database,
-  Eye,
-  Key,
-  LightBulb,
-  Search,
-  Send,
-  Users,
-  WarningCircle,
-} from '@/components/ui/icons';
-import type { MemoryAuditEvent } from '@/lib/api/memory';
-import { formatDistanceToNow } from '@/lib/constants/formatting';
+import { useId, useState } from 'react';
+import { countWord } from '@/components/home/home-format';
+import { RelativeTime, SafeText } from '@/components/net/net-primitives';
+import { PersonAvatar } from '@/components/team/person-avatar';
+import { NavArrowDown } from '@/components/ui/icons';
+import type { TeamActivityPerson } from '@/lib/api/activity';
+import { activityDayKey, formatActivityDay } from '@/lib/constants/activity';
+import { getEntityLabel } from '@/lib/constants/entities';
+import { formatDateTime } from '@/lib/constants/formatting';
+import { useNow } from '@/lib/hooks/now';
+import { Facts } from './disclosure';
+import { cameFrom, readersOf } from './memory-words';
+import type { TimelineEntry, TimelineLink, TimelineTone } from './timeline';
 
-interface MemoryActivityFeedProps {
-  events: MemoryAuditEvent[];
-  title?: string;
-  emptyLabel?: string;
-}
+const PAGE = 30;
+const LINKS = 6;
 
-/**
- * Translate memory.* audit actions into short human verbs.
- * Server actions stay stable; this layer is the human-facing alias.
- */
-const ACTION_LABELS: Record<string, string> = {
-  'memory.recall': 'Memory recalled',
-  'memory.context_pack': 'Context pack built',
-  'memory.context_pack.deny': 'Context pack denied',
-  'memory.remember': 'Memory saved',
-  'memory.reflect': 'Reflection captured',
-  'memory.reflect.deny': 'Reflection denied',
-  'memory.reflect.promote': 'Reflection promoted',
-  'memory.reflect.promote.preview': 'Promotion preview',
-  'memory.reflect.dream_promote': 'Automatic promotion',
-  'memory.reflect.dream_review': 'Exception routed',
-  'memory.inspect': 'Source inspected',
-  'memory.access.preview': 'Access preview',
-  'memory.share.preview': 'Share preview',
-  'memory.correction': 'Memory corrected',
-  'memory.hide': 'Memory hidden',
-  'memory.redact': 'Memory redacted',
-  'memory.restore': 'Memory restored',
-  'memory.delete': 'Memory deleted',
-  'memory.policy_deny': 'Access denied',
-  'memory.task_learning.episode': 'Task learning saved',
-  'memory.task_learning.procedure': 'Task procedure saved',
-  'memory.task_learning.manage_denied': 'Task learning denied',
+const TONES: Record<TimelineTone, { label: string; fill: string }> = {
+  saved: { label: 'saved', fill: 'bg-fill-green text-fill-ink' },
+  read: { label: 'read', fill: 'bg-fill-slate text-fill-paper' },
+  changed: { label: 'changed', fill: 'bg-fill-yellow text-fill-ink' },
+  refused: { label: 'refused', fill: 'bg-fill-red text-fill-ink' },
 };
 
-/**
- * Translate stable policy reason codes into short human phrases.
- * Keep the underlying code for hover/title so power users can map back.
- */
-const POLICY_REASON_LABELS: Record<string, string> = {
-  private_principal_bound: 'Private to you',
-  same_scope_read_allowed: 'Same scope',
-  same_scope_write_allowed: 'Same scope · write',
-  delegated_access_verified: 'Delegated access',
-  project_access_verified: 'Project access',
-  graph_projection_allowed: 'Graph projection',
-  agent_diary_private_read_allowed: 'Agent diary',
-  org_role_owner_inherit: 'Owner inherits',
-  context_pack_rendered: 'Context pack',
-  promoted: 'Promoted',
-  promotion_preview_allowed: 'Promotion preview',
-  unverified_membership: 'Unverified membership',
-  scope_not_enabled: 'Scope not enabled',
-  share_not_enabled: 'Share not enabled',
-  missing_memory_scope: 'Missing memory scope',
-  missing_scope_key: 'Missing scope key',
-  missing_actor: 'Missing actor',
-  missing_organization: 'Missing organization',
-  missing_policy_context: 'Missing policy context',
-  organization_mismatch: 'Organization mismatch',
-  principal_mismatch: 'Principal mismatch',
-  project_mismatch: 'Project mismatch',
-  source_not_found: 'Source not found',
-  memory_source_not_found: 'Source not found',
-  candidate_not_found: 'Candidate not found',
-  candidate_archived: 'Candidate archived',
-  candidate_already_promoted: 'Already promoted',
-  auto_promote_candidate: 'Auto-promote candidate',
-  duplicate_candidate: 'Duplicate candidate',
-  stale_candidate: 'Stale candidate',
-  contradiction_candidate: 'Contradiction candidate',
-  sensitive_candidate: 'Sensitive candidate',
-  not_reflection_candidate: 'Not a reflection',
-  invalid_correction_action: 'Invalid correction',
-  scope_crossing_requires_promotion: 'Needs promotion to cross scopes',
-  promote_to_scope_must_match_broadest_input_scope: 'Promotion scope mismatch',
-  archived_project: 'Project archived',
-  disabled: 'Disabled',
-  rate_limited: 'Rate limited',
-  not_configured: 'Not configured',
-  not_owner: 'Not owner',
-  no_citable_sources: 'No citable sources',
-  no_materialized_sources: 'No sources materialized',
-  required_source_ids_not_found: 'Required sources missing',
-  missing_freshness_metadata: 'Freshness missing',
-  unresolved_claim: 'Unresolved claim',
-  duplicate_dedupe_key: 'Duplicate dedupe key',
-  user_not_found: 'User not found',
-  token_not_found: 'Token not found',
-  missing_graph_project_id: 'Missing graph project',
-};
-
-const SURFACE_LABELS: Record<string, string> = {
-  cli: 'CLI',
-  mcp: 'MCP',
-  api: 'API',
-  web: 'Web',
-  job: 'Background job',
-  prompt_hook: 'Prompt hook',
-  mcp_context: 'MCP context',
-  memory_access_preview: 'Access preview',
-  raw_recall: 'Raw recall',
-  reflection_dream_cycle: 'Dream cycle',
-  reflection_promote: 'Reflection promotion',
-};
-
-function shortId(value: string): string {
-  if (value.length <= 28) return value;
-  return `${value.slice(0, 12)}...${value.slice(-8)}`;
-}
-
-function receiptLinks(
-  ids: string[],
-  kind: 'source' | 'derived'
-): Array<{ href: string; id: string; label: string }> {
-  // Dedupe before slicing — duplicate ids are functionally redundant as
-  // receipt links and otherwise collide on the React key.
-  const seen = new Set<string>();
-  const unique: string[] = [];
-  for (const id of ids) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    unique.push(id);
-  }
-  return unique.slice(0, 2).map(id => ({
-    href:
-      kind === 'source'
-        ? `/memory/sources/${encodeURIComponent(id)}`
-        : `/entities/${encodeURIComponent(id)}`,
-    id,
-    label: shortId(id),
-  }));
-}
-
-function truncatedCount(ids: string[], truncated: number | null): number {
-  return Math.max(ids.length - 2, 0) + (truncated ?? 0);
-}
-
-function actionLabel(action: string): string {
-  if (ACTION_LABELS[action]) return ACTION_LABELS[action];
-  // Fallback: strip "memory." prefix and title-case the rest
-  return action
-    .replace(/^memory\./, '')
-    .split(/[._-]+/)
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function eventIcon(action: string) {
-  if (action.includes('recall') || action.includes('context_pack')) return Search;
-  if (action.includes('access')) return Key;
-  if (action.includes('share')) return Send;
-  if (action.includes('reflect')) return LightBulb;
-  if (action.includes('inspect')) return Eye;
-  if (action.includes('policy_deny') || action.includes('correction')) return WarningCircle;
-  if (action.includes('remember')) return Database;
-  return Users;
-}
-
-function eventTone(event: MemoryAuditEvent): string {
-  if (event.policy_allowed === false) return 'text-sc-red bg-sc-red/10 border-sc-red/25';
-  if (event.action.includes('access')) return 'text-sc-purple bg-sc-purple/10 border-sc-purple/25';
-  if (event.action.includes('recall')) return 'text-sc-cyan bg-sc-cyan/10 border-sc-cyan/25';
-  if (event.action.includes('reflect')) return 'text-sc-coral bg-sc-coral/10 border-sc-coral/25';
-  return 'text-sc-green bg-sc-green/10 border-sc-green/25';
-}
-
-function policyLabel(event: MemoryAuditEvent): { label: string; raw: string | null } {
-  const raw = event.policy_reason;
-  if (!raw) {
-    return {
-      label:
-        event.policy_allowed === true
-          ? 'allowed'
-          : event.policy_allowed === false
-            ? 'denied'
-            : 'recorded',
-      raw: null,
-    };
-  }
-  return { label: POLICY_REASON_LABELS[raw] ?? raw.replace(/_/g, ' '), raw };
-}
-
-function surfaceLabel(surface: string | null): string | null {
-  if (!surface) return null;
-  if (SURFACE_LABELS[surface]) return SURFACE_LABELS[surface];
-  return surface
-    .split(/[._-]+/)
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-export function MemoryActivityFeed({
-  events,
-  title = 'Activity Feed',
-  emptyLabel = 'No memory activity yet',
-}: MemoryActivityFeedProps) {
+function IdLinks({ links, hidden }: { links: TimelineLink[]; hidden: number | null | undefined }) {
+  if (links.length === 0) return null;
+  const more = Math.max(links.length - LINKS, 0) + (hidden ?? 0);
   return (
-    <section className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card overflow-hidden">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-2.5">
-        <h2 className="text-sm font-semibold text-sc-fg-primary">{title}</h2>
-        <span className="rounded-full bg-sc-bg-highlight px-2 py-0.5 text-[11px] font-medium text-sc-fg-muted">
-          {events.length}
-        </span>
-      </div>
-      <div className="divide-y divide-sc-fg-subtle/10">
-        {events.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-sc-fg-muted">{emptyLabel}</p>
-        ) : (
-          events.map(event => {
-            const Icon = eventIcon(event.action);
-            const policy = policyLabel(event);
-            const surface = surfaceLabel(event.source_surface);
-            return (
-              <article
-                key={event.id}
-                className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 px-4 py-2.5"
-              >
-                <span
-                  className={`mt-0.5 flex h-7 w-7 items-center justify-center rounded-lg border ${eventTone(event)}`}
-                  title={event.action}
-                >
-                  <Icon width={13} height={13} />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <p className="truncate text-sm font-medium text-sc-fg-primary">
-                      {actionLabel(event.action)}
-                    </p>
-                    <span
-                      className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-[10px] text-sc-fg-muted"
-                      title={policy.raw ?? undefined}
-                    >
-                      {policy.label}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-sc-fg-subtle">
-                    {event.memory_scope && <span>{event.memory_scope}</span>}
-                    {surface && <span>{surface}</span>}
-                    {event.created_at && <span>{formatDistanceToNow(event.created_at)}</span>}
-                  </div>
-                  {(event.source_ids.length > 0 || event.derived_ids.length > 0) && (
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                      {receiptLinks(event.source_ids, 'source').map(link => (
-                        <Link
-                          key={`source-${link.id}`}
-                          href={link.href}
-                          className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 text-sc-cyan transition-colors hover:border-sc-cyan/40 hover:bg-sc-cyan/15"
-                          title={link.id}
-                        >
-                          source:{link.label}
-                        </Link>
-                      ))}
-                      {truncatedCount(event.source_ids, event.source_ids_truncated) > 0 && (
-                        <span className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-sc-fg-subtle">
-                          +{truncatedCount(event.source_ids, event.source_ids_truncated)} sources
-                        </span>
-                      )}
-                      {receiptLinks(event.derived_ids, 'derived').map(link => (
-                        <Link
-                          key={`derived-${link.id}`}
-                          href={link.href}
-                          className="rounded border border-sc-purple/20 bg-sc-purple/10 px-1.5 py-0.5 text-sc-purple transition-colors hover:border-sc-purple/40 hover:bg-sc-purple/15"
-                          title={link.id}
-                        >
-                          entity:{link.label}
-                        </Link>
-                      ))}
-                      {truncatedCount(event.derived_ids, event.derived_ids_truncated) > 0 && (
-                        <span className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-sc-fg-subtle">
-                          +{truncatedCount(event.derived_ids, event.derived_ids_truncated)} entities
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })
+    <span className="flex flex-col items-start gap-1">
+      {links.slice(0, LINKS).map(link => (
+        <Link
+          key={link.id}
+          href={link.href}
+          className="font-mono text-sm underline underline-offset-4 [overflow-wrap:anywhere] hover:text-sc-fg-primary"
+        >
+          {link.id}
+        </Link>
+      ))}
+      {more > 0 && <span>and {more.toLocaleString('en-US')} more</span>}
+    </span>
+  );
+}
+
+function Row({ entry, person }: { entry: TimelineEntry; person: TeamActivityPerson | undefined }) {
+  const detailsId = useId();
+  const [open, setOpen] = useState(false);
+  const { event, subject } = entry;
+  const tone = TONES[entry.tone];
+  const name = entry.automatic ? 'Sibyl' : (person?.name ?? 'Someone');
+  const kind =
+    subject?.named && entry.tone === 'saved' && entry.kind && entry.kind !== 'raw_memory'
+      ? `the ${getEntityLabel(entry.kind)} `
+      : '';
+
+  return (
+    <li className="flex flex-col bg-sc-bg-elevated sm:flex-row">
+      <span
+        className={`shrink-0 px-5.5 py-1.5 text-lg font-bold font-wide sm:w-30 sm:px-4.5 sm:py-5 ${tone.fill}`}
+      >
+        {tone.label}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-4 py-4 pr-2 pl-5.5">
+          <PersonAvatar
+            name={name}
+            seed={entry.userId ?? name}
+            avatarUrl={entry.automatic ? null : person?.avatar_url}
+            muted={entry.automatic}
+            className="mt-0.5"
+          />
+          <p className="min-w-0 flex-1 pt-1 text-lg leading-snug text-sc-fg-muted [overflow-wrap:anywhere]">
+            <span className="font-semibold text-sc-fg-primary">
+              {name}
+              {entry.agent && !entry.automatic && (
+                <>
+                  {"'s "}
+                  <SafeText text={entry.agent} />
+                </>
+              )}
+            </span>{' '}
+            {entry.before}
+            {subject && (
+              <>
+                {' '}
+                {kind}
+                {subject.href ? (
+                  <Link
+                    href={subject.href}
+                    className="font-semibold text-sc-fg-primary underline decoration-sc-fg-subtle underline-offset-4 hover:decoration-current"
+                  >
+                    {subject.words}
+                  </Link>
+                ) : (
+                  subject.words
+                )}
+              </>
+            )}
+            {entry.after && ` ${entry.after}`}
+            {entry.times > 1 &&
+              `, ${entry.times === 2 ? 'twice' : `${countWord(entry.times)} times`}`}
+            {entry.at && (
+              <>
+                , <RelativeTime iso={entry.at} />
+              </>
+            )}
+          </p>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            aria-label={`Details: ${name} ${entry.before} ${subject?.words ?? ''}`.trim()}
+            onClick={() => setOpen(value => !value)}
+            className="flex size-11 shrink-0 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
+          >
+            <NavArrowDown aria-hidden="true" className={`size-5 ${open ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+        {open && (
+          <div id={detailsId} className="px-5.5 pt-1 pb-6">
+            <Facts
+              rows={[
+                { label: 'when', value: entry.at && formatDateTime(entry.at) },
+                { label: 'who can read it', value: readersOf(entry.scope) },
+                { label: 'scope key', value: event?.scope_key, mono: true },
+                { label: 'recorded as', value: event?.action, mono: true },
+                {
+                  label: event?.policy_allowed === false ? 'refused because' : 'allowed because',
+                  value: event?.policy_reason?.replace(/_/g, ' ').replace(/,\s*/g, ', '),
+                },
+                {
+                  label: 'came through',
+                  value: event?.source_surface && cameFrom(event.source_surface),
+                },
+                { label: 'user ID', value: entry.userId, mono: true },
+                {
+                  label: 'from',
+                  value: entry.from.length > 0 && (
+                    <IdLinks links={entry.from} hidden={event?.source_ids_truncated} />
+                  ),
+                },
+                {
+                  label: 'made',
+                  value: entry.made.length > 0 && (
+                    <IdLinks links={entry.made} hidden={event?.derived_ids_truncated} />
+                  ),
+                },
+              ]}
+            />
+          </div>
         )}
       </div>
-    </section>
+    </li>
+  );
+}
+
+function byDay(
+  entries: TimelineEntry[]
+): { key: string; iso: string | null; entries: TimelineEntry[] }[] {
+  const days: { key: string; iso: string | null; entries: TimelineEntry[] }[] = [];
+  for (const entry of entries) {
+    const key = entry.at ? activityDayKey(entry.at) : '';
+    const last = days.at(-1);
+    if (last?.key === key) last.entries.push(entry);
+    else days.push({ key, iso: entry.at, entries: [entry] });
+  }
+  return days;
+}
+
+/** What happened to memory, newest first, one plain sentence each. */
+export function MemoryActivityFeed({
+  entries,
+  people,
+  emptyLabel = 'Nothing has happened here yet.',
+}: {
+  entries: TimelineEntry[];
+  people: Map<string, TeamActivityPerson>;
+  emptyLabel?: string;
+}) {
+  const now = useNow();
+  const [shown, setShown] = useState(PAGE);
+
+  if (entries.length === 0) {
+    return <p className="bg-sc-bg-elevated px-5.5 py-8 text-lg text-sc-fg-muted">{emptyLabel}</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-8">
+      {byDay(entries.slice(0, shown)).map(day => (
+        <section key={day.key} aria-label={day.iso ? formatActivityDay(day.iso, now) : 'Undated'}>
+          <h3 className="mb-3 text-xl font-bold font-wide lowercase">
+            {day.iso ? formatActivityDay(day.iso, now) : 'no date'}
+          </h3>
+          <ul className="flex flex-col gap-1">
+            {day.entries.map(entry => (
+              <Row
+                key={entry.id}
+                entry={entry}
+                person={entry.userId ? people.get(entry.userId) : undefined}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {entries.length > shown && (
+        <button
+          type="button"
+          onClick={() => setShown(count => count + PAGE)}
+          className="-mt-7 min-h-14 bg-sc-bg-elevated px-5.5 text-left text-lg font-semibold transition-colors duration-100 hover:bg-sc-bg-surface"
+        >
+          show older
+        </button>
+      )}
+    </div>
   );
 }

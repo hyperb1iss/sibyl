@@ -52,4 +52,35 @@ describe('UserMenu', () => {
     expect(screen.getByRole('button', { name: 'Open user menu' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
   });
+
+  it('says when a choice leads away, so the menu over a phone can close', async () => {
+    const switchTo = vi.fn().mockResolvedValue(undefined);
+    hooks.useSwitchOrg.mockReturnValue({ mutateAsync: switchTo, isPending: false });
+    hooks.useOrgs.mockReturnValue({
+      data: {
+        orgs: [
+          { slug: 'acme', name: 'Acme' },
+          { slug: 'home', name: 'Home' },
+        ],
+      },
+    });
+    hooks.useMe.mockReturnValue({
+      data: {
+        user: { id: 'user_1', name: 'Ada', email: 'ada@example.com', avatar_url: null },
+        organization: { slug: 'acme', name: 'Acme' },
+      },
+      isLoading: false,
+    });
+    const onNavigate = vi.fn();
+    const { user } = render(<UserMenu onNavigate={onNavigate} />);
+
+    await user.click(screen.getByRole('button', { name: 'Open user menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Your profile' }));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Open user menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Home' }));
+    expect(switchTo).toHaveBeenCalledWith('home');
+    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalledTimes(2));
+  });
 });

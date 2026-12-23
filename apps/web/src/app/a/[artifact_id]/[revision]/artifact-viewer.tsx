@@ -4,17 +4,6 @@ import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ErrorState } from '@/components/ui/empty-state';
-import {
-  BarChart3,
-  Code,
-  Eye,
-  GitBranch,
-  Link,
-  RefreshCw,
-  User,
-  Users,
-} from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { type ArtifactRevision, isVisibleTo } from '@/lib/api/artifacts';
@@ -22,7 +11,7 @@ import type { AuthMeResponse } from '@/lib/api/auth';
 import { useArtifact } from '@/lib/hooks/artifacts';
 import { useMe } from '@/lib/hooks/auth';
 import { ArtifactComparison } from './artifact-comparison';
-import { ArtifactReport, headingSelector, readDocument } from './artifact-report';
+import { ArtifactReport, Choose, headingSelector, readDocument } from './artifact-report';
 
 interface ViewerProps {
   artifactId: string;
@@ -31,23 +20,25 @@ interface ViewerProps {
 
 function Loading() {
   return (
-    <output className="block py-16 text-center text-sc-fg-muted" aria-busy="true">
-      Loading artifact...
+    <output className="block animate-pulse pt-8" aria-busy="true">
+      <span className="sr-only">Loading artifact...</span>
+      <span className="block h-14 w-3/4 bg-sc-bg-elevated" />
+      <span className="mt-20 block h-[60vh] bg-sc-bg-elevated" />
     </output>
   );
 }
 
 function Unavailable({ retry }: { retry: () => void }) {
   return (
-    <ErrorState
-      title="Artifact unavailable"
-      message="Check the link and make sure you're signed in to the right organization."
-      action={
-        <Button variant="secondary" onClick={retry} icon={<RefreshCw width={16} height={16} />}>
-          Try again
-        </Button>
-      }
-    />
+    <div className="pt-8">
+      <h1 className="text-display lowercase">Artifact unavailable</h1>
+      <p className="mt-6 mb-8 max-w-xl text-xl text-sc-fg-muted">
+        Check the link, and that you're signed in to the organization it belongs to.
+      </p>
+      <Button size="lg" className="lowercase" onClick={retry}>
+        Try again
+      </Button>
+    </div>
   );
 }
 
@@ -81,7 +72,7 @@ function Snapshot({ artifactId, revision, me }: ViewerProps & { me: AuthMeRespon
   const artifact = snapshot.data;
   const isPrivate = artifact.visibility === 'private';
   const action = isPrivate ? 'Share with organization' : 'Make private';
-  const Audience = isPrivate ? User : Users;
+  const organization = me.organization?.name ?? 'your organization';
 
   async function copyLink() {
     try {
@@ -93,32 +84,30 @@ function Snapshot({ artifactId, revision, me }: ViewerProps & { me: AuthMeRespon
   }
 
   return (
-    <article className="py-6 sm:py-8">
-      <header className="mb-4 grid items-center gap-3 sm:grid-cols-[1fr_auto]">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm sm:col-span-full">
-          <span className="font-mono text-sc-cyan">Revision {revision}</span>
-          <span className="inline-flex items-center gap-1.5 text-sc-fg-secondary">
-            <Audience width={16} height={16} />
-            {isPrivate ? 'Private' : 'Organization'}
-          </span>
-        </div>
-        <h1 className="text-2xl font-bold wrap-anywhere text-sc-fg-primary sm:text-3xl">
+    <article className="pt-8">
+      <header className="mb-10">
+        <h1
+          className={`max-w-[18em] leading-none wrap-anywhere ${
+            artifact.title.length > 70
+              ? 'text-[clamp(1.875rem,3.4vw,2.75rem)]'
+              : 'text-[clamp(2.375rem,5vw,4rem)]'
+          }`}
+        >
           {artifact.title}
         </h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            className="min-h-11"
-            onClick={copyLink}
-            icon={<Link width={16} height={16} className="text-sc-cyan" />}
-          >
+        <p className="mt-5 text-xl text-sc-fg-muted">
+          {isPrivate ? 'Only you can read this.' : `Everyone in ${organization} can read this.`}
+          {revision > 1 && ` Revision ${revision}.`}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-1">
+          <Button variant="secondary" className="lowercase" onClick={copyLink}>
             Copy link
           </Button>
           {artifact.author_id === me.user.id && (
             <>
               <Button
-                variant="ghost"
-                className="min-h-11"
+                variant="secondary"
+                className="lowercase"
                 onClick={() => setConfirming(true)}
                 loading={visibility.isPending}
               >
@@ -130,7 +119,7 @@ function Snapshot({ artifactId, revision, me }: ViewerProps & { me: AuthMeRespon
                 title={`${action}?`}
                 description={
                   isPrivate
-                    ? `Anyone in ${me.organization?.name ?? 'your organization'} with the link will be able to read revision ${revision}.`
+                    ? `Anyone in ${organization} with the link will be able to read revision ${revision}.`
                     : `Only you will be able to read revision ${revision}.`
                 }
                 confirmLabel={action}
@@ -158,34 +147,33 @@ function ArtifactTabs({ artifact, me }: { artifact: ArtifactRevision; me: AuthMe
   }, []);
   const tables = document?.tables ?? [];
   const headings = document?.headings ?? [];
-  const tabClass =
-    'min-h-11 max-sm:flex-1 max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:text-xs whitespace-nowrap';
+  const tabClass = 'shrink-0 text-lg lowercase -outline-offset-3';
 
   return (
     <Tabs defaultValue="preview">
-      <TabsList aria-label="View as" fullWidth>
+      <TabsList aria-label="View as" className="max-w-full overflow-x-auto max-sm:gap-5!">
         <TabsTrigger value="preview" className={tabClass}>
-          <Eye width={16} height={16} /> Preview
+          Preview
         </TabsTrigger>
         {tables.length > 0 && (
           <TabsTrigger value="data" className={tabClass}>
-            <BarChart3 width={16} height={16} /> Data
+            Data
           </TabsTrigger>
         )}
         <TabsTrigger value="text" className={tabClass}>
-          <Code width={16} height={16} /> Plain text
+          Plain text
         </TabsTrigger>
         {artifact.revision > 1 && (
           <TabsTrigger value="compare" className={tabClass}>
-            <GitBranch width={16} height={16} /> Compare
+            Compare
           </TabsTrigger>
         )}
       </TabsList>
       <TabsContent value="preview">
         {headings.length > 1 && (
-          <select
+          <Choose
             aria-label="Jump to section"
-            className="mb-3 max-w-full rounded-md bg-sc-bg-elevated p-2 text-sm text-sc-cyan"
+            className="mb-1 w-full"
             value=""
             onChange={event => {
               const sections = preview.current?.querySelectorAll<HTMLElement>(headingSelector);
@@ -204,10 +192,13 @@ function ArtifactTabs({ artifact, me }: { artifact: ArtifactRevision; me: AuthMe
                 {heading}
               </option>
             ))}
-          </select>
+          </Choose>
         )}
-        <div ref={indexPreview}>
-          <Markdown restricted content={artifact.content} className="wrap-anywhere pt-2" />
+        <div
+          ref={indexPreview}
+          className="bg-sc-bg-elevated px-[clamp(1.25rem,6vw,4.5rem)] py-[clamp(1.75rem,5vw,4rem)] text-lg leading-relaxed"
+        >
+          <Markdown restricted content={artifact.content} className="max-w-[42em] wrap-anywhere" />
         </div>
       </TabsContent>
       {tables.length > 0 && (
@@ -216,7 +207,7 @@ function ArtifactTabs({ artifact, me }: { artifact: ArtifactRevision; me: AuthMe
         </TabsContent>
       )}
       <TabsContent value="text">
-        <pre className="pt-2 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-sc-fg-secondary">
+        <pre className="bg-sc-bg-elevated p-[clamp(1.25rem,3vw,2.5rem)] font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
           {artifact.content}
         </pre>
       </TabsContent>

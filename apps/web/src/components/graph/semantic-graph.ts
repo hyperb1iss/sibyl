@@ -1,6 +1,7 @@
-import type { HierarchicalCluster, HierarchicalGraphResponse } from '@/lib/api';
-import { getEntityColor } from '@/lib/constants/entities';
+import type { HierarchicalGraphResponse } from '@/lib/api';
+import { getEntityHex } from '@/lib/constants/entities';
 import type { GraphData, GraphLink, GraphNode } from './graph-types';
+import { buildHoneycomb } from './honeycomb';
 import { clusterRadius, memberSeedPosition } from './semantic-zoom';
 
 /**
@@ -17,7 +18,7 @@ import { clusterRadius, memberSeedPosition } from './semantic-zoom';
  * tail of small communities has no bubble of its own, so each tail cluster
  * is attached to the domain its members link to most and opens along with
  * it; a tail cluster linked to no domain at all belongs to a synthetic
- * "Loose ends" bubble, so nothing in the response is unreachable by zoom.
+ * "loose ends" bubble, so nothing in the response is unreachable by zoom.
  *
  * Node objects are reused across rebuilds through a cache. d3-force writes
  * position and velocity onto the objects it is given, so handing back the
@@ -29,7 +30,7 @@ type ResponseNode = HierarchicalGraphResponse['nodes'][number];
 
 export const LOOSE_CLUSTER_ID = '__loose';
 export const LOOSE_NODE_ID = 'cluster:__loose';
-export const LOOSE_LABEL = 'Loose ends';
+export const LOOSE_LABEL = 'loose ends';
 
 export interface HierarchySource {
   overview: HierarchicalGraphResponse | undefined;
@@ -55,11 +56,40 @@ export interface SemanticCluster {
 
 const EMPTY: GraphData = { nodes: [], links: [], maxDegree: 1, matchCount: 0 };
 
-function matchesSearch(node: { id: string; label?: string; name?: string }, term: string): boolean {
-  if (!term) return false;
+function matchesSearch(node: ResponseNode, term: string): boolean {
   const needle = term.toLowerCase();
   const name = (node.label || node.name || '').toLowerCase();
-  return name.includes(needle) || node.id.toLowerCase().includes(needle);
+  return name.includes(needle) || node.id.toLowerCase() === needle;
+}
+
+/** What the reader is looking for. Everything else on the map goes quiet. */
+export interface GraphQuery {
+  term: string;
+  /** Kinds to keep, or none for all of them. */
+  types: readonly string[];
+}
+
+function matchesQuery(node: ResponseNode, { term, types }: GraphQuery): boolean {
+  if (types.length > 0 && !types.includes(node.type)) return false;
+  return term ? matchesSearch(node, term) : types.length > 0;
+}
+
+/** Ids of every match, best connected first. */
+export function findMatches(
+  detail: HierarchicalGraphResponse | undefined,
+  query: GraphQuery
+): string[] {
+  const matches = (detail?.nodes ?? []).filter(node => matchesQuery(node, query));
+  const degree = new Map(matches.map(node => [node.id, 0]));
+  for (const edge of detail?.edges ?? []) {
+    for (const id of [edge.source, edge.target]) {
+      const count = degree.get(id);
+      if (count !== undefined) degree.set(id, count + 1);
+    }
+  }
+  return matches
+    .map(node => node.id)
+    .sort((a, b) => (degree.get(b) ?? 0) - (degree.get(a) ?? 0) || a.localeCompare(b));
 }
 
 function looseBubble(memberCount: number): ResponseNode {
@@ -76,9 +106,28 @@ function looseBubble(memberCount: number): ResponseNode {
   };
 }
 
+/** The best connected projects of each cluster, which is what people would call it. */
+function projectNames(detail: HierarchySource['detail']): Map<string, string> {
+  const projects = (detail?.nodes ?? []).filter(node => node.type === 'project');
+  const degree = new Map(projects.map(node => [node.id, 0]));
+  for (const { source, target } of detail?.edges ?? []) {
+    for (const id of [source, target]) {
+      const count = degree.get(id);
+      if (count !== undefined) degree.set(id, count + 1);
+    }
+  }
+  const names = new Map<string, string[]>();
+  for (const node of projects.sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))) {
+    const named = names.get(node.cluster_id) ?? [];
+    if (named.length < 2) names.set(node.cluster_id, [...named, node.label || node.name]);
+  }
+  return new Map([...names].map(([id, named]) => [id, named.join(' and ')]));
+}
+
 /** Every cluster the canvas can show, bubbles first. */
 export function collectClusters(source: HierarchySource): SemanticCluster[] {
   const members = source.detail?.nodes ?? [];
+  const names = projectNames(source.detail);
   const loaded = new Map<string, number>();
   const clusterOf = new Map<string, string>();
   for (const node of members) {
@@ -99,7 +148,7 @@ export function collectClusters(source: HierarchySource): SemanticCluster[] {
     clusters.push({
       id,
       memberCount: node.member_count || loaded.get(id) || 1,
-      label: node.label || node.name || id,
+      label: names.get(id) || node.label || node.name || id,
       loadedMembers: loaded.get(id) ?? 0,
       hasBubble: true,
       nodeId: node.id,
@@ -168,33 +217,38 @@ interface BuildArgs {
   expanded: ReadonlySet<string>;
   /** Open clusters also showing the tail communities attached to them. */
   satellites: ReadonlySet<string>;
-  clusterColorMap: Map<string, string>;
-  searchTerm: string;
+  query: GraphQuery;
   /** Reused across rebuilds so d3 keeps positions for nodes that did not change level. */
   nodeCache: Map<string, GraphNode>;
 }
 
-/**
- * Detail clusters often arrive without a label, and the legend would then
- * invent one from member names that disagrees with the domain map. Give each
- * unlabeled cluster the name its bubble and in-canvas label already use.
- */
-export function withDomainLabels(
-  clusters: HierarchicalCluster[],
-  semanticClusters: SemanticCluster[]
-): HierarchicalCluster[] {
-  // Only bubbles carry a domain-map name. Tail clusters fall back to their
-  // id, which must not replace the legend's member-name fallback.
-  const domainLabels = new Map(
-    semanticClusters
-      .filter(cluster => cluster.hasBubble)
-      .map(cluster => [cluster.id, cluster.label])
-  );
-  return clusters.map(cluster => {
-    if (cluster.label) return cluster;
-    const label = domainLabels.get(cluster.id);
-    return label ? { ...cluster, label } : cluster;
-  });
+/** How many of each kind every bubble stands for, the communities it hosts aside. */
+function kindsByBubble(
+  { overview, detail }: HierarchySource,
+  hostOf: ReadonlyMap<string, string>
+): Map<string, Record<string, number>> {
+  const kinds = new Map<string, Record<string, number>>();
+  for (const cluster of [...(detail?.clusters ?? []), ...(overview?.clusters ?? [])]) {
+    if (cluster.type_distribution) kinds.set(cluster.id, cluster.type_distribution);
+  }
+  const counted = new Map<string, Record<string, number>>();
+  for (const node of detail?.nodes ?? []) {
+    const id =
+      hostOf.get(node.cluster_id) === LOOSE_CLUSTER_ID ? LOOSE_CLUSTER_ID : node.cluster_id;
+    if (!id || kinds.has(id)) continue;
+    const counts = counted.get(id) ?? {};
+    counts[node.type] = (counts[node.type] ?? 0) + 1;
+    counted.set(id, counts);
+  }
+  return new Map([...counted, ...kinds]);
+}
+
+/** Corner radius of a memory, in graph units: the better connected, the bigger. */
+function nodeRadius(degree: number, maxDegree: number, isProject: boolean): number {
+  const share = degree / Math.max(maxDegree, 1);
+  const log = degree > 0 ? Math.log2(degree + 1) / Math.log2(maxDegree + 1) : 0;
+  const scale = (Math.sqrt(share) + log) / 2;
+  return isProject ? 14 + scale * 10 : 6 + scale * 11;
 }
 
 export function buildSemanticGraphData({
@@ -202,8 +256,7 @@ export function buildSemanticGraphData({
   clusters,
   expanded,
   satellites,
-  clusterColorMap,
-  searchTerm,
+  query,
   nodeCache,
 }: BuildArgs): GraphData {
   const { overview, detail } = source;
@@ -229,6 +282,8 @@ export function buildSemanticGraphData({
       bubbleByCluster.set(LOOSE_CLUSTER_ID, looseBubble(cluster.memberCount));
     }
   }
+  const labelOf = new Map(clusters.map(cluster => [cluster.id, cluster.label]));
+  const kinds = kindsByBubble(source, hostOf);
   // The bubble cluster a node opens with: its own, or its host's for a tail
   // member. A node with no cluster at all has nothing that could stand in
   // for it, so it is always drawn.
@@ -252,9 +307,13 @@ export function buildSemanticGraphData({
   const visibleNodeIds = new Set<string>();
   const drawnPerCluster = new Map<string, number>();
   const members = detail?.nodes ?? [];
+  let matchCount = 0;
+  const bubblesWithMatch = new Set<string>();
 
   for (const node of members) {
     const levelCluster = levelClusterOf(node);
+    const isMatch = matchesQuery(node, query);
+    if (isMatch) matchCount++;
     if (!levelCluster || isDrawn(node, levelCluster)) {
       standIn.set(node.id, node.id);
       visibleNodeIds.add(node.id);
@@ -269,6 +328,7 @@ export function buildSemanticGraphData({
     if (openClusters.has(levelCluster)) continue;
     const bubble = bubbleByCluster.get(levelCluster);
     if (bubble) {
+      if (isMatch) bubblesWithMatch.add(bubble.id);
       standIn.set(node.id, bubble.id);
       visibleNodeIds.add(bubble.id);
     }
@@ -315,17 +375,19 @@ export function buildSemanticGraphData({
   for (const value of degree.values()) maxDegree = Math.max(maxDegree, value);
 
   const nodes: GraphNode[] = [];
-  let matchCount = 0;
 
   function emit(
     raw: ResponseNode,
-    options: { seed?: { x: number; y: number }; anchor?: GraphNode['clusterAnchor'] }
+    options: {
+      area?: string;
+      seed?: { x: number; y: number };
+      anchor?: GraphNode['clusterAnchor'];
+    }
   ) {
     const cached = nodeCache.get(raw.id);
     const nodeDegree = degree.get(raw.id) ?? 0;
     const isProject = raw.type === 'project';
-    const isSearchMatch = matchesSearch(raw, searchTerm);
-    if (isSearchMatch) matchCount++;
+    const isSearchMatch = raw.aggregate ? bubblesWithMatch.has(raw.id) : matchesQuery(raw, query);
 
     let zIndex = nodeDegree;
     if (raw.aggregate) zIndex += 500;
@@ -338,11 +400,16 @@ export function buildSemanticGraphData({
     // rebuild paints the count and name the current payload gives it.
     const node: GraphNode = cached ? Object.assign(cached, raw) : { ...raw };
     if (options.anchor) node.clusterAnchor = options.anchor;
+    if (options.area) node.areaId = options.area;
     node.degree = nodeDegree;
-    node.clusterColor = clusterColorMap.get(raw.cluster_id) || '#8b85a0';
-    node.entityColor = raw.aggregate
-      ? clusterColorMap.get(raw.cluster_id || raw.id) || '#8b85a0'
-      : getEntityColor(raw.type || 'unknown');
+    if (raw.aggregate) {
+      const clusterId = raw.cluster_id || raw.id;
+      node.label = labelOf.get(clusterId) ?? raw.label;
+      node.honeycomb = buildHoneycomb(kinds.get(clusterId) ?? {}, raw.member_count || 1);
+    } else {
+      node.fill = getEntityHex(raw.type);
+      node.radius = nodeRadius(nodeDegree, maxDegree, isProject);
+    }
     node.isProject = isProject;
     node.isSearchMatch = isSearchMatch;
     node.zIndex = zIndex;
@@ -390,7 +457,11 @@ export function buildSemanticGraphData({
       );
     }
 
-    emit(raw, { ...(seed ? { seed } : {}), ...(anchor ? { anchor } : {}) });
+    emit(raw, {
+      ...(levelCluster ? { area: levelCluster } : {}),
+      ...(seed ? { seed } : {}),
+      ...(anchor ? { anchor } : {}),
+    });
   }
 
   nodes.sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));

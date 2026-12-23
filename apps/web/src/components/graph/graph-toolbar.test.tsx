@@ -4,21 +4,36 @@ import { GraphToolbar } from './graph-toolbar';
 
 function toolbarProps() {
   return {
-    zoomLevel: 'entities' as const,
+    zoomLevel: 'mixed' as const,
     onJumpToLevel: vi.fn(),
     onZoomIn: vi.fn(),
     onZoomOut: vi.fn(),
-    onFitView: vi.fn(),
-    onReset: vi.fn(),
     isFullscreen: false,
     onToggleFullscreen: vi.fn(),
     searchTerm: '',
     onSearchChange: vi.fn(),
+    onSearchSubmit: vi.fn(),
+    areas: [
+      { id: 'a', label: 'Orders', memberCount: 18 },
+      { id: 'b', label: 'Billing', memberCount: 15 },
+    ],
+    selectedArea: null,
+    onSelectArea: vi.fn(),
+    kinds: [
+      { type: 'task', count: 21 },
+      { type: 'error_pattern', count: 12 },
+    ],
+    kindsBeside: false,
     selectedTypes: [] as string[],
     onTypesChange: vi.fn(),
-    matchCount: 0,
-    nodeCount: 42,
-    edgeCount: 64,
+    includeShared: true,
+    onIncludeSharedChange: vi.fn(),
+    sharedLabel: 'Shared',
+    sharedAvailable: false,
+    focusProjects: false,
+    onFocusProjectsChange: vi.fn(),
+    focusedProjectCount: 0,
+    focusAvailable: false,
   };
 }
 
@@ -27,82 +42,97 @@ describe('GraphToolbar', () => {
     vi.clearAllMocks();
   });
 
-  it('forwards level, search, and view controls', async () => {
+  it('forwards search and view controls', async () => {
     const props = toolbarProps();
     const { user } = render(<GraphToolbar {...props} />);
 
-    await user.click(screen.getByRole('button', { name: 'Domains' }));
-    await user.type(screen.getByPlaceholderText('Search nodes...'), 'sibyl');
-    await user.click(screen.getByTitle('Zoom in'));
-    await user.click(screen.getByTitle('Reset view'));
+    await user.type(screen.getByLabelText('Find on the map'), 'sibyl{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }));
+    await user.click(screen.getByRole('button', { name: 'whole map' }));
 
-    expect(props.onJumpToLevel).toHaveBeenCalledWith('domains');
     expect(props.onSearchChange).toHaveBeenCalledTimes(5);
+    expect(props.onSearchSubmit).toHaveBeenCalledOnce();
     expect(props.onZoomIn).toHaveBeenCalledOnce();
-    expect(props.onReset).toHaveBeenCalledOnce();
+    expect(props.onZoomOut).toHaveBeenCalledOnce();
+    expect(props.onJumpToLevel).toHaveBeenCalledWith('domains');
   });
 
-  it('adds and clears entity type filters without changing their order', async () => {
+  it('opens and folds every area from the menu', async () => {
     const props = toolbarProps();
     const view = render(<GraphToolbar {...props} />);
 
-    await view.user.click(screen.getByRole('button', { name: 'Types' }));
-    await view.user.click(screen.getByRole('button', { name: 'Tasks' }));
-    expect(props.onTypesChange).toHaveBeenLastCalledWith(['task']);
+    await view.user.click(screen.getByRole('button', { name: 'more' }));
+    await view.user.click(screen.getByRole('button', { name: 'open every area' }));
+    expect(props.onJumpToLevel).toHaveBeenLastCalledWith('entities');
 
-    view.rerender(<GraphToolbar {...props} selectedTypes={['task']} />);
-    await view.user.click(screen.getByRole('button', { name: 'Clear filter' }));
+    view.rerender(<GraphToolbar {...props} zoomLevel="entities" />);
+    await view.user.click(screen.getByRole('button', { name: 'open every area', pressed: true }));
+    expect(props.onJumpToLevel).toHaveBeenLastCalledWith('domains');
+  });
+
+  it('goes to an area, and lets go of it', async () => {
+    const props = toolbarProps();
+    const view = render(<GraphToolbar {...props} />);
+
+    await view.user.click(screen.getByRole('button', { name: 'more' }));
+    await view.user.click(screen.getByRole('button', { name: /Orders/ }));
+    expect(props.onSelectArea).toHaveBeenLastCalledWith('a');
+    expect(screen.queryByRole('button', { name: /Billing/ })).not.toBeInTheDocument();
+
+    view.rerender(<GraphToolbar {...props} selectedArea="a" />);
+    await view.user.click(screen.getByRole('button', { name: 'more' }));
+    await view.user.click(screen.getByRole('button', { name: /Orders/, pressed: true }));
+    expect(props.onSelectArea).toHaveBeenLastCalledWith(null);
+  });
+
+  it('adds and clears kinds, by the name people use for them', async () => {
+    const props = toolbarProps();
+    const view = render(<GraphToolbar {...props} />);
+
+    await view.user.click(screen.getByRole('button', { name: 'more' }));
+    await view.user.click(screen.getByRole('button', { name: /gotcha/ }));
+    expect(props.onTypesChange).toHaveBeenLastCalledWith(['error_pattern']);
+
+    view.rerender(<GraphToolbar {...props} selectedTypes={['error_pattern']} />);
+    await view.user.click(screen.getByRole('button', { name: /task/ }));
+    expect(props.onTypesChange).toHaveBeenLastCalledWith(['error_pattern', 'task']);
+    await view.user.click(screen.getByRole('button', { name: 'show everything' }));
     expect(props.onTypesChange).toHaveBeenLastCalledWith([]);
   });
 
-  it('closes the type menu on an outside pointer action', async () => {
-    const props = toolbarProps();
+  it('closes the menu on an outside pointer action and on Escape', async () => {
+    const { user } = render(<GraphToolbar {...toolbarProps()} />);
+    const trigger = screen.getByRole('button', { name: 'more' });
+
+    await user.click(trigger);
+    expect(screen.getByRole('button', { name: /task/ })).toBeInTheDocument();
+    await user.click(document.body);
+    expect(screen.queryByRole('button', { name: /task/ })).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: /task/ })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('switches the picked projects and the shared one off again', async () => {
+    const props = {
+      ...toolbarProps(),
+      focusAvailable: true,
+      focusProjects: true,
+      focusedProjectCount: 2,
+      sharedAvailable: true,
+    };
     const { user } = render(<GraphToolbar {...props} />);
 
-    await user.click(screen.getByRole('button', { name: 'Types' }));
-    expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
-    await user.click(document.body);
-    expect(screen.queryByRole('button', { name: 'Tasks' })).not.toBeInTheDocument();
-  });
-
-  it('preserves focus and shared pressed states across desktop and mobile controls', async () => {
-    const props = toolbarProps();
-    const onFocusProjectsChange = vi.fn();
-    const onIncludeSharedChange = vi.fn();
-    const { user } = render(
-      <GraphToolbar
-        {...props}
-        focusAvailable
-        focusProjects
-        focusedProjectCount={2}
-        onFocusProjectsChange={onFocusProjectsChange}
-        sharedAvailable
-        includeShared
-        sharedLabel="Shared"
-        onIncludeSharedChange={onIncludeSharedChange}
-      />
+    await user.click(screen.getByRole('button', { name: /more/ }));
+    await user.click(
+      screen.getByRole('button', { name: 'only the 2 picked projects', pressed: true })
     );
+    await user.click(screen.getByRole('button', { name: 'with Shared', pressed: true }));
 
-    const focusButtons = screen.getAllByTitle('Show all projects in graph');
-    const sharedButtons = screen.getAllByTitle('Hide shared knowledge');
-    expect(focusButtons).toHaveLength(2);
-    expect(sharedButtons).toHaveLength(2);
-    expect(focusButtons.every(button => button.getAttribute('aria-pressed') === 'true')).toBe(true);
-    expect(sharedButtons.every(button => button.getAttribute('aria-pressed') === 'true')).toBe(
-      true
-    );
-
-    await user.click(focusButtons[0]);
-    await user.click(sharedButtons[0]);
-    expect(onFocusProjectsChange).toHaveBeenCalledWith(false);
-    expect(onIncludeSharedChange).toHaveBeenCalledWith(false);
-  });
-
-  it('lays the totals out in the same row as the controls', () => {
-    render(<GraphToolbar {...toolbarProps()} stats={<div data-testid="totals" />} />);
-
-    const row = screen.getByTestId('totals').parentElement;
-    expect(row).toContainElement(screen.getByPlaceholderText('Search nodes...'));
-    expect(row).toHaveClass('flex-wrap');
+    expect(props.onFocusProjectsChange).toHaveBeenCalledWith(false);
+    expect(props.onIncludeSharedChange).toHaveBeenCalledWith(false);
   });
 });

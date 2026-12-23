@@ -25,7 +25,7 @@ It matches by meaning as well as by words, so "login security" can find a memory
 | All tasks, or tasks about something              | `sibyl task list`, `sibyl task list -q "<words>"`                                    |
 | Every decision, rule or other type               | `sibyl entity list --type decision`                                                  |
 | What replaced, caused or depends on something    | `sibyl explore related <id>`                                                         |
-| Pages from a website you crawled                 | The **Search** page of the web app, or the MCP [`search`](../api/mcp-search.md) tool |
+| Pages from a website you crawled                 | The **search** page of the web app, or the MCP [`search`](../api/mcp-search.md) tool |
 | The words you once typed, exactly                | `sibyl context "<words>" --raw`                                                      |
 
 `--raw` searches one scope at a time: your private captures, unless you add

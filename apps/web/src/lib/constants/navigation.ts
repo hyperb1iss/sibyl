@@ -21,138 +21,88 @@ export interface NavigationItem {
   icon: IconComponent;
 }
 
-/**
- * Sidebar sections, in display order. `system` items (Settings) render in the
- * sidebar footer rather than the main list.
- */
-export type NavigationSectionId = 'overview' | 'work' | 'memory' | 'explore' | 'system';
-
-export interface NavigationSection {
-  id: NavigationSectionId;
-  label: string;
-  items: NavigationItem[];
+/** One entry in the sidebar, and every route that lives under it. */
+export interface NavigationArea extends NavigationItem {
+  id: string;
+  /** Sibling pages in this area, shown as tabs across the top of each. */
+  tabs?: { label: string; href: string }[];
 }
 
 export interface RouteConfigItem {
   label: string;
   href: string;
   icon: IconComponent;
-  navLabel?: string;
-  showInNavigation?: boolean;
-  section?: NavigationSectionId;
 }
 
-const SECTION_ORDER: { id: NavigationSectionId; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'work', label: 'Work' },
-  { id: 'memory', label: 'Memory' },
-  { id: 'explore', label: 'Explore' },
-  { id: 'system', label: 'System' },
-];
-
+/** Every top-level path segment, for breadcrumbs and the command palette. */
 export const ROUTE_CONFIG: Record<string, RouteConfigItem> = {
-  '': {
-    label: 'Home',
-    href: '/',
-    icon: LayoutDashboard,
-    navLabel: 'Dashboard',
-    showInNavigation: true,
-    section: 'overview',
-  },
-  team: {
-    label: 'Team',
-    href: '/team',
-    icon: Users,
-    showInNavigation: true,
-    section: 'overview',
-  },
-  net: {
-    label: 'Net',
-    href: '/net',
-    icon: AntennaSignal,
-    showInNavigation: true,
-    section: 'overview',
-  },
-  projects: {
-    label: 'Projects',
-    href: '/projects',
-    icon: FolderKanban,
-    showInNavigation: true,
-    section: 'work',
-  },
-  epics: { label: 'Epics', href: '/epics', icon: Layers, showInNavigation: true, section: 'work' },
-  tasks: {
-    label: 'Tasks',
-    href: '/tasks',
-    icon: ListTodo,
-    showInNavigation: true,
-    section: 'work',
-  },
-  memory: {
-    label: 'Memory',
-    href: '/memory',
-    icon: Database,
-    showInNavigation: true,
-    section: 'memory',
-  },
-  sources: {
-    label: 'Sources',
-    href: '/sources',
-    icon: BookOpen,
-    showInNavigation: true,
-    section: 'memory',
-  },
+  '': { label: 'Home', href: '/', icon: LayoutDashboard },
+  tasks: { label: 'Tasks', href: '/tasks', icon: ListTodo },
+  memory: { label: 'Memory', href: '/memory', icon: Database },
+  projects: { label: 'Projects', href: '/projects', icon: FolderKanban },
+  epics: { label: 'Epics', href: '/epics', icon: Layers },
+  graph: { label: 'Graph', href: '/graph', icon: Network },
+  team: { label: 'Team', href: '/team', icon: Users },
+  net: { label: 'Messages', href: '/net', icon: AntennaSignal },
+  sources: { label: 'Sources', href: '/sources', icon: BookOpen },
+  entities: { label: 'Browse', href: '/entities', icon: Boxes },
+  search: { label: 'Search', href: '/search', icon: Search },
+  settings: { label: 'Settings', href: '/settings', icon: Settings },
   archive: { label: 'Memory Captures', href: '/archive', icon: FileText },
-  entities: {
-    label: 'Entities',
-    href: '/entities',
-    icon: Boxes,
-    showInNavigation: true,
-    section: 'memory',
-  },
-  graph: {
-    label: 'Graph',
-    href: '/graph',
-    icon: Network,
-    showInNavigation: true,
-    section: 'memory',
-  },
-  search: {
-    label: 'Search',
-    href: '/search',
-    icon: Search,
-    showInNavigation: true,
-    section: 'explore',
-  },
-  settings: {
-    label: 'Settings',
-    href: '/settings',
-    icon: Settings,
-    showInNavigation: true,
-    section: 'system',
-  },
 };
 
-const NAVIGATION_ROUTES = Object.values(ROUTE_CONFIG).filter(route => route.showInNavigation);
+/** Every page worth jumping to. `/archive` is only a redirect. */
+export const NAVIGATION: NavigationItem[] = Object.values(ROUTE_CONFIG)
+  .filter(route => route.href !== '/archive')
+  .map(route => ({ name: route.label, href: route.href, icon: route.icon }));
 
-function toNavigationItem(route: RouteConfigItem): NavigationItem {
-  return {
-    name: route.navLabel ?? route.label,
-    href: route.href,
-    icon: route.icon,
-  };
+function area(segment: string, tabs?: NavigationArea['tabs']): NavigationArea {
+  const route = ROUTE_CONFIG[segment];
+  return { id: segment || 'home', name: route.label, href: route.href, icon: route.icon, tabs };
 }
 
-/** Flat navigation list (sidebar order). Includes Settings under `system`. */
-export const NAVIGATION: NavigationItem[] = NAVIGATION_ROUTES.map(toNavigationItem);
+/** The sidebar, top to bottom. */
+export const NAVIGATION_AREAS: NavigationArea[] = [
+  area(''),
+  area('tasks'),
+  area('memory', [
+    { label: 'Latest', href: '/memory' },
+    { label: 'Browse', href: '/entities' },
+    { label: 'Captures', href: '/memory/captures' },
+    { label: 'Activity', href: '/memory/activity' },
+  ]),
+  area('projects', [
+    { label: 'Projects', href: '/projects' },
+    { label: 'Epics', href: '/epics' },
+  ]),
+  area('graph'),
+  area('team', [
+    { label: 'People', href: '/team' },
+    { label: 'Messages', href: '/net' },
+    { label: 'Handoffs', href: '/net/continuity' },
+  ]),
+  area('sources'),
+];
 
-/** Navigation grouped into sidebar sections; empty sections are dropped. */
-export const NAVIGATION_SECTIONS: NavigationSection[] = SECTION_ORDER.map(section => ({
-  ...section,
-  items: NAVIGATION_ROUTES.filter(route => (route.section ?? 'overview') === section.id).map(
-    toNavigationItem
-  ),
-})).filter(section => section.items.length > 0);
+/** Settings sits apart, at the foot of the sidebar. */
+export const SETTINGS_AREA: NavigationArea = area('settings');
+
+function isUnder(pathname: string, href: string): boolean {
+  if (href === '/') return pathname === '/';
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** Whether a path belongs to an area, through its own route or one of its tabs. */
+export function isInArea(pathname: string, target: NavigationArea): boolean {
+  return [target.href, ...(target.tabs?.map(tab => tab.href) ?? [])].some(href =>
+    isUnder(pathname, href)
+  );
+}
+
+/** The tabs to show on a path: only on the pages the tabs point at. */
+export function tabsFor(pathname: string): NavigationArea['tabs'] {
+  return NAVIGATION_AREAS.find(item => item.tabs?.some(tab => tab.href === pathname))?.tabs;
+}
 
 /**
  * Scope a link to projects through the `projects` parameter the global project

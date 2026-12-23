@@ -20,7 +20,7 @@ server accepts: an email and password, a button for your company's sign-in, or b
 On a new server, the first account you create owns the server. After that, people join by
 [invitation](../admin/inviting-users.md): open the link you were sent, and sign up with the email
 address it was made for. Any other address is refused. Some servers also let anyone create an
-account, and then the screen has a **Create Account** tab.
+account, and then the screen has a **create an account** link.
 
 ### With Your Company Account
 
@@ -53,8 +53,9 @@ or with an API key. A script or a CI job needs an [API key](../cli/organizations
 
 ## Forgot Your Password
 
-On the sign-in screen, choose **Forgot password?**, enter your email, and submit. Sibyl sends a link
-that works for one hour. The answer on the screen is the same whether or not the account exists.
+On the sign-in screen, choose **forgot your password?**, enter your email, and submit. Sibyl sends a
+link that works for one hour. The answer on the screen is the same whether or not the account
+exists.
 
 If no email arrives, the server may not be able to send any. Ask your administrator to
 [set up email](../deployment/environment.md#email). If you sign in with your company account, reset
@@ -62,7 +63,7 @@ your password there instead.
 
 ## See or End Your Sessions
 
-In the web app, open **Settings**, then **Security**. It lists every browser and device where you
+In the web app, open **settings**, then **security**. It lists every browser and device where you
 are signed in, and you can end any of them. `sibyl auth logout` only removes the login saved on that
 machine.
 

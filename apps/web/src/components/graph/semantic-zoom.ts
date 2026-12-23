@@ -23,13 +23,13 @@ export function clusterRadius(memberCount: number): number {
 
 export const SEMANTIC_ZOOM = {
   /** Screen radius (px) at which a bubble opens into its members. */
-  EXPAND_SCREEN_RADIUS: 78,
+  EXPAND_SCREEN_RADIUS: 120,
   /**
    * Screen radius at which an open cluster collapses again. Lower than the
    * expand threshold on purpose: without the gap a cluster sitting exactly on
    * the boundary flickers between levels on every scroll tick.
    */
-  COLLAPSE_SCREEN_RADIUS: 58,
+  COLLAPSE_SCREEN_RADIUS: 92,
   /**
    * How far outside the viewport a cluster still counts as on screen, as a
    * fraction of viewport size. Expanding just past the edge means panning
@@ -42,7 +42,7 @@ export const SEMANTIC_ZOOM = {
    * screen does not open its biggest domain before the reader has seen the
    * map.
    */
-  DOMAIN_FIT_FRACTION: 0.6,
+  DOMAIN_FIT_FRACTION: 0.7,
   /**
    * How much further past its opening radius a domain has to grow before the
    * small communities hanging off it come out too. Opening them with the

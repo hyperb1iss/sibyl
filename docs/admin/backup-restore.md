@@ -11,10 +11,9 @@ what each kind contains.
 
 ## Make a Backup Now
 
-**One organization, on any server.** As an owner or admin, open **Settings**, **Backups** in the web
-app, choose **Create backup**, then **Start Backup**. When the entry says **Completed**, download it
-and keep the file somewhere else. It holds everything except
-[sign-in secrets](#what-each-kind-contains).
+**One organization, on any server.** As an owner or admin, open **settings**, **backups** in the web
+app and choose **back up now**. When the entry shows its size, download it and keep the file
+somewhere else. It holds everything except [sign-in secrets](#what-each-kind-contains).
 
 **The whole database, on Kubernetes.** With [scheduled exports](#schedule-exports) enabled, start
 one now:

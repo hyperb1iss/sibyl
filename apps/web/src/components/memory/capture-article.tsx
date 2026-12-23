@@ -1,0 +1,121 @@
+import Link from 'next/link';
+import { MetadataFields } from '@/components/entities/metadata-fields';
+import { RelativeTime } from '@/components/net/net-primitives';
+import type { RawCapture } from '@/lib/api/memory';
+import { formatDateTime } from '@/lib/constants/formatting';
+import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
+import {
+  cameFrom,
+  captureFill,
+  captureLabel,
+  captureTitle,
+  readersOf,
+  textAfterTitle,
+  utcTime,
+} from './memory-words';
+
+const ACTION =
+  'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate';
+
+const STATE_WORDS: Record<string, string> = {
+  archived: 'archived',
+  deferred: 'put off',
+  promoted: 'became a memory',
+};
+
+const AUTOMATION: Record<string, string> = {
+  exception: 'Sibyl got stuck on this one and left it alone.',
+  auto_promote: 'Sibyl decided by itself to make this a memory.',
+  skip: 'Sibyl read this and left it as a note.',
+};
+
+/** One raw note: what someone or something said, word for word. */
+export function CaptureArticle({
+  capture,
+  authorName,
+  projectName,
+}: {
+  capture: RawCapture;
+  authorName?: string;
+  projectName?: string;
+}) {
+  const savedAt = utcTime(capture.created_at);
+  const text = textAfterTitle(capture.title, capture.raw_content);
+  const readers = readersOf(capture.memory_scope);
+  const state = STATE_WORDS[capture.review_state];
+  const outcome = capture.metadata.autonomy_outcome;
+  const automation = typeof outcome === 'string' ? AUTOMATION[outcome] : undefined;
+
+  return (
+    <article className="flex min-h-full flex-col gap-1">
+      <div
+        className={`flex flex-1 flex-col gap-6 pt-8 pb-9 ${ARTICLE_INSET} ${captureFill(capture)}`}
+      >
+        <p className="text-lg font-semibold">
+          {captureLabel(capture)}
+          {projectName && ` in ${projectName}`}
+          {state && `, ${state}`}
+        </p>
+        <h2 className="text-[clamp(1.75rem,3.1vw,2.75rem)] leading-[1.05] font-extrabold break-words">
+          {captureTitle(capture)}
+        </h2>
+        <dl className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-4">
+          <div>
+            <dt className="font-bold">saved by</dt>
+            <dd>
+              {authorName && `${authorName}, `}
+              <RelativeTime iso={savedAt} />
+            </dd>
+          </div>
+          {capture.capture_surface && (
+            <div>
+              <dt className="font-bold">came from</dt>
+              <dd>{cameFrom(capture.capture_surface)}</dd>
+            </div>
+          )}
+          {readers && (
+            <div>
+              <dt className="font-bold">who can read it</dt>
+              <dd>{readers}</dd>
+            </div>
+          )}
+        </dl>
+        {automation && <p className="text-lg font-semibold">{automation}</p>}
+        <div className="flex flex-wrap gap-1">
+          {capture.entity_id && !capture.content_redacted && (
+            <Link href={`/entities/${capture.entity_id}`} className={ACTION}>
+              open the memory it became
+            </Link>
+          )}
+          <Link href={`/memory/sources/${encodeURIComponent(capture.id)}`} className={ACTION}>
+            {capture.content_redacted ? 'see what happened' : 'correct or hide it'}
+          </Link>
+        </div>
+      </div>
+      {text && (
+        <p
+          className={`bg-sc-bg-elevated py-8 text-lg whitespace-pre-wrap [overflow-wrap:anywhere] ${ARTICLE_INSET}`}
+        >
+          {text}
+        </p>
+      )}
+      <Disclosure label="details" inset={ARTICLE_INSET}>
+        <Facts
+          rows={[
+            { label: 'ID', value: capture.id, mono: true },
+            { label: 'memory ID', value: capture.entity_id, mono: true },
+            { label: 'saved', value: formatDateTime(savedAt) },
+            { label: 'saved by', value: capture.created_by_user_id, mono: true },
+            { label: 'tags', value: capture.tags.join(', ') },
+          ]}
+        />
+        {Object.keys(capture.metadata).length > 0 && (
+          <div className="mt-8">
+            <h3 className="mb-3 text-xl font-bold font-wide">metadata</h3>
+            <MetadataFields metadata={capture.metadata} />
+          </div>
+        )}
+      </Disclosure>
+    </article>
+  );
+}

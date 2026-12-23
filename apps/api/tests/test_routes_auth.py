@@ -1083,7 +1083,7 @@ async def test_device_verify_post_approve_uses_active_session_claims(
     response = await _call_route(auth_routes.device_verify_post, request=request)
 
     assert response.status_code == 200
-    assert "Device Approved" in response.body.decode()
+    assert "<title>Device approved | Sibyl</title>" in response.body.decode()
     claims.assert_awaited_once_with(request)
     get_user.assert_awaited_once_with(user_id)
     approve.assert_awaited_once_with(

@@ -10,18 +10,9 @@ interface SwitchProps extends ComponentPropsWithoutRef<typeof SwitchPrimitive.Ro
 }
 
 const sizes = {
-  sm: {
-    track: 'h-4 w-7',
-    thumb: 'h-3 w-3 data-[state=checked]:translate-x-3',
-  },
-  md: {
-    track: 'h-5 w-9',
-    thumb: 'h-4 w-4 data-[state=checked]:translate-x-4',
-  },
-  lg: {
-    track: 'h-6 w-11',
-    thumb: 'h-5 w-5 data-[state=checked]:translate-x-5',
-  },
+  sm: { track: 'h-5 w-9', thumb: 'size-4 data-[state=checked]:translate-x-4' },
+  md: { track: 'h-6 w-11', thumb: 'size-5 data-[state=checked]:translate-x-5' },
+  lg: { track: 'h-7 w-13', thumb: 'size-6 data-[state=checked]:translate-x-6' },
 };
 
 const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, SwitchProps>(
@@ -34,26 +25,11 @@ const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, SwitchProps>(
       <SwitchPrimitive.Root
         ref={ref}
         id={id}
-        className={`
-          peer inline-flex shrink-0 cursor-pointer items-center rounded-full
-          border-2 border-transparent
-          transition-colors duration-200
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-          disabled:cursor-not-allowed disabled:opacity-50
-          data-[state=unchecked]:bg-sc-bg-highlight
-          data-[state=checked]:bg-sc-purple
-          ${sizeConfig.track}
-          ${className}
-        `}
+        className={`peer inline-flex shrink-0 cursor-pointer items-center border-2 border-transparent transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-fill-magenta data-[state=unchecked]:bg-sc-bg-surface ${sizeConfig.track} ${className}`}
         {...props}
       >
         <SwitchPrimitive.Thumb
-          className={`
-            pointer-events-none block rounded-full bg-white shadow-lg
-            ring-0 transition-transform duration-200
-            data-[state=unchecked]:translate-x-0
-            ${sizeConfig.thumb}
-          `}
+          className={`pointer-events-none block bg-sc-fg-primary transition-transform duration-100 data-[state=checked]:bg-fill-ink ${sizeConfig.thumb}`}
         />
       </SwitchPrimitive.Root>
     );
@@ -69,12 +45,12 @@ const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, SwitchProps>(
           {label && (
             <label
               htmlFor={id}
-              className="text-sm font-medium text-sc-fg-primary cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+              className="text-base font-medium text-sc-fg-primary cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
             >
               {label}
             </label>
           )}
-          {description && <p className="text-xs text-sc-fg-muted">{description}</p>}
+          {description && <p className="text-sm text-sc-fg-muted">{description}</p>}
         </div>
       </div>
     );

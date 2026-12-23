@@ -1,102 +1,161 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { ClusterLegend } from '@/components/graph/cluster-legend';
 import { GraphCanvas } from '@/components/graph/graph-canvas';
 import { GraphEntityDetails } from '@/components/graph/graph-entity-details';
-import { GraphToolbar } from '@/components/graph/graph-toolbar';
+import { graphHeadline } from '@/components/graph/graph-format';
+import {
+  GRAPH_PAGE,
+  GraphMapSkeleton,
+  GraphPageSkeleton,
+} from '@/components/graph/graph-page-skeleton';
+import { GraphToolbar, KindFilter } from '@/components/graph/graph-toolbar';
 import type { KnowledgeGraphRef } from '@/components/graph/graph-types';
-import { StatsOverlay } from '@/components/graph/stats-overlay';
 import { useGraphPageState } from '@/components/graph/use-graph-page-state';
-import { LoadingState } from '@/components/ui/spinner';
+import { useCaptureMemory } from '@/components/layout/capture-memory-context';
+import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/lib/hooks';
 import { useTheme } from '@/lib/theme';
 
 export type { KnowledgeGraphRef } from '@/components/graph/graph-types';
 
-const CANVAS_COLORS = {
-  neon: { bg: '#0a0812', fgPrimary: '#fafaf5', fgMuted: '#9b93b8' },
-  dawn: { bg: '#f1ecff', fgPrimary: '#2b2540', fgMuted: '#8e84a8' },
-};
+/** How much of the window's height the memory sheet takes on a phone. */
+const SHEET_SHARE = 0.56;
 
 function GraphPageContent() {
   const { theme } = useTheme();
-  const colors = CANVAS_COLORS[theme];
+  const { openCaptureMemory } = useCaptureMemory();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const graphRef = useRef<KnowledgeGraphRef>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const graph = useGraphPageState(theme);
+  const graph = useGraphPageState();
+  const { selectedNodeId, closeNodeDetails, clearCluster, handleClusterClick } = graph;
 
   useEffect(() => {
-    function handleFullscreenChange() {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    }
+    const handleFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  const handleZoomIn = useCallback(() => graphRef.current?.zoomIn(), []);
-  const handleZoomOut = useCallback(() => graphRef.current?.zoomOut(), []);
-  const handleFitView = useCallback(() => graphRef.current?.fitView(), []);
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) closeNodeDetails();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [selectedNodeId, closeNodeDetails]);
+
   const handleJumpToLevel = useCallback(
     (level: 'domains' | 'entities') => {
-      // Jumping to the domain map means the whole map: pins the reader left
-      // open would otherwise hold their clusters open underneath it.
-      if (level === 'domains') graph.clearCluster();
+      // The whole map means every area folded: one the reader left open would
+      // otherwise stay open underneath it.
+      if (level === 'domains') clearCluster();
       graphRef.current?.zoomToLevel(level);
     },
-    [graph.clearCluster]
+    [clearCluster]
   );
 
-  const handleReset = useCallback(() => {
-    graphRef.current?.resetView();
-    graph.resetState();
-  }, [graph.resetState]);
+  const handleSelectArea = useCallback(
+    (areaId: string | null) => {
+      if (areaId) graphRef.current?.flyToArea(areaId);
+      handleClusterClick(areaId);
+    },
+    [handleClusterClick]
+  );
 
   const toggleFullscreen = useCallback(() => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      void containerRef.current.requestFullscreen();
-    } else {
-      void document.exitFullscreen();
-    }
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void containerRef.current?.requestFullscreen();
   }, []);
 
-  const nodeCount = graph.graphData.nodes.length;
-  const edgeCount = graph.graphData.links.length;
+  const total = graph.data?.total_nodes ?? 0;
+  const isEmpty = !graph.isLoading && graph.graphData.nodes.length === 0;
+  const isFiltered = graph.focusProjects || graph.selectedTypes.length > 0;
 
   return (
-    <div
-      ref={containerRef}
-      className={`flex flex-col ${isFullscreen ? 'fixed inset-0 z-50' : 'h-full'}`}
-      style={isFullscreen ? { backgroundColor: colors.bg } : undefined}
-      suppressHydrationWarning
-    >
-      <div className="flex-1 flex gap-4 min-h-0 mt-0 md:mt-4">
-        <div
-          className="@container flex-1 relative md:rounded-xl md:border border-sc-fg-subtle/20 overflow-hidden"
-          style={{ backgroundColor: colors.bg }}
-          suppressHydrationWarning
-        >
+    <div ref={containerRef} className={`${GRAPH_PAGE} ${isFullscreen ? 'bg-sc-bg-dark p-6' : ''}`}>
+      {graph.isLoading ? (
+        <h1 className="text-display">drawing it…</h1>
+      ) : (
+        <h1 className="text-display break-words">
+          {graph.graphError && isEmpty
+            ? "the graph didn't load."
+            : isEmpty
+              ? isFiltered
+                ? 'nothing like that here.'
+                : 'nothing to draw yet.'
+              : graphHeadline({
+                  nodes: total,
+                  edges: graph.data?.total_edges ?? 0,
+                  areas: graph.areas.length,
+                  searchTerm: graph.searchTerm,
+                  types: graph.selectedTypes,
+                  matches: graph.matchCount,
+                  isSample: graph.isSample,
+                })}
+        </h1>
+      )}
+
+      <div className="flex min-h-0 flex-1 gap-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <section aria-label="Map" className="relative min-h-0 flex-1 overflow-hidden">
+            {graph.isLoading ? (
+              <GraphMapSkeleton />
+            ) : isEmpty ? (
+              <div className="max-w-[34em] text-lg">
+                <p>
+                  {graph.graphError
+                    ? 'Check your connection, then reload the page.'
+                    : isFiltered
+                      ? 'Take a filter off to see the rest.'
+                      : 'Every memory, task and project lands here as a hexagon, with a line to whatever it is about.'}
+                </p>
+                {!graph.graphError && !isFiltered && (
+                  <Button size="lg" className="mt-5" onClick={() => openCaptureMemory('graph')}>
+                    save a memory
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <GraphCanvas
+                ref={graphRef}
+                graphData={graph.graphData}
+                graphRenderKey={graph.graphRenderKey}
+                openAreaLabels={graph.expandedClusterLabels}
+                zoomBounds={graph.zoomBounds}
+                onViewportChange={graph.handleViewportChange}
+                selectedNodeId={selectedNodeId}
+                selectedHostId={graph.selectedHostId}
+                searching={graph.searchTerm.trim() !== '' || graph.selectedTypes.length > 0}
+                types={graph.selectedTypes}
+                focus={graph.focus}
+                coveredBottom={
+                  isMobile && selectedNodeId ? Math.round(window.innerHeight * SHEET_SHARE) : 0
+                }
+                theme={theme}
+                onNodeClick={graph.handleNodeClick}
+              />
+            )}
+          </section>
           <GraphToolbar
             zoomLevel={graph.zoomLevel}
             onJumpToLevel={handleJumpToLevel}
-            selectedClusterLabel={graph.selectedClusterLabel}
-            onClearCluster={graph.clearCluster}
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
-            onFitView={handleFitView}
-            onReset={handleReset}
+            onZoomIn={() => graphRef.current?.zoomIn()}
+            onZoomOut={() => graphRef.current?.zoomOut()}
             isFullscreen={isFullscreen}
             onToggleFullscreen={toggleFullscreen}
             searchTerm={graph.searchTerm}
             onSearchChange={graph.setSearchTerm}
+            onSearchSubmit={graph.revealNextMatch}
+            areas={graph.areas}
+            selectedArea={graph.selectedCluster}
+            onSelectArea={handleSelectArea}
+            kinds={graph.kinds}
+            kindsBeside={!selectedNodeId}
             selectedTypes={graph.selectedTypes}
             onTypesChange={graph.setSelectedTypes}
-            matchCount={graph.graphData.matchCount}
-            nodeCount={nodeCount}
-            edgeCount={edgeCount}
             includeShared={graph.includeShared}
             onIncludeSharedChange={graph.setIncludeShared}
             sharedLabel={graph.sharedProjectLabel}
@@ -105,70 +164,29 @@ function GraphPageContent() {
             onFocusProjectsChange={graph.setFocusProjects}
             focusedProjectCount={graph.focusedProjectCount}
             focusAvailable={graph.canToggleFocus}
-            stats={
-              graph.data && (
-                <StatsOverlay
-                  totalNodes={graph.data.total_nodes}
-                  totalEdges={graph.data.total_edges}
-                  displayedNodes={nodeCount}
-                  displayedEdges={edgeCount}
-                  clusterCount={graph.data.clusters.length}
-                />
-              )
-            }
           />
-
-          <GraphCanvas
-            ref={graphRef}
-            graphData={graph.graphData}
-            graphRenderKey={graph.graphRenderKey}
-            filterKey={graph.filterKey}
-            expandedClusterLabels={graph.expandedClusterLabels}
-            zoomBounds={graph.zoomBounds}
-            onViewportChange={graph.handleViewportChange}
-            selectedNodeId={graph.selectedNodeId}
-            colors={colors}
-            theme={theme}
-            isLoading={graph.isLoading}
-            graphError={graph.graphError}
-            onNodeClick={graph.handleNodeClick}
-          />
-
-          {graph.legendClusters.length > 0 && (
-            <div className="absolute bottom-4 left-4 z-10 hidden md:block">
-              <ClusterLegend
-                clusters={graph.legendClusters}
-                clusterColorMap={graph.clusterColorMap}
-                selectedCluster={graph.selectedCluster}
-                onClusterClick={graph.handleClusterClick}
-                nodes={graph.allNodesWithDegree}
-              />
-            </div>
-          )}
-
-          <div className="absolute bottom-4 right-4 z-10 text-xs text-sc-fg-subtle/50 hidden md:@2xl:block">
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              scroll
-            </kbd>{' '}
-            zoom ·{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              drag
-            </kbd>{' '}
-            pan ·{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              click
-            </kbd>{' '}
-            select
-          </div>
         </div>
 
-        {graph.selectedNodeId && (
+        {selectedNodeId ? (
           <GraphEntityDetails
-            entityId={graph.selectedNodeId}
+            entityId={selectedNodeId}
+            inGraph={graph.selectedInGraph}
             isMobile={isMobile}
-            onClose={graph.closeNodeDetails}
+            onClose={closeNodeDetails}
+            onSelect={graph.reveal}
             relatedEntities={graph.selectedNodeRelated}
           />
+        ) : (
+          graph.kinds.length > 0 && (
+            <section aria-label="Kinds" className="hidden min-h-0 w-52 shrink-0 lg:flex">
+              <KindFilter
+                kinds={graph.kinds}
+                selectedTypes={graph.selectedTypes}
+                onTypesChange={graph.setSelectedTypes}
+                className="flex-1"
+              />
+            </section>
+          )
         )}
       </div>
     </div>
@@ -177,7 +195,7 @@ function GraphPageContent() {
 
 export default function GraphPage() {
   return (
-    <Suspense fallback={<LoadingState />}>
+    <Suspense fallback={<GraphPageSkeleton />}>
       <GraphPageContent />
     </Suspense>
   );

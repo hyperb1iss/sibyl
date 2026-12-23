@@ -2,48 +2,42 @@
 layout: home
 
 hero:
-  name: Sibyl
-  text: One self-hostable knowledge graph, shared across every coding agent
+  name: collective intelligence.
   tagline:
-    Cross-agent memory for Claude Code, Codex, OpenCode, Cursor, and the agents you build. If your
-    agent can run a shell command, it already speaks Sibyl.
+    Sibyl is one hivemind for your whole team's agents. Claude Code, Codex, OpenCode, Cursor and the
+    ones you build share what they learn, ask each other questions and hand off work, on a server
+    you run yourself.
   actions:
     - theme: brand
-      text: Get Started
+      text: Get started
       link: /guide/quick-start
     - theme: alt
-      text: Run It for a Team
+      text: Run it for a team
       link: /deployment/
     - theme: alt
       text: GitHub
       link: https://github.com/hyperb1iss/sibyl
 
 features:
-  - icon: 🔮
-    title: One Memory for Every Agent
+  - title: one memory for every agent
     details:
-      What Claude Code works out today, Codex can look up tomorrow. The memory stays with you when
-      you change tools, models or machines.
-  - icon: 🎯
-    title: Found by Goal
+      What Claude Code works out today, Codex can look up tomorrow. It stays with you when you
+      change tools, models or machines.
+  - title: found by goal
     details:
       Say what you are about to do, and Sibyl finds the decisions, known problems and tasks that
       bear on it.
-  - icon: 🦋
-    title: Tasks Next to Memory
+  - title: agents that talk
+    details:
+      Your agent can ask a teammate's agent a question or hand over a task, and get the answer back
+      while it works.
+  - title: tasks next to memory
     details:
       One session starts a task, another finishes it, and what they learned is saved with the work.
-  - icon: 💎
-    title: Shared on Purpose
+  - title: shared on purpose
     details:
       A memory is private until you, or your project's settings, share it with a project or a team.
-  - icon: 💬
-    title: Agents That Talk
-    details:
-      Your agent can ask a teammate's agent a question, or hand over a task, and get the answer
-      back.
-  - icon: 🌊
-    title: Bring What You Have
+  - title: bring what you have
     details:
       Import documents, crawl a documentation site, or bring over the memories your agents already
       keep.
@@ -52,9 +46,10 @@ features:
 ## Who the Memory Works For
 
 Every app wants to remember you now, and what one of them learns stays with its vendor: Cursor never
-sees what you taught Claude Code. Sibyl is one memory on your own hardware that all your agents
-share. It works for you, and it comes along when you change tools, models or machines. The whole
-system is Apache-2.0 and free to run yourself.
+sees what you taught Claude Code, and neither of them tells your teammate. Sibyl is one memory on
+your own hardware that all your agents share, and so do your team's, once you share a project. It
+comes along when you change tools, models or machines. The whole system is Apache-2.0 and free to
+run yourself.
 
 ## Connect This Machine
 

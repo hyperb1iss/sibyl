@@ -1,18 +1,19 @@
 'use client';
 
+import * as Popover from '@radix-ui/react-popover';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { KanbanBoard } from '@/components/tasks/kanban-board';
+import { BoardSkeleton, KanbanBoard } from '@/components/tasks/kanban-board';
 import { type QuickTaskData, QuickTaskModal } from '@/components/tasks/quick-task-modal';
 import { TaskListMobile } from '@/components/tasks/task-list-mobile';
-import { RemovableBadge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { useKeyboardShortcuts } from '@/components/ui/command-palette';
 import { ErrorState, TasksEmptyState } from '@/components/ui/empty-state';
-import { ChevronDown, Hash, Plus, Search, X } from '@/components/ui/icons';
-import { LoadingState } from '@/components/ui/spinner';
+import { Input } from '@/components/ui/input';
 import { TagChip } from '@/components/ui/toggle';
 import type { TaskStatus } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useCreateEntity, useEpics, useProjects, useTasks, useTaskUpdateStatus } from '@/lib/hooks';
 import { useProjectFilters, useRevealProject } from '@/lib/project-context';
 
@@ -30,19 +31,6 @@ function TasksPageContent() {
   const [searchQuery, setSearchQuery] = useState('');
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [tagSearch, setTagSearch] = useState('');
-  const tagMenuRef = useRef<HTMLDivElement>(null);
-
-  // Close the tag menu on outside click
-  useEffect(() => {
-    if (!tagMenuOpen) return;
-    function handleClickOutside(event: MouseEvent) {
-      if (tagMenuRef.current && !tagMenuRef.current.contains(event.target as Node)) {
-        setTagMenuOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [tagMenuOpen]);
 
   const { data: tasksData, isLoading, error } = useTasks({ project_ids: projectFilters });
   const { data: projectsData } = useProjects();
@@ -144,13 +132,6 @@ function TasksPageContent() {
     [updateStatus]
   );
 
-  const handleTaskClick = useCallback(
-    (taskId: string) => {
-      router.push(`/tasks/${taskId}`);
-    },
-    [router]
-  );
-
   const handleCreateTask = useCallback(
     async (task: QuickTaskData) => {
       try {
@@ -189,160 +170,110 @@ function TasksPageContent() {
     [createEntity, projects, revealProject]
   );
 
+  const projectOptions = projects.map(({ id, name }) => ({ id, name }));
+  const openCount = tasks.filter(task => task.metadata.status !== 'done').length;
+  const filtered = Boolean(tagFilter || searchQuery.trim());
+
   return (
-    <div className="space-y-4 animate-fade-in">
-      {/* Search + Filters */}
-      <div className="space-y-2 sm:space-y-3">
-        {/* Search Input - Full width on all sizes */}
-        <div className="relative">
-          <Search
-            width={16}
-            height={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-sc-fg-subtle"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search tasks by name, description, or feature..."
-            className="w-full pl-9 pr-3 py-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle focus:border-sc-purple focus:outline-none focus:ring-2 focus:ring-sc-purple/10 transition-all"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-sc-fg-subtle hover:text-sc-fg-primary"
-            >
-              <X width={14} height={14} />
-            </button>
-          )}
-        </div>
+    <div>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
+        <h1 className="text-display">
+          {isLoading ? 'tasks' : openCount === 0 ? 'all done.' : `${openCount} to go.`}
+        </h1>
 
-        {/* Filters (left) + New Task (right) share one row */}
-        <div className="flex items-center justify-between gap-2">
-          {/* Tag Filter - contained popover so it never floods the board */}
-          {allTags.length > 0 ? (
-            <div className="hidden sm:flex items-center gap-2">
-              <div ref={tagMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setTagMenuOpen(open => !open)}
-                  aria-expanded={tagMenuOpen}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                    tagFilter
-                      ? 'bg-sc-purple/10 text-sc-purple border-sc-purple/30'
-                      : 'text-sc-fg-muted border-sc-fg-subtle/20 hover:text-sc-fg-primary hover:border-sc-fg-subtle/40'
-                  }`}
+        <div className="flex w-full gap-1 md:w-auto">
+          <div className="min-w-0 flex-1 md:w-64 md:flex-none">
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="filter these"
+              aria-label="Filter these tasks"
+            />
+          </div>
+          {allTags.length > 0 && (
+            <Popover.Root open={tagMenuOpen} onOpenChange={setTagMenuOpen}>
+              <Popover.Trigger
+                className={`flex min-h-11 max-w-52 items-center px-4.5 font-semibold transition-colors duration-100 ${
+                  tagFilter
+                    ? 'bg-fill-magenta text-fill-ink hover:bg-fill-magenta-bright'
+                    : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+                }`}
+              >
+                <span className="truncate">{tagFilter ?? 'tags'}</span>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="end"
+                  sideOffset={4}
+                  className="z-50 w-80 max-w-[calc(100vw-2rem)] bg-sc-bg-surface p-4"
                 >
-                  <Hash width={12} height={12} />
-                  <span>Filter tags</span>
-                  {allTags.length > 0 && (
-                    <span className="text-sc-fg-subtle">({allTags.length})</span>
-                  )}
-                  <ChevronDown
-                    width={12}
-                    height={12}
-                    className={`transition-transform ${tagMenuOpen ? 'rotate-180' : ''}`}
+                  <Input
+                    value={tagSearch}
+                    onChange={e => setTagSearch(e.target.value)}
+                    placeholder="find a tag"
+                    aria-label="Find a tag"
                   />
-                </button>
-
-                {tagMenuOpen && (
-                  <div className="absolute top-full left-0 mt-1.5 w-72 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-card-elevated z-50 overflow-hidden animate-fade-in">
-                    <div className="p-2 border-b border-sc-fg-subtle/10">
-                      <div className="relative">
-                        <Search
-                          width={14}
-                          height={14}
-                          className="absolute left-2 top-1/2 -translate-y-1/2 text-sc-fg-subtle"
+                  <div className="mt-3 flex max-h-64 flex-wrap gap-1 overflow-y-auto">
+                    {filteredTags.length === 0 ? (
+                      <p className="text-sc-fg-muted">no tag matches that.</p>
+                    ) : (
+                      filteredTags.map(tag => (
+                        <TagChip
+                          key={tag}
+                          tag={tag}
+                          active={tagFilter === tag}
+                          onClick={() => {
+                            handleTagFilter(tagFilter === tag ? null : tag);
+                            setTagMenuOpen(false);
+                            setTagSearch('');
+                          }}
                         />
-                        <input
-                          type="text"
-                          value={tagSearch}
-                          onChange={e => setTagSearch(e.target.value)}
-                          placeholder="Search tags..."
-                          // biome-ignore lint/a11y/noAutofocus: focus the search when the menu opens
-                          autoFocus
-                          className="w-full pl-7 pr-2 py-1.5 text-xs bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-subtle focus-visible:outline-none focus-visible:border-sc-cyan focus-visible:ring-2 focus-visible:ring-sc-cyan/20"
-                        />
-                      </div>
-                    </div>
-                    <div className="max-h-56 overflow-y-auto p-2 flex flex-wrap gap-1.5">
-                      {filteredTags.length === 0 ? (
-                        <span className="text-xs text-sc-fg-subtle px-1 py-2">
-                          No matching tags
-                        </span>
-                      ) : (
-                        filteredTags.map(tag => (
-                          <TagChip
-                            key={tag}
-                            tag={tag}
-                            active={tagFilter === tag}
-                            onClick={() => {
-                              handleTagFilter(tagFilter === tag ? null : tag);
-                              setTagMenuOpen(false);
-                              setTagSearch('');
-                            }}
-                          />
-                        ))
-                      )}
-                    </div>
+                      ))
+                    )}
                   </div>
-                )}
-              </div>
-
-              {tagFilter && (
-                <RemovableBadge color="purple" onRemove={() => handleTagFilter(null)}>
-                  {tagFilter}
-                </RemovableBadge>
-              )}
-            </div>
-          ) : (
-            <span />
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
           )}
-
-          <button
-            type="button"
-            onClick={() => setIsQuickTaskOpen(true)}
-            className="shrink-0 flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-sc-purple text-sc-on-accent transition-colors hover:bg-sc-purple/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-          >
-            <Plus width={16} height={16} />
-            <span className="hidden sm:inline">New Task</span>
-            <span className="sm:hidden">New</span>
-            <kbd className="hidden sm:inline text-xs bg-sc-on-accent/20 px-1.5 py-0.5 rounded ml-1">
-              C
-            </kbd>
-          </button>
         </div>
       </div>
 
-      {/* Task Board - Mobile List / Desktop Kanban */}
       {error ? (
-        <ErrorState
-          title="Failed to load tasks"
-          message={error instanceof Error ? error.message : 'Unknown error'}
-        />
+        <ErrorState title="Failed to load tasks" message={failureReason(error)} />
       ) : tasks.length === 0 && !isLoading ? (
-        <TasksEmptyState onCreateTask={() => setIsQuickTaskOpen(true)} />
+        filtered ? (
+          <div className="bg-sc-bg-elevated px-6.5 py-10">
+            <p className="text-2xl font-bold font-wide">nothing matches that.</p>
+            <Button
+              variant="secondary"
+              className="mt-4"
+              onClick={() => {
+                setSearchQuery('');
+                if (tagFilter) handleTagFilter(null);
+              }}
+            >
+              show every task
+            </Button>
+          </div>
+        ) : (
+          <TasksEmptyState onCreateTask={() => setIsQuickTaskOpen(true)} />
+        )
       ) : (
         <>
-          {/* Mobile: Filtered list with status tabs */}
           <div className="md:hidden">
-            <TaskListMobile
-              tasks={tasks}
-              projects={projects.map(p => ({ id: p.id, name: p.name }))}
-              onStatusChange={handleStatusChange}
-              onTaskClick={handleTaskClick}
-            />
+            {isLoading ? (
+              <BoardSkeleton />
+            ) : (
+              <TaskListMobile tasks={tasks} projects={projectOptions} />
+            )}
           </div>
-
-          {/* Desktop: Full Kanban board */}
           <div className="hidden md:block">
             <KanbanBoard
               tasks={tasks}
-              projects={projects.map(p => ({ id: p.id, name: p.name }))}
+              projects={projectOptions}
               isLoading={isLoading}
               onStatusChange={handleStatusChange}
-              onTaskClick={handleTaskClick}
             />
           </div>
         </>
@@ -350,8 +281,11 @@ function TasksPageContent() {
 
       {/* Update status indicator */}
       {updateStatus.isPending && (
-        <div className="fixed bottom-4 right-4 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg px-4 py-2 text-sm text-sc-fg-muted shadow-lg">
-          Updating task...
+        <div
+          role="status"
+          className="fixed right-4 bottom-4 bg-sc-bg-surface px-5 py-3 font-semibold"
+        >
+          saving…
         </div>
       )}
 
@@ -360,7 +294,7 @@ function TasksPageContent() {
         isOpen={isQuickTaskOpen}
         onClose={() => setIsQuickTaskOpen(false)}
         onSubmit={handleCreateTask}
-        projects={projects.map(p => ({ id: p.id, name: p.name }))}
+        projects={projectOptions}
         epics={epics}
         defaultProjectId={projectFilters?.length === 1 ? projectFilters[0] : undefined}
         isSubmitting={createEntity.isPending}
@@ -371,7 +305,7 @@ function TasksPageContent() {
 
 export default function TasksPage() {
   return (
-    <Suspense fallback={<LoadingState />}>
+    <Suspense fallback={<BoardSkeleton />}>
       <TasksPageContent />
     </Suspense>
   );

@@ -1,36 +1,47 @@
-/**
- * SilkCircuit theme for Shiki syntax highlighting.
- *
- * Matches the design system colors used throughout the app.
- * Used by both markdown rendering and tool output display.
- */
+/** Code colors, taken from the page's own text colors so both themes can read them. */
 export const silkCircuitTheme = {
   name: 'silk-circuit',
   type: 'dark' as const,
   colors: {
-    'editor.background': '#12101a',
-    'editor.foreground': '#f8f8f2',
+    'editor.background': 'var(--sc-bg-dark)',
+    'editor.foreground': 'var(--sc-fg-primary)',
   },
   tokenColors: [
     {
       scope: ['comment', 'punctuation.definition.comment'],
-      settings: { foreground: '#5a5470', fontStyle: 'italic' },
+      settings: { foreground: 'var(--sc-fg-muted)', fontStyle: 'italic' },
     },
-    { scope: ['string', 'string.quoted'], settings: { foreground: '#50fa7b' } },
-    { scope: ['constant.numeric', 'constant.language'], settings: { foreground: '#ff6ac1' } },
-    { scope: ['keyword', 'storage.type', 'storage.modifier'], settings: { foreground: '#e135ff' } },
-    { scope: ['entity.name.function', 'support.function'], settings: { foreground: '#80ffea' } },
+    { scope: ['string', 'string.quoted'], settings: { foreground: 'var(--sc-green)' } },
+    {
+      scope: [
+        'constant.numeric',
+        'constant.language',
+        'constant.other',
+        'entity.name.tag',
+        'keyword.operator',
+      ],
+      settings: { foreground: 'var(--sc-coral)' },
+    },
+    {
+      scope: ['keyword', 'storage.type', 'storage.modifier'],
+      settings: { foreground: 'var(--sc-purple)' },
+    },
+    {
+      scope: [
+        'entity.name.function',
+        'support.function',
+        'support.type.property-name',
+        'meta.object-literal.key',
+      ],
+      settings: { foreground: 'var(--sc-cyan)' },
+    },
     {
       scope: ['entity.name.class', 'entity.name.type', 'support.class'],
-      settings: { foreground: '#f1fa8c' },
+      settings: { foreground: 'var(--sc-yellow)' },
     },
-    { scope: ['variable', 'variable.other'], settings: { foreground: '#f8f8f2' } },
-    { scope: ['variable.parameter'], settings: { foreground: '#ffb86c' } },
-    { scope: ['constant.other', 'entity.name.tag'], settings: { foreground: '#ff6ac1' } },
-    { scope: ['entity.other.attribute-name'], settings: { foreground: '#50fa7b' } },
-    { scope: ['punctuation', 'meta.brace'], settings: { foreground: '#8b85a0' } },
-    { scope: ['keyword.operator'], settings: { foreground: '#ff6ac1' } },
-    { scope: ['support.type.property-name'], settings: { foreground: '#80ffea' } },
-    { scope: ['meta.object-literal.key'], settings: { foreground: '#80ffea' } },
+    { scope: ['variable', 'variable.other'], settings: { foreground: 'var(--sc-fg-primary)' } },
+    { scope: ['variable.parameter'], settings: { foreground: 'var(--sc-orange)' } },
+    { scope: ['entity.other.attribute-name'], settings: { foreground: 'var(--sc-green)' } },
+    { scope: ['punctuation', 'meta.brace'], settings: { foreground: 'var(--sc-fg-muted)' } },
   ],
 };

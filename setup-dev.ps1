@@ -14,7 +14,7 @@ param([switch]$SkipMain)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Ensure box-drawing chars in the banner render correctly.
+# The banner is drawn in block characters.
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -29,20 +29,12 @@ $ELECTRIC_YELLOW = "$ESC[38;2;241;250;140m"
 $SUCCESS_GREEN   = "$ESC[38;2;80;250;123m"
 $ERROR_RED       = "$ESC[38;2;255;99;99m"
 $DIM             = "$ESC[2m"
-$ITALIC          = "$ESC[3m"
 $BOLD            = "$ESC[1m"
 $RESET           = "$ESC[0m"
 
 $PROTO_INSTALLER_VERSION = '0.61.1'
 $PROTO_INSTALLER_SHA256 = '2dbe76851e4740517bb60ee0957f9f2de33c03c7ae68f2b5abc89ec8f4f0e862'
 $PROTO_INSTALLER_URL = "https://github.com/moonrepo/proto/releases/download/v${PROTO_INSTALLER_VERSION}/proto_cli-installer.ps1"
-
-# Banner gradient (electric purple → neon cyan)
-$GRAD_1 = "$ESC[38;2;225;53;255m"
-$GRAD_2 = "$ESC[38;2;201;88;247m"
-$GRAD_3 = "$ESC[38;2;176;130;241m"
-$GRAD_4 = "$ESC[38;2;152;172;238m"
-$GRAD_5 = "$ESC[38;2;128;255;234m"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -178,12 +170,16 @@ function Install-ExactTool {
 
 function Show-Banner {
     Write-Host ""
-    Write-Host "         ${CORAL}✦${RESET}"
-    Write-Host "      ${GRAD_1}╔═╗${GRAD_2}╦${GRAD_3}╔╗ ${GRAD_4}╦ ╦${GRAD_5}╦${RESET}"
-    Write-Host "      ${GRAD_1}╚═╗${GRAD_2}║${GRAD_3}╠╩╗${GRAD_4}╚╦╝${GRAD_5}║${RESET}"
-    Write-Host "      ${GRAD_1}╚═╝${GRAD_2}╩${GRAD_3}╚═╝ ${GRAD_4}╩ ${GRAD_5}╩═╝${RESET}"
-    Write-Host "      ${DIM}${ELECTRIC_PURPLE}─────────────────${RESET}"
-    Write-Host "      ${DIM}${ITALIC}${NEON_CYAN}collective intelligence runtime${RESET}"
+    Write-Host "     ${ELECTRIC_PURPLE}▄▄███▄▄     ${RESET}███  ███                       ███"
+    Write-Host "  ▄▄${ELECTRIC_PURPLE}█████████▄▄       ${RESET}███                       ███"
+    Write-Host "  █████▄▄  ${ELECTRIC_PURPLE}▀███  ${RESET}███  ████████▄▄   ███     ███  ███"
+    Write-Host "    ▀▀█████▄▄    ███  ███▀   ▀███  ███     ███  ███"
+    Write-Host "  ${NEON_CYAN}███▄  ${RESET}▀▀█████  ███  ███     ███  ███     ███  ███"
+    Write-Host "  ${NEON_CYAN}▀▀█████████${RESET}▀▀  ███  ███▄   ▄███  ███▄    ███  ███"
+    Write-Host "     ${NEON_CYAN}▀▀███▀▀     ${RESET}███   ▀▀█████▀▀    ▀▀████████  ███"
+    Write-Host "                                          ▄███"
+    Write-Host "                                     ███████▀▀"
+    Write-Host "  collective intelligence"
     Write-Host ""
 }
 

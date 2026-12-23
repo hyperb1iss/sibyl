@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Folder, X } from '@/components/ui/icons';
+import { Check, ChevronDown, Plus } from '@/components/ui/icons';
 import { useProjects } from '@/lib/hooks/work-items';
 import { useProjectContext } from '@/lib/project-context';
 
@@ -55,7 +55,7 @@ export function ProjectSelector() {
   // Get display text and count separately to prevent layout shift
   const displayInfo = useMemo(() => {
     if (isAll || selectedProjects.length === 0) {
-      return { name: 'All Projects', count: 0 };
+      return { name: 'All projects', count: 0 };
     }
     const firstProject = projects.find(p => p.id === selectedProjects[0]);
     const firstName = firstProject?.name ?? 'Project';
@@ -71,85 +71,48 @@ export function ProjectSelector() {
     [selectProject]
   );
 
-  // Handle checkbox toggle (multi-select)
-  const handleToggle = useCallback(
-    (e: React.MouseEvent, projectId: string) => {
-      e.stopPropagation();
-      toggleProject(projectId);
-    },
-    [toggleProject]
-  );
-
   // Don't show on cross-project pages
   if (!contextEnabled) {
     return null;
   }
 
   return (
-    <div ref={dropdownRef} className="relative">
-      {/* Trigger Button */}
+    <div ref={dropdownRef} className="relative min-w-0 flex-1 sm:flex-none">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`
-          flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium
-          transition-all duration-200 w-[180px]
-          ${
-            isOpen
-              ? 'bg-sc-purple/20 text-sc-purple border-sc-purple/40'
-              : isAll
-                ? 'bg-sc-bg-elevated text-sc-fg-muted border-sc-fg-subtle/20 hover:border-sc-purple/40 hover:text-sc-fg-primary'
-                : 'bg-sc-purple/10 text-sc-purple border-sc-purple/30 hover:bg-sc-purple/20'
-          }
-          border
-        `}
+        aria-haspopup="true"
+        aria-expanded={isOpen}
+        className={`flex h-13 w-full items-center gap-2.5 px-4.5 font-semibold transition-colors duration-100 hover:bg-sc-bg-surface sm:w-56 ${isOpen ? 'bg-sc-bg-surface' : 'bg-sc-bg-elevated'}`}
       >
-        <Folder width={14} height={14} className="shrink-0" />
         <span className="flex-1 truncate text-left">{displayInfo.name}</span>
         {displayInfo.count > 0 && (
-          <span className="shrink-0 text-xs opacity-70">+{displayInfo.count}</span>
+          <span className="shrink-0 text-sc-fg-muted">+{displayInfo.count}</span>
         )}
         <ChevronDown
-          width={14}
-          height={14}
-          className={`shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+          width={18}
+          height={18}
+          aria-hidden="true"
+          className={`shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
         />
       </button>
 
-      {/* Dropdown */}
       {isOpen && (
-        <div className="absolute top-full left-0 mt-1 w-64 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl shadow-lg overflow-hidden z-50 animate-fade-in">
-          {/* All Projects Option */}
+        <div className="absolute top-full right-0 z-50 mt-1 w-80 max-w-[calc(100vw-2rem)] animate-fade-in bg-sc-bg-surface">
           <button
             type="button"
             onClick={() => {
               clearProjects();
               setIsOpen(false);
             }}
-            className={`
-              w-full flex items-center gap-3 px-4 py-3 text-left text-sm
-              transition-colors
-              ${isAll ? 'bg-sc-purple/10 text-sc-purple' : 'text-sc-fg-muted hover:bg-sc-bg-elevated hover:text-sc-fg-primary'}
-            `}
+            className={`flex min-h-12 w-full items-center px-4.5 text-left font-semibold -outline-offset-3 transition-colors duration-100 ${isAll ? 'bg-fill-magenta text-fill-ink' : 'hover:bg-sc-bg-highlight'}`}
           >
-            <div
-              className={`
-                w-4 h-4 rounded-full border-2 flex items-center justify-center
-                ${isAll ? 'border-sc-purple bg-sc-purple' : 'border-sc-fg-subtle/40'}
-              `}
-            >
-              {isAll && <Check width={10} height={10} className="text-white" />}
-            </div>
-            <span className="font-medium">All Projects</span>
+            All projects
           </button>
 
-          {/* Divider */}
-          <div className="border-t border-sc-fg-subtle/10" />
-
-          {/* Project List */}
-          <div className="max-h-64 overflow-y-auto">
+          <div className="max-h-80 overflow-y-auto">
             {projects.length === 0 ? (
-              <div className="px-4 py-6 text-center text-sc-fg-subtle text-sm">No projects yet</div>
+              <p className="px-4.5 py-6 text-sc-fg-muted">No projects yet</p>
             ) : (
               projects.map(project => {
                 const isSelected = selectedProjects.includes(project.id);
@@ -158,65 +121,38 @@ export function ProjectSelector() {
                 return (
                   <div
                     key={project.id}
-                    className={`
-                      flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer
-                      transition-colors
-                      ${isSelected ? 'bg-sc-purple/5' : 'hover:bg-sc-bg-elevated'}
-                    `}
-                    onClick={() => handleQuickSelect(project.id)}
-                    onKeyDown={e => e.key === 'Enter' && handleQuickSelect(project.id)}
-                    role="button"
-                    tabIndex={0}
+                    className={`flex min-h-12 items-stretch transition-colors duration-100 ${isSelected ? 'bg-fill-magenta text-fill-ink' : 'hover:bg-sc-bg-highlight'}`}
                   >
-                    {/* Checkbox for multi-select */}
                     <button
                       type="button"
-                      onClick={e => handleToggle(e, project.id)}
-                      className={`
-                        w-4 h-4 rounded border flex items-center justify-center
-                        transition-colors
-                        ${isSelected ? 'bg-sc-purple border-sc-purple' : 'border-sc-fg-subtle/40 hover:border-sc-purple/60'}
-                      `}
+                      onClick={() => handleQuickSelect(project.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 pl-4.5 text-left font-medium -outline-offset-3"
                     >
-                      {isSelected && <Check width={10} height={10} className="text-white" />}
+                      <span className="flex-1 truncate">{project.name}</span>
+                      {taskCount > 0 && <span className="text-sm">{taskCount} tasks</span>}
                     </button>
-
-                    {/* Project Info */}
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={`font-medium truncate ${isSelected ? 'text-sc-purple' : 'text-sc-fg-primary'}`}
-                      >
-                        {project.name}
-                      </div>
-                    </div>
-
-                    {/* Task Count */}
-                    {taskCount > 0 && (
-                      <span className="text-xs text-sc-fg-subtle">{taskCount} tasks</span>
-                    )}
+                    {/* Add to or drop from the selection without closing the menu */}
+                    <button
+                      type="button"
+                      onClick={() => toggleProject(project.id)}
+                      aria-label={
+                        isSelected
+                          ? `Remove ${project.name} from the selection`
+                          : `Add ${project.name} to the selection`
+                      }
+                      className="flex w-12 shrink-0 items-center justify-center -outline-offset-3 hover:bg-fill-paper hover:text-fill-ink"
+                    >
+                      {isSelected ? (
+                        <Check width={18} height={18} aria-hidden="true" />
+                      ) : (
+                        <Plus width={18} height={18} aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 );
               })
             )}
           </div>
-
-          {/* Footer - Clear Selection (when multi-selected) */}
-          {selectedProjects.length > 1 && (
-            <>
-              <div className="border-t border-sc-fg-subtle/10" />
-              <button
-                type="button"
-                onClick={() => {
-                  clearProjects();
-                  setIsOpen(false);
-                }}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-elevated transition-colors"
-              >
-                <X width={12} height={12} />
-                Clear selection
-              </button>
-            </>
-          )}
         </div>
       )}
     </div>

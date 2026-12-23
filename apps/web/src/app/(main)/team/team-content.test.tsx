@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProjectSelector } from '@/components/layout/project-selector';
 import {
   FIXTURE_PROJECTS,
+  fixturePresence,
   fixtureQuietTeam,
   fixtureTeamActivity,
 } from '@/components/team/team-activity.fixtures';
 import type { TeamActivityResponse } from '@/lib/api/activity';
+import type { NetPresenceResponse } from '@/lib/api/net';
 import { ProjectContextProvider } from '@/lib/project-context';
 import { render, screen, waitFor, within } from '@/test/utils';
 
@@ -83,6 +86,8 @@ function json(body: unknown, status = 200) {
 
 let activityResponse: (url: URL) => Response | Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
+/** Null when presence cannot be read. */
+let presence: NetPresenceResponse | null;
 
 function activityRequests(): URL[] {
   return fetchMock.mock.calls
@@ -111,6 +116,8 @@ function renderTeam(search = 'projects=all') {
   navigation.set(search);
   return render(
     <ProjectContextProvider>
+      {/* The header's picker, which is how a person changes the page's scope. */}
+      <ProjectSelector />
       <TeamContent />
     </ProjectContextProvider>
   );
@@ -137,8 +144,10 @@ function createMemoryStorage(): Storage {
 }
 
 function feed() {
-  return screen.getByRole('region', { name: /^Activity/ });
+  return screen.getByRole('region', { name: /^what .* been doing$/ });
 }
+
+const PEOPLE = { name: 'people' };
 
 describe('TeamContent', () => {
   beforeEach(() => {
@@ -147,11 +156,13 @@ describe('TeamContent', () => {
       navigation.set(href.split('?')[1] ?? '');
     });
     serve(fixtureTeamActivity(NOW));
+    presence = null;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname === '/api/activity/team') return activityResponse(url);
       if (url.pathname === '/api/search/explore') return json(PROJECTS_RESPONSE);
       if (url.pathname === '/api/auth/me') return json(ME_RESPONSE);
+      if (url.pathname === '/api/net/presence' && presence) return json(presence);
       return json({ detail: 'not found' }, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -162,10 +173,10 @@ describe('TeamContent', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders people in the order the server sent, quiet members included', async () => {
+  it('leads with whoever has been around, and keeps quiet members on the page', async () => {
     renderTeam();
 
-    const people = await screen.findByRole('region', { name: /^People/ });
+    const people = await screen.findByRole('region', PEOPLE);
     const names = within(people)
       .getAllByRole('button')
       .map(button => button.textContent);
@@ -174,33 +185,38 @@ describe('TeamContent', () => {
       'Grace Hopper',
       'Alan Turing',
       'Katherine Johnson',
-      'Margaret Hamilton',
-      'Dennis Ritchie',
+      expect.stringContaining('Margaret Hamilton'),
+      expect.stringContaining('Dennis Ritchie'),
     ]);
 
-    const quiet = within(people)
-      .getByRole('button', { name: 'Margaret Hamilton' })
-      .closest('article');
-    expect(quiet).toHaveAttribute('data-quiet');
-    expect(within(quiet as HTMLElement).getByText('No activity in the last 7 days')).toBeVisible();
+    expect(within(people).getByRole('heading', { name: 'quiet in the last 7 days' })).toBeVisible();
+    const quiet = within(people).getByRole('button', { name: /Margaret Hamilton/ });
+    expect(quiet.closest('article')).toBeNull();
 
     const ada = within(people).getByRole('button', { name: 'Ada Lovelace' }).closest('article');
-    expect(ada).not.toHaveAttribute('data-quiet');
-    expect(within(ada as HTMLElement).getByText('29')).toBeVisible();
-    expect(within(ada as HTMLElement).getByText('tasks done')).toBeVisible();
+    expect(ada).toHaveTextContent(
+      'Saved twelve captures, four notes and five more. Finished five tasks and opened three.'
+    );
 
-    expect(await screen.findByText('(you)')).toBeVisible();
-    expect(screen.getByText('4 of 6 people active in the last 7 days')).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(people).getByRole('button', { name: 'Grace Hopper' }).closest('article')
+      ).toHaveTextContent('you, admin')
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('four people at work.');
+    expect(
+      screen.getByText(/^In the last 7 days the team saved .* and finished ten tasks/)
+    ).toBeVisible();
   });
 
   it('defaults to seven days and refetches when the window changes', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
     expect(lastActivityRequest()?.searchParams.get('window')).toBe('7d');
     expect(screen.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('button', { name: '24h' }));
+    await user.click(screen.getByRole('button', { name: '24 hours' }));
 
     const href = navigation.replace.mock.calls.at(-1)?.[0] as string;
     const url = new URL(href, 'http://localhost');
@@ -208,33 +224,35 @@ describe('TeamContent', () => {
     expect(url.searchParams.get('window')).toBe('24h');
     expect(url.searchParams.get('projects')).toBe('all');
     await waitFor(() => expect(lastActivityRequest()?.searchParams.get('window')).toBe('24h'));
-    expect(screen.getByRole('button', { name: '24h' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '24 hours' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
   });
 
   it('keeps the current answer on screen while a new window loads', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
     // The 24h answer never arrives, so the page stays mid-switch.
     activityResponse = url =>
       url.searchParams.get('window') === '24h'
         ? new Promise<Response>(() => undefined)
         : json(fixtureTeamActivity(NOW));
-    await user.click(screen.getByRole('button', { name: '24h' }));
+    await user.click(screen.getByRole('button', { name: '24 hours' }));
 
     await waitFor(() => expect(lastActivityRequest()?.searchParams.get('window')).toBe('24h'));
-    const people = screen.getByRole('region', { name: /^People/ });
+    const people = screen.getByRole('region', PEOPLE);
     expect(people).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByText('Updating')).toBeVisible();
     expect(screen.queryByLabelText('Loading team activity')).not.toBeInTheDocument();
     // The summary still describes the data on screen, not the pending window.
-    expect(screen.getByText('4 of 6 people active in the last 7 days')).toBeVisible();
+    expect(screen.getByText(/^In the last 7 days the team saved/)).toBeVisible();
   });
 
   it('opens a first visit on one project and never asks for every project', async () => {
     renderTeam('');
 
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     expect(activityRequests().map(url => url.searchParams.get('project_id'))).toEqual([
       'project_core',
     ]);
@@ -243,27 +261,26 @@ describe('TeamContent', () => {
   it('scopes a shared project link without an unscoped request first', async () => {
     renderTeam('projects=project_web');
 
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     expect(activityRequests().map(url => url.searchParams.get('project_id'))).toEqual([
       'project_web',
     ]);
-    expect(screen.getByRole('combobox', { name: 'Project scope' })).toHaveTextContent('Sibyl Web');
   });
 
   it('reads the window from a shared link', async () => {
     renderTeam('projects=all&window=30d');
 
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     expect(activityRequests().map(url => url.searchParams.get('window'))).toEqual(['30d']);
   });
 
-  it('scopes the request to the project picked in the filter', async () => {
+  it('scopes the request to the project picked in the header', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     expect(lastActivityRequest()?.searchParams.has('project_id')).toBe(false);
 
-    await user.click(screen.getByRole('combobox', { name: 'Project scope' }));
-    await user.click(await screen.findByRole('option', { name: 'Sibyl Web' }));
+    await user.click(screen.getByRole('button', { name: /All projects/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sibyl Web' }));
 
     await waitFor(() =>
       expect(lastActivityRequest()?.searchParams.get('project_id')).toBe('project_web')
@@ -271,15 +288,15 @@ describe('TeamContent', () => {
     const href = navigation.replace.mock.calls.at(-1)?.[0] as string;
     expect(new URL(href, 'http://localhost').searchParams.get('projects')).toBe('project_web');
 
-    await user.click(screen.getByRole('combobox', { name: 'Project scope' }));
-    await user.click(await screen.findByRole('option', { name: 'All projects' }));
+    await user.click(screen.getByRole('button', { name: /^Sibyl Web/, expanded: false }));
+    await user.click(screen.getByRole('button', { name: 'All projects' }));
 
     await waitFor(() => expect(lastActivityRequest()?.searchParams.has('project_id')).toBe(false));
   });
 
   it('narrows the feed to one person on the server and back', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     expect(within(feed()).getAllByRole('link')).toHaveLength(14);
 
     const alan = screen.getByRole('button', { name: 'Alan Turing' });
@@ -308,7 +325,7 @@ describe('TeamContent', () => {
 
   it('narrows the feed at once while the person request loads', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
     // The member's answer never arrives: the page must not wait on it.
     activityResponse = url =>
@@ -323,25 +340,25 @@ describe('TeamContent', () => {
     );
     // Only the feed is waiting; the people grid is current.
     expect(feed().parentElement).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByRole('region', { name: /^People/ })).not.toHaveAttribute('aria-busy');
+    expect(screen.getByRole('region', PEOPLE)).not.toHaveAttribute('aria-busy');
   });
 
   it('tells a person filter with nothing to show apart from an empty team', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
-    await user.click(screen.getByRole('button', { name: 'Margaret Hamilton' }));
+    await user.click(screen.getByRole('button', { name: /Margaret Hamilton/ }));
 
     expect(
-      within(feed()).getByText('Nothing from Margaret Hamilton in the last 7 days')
+      within(feed()).getByText('nothing from Margaret Hamilton in the last 7 days.')
     ).toBeVisible();
-    await user.click(within(feed()).getByRole('button', { name: 'Show everyone' }));
+    await user.click(within(feed()).getByRole('button', { name: 'show everyone' }));
     expect(within(feed()).getAllByRole('link')).toHaveLength(14);
   });
 
   it('offers a way back to everyone when a member request fails', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
     activityResponse = url =>
       url.searchParams.has('actor_id')
@@ -349,17 +366,17 @@ describe('TeamContent', () => {
         : json(fixtureTeamActivity(NOW));
     await user.click(screen.getByRole('button', { name: 'Alan Turing' }));
 
-    expect(await screen.findByText("Couldn't load team activity")).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show everyone' }));
+    expect(await screen.findByText("your team didn't load.")).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'show everyone' }));
 
-    expect(await screen.findByRole('region', { name: /^People/ })).toBeVisible();
+    expect(await screen.findByRole('region', PEOPLE)).toBeVisible();
     expect(within(feed()).getAllByRole('link')).toHaveLength(14);
     expect(lastActivityRequest()?.searchParams.has('actor_id')).toBe(false);
   });
 
   it('never shows a member answer as the team feed while deselecting', async () => {
     const { user } = renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     const alan = screen.getByRole('button', { name: 'Alan Turing' });
     await user.click(alan);
     await user.click(screen.getByRole('button', { name: '30 days' }));
@@ -374,7 +391,7 @@ describe('TeamContent', () => {
     await user.click(alan);
 
     expect(screen.getByLabelText('Loading the team feed')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: /^Activity/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /been doing$/ })).not.toBeInTheDocument();
   });
 
   it('names actors and projects from the item, with fallbacks', async () => {
@@ -399,25 +416,23 @@ describe('TeamContent', () => {
       ],
     });
     renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
     const rows = within(feed()).getAllByRole('listitem');
     expect(within(rows[0]).getByText('Former Teammate')).toBeVisible();
     expect(within(rows[0]).getByText('Retired Project')).toBeVisible();
     expect(within(rows[1]).getByText('Grace Hopper')).toBeVisible();
     expect(within(rows[1]).getByText('Sibyl Web')).toBeVisible();
-    expect(within(rows[2]).getByText('Unknown member')).toBeVisible();
-    expect(within(feed()).getAllByText('Unknown member')).toHaveLength(1);
+    expect(within(rows[2]).getByText('Someone who left')).toBeVisible();
+    expect(within(feed()).getAllByText('Someone who left')).toHaveLength(1);
   });
 
-  it('badges viewers', async () => {
+  it('says who can only read', async () => {
     renderTeam();
-    const people = await screen.findByRole('region', { name: /^People/ });
+    const people = await screen.findByRole('region', PEOPLE);
 
-    const dennis = within(people)
-      .getByRole('button', { name: 'Dennis Ritchie' })
-      .closest('article');
-    expect(within(dennis as HTMLElement).getByText('Viewer')).toBeVisible();
+    const name = within(people).getByRole('button', { name: /Dennis Ritchie/ });
+    expect(name.closest('li')).toHaveTextContent('can only read');
   });
 
   it('labels a bot in the people grid and on its own updates', async () => {
@@ -443,22 +458,72 @@ describe('TeamContent', () => {
       ],
     });
     renderTeam();
-    const people = await screen.findByRole('region', { name: /^People/ });
+    const people = await screen.findByRole('region', PEOPLE);
 
     const bot = within(people).getByRole('button', { name: 'oncall' }).closest('article');
-    expect(within(bot as HTMLElement).getByText('Bot')).toBeVisible();
+    expect(bot).toHaveTextContent("Alan Turing's bot");
     const alan = within(people).getByRole('button', { name: 'Alan Turing' }).closest('article');
-    expect(within(alan as HTMLElement).queryByText('Bot')).not.toBeInTheDocument();
+    expect(alan).not.toHaveTextContent(/\bbot\b/);
 
     const rows = within(feed()).getAllByRole('listitem');
-    expect(within(rows[0]).getByText('Bot')).toBeVisible();
-    expect(within(rows[1]).queryByText('Bot')).not.toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent('oncall (bot)');
+    expect(rows[1]).not.toHaveTextContent(/\bbot\b/);
+  });
+
+  it('folds a burst of one kind into a row that opens to each item', async () => {
+    const base = fixtureTeamActivity(NOW);
+    const [first] = base.recent;
+    serve({
+      ...base,
+      recent: ['Ship it', 'Charge late', 'Sign in first'].map((title, index) => ({
+        ...first,
+        id: `burst_${index}`,
+        kind: 'decision',
+        entity_type: 'decision',
+        title,
+        href: `/entities/burst_${index}`,
+      })),
+    });
+    const { user } = renderTeam();
+    await screen.findByRole('region', PEOPLE);
+
+    const fold = within(feed()).getByRole('button', { name: /Ada Lovelace saved three decisions/ });
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(within(feed()).queryByRole('link')).toBeNull();
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    expect(within(feed()).getByRole('link', { name: 'Charge late' })).toHaveAttribute(
+      'href',
+      '/entities/burst_1'
+    );
+  });
+
+  it('puts agents beside their people, and is whole when nobody can say who is listening', async () => {
+    renderTeam();
+    const people = await screen.findByRole('region', PEOPLE);
+    expect(within(people).queryByText(/listening/)).toBeNull();
+    expect(screen.queryByText(/listening right now/)).toBeNull();
+  });
+
+  it('shows who is listening right now, first', async () => {
+    presence = fixturePresence(NOW);
+    presence.watching[0] = { ...presence.watching[0], user_id: 'user_katherine', agent: 'Codex' };
+    renderTeam();
+    const people = await screen.findByRole('region', PEOPLE);
+
+    await waitFor(() =>
+      expect(within(people).getAllByRole('article')[0]).toHaveTextContent(
+        'with Codex, listening now'
+      )
+    );
+    expect(within(people).getAllByRole('button')[0]).toHaveTextContent('Katherine Johnson');
+    expect(screen.getByText(/^One agent is listening right now\./)).toBeVisible();
   });
 
   it('asks for several selected projects in one request', async () => {
     renderTeam('projects=project_web,project_core');
 
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
     const requests = activityRequests();
     expect(requests).toHaveLength(1);
     expect(requests[0].searchParams.getAll('project_id')).toEqual(['project_core', 'project_web']);
@@ -468,25 +533,26 @@ describe('TeamContent', () => {
     serve(fixtureTeamActivity(NOW, '7d', { truncated: true }));
     renderTeam();
 
-    expect(await screen.findByText(/Showing the latest 100 team updates/)).toBeVisible();
+    expect(await screen.findByText(/That's the latest 100\./)).toBeVisible();
   });
 
   it('leaves the truncation note off a complete feed', async () => {
     renderTeam();
-    await screen.findByRole('region', { name: /^People/ });
+    await screen.findByRole('region', PEOPLE);
 
-    expect(screen.queryByText(/Showing the latest 100/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the latest 100/)).not.toBeInTheDocument();
   });
 
   it('shows the empty state when nobody did anything', async () => {
     serve(fixtureQuietTeam(NOW));
     renderTeam();
 
-    expect(await screen.findByText('No team activity in the last 7 days')).toBeVisible();
-    // The team is still listed, every card quiet.
-    const people = screen.getByRole('region', { name: /^People/ });
-    expect(within(people).getAllByRole('article')).toHaveLength(6);
-    expect(within(people).getAllByText(/^No activity in/)).toHaveLength(6);
+    expect(await screen.findByText('nothing in the last 7 days.')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('all quiet.');
+    // The team is still listed, everyone among the quiet.
+    const people = screen.getByRole('region', PEOPLE);
+    expect(within(people).queryByRole('article')).toBeNull();
+    expect(within(people).getAllByRole('button')).toHaveLength(6);
   });
 
   it('explains a project the viewer cannot read instead of blaming the service', async () => {
@@ -496,12 +562,12 @@ describe('TeamContent', () => {
         : json(fixtureTeamActivity(NOW));
     const { user } = renderTeam(`projects=${FIXTURE_PROJECTS[0].id}`);
 
-    expect(await screen.findByText("You can't see one of these projects")).toBeVisible();
-    expect(screen.queryByText(/did not answer/)).not.toBeInTheDocument();
+    expect(await screen.findByText("you can't see one of these projects.")).toBeVisible();
+    expect(screen.queryByText(/didn't answer/)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Show every project' }));
+    await user.click(screen.getByRole('button', { name: 'show every project' }));
 
-    expect(await screen.findByRole('region', { name: /^People/ })).toBeVisible();
+    expect(await screen.findByRole('region', PEOPLE)).toBeVisible();
     expect(lastActivityRequest()?.searchParams.has('project_id')).toBe(false);
   });
 
@@ -509,12 +575,12 @@ describe('TeamContent', () => {
     activityResponse = () => json({ detail: 'boom' }, 500);
     const { user } = renderTeam();
 
-    expect(await screen.findByText("Couldn't load team activity")).toBeVisible();
+    expect(await screen.findByText("your team didn't load.")).toBeVisible();
 
     serve(fixtureTeamActivity(NOW));
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'try again' }));
 
-    expect(await screen.findByRole('region', { name: /^People/ })).toBeVisible();
-    expect(screen.queryByText("Couldn't load team activity")).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', PEOPLE)).toBeVisible();
+    expect(screen.queryByText("your team didn't load.")).not.toBeInTheDocument();
   });
 });

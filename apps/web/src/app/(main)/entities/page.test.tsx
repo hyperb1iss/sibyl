@@ -39,4 +39,24 @@ describe('EntitiesPage', () => {
       undefined
     );
   });
+
+  it.each([
+    [undefined, []],
+    ['all', []],
+    ['p1,p2', ['p1', 'p2']],
+  ])(
+    'reads projects=%s as %j and says which projects its rows came from',
+    async (projects, ids) => {
+      apiServer.fetchEntities.mockResolvedValue({ entities: [] });
+      render(await EntitiesPage({ searchParams: Promise.resolve({ projects }) }));
+
+      expect(apiServer.fetchEntities).toHaveBeenLastCalledWith(
+        expect.objectContaining({ project_ids: ids })
+      );
+      expect(entitiesContent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ initialProjectIds: ids }),
+        undefined
+      );
+    }
+  );
 });

@@ -1,5 +1,5 @@
-import { MemoryHomeSkeleton } from '@/components/suspense-boundary';
+import { MemoryReaderSkeleton } from '@/components/memory/memory-reader-skeleton';
 
 export default function Loading() {
-  return <MemoryHomeSkeleton />;
+  return <MemoryReaderSkeleton />;
 }

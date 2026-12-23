@@ -1,16 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import {
+  isCuratedModel,
+  type Job,
+  modelsForProvider,
+  PROVIDER_NAMES,
+  PROVIDERS,
+  providerOf,
+  recommendedModel,
+} from '@/components/settings/llm-models';
+import { ServerOwnedNote, SettingsField, SettingsProblem } from '@/components/settings/primitives';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Check,
-  NavArrowDown,
-  NavArrowRight,
-  RefreshDouble,
-  WarningTriangle,
-} from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -18,28 +22,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import type {
   AIModelEntry,
-  LLMConfigSource,
+  LLMConfigValueField,
   LLMProviderName,
-  LLMSurface,
   LLMSurfaceSettings,
   LLMTestResult,
   UpdateLLMSurfaceRequest,
 } from '@/lib/api/admin';
 import { parseApiError, parseLockedByEnv } from '@/lib/api/errors';
 import { useTestLLMSurface, useUpdateLLMSurface } from '@/lib/hooks/admin';
-import { SettingsField, type SettingsFieldSource, StatusPill } from './primitives';
 
 const CUSTOM_MODEL = '__custom__';
-
-const PROVIDERS: Array<{ value: LLMProviderName; label: string }> = [
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'bedrock', label: 'Amazon Bedrock' },
-  { value: 'gemini', label: 'Gemini' },
-  { value: 'openai', label: 'OpenAI' },
-];
 
 interface SurfaceDraft {
   provider: LLMProviderName;
@@ -51,46 +45,12 @@ interface SurfaceDraft {
   customConfirmed: boolean;
 }
 
-function normalizeProvider(value: unknown): LLMProviderName {
-  return PROVIDERS.some(provider => provider.value === value)
-    ? (value as LLMProviderName)
-    : 'anthropic';
-}
-
 function fieldText(value: string | number | null) {
   return value === null || value === undefined ? '' : String(value);
 }
 
-function modelsForProvider(entries: AIModelEntry[], provider: LLMProviderName) {
-  // Bedrock serves registry models under their own aliases, mapped server-side.
-  return entries.filter(
-    entry =>
-      entry.kind === 'llm' &&
-      (entry.provider === provider || Boolean(entry.platform_model_ids?.[provider]))
-  );
-}
-
-function recommendedModel(
-  entries: AIModelEntry[],
-  provider: LLMProviderName,
-  useCase: string
-): AIModelEntry | undefined {
-  const providerModels = modelsForProvider(entries, provider);
-  return (
-    providerModels.find(entry => entry.use_cases.includes(useCase)) ??
-    providerModels.find(entry => entry.use_cases.includes('default')) ??
-    providerModels[0]
-  );
-}
-
-function isCuratedModel(entries: AIModelEntry[], provider: LLMProviderName, model: string) {
-  return modelsForProvider(entries, provider).some(
-    entry => entry.alias === model || entry.snapshot === model || entry.provider_model_id === model
-  );
-}
-
 function createDraft(surface: LLMSurfaceSettings, entries: AIModelEntry[]): SurfaceDraft {
-  const provider = normalizeProvider(surface.provider.value);
+  const provider = providerOf(surface.provider.value);
   const model = fieldText(surface.model.value);
   const custom = model ? !isCuratedModel(entries, provider, model) : false;
   return {
@@ -104,427 +64,319 @@ function createDraft(surface: LLMSurfaceSettings, entries: AIModelEntry[]): Surf
   };
 }
 
-function buildRequest(draft: SurfaceDraft): UpdateLLMSurfaceRequest {
-  const model =
-    draft.model === CUSTOM_MODEL || draft.customModel.trim()
-      ? draft.customModel.trim()
-      : draft.model.trim();
-  const request: UpdateLLMSurfaceRequest = {
-    provider: draft.provider,
-    model,
-    temperature: Number(draft.temperature),
-    timeout_seconds: Number(draft.timeoutSeconds),
-  };
-  const maxTokens = draft.maxTokens.trim();
-  if (maxTokens) {
-    request.max_tokens = Number(maxTokens);
+/** What to save. A field the server's environment sets is refused, so it is left out. */
+function buildRequest(draft: SurfaceDraft, surface: LLMSurfaceSettings): UpdateLLMSurfaceRequest {
+  const custom = draft.customModel.trim();
+  const request: UpdateLLMSurfaceRequest = {};
+  if (!surface.provider.locked_by_env) request.provider = draft.provider;
+  if (!surface.model.locked_by_env) {
+    request.model = draft.model === CUSTOM_MODEL || custom ? custom : draft.model.trim();
   }
+  if (!surface.temperature.locked_by_env) request.temperature = Number(draft.temperature);
+  if (!surface.timeout_seconds.locked_by_env) {
+    request.timeout_seconds = Number(draft.timeoutSeconds);
+  }
+  const maxTokens = draft.maxTokens.trim();
+  if (maxTokens && !surface.max_tokens.locked_by_env) request.max_tokens = Number(maxTokens);
   return request;
 }
 
-function validateDraft(draft: SurfaceDraft) {
-  const isCustom = draft.model === CUSTOM_MODEL || draft.customModel.trim().length > 0;
-  if (isCustom && !draft.customModel.trim()) return 'Enter a custom model before saving.';
-  if (!isCustom && !draft.model.trim()) return 'Choose a model before saving.';
-  if (isCustom && !draft.customConfirmed) return 'Confirm the custom model before saving.';
+function validateDraft(draft: SurfaceDraft, modelIsLocked: boolean): string | null {
+  const isCustom =
+    !modelIsLocked && (draft.model === CUSTOM_MODEL || draft.customModel.trim().length > 0);
+  if (isCustom && !draft.customModel.trim()) return 'Enter the model ID first.';
+  if (!modelIsLocked && !isCustom && !draft.model.trim()) return 'Choose a model first.';
+  if (isCustom && !draft.customConfirmed) {
+    return "Tick the box to say you know this model isn't one we've tested.";
+  }
   if (!Number.isFinite(Number(draft.temperature))) return 'Temperature must be a number.';
-  if (!Number.isFinite(Number(draft.timeoutSeconds))) return 'Timeout must be a number.';
+  if (!Number.isFinite(Number(draft.timeoutSeconds))) return 'The time limit must be a number.';
   if (draft.maxTokens.trim() && !Number.isInteger(Number(draft.maxTokens))) {
-    return 'Max tokens must be a whole number.';
+    return 'The longest answer must be a whole number.';
   }
   return null;
 }
 
-function parseEnvLockedError(error: unknown) {
+function explainRefusal(error: unknown): string {
   const locked = parseLockedByEnv(error);
   if (locked) {
-    const names = locked.fields
-      .map(field => (field.env_var ? `${field.field} (${field.env_var})` : field.field))
-      .join(', ');
+    const names = locked.fields.map(field => field.env_var ?? field.field).join(', ');
     return names
-      ? `Locked by environment: ${names}.`
-      : "This field is set by an environment variable and can't be changed here.";
+      ? `${names} is set on the server, so change it there.`
+      : 'This is set on the server, so change it there.';
   }
-  const body = parseApiError(error);
-  if (body?.message) return body.message;
-  return error instanceof Error ? error.message : String(error);
+  return parseApiError(error)?.message ?? (error instanceof Error ? error.message : String(error));
 }
 
-function formatTokens(result: LLMTestResult) {
-  const input = result.input_tokens ?? 0;
-  const output = result.output_tokens ?? 0;
-  return input || output ? `${input} in / ${output} out` : 'tokens unavailable';
+const lockNote = (field: LLMConfigValueField) =>
+  field.locked_by_env && field.env_var ? <ServerOwnedNote envVar={field.env_var} /> : undefined;
+
+function TestResult({ result }: { result: LLMTestResult }) {
+  if (!result.valid) {
+    return (
+      <SettingsProblem>
+        It didn't answer. {result.error ?? result.status.replace(/_/g, ' ')}
+      </SettingsProblem>
+    );
+  }
+  const tokens = (result.input_tokens ?? 0) + (result.output_tokens ?? 0);
+  return (
+    <output className="block font-semibold text-sc-green">
+      It works. It answered in {Math.round(result.latency_ms)} ms
+      {tokens > 0 && ` and used ${tokens.toLocaleString('en-US')} tokens`}.
+    </output>
+  );
 }
 
-function toFieldSource(source: LLMConfigSource): SettingsFieldSource {
-  if (source === 'env') return 'env';
-  if (source === 'db') return 'db';
-  return 'default';
-}
-
-interface LLMSurfaceRowProps {
-  id: LLMSurface;
-  label: string;
-  description: string;
-  useCase: string;
-  surface: LLMSurfaceSettings;
-  entries: AIModelEntry[];
-}
-
+/** One job and the model that does it. */
 export function LLMSurfaceRow({
-  id,
-  label,
-  description,
-  useCase,
+  job,
   surface,
   entries,
-}: LLMSurfaceRowProps) {
+}: {
+  job: Job;
+  surface: LLMSurfaceSettings;
+  entries: AIModelEntry[];
+}) {
   const updateSurface = useUpdateLLMSurface();
   const testSurface = useTestLLMSurface();
-
-  const [draft, setDraft] = useState<SurfaceDraft>(() => createDraft(surface, entries));
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const saved = useMemo(() => createDraft(surface, entries), [surface, entries]);
+  const [draft, setDraft] = useState<SurfaceDraft>(saved);
+  const [tuning, setTuning] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<LLMTestResult | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isTesting, setIsTesting] = useState(false);
 
   useEffect(() => {
-    setDraft(createDraft(surface, entries));
+    setDraft(saved);
     setSaveError(null);
-  }, [surface, entries]);
+  }, [saved]);
 
-  const providerModels = modelsForProvider(entries, draft.provider);
-  const recommended = recommendedModel(entries, draft.provider, useCase);
+  const recommended = recommendedModel(entries, draft.provider, job.useCase);
   const modelIsCustom =
-    !!draft.model &&
-    draft.model !== CUSTOM_MODEL &&
-    !isCuratedModel(entries, draft.provider, draft.model);
-  const selectedModel = modelIsCustom ? CUSTOM_MODEL : draft.model;
+    draft.model === CUSTOM_MODEL ||
+    (!!draft.model && !isCuratedModel(entries, draft.provider, draft.model));
+  const isDirty = (Object.keys(saved) as (keyof SurfaceDraft)[]).some(
+    key => key !== 'customConfirmed' && draft[key] !== saved[key]
+  );
+  const needsKey = surface.provider.value !== 'bedrock' && !surface.api_key.configured;
+  const id = (field: string) => `${job.id}-${field}`;
 
-  const lockedFields = useMemo(() => {
-    const fields: Array<{ name: string; envVar: string | null }> = [];
-    const check = (name: string, f: { locked_by_env: boolean; env_var: string | null }) => {
-      if (f.locked_by_env) fields.push({ name, envVar: f.env_var });
-    };
-    check('Provider', surface.provider);
-    check('Model', surface.model);
-    check('Temperature', surface.temperature);
-    check('Max tokens', surface.max_tokens);
-    check('Timeout', surface.timeout_seconds);
-    return fields;
-  }, [surface]);
-
-  const isDirty = useMemo(() => {
-    const original = createDraft(surface, entries);
-    return (
-      original.provider !== draft.provider ||
-      original.model !== draft.model ||
-      original.customModel !== draft.customModel ||
-      original.temperature !== draft.temperature ||
-      original.maxTokens !== draft.maxTokens ||
-      original.timeoutSeconds !== draft.timeoutSeconds
-    );
-  }, [draft, surface, entries]);
-
-  const updateDraft = (patch: Partial<SurfaceDraft>) => {
-    setDraft(prev => ({ ...prev, ...patch }));
+  const update = (patch: Partial<SurfaceDraft>) => {
+    setDraft(current => ({ ...current, ...patch }));
     setSaveError(null);
   };
 
-  const handleProviderChange = (provider: LLMProviderName) => {
-    const rec = recommendedModel(entries, provider, useCase);
-    updateDraft({
-      provider,
-      model: rec?.alias ?? '',
-      customModel: '',
-      customConfirmed: false,
-    });
+  const changeProvider = (provider: LLMProviderName) => {
+    if (surface.model.locked_by_env) return update({ provider });
+    const model = recommendedModel(entries, provider, job.useCase)?.alias ?? '';
+    update({ provider, model, customModel: '', customConfirmed: false });
   };
 
-  const handleSave = async () => {
-    const validationError = validateDraft(draft);
-    if (validationError) {
-      setSaveError(validationError);
+  const changeModel = (model: string) => {
+    if (model !== CUSTOM_MODEL) return update({ model, customModel: '', customConfirmed: false });
+    update({ model, customModel: saved.customModel, customConfirmed: false });
+    setTuning(true);
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    const problem = validateDraft(draft, surface.model.locked_by_env);
+    if (problem) {
+      setSaveError(problem);
       return;
     }
-    setIsSaving(true);
     try {
       const response = await updateSurface.mutateAsync({
-        surface: id,
-        request: buildRequest(draft),
+        surface: job.id,
+        request: buildRequest(draft, surface),
       });
-      toast.success(`${label} LLM saved`);
+      toast.success(`Saved the model for ${job.label}`);
       if (response.warning === 'unverified_model') {
-        toast.warning('Saved with an unverified model');
+        toast.warning("Sibyl hasn't been tested with that model");
       }
     } catch (error) {
-      setSaveError(parseEnvLockedError(error));
-    } finally {
-      setIsSaving(false);
+      setSaveError(explainRefusal(error));
     }
   };
 
-  const handleTest = async () => {
-    setIsTesting(true);
+  const test = async () => {
     try {
-      const result = await testSurface.mutateAsync(id);
-      setTestResult(result);
-      if (result.valid) toast.success(`${label} surface is ready`);
-      else toast.error(result.error || `${label} surface test failed`);
+      setTestResult(await testSurface.mutateAsync(job.id));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Surface test failed');
-    } finally {
-      setIsTesting(false);
+      toast.error(error instanceof Error ? error.message : "Couldn't run the test");
     }
   };
-
-  const keyReady = surface.api_key.configured;
-  const usesAwsCredentials = surface.provider.value === 'bedrock';
 
   return (
-    <div className="border-b border-sc-fg-subtle/5 px-6 py-5 last:border-b-0">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-semibold text-sc-fg-primary">{label}</h3>
-            {usesAwsCredentials ? (
-              <StatusPill tone="info">AWS credentials</StatusPill>
-            ) : keyReady ? (
-              <StatusPill tone="success" icon={Check}>
-                Key ready
-              </StatusPill>
-            ) : (
-              <StatusPill tone="danger" icon={WarningTriangle}>
-                Missing key
-              </StatusPill>
-            )}
-            {lockedFields.length > 0 && (
-              <StatusPill tone="info">{lockedFields.length} env-locked</StatusPill>
-            )}
-          </div>
-          <p className="mt-1 text-sm text-sc-fg-muted">{description}</p>
-        </div>
-        <button
-          type="button"
-          onClick={handleTest}
-          disabled={isTesting}
-          aria-label={`Test ${label}`}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/40 px-3 py-1.5 text-sm font-medium text-sc-fg-secondary transition-colors hover:bg-sc-bg-highlight disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isTesting ? (
-            <Spinner size="sm" color="current" />
-          ) : (
-            <RefreshDouble width={14} height={14} />
+    <form onSubmit={save} className="flex flex-col gap-5 bg-sc-bg-elevated px-5.5 py-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <h3 className="text-xl font-semibold font-wide">{job.label}</h3>
+          <p className="text-sc-fg-muted">
+            {job.hint}
+            {surface.provider.value === 'bedrock' &&
+              ' Signs in with the AWS credentials on the server.'}
+          </p>
+          {needsKey && (
+            <p className="font-semibold text-sc-yellow">
+              {PROVIDER_NAMES[providerOf(surface.provider.value)]} needs a key first.
+            </p>
           )}
-          Test
-        </button>
+        </div>
+        <Button
+          variant="secondary"
+          onClick={test}
+          loading={testSurface.isPending}
+          aria-label={`test ${job.label}`}
+        >
+          test
+        </Button>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
-        <SettingsField
-          label="Provider"
-          source={toFieldSource(surface.provider.source)}
-          locked={surface.provider.locked_by_env}
-          envVar={surface.provider.env_var}
-        >
+      <div className="grid gap-5 sm:grid-cols-[13rem_minmax(0,1fr)]">
+        <SettingsField label="provider" hint={lockNote(surface.provider)}>
           <Select
             value={draft.provider}
-            onValueChange={value => handleProviderChange(value as LLMProviderName)}
+            onValueChange={value => changeProvider(value as LLMProviderName)}
             disabled={surface.provider.locked_by_env}
           >
-            <SelectTrigger aria-label={`${label} provider`}>
+            <SelectTrigger aria-label={`provider for ${job.label}`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {PROVIDERS.map(provider => (
-                <SelectItem key={provider.value} value={provider.value}>
-                  {provider.label}
+                <SelectItem key={provider} value={provider}>
+                  {PROVIDER_NAMES[provider]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </SettingsField>
-
-        <SettingsField
-          label="Model"
-          source={toFieldSource(surface.model.source)}
-          locked={surface.model.locked_by_env}
-          envVar={surface.model.env_var}
-        >
+        <SettingsField label="model" hint={lockNote(surface.model)}>
           <Select
-            value={selectedModel}
-            onValueChange={value => {
-              if (value === CUSTOM_MODEL) {
-                updateDraft({
-                  model: CUSTOM_MODEL,
-                  customModel: modelIsCustom ? draft.customModel || draft.model : '',
-                  customConfirmed: false,
-                });
-                setAdvancedOpen(true);
-                return;
-              }
-              updateDraft({ model: value, customModel: '', customConfirmed: false });
-            }}
+            value={modelIsCustom ? CUSTOM_MODEL : draft.model}
+            onValueChange={changeModel}
             disabled={surface.model.locked_by_env}
           >
-            <SelectTrigger aria-label={`${label} model`}>
-              <SelectValue />
+            <SelectTrigger
+              className="[&>span]:min-w-0 [&>span]:truncate"
+              aria-label={`model for ${job.label}`}
+            >
+              <SelectValue placeholder="choose a model" />
             </SelectTrigger>
             <SelectContent>
-              {providerModels.map(model => (
+              {modelsForProvider(entries, draft.provider).map(model => (
                 <SelectItem key={model.alias} value={model.alias}>
                   {model.alias}
-                  {model.alias === recommended?.alias ? ' — recommended' : ''}
+                  {model.alias === recommended?.alias ? ' (recommended)' : ''}
                 </SelectItem>
               ))}
-              <SelectItem value={CUSTOM_MODEL}>Custom model…</SelectItem>
+              <SelectItem value={CUSTOM_MODEL}>{draft.customModel || 'another model'}</SelectItem>
             </SelectContent>
           </Select>
         </SettingsField>
       </div>
 
-      <div className="mt-4">
-        <button
-          type="button"
-          onClick={() => setAdvancedOpen(open => !open)}
-          aria-expanded={advancedOpen}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-sc-cyan transition-colors hover:text-sc-purple"
-        >
-          {advancedOpen ? (
-            <NavArrowDown width={12} height={12} />
-          ) : (
-            <NavArrowRight width={12} height={12} />
-          )}
-          Advanced — temperature, tokens, timeout, custom model
-        </button>
-
-        {advancedOpen && (
-          <div className="mt-3 grid gap-3 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/30 p-4 sm:grid-cols-3">
+      <button
+        type="button"
+        onClick={() => setTuning(open => !open)}
+        aria-expanded={tuning}
+        aria-controls={id('tuning')}
+        className="min-h-11 self-start font-semibold text-sc-fg-muted underline underline-offset-4 hover:text-sc-fg-primary"
+      >
+        {tuning ? 'hide fine tuning' : 'fine tuning'}
+      </button>
+      <div id={id('tuning')} hidden={!tuning} className="flex flex-col gap-5">
+        <div className="grid gap-5 sm:grid-cols-3">
+          <SettingsField
+            label="temperature"
+            htmlFor={id('temperature')}
+            hint={lockNote(surface.temperature) ?? '0 gives the steadiest answers.'}
+          >
+            <Input
+              id={id('temperature')}
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              value={draft.temperature}
+              onChange={event => update({ temperature: event.target.value })}
+              disabled={surface.temperature.locked_by_env}
+            />
+          </SettingsField>
+          <SettingsField
+            label="longest answer"
+            htmlFor={id('max-tokens')}
+            hint={lockNote(surface.max_tokens) ?? 'In tokens. Empty leaves it to the provider.'}
+          >
+            <Input
+              id={id('max-tokens')}
+              type="number"
+              min={1}
+              step={1}
+              value={draft.maxTokens}
+              onChange={event => update({ maxTokens: event.target.value })}
+              disabled={surface.max_tokens.locked_by_env}
+            />
+          </SettingsField>
+          <SettingsField
+            label="time limit"
+            htmlFor={id('timeout')}
+            hint={lockNote(surface.timeout_seconds) ?? 'In seconds.'}
+          >
+            <Input
+              id={id('timeout')}
+              type="number"
+              min={1}
+              step={1}
+              value={draft.timeoutSeconds}
+              onChange={event => update({ timeoutSeconds: event.target.value })}
+              disabled={surface.timeout_seconds.locked_by_env}
+            />
+          </SettingsField>
+        </div>
+        {!surface.model.locked_by_env && (
+          <>
             <SettingsField
-              label="Temperature"
-              hint="0 = deterministic"
-              source={toFieldSource(surface.temperature.source)}
-              locked={surface.temperature.locked_by_env}
-              envVar={surface.temperature.env_var}
+              label="another model"
+              htmlFor={id('custom-model')}
+              hint={`Any ${PROVIDER_NAMES[draft.provider]} model ID, for one that isn't in the list.`}
             >
-              <input
-                type="number"
-                min={0}
-                max={2}
-                step={0.1}
-                value={draft.temperature}
-                onChange={e => updateDraft({ temperature: e.target.value })}
-                disabled={surface.temperature.locked_by_env}
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+              <Input
+                id={id('custom-model')}
+                value={draft.customModel}
+                onChange={event =>
+                  update({
+                    customModel: event.target.value,
+                    model: CUSTOM_MODEL,
+                    customConfirmed: false,
+                  })
+                }
               />
             </SettingsField>
-
-            <SettingsField
-              label="Max tokens"
-              hint="Leave blank for provider default"
-              source={toFieldSource(surface.max_tokens.source)}
-              locked={surface.max_tokens.locked_by_env}
-              envVar={surface.max_tokens.env_var}
-            >
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={draft.maxTokens}
-                onChange={e => updateDraft({ maxTokens: e.target.value })}
-                disabled={surface.max_tokens.locked_by_env}
-                placeholder="default"
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+            {modelIsCustom && (
+              <Checkbox
+                checked={draft.customConfirmed}
+                onCheckedChange={checked => update({ customConfirmed: checked === true })}
+                label="I know Sibyl hasn't been tested with this model"
               />
-            </SettingsField>
-
-            <SettingsField
-              label="Timeout"
-              hint="Seconds"
-              source={toFieldSource(surface.timeout_seconds.source)}
-              locked={surface.timeout_seconds.locked_by_env}
-              envVar={surface.timeout_seconds.env_var}
-            >
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={draft.timeoutSeconds}
-                onChange={e => updateDraft({ timeoutSeconds: e.target.value })}
-                disabled={surface.timeout_seconds.locked_by_env}
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
-              />
-            </SettingsField>
-
-            <div className="sm:col-span-3">
-              <SettingsField
-                label="Custom model ID"
-                hint={`Override with any ${PROVIDERS.find(p => p.value === draft.provider)?.label} model id. Will be marked unverified.`}
-              >
-                <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
-                  <input
-                    type="text"
-                    value={draft.customModel}
-                    onChange={e =>
-                      updateDraft({
-                        customModel: e.target.value,
-                        model: CUSTOM_MODEL,
-                        customConfirmed: false,
-                      })
-                    }
-                    placeholder="provider model id"
-                    aria-label="Custom model ID"
-                    className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
-                  />
-                  <Checkbox
-                    checked={draft.customConfirmed}
-                    onCheckedChange={checked => updateDraft({ customConfirmed: checked === true })}
-                    label="I understand this model is unverified"
-                    className="h-4 w-4"
-                  />
-                </div>
-              </SettingsField>
-            </div>
-          </div>
+            )}
+          </>
         )}
       </div>
 
-      {saveError && (
-        <div className="mt-3 rounded-lg border border-sc-red/20 bg-sc-red/5 px-3 py-2 text-sm text-sc-red">
-          {saveError}
-        </div>
-      )}
-
-      {testResult && (
-        <div
-          className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-            testResult.valid
-              ? 'border-sc-green/20 bg-sc-green/5 text-sc-fg-secondary'
-              : 'border-sc-red/20 bg-sc-red/5 text-sc-red'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium">
-              {testResult.valid ? 'Test passed' : `Test failed: ${testResult.status}`}
-            </span>
-            <span className="text-xs">{Math.round(testResult.latency_ms)} ms</span>
-            <span className="text-xs">{formatTokens(testResult)}</span>
-          </div>
-          {testResult.error && <p className="mt-1 text-xs">{testResult.error}</p>}
-        </div>
-      )}
-
+      {saveError && <SettingsProblem>{saveError}</SettingsProblem>}
+      {testResult && <TestResult result={testResult} />}
       {isDirty && (
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setDraft(createDraft(surface, entries))}>
-            Reset
+        <div className="flex flex-wrap gap-1">
+          <Button type="submit" loading={updateSurface.isPending}>
+            save
           </Button>
-          <Button variant="primary" size="sm" onClick={handleSave} loading={isSaving}>
-            Save changes
+          <Button variant="ghost" onClick={() => update(saved)}>
+            undo changes
           </Button>
         </div>
       )}
-    </div>
+    </form>
   );
 }

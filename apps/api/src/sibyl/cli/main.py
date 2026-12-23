@@ -33,7 +33,7 @@ from sibyl.cli.migrate import app as migrate_app
 # Main app
 app = typer.Typer(
     name="sibyld",
-    help="Sibyld - Sibyl daemon for AI collective intelligence",
+    help="The Sibyl server. Collective intelligence for your whole team of agents.",
     add_completion=False,
     no_args_is_help=True,
 )
@@ -323,7 +323,7 @@ def version() -> None:
         create_panel(
             f"[{ELECTRIC_PURPLE}]Sibyld[/{ELECTRIC_PURPLE}] [{NEON_CYAN}]Sibyl Daemon[/{NEON_CYAN}]\n"
             f"Version {get_version()}\n"
-            f"[dim]Shared memory for AI coding tools[/dim]"
+            f"[dim]collective intelligence[/dim]"
         )
     )
 

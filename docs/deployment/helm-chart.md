@@ -551,7 +551,7 @@ backend:
 - **On a server that has data already,** a different embedding model needs every vector again. Read
   [Changing the Embedding Model](./environment.md#changing-the-embedding-model) first.
 
-**Check:** the **Test** button under **Settings**, **AI Services** calls the model from inside the
+**Check:** the **test** button under **settings**, **AI models** calls the model from inside the
 pod. [Amazon Bedrock](./environment.md#amazon-bedrock) has every setting, the inference scopes, and
 what each model supports.
 

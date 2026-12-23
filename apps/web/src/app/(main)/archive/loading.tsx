@@ -1,5 +1,1 @@
-import { ArchiveSkeleton } from '@/components/suspense-boundary';
-
-export default function Loading() {
-  return <ArchiveSkeleton />;
-}
+export { CapturesSkeleton as default } from '@/components/memory/captures-skeleton';

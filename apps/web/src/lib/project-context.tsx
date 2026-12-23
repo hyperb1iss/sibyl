@@ -12,10 +12,9 @@ import {
   useState,
 } from 'react';
 import { useProjects } from '@/lib/hooks/work-items';
+import { ALL_PROJECTS_PARAM, projectIdsFrom } from '@/lib/projects-param';
 
 const STORAGE_KEY = 'sibyl-project-context';
-/** URL value that asks for every project on purpose: `?projects=all`. */
-export const ALL_PROJECTS_PARAM = 'all';
 
 /**
  * A selection is one of three things: not chosen yet, every project on
@@ -100,9 +99,7 @@ const CROSS_PROJECT_PATHS = ['/projects', '/sources', '/settings', '/net', '/a/'
  * build this parameter with `withProjectsContext`.
  */
 export function parseProjectsParam(params: URLSearchParams): string[] {
-  const raw = params.get('projects') ?? '';
-  if (raw === ALL_PROJECTS_PARAM) return [];
-  return raw.split(',').filter(Boolean);
+  return projectIdsFrom(params.get('projects'));
 }
 
 function selectionFromParams(params: URLSearchParams): ProjectSelection {

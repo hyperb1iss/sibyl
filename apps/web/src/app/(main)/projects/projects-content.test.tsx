@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Breadcrumb } from '@/components/layout/breadcrumb';
-import { BreadcrumbProvider } from '@/components/layout/breadcrumb-context';
 import type { ProjectSummariesResponse, TaskListResponse } from '@/lib/api';
 import { projectFilterTarget, render, screen, userEvent, within } from '@/test/utils';
 
 const hooks = vi.hoisted(() => ({
   useDeleteEntity: vi.fn(),
   useCreateEntity: vi.fn(),
+  useEntities: vi.fn(),
+  useEntity: vi.fn(),
   useMe: vi.fn(),
   useProjectMembers: vi.fn(),
   useProjectMetrics: vi.fn(),
@@ -32,6 +32,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('@/lib/hooks', () => hooks);
+vi.mock('@/lib/hooks/activity', () => ({ useTeamActivity: () => ({ data: undefined }) }));
 
 import { ProjectsContent } from './projects-content';
 
@@ -98,6 +99,8 @@ describe('ProjectsContent', () => {
     navigation.searchParams = '';
     hooks.useDeleteEntity.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     hooks.useCreateEntity.mockReturnValue({ mutateAsync: vi.fn() });
+    hooks.useEntities.mockReturnValue({ data: undefined });
+    hooks.useEntity.mockImplementation((id: string) => ({ data: { id, description: '' } }));
     hooks.useMe.mockReturnValue({ data: undefined });
     hooks.useProjectMembers.mockReturnValue({ data: { members: [] } });
     hooks.useProjectMetrics.mockReturnValue({ data: undefined });
@@ -122,7 +125,7 @@ describe('ProjectsContent', () => {
     hooks.useUpdateProjectSettings.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   });
 
-  it('uses lean project summaries to render sidebar stats', () => {
+  it('counts the work from lean project summaries', () => {
     render(
       <ProjectsContent
         initialProjects={initialProjects}
@@ -131,25 +134,35 @@ describe('ProjectsContent', () => {
     );
 
     expect(hooks.useProjectSummaries).toHaveBeenCalledWith(initialProjectSummaries);
-    expect(screen.getByText('2 projects | 5 tasks | 2 active')).toBeInTheDocument();
-    expect(screen.getByText('Beta')).toBeInTheDocument();
+    const list = within(screen.getByRole('navigation', { name: 'Projects' }));
+    expect(list.getByRole('link', { name: /Alpha\s*moving, one to go/ })).toBeInTheDocument();
+    expect(list.getByRole('link', { name: /Beta\s*stuck, two to go/ })).toBeInTheDocument();
   });
 
-  it('renders selected project details without thrashing breadcrumb context', () => {
+  it('opens on the stuck project when the link names none', () => {
+    render(
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one of two is stuck.');
+    expect(screen.getByRole('heading', { level: 2, name: 'Beta' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Alpha' })).not.toBeInTheDocument();
+  });
+
+  it('opens the project a link names', () => {
     navigation.searchParams = 'id=proj-a';
 
     render(
-      <BreadcrumbProvider>
-        <Breadcrumb />
-        <ProjectsContent
-          initialProjects={initialProjects}
-          initialProjectSummaries={initialProjectSummaries}
-        />
-      </BreadcrumbProvider>
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
     );
 
-    expect(screen.getByText('Tech Stack')).toBeInTheDocument();
-    expect(screen.getByText('Team')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Alpha' })).toBeInTheDocument();
   });
 
   it('scopes the project task links to the selected project', () => {
@@ -174,8 +187,8 @@ describe('ProjectsContent', () => {
     );
 
     for (const link of [
-      screen.getByRole('link', { name: 'Tasks' }),
-      screen.getByRole('link', { name: /View all 6 active tasks/ }),
+      screen.getByRole('link', { name: 'open the board' }),
+      screen.getByRole('link', { name: 'all six on the board' }),
     ]) {
       expect(projectFilterTarget(link.getAttribute('href'))).toEqual({
         pathname: '/tasks',
@@ -198,7 +211,7 @@ describe('ProjectsContent', () => {
       />
     );
 
-    const link = screen.getByRole('link', { name: 'Add Task' });
+    const link = screen.getByRole('link', { name: 'add a task' });
     expect(projectFilterTarget(link.getAttribute('href'))).toEqual({
       pathname: '/tasks',
       projects: ['proj-a'],
@@ -215,9 +228,11 @@ describe('ProjectsContent', () => {
       />
     );
 
-    expect(screen.getByText('Memory sharing')).toBeInTheDocument();
-    expect(screen.getByText('Private')).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Memory sharing' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'new memories' })).toBeInTheDocument();
+    expect(screen.getByText('private')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('combobox', { name: 'Who sees new memories' })
+    ).not.toBeInTheDocument();
   });
 
   it('lets a project manager share new memories with the project', async () => {
@@ -242,10 +257,10 @@ describe('ProjectsContent', () => {
       />
     );
 
-    await user.click(screen.getByRole('combobox', { name: 'Memory sharing' }));
+    await user.click(screen.getByRole('combobox', { name: 'Who sees new memories' }));
     await user.click(
       within(await screen.findByRole('listbox')).getByRole('option', {
-        name: 'Shared with project',
+        name: 'shared with the project',
       })
     );
 
@@ -253,5 +268,42 @@ describe('ProjectsContent', () => {
       projectId: 'proj-a',
       defaultMemoryScope: 'project',
     });
+  });
+
+  it('says what goes with a project before deleting it', async () => {
+    navigation.searchParams = 'id=proj-a';
+    const user = userEvent.setup();
+    render(
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'edit' }));
+    await user.click(screen.getByRole('button', { name: 'delete it' }));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      "Its two tasks, epics and memories are deleted with it. This can't be undone. To keep them, archive the project instead."
+    );
+  });
+
+  it('edits the whole description, not the short one the list carries', async () => {
+    navigation.searchParams = 'id=proj-a';
+    const whole = `First project. ${'It goes on. '.repeat(30)}`;
+    hooks.useEntity.mockReturnValue({ data: undefined });
+    const content = () => (
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+    const { user, rerender } = render(content());
+    expect(screen.getByRole('button', { name: 'edit' })).toBeDisabled();
+
+    hooks.useEntity.mockReturnValue({ data: { id: 'proj-a', description: whole } });
+    rerender(content());
+    await user.click(screen.getByRole('button', { name: 'edit' }));
+    expect(screen.getByDisplayValue(whole.trim(), { exact: false })).toBeInTheDocument();
   });
 });

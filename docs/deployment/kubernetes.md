@@ -280,10 +280,10 @@ The first answer starts with `{"status":"healthy"`.
 ## 6. Create the Owner and the Team's Organization
 
 1. Open `https://sibyl.example.com`. A new server shows its setup wizard.
-2. Enter your name, email, and a password under **Create Admin Account**. The wizard asks for model
-   provider keys first only when the Secret does not cover them.
-3. Open **Settings, Organizations**, choose **New Organization**, and name it after your team, for
-   example Storefront.
+2. Enter your name, email, and a password. The first account runs the server. The wizard asks for
+   model provider keys first only when the Secret does not cover them.
+3. Open **settings**, **organizations**, choose **new organization**, and name it after your team,
+   for example Storefront.
 
 Your account starts in a personal organization that belongs to you alone. The team works in the
 shared one, so create it before anyone connects a machine: a new login lands in the team's

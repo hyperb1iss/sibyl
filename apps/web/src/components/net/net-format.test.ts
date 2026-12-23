@@ -6,6 +6,7 @@ import {
   bodySegments,
   controlName,
   foldRuns,
+  groupConversations,
   isRemembered,
   listenerLabel,
   MIN_FOLD_RUN,
@@ -204,47 +205,80 @@ describe('presence', () => {
   }
 
   it('counts a reader of every channel under each channel, newest first', () => {
-    expect(listeners('@ada')).toEqual(['Ada (claude-code)', 'Grace (herald)']);
-    expect(listeners('#reviews')).toEqual(['Grace (herald)', 'Grace (codex)']);
+    expect(listeners('@ada')).toEqual(['Ada (Claude Code)', 'Grace (herald)']);
+    expect(listeners('#reviews')).toEqual(['Grace (herald)', 'Grace (Codex)']);
     expect(listeners('@nobody')).toEqual(['Grace (herald)']);
   });
 
   it("collapses an agent's sessions into one listener, keeping its latest read", () => {
     const ada = presenceFor(presence, '@ada').listening[0];
     expect(ada.last_seen).toBe('2026-11-05T10:01:00Z');
-    expect(listeners(null)).toEqual(['Ada (claude-code)', 'Grace (herald)', 'Grace (codex)']);
+    expect(listeners(null)).toEqual(['Ada (Claude Code)', 'Grace (herald)', 'Grace (Codex)']);
+  });
+
+  it('counts one agent once, whichever label its client sends', () => {
+    const [ada] = presence.watching.filter(watcher => watcher.agent === 'claude-code');
+    const both = { ...presence, watching: [ada, { ...ada, agent: 'claude', session: 's9' }] };
+    expect(presenceFor(both, null).listening.map(listenerLabel)).toEqual(['Ada (Claude Code)']);
   });
 
   it('lists recent posters for the channel asked about', () => {
-    expect(presenceFor(presence, '#reviews').recent.map(listenerLabel)).toEqual(['Grace (codex)']);
+    expect(presenceFor(presence, '#reviews').recent.map(listenerLabel)).toEqual(['Grace (Codex)']);
     expect(presenceFor(presence, '#deploys').recent).toEqual([]);
   });
 });
 
-describe('foldRuns', () => {
-  let sequence = 0;
-  function msg(
-    body: string,
-    overrides: Partial<NetMessage> & { user?: string; agent?: string | null } = {}
-  ): NetMessage {
-    sequence += 1;
-    const { user = 'u-ada', agent = 'claude-code', ...rest } = overrides;
-    return {
-      id: `m-${sequence}`,
-      channel: '@grace',
-      thread: 'deploy:staging',
-      kind: 'message',
-      body,
-      project_id: null,
-      api_key_id: null,
-      decision_memory_id: null,
-      created_at: new Date(Date.UTC(2026, 10, 5, 10, 0, sequence)).toISOString(),
-      cursor: `c-${sequence}`,
-      author: { user_id: user, name: user, email: null, agent, session: null },
-      ...rest,
-    };
-  }
+let sequence = 0;
+/** A message a second after the one before it. */
+function msg(
+  body: string,
+  overrides: Partial<NetMessage> & { user?: string; agent?: string | null } = {}
+): NetMessage {
+  sequence += 1;
+  const { user = 'u-ada', agent = 'claude-code', ...rest } = overrides;
+  return {
+    id: `m-${sequence}`,
+    channel: '@grace',
+    thread: 'deploy:staging',
+    kind: 'message',
+    body,
+    project_id: null,
+    api_key_id: null,
+    decision_memory_id: null,
+    created_at: new Date(Date.UTC(2026, 10, 5, 10, 0, sequence)).toISOString(),
+    cursor: `c-${sequence}`,
+    author: { user_id: user, name: user, email: null, agent, session: null },
+    ...rest,
+  };
+}
 
+describe('groupConversations', () => {
+  it('gathers interleaved threads, latest to speak first, each oldest message first', () => {
+    const conversations = groupConversations([
+      msg('a1', { thread: 'a' }),
+      msg('b1', { thread: 'b' }),
+      msg('loose', { thread: null }),
+      msg('a2', { thread: 'a' }),
+    ]);
+    expect(
+      conversations.map(({ thread, messages }) => [thread, messages.map(({ body }) => body)])
+    ).toEqual([
+      ['a', ['a1', 'a2']],
+      [null, ['loose']],
+      ['b', ['b1']],
+    ]);
+  });
+
+  it('keeps one thread name in two channels apart', () => {
+    const conversations = groupConversations([
+      msg('here', { channel: '#reviews', thread: 'a' }),
+      msg('there', { channel: '#deploys', thread: 'a' }),
+    ]);
+    expect(conversations.map(({ channel }) => channel)).toEqual(['#deploys', '#reviews']);
+  });
+});
+
+describe('foldRuns', () => {
   function shape(items: ReturnType<typeof foldRuns>): (string | number)[] {
     return items.map(item => (item.kind === 'run' ? item.messages.length : item.message.body));
   }

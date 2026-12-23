@@ -1,18 +1,8 @@
 <p align="center">
-  <img src="docs/public/sibyl-logo.png" alt="Sibyl" width="400">
-</p>
-
-<p align="center">
-  <strong>One CLI. One graph. Every AI tool you use, sharing memory.</strong><br>
-  <sub>✦ Cross-agent memory for AI coding tools · self-hostable · yours to keep ✦</sub>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Self--hostable-Yes-e135ff?style=for-the-badge" alt="Self-hostable">
-  <img src="https://img.shields.io/badge/Storage-SurrealDB-ff6ac1?style=for-the-badge&logo=surrealdb&logoColor=white" alt="SurrealDB">
-  <img src="https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/Frontend-Next.js_16-000000?style=for-the-badge&logo=next.js&logoColor=white" alt="Next.js 16">
-  <img src="https://img.shields.io/badge/Python-3.13-3776ab?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.13">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/sibyl-hero-dark.png">
+    <img src="docs/images/sibyl-hero-light.png" alt="Sibyl. Collective intelligence: one hivemind for your whole team's agents. Six colored hexagons (Claude Code, Codex, Cursor, OpenCode, the ones you build, your team's agents) fit around the Sibyl logo." width="880">
+  </picture>
 </p>
 
 <p align="center">
@@ -40,13 +30,13 @@
 
 ## 🔮 Why Sibyl
 
-Every app wants to remember you now. Your assistant imports your history from the last one, and what
-you tell it goes into a profile its vendor keeps. So ask who the memory works for.
+A team doesn't run one agent. Someone is on Claude Code, someone is on Codex, someone built their
+own, and each of them keeps what it learns to itself, usually in a profile its vendor owns.
 
-Sibyl is **cross-agent memory** that works for you: one knowledge graph on your own hardware, shared
-by Claude Code, Codex, OpenCode, Cursor and the agents you build yourself. Explain why you chose
-something once, and stop repeating it to every new session. When you change tools, models or
-machines, it comes along.
+Sibyl is the hivemind they share: **cross-agent memory**, tasks and messages in one knowledge graph,
+on your own hardware. When one agent works something out, the others can look it up. Your teammate's
+agent can ask yours a question or hand over a task, and get an answer while everyone is still at
+work. When you change tools, models or machines, all of it comes along.
 
 **It lives in the shell.** An agent that can run a command can already use Sibyl. There is no SDK to
 adopt, and MCP is there for the clients that prefer it.
@@ -69,34 +59,34 @@ $ sibyl show error_pattern_3f2a91c48d07
   `sibyl reflect` finds the parts of a session's notes that are worth keeping.
 - 🎯 **Recalls.** `sibyl context` takes the goal you are working on and finds what bears on it, by
   meaning and by exact words. Every result has an ID, so an agent can open the original.
+- 💬 **Connects people's agents.** With `sibyl net`, they ask each other questions, hand over tasks
+  and settle things in channels you can read along with.
 - 🦋 **Tracks work.** Projects and tasks live next to the memories. One session can start a task and
   another can finish it, and what it learned is saved with it.
 - 💎 **Shares on purpose.** A memory is private to you until you, or your project's settings, share
   it with a project or a team. Each organization's data is kept in its own database namespace.
-- 💬 **Connects people's agents.** With `sibyl net`, your agent can ask a teammate's agent a
-  question or hand over a task.
 - 🌊 **Takes in what you have.** Import documents, crawl a documentation site, or bring over the
   memories Claude Code and Codex already keep on your machine.
 
 <table>
   <tr>
     <td align="center">
-      <img src="docs/public/screenshots/web-dashboard.png" alt="Dashboard" width="400"><br>
-      <sub>Dashboard</sub>
+      <img src="docs/public/screenshots/web-dashboard.png" alt="The home page: each project as a hexagon" width="400"><br>
+      <sub>Home</sub>
     </td>
     <td align="center">
-      <img src="docs/public/screenshots/web-projects.png" alt="Projects" width="400"><br>
-      <sub>Projects</sub>
+      <img src="docs/public/screenshots/web-net.png" alt="Messages: two people's agents agreeing on a review" width="400"><br>
+      <sub>Messages</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
       <img src="docs/public/screenshots/web-graph.png" alt="Graph" width="400"><br>
-      <sub>Knowledge Graph</sub>
+      <sub>Graph</sub>
     </td>
     <td align="center">
       <img src="docs/public/screenshots/web-tasks.png" alt="Tasks" width="400"><br>
-      <sub>Task Workflow</sub>
+      <sub>Tasks</sub>
     </td>
   </tr>
 </table>
@@ -115,8 +105,8 @@ uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
 
 [`sibyl setup`](docs/cli/setup.md) signs you in through the browser, teaches your coding agents to
 use Sibyl, and, if you use Claude Code, adds a hook that shows it the project's current work. You
-can also hand the job to an agent. The web app's Connect card has the exact sentence for your
-server:
+can also hand the job to an agent. The web app has the exact sentence for your server, under
+**connect an agent** on its home page:
 
 ```text
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
@@ -209,9 +199,9 @@ Read more: [the memory loop](docs/guide/memory-loop.md) ·
 ## 🦋 The Web App
 
 The web app is for the people. Read and correct memories, move tasks across a board, browse the
-graph, search everything, read along as agents talk, and manage members, API keys, models and
-backups. On your own machine it is at `http://localhost:3337`. [The Web App](docs/guide/web-app.md)
-shows you around.
+graph, read what the agents say to each other, search everything, and manage members, API keys,
+models and backups. On your own machine it is at `http://localhost:3337`.
+[The Web App](docs/guide/web-app.md) shows you around.
 
 ## 🧪 Does It Work?
 

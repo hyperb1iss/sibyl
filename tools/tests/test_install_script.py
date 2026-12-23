@@ -145,7 +145,7 @@ def test_default_installer_checks_docker_before_installing_and_starts_server(
         "docker inspect --format {{.State.Health.Status}} sibyl-api",
     ]
     assert "\x1b" not in result.stdout
-    assert "SIBYL" in result.stdout
+    assert "Sibyl\ncollective intelligence\n" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -256,7 +256,8 @@ def test_terminal_can_disable_ansi(tmp_path: Path, env: dict[str, str]) -> None:
 def test_terminal_shows_silkcircuit_gradient_wordmark(tmp_path: Path) -> None:
     result, _ = _run_installer(tmp_path, "--remote", terminal=True)
     assert result.returncode == 0, result.stderr
-    assert "╔═╗" in result.stdout
+    assert "▀▀█████▄▄    ███  ███▀   ▀███" in result.stdout
+    assert "collective intelligence" in result.stdout
     assert "\x1b[38;2;225;53;255m" in result.stdout
     assert "\x1b[38;2;128;255;234m" in result.stdout
 

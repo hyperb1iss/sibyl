@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { createContext, useContext, useState } from 'react';
-import { initialsFor, toneIndexFor } from '@/components/team/person-avatar';
+import { agentName } from '@/lib/agent-name';
 import { formatActivityTime } from '@/lib/constants/activity';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useNow } from '@/lib/hooks/now';
@@ -21,20 +21,20 @@ import {
 export const HandlesContext = createContext<Map<string, string>>(new Map());
 
 /**
- * A person's `@handle`, quiet beside their name: the address their agents
- * answer to, so a reader can copy it or open that inbox.
+ * Who said it. Once the directory knows them, the name opens their inbox: the
+ * address their agents answer to.
  */
-export function AuthorHandle({ userId }: { userId: string }) {
+export function AuthorName({ userId, name }: { userId: string; name: string }) {
   const handle = useContext(HandlesContext).get(userId);
-  if (!handle) return null;
+  if (!handle) return <SafeText text={name} />;
   const inbox = `@${handle}`;
   return (
     <Link
       href={netHref(inbox)}
       title={`Their inbox: agents reach them at ${visibleText(inbox)}`}
-      className="min-w-0 truncate rounded font-mono text-[11px] text-sc-fg-muted hover:text-sc-fg-secondary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan"
+      className="hover:underline hover:underline-offset-4"
     >
-      <SafeText text={inbox} />
+      <SafeText text={name} />
     </Link>
   );
 }
@@ -44,39 +44,8 @@ export function ChannelName({ channel, className = '' }: { channel: string; clas
   const { sigil, name } = channelParts(channel);
   return (
     <span className={`min-w-0 truncate ${className}`}>
-      {sigil && <span className="mr-px font-normal text-sc-fg-muted">{sigil}</span>}
+      {sigil && <span className="mr-px font-normal opacity-80">{sigil}</span>}
       {name}
-    </span>
-  );
-}
-
-// The Team page's person tints, flat: same hue per person on both pages.
-const AUTHOR_TONES = [
-  'border-sc-purple/35 bg-sc-purple/12 text-sc-purple',
-  'border-sc-cyan/35 bg-sc-cyan/12 text-sc-cyan',
-  'border-sc-coral/35 bg-sc-coral/12 text-sc-coral',
-  'border-sc-green/35 bg-sc-green/12 text-sc-green',
-  'border-sc-yellow/40 bg-sc-yellow/12 text-sc-yellow',
-] as const;
-
-/** Initials on the author's tint. Telling two authors apart at a glance is how a loop shows. */
-export function AuthorMark({
-  name,
-  seed,
-  size = 'md',
-}: {
-  name: string;
-  seed: string;
-  size?: 'sm' | 'md';
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border font-semibold ${
-        size === 'sm' ? 'h-5 w-5 text-[8px]' : 'h-7 w-7 text-[10px]'
-      } ${AUTHOR_TONES[toneIndexFor(seed)]}`}
-    >
-      {initialsFor(name)}
     </span>
   );
 }
@@ -94,20 +63,17 @@ export function SafeText({ text }: { text: string }) {
   );
 }
 
-/** A client-asserted agent label such as `claude-code`. */
+/** The label an agent's client gave it, such as `claude-code`: a claim, not an identity. */
 export function AgentLabel({ agent, session }: { agent: string; session?: string | null }) {
   return (
     <span
       title={
         session
-          ? `Agent label from the client. Session ${visibleText(session)}`
-          : 'Agent label from the client'
+          ? `Its client calls it ${visibleText(agent)}. Session ${visibleText(session)}`
+          : `Its client calls it ${visibleText(agent)}`
       }
-      className="inline-flex max-w-[12rem] items-center rounded border border-sc-fg-subtle/30 bg-sc-bg-highlight px-1.5 font-mono text-[10.5px] leading-[1.125rem] text-sc-fg-secondary"
     >
-      <span className="truncate">
-        <SafeText text={agent} />
-      </span>
+      <SafeText text={agentName(agent)} />
     </span>
   );
 }
@@ -137,7 +103,7 @@ function PlainText({ text, emojiJoins = false }: { text: string; emojiJoins?: bo
           <abbr
             key={index}
             title={`Hidden character ${controlLabel(segment.code)}`}
-            className="mx-px inline-block rounded-sm border border-sc-yellow/30 bg-sc-yellow/10 px-1 align-[0.1em] font-mono text-[0.68em] leading-normal font-semibold text-sc-yellow no-underline"
+            className="mx-px inline-block rounded-sm bg-fill-yellow px-1 align-[0.1em] font-mono text-[0.68em] leading-normal font-semibold text-fill-ink no-underline"
           >
             {controlName(segment.code)}
           </abbr>
@@ -158,33 +124,33 @@ export function MessageBody({ body }: { body: string }) {
 
   return (
     <div className="min-w-0">
-      <p className="whitespace-pre-wrap text-sm leading-relaxed text-sc-fg-primary [overflow-wrap:anywhere]">
+      <p className="text-lg leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">
         <PlainText text={collapsed ? preview.preview : body} emojiJoins />
-        {collapsed && <span className="text-sc-fg-muted">{' …'}</span>}
+        {collapsed && ' …'}
       </p>
       {preview && (
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}
-          className="mt-1 rounded text-xs font-medium text-sc-cyan hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
         >
           {expanded
-            ? 'Show less'
+            ? 'show less'
             : preview.lines > BODY_PREVIEW_LINES
-              ? `Show all ${preview.lines.toLocaleString('en-US')} lines`
-              : 'Show the whole message'}
+              ? `show all ${preview.lines.toLocaleString('en-US')} lines`
+              : 'show the whole message'}
         </button>
       )}
     </div>
   );
 }
 
-/** A command to copy into a terminal, in the app's code style. */
+/** A command to copy into a terminal. */
 export function CommandLine({ command }: { command: string }) {
   return (
-    <pre className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base py-2 pr-3 pl-7 -indent-4 text-left font-mono text-xs leading-relaxed whitespace-pre-wrap text-sc-fg-secondary [overflow-wrap:anywhere]">
-      <span aria-hidden="true" className="select-none text-sc-fg-muted">
+    <pre className="bg-sc-bg-highlight px-4 py-3 pl-9 -indent-5 text-left font-mono text-base leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <span aria-hidden="true" className="text-sc-fg-muted select-none">
         ${' '}
       </span>
       <code>{command}</code>

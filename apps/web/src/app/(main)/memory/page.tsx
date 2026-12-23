@@ -1,19 +1,18 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { MemoryHomeSkeleton } from '@/components/suspense-boundary';
-import { MemoryContent } from './memory-content';
+import { MemoryReader } from '@/components/memory/memory-reader';
+import { MemoryReaderSkeleton } from '@/components/memory/memory-reader-skeleton';
 
 export const metadata: Metadata = {
   title: 'Memory',
-  description:
-    'Memory workspace for saved captures, optional inspection, recalls, and agent access',
+  description: 'Everything your team and its agents have learned, newest first',
 };
 
 export default function MemoryPage() {
   return (
-    <Suspense fallback={<MemoryHomeSkeleton />}>
-      <MemoryContent />
+    <Suspense fallback={<MemoryReaderSkeleton />}>
+      <MemoryReader />
     </Suspense>
   );
 }

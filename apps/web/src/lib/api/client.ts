@@ -11,7 +11,7 @@ import {
 import { artifactsApi } from './artifacts';
 import { authApi, orgsApi, preferencesApi, profileApi, securityApi } from './auth';
 import { entitiesApi, graphApi } from './graph';
-import { memoryApi, rawCapturesApi, sessionApi, sourceImportsApi, synthesisApi } from './memory';
+import { memoryApi, rawCapturesApi, sourceImportsApi, synthesisApi } from './memory';
 import { netApi } from './net';
 import { ragApi, searchApi } from './search';
 import { sourcesApi } from './sources';
@@ -35,7 +35,6 @@ export const api = {
   security: securityApi,
   preferences: preferencesApi,
   profile: profileApi,
-  session: sessionApi,
   orgs: orgsApi,
   tasks: tasksApi,
   projects: projectsApi,

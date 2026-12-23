@@ -49,7 +49,7 @@ sibyl crawl documents list --source <source-id>
 `crawl add` registers the site and prints its ID. `crawl ingest` starts the crawl on the server.
 Every ID here has to be given in full. Four things surprise people:
 
-- `sibyl context` does not search crawled pages. They are on the web app's **Search** page.
+- `sibyl context` does not search crawled pages. They are on the web app's **search** page.
 - `crawl ingest` has its own `--depth`, and ignores the one given to `crawl add`.
 - Crawling again does not update a page that is already stored.
 - `sibyl crawl delete` removes a source and its pages without asking.

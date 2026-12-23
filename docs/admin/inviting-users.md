@@ -15,8 +15,8 @@ your identity provider decides their role. See
 
 ## Invite Someone
 
-1. In the web app, open **Settings**, **Teams**.
-2. Enter the person's email address, choose a role, and select **Invite**.
+1. In the web app, open **settings**, **teams**.
+2. Enter the person's email address, choose a role, and select **invite**.
 3. Copy the link and send it to them yourself. **Sibyl does not email invitations.**
 
 The person opens the link and signs up, or signs in, with the email address you invited. Any other
@@ -87,7 +87,7 @@ do.
 
 ## Change a Role
 
-Open **Settings**, **Teams**, and choose the new role beside the person's name. It applies to their
+Open **settings**, **teams**, and choose the new role beside the person's name. It applies to their
 next request. The CLI does the same:
 
 ```bash

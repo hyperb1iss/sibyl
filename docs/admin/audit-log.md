@@ -11,22 +11,23 @@ else gets HTTP 403.
 
 ## Open the Audit Log
 
-In the web app, open **Settings**, **Audit Log**. The filters are:
+In the web app, open **settings**, **audit log**. Pick a person or an action to see only their
+events. **more filters** has the rest:
 
-- **Action:** the exact action name, such as `memory.recall`.
-- **User:** the user's ID (a UUID), not a name or email.
-- **Resource:** text to look for in the event details, such as a project or source ID.
-- **Time range:** start and end time, both inclusive.
+- **from** and **until:** start and end time, both inclusive.
+- **done to:** text to look for in the event details, such as a project or source ID.
+- **person ID** and **action name:** for someone or something missing from the lists. The ID is a
+  UUID, and an action name looks like `memory.recall`.
 
-The resource filter searches only the most recent events that match the other filters, at least 200
-and at most 5,000 of them. To look for a resource further back, narrow the time range first.
+**done to** searches only the most recent events that match the other filters, at least 200 and at
+most 5,000 of them. To look for a resource further back, narrow the time range first.
 
 The API is `GET /api/admin/audit`. It takes `action`, `user_id`, `resource`, `start_time`,
 `end_time`, `limit` (at most 200), and `offset`, and returns `events`, `total`, and `has_more`.
 
 ## Export Events
 
-The CSV and JSON buttons export the newest 50 events that match the filters.
+**download CSV** and **download JSON** export the newest 50 events that match the filters.
 `GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when `limit`
 asks for more. A CSV file does not say that events are missing. A JSON file does: check `has_more`
 and `total` in it.

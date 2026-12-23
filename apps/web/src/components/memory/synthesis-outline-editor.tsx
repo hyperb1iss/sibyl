@@ -1,203 +1,139 @@
 'use client';
 
-import Link from 'next/link';
-import { FormField } from '@/components/ui/form-field';
-import { Input, Textarea } from '@/components/ui/input';
-import type { SynthesisSectionRequest, SynthesisSourcePack } from '@/lib/api/memory';
+import { useId } from 'react';
+import { countOf } from '@/components/home/home-format';
+import { Input, Label, Textarea } from '@/components/ui/input';
+import type { SynthesisSourcePack } from '@/lib/api/memory';
+import { getEntityFill } from '@/lib/constants/entities';
+import { recordHref } from './memory-words';
 
-function sourceIdsToText(sourceIds: string[] | undefined): string {
-  return (sourceIds ?? []).join(', ');
+const SHOWN = 6;
+
+/** One section of the outline, with the memories it would draw on. */
+export interface OutlineSection {
+  id: string;
+  title: string;
+  prompt: string;
+  /** Source IDs someone insists on, as typed. */
+  required: string;
+  pack: SynthesisSourcePack | undefined;
 }
 
-function textToSourceIds(value: string): string[] {
-  return value
-    .split(',')
-    .map(part => part.trim())
-    .filter(Boolean);
-}
-
-function shortId(value: string): string {
-  if (value.length <= 24) return value;
-  return `${value.slice(0, 10)}...${value.slice(-6)}`;
-}
-
-function sourceHref(sourceId: string): string {
-  return `/memory/sources/${encodeURIComponent(sourceId)}`;
-}
-
-function impactLabels(sourcePack: SynthesisSourcePack): string[] {
-  const labels: string[] = [];
-  if (sourcePack.hidden_count > 0) labels.push(`${sourcePack.hidden_count} hidden`);
-  if (sourcePack.redaction_count > 0) labels.push(`${sourcePack.redaction_count} redacted`);
-  if (sourcePack.correction_count > 0) labels.push(`${sourcePack.correction_count} corrected`);
-  return labels;
-}
-
-export function SynthesisOutlineEditor({
-  sections,
-  sourcePacks,
-  onSectionsChange,
-}: {
-  sections: SynthesisSectionRequest[];
-  sourcePacks: SynthesisSourcePack[];
-  onSectionsChange: (sections: SynthesisSectionRequest[]) => void;
-}) {
-  function updateSection(index: number, patch: Partial<SynthesisSectionRequest>) {
-    onSectionsChange(
-      sections.map((section, i) => (i === index ? { ...section, ...patch } : section))
+function SectionSources({ pack }: { pack: SynthesisSourcePack | undefined }) {
+  if (!pack || pack.source_ids.length === 0) {
+    return (
+      <p className="bg-fill-yellow px-4.5 py-3 text-lg font-semibold text-fill-ink">
+        Nothing in memory covers this yet.
+      </p>
     );
   }
+  const more = pack.source_ids.length - Math.min(pack.sources.length, SHOWN);
+  return (
+    <div>
+      <h3 className="mb-2 font-semibold">
+        {pack.source_ids.length === 1
+          ? 'from one memory'
+          : `from ${pack.source_ids.length} memories`}
+      </h3>
+      <ul>
+        {pack.sources.slice(0, SHOWN).map(source => (
+          <li key={source.id}>
+            <a
+              href={recordHref(source.id)}
+              target="_blank"
+              rel="noopener"
+              className="flex min-h-11 items-center gap-3 py-1.5 text-lg leading-snug hover:underline hover:underline-offset-4"
+            >
+              <span
+                aria-hidden="true"
+                className={`hex w-4 shrink-0 ${getEntityFill(source.type)}`}
+              />
+              <span className="line-clamp-2">{source.name}</span>
+              <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="mt-1 text-sc-fg-muted">and {countOf(more, 'other')}</p>}
+    </div>
+  );
+}
+
+/** The outline before anything is written: what each section says and what it stands on. */
+export function SynthesisOutlineEditor({
+  sections,
+  onChange,
+}: {
+  sections: OutlineSection[];
+  onChange: (sections: OutlineSection[]) => void;
+}) {
+  const id = useId();
+  const update = (sectionId: string, patch: Partial<OutlineSection>) =>
+    onChange(
+      sections.map(section => (section.id === sectionId ? { ...section, ...patch } : section))
+    );
 
   return (
-    <section className="space-y-3 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated p-4 shadow-card">
-      <div>
-        <h2 className="text-sm font-semibold text-sc-fg-primary">Outline Review</h2>
-        <p className="mt-1 text-sm text-sc-fg-muted">
-          Tune section prompts and required sources before drafting.
-        </p>
-      </div>
-
-      {sections.length === 0 ? (
-        <p className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 px-3 py-4 text-sm text-sc-fg-muted">
-          Plan a synthesis run to review the outline.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {sections.map((section, index) => {
-            const sourcePack = sourcePacks[index];
-            const requiredSourceCount = section.required_source_ids?.length ?? 0;
-            const sourceCount =
-              requiredSourceCount > 0 ? requiredSourceCount : (sourcePack?.source_ids.length ?? 0);
-            const impact = sourcePack ? impactLabels(sourcePack) : [];
-            const freshnessEntries = sourcePack ? Object.entries(sourcePack.freshness) : [];
-            const correctionReasonEntries = sourcePack
-              ? Object.entries(sourcePack.correction_reasons)
-              : [];
-
-            return (
-              <article
-                key={`section-${index}`}
-                className="space-y-3 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">
-                    Section {index + 1}
-                  </p>
-                  <span className="inline-flex items-center rounded-full bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
-                    {sourceCount} {sourceCount === 1 ? 'source' : 'sources'}
-                  </span>
-                </div>
-
-                <FormField label="Title">
-                  {field => (
-                    <Input
-                      {...field}
-                      value={section.title}
-                      onChange={event => updateSection(index, { title: event.target.value })}
-                    />
-                  )}
-                </FormField>
-
-                <FormField label="Prompt">
-                  {field => (
-                    <Textarea
-                      {...field}
-                      value={section.prompt ?? ''}
-                      rows={3}
-                      onChange={event => updateSection(index, { prompt: event.target.value })}
-                    />
-                  )}
-                </FormField>
-
-                <FormField label="Required Sources">
-                  {field => (
-                    <Input
-                      {...field}
-                      value={sourceIdsToText(section.required_source_ids)}
-                      onChange={event =>
-                        updateSection(index, {
-                          required_source_ids: textToSourceIds(event.target.value),
-                        })
-                      }
-                      placeholder="source ids separated by commas"
-                    />
-                  )}
-                </FormField>
-
-                {sourcePack && (
-                  <div className="rounded-lg border border-sc-cyan/20 bg-sc-cyan/10 p-3">
-                    <p className="text-xs font-medium uppercase tracking-[0.12em] text-sc-cyan">
-                      Source Pack
-                    </p>
-                    <div className="mt-2 space-y-2">
-                      {sourcePack.sources.slice(0, 4).map(source => (
-                        <div
-                          key={source.id}
-                          className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 px-3 py-2"
-                        >
-                          <Link
-                            href={sourceHref(source.id)}
-                            className="block truncate text-sm font-medium text-sc-fg-primary transition-colors hover:text-sc-purple"
-                            title={source.id}
-                          >
-                            {source.name}
-                          </Link>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-sc-cyan">
-                            {shortId(source.id)}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-xs text-sc-fg-muted">
-                            {source.content_preview}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                    {sourcePack.source_ids.length > sourcePack.sources.length && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {sourcePack.source_ids.slice(sourcePack.sources.length, 10).map(id => (
-                          <Link
-                            key={id}
-                            href={sourceHref(id)}
-                            className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 font-mono text-[11px] text-sc-cyan transition-colors hover:border-sc-purple/40 hover:text-sc-purple"
-                            title={id}
-                          >
-                            {shortId(id)}
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                    {impact.length > 0 && (
-                      <p className="mt-2 text-xs text-sc-yellow">{impact.join(' · ')}</p>
-                    )}
-                    {correctionReasonEntries.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {correctionReasonEntries.slice(0, 4).map(([reason, count]) => (
-                          <span
-                            key={reason}
-                            className="rounded border border-sc-yellow/20 bg-sc-yellow/10 px-1.5 py-0.5 text-[11px] text-sc-yellow"
-                          >
-                            {reason.replace(/_/g, ' ')}
-                            {count > 1 ? ` (${count})` : ''}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {freshnessEntries.length > 0 && (
-                      <dl className="mt-2 grid gap-1 text-[11px]">
-                        {freshnessEntries.slice(0, 4).map(([id, timestamp]) => (
-                          <div key={id} className="flex min-w-0 items-center justify-between gap-3">
-                            <dt className="truncate font-mono text-sc-fg-subtle">{shortId(id)}</dt>
-                            <dd className="truncate text-sc-fg-muted">{timestamp ?? 'unknown'}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
+    <ol className="flex flex-col gap-1">
+      {sections.map((section, index) => (
+        <li key={section.id} className="flex flex-col bg-sc-bg-elevated sm:flex-row">
+          <span
+            aria-hidden="true"
+            className="shrink-0 bg-fill-violet px-5.5 py-1.5 text-3xl font-extrabold font-widest text-fill-ink sm:w-20 sm:px-0 sm:py-5 sm:text-center"
+          >
+            {index + 1}
+          </span>
+          <div className="grid min-w-0 flex-1 gap-x-10 gap-y-7 px-5.5 py-6 lg:grid-cols-2">
+            <div className="flex flex-col gap-4">
+              <div>
+                <Label htmlFor={`${id}-${section.id}-title`}>section {index + 1}</Label>
+                <Input
+                  id={`${id}-${section.id}-title`}
+                  value={section.title}
+                  maxLength={200}
+                  onChange={event => update(section.id, { title: event.target.value })}
+                  className="text-lg font-semibold"
+                />
+              </div>
+              <div>
+                <Label htmlFor={`${id}-${section.id}-prompt`}>what it should say</Label>
+                <Textarea
+                  id={`${id}-${section.id}-prompt`}
+                  value={section.prompt}
+                  rows={2}
+                  maxLength={2000}
+                  onChange={event => update(section.id, { prompt: event.target.value })}
+                />
+              </div>
+              {sections.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onChange(sections.filter(({ id }) => id !== section.id))}
+                  className="min-h-11 self-start text-sc-fg-muted underline underline-offset-4 hover:text-sc-fg-primary"
+                >
+                  leave this section out
+                </button>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              <SectionSources pack={section.pack} />
+              <details>
+                <summary className="flex min-h-11 cursor-pointer items-center text-sc-fg-muted underline underline-offset-4 hover:text-sc-fg-primary">
+                  insist on certain sources
+                </summary>
+                <Label htmlFor={`${id}-${section.id}-required`}>
+                  their IDs, with commas between
+                </Label>
+                <Input
+                  id={`${id}-${section.id}-required`}
+                  value={section.required}
+                  onChange={event => update(section.id, { required: event.target.value })}
+                />
+              </details>
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }

@@ -1,956 +1,355 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { PageHeader } from '@/components/layout/page-header';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useId, useRef, useState } from 'react';
+import { countOf } from '@/components/home/home-format';
+import { usePeople, useProjectNames } from '@/components/memory/use-people';
 import { CodeResult } from '@/components/search/code-result';
 import { DocResult } from '@/components/search/doc-result';
-import { SearchResultCard } from '@/components/search/search-result';
-import { Button } from '@/components/ui/button';
-import { EnhancedEmptyState, ErrorState, SearchEmptyState } from '@/components/ui/empty-state';
-import { Code, FileText } from '@/components/ui/icons';
-import { SearchInput } from '@/components/ui/input';
+import { type FilterChange, SearchFilters } from '@/components/search/search-filters';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { LoadingState } from '@/components/ui/spinner';
+  countFilters,
+  MODE_FILTERS,
+  noteFilters,
+  parseSearchMode,
+  SEARCH_MODES,
+  searchHeadline,
+} from '@/components/search/search-params';
+import { SearchResultCard } from '@/components/search/search-result';
+import { ResultsSkeleton } from '@/components/search/search-skeleton';
+import { Button } from '@/components/ui/button';
+import { ErrorState } from '@/components/ui/empty-state';
+import { NavArrowDown, Search, X } from '@/components/ui/icons';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { FilterChip } from '@/components/ui/toggle';
-import type { MemoryScope, SearchResult, StatsResponse } from '@/lib/api';
-import { TASK_STATUS_CONFIG, TASK_STATUSES } from '@/lib/constants/tasks';
+import type { StatsResponse } from '@/lib/api';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useCodeExamples, useRAGHybridSearch, useSearch, useSources, useStats } from '@/lib/hooks';
 import { useProjectContext } from '@/lib/project-context';
 
-// Radix Select forbids empty-string item values, so the "All sources" option
-// uses this sentinel and maps back to the empty filter in state.
-const ALL_SOURCES = '__all__';
+const TRY = 'min-h-11 text-left text-lg font-semibold underline underline-offset-4';
 
-// Search modes
-type SearchMode = 'all' | 'memory' | 'knowledge' | 'docs' | 'code';
-
-const SEARCH_MODES: { id: SearchMode; label: string; icon: string; description: string }[] = [
-  { id: 'all', label: 'All', icon: '✦', description: 'Knowledge, memory, docs' },
-  { id: 'memory', label: 'Memory', icon: '◌', description: 'Raw captures and imports' },
-  {
-    id: 'knowledge',
-    label: 'Knowledge',
-    icon: '◇',
-    description: 'Patterns, procedures, rules, tasks',
-  },
-  { id: 'docs', label: 'Docs', icon: '▤', description: 'Crawled documentation' },
-  { id: 'code', label: 'Code', icon: '⟨⟩', description: 'Code examples' },
-];
-
-const MEMORY_SCOPES: Array<{ value: MemoryScope; label: string }> = [
-  { value: 'private', label: 'Private' },
-  { value: 'delegated', label: 'Delegated' },
-  { value: 'project', label: 'Project' },
-  { value: 'team', label: 'Team' },
-  { value: 'organization', label: 'Organization' },
-  { value: 'shared', label: 'Shared' },
-  { value: 'public', label: 'Public' },
-];
-
-// Curated searchable entity types for knowledge mode
-const SEARCHABLE_TYPES = [
-  'pattern',
-  'procedure',
-  'rule',
-  'template',
-  'task',
-  'episode',
-  'topic',
-] as const;
-
-// Common programming languages for code filter
-const CODE_LANGUAGES = [
-  'python',
-  'typescript',
-  'javascript',
-  'rust',
-  'go',
-  'java',
-  'ruby',
-  'bash',
-  'sql',
-] as const;
-
-const FILTER_INPUT_CLASS =
-  'w-full rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-2.5 py-2 text-sm text-sc-fg-primary transition-colors duration-200 placeholder:text-sc-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base';
-
-function parseSearchMode(value: string | null): SearchMode {
-  return SEARCH_MODES.some(mode => mode.id === value) ? (value as SearchMode) : 'all';
+/** Writes to the address in place, so what is on screen can be reloaded or sent. */
+function updateAddress(changes: FilterChange & { q?: string; mode?: string }) {
+  const params = new URLSearchParams(window.location.search);
+  for (const [key, value] of Object.entries(changes)) {
+    params.delete(key);
+    for (const item of [value ?? ''].flat()) if (item) params.append(key, item);
+  }
+  const search = params.toString();
+  window.history.replaceState(null, '', search ? `/search?${search}` : '/search');
 }
 
-function parseDelimited(value: string): string[] {
-  return value
-    .split(',')
-    .map(part => part.trim())
-    .filter(Boolean);
-}
-
-interface SearchContentProps {
-  initialQuery: string;
-  initialStats?: StatsResponse;
-}
-
-export function SearchContent({ initialQuery, initialStats }: SearchContentProps) {
-  const router = useRouter();
-  const { selectedProjects, isAll, scopeReady } = useProjectContext();
+export function SearchContent({ initialStats }: { initialStats?: StatsResponse }) {
+  const params = useSearchParams();
+  const { selectedProjects, isAll, scopeReady, clearProjects } = useProjectContext();
   const projectIds = isAll ? undefined : selectedProjects;
-  const searchParams = useSearchParams();
-  const urlQuery = searchParams.get('q') || '';
-  const urlMode = parseSearchMode(searchParams.get('mode'));
-
-  const [mode, setMode] = useState<SearchMode>(urlMode);
-  const [query, setQuery] = useState(initialQuery || urlQuery);
-  const [submittedQuery, setSubmittedQuery] = useState(initialQuery || urlQuery);
+  const query = params.get('q')?.trim() ?? '';
+  const mode = parseSearchMode(params.get('mode'));
+  const filtersOn = countFilters(params, MODE_FILTERS[mode]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const filtersId = useId();
 
-  // Update URL when search params change
-  const updateUrl = useCallback(
-    (newParams: { q?: string; mode?: string; types?: string[]; status?: string }) => {
-      const params = new URLSearchParams(searchParams.toString());
+  const [draft, setDraft] = useState(query);
+  const [asked, setAsked] = useState(query);
+  if (query !== asked) {
+    setAsked(query);
+    setDraft(query);
+  }
 
-      if (newParams.q !== undefined) {
-        if (newParams.q) params.set('q', newParams.q);
-        else params.delete('q');
-      }
-      if (newParams.mode !== undefined) {
-        if (newParams.mode !== 'all') params.set('mode', newParams.mode);
-        else params.delete('mode');
-      }
-      if (newParams.types !== undefined) {
-        params.delete('types');
-        for (const t of newParams.types) params.append('types', t);
-      }
-      if (newParams.status !== undefined) {
-        if (newParams.status) params.set('status', newParams.status);
-        else params.delete('status');
-      }
-
-      const newUrl = params.toString() ? `/search?${params.toString()}` : '/search';
-      router.replace(newUrl, { scroll: false });
-    },
-    [router, searchParams]
-  );
-
-  // Knowledge mode filters
-  const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
-  const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
-  const [sinceDate, setSinceDate] = useState<string>('');
-
-  // Docs/Code mode filters
-  const [selectedSource, setSelectedSource] = useState<string>('');
-  const [selectedLanguage, setSelectedLanguage] = useState<string>('');
-  const [returnMode, setReturnMode] = useState<'chunks' | 'pages'>('chunks');
-
-  // Raw memory facets
-  const [memorySourceId, setMemorySourceId] = useState<string>('');
-  const [memoryScope, setMemoryScope] = useState<MemoryScope>('private');
-  const [scopeKey, setScopeKey] = useState<string>('');
-  const [participantsInput, setParticipantsInput] = useState<string>('');
-  const [labelsInput, setLabelsInput] = useState<string>('');
-  const [threadId, setThreadId] = useState<string>('');
-  const [occurredAfter, setOccurredAfter] = useState<string>('');
-  const [occurredBefore, setOccurredBefore] = useState<string>('');
+  // Filters that are on show themselves until someone folds them away.
+  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
+  const showFilters = filtersOpen ?? filtersOn > 0;
 
   const { data: stats } = useStats(initialStats);
   const { data: sourcesData } = useSources();
+  const people = usePeople();
+  const projectNames = useProjectNames();
+  const sources = sourcesData?.entities ?? [];
 
-  // Check if task type is selected to show status filter
-  const showStatusFilter = selectedTypes.includes('task');
-  const participants = parseDelimited(participantsInput);
-  const labels = parseDelimited(labelsInput);
-  const rawFacetParams = {
-    source_id: memorySourceId.trim() || undefined,
-    memory_scope: memoryScope,
-    scope_key: scopeKey.trim() || undefined,
-    participants: participants.length > 0 ? participants : undefined,
-    labels: labels.length > 0 ? labels : undefined,
-    thread_id: threadId.trim() || undefined,
-    occurred_after: occurredAfter ? `${occurredAfter}T00:00:00Z` : undefined,
-    occurred_before: occurredBefore ? `${occurredBefore}T23:59:59Z` : undefined,
-  };
-  const hasMemoryFacets = Boolean(
-    memorySourceId.trim() ||
-      memoryScope !== 'private' ||
-      scopeKey.trim() ||
-      participantsInput.trim() ||
-      labelsInput.trim() ||
-      threadId.trim() ||
-      occurredAfter ||
-      occurredBefore
-  );
-
-  const clearMemoryFacets = () => {
-    setMemorySourceId('');
-    setMemoryScope('private');
-    setScopeKey('');
-    setParticipantsInput('');
-    setLabelsInput('');
-    setThreadId('');
-    setOccurredAfter('');
-    setOccurredBefore('');
-  };
-
-  // Unified search
-  const {
-    data: allResults,
-    isLoading: allLoading,
-    error: allError,
-  } = useSearch(
+  const canSearch = scopeReady && query.length > 0;
+  const everything = useSearch(
     {
-      query: submittedQuery,
+      query,
       project_ids: projectIds,
       limit: 50,
       include_documents: true,
       include_graph: true,
       include_raw_memory: true,
-      ...rawFacetParams,
+      ...noteFilters(params),
     },
-    {
-      enabled: scopeReady && mode === 'all' && submittedQuery.length > 0,
-      keepPreviousResults: false,
-    }
+    { enabled: canSearch && mode === 'all', keepPreviousResults: false }
   );
-
-  // Raw memory search
-  const {
-    data: memoryResults,
-    isLoading: memoryLoading,
-    error: memoryError,
-  } = useSearch(
+  const notes = useSearch(
     {
-      query: submittedQuery,
+      query,
       project_ids: projectIds,
       types: ['raw_memory'],
       limit: 50,
       include_documents: false,
       include_graph: false,
       include_raw_memory: true,
-      ...rawFacetParams,
+      ...noteFilters(params),
     },
-    {
-      enabled: scopeReady && mode === 'memory' && submittedQuery.length > 0,
-      keepPreviousResults: false,
-    }
+    { enabled: canSearch && mode === 'memory', keepPreviousResults: false }
   );
-
-  // Knowledge search
-  const {
-    data: knowledgeResults,
-    isLoading: knowledgeLoading,
-    error: knowledgeError,
-  } = useSearch(
+  const types = params.getAll('types');
+  const memories = useSearch(
     {
-      query: submittedQuery,
+      query,
       project_ids: projectIds,
-      types: selectedTypes.length > 0 ? selectedTypes : undefined,
-      status: selectedStatus || undefined,
-      since: sinceDate || undefined,
+      types: types.length > 0 ? types : undefined,
+      status: params.get('status') || undefined,
+      since: params.get('since') || undefined,
       limit: 50,
-      include_documents: false, // Knowledge mode searches only the graph
+      include_documents: false,
       include_graph: true,
       include_raw_memory: false,
     },
-    {
-      enabled: scopeReady && mode === 'knowledge' && submittedQuery.length > 0,
-      keepPreviousResults: false,
-    }
+    { enabled: canSearch && mode === 'knowledge', keepPreviousResults: false }
   );
-
-  // Documentation search (hybrid for better results)
-  const {
-    data: docsResults,
-    isLoading: docsLoading,
-    error: docsError,
-  } = useRAGHybridSearch(
+  const wholePages = params.get('whole') === '1';
+  const docs = useRAGHybridSearch(
     {
-      query: submittedQuery,
-      source_id: selectedSource || undefined,
+      query,
+      source_id: params.get('source') || undefined,
       match_count: 20,
-      return_mode: returnMode,
+      return_mode: wholePages ? 'pages' : 'chunks',
       include_context: true,
     },
-    {
-      enabled: mode === 'docs' && submittedQuery.length > 0,
-    }
+    { enabled: mode === 'docs' && query.length > 0 }
   );
-
-  // Code examples search
-  const {
-    data: codeResults,
-    isLoading: codeLoading,
-    error: codeError,
-  } = useCodeExamples(
+  const code = useCodeExamples(
     {
-      query: submittedQuery,
-      source_id: selectedSource || undefined,
-      language: selectedLanguage || undefined,
+      query,
+      source_id: params.get('source') || undefined,
+      language: params.get('language') || undefined,
       match_count: 20,
     },
-    {
-      enabled: mode === 'code' && submittedQuery.length > 0,
-    }
+    { enabled: mode === 'code' && query.length > 0 }
   );
 
-  // Get current mode's state
-  const isUnifiedMode = mode === 'all' || mode === 'memory' || mode === 'knowledge';
-  const unifiedResults =
-    mode === 'all' ? allResults : mode === 'memory' ? memoryResults : knowledgeResults;
-  const unifiedResultList = unifiedResults?.results;
-  const isLoading = isUnifiedMode
-    ? mode === 'all'
-      ? allLoading
-      : mode === 'memory'
-        ? memoryLoading
-        : knowledgeLoading
-    : mode === 'docs'
-      ? docsLoading
-      : codeLoading;
-  const error = isUnifiedMode
-    ? mode === 'all'
-      ? allError
-      : mode === 'memory'
-        ? memoryError
-        : knowledgeError
-    : mode === 'docs'
-      ? docsError
-      : codeError;
+  const inProjects = mode !== 'docs' && mode !== 'code';
+  const found = mode === 'all' ? everything : mode === 'memory' ? notes : memories;
+  const active = inProjects ? found : mode === 'docs' ? docs : code;
+  const waiting = active.isLoading || (inProjects && !scopeReady);
+  const count = active.data?.total ?? 0;
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmittedQuery(query);
-    updateUrl({ q: query });
+  const headline = !query
+    ? stats?.total_entities
+      ? `${stats.total_entities.toLocaleString('en-US')} things to look through.`
+      : 'find anything.'
+    : active.error
+      ? 'the search failed.'
+      : waiting
+        ? 'looking.'
+        : searchHeadline({ query, count, mode, wholePages });
+
+  const everyonesDocs = "your organization's docs";
+  const places = [
+    inProjects && (isAll ? 'every project' : countOf(selectedProjects.length, 'project')),
+    (!inProjects || found.data?.filters.document_scope === 'organization') && everyonesDocs,
+  ].filter(Boolean);
+
+  const clearSearch = () => {
+    setDraft('');
+    updateAddress({ q: '' });
+    inputRef.current?.focus();
   };
-
-  const handleModeChange = (newMode: SearchMode) => {
-    setMode(newMode);
-    updateUrl({ mode: newMode });
-  };
-
-  const toggleType = (type: string) => {
-    setSelectedTypes(prev => {
-      const newTypes = prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type];
-      if (type === 'task' && prev.includes('task')) {
-        setSelectedStatus(null);
-      }
-      return newTypes;
-    });
-  };
-
-  const toggleStatus = (status: string) => {
-    setSelectedStatus(prev => (prev === status ? null : status));
-  };
-
-  // Bridge the shared Select (no empty values) to the source filter state
-  const sourceValue = selectedSource || ALL_SOURCES;
-  const handleSourceChange = (value: string) => {
-    setSelectedSource(value === ALL_SOURCES ? '' : value);
-  };
-
-  // Get type counts from stats
-  const getTypeCount = (type: string) => stats?.entity_counts[type] ?? 0;
-
-  // Get sources list for dropdown
-  const sources = sourcesData?.entities || [];
-  const unifiedCount = unifiedResults?.total ?? unifiedResultList?.length ?? 0;
-  const allBreakdown =
-    mode === 'all' && unifiedResults
-      ? [
-          `${unifiedResults.graph_count ?? 0} knowledge`,
-          `${unifiedResults.document_count ?? 0} docs`,
-          `${unifiedResults.raw_memory_count ?? 0} memory`,
-        ].join(' / ')
-      : null;
-  const pageMeta = submittedQuery
-    ? isUnifiedMode
-      ? allBreakdown || `${unifiedCount} results`
-      : mode === 'docs'
-        ? `${docsResults?.total ?? 0} results`
-        : `${codeResults?.total ?? 0} results`
-    : undefined;
+  const clearFilters = () =>
+    updateAddress(Object.fromEntries(MODE_FILTERS[mode].map(key => [key, ''])));
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <PageHeader
-        description="Find memory, knowledge, documentation, and code"
-        meta={[
-          !isUnifiedMode
-            ? 'Organization documentation'
-            : isAll
-              ? 'All Projects'
-              : `${selectedProjects.length} selected project${selectedProjects.length === 1 ? '' : 's'}`,
-          isUnifiedMode && unifiedResults?.filters.document_scope === 'organization'
-            ? 'Organization documentation'
-            : undefined,
-          pageMeta,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      />
+    <div>
+      <h1 aria-live="polite" className="text-display [overflow-wrap:anywhere]">
+        {headline}
+      </h1>
+      <p className="mt-3 mb-7 text-lg text-sc-fg-muted">
+        {query
+          ? `Looked in ${places.join(' and ')}.`
+          : `Ask in your own words. This looks in ${places.join(' and ')}.`}
+      </p>
 
-      {/* Mode Tabs */}
-      <Tabs value={mode} onValueChange={v => handleModeChange(v as SearchMode)} variant="pills">
-        <TabsList>
-          {SEARCH_MODES.map(m => (
-            <TabsTrigger key={m.id} value={m.id}>
-              <span className="mr-1.5">{m.icon}</span>
-              <span className="hidden sm:inline">{m.label}</span>
-              <span className="sm:hidden">{m.label.slice(0, 4)}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-
-      {/* Search Form */}
-      <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
-        <div className="flex flex-col xs:flex-row gap-2 sm:gap-3">
-          <div className="flex-1">
-            <SearchInput
-              ref={inputRef}
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              aria-label="Search"
-              placeholder={
-                mode === 'all'
-                  ? 'Search everything...'
-                  : mode === 'memory'
-                    ? 'Search raw memories...'
-                    : mode === 'knowledge'
-                      ? 'Search patterns, procedures, rules, templates...'
-                      : mode === 'docs'
-                        ? 'Search documentation...'
-                        : 'Search code examples...'
-              }
-              onSubmit={() => setSubmittedQuery(query)}
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          updateAddress({ q: draft.trim() });
+        }}
+      >
+        <div className="flex gap-1">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              width={26}
+              height={26}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 max-sm:hidden"
             />
+            <input
+              ref={inputRef}
+              type="text"
+              enterKeyHint="search"
+              aria-label="Search"
+              placeholder="how do refunds work?"
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              className="min-h-17 w-full border-b-3 border-transparent bg-sc-bg-highlight pr-14 pl-5 text-xl placeholder:text-sc-fg-muted focus:border-sc-cyan focus:outline-none sm:pl-15 sm:text-2xl"
+            />
+            {draft && (
+              <button
+                type="button"
+                aria-label="Clear the search"
+                onClick={clearSearch}
+                className="absolute inset-y-0 right-0 flex w-14 items-center justify-center hover:bg-sc-bg-surface"
+              >
+                <X width={22} height={22} />
+              </button>
+            )}
           </div>
-          <Button type="submit" size="lg" disabled={!query.trim()} className="xs:w-auto">
-            Search
+          <Button type="submit" size="lg" disabled={!draft.trim()} className="max-sm:hidden">
+            search
           </Button>
         </div>
 
-        {/* Mode-specific Filters */}
-        <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4 shadow-card">
-          {/* All/Memory Mode Filters */}
-          {(mode === 'all' || mode === 'memory') && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="text-sc-fg-muted text-sm font-medium">Memory Facets</span>
-                {hasMemoryFacets && (
-                  <button
-                    type="button"
-                    onClick={clearMemoryFacets}
-                    className="text-xs text-sc-purple hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base rounded"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Source ID</span>
-                  <input
-                    type="text"
-                    value={memorySourceId}
-                    onChange={e => setMemorySourceId(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                    placeholder="source-mail-1"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">People</span>
-                  <input
-                    type="text"
-                    value={participantsInput}
-                    onChange={e => setParticipantsInput(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                    placeholder="bliss@example.com, nova"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Labels</span>
-                  <input
-                    type="text"
-                    value={labelsInput}
-                    onChange={e => setLabelsInput(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                    placeholder="email, launch"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Thread</span>
-                  <input
-                    type="text"
-                    value={threadId}
-                    onChange={e => setThreadId(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                    placeholder="thread-1"
-                  />
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="space-y-1.5">
-                  <span id="memory-scope-label" className="text-xs font-medium text-sc-fg-muted">
-                    Scope
-                  </span>
-                  <Select
-                    value={memoryScope}
-                    onValueChange={value => setMemoryScope(value as MemoryScope)}
-                  >
-                    <SelectTrigger aria-labelledby="memory-scope-label">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MEMORY_SCOPES.map(scope => (
-                        <SelectItem key={scope.value} value={scope.value}>
-                          {scope.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Scope Key</span>
-                  <input
-                    type="text"
-                    value={scopeKey}
-                    onChange={e => setScopeKey(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                    placeholder="project_123"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Occurred After</span>
-                  <input
-                    type="date"
-                    value={occurredAfter}
-                    onChange={e => setOccurredAfter(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-xs font-medium text-sc-fg-muted">Occurred Before</span>
-                  <input
-                    type="date"
-                    value={occurredBefore}
-                    onChange={e => setOccurredBefore(e.target.value)}
-                    className={FILTER_INPUT_CLASS}
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          {/* Knowledge Mode Filters */}
-          {mode === 'knowledge' && (
-            <>
-              {/* Entity Type Filters */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sc-fg-muted text-sm font-medium">Entity Type</span>
-                  {mode === 'knowledge' && selectedTypes.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTypes([]);
-                        setSelectedStatus(null);
-                      }}
-                      className="text-xs text-sc-purple hover:underline"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {SEARCHABLE_TYPES.map(type => {
-                    const count = getTypeCount(type);
-                    return (
-                      <FilterChip
-                        key={type}
-                        active={selectedTypes.includes(type)}
-                        onClick={() => toggleType(type)}
-                      >
-                        {type.replace(/_/g, ' ')}
-                        {count > 0 && (
-                          <span className="ml-1 text-[10px] opacity-70">({count})</span>
-                        )}
-                      </FilterChip>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Task Status Filter */}
-              {showStatusFilter && (
-                <div className="space-y-2 pt-2 border-t border-sc-fg-subtle/10">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sc-fg-muted text-sm font-medium">Task Status</span>
-                    {selectedStatus && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedStatus(null)}
-                        className="text-xs text-sc-purple hover:underline"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {TASK_STATUSES.map(status => {
-                      const config = TASK_STATUS_CONFIG[status];
-                      return (
-                        <FilterChip
-                          key={status}
-                          active={selectedStatus === status}
-                          onClick={() => toggleStatus(status)}
-                        >
-                          <span className={selectedStatus === status ? '' : config.textClass}>
-                            {config.icon}
-                          </span>
-                          <span className="ml-1">{config.label}</span>
-                        </FilterChip>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Date Range Filter */}
-              <div className="space-y-2 pt-2 border-t border-sc-fg-subtle/10">
-                <div className="flex items-center gap-2">
-                  <span id="since-date-label" className="text-sc-fg-muted text-sm font-medium">
-                    Created Since
-                  </span>
-                  {sinceDate && (
-                    <button
-                      type="button"
-                      onClick={() => setSinceDate('')}
-                      className="text-xs text-sc-purple hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base rounded"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div
-                  className="flex flex-wrap gap-2"
-                  role="group"
-                  aria-labelledby="since-date-label"
+        <div className="mt-1 mb-1 flex flex-wrap items-start gap-1">
+          <Tabs
+            value={mode}
+            onValueChange={next => updateAddress({ mode: next === 'all' ? '' : next })}
+            variant="pills"
+            className="contents"
+          >
+            <TabsList className="flex-wrap max-sm:contents" aria-label="Where to look">
+              {SEARCH_MODES.map(option => (
+                <TabsTrigger
+                  key={option.id}
+                  value={option.id}
+                  className="min-h-12 max-sm:grow max-sm:px-3!"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 7);
-                      setSinceDate(d.toISOString().split('T')[0]);
-                    }}
-                    aria-pressed={
-                      !!sinceDate &&
-                      new Date(sinceDate) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                    }
-                    className={`text-xs px-2 py-1 rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                      sinceDate &&
-                      new Date(sinceDate) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
-                    }`}
-                  >
-                    Last 7 days
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setMonth(d.getMonth() - 1);
-                      setSinceDate(d.toISOString().split('T')[0]);
-                    }}
-                    aria-pressed={
-                      !!sinceDate &&
-                      new Date(sinceDate) >= new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) &&
-                      new Date(sinceDate) < new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                    }
-                    className={`text-xs px-2 py-1 rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                      sinceDate &&
-                      new Date(sinceDate) >= new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) &&
-                      new Date(sinceDate) < new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
-                    }`}
-                  >
-                    Last 30 days
-                  </button>
-                  <input
-                    type="date"
-                    value={sinceDate}
-                    onChange={e => setSinceDate(e.target.value)}
-                    aria-label="Created since date"
-                    className="text-xs px-2 py-1 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* Docs Mode Filters */}
-          {mode === 'docs' && (
-            <div className="flex flex-wrap gap-4">
-              {/* Source Filter */}
-              <div className="space-y-2 flex-1 min-w-[200px]">
-                <span id="docs-source-label" className="text-sc-fg-muted text-sm font-medium block">
-                  Source
-                </span>
-                <Select value={sourceValue} onValueChange={handleSourceChange}>
-                  <SelectTrigger aria-labelledby="docs-source-label">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_SOURCES}>All sources</SelectItem>
-                    {sources.map(source => (
-                      <SelectItem key={source.id} value={source.id}>
-                        {source.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Return Mode */}
-              <div className="space-y-2">
-                <span id="return-mode-label" className="text-sc-fg-muted text-sm font-medium block">
-                  Results as
-                </span>
-                <div
-                  className="flex gap-1 p-1 bg-sc-bg-elevated rounded-lg"
-                  role="group"
-                  aria-labelledby="return-mode-label"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setReturnMode('chunks')}
-                    aria-pressed={returnMode === 'chunks'}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                      returnMode === 'chunks'
-                        ? 'bg-sc-cyan/15 text-sc-cyan'
-                        : 'text-sc-fg-muted hover:text-sc-fg-primary'
-                    }`}
-                  >
-                    Chunks
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReturnMode('pages')}
-                    aria-pressed={returnMode === 'pages'}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                      returnMode === 'pages'
-                        ? 'bg-sc-cyan/15 text-sc-cyan'
-                        : 'text-sc-fg-muted hover:text-sc-fg-primary'
-                    }`}
-                  >
-                    Pages
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Code Mode Filters */}
-          {mode === 'code' && (
-            <div className="flex flex-wrap gap-4">
-              {/* Source Filter */}
-              <div className="space-y-2 flex-1 min-w-[200px]">
-                <span id="code-source-label" className="text-sc-fg-muted text-sm font-medium block">
-                  Source
-                </span>
-                <Select value={sourceValue} onValueChange={handleSourceChange}>
-                  <SelectTrigger aria-labelledby="code-source-label">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_SOURCES}>All sources</SelectItem>
-                    {sources.map(source => (
-                      <SelectItem key={source.id} value={source.id}>
-                        {source.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Language Filter */}
-              <div className="space-y-2">
-                <span id="language-label" className="text-sc-fg-muted text-sm font-medium block">
-                  Language
-                </span>
-                <div
-                  className="flex flex-wrap gap-1.5"
-                  role="group"
-                  aria-labelledby="language-label"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLanguage('')}
-                    aria-pressed={!selectedLanguage}
-                    className={`px-2 py-1 text-xs rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                      !selectedLanguage
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
-                    }`}
-                  >
-                    All
-                  </button>
-                  {CODE_LANGUAGES.map(lang => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => setSelectedLanguage(lang)}
-                      aria-pressed={selectedLanguage === lang}
-                      className={`px-2 py-1 text-xs rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                        selectedLanguage === lang
-                          ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                          : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+                  {option.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <button
+            type="button"
+            aria-expanded={showFilters}
+            aria-controls={showFilters ? filtersId : undefined}
+            onClick={() => setFiltersOpen(!showFilters)}
+            className="flex min-h-12 items-center justify-center gap-2.5 bg-sc-bg-highlight px-4 font-semibold font-wide transition-colors duration-100 hover:bg-sc-bg-surface max-sm:grow sm:ml-auto"
+          >
+            filter
+            {filtersOn > 0 && (
+              <span className="min-w-7 bg-fill-magenta px-2 text-center font-extrabold text-fill-ink">
+                {filtersOn}
+                <span className="sr-only"> on</span>
+              </span>
+            )}
+            <NavArrowDown
+              aria-hidden="true"
+              className={`size-5 transition-transform duration-100 ${showFilters ? 'rotate-180' : ''}`}
+            />
+          </button>
         </div>
+        {showFilters && (
+          <SearchFilters
+            id={filtersId}
+            mode={mode}
+            params={params}
+            kindCounts={stats?.entity_counts ?? {}}
+            sources={sources}
+            onChange={updateAddress}
+          />
+        )}
       </form>
 
-      {/* Results */}
-      {submittedQuery ? (
-        <div className="space-y-3 sm:space-y-4">
-          {isLoading ? (
-            <LoadingState message="Searching..." />
-          ) : error ? (
-            <ErrorState title="Search failed" message={error.message} />
-          ) : isUnifiedMode ? (
-            unifiedResultList && unifiedResultList.length > 0 ? (
-              <>
-                <div className="text-sc-fg-muted text-xs sm:text-sm">
-                  <span className="font-medium">{unifiedCount}</span> results
-                  <span className="hidden xs:inline"> for "{submittedQuery}"</span>
-                  {allBreakdown && (
-                    <span className="text-sc-fg-subtle hidden sm:inline"> · {allBreakdown}</span>
-                  )}
-                  {selectedTypes.length > 0 && (
-                    <span className="text-sc-fg-subtle hidden sm:inline">
-                      {' '}
-                      in {selectedTypes.join(', ')}
-                    </span>
-                  )}
-                </div>
-                <div className="space-y-2 sm:space-y-3">
-                  {unifiedResultList.map((result: SearchResult) => (
-                    <SearchResultCard key={result.id} result={result} />
-                  ))}
-                </div>
-              </>
-            ) : (
-              <SearchEmptyState
-                query={submittedQuery}
-                onClear={() => {
-                  setQuery('');
-                  setSubmittedQuery('');
-                }}
-              />
-            )
-          ) : mode === 'docs' ? (
-            // Docs Results
-            docsResults && docsResults.results.length > 0 ? (
-              <>
-                <div className="text-sc-fg-muted text-xs sm:text-sm">
-                  <span className="font-medium">{docsResults.total}</span> results
-                  <span className="hidden xs:inline"> for "{submittedQuery}"</span>
-                  {docsResults.source_filter && (
-                    <span className="text-sc-fg-subtle hidden sm:inline">
-                      {' '}
-                      in {docsResults.source_filter}
-                    </span>
-                  )}
-                </div>
-                <div className="space-y-3">
-                  {docsResults.results.map(result => (
-                    <DocResult
-                      key={'chunk_id' in result ? result.chunk_id : result.document_id}
-                      result={result}
-                    />
-                  ))}
-                </div>
-              </>
-            ) : (
-              <EnhancedEmptyState
-                icon={<FileText width={40} height={40} className="text-sc-yellow" />}
-                title="No documentation found"
-                description="Try different keywords or check if sources have been crawled"
-                variant="filtered"
-                actions={[
-                  {
-                    label: 'Clear search',
-                    onClick: () => {
-                      setQuery('');
-                      setSubmittedQuery('');
-                    },
-                  },
-                  { label: 'Browse Sources', href: '/sources', variant: 'secondary' },
-                ]}
-              />
-            )
-          ) : // Code Results
-          codeResults && codeResults.examples.length > 0 ? (
-            <>
-              <div className="text-sc-fg-muted text-xs sm:text-sm">
-                <span className="font-medium">{codeResults.total}</span> code examples
-                <span className="hidden xs:inline"> for "{submittedQuery}"</span>
-                {codeResults.language_filter && (
-                  <span className="text-sc-fg-subtle hidden sm:inline">
-                    {' '}
-                    in {codeResults.language_filter}
-                  </span>
-                )}
-              </div>
-              <div className="space-y-3">
-                {codeResults.examples.map(result => (
-                  <CodeResult key={result.chunk_id} result={result} />
-                ))}
-              </div>
-            </>
-          ) : (
-            <EnhancedEmptyState
-              icon={<Code width={40} height={40} className="text-sc-yellow" />}
-              title="No code examples found"
-              description="Try different keywords or check if sources contain code"
-              variant="filtered"
-              actions={[
-                {
-                  label: 'Clear search',
-                  onClick: () => {
-                    setQuery('');
-                    setSubmittedQuery('');
-                  },
-                },
-                { label: 'Browse Sources', href: '/sources', variant: 'secondary' },
-              ]}
+      {query && (
+        <div className="mt-8">
+          {waiting ? (
+            <ResultsSkeleton />
+          ) : active.error ? (
+            <ErrorState
+              title="Sibyl could not look that up"
+              message={`${failureReason(active.error)} Try again in a moment.`}
+              action={<Button onClick={() => active.refetch()}>try again</Button>}
             />
+          ) : count === 0 ? (
+            <section aria-labelledby="try-heading">
+              <h2 id="try-heading" className="text-title">
+                {inProjects || sources.length > 0 ? 'try this' : 'Sibyl has no docs to read yet.'}
+              </h2>
+              <ul className="mt-3 flex flex-col items-start">
+                {(inProjects || sources.length > 0) && (
+                  <li className="flex min-h-11 items-center text-lg">
+                    Use fewer words, or the ones your team would use.
+                  </li>
+                )}
+                {filtersOn > 0 && (
+                  <li>
+                    <button type="button" onClick={clearFilters} className={TRY}>
+                      turn off {filtersOn === 1 ? 'the filter' : `the ${filtersOn} filters`}
+                    </button>
+                  </li>
+                )}
+                {mode !== 'all' && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => updateAddress({ mode: '' })}
+                      className={TRY}
+                    >
+                      look in everything
+                    </button>
+                  </li>
+                )}
+                {inProjects && !isAll && (
+                  <li>
+                    <button type="button" onClick={clearProjects} className={TRY}>
+                      look in every project
+                    </button>
+                  </li>
+                )}
+                <li>
+                  {inProjects ? (
+                    <Link href="/entities" className={`${TRY} flex items-center`}>
+                      browse all of it
+                    </Link>
+                  ) : (
+                    <Link href="/sources" className={`${TRY} flex items-center`}>
+                      {sources.length > 0 ? 'see what Sibyl has read' : 'add a docs site'}
+                    </Link>
+                  )}
+                </li>
+              </ul>
+            </section>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {inProjects
+                ? found.data?.results.map(result => (
+                    <li key={result.id}>
+                      <SearchResultCard
+                        result={result}
+                        author={people.get(String(result.metadata?.created_by))?.name}
+                        project={projectNames.get(String(result.metadata?.project_id))}
+                      />
+                    </li>
+                  ))
+                : mode === 'docs'
+                  ? docs.data?.results.map(result => (
+                      <li key={'chunk_id' in result ? result.chunk_id : result.document_id}>
+                        <DocResult result={result} />
+                      </li>
+                    ))
+                  : code.data?.examples.map(result => (
+                      <li key={result.chunk_id}>
+                        <CodeResult result={result} />
+                      </li>
+                    ))}
+            </ul>
           )}
         </div>
-      ) : (
-        <SearchEmptyState />
       )}
     </div>
   );

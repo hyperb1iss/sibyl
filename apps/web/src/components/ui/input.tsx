@@ -5,6 +5,10 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 
+// The underline is the field's state: nothing at rest, cyan while typing, red on error.
+const FIELD =
+  'w-full border-b-3 bg-sc-bg-highlight text-sc-fg-primary transition-colors duration-100 focus:border-sc-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   icon?: ReactNode;
   error?: string;
@@ -21,16 +25,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         )}
         <input
           ref={ref}
-          className={`
-            w-full bg-sc-bg-highlight border rounded-lg
-            text-sc-fg-primary placeholder:text-sc-fg-subtle
-            transition-colors duration-150
-            focus:outline-none focus:border-sc-cyan focus:ring-2 focus:ring-sc-cyan/20
-            disabled:opacity-50 disabled:cursor-not-allowed
-            ${icon ? 'pl-10' : 'pl-4'} pr-4 py-2
-            ${error ? 'border-sc-red' : 'border-sc-fg-subtle/20'}
-            ${className}
-          `}
+          className={`${FIELD} min-h-11 pr-4 ${icon ? 'pl-11' : 'pl-4'} ${error ? 'border-sc-red' : 'border-transparent'} ${className}`}
           {...props}
         />
         {error && <p className="mt-1.5 text-sm text-sc-red">{error}</p>}
@@ -56,14 +51,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
         <input
           ref={ref}
           type="text"
-          className={`
-            w-full pl-12 pr-4 py-3 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl
-            text-lg text-sc-fg-primary placeholder:text-sc-fg-subtle
-            transition-all duration-200
-            focus:outline-none focus:border-sc-cyan focus:ring-2 focus:ring-sc-cyan/20
-            hover:border-sc-fg-subtle/40
-            ${className}
-          `}
+          className={`${FIELD} min-h-13 border-transparent pl-12 pr-4 text-lg ${className}`}
           onKeyDown={e => {
             if (e.key === 'Enter' && onSubmit) onSubmit();
           }}
@@ -88,16 +76,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
       <div>
         <textarea
           ref={ref}
-          className={`
-            w-full bg-sc-bg-highlight border rounded-lg px-4 py-3
-            text-sc-fg-primary placeholder:text-sc-fg-subtle
-            transition-colors duration-150 resize-none
-            focus:outline-none focus:border-sc-cyan focus:ring-2 focus:ring-sc-cyan/20
-            disabled:opacity-50 disabled:cursor-not-allowed
-            ${monospace ? 'font-mono text-sm' : ''}
-            ${error ? 'border-sc-red' : 'border-sc-fg-subtle/20'}
-            ${className}
-          `}
+          className={`${FIELD} resize-none px-4 py-3 ${monospace ? 'font-mono text-sm' : ''} ${error ? 'border-sc-red' : 'border-transparent'} ${className}`}
           {...props}
         />
         {error && <p className="mt-1.5 text-sm text-sc-red">{error}</p>}
@@ -119,11 +98,11 @@ interface LabelProps {
 export function Label({ htmlFor, children, description, required }: LabelProps) {
   return (
     <div className="mb-2">
-      <label htmlFor={htmlFor} className="block text-sm font-medium text-sc-fg-muted">
+      <label htmlFor={htmlFor} className="block text-base font-semibold text-sc-fg-primary">
         {children}
         {required && <span className="text-sc-red ml-1">*</span>}
       </label>
-      {description && <p className="text-xs text-sc-fg-subtle mt-0.5">{description}</p>}
+      {description && <p className="mt-0.5 text-sm text-sc-fg-muted">{description}</p>}
     </div>
   );
 }

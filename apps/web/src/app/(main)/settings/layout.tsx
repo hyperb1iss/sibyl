@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { SettingsNav } from '@/components/layout/settings-nav';
+import { SettingsNav } from '@/components/settings/settings-nav';
 
 export const metadata: Metadata = {
   title: 'Settings',
@@ -9,13 +9,11 @@ export const metadata: Metadata = {
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-6xl">
-      <div className="flex flex-col gap-8 md:flex-row">
-        <aside className="w-full shrink-0 md:sticky md:top-0 md:w-56 md:self-start md:pt-2">
-          <SettingsNav />
-        </aside>
-        <div className="min-h-[calc(100vh-8rem)] min-w-0 flex-1">{children}</div>
-      </div>
+    <div className="flex max-w-6xl flex-col gap-8 md:flex-row lg:gap-12">
+      <aside className="shrink-0 md:sticky md:top-header md:w-44 md:self-start">
+        <SettingsNav />
+      </aside>
+      <div className="min-h-[calc(100vh-8rem)] min-w-0 flex-1">{children}</div>
     </div>
   );
 }

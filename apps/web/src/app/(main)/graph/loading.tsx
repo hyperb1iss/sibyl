@@ -1,5 +1,5 @@
-import { GraphSkeleton } from '@/components/suspense-boundary';
+import { GraphPageSkeleton } from '@/components/graph/graph-page-skeleton';
 
 export default function Loading() {
-  return <GraphSkeleton />;
+  return <GraphPageSkeleton />;
 }

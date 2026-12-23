@@ -1,206 +1,216 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
-import { Circle, Target } from '@/components/ui/icons';
+import { RelatedEntitiesSection } from '@/components/entities/related-entities-section';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api/graph';
 import type { TaskStatus } from '@/lib/api/work-items';
-import {
-  TASK_STATUS_CONFIG,
-  type TaskPriorityType,
-  type TaskStatusType,
-} from '@/lib/constants/tasks';
+import { entityHref } from '@/lib/constants/entities';
+import { TASK_STATUSES } from '@/lib/constants/tasks';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks/graph';
 import { useProjects, useTaskUpdateStatus } from '@/lib/hooks/work-items';
-import { TaskContentSections } from './task-content-sections';
-import { TaskHeader } from './task-header';
-import { TaskQuickActions } from './task-quick-actions';
-import { TaskSidebar } from './task-sidebar';
+import { memoryText } from '@/lib/memory-text';
+import { TaskBlocker } from './task-blocker';
+import { TaskEdit } from './task-edit';
+import { TaskFacts } from './task-facts';
+import { TaskLearnings } from './task-learnings';
+import { TaskNotesSection } from './task-notes-section';
+import { NEXT_STEPS, statusLook } from './task-state';
+import { HEAD_ACTION, WorkHead } from './work-head';
 
-interface TaskDetailPanelProps {
-  task: Entity;
-}
-
-/**
- * Full task detail view with editable fields, status actions, and related knowledge.
- * Composed of: TaskHeader, TaskQuickActions, TaskContentSections, TaskSidebar.
- */
-export function TaskDetailPanel({ task }: TaskDetailPanelProps) {
+/** One task: its state and the next step set large, then everything said about it. */
+export function TaskDetailPanel({ task }: { task: Entity }) {
   const router = useRouter();
+  const [editing, setEditing] = useState(false);
   const updateStatus = useTaskUpdateStatus();
   const updateEntity = useUpdateEntity();
   const deleteEntity = useDeleteEntity();
   const { data: projectsData } = useProjects();
 
-  // Extract metadata fields
-  const status = (task.metadata.status as TaskStatusType) || 'backlog';
-  const priority = (task.metadata.priority as TaskPriorityType) || 'medium';
-  const assignees = (task.metadata.assignees as string[]) || [];
-  const feature = task.metadata.feature as string | undefined;
-  const projectId = task.metadata.project_id as string | undefined;
-  const branchName = task.metadata.branch_name as string | undefined;
-  const prUrl = task.metadata.pr_url as string | undefined;
-  const estimatedHours = task.metadata.estimated_hours as number | undefined;
-  const actualHours = task.metadata.actual_hours as number | undefined;
-  const technologies = (task.metadata.technologies as string[]) || [];
-  const tags = (task.metadata.tags as string[]) || [];
-  const blockerReason = task.metadata.blocker_reason as string | undefined;
-  const learnings = task.metadata.learnings as string | undefined;
-  const dueDate = task.metadata.due_date as string | undefined;
-
-  const isOverdue = dueDate && new Date(dueDate) < new Date() && status !== 'done';
-
-  // Project options for select
-  const projectOptions = [
-    { value: '', label: 'No project', icon: <Circle width={14} height={14} /> },
-    ...(projectsData?.entities?.map(p => ({
-      value: p.id,
-      label: p.name,
-      icon: <Target width={14} height={14} />,
-    })) || []),
-  ];
-
-  // Generic field update helper
-  const updateField = useCallback(
-    async (field: string, value: unknown, metadataField = true) => {
-      try {
-        if (metadataField) {
-          await updateEntity.mutateAsync({
-            id: task.id,
-            updates: { metadata: { [field]: value } },
-          });
-        } else {
-          await updateEntity.mutateAsync({
-            id: task.id,
-            updates: { [field]: value },
-          });
-        }
-        toast.success('Updated');
-      } catch {
-        toast.error('Failed to update');
-      }
-    },
-    [task.id, updateEntity]
+  const text = (key: string) => {
+    const value = task.metadata[key];
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const status = (text('status') ?? 'todo') as TaskStatus;
+  const { label, fill } = statusLook(status);
+  const projectId = text('project_id');
+  const projects = projectsData?.entities ?? [];
+  const project = projects.find(({ id }) => id === projectId);
+  const epicId = text('epic_id');
+  const epic = task.related?.find(({ id }) => id === epicId);
+  // The project, the epic and the notes have their own places on the page.
+  const related = (task.related ?? []).filter(
+    ({ id, entity_type }) => id !== projectId && id !== epicId && entity_type !== 'note'
   );
+  const pullRequest = text('pr_url');
+  const learnings = text('learnings');
+  const { lead, body } = memoryText(task);
 
-  const handleStatusChange = useCallback(
-    async (newStatus: string) => {
-      try {
-        await updateStatus.mutateAsync({ id: task.id, status: newStatus as TaskStatus });
-        toast.success(`Status → ${TASK_STATUS_CONFIG[newStatus as TaskStatusType].label}`);
-      } catch {
-        toast.error('Failed to update status');
-      }
-    },
-    [task.id, updateStatus]
-  );
-
-  const handleDelete = useCallback(async () => {
+  const save = async (field: string, value: unknown) => {
     try {
-      await deleteEntity.mutateAsync(task.id);
-      toast.success('Task deleted');
+      await updateEntity.mutateAsync({
+        id: task.id,
+        updates: { metadata: { [field]: value } },
+      });
+      toast.success('Saved');
+    } catch (error) {
+      toast.error("That didn't save. Try again.");
+      throw error;
+    }
+  };
+
+  const moveTo = async (next: TaskStatus) => {
+    if (next === status) return;
+    try {
+      await updateStatus.mutateAsync({ id: task.id, status: next });
+      toast.success(`Now ${statusLook(next).label}`);
+    } catch {
+      toast.error(`It's still ${label}. Try again.`);
+    }
+  };
+
+  const handleDelete = async () => {
+    try {
+      await deleteEntity.mutateAsync({ id: task.id, entityType: 'task' });
+      toast.success('Deleted');
       router.push('/tasks');
     } catch {
-      toast.error('Failed to delete');
+      toast.error("That didn't delete. Try again.");
     }
-  }, [task.id, deleteEntity, router]);
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Header with progress bar, badges, title, description */}
-      <TaskHeader
-        task={task}
-        status={status}
-        priority={priority}
-        feature={feature}
-        dueDate={dueDate}
-        isOverdue={!!isOverdue}
-        updateField={updateField}
-        handleStatusChange={handleStatusChange}
-        isUpdating={updateStatus.isPending}
-      >
-        {/* Blocker alert (when blocked) */}
-        <TaskQuickActions
-          status={status}
-          blockerReason={blockerReason}
-          onUpdateField={updateField}
-        />
-      </TaskHeader>
-
-      {/* Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        {/* Main Content - 2 cols */}
-        <TaskContentSections
-          task={task}
-          status={status}
-          technologies={technologies}
-          tags={tags}
-          learnings={learnings}
-          onUpdateField={updateField}
-        />
-
-        {/* Sidebar - 1 col */}
-        <TaskSidebar
-          task={task}
-          projectId={projectId}
-          assignees={assignees}
-          estimatedHours={estimatedHours}
-          actualHours={actualHours}
-          branchName={branchName}
-          prUrl={prUrl}
-          projectOptions={projectOptions}
-          isDeleting={deleteEntity.isPending}
-          onUpdateField={updateField}
-          onDelete={handleDelete}
-        />
-      </div>
-    </div>
-  );
-}
-
-/**
- * Loading skeleton for TaskDetailPanel.
- */
-export function TaskDetailSkeleton() {
-  return (
-    <div className="space-y-6 animate-pulse">
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl overflow-hidden">
-        <div className="h-1 bg-sc-bg-dark" />
-        <div className="p-6">
-          <div className="flex gap-2 mb-4">
-            <div className="h-6 w-20 bg-sc-fg-subtle/10 rounded-full" />
-            <div className="h-6 w-16 bg-sc-fg-subtle/10 rounded-full" />
+    <article className="flex flex-col gap-1">
+      {editing ? (
+        <TaskEdit task={task} fill={fill} onDone={() => setEditing(false)} />
+      ) : (
+        <WorkHead
+          fill={fill}
+          eyebrow={
+            <>
+              {label}
+              {project && (
+                <>
+                  {' in '}
+                  <Link href={entityHref(project.id, 'project')} className="hover:underline">
+                    {project.name}
+                  </Link>
+                </>
+              )}
+              {epic && (
+                <>
+                  {', part of '}
+                  <Link href={entityHref(epic.id, 'epic')} className="hover:underline">
+                    {epic.name}
+                  </Link>
+                </>
+              )}
+            </>
+          }
+          title={task.name}
+          lead={lead !== task.name && lead}
+        >
+          {status === 'blocked' && (
+            <TaskBlocker
+              reason={text('blocker_reason')}
+              onSave={reason => save('blocker_reason', reason || null)}
+            />
+          )}
+          <div className="mt-2 flex flex-wrap gap-1">
+            {(NEXT_STEPS[status] ?? []).map(step => (
+              <button
+                key={step.to}
+                type="button"
+                disabled={updateStatus.isPending}
+                onClick={() => void moveTo(step.to)}
+                className={HEAD_ACTION}
+              >
+                {step.label}
+              </button>
+            ))}
+            {pullRequest && (
+              <a
+                href={pullRequest}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={HEAD_ACTION}
+              >
+                open the pull request
+              </a>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={updateStatus.isPending}
+                aria-label={`Move it, now ${label}`}
+                className={HEAD_ACTION}
+              >
+                move it
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuRadioGroup
+                  value={status}
+                  onValueChange={next => void moveTo(next as TaskStatus)}
+                >
+                  {TASK_STATUSES.map(option => (
+                    <DropdownMenuRadioItem key={option} value={option}>
+                      {statusLook(option).label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <button type="button" onClick={() => setEditing(true)} className={HEAD_ACTION}>
+              edit
+            </button>
           </div>
-          <div className="h-8 w-3/4 bg-sc-fg-subtle/10 rounded-lg mb-3" />
-          <div className="h-4 w-1/2 bg-sc-fg-subtle/10 rounded" />
-        </div>
-        <div className="px-6 pb-6">
-          <div className="h-10 w-40 bg-sc-fg-subtle/10 rounded-xl" />
-        </div>
-      </div>
+        </WorkHead>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-6">
-            <div className="h-4 w-20 bg-sc-fg-subtle/10 rounded mb-4" />
-            <div className="space-y-2">
-              <div className="h-4 w-full bg-sc-fg-subtle/10 rounded" />
-              <div className="h-4 w-5/6 bg-sc-fg-subtle/10 rounded" />
-              <div className="h-4 w-4/6 bg-sc-fg-subtle/10 rounded" />
+      <div className="flex flex-col items-stretch gap-1 lg:flex-row lg:items-start">
+        <div className="flex min-w-0 flex-col gap-1 lg:flex-[2.2_1_0]">
+          {body && body !== task.name && !editing && (
+            <div className="bg-sc-bg-elevated px-[clamp(1.375rem,3vw,2.75rem)] py-8 text-lg">
+              <Markdown content={body} className="max-w-[42em]" />
             </div>
-          </div>
-        </div>
-        <div className="space-y-6">
-          <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-5">
-            <div className="h-4 w-24 bg-sc-fg-subtle/10 rounded mb-4" />
-            <div className="space-y-4">
-              <div className="h-8 w-full bg-sc-fg-subtle/10 rounded" />
-              <div className="h-8 w-full bg-sc-fg-subtle/10 rounded" />
+          )}
+          {(status === 'done' || learnings) && (
+            <TaskLearnings
+              learnings={learnings}
+              onSave={value => save('learnings', value || null)}
+            />
+          )}
+          <TaskNotesSection taskId={task.id} />
+          {related.length > 0 && (
+            <div className="pt-9">
+              <RelatedEntitiesSection
+                entityId={task.id}
+                entityName={task.name}
+                entityType="task"
+                related={related}
+              />
             </div>
-          </div>
+          )}
+        </div>
+        <div className="min-w-0 lg:sticky lg:top-header lg:flex-[1_1_0]">
+          <TaskFacts
+            task={task}
+            projects={projects}
+            isDeleting={deleteEntity.isPending}
+            onSave={save}
+            onDelete={() => void handleDelete()}
+          />
         </div>
       </div>
-    </div>
+    </article>
   );
 }

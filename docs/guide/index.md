@@ -40,7 +40,7 @@ habit called [the memory loop](./memory-loop.md): context, act, remember, reflec
 
 ## The parts
 
-![The web app's dashboard: task counts, work in progress and related memories](/screenshots/web-dashboard.png)
+![The web app's home page: a hexagon for each project, and what the team is doing now](/screenshots/web-dashboard.png)
 
 | Part                        | What it is                                                                             | Where it runs      |
 | --------------------------- | -------------------------------------------------------------------------------------- | ------------------ |

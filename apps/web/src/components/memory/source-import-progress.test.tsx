@@ -51,11 +51,11 @@ const status = {
 };
 
 describe('SourceImportProgress', () => {
-  it('renders source-safe import status without skipped metadata', () => {
+  it('shows what happened to each record without what the mail said or who sent it', () => {
     render(<SourceImportProgress status={status} />);
 
-    expect(screen.getByText('Import Progress')).toBeInTheDocument();
-    expect(screen.getByText('message_parse_failed')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('2 in so far.');
+    expect(screen.getByText("couldn't be read")).toBeInTheDocument();
     expect(screen.getByText('failed before content extraction')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'raw-1' })).toHaveAttribute(
       'href',

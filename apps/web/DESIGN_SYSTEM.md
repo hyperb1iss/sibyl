@@ -1,181 +1,144 @@
-# SilkCircuit Design System
+# SilkCircuit design system
 
-Read this before you add or change interface code in the Sibyl web app. It has the rules a change
-must follow, the color tokens, and an index of the components you can use. The tokens are defined in
-[`src/app/globals.css`](src/app/globals.css), and the components are in
-[`src/components/ui/`](src/components/ui/).
+How the Sibyl web app looks, and the rules that keep it that way. Tokens live in
+[`src/app/globals.css`](src/app/globals.css), shared components in
+[`src/components/ui/`](src/components/ui/), and the logo in
+[`src/components/brand/`](src/components/brand/).
 
-To see the components, run `moon run web:storybook` and open `http://localhost:6006`.
+The look in one line: flat blocks of saturated color, wide type, square edges, and hexagons where
+something needs a shape. A screen reads from across the room. Color tells you what a thing is before
+you read its name.
 
-## Rules
+## The rules
 
-A change is not done until it holds to these rules in **both** themes. No lint rule or test checks
-the color, native-control or radius rules, so look for them in review.
+1. **Magenta means one thing.** It marks what is selected, or the action you are about to take.
+   Never use it for a category, a status, a person or decoration.
+2. **Flat.** No gradients, glows, blurs, shadows, tinted chips or rounded corners.
+3. **No boxes inside boxes.** Group with space and with solid blocks. Separate neighbors with a 4px
+   gap that shows the page (`gap-1`), never with a border or a hairline.
+4. **Say it once.** If a description repeats the title, leave it out. If the header has a button,
+   the page does not have it again.
+5. **Lead with the answer.** The big line at the top is a fact ("15 to go."), not a page name, when
+   there is a fact worth leading with.
+6. **Plumbing stays out of sight.** IDs, scores, scope keys and policy codes belong behind
+   "details", if anywhere.
 
-1. **No raw color values in `className` or inline `style`.** Every color comes from a `--sc-*`
-   token, an `--entity-*` variable, or `color-mix` on one. So `bg-sc-bg-elevated text-sc-fg-primary`
-   is right, and `bg-[#…]`, `text-[#…]`, inline `rgba()`, and `bg-gray-800 text-white` are wrong.
-   The only exceptions are the force-graph canvas, which keeps hex values for each theme, and
-   code-language brand colors.
-2. **No native browser controls.** Use `ConfirmDialog` or `toast` for `window.confirm` and
-   `window.alert`, `Select` for `<select>`, and `Dialog` for a hand-made `fixed inset-0` modal.
-3. **Four corner sizes:** `rounded` (chips, keys), `rounded-lg` (buttons, inputs), `rounded-xl`
-   (cards, panels, dialogs), and `rounded-full` (pills, dots). No `rounded-2xl` or `rounded-md`.
-4. **Cards and modals use `bg-sc-bg-elevated`.** The layer behind a modal uses `bg-sc-bg-dark/70` to
-   `/80`, never `bg-black/*`. Glows use `shadow-glow-*`, never a fixed `rgba()`.
-5. **Every interactive element** has an accessible name and the [focus ring](#focus-ring). A card
-   title never turns `text-white` on hover, because white is invisible on the light theme.
-6. **Build complex controls on Radix UI,** which handles keyboard and screen reader use. The
-   components below already do.
-7. **Move things only for a reason,** such as showing where an element came from. Use the
-   [animation classes](#shadows-and-motion), or `motion/react` for elements that enter and leave.
-8. **Design for small screens first,** then add `md:` and `lg:` steps. `xs:` (475 px) also exists.
+## Color
 
-## Colors
+There are two families, and mixing them up is the most common mistake.
 
-### Core Colors
+| Family   | Use for                       | Behavior                                  |
+| -------- | ----------------------------- | ----------------------------------------- |
+| `sc-*`   | text, icons, thin marks       | tuned per theme to stay readable          |
+| `fill-*` | solid blocks with text on top | identical in both themes, paired with ink |
 
-OKLCH writes a color as lightness, chroma (how vivid it is) and hue. `neon` is the dark theme and
-`dawn` the light one; see [Theming](#theming).
-
-| Token            | OKLCH (neon)          | Use                                            |
-| ---------------- | --------------------- | ---------------------------------------------- |
-| `--sc-purple`    | `oklch(64% 0.31 328)` | Primary actions, "doing", keywords, importance |
-| `--sc-magenta`   | `oklch(70% 0.32 328)` | Secondary accent, `topic` entity               |
-| `--sc-cyan`      | `oklch(92% 0.16 180)` | Interactions, focus, links, "todo"             |
-| `--sc-coral`     | `oklch(72% 0.22 350)` | Data, hashes, numbers                          |
-| `--sc-yellow`    | `oklch(95% 0.13 105)` | Warnings, "review", attention                  |
-| `--sc-green`     | `oklch(88% 0.23 145)` | Success, "done", confirmations                 |
-| `--sc-red`       | `oklch(68% 0.22 25)`  | Errors, danger, "blocked"                      |
-| `--sc-orange`    | `oklch(78% 0.16 60)`  | Epic identity, `guide`/`epic` entities         |
-| `--sc-on-accent` | `oklch(100% 0 0)`     | Text/icons on saturated fills (the only white) |
-
-### Backgrounds
-
-| Token               | OKLCH (neon)           | Role (both themes)                             |
-| ------------------- | ---------------------- | ---------------------------------------------- |
-| `--sc-bg-dark`      | `oklch(6% 0.015 285)`  | Page body background                           |
-| `--sc-bg-base`      | `oklch(10% 0.02 285)`  | Sidebar, page containers, NON-card panels      |
-| `--sc-bg-elevated`  | `oklch(17% 0.03 285)`  | **Cards, modals, dropdowns** (the pop surface) |
-| `--sc-bg-highlight` | `oklch(14% 0.025 285)` | Hover states, count chips, inset pills         |
-| `--sc-bg-surface`   | `oklch(21% 0.035 285)` | Active states, deep wells, dividers            |
-
-In dawn the lightness order changes: `bg-dark` is the lavender page (95%), `bg-base` is 97%, and
-`bg-elevated` is pure white (100%). That is why cards and modals never use `bg-sc-bg-base`: on dawn,
-a card on `base` does not stand out from the page.
-
-### Text and Borders
-
-| Token               | OKLCH (neon)           | Use                                   |
-| ------------------- | ---------------------- | ------------------------------------- |
-| `--sc-fg-primary`   | `oklch(98% 0.005 110)` | Body text, headings                   |
-| `--sc-fg-secondary` | `oklch(80% 0.02 280)`  | Section titles, mid-tier labels       |
-| `--sc-fg-muted`     | `oklch(62% 0.035 280)` | Secondary text, captions, hints       |
-| `--sc-fg-subtle`    | `oklch(42% 0.03 280)`  | Only borders, dividers, disabled text |
-
-`--sc-fg-subtle` has a contrast of about 2.8:1 against the dawn page. Do not use it for text people
-need to read. Use `--sc-fg-muted` or stronger.
-
-### Entity and Status Colors
-
-An entity is one item in the knowledge graph, such as a task or a pattern. Its color comes from its
-type, through `getEntityStyles(type)` or `getEntityColorVar(type)` from `@/lib/constants/entities`.
-Behind them are CSS variables such as `--entity-task` and `--entity-error-pattern`, which point to
-the core colors, and Tailwind classes such as `bg-entity-task`.
-
-The status maps (`TASK_STATUS_CONFIG`, `EPIC_STATUS_CONFIG`, `CRAWL_STATUS_CONFIG`) have the same
-shape (`color: var(--sc-*)`, `bg-sc-*/20`, `text-sc-*`).
-
-The force-graph canvas cannot read CSS variables, so it takes hex values that depend on the theme
-(`CANVAS_COLORS`, `canvasNodeColor`).
-
-Every token is also a Tailwind class, and takes an opacity: `bg-sc-purple/20`, `text-sc-cyan`,
-`border-sc-fg-subtle/20`.
-
-## Theming
-
-The web app has two themes, chosen by a `data-theme` attribute on the root element:
-
-- `neon`, the dark one: deep purple-black backgrounds and bright accents. The tables above show its
-  values.
-- `dawn`, the light one: soft lavender-gray backgrounds and deeper accents, for contrast.
-
-Until someone picks a theme, the app uses `system`, which follows the operating system.
-`ThemeToggle` cycles through the three, also with Cmd/Ctrl+Shift+L while it is on the page.
-
-Every token has a value for each theme, so code that uses tokens works in both. Check your change in
-both before you call it done.
-
-## Focus Ring
-
-A cyan ring with an offset in the color of the surface below it: `-elevated` on cards, and `-base`
-on the page and the sidebar.
+Text on a `fill-*` block is `text-fill-ink`. The one exception is `fill-slate`, which takes
+`text-fill-paper`. Never put `text-sc-*` on a fill: it changes with the theme and the fill does not.
 
 ```tsx
-className =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated";
+<p className="text-sc-coral">blocked</p>                      // words on the page
+<div className="bg-fill-coral text-fill-ink">blocked</div>    // a block of color
 ```
 
-## Components
+Surfaces, from the back forward:
 
-Look here before you write a new control. Import these from `@/components/ui`:
+| Token             | Role                                          |
+| ----------------- | --------------------------------------------- |
+| `sc-bg-dark`      | the page, and every gap between blocks        |
+| `sc-bg-base`      | the sidebar                                   |
+| `sc-bg-elevated`  | rows, panels, cards                           |
+| `sc-bg-highlight` | text fields                                   |
+| `sc-bg-surface`   | hover on a row, menus and other layers on top |
 
-| Component                                            | Use it for                                                                                                                 | Options                                                                                                                   |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Button`                                             | Actions                                                                                                                    | `variant`: `primary`, `secondary`, `ghost`, `danger`, `outline`, `link`. `size`: `sm`, `md`, `lg`. Also `loading`, `icon` |
-| `ColorButton`, `GradientButton`                      | An action in one accent color, or the most important one on a page                                                         | `color` or `gradient`, and `size`                                                                                         |
-| `IconButton`                                         | An action shown as an icon                                                                                                 | `label` is required, and is what screen readers say                                                                       |
-| `Card`                                               | Grouped content                                                                                                            | `variant`: `default`, `elevated`, `interactive`, `bordered`, `error`, `warning`, `success`. Also `glow`                   |
-| `Dialog`                                             | Modals. Compose it from `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogClose` | `size` on `DialogContent`: `sm`, `md`, `lg`, `xl`, `full`                                                                 |
-| `ConfirmDialog`                                      | "Are you sure?"                                                                                                            | `variant`, `confirmLabel`, `cancelLabel`, `loading`                                                                       |
-| `Select`                                             | Choosing one value from a list                                                                                             | `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectGroup`, `SelectLabel`, `SelectItem`                               |
-| `DropdownMenu`                                       | A menu of actions                                                                                                          | `destructive` on an item. Also checkbox and radio items                                                                   |
-| `FormField`, `FormFieldInline`, `FormSection`        | The layout of a form                                                                                                       | `label`, `description`, `error`                                                                                           |
-| `Input`, `SearchInput`, `Textarea`, `Label`          | Text entry                                                                                                                 | `icon` (left) and `error` on `Input`                                                                                      |
-| `Checkbox`, `RadioGroup`, `Switch`                   | Other form values                                                                                                          | `label`, `description`. `Checkbox` also takes `checked="indeterminate"`, and `Switch` a `size`                            |
-| `Table`                                              | Rows of data                                                                                                               | `striped`, `compact`. `sortable` on `TableHead`, `interactive` and `selected` on `TableRow`. `TableEmpty` for no rows     |
-| `Tabs`                                               | Switching views                                                                                                            | `variant`: `underline`, `pills`, `enclosed`                                                                               |
-| `Accordion`, `AccordionCard`                         | Sections that open and close                                                                                               | The card version draws each section as a card                                                                             |
-| `Pagination`, `SimplePagination`, `PageSizeSelector` | Paging                                                                                                                     | `size`: `sm`, `md`                                                                                                        |
-| `EntityBadge`, `RelationshipBadge`, `StatusBadge`    | The type of an entity or link, or a status                                                                                 | `showIcon` on `EntityBadge`. `pulse` and `variant` (`dot`, `chip`) on `StatusBadge`                                       |
-| `RemovableBadge`, `BadgeList`                        | Tags a person can remove                                                                                                   | `color`, `onRemove`                                                                                                       |
-| `Toggle`, `FilterChip`, `TagChip`, `EntityTypeChip`  | Turning a filter on and off                                                                                                | `active`. `EntityTypeChip` also takes a `count`                                                                           |
-| `Tooltip`, `InfoTooltip`, `Hint`                     | Extra explanation                                                                                                          | `side` on `Tooltip`: `top`, `bottom`, `left`, `right`                                                                     |
-| `Progress`, `ScoreBar`, `CircularProgress`           | How far along, or how good. `ScoreBar` takes a value from 0 to 1                                                           | `size`, `color`                                                                                                           |
-| `Spinner`, `LoadingState`, `ProgressSpinner`         | Waiting                                                                                                                    | `variant`: `default`, `orbital`, `gradient`. `message` on `LoadingState`                                                  |
-| `Skeleton`, `SkeletonCard`, `SkeletonList`           | The shape of content that is loading                                                                                       | `count` on `SkeletonList`                                                                                                 |
-| `Markdown`                                           | Text a person or an agent wrote in Markdown                                                                                | `content`                                                                                                                 |
+Text is `sc-fg-primary`, or `sc-fg-muted` for what supports it. Both clear 4.5:1 on every surface in
+both themes. `sc-fg-subtle` is for marks and disabled controls.
 
-On `Card`, only `elevated` uses `bg-sc-bg-elevated`. `default` and `interactive` use
-`bg-sc-bg-base`, so they barely stand out from the page on dawn.
+### What each color says
 
-These are not in the index file, so import them from their own file, for example
-`@/components/ui/empty-state`:
+Take these from code instead of picking a hue by hand.
 
-| File               | Has                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `empty-state`      | `EmptyState`, `ErrorState`, `SuccessState`, and ready-made empty states for tasks, projects, search, and others |
-| `icons`            | Every icon the app uses, under one set of names. Add a new icon there                                           |
-| `entity-icon`      | `EntityIcon`, the icon of an entity type                                                                        |
-| `virtualized-list` | `VirtualizedList`, for lists too long to draw at once                                                           |
-| `theme-toggle`     | `ThemeToggle`, `ThemeToggleCompact`                                                                             |
-| `command-palette`  | The command palette                                                                                             |
+- **Kinds of memory:** `getEntityFill(kind)` for a block, `getEntityColorVar(kind)` for a mark,
+  `getEntityLabel(kind)` for its name on screen (an `error_pattern` reads "gotcha"). They live in
+  `@/lib/constants/entities`.
+- **Task status:** `TASK_STATUS_CONFIG` in `@/lib/constants/tasks`. Backlog slate, todo sky, doing
+  cyan, blocked coral, review yellow, done violet.
+- **Priority** is weight, not a hue. "high" is bold; only critical gets a color, red.
+- **Outcomes:** green worked, yellow needs a look, red failed or destroys something.
+- **People** get a color from `PersonAvatar`, which never hands out magenta.
 
-When you add a component, add a story for it in `src/components/ui/stories/`, and a row here.
+## Type
 
-## Shadows and Motion
+Saira for everything, Fira Code for code, commands and IDs. Saira is variable, so a heading is made
+of weight and width together.
 
-| Class                                                                | Use                                                        |
-| -------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `shadow-card`, `shadow-card-elevated`, `shadow-card-hover`           | The depth of a card at rest, raised, and under the pointer |
-| `shadow-glow-purple`, `-cyan`, `-coral`, `-green`, `-yellow`, `-red` | Emphasis, in the color of its meaning                      |
-| `animate-fade-in`, `animate-slide-up`                                | Content that appears                                       |
-| `animate-pulse-glow`                                                 | Something that is active                                   |
-| `animate-shimmer`                                                    | Loading                                                    |
+| Utility                           | Use                                              |
+| --------------------------------- | ------------------------------------------------ |
+| `text-display`                    | the one big line at the top of a page            |
+| `text-title`                      | section headings                                 |
+| `text-xl font-semibold font-wide` | the title of a row or card                       |
+| `font-widest font-extrabold`      | big numbers                                      |
+| `text-base`, `text-lg`            | everything you read                              |
+| `text-sm`                         | supporting facts. Nothing people read is smaller |
 
-For people who ask their system for less motion, `globals.css` turns all of these off.
+Headings, navigation, buttons and labels are lowercase. Write them that way, or add the `lowercase`
+class where the words come from a config other places use. Never put that class on something a
+person named: Sibyl, Claude Code, Orders and a task's title keep their real casing. Sentences in
+running text use normal case. Headings inherit their color, so they work on a filled block.
 
-## Typography
+## Hexagons
 
-`font-sans` is Space Grotesk, and `font-mono` is Fira Code. Use `font-mono` for IDs, hashes, and
-code.
+`hex` clips an element to a pointy-top hexagon. Give it a width and it works out its height. Inside
+a flex row it also needs `self-start` or `shrink-0`, or the row stretches it.
+
+```tsx
+<span aria-hidden="true" className="hex w-6 shrink-0" style={{ backgroundColor: color }} />
+```
+
+A hexagon marks a memory, a person or a project. Status dots and bullets are hexagons too. Do not
+scatter them as decoration, and do not nest outlined ones: rings inside rings read as an eye.
+
+## Patterns to copy
+
+| When you need                          | Copy                                                       |
+| -------------------------------------- | ---------------------------------------------------------- |
+| a list led by what kind of thing it is | `components/home/learned.tsx`                              |
+| a count that heads a column            | `components/tasks/kanban-board.tsx`                        |
+| a list with the item beside it         | `components/memory/memory-reader.tsx`                      |
+| one thing, set large on its color      | `components/memory/memory-article.tsx`                     |
+| something that needs a person          | `components/home/needs-you.tsx`                            |
+| people and what they are saying        | `components/home/live-team.tsx`                            |
+| an empty page that starts something    | `components/home/first-run.tsx`                            |
+| tabs between pages of one section      | `components/layout/section-tabs.tsx` (from the nav config) |
+
+A row is `bg-sc-bg-elevated`, turns `bg-sc-bg-surface` on hover, and is one link or button.
+Selected, it takes the fill of its kind, or magenta when it has none.
+
+## Interaction
+
+- **Focus** is a 3px cyan outline set once in `globals.css`. Do not write focus classes. Rows that
+  touch the edge of their container add `-outline-offset-3` so it is not cut off.
+- **Targets** are at least 44px tall on anything you tap.
+- **Motion** answers an action or marks one arrival. Hover changes color in 100ms and moves nothing.
+  Lists do not fade or slide in. Everything stops under `prefers-reduced-motion`.
+- **Loading** draws the shape of what is coming in `bg-sc-bg-elevated` blocks with `animate-pulse`.
+- **Errors** say what happened and what to do. **Empty states** say what will land here and offer
+  the action that starts it.
+
+## Themes
+
+`neon` is dark and `dawn` is light, switched by `data-theme` on the root. `system` follows the
+computer until someone picks. `useTheme()` reads the choice; it is not a React context, because a
+context value that changes during hydration makes React throw away server-rendered pages.
+
+Canvas drawings cannot read CSS variables. They take hex values through `getEntityHex(kind)` and
+must be drawn again when the theme changes.
+
+Look at every screen in neon, in dawn and at 390px wide before calling it done.
+
+## Words
+
+Write for someone who has never seen the code. A memory is "saved", not "ingested" or "projected". A
+button names what happens ("save", "delete this memory"), and the message after it uses the same
+word. No exclamation marks, no "successfully", no arrows after links, no emoji in the interface.
+"collective intelligence" is the tagline: it belongs on the way in (sign-in, setup, docs), not in
+the everyday chrome.

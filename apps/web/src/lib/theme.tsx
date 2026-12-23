@@ -1,139 +1,86 @@
 'use client';
 
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useSyncExternalStore,
-} from 'react';
+import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
 
-// Theme options
 export type Theme = 'neon' | 'dawn';
 export type ThemePreference = Theme | 'system';
 
 const STORAGE_KEY = 'sibyl-theme';
+const LIGHT_QUERY = '(prefers-color-scheme: light)';
 
-interface ThemeContextValue {
-  theme: Theme; // The resolved theme (never 'system')
-  preference: ThemePreference; // What the user selected
-  setPreference: (pref: ThemePreference) => void;
-  toggleTheme: () => void;
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const listener of listeners) listener();
 }
 
-const ThemeContext = createContext<ThemeContextValue | null>(null);
-
-function getSystemTheme(): Theme {
-  if (typeof window === 'undefined') return 'neon';
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'dawn' : 'neon';
-}
-
-function resolveTheme(preference: ThemePreference): Theme {
-  if (preference === 'system') {
-    return getSystemTheme();
-  }
-  return preference;
-}
-
-// Storage subscription for useSyncExternalStore
-let listeners: Array<() => void> = [];
-
-function subscribeToStorage(callback: () => void) {
-  listeners.push(callback);
-
-  // Also listen for storage events (cross-tab sync)
-  const handleStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) callback();
+/** Hears a change made here, in another tab, or by the operating system. */
+function subscribe(callback: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY) callback();
   };
-  window.addEventListener('storage', handleStorage);
-
+  const media = window.matchMedia(LIGHT_QUERY);
+  listeners.add(callback);
+  window.addEventListener('storage', onStorage);
+  media.addEventListener('change', callback);
   return () => {
-    listeners = listeners.filter(l => l !== callback);
-    window.removeEventListener('storage', handleStorage);
+    listeners.delete(callback);
+    window.removeEventListener('storage', onStorage);
+    media.removeEventListener('change', callback);
   };
 }
 
-function getStorageSnapshot(): ThemePreference {
-  // Guard against environments without Web Storage (SSR, hardened test envs).
+function readPreference(): ThemePreference {
+  // Guard against environments without Web Storage (hardened test envs).
   if (typeof localStorage === 'undefined') return 'system';
   const stored = localStorage.getItem(STORAGE_KEY);
-  if (stored === 'neon' || stored === 'dawn' || stored === 'system') {
-    return stored;
-  }
-  return 'system';
+  return stored === 'neon' || stored === 'dawn' ? stored : 'system';
 }
 
-function getServerSnapshot(): ThemePreference {
-  return 'system';
+function readTheme(): Theme {
+  const preference = readPreference();
+  if (preference !== 'system') return preference;
+  return window.matchMedia(LIGHT_QUERY).matches ? 'dawn' : 'neon';
 }
 
-function setStoredPreference(pref: ThemePreference) {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY, pref);
-  }
-  // Notify all listeners
-  for (const listener of listeners) {
-    listener();
-  }
+function setPreference(preference: ThemePreference) {
+  if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, preference);
+  notify();
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  // Use useSyncExternalStore for proper hydration-safe localStorage reading
-  const preference = useSyncExternalStore(
-    subscribeToStorage,
-    getStorageSnapshot,
-    getServerSnapshot
+/** Cycles neon, dawn, system. */
+function toggleTheme() {
+  const current = readPreference();
+  setPreference(current === 'neon' ? 'dawn' : current === 'dawn' ? 'system' : 'neon');
+}
+
+/**
+ * The saved preference and the theme it resolves to.
+ *
+ * Every caller reads the store itself instead of taking the value from a
+ * context. React hydrates Suspense boundaries one at a time, and a provider
+ * above them switches to the browser's value as soon as it has hydrated, so a
+ * boundary hydrating later would render the saved theme over server markup
+ * made without it. A store read inside the boundary starts from the server's
+ * value every time.
+ */
+export function useTheme() {
+  const preference = useSyncExternalStore<ThemePreference>(
+    subscribe,
+    readPreference,
+    () => 'system'
   );
+  const theme = useSyncExternalStore<Theme>(subscribe, readTheme, () => 'neon');
+  return { theme, preference, setPreference, toggleTheme };
+}
 
-  const theme = resolveTheme(preference);
+/** Keeps `data-theme` on the document in step with the preference. */
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const { theme } = useTheme();
 
-  // Apply theme to document
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // Listen for system preference changes
-  useEffect(() => {
-    if (preference !== 'system') return;
-
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
-    const handler = () => {
-      // Force re-render to pick up new system theme
-      for (const listener of listeners) {
-        listener();
-      }
-    };
-
-    mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
-  }, [preference]);
-
-  const setPreference = useCallback((pref: ThemePreference) => {
-    setStoredPreference(pref);
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    // Cycle: neon -> dawn -> system -> neon
-    const current = getStorageSnapshot();
-    const next: ThemePreference =
-      current === 'neon' ? 'dawn' : current === 'dawn' ? 'system' : 'neon';
-    setStoredPreference(next);
-  }, []);
-
-  const value = useMemo(
-    () => ({ theme, preference, setPreference, toggleTheme }),
-    [theme, preference, setPreference, toggleTheme]
-  );
-
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
-}
-
-export function useTheme() {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error('useTheme must be used within a ThemeProvider');
-  }
-  return context;
+  return children;
 }

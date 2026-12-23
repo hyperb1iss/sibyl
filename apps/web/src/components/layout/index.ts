@@ -7,6 +7,5 @@ export * from './main-shell';
 export * from './mobile-nav-context';
 export * from './nav-link';
 export * from './page-header';
-export * from './settings-nav';
 export * from './sidebar';
 export * from './user-menu';

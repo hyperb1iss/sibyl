@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RAGChunkResult } from '@/lib/api/search';
 import { render, screen } from '@/test/utils';
-import { DocChunkResult } from './doc-result';
+import { DocResult } from './doc-result';
 
 const baseChunk: RAGChunkResult = {
   chunk_id: 'chunk-1',
@@ -20,10 +20,10 @@ const baseChunk: RAGChunkResult = {
   language: null,
 };
 
-describe('DocChunkResult', () => {
+describe('DocResult', () => {
   it('renders highlighted snippets without injecting markup text', () => {
     const { container } = render(
-      <DocChunkResult
+      <DocResult
         result={{
           ...baseChunk,
           snippet: 'plain <mark>authentication</mark> content',

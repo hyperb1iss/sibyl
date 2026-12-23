@@ -11,7 +11,7 @@ explains crawling a website in full.
 
 | You have                                          | Use                                        | Who can read it afterwards                            | Found with                                  |
 | ------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------- |
-| A website with documentation                      | [`sibyl crawl`](#crawl-a-website)          | Everyone in the organization                          | The web app's **Search** page, MCP `search` |
+| A website with documentation                      | [`sibyl crawl`](#crawl-a-website)          | Everyone in the organization                          | The web app's **search** page, MCP `search` |
 | One document, web page or text                    | [`sibyl docs add`](../cli/sources.md#docs) | Everyone in the organization                          | `sibyl context`                             |
 | A folder of Markdown files on the server          | [A local folder](#local-folders)           | Everyone in the organization                          | `sibyl context`                             |
 | Claude Code or Codex transcripts and memory files | [`sibyl ingest`](../cli/ingest.md)         | You, unless you choose a project                      | `sibyl context`                             |
@@ -27,11 +27,11 @@ sibyl crawl ingest <source-id>
 sibyl crawl status <source-id>
 ```
 
-You need the owner, admin or member role in the organization. In the web app, open **Sources** and
-click **Add Source**. An MCP client starts a crawl with
+You need the owner, admin or member role in the organization. In the web app, open **sources** and
+click **add a source**. An MCP client starts a crawl with
 `manage("crawl", data={"url": "...", "depth": 2})`.
 
-![The Sources page, with one card for each site](/screenshots/web-sources.png)
+![The sources page, with a row for each site and how much of it was read](/screenshots/web-sources.png)
 
 ::: warning Check that you may crawl the site
 
@@ -70,7 +70,7 @@ Pages behind a login and addresses on `localhost` cannot be crawled.
 
 ### Search the Pages
 
-Use the **Search** page of the web app, or the MCP `search` tool:
+Use the **search** page of the web app, or the MCP `search` tool:
 
 ```python
 search("useState dependency array", source_name="React Reference", all_projects=True)
@@ -127,13 +127,13 @@ The server can read a folder of Markdown files from **its own** disk, for exampl
 
 1. Put the folder inside the server's import folder. The setting `SIBYL_SOURCE_IMPORT_DIR` names it,
    `./source-imports` by default. Symbolic links are refused.
-2. In the web app, open **Sources**, click **Add Source**, and choose the **Local** tab.
-3. Enter the path on the server, and start the sync.
+2. In the web app, open **sources**, click **add a source**, and choose the **a folder** tab.
+3. Enter the path on the server, and choose **read it**.
 
 ## Import Mail
 
-In the web app, open **Memory**, then **Imports**. Each message becomes one memory that keeps its
-text and says where it came from.
+In the web app, open **memory**, then **activity**, and choose **import a mailbox or archive**. Each
+message becomes one memory that keeps its text and says where it came from.
 
 - **An mbox file or a Maildir folder** has to be on the server's disk first, inside the import
   folder that `SIBYL_SOURCE_IMPORT_DIR` names.
@@ -144,8 +144,8 @@ text and says where it came from.
 ## How Imports Run {#source-import}
 
 Mail, documents and transcripts are imported in the background. Progress is saved after every batch,
-so a large import can stop and go on without storing anything twice. Follow it on the **Imports**
-page of the [web app](./web-app.md).
+so a large import can stop and go on without storing anything twice. Follow it on the import's page
+in the [web app](./web-app.md).
 
 An import writes in the name of the person who started it, so it needs the same access as saving a
 memory:
@@ -168,8 +168,9 @@ left, or when the API key is revoked or expires. Finished batches are kept.
 
 The server's administrator sees the errors from the crawl with `sibyl logs tail -l error`.
 
-**The crawl does not end.** Cancel it on the **Sources** page. If the state is wrong after the
-server was restarted, **Refresh** in the source's menu works it out again from the stored pages.
+**The crawl does not end.** Choose **stop** beside it on the **sources** page. If the state is wrong
+after the server was restarted, **count pages again**, under **more**, works it out again from the
+stored pages.
 
 **Search does not find a page.** See whether it was stored, with
 `sibyl crawl documents list --source <source-id>`. Then search in the web app, not with

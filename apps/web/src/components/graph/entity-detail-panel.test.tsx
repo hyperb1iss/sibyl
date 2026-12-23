@@ -39,11 +39,13 @@ describe('EntityDetailPanel', () => {
     });
   });
 
-  it('uses graph-mode entity reads and renders provided graph neighbors', () => {
-    render(
+  it('uses graph-mode entity reads and opens provided graph neighbors in place', async () => {
+    const onSelect = vi.fn();
+    const { user } = render(
       <EntityDetailPanel
         entityId="project-1"
         onClose={vi.fn()}
+        onSelect={onSelect}
         queryMode="graph"
         relatedEntities={[
           {
@@ -68,8 +70,12 @@ describe('EntityDetailPanel', () => {
       include_summary: false,
       related_limit: 0,
     });
-    expect(screen.getByText('Prefer graph-light sidebars')).toBeInTheDocument();
-    expect(screen.getByText(/Connected To/i)).toBeInTheDocument();
-    expect(screen.getByText(/Referenced By/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'connected to 2' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'open it' })).toHaveAttribute(
+      'href',
+      '/projects/project-1'
+    );
+    await user.click(screen.getByRole('button', { name: /Render graph neighbors locally/ }));
+    expect(onSelect).toHaveBeenCalledWith('note-1');
   });
 });

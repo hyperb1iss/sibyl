@@ -1,58 +1,65 @@
-'use client';
+import Link from 'next/link';
+import { StatusStrip } from '@/components/tasks/status-bar';
+import { EPIC_LOOK, type EpicItem, progressWords } from './epic-state';
 
-import { useRouter } from 'next/navigation';
-import { EpicsEmptyState } from '@/components/ui/empty-state';
-import type { EpicSummary } from '@/lib/api/work-items';
-import { EpicCard, EpicCardSkeleton } from './epic-card';
-
-interface EpicListProps {
-  epics: EpicSummary[];
-  projectNames?: Record<string, string>;
-  showProject?: boolean;
-  isLoading?: boolean;
-  isFiltered?: boolean;
-  onCreateEpic?: () => void;
-}
-
-export function EpicList({
-  epics,
-  projectNames = {},
-  showProject = true,
-  isLoading = false,
-  isFiltered = false,
-  onCreateEpic,
-}: EpicListProps) {
-  const router = useRouter();
-
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <EpicCardSkeleton key={i} />
-        ))}
-      </div>
-    );
-  }
-
-  if (epics.length === 0) {
-    return <EpicsEmptyState isFiltered={isFiltered} onCreateEpic={onCreateEpic} />;
-  }
+function Row({ item, projectName }: { item: EpicItem; projectName?: string }) {
+  const { epic, counts, total, status } = item;
+  const { label, fill } = EPIC_LOOK[status];
+  const { priority } = epic.metadata;
+  const urgent = status !== 'completed' && (priority === 'critical' || priority === 'high');
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-      {epics.map(epic => {
-        const projectId = epic.metadata?.project_id as string | undefined;
-        return (
-          <EpicCard
-            key={epic.id}
-            epic={epic}
-            projectName={projectId ? projectNames[projectId] : undefined}
-            showProject={showProject}
-            onClick={epicId => router.push(`/epics/${epicId}`)}
-            onProjectClick={pid => router.push(`/projects/${pid}`)}
-          />
-        );
-      })}
-    </div>
+    <Link
+      href={`/epics/${epic.id}`}
+      className="flex flex-col bg-sc-bg-elevated -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface sm:flex-row"
+    >
+      <span
+        className={`flex shrink-0 items-center px-4.5 py-1.5 text-lg font-bold font-wide sm:w-32 ${fill}`}
+      >
+        {label}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-10 gap-y-3 px-5.5 py-4">
+        <span className="min-w-0 flex-[3_1_18rem]">
+          <span className="block text-2xl leading-tight font-bold font-wide break-words">
+            {epic.name}
+          </span>
+          {epic.description && epic.description !== epic.name && (
+            <span className="mt-1 line-clamp-2 text-sc-fg-muted">{epic.description}</span>
+          )}
+        </span>
+        <span className="min-w-0 flex-[1_1_12rem]">
+          <span className="block font-semibold">
+            {projectName}
+            {urgent && (
+              <span className={priority === 'critical' ? 'text-sc-red' : ''}>
+                {projectName ? ', ' : ''}
+                {priority}
+              </span>
+            )}
+          </span>
+          <span className="block text-sc-fg-muted">{progressWords(item)}</span>
+          {total > 0 && <StatusStrip counts={counts} className="mt-2" />}
+        </span>
+      </span>
+    </Link>
+  );
+}
+
+/** Epics one under the other, each led by where it stands. */
+export function EpicList({
+  items,
+  projectNames,
+}: {
+  items: EpicItem[];
+  projectNames: Map<string, string>;
+}) {
+  return (
+    <ul className="flex flex-col gap-1">
+      {items.map(item => (
+        <li key={item.epic.id}>
+          <Row item={item} projectName={projectNames.get(item.epic.metadata.project_id ?? '')} />
+        </li>
+      ))}
+    </ul>
   );
 }

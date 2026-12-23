@@ -1,5 +1,1 @@
-import { EpicDetailSkeleton } from '@/components/suspense-boundary';
-
-export default function Loading() {
-  return <EpicDetailSkeleton />;
-}
+export { EpicDetailSkeleton as default } from '@/components/epics';
