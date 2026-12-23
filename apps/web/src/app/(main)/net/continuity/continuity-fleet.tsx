@@ -55,7 +55,7 @@ function FleetRow({ row, source }: { row: Obligation; source: string }) {
       <div className="min-w-0">
         <Link
           href={fleetHref(brief.project_id, source, brief.subject)}
-          className="inline-flex min-h-11 max-w-full items-center rounded font-mono font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-6"
+          className="inline-flex min-h-11 max-w-full items-center rounded font-mono font-medium text-sc-cyan hover:underline sm:min-h-6"
         >
           <SafeText text={brief.subject} />
         </Link>
@@ -90,7 +90,7 @@ function FleetRow({ row, source }: { row: Obligation; source: string }) {
 function SubjectReferences({ brief, evidence }: FleetSubject) {
   return (
     <details className="min-w-0 text-sc-fg-secondary">
-      <summary className="min-h-11 cursor-pointer rounded py-3 text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-6 sm:py-0.5">
+      <summary className="min-h-11 cursor-pointer rounded py-3 text-sc-cyan hover:underline sm:min-h-6 sm:py-0.5">
         Sources{evidence.length > 0 && ' and evidence'}
       </summary>
       {brief.sources.map(url => (
@@ -187,7 +187,7 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
         />
         <select
           aria-label="Beneficiary"
-          className="h-11 min-w-0 truncate rounded-lg border border-sc-fg-subtle/30 bg-sc-bg-elevated px-3 text-sm text-sc-fg-primary focus-visible:ring-2 focus-visible:ring-sc-cyan sm:h-10"
+          className="h-11 min-w-0 truncate rounded-lg bg-sc-bg-elevated px-3 text-sm text-sc-fg-primary sm:h-10"
           value={beneficiary}
           onChange={event => setBeneficiary(event.target.value)}
         >
@@ -237,7 +237,7 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
         const rows = groups.get(name) ?? [];
         return (
           <section key={name} aria-label={`For ${visibleText(name)}`}>
-            <h2 className="flex items-baseline gap-3 border-b border-sc-fg-subtle/30 py-2 text-base font-semibold text-sc-fg-primary">
+            <h2 className="flex items-baseline gap-3 border-b-4 border-sc-bg-dark py-2 text-base font-semibold text-sc-fg-primary">
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 For <SafeText text={name} />
               </span>
@@ -245,7 +245,7 @@ export function ContinuityFleet({ projectId, source }: { projectId: string; sour
                 {rows.length} open
               </span>
             </h2>
-            <ul className="divide-y divide-sc-fg-subtle/15">
+            <ul className="divide-y-4 divide-sc-bg-dark">
               {rows.map(row => (
                 <FleetRow
                   key={JSON.stringify([row.subject.brief.subject, row.reason.reason_id])}

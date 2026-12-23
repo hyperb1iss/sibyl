@@ -10,27 +10,48 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
   icon?: ReactNode;
   children: ReactNode;
-  spark?: boolean; // Add spark hover effect
 }
 
+const BASE =
+  'inline-flex items-center justify-center font-semibold font-wide transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50';
+
 const variants: Record<ButtonVariant, string> = {
-  primary:
-    'bg-sc-purple text-sc-on-accent hover:bg-sc-purple/80 active:scale-[0.98] shadow-lg shadow-sc-purple/20 hover:shadow-xl hover:shadow-sc-purple/30',
-  secondary:
-    'bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary hover:border-sc-purple/50 hover:text-sc-purple hover:shadow-lg hover:shadow-sc-purple/10',
-  ghost: 'bg-transparent text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight',
-  danger:
-    'bg-sc-red/20 text-sc-red border border-sc-red/30 hover:bg-sc-red/30 hover:border-sc-red/50 hover:shadow-lg hover:shadow-sc-red/20',
+  primary: 'bg-fill-magenta text-fill-ink hover:bg-fill-magenta-bright',
+  secondary: 'bg-sc-bg-highlight text-sc-fg-primary hover:bg-sc-bg-surface',
+  ghost: 'bg-transparent text-sc-fg-muted hover:bg-sc-bg-highlight hover:text-sc-fg-primary',
+  danger: 'bg-sc-bg-highlight text-sc-red hover:bg-fill-red hover:text-fill-ink',
   outline:
-    'bg-transparent border border-sc-purple/50 text-sc-purple hover:bg-sc-purple/10 hover:border-sc-purple active:bg-sc-purple/20',
-  link: 'bg-transparent text-sc-cyan hover:text-sc-cyan/80 underline underline-offset-4 hover:no-underline',
+    'border-2 border-sc-bg-surface bg-transparent text-sc-fg-primary hover:border-sc-fg-primary',
+  link: 'bg-transparent text-sc-cyan underline underline-offset-4 hover:text-sc-fg-primary',
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: 'px-3 py-1.5 text-sm rounded-lg gap-1.5',
-  md: 'px-4 py-2 text-sm rounded-lg gap-2',
-  lg: 'px-6 py-3 text-base rounded-xl gap-2.5',
+  sm: 'min-h-9 px-3.5 text-sm gap-1.5',
+  md: 'min-h-11 px-4.5 text-base gap-2',
+  lg: 'min-h-13 px-6 text-lg gap-2.5',
 };
+
+function ButtonContent({
+  loading,
+  size,
+  icon,
+  children,
+}: Pick<ButtonProps, 'loading' | 'icon' | 'children'> & { size: ButtonSize }) {
+  if (loading) {
+    return (
+      <>
+        <Spinner size={size === 'lg' ? 'md' : 'sm'} color="current" />
+        <span>{children}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      {icon && <span className="shrink-0">{icon}</span>}
+      {children}
+    </>
+  );
+}
 
 export function Button({
   variant = 'primary',
@@ -41,56 +62,34 @@ export function Button({
   disabled,
   children,
   className = '',
-  spark = false,
   ...props
 }: ButtonProps) {
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={`
-        inline-flex items-center justify-center font-medium
-        transition-all duration-200 ease-out
-        disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-        ${variants[variant]}
-        ${variant === 'link' ? 'py-0 gap-1' : sizes[size]}
-        ${spark && !disabled && !loading ? 'hover-spark' : ''}
-        ${className}
-      `}
+      className={`${BASE} ${variants[variant]} ${variant === 'link' ? 'gap-1' : sizes[size]} ${className}`}
       {...props}
     >
-      {loading ? (
-        <>
-          <Spinner size={size === 'lg' ? 'md' : 'sm'} color="current" />
-          <span className="ml-1">{children}</span>
-        </>
-      ) : (
-        <>
-          {icon && <span className="flex-shrink-0">{icon}</span>}
-          {children}
-        </>
-      )}
+      <ButtonContent loading={loading} size={size} icon={icon}>
+        {children}
+      </ButtonContent>
     </button>
   );
 }
 
-// Specialized button variants for common patterns
+/** A solid block of one color, for an action that belongs to a colored thing. */
 interface ColorButtonProps extends Omit<ButtonProps, 'variant'> {
   color: 'purple' | 'cyan' | 'coral' | 'yellow' | 'green' | 'red';
 }
 
 const colorStyles: Record<ColorButtonProps['color'], string> = {
-  purple:
-    'bg-sc-purple/20 text-sc-purple hover:bg-sc-purple/30 border border-sc-purple/30 hover:border-sc-purple/50 hover:shadow-lg hover:shadow-sc-purple/20',
-  cyan: 'bg-sc-cyan/20 text-sc-cyan hover:bg-sc-cyan/30 border border-sc-cyan/30 hover:border-sc-cyan/50 hover:shadow-lg hover:shadow-sc-cyan/20',
-  coral:
-    'bg-sc-coral/20 text-sc-coral hover:bg-sc-coral/30 border border-sc-coral/30 hover:border-sc-coral/50 hover:shadow-lg hover:shadow-sc-coral/20',
-  yellow:
-    'bg-sc-yellow/20 text-sc-yellow hover:bg-sc-yellow/30 border border-sc-yellow/30 hover:border-sc-yellow/50 hover:shadow-lg hover:shadow-sc-yellow/20',
-  green:
-    'bg-sc-green/20 text-sc-green hover:bg-sc-green/30 border border-sc-green/30 hover:border-sc-green/50 hover:shadow-lg hover:shadow-sc-green/20',
-  red: 'bg-sc-red/20 text-sc-red hover:bg-sc-red/30 border border-sc-red/30 hover:border-sc-red/50 hover:shadow-lg hover:shadow-sc-red/20',
+  purple: 'bg-fill-magenta text-fill-ink hover:bg-fill-paper',
+  cyan: 'bg-fill-cyan text-fill-ink hover:bg-fill-paper',
+  coral: 'bg-fill-coral text-fill-ink hover:bg-fill-paper',
+  yellow: 'bg-fill-yellow text-fill-ink hover:bg-fill-paper',
+  green: 'bg-fill-green text-fill-ink hover:bg-fill-paper',
+  red: 'bg-fill-red text-fill-ink hover:bg-fill-paper',
 };
 
 export function ColorButton({
@@ -102,37 +101,18 @@ export function ColorButton({
   disabled,
   children,
   className = '',
-  spark = false,
   ...props
 }: ColorButtonProps) {
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={`
-        inline-flex items-center justify-center font-medium
-        transition-all duration-200 ease-out
-        disabled:opacity-50 disabled:cursor-not-allowed
-        active:scale-[0.98]
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-        ${colorStyles[color]}
-        ${sizes[size]}
-        ${spark && !disabled && !loading ? 'hover-spark' : ''}
-        ${className}
-      `}
+      className={`${BASE} ${colorStyles[color]} ${sizes[size]} ${className}`}
       {...props}
     >
-      {loading ? (
-        <>
-          <Spinner size={size === 'lg' ? 'md' : 'sm'} color="current" />
-          <span className="ml-1">{children}</span>
-        </>
-      ) : (
-        <>
-          {icon && <span className="flex-shrink-0">{icon}</span>}
-          {children}
-        </>
-      )}
+      <ButtonContent loading={loading} size={size} icon={icon}>
+        {children}
+      </ButtonContent>
     </button>
   );
 }
@@ -145,6 +125,12 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   variant?: 'default' | 'ghost';
 }
 
+const iconSizes: Record<ButtonSize, string> = {
+  sm: 'size-8 text-sm',
+  md: 'size-11 text-base',
+  lg: 'size-13 text-lg',
+};
+
 export function IconButton({
   icon,
   label,
@@ -154,95 +140,14 @@ export function IconButton({
   className = '',
   ...props
 }: IconButtonProps) {
-  const sizeClasses = {
-    sm: 'w-7 h-7 text-sm',
-    md: 'w-9 h-9 text-base',
-    lg: 'w-11 h-11 text-lg',
-  };
-
-  const variantClasses = {
-    default:
-      'bg-sc-bg-highlight border border-sc-fg-subtle/20 hover:border-sc-purple/50 hover:text-sc-purple hover:shadow-lg hover:shadow-sc-purple/10',
-    ghost: 'bg-transparent hover:bg-sc-bg-highlight',
-  };
-
   return (
     <button
       type={type}
-      className={`
-        inline-flex items-center justify-center rounded-lg
-        text-sc-fg-muted
-        transition-all duration-200 ease-out
-        active:scale-95
-        disabled:opacity-50 disabled:cursor-not-allowed
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-        ${sizeClasses[size]}
-        ${variantClasses[variant]}
-        ${className}
-      `}
+      className={`inline-flex items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary disabled:cursor-not-allowed disabled:opacity-50 ${iconSizes[size]} ${variant === 'default' ? 'bg-sc-bg-highlight' : 'bg-transparent'} ${className}`}
       aria-label={label}
       {...props}
     >
       {icon}
-    </button>
-  );
-}
-
-// Gradient button for special CTAs
-interface GradientButtonProps extends Omit<ButtonProps, 'variant'> {
-  gradient?: 'purple-cyan' | 'purple-coral' | 'cyan-coral';
-}
-
-const gradients = {
-  'purple-cyan':
-    'bg-gradient-to-r from-sc-purple to-sc-cyan hover:from-sc-purple/90 hover:to-sc-cyan/90',
-  'purple-coral':
-    'bg-gradient-to-r from-sc-purple to-sc-coral hover:from-sc-purple/90 hover:to-sc-coral/90',
-  'cyan-coral':
-    'bg-gradient-to-r from-sc-cyan to-sc-coral hover:from-sc-cyan/90 hover:to-sc-coral/90',
-};
-
-export function GradientButton({
-  gradient = 'purple-cyan',
-  size = 'md',
-  loading = false,
-  icon,
-  type = 'button',
-  disabled,
-  children,
-  className = '',
-  spark: _spark,
-  ...props
-}: GradientButtonProps) {
-  return (
-    <button
-      type={type}
-      disabled={disabled || loading}
-      className={`
-        inline-flex items-center justify-center font-medium
-        text-sc-on-accent shadow-lg
-        transition-all duration-200 ease-out
-        active:scale-[0.98]
-        disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-        hover:shadow-xl hover-spark
-        ${gradients[gradient]}
-        ${sizes[size]}
-        ${className}
-      `}
-      {...props}
-    >
-      {loading ? (
-        <>
-          <Spinner size={size === 'lg' ? 'md' : 'sm'} color="white" />
-          <span className="ml-1">{children}</span>
-        </>
-      ) : (
-        <>
-          {icon && <span className="flex-shrink-0">{icon}</span>}
-          {children}
-        </>
-      )}
     </button>
   );
 }

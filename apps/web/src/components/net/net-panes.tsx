@@ -37,10 +37,7 @@ export interface NetQueryState<T> {
   refetch: () => void;
 }
 
-const PANE = 'min-w-0 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated';
-const FOCUS =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated';
-
+const PANE = 'min-w-0 rounded-xl bg-sc-bg-elevated';
 /** `#reviews` starts a comment in a shell, so it is quoted. */
 export function shellChannel(channel: string): string {
   return /^[@a-z0-9._-]+$/.test(channel) ? channel : `'${channel}'`;
@@ -62,7 +59,7 @@ export function NetEmpty({
 }) {
   return (
     <div className="flex flex-col items-center px-4 py-14 text-center animate-fade-in">
-      <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-muted">
+      <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-sc-bg-highlight text-sc-fg-muted">
         <AntennaSignal width={22} height={22} aria-hidden="true" />
       </span>
       <h3 className="text-base font-semibold text-sc-fg-primary">{title}</h3>
@@ -76,7 +73,7 @@ function PaneSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <output aria-busy="true" aria-label="Loading messages" className="block">
       {Array.from({ length: rows }).map((_, index) => (
-        <div key={index} className="flex gap-3 border-b border-sc-fg-subtle/10 px-4 py-3.5">
+        <div key={index} className="flex gap-3 border-b-4 border-sc-bg-dark px-4 py-3.5">
           <Skeleton className="h-7 w-7 rounded-full" />
           <div className="flex-1 space-y-2">
             <Skeleton className="h-3.5 w-40" />
@@ -129,9 +126,7 @@ function PeopleRow({
   const rest = people.slice(PEOPLE_SHOWN);
   return (
     <>
-      <dt className="pt-0.5 text-[10px] font-semibold tracking-wider text-sc-fg-muted uppercase">
-        {label}
-      </dt>
+      <dt className="pt-0.5 text-xs font-semibold text-sc-fg-muted">{label}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {shown.map(person => (
           <span
@@ -184,9 +179,7 @@ function PresenceLine({ presence }: { presence: ChannelPresence }) {
         <PeopleRow label="Listening" people={listening} />
       ) : (
         <>
-          <dt className="pt-0.5 text-[10px] font-semibold tracking-wider text-sc-fg-muted uppercase">
-            Listening
-          </dt>
+          <dt className="pt-0.5 text-xs font-semibold text-sc-fg-muted">Listening</dt>
           <dd className="text-sc-fg-muted">No agent is reading this channel right now.</dd>
         </>
       )}
@@ -236,7 +229,7 @@ export function ChannelStream({
 
   return (
     <section aria-labelledby="net-stream-heading" className={PANE}>
-      <header className="border-b border-sc-fg-subtle/10 px-4 py-3.5">
+      <header className="border-b-4 border-sc-bg-dark px-4 py-3.5">
         <div className="min-w-0">
           <h2
             id="net-stream-heading"
@@ -307,7 +300,7 @@ export function ChannelStream({
         <>
           <NetMessageList messages={messages} scope={channel ? 'channel' : 'all'} />
           {truncated && (
-            <footer className="border-t border-sc-fg-subtle/10 px-4 py-3 text-xs text-sc-fg-muted">
+            <footer className="border-t-4 border-sc-bg-dark px-4 py-3 text-xs text-sc-fg-muted">
               <p>
                 Showing the latest {messages.length.toLocaleString('en-US')} of{' '}
                 {plural(messageTotal, 'message')}. Read further back from a terminal:
@@ -345,7 +338,7 @@ function participantsPhrase(messages: NetMessage[]): string | null {
 
 function ThreadDetails({ info, projectName }: { info: NetThread; projectName?: string }) {
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-sc-fg-subtle/10 bg-sc-bg-base/60 px-4 py-3 text-xs">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b-4 border-sc-bg-dark bg-sc-bg-base/60 px-4 py-3 text-xs">
       <dt className="text-sc-fg-muted">Project</dt>
       <dd className="min-w-0 truncate text-sc-fg-secondary">
         {info.project_id
@@ -411,10 +404,10 @@ export function ThreadView({
 
   return (
     <section aria-labelledby="net-thread-heading" className={PANE}>
-      <header className="border-b border-sc-fg-subtle/10 px-4 py-3.5">
+      <header className="border-b-4 border-sc-bg-dark px-4 py-3.5">
         <Link
           href={netHref(channel)}
-          className={`inline-flex max-w-full items-center gap-1 rounded text-xs font-medium text-sc-fg-muted hover:text-sc-fg-primary ${FOCUS}`}
+          className={`inline-flex max-w-full items-center gap-1 rounded text-xs font-medium text-sc-fg-muted hover:text-sc-fg-primary`}
         >
           <ArrowLeft width={12} height={12} aria-hidden="true" className="shrink-0" />
           <ChannelName channel={channel} />
@@ -442,7 +435,7 @@ export function ThreadView({
                 aria-expanded={detailsOpen}
                 aria-controls={detailsId}
                 onClick={() => setDetailsOpen(open => !open)}
-                className={`inline-flex items-center gap-1 rounded-md border border-sc-fg-subtle/25 px-2 py-1 text-xs text-sc-fg-secondary hover:bg-sc-bg-highlight ${FOCUS}`}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-sc-fg-secondary hover:bg-sc-bg-surface`}
               >
                 Details
                 <ChevronDown
@@ -471,7 +464,7 @@ export function ThreadView({
                   </span>
                 )}
                 {projectName && (
-                  <span className="inline-flex max-w-[14rem] items-center gap-1 rounded border border-sc-fg-subtle/25 bg-sc-bg-highlight px-1.5 py-px text-[10.5px] text-sc-fg-secondary">
+                  <span className="inline-flex max-w-[14rem] items-center gap-1 rounded bg-sc-bg-highlight px-1.5 py-px text-[10.5px] text-sc-fg-secondary">
                     <Folder width={10} height={10} aria-hidden="true" className="shrink-0" />
                     <span className="truncate">{projectName}</span>
                   </span>
@@ -505,7 +498,7 @@ export function ThreadView({
         <>
           <NetMessageList messages={messages} scope="thread" />
           {total > messages.length && (
-            <footer className="border-t border-sc-fg-subtle/10 px-4 py-3 text-xs text-sc-fg-muted">
+            <footer className="border-t-4 border-sc-bg-dark px-4 py-3 text-xs text-sc-fg-muted">
               Showing the latest {messages.length.toLocaleString('en-US')} of{' '}
               {plural(total, 'message')}.
             </footer>

@@ -48,7 +48,7 @@ export interface CrawlProgress {
 }
 
 const SOURCE_TYPE_ICONS: Record<SourceTypeValue, React.ReactNode> = {
-  website: <Globe width={18} height={18} className="text-sc-purple" />,
+  website: <Globe width={18} height={18} className="text-sc-violet" />,
   github: <Globe width={18} height={18} className="text-sc-cyan" />,
   local: <Folder width={18} height={18} className="text-sc-yellow" />,
   api_docs: <FileText width={18} height={18} className="text-sc-green" />,
@@ -100,12 +100,12 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.95 }}
-      className={`group relative bg-gradient-to-br from-sc-bg-base to-sc-bg-elevated border rounded-xl transition-colors duration-200 ${
+      className={`group relative bg-sc-bg-elevated rounded-xl transition-colors duration-200 ${
         isActive
-          ? 'border-sc-purple/50 shadow-lg shadow-sc-purple/20'
+          ? ''
           : crawlStatus === 'failed'
-            ? 'border-sc-red/30 hover:border-sc-red/50'
-            : 'border-sc-fg-subtle/20 hover:border-sc-purple/40 hover:shadow-card-hover'
+            ? 'hover:bg-sc-bg-surface'
+            : 'hover:bg-sc-bg-surface'
       }`}
     >
       {/* Progress bar overlay for active crawls */}
@@ -115,7 +115,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
             initial={{ width: 0 }}
             animate={{ width: `${progress.percentage}%` }}
             transition={{ duration: 0.3 }}
-            className="h-full bg-gradient-to-r from-sc-purple via-sc-cyan to-sc-purple"
+            className="h-full bg-fill-violet text-fill-ink"
           />
         </div>
       )}
@@ -127,13 +127,11 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
             {/* Source Type Icon */}
             <div
               className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center ${
-                isActive
-                  ? 'bg-sc-purple/20 animate-pulse'
-                  : 'bg-sc-bg-dark border border-sc-fg-subtle/10'
+                isActive ? 'bg-sc-bg-highlight animate-pulse' : 'bg-sc-bg-dark'
               }`}
             >
               {isActive ? (
-                <Loader2 width={18} height={18} className="text-sc-purple animate-spin" />
+                <Loader2 width={18} height={18} className="text-sc-violet animate-spin" />
               ) : (
                 SOURCE_TYPE_ICONS[sourceType]
               )}
@@ -141,7 +139,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
 
             {/* Title & URL */}
             <div className="min-w-0 flex-1">
-              <h3 className="text-base font-semibold text-sc-fg-primary truncate group-hover:text-sc-purple transition-colors">
+              <h3 className="text-base font-semibold text-sc-fg-primary truncate group-hover:text-sc-fg-primary transition-colors">
                 {source.name}
               </h3>
               {sourceType === 'local' ? (
@@ -166,7 +164,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
 
           {/* Status Badge */}
           <div
-            className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium ${statusConfig.bgClass} ${statusConfig.textClass}`}
+            className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium ${statusConfig.bgClass}`}
           >
             {isActive ? (
               <Loader2 width={12} height={12} className="animate-spin" />
@@ -202,13 +200,11 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
               <div className="bg-sc-bg-dark rounded-xl p-3 space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="text-sc-fg-muted">{progress.status}</span>
-                  <span className="text-sc-purple font-medium">{progress.percentage}%</span>
+                  <span className="text-sc-violet font-medium">{progress.percentage}%</span>
                 </div>
                 {progress.currentUrl && (
                   <div className="bg-sc-bg-base rounded-lg p-2 mb-2">
-                    <p className="text-[10px] uppercase tracking-wide text-sc-fg-subtle mb-0.5">
-                      Processing
-                    </p>
+                    <p className="text-xs text-sc-fg-subtle mb-0.5">Processing</p>
                     <p className="text-xs text-sc-cyan truncate font-mono">
                       {(() => {
                         try {
@@ -224,15 +220,15 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
                 <div className="grid grid-cols-4 gap-2 pt-1">
                   <div className="text-center">
                     <p className="text-lg font-bold text-sc-cyan">{progress.pagesProcessed}</p>
-                    <p className="text-[10px] text-sc-fg-subtle">Pages</p>
+                    <p className="text-xs text-sc-fg-subtle">Pages</p>
                   </div>
                   <div className="text-center">
                     <p className="text-lg font-bold text-sc-green">{progress.documentsCreated}</p>
-                    <p className="text-[10px] text-sc-fg-subtle">Docs</p>
+                    <p className="text-xs text-sc-fg-subtle">Docs</p>
                   </div>
                   <div className="text-center">
                     <p className="text-lg font-bold text-sc-coral">{progress.chunksCreated ?? 0}</p>
-                    <p className="text-[10px] text-sc-fg-subtle">Chunks</p>
+                    <p className="text-xs text-sc-fg-subtle">Chunks</p>
                   </div>
                   <div className="text-center">
                     <p
@@ -240,7 +236,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
                     >
                       {progress.errorsCount ?? 0}
                     </p>
-                    <p className="text-[10px] text-sc-fg-subtle">Errors</p>
+                    <p className="text-xs text-sc-fg-subtle">Errors</p>
                   </div>
                 </div>
               </div>
@@ -250,7 +246,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
 
         {/* Error Message */}
         {crawlStatus === 'failed' && crawlError && (
-          <div className="mb-4 p-3 bg-sc-red/10 border border-sc-red/20 rounded-xl">
+          <div className="mb-4 p-3 bg-sc-bg-highlight rounded-xl">
             <p className="text-xs text-sc-red line-clamp-2">{crawlError}</p>
           </div>
         )}
@@ -282,13 +278,13 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
             {tags.slice(0, 4).map(tag => (
               <span
                 key={tag}
-                className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-sc-purple/10 text-sc-purple border border-sc-purple/20"
+                className="px-2 py-0.5 text-xs font-medium bg-fill-magenta text-fill-ink"
               >
                 {tag}
               </span>
             ))}
             {tags.length > 4 && (
-              <span className="px-2 py-0.5 text-[10px] rounded-full bg-sc-bg-dark text-sc-fg-subtle">
+              <span className="px-2 py-0.5 text-xs bg-sc-bg-dark text-sc-fg-subtle">
                 +{tags.length - 4}
               </span>
             )}
@@ -303,7 +299,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
               type="button"
               onClick={() => onCancel?.(source.id)}
               aria-label={`Cancel ${sourceType === 'local' ? 'sync' : 'crawl'} for ${source.name}`}
-              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-red/20 text-sc-red hover:bg-sc-red/30 border border-sc-red/30 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-fill-red text-fill-ink transition-colors duration-200"
             >
               <StopCircle width={14} height={14} />
               Cancel
@@ -313,10 +309,10 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
               type="button"
               onClick={() => onCrawl?.(source.id)}
               aria-label={`${crawlStatus === 'completed' ? 'Re-crawl' : 'Crawl'} ${source.name}`}
-              className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+              className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 ${
                 crawlStatus === 'completed'
-                  ? 'bg-sc-bg-highlight text-sc-fg-primary hover:bg-sc-purple/20 hover:text-sc-purple border border-sc-fg-subtle/10'
-                  : 'bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent shadow-lg shadow-sc-purple/25'
+                  ? 'bg-sc-bg-highlight text-sc-fg-primary hover:bg-sc-bg-surface hover:text-sc-fg-primary'
+                  : 'bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink'
               }`}
             >
               {crawlStatus === 'completed' ? (
@@ -337,7 +333,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
           <Link
             href={`/sources/${source.id}`}
             aria-label={`View ${source.name}`}
-            className="px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-cyan/10 border border-sc-fg-subtle/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200"
           >
             View
           </Link>
@@ -350,7 +346,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
               aria-label={`More actions for ${source.name}`}
               aria-haspopup="menu"
               aria-expanded={showMenu}
-              className="p-2.5 rounded-xl text-sc-fg-subtle hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="p-2.5 rounded-xl text-sc-fg-subtle hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
             >
               <MoreVertical width={16} height={16} />
             </button>
@@ -372,7 +368,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
                     initial={{ opacity: 0, scale: 0.95, y: 4 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.95, y: 4 }}
-                    className="absolute right-0 bottom-full mb-1 z-20 w-40 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-xl overflow-hidden"
+                    className="absolute right-0 bottom-full mb-1 z-20 w-40 bg-sc-bg-elevated rounded-xl overflow-hidden"
                   >
                     {onRefresh && (
                       <button
@@ -381,7 +377,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
                           onRefresh(source.id);
                           setShowMenu(false);
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan"
+                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
                       >
                         <RefreshCw width={14} height={14} />
                         Refresh
@@ -394,7 +390,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
                           setShowDeleteConfirm(true);
                           setShowMenu(false);
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-sc-red hover:bg-sc-red/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan"
+                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-sc-red hover:bg-sc-bg-surface transition-colors duration-200"
                       >
                         <Trash2 width={14} height={14} />
                         Delete
@@ -427,7 +423,7 @@ export const SourceCardEnhanced = memo(function SourceCardEnhanced({
 
 export function SourceCardSkeleton() {
   return (
-    <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-5 animate-pulse">
+    <div className="bg-sc-bg-elevated rounded-xl p-5 animate-pulse">
       <div className="flex items-start gap-3 mb-4">
         <div className="w-10 h-10 rounded-xl bg-sc-fg-subtle/10" />
         <div className="flex-1">

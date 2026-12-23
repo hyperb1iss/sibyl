@@ -76,11 +76,11 @@ export function ClusterLegend({
             onClick={() => onClusterClick(null)}
             className={`w-full flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors ${
               selectedCluster === null
-                ? 'bg-sc-purple/20 text-sc-purple'
+                ? 'bg-fill-magenta text-fill-ink'
                 : 'text-sc-fg-muted hover:text-sc-fg-primary'
             }`}
           >
-            <div className="w-2 h-2 rounded-full bg-gradient-to-r from-sc-purple to-sc-cyan" />
+            <div className="w-2 h-2 rounded-full bg-fill-violet text-fill-ink" />
             <span>All clusters</span>
           </button>
           {[...clusters]
@@ -96,7 +96,7 @@ export function ClusterLegend({
                   onClick={() => onClusterClick(cluster.id)}
                   className={`w-full flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors ${
                     isSelected
-                      ? 'bg-sc-purple/20 text-sc-fg-primary'
+                      ? 'bg-sc-bg-highlight text-sc-fg-primary'
                       : 'text-sc-fg-muted hover:text-sc-fg-primary'
                   }`}
                   title={label}

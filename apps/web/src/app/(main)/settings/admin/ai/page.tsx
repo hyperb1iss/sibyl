@@ -193,8 +193,8 @@ function lockedVariables(error: unknown): string[] {
 
 function DeploymentOwnedNote({ envVar }: { envVar: string }) {
   return (
-    <p className="mt-1 break-words text-[11px] text-sc-fg-muted">
-      Set by <code className="break-all font-mono text-sc-purple">{envVar}</code> in the deployment
+    <p className="mt-1 break-words text-xs text-sc-fg-muted">
+      Set by <code className="break-all font-mono text-sc-violet">{envVar}</code> in the deployment
     </p>
   );
 }
@@ -271,14 +271,14 @@ function ApiKeyRow({
   }
 
   return (
-    <div className="flex flex-col gap-3 border-b border-sc-fg-subtle/5 px-6 py-4 last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-3 border-b-4 border-sc-bg-dark px-6 py-4 last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-sc-fg-primary">{name}</h3>
           {pill}
           {configured && source === 'environment' && (
             <Tooltip content="Value comes from a deployment environment variable. Change it in the deployment.">
-              <span className="inline-flex items-center gap-1 rounded-full bg-sc-purple/10 px-2 py-0.5 text-[11px] text-sc-purple">
+              <span className="inline-flex items-center gap-1 bg-fill-magenta px-2 py-0.5 text-xs text-fill-ink">
                 <Globe width={11} height={11} />
                 env
               </span>
@@ -286,7 +286,7 @@ function ApiKeyRow({
           )}
           {configured && source === 'database' && (
             <Tooltip content="Value entered here and stored in the database for this deployment.">
-              <span className="inline-flex items-center gap-1 rounded-full bg-sc-cyan/10 px-2 py-0.5 text-[11px] text-sc-cyan">
+              <span className="inline-flex items-center gap-1 bg-fill-cyan px-2 py-0.5 text-xs text-fill-ink">
                 <Database width={11} height={11} />
                 db
               </span>
@@ -295,7 +295,7 @@ function ApiKeyRow({
         </div>
         <p className="mt-0.5 text-xs text-sc-fg-muted">{description}</p>
         {configured && setting?.masked && (
-          <code className="mt-1.5 inline-block rounded bg-sc-bg-highlight/60 px-2 py-0.5 text-[11px] font-mono text-sc-fg-secondary">
+          <code className="mt-1.5 inline-block rounded bg-sc-bg-highlight px-2 py-0.5 text-xs font-mono text-sc-fg-secondary">
             {setting.masked}
           </code>
         )}
@@ -377,13 +377,13 @@ function EditModal({
               onChange={e => setValue(e.target.value)}
               placeholder={placeholder}
               aria-label={`${name} API key`}
-              className="w-full rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-3 py-2.5 pr-10 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2.5 pr-10 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle"
             />
             <button
               type="button"
               onClick={() => setShowValue(v => !v)}
               aria-label={showValue ? 'Hide value' : 'Show value'}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-sc-fg-subtle transition-colors duration-200 hover:text-sc-fg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-sc-fg-subtle transition-colors duration-200 hover:text-sc-fg-secondary"
             >
               {showValue ? <Xmark width={16} height={16} /> : <Eye width={16} height={16} />}
             </button>
@@ -434,7 +434,7 @@ function EmbeddingPanel({
   onDimensionsChange,
 }: EmbeddingPanelProps) {
   return (
-    <div className="border-b border-sc-fg-subtle/5 px-6 py-5 last:border-b-0">
+    <div className="border-b-4 border-sc-bg-dark px-6 py-5 last:border-b-0">
       <div className="mb-3">
         <h3 className="text-sm font-semibold text-sc-fg-primary">{title}</h3>
         <p className="mt-0.5 text-xs text-sc-fg-muted">{description}</p>
@@ -465,7 +465,7 @@ function EmbeddingPanel({
             disabled={Boolean(ownedBy.model)}
             onChange={e => onModelChange(e.target.value)}
             aria-label={`${title} model`}
-            className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/40 px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-70"
+            className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-70"
           />
           {ownedBy.model && <DeploymentOwnedNote envVar={ownedBy.model} />}
         </SettingsField>
@@ -480,7 +480,7 @@ function EmbeddingPanel({
             disabled={Boolean(ownedBy.dimensions)}
             onChange={e => onDimensionsChange(e.target.value)}
             aria-label={`${title} dimensions`}
-            className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/40 px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-70"
+            className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-70"
           />
           {ownedBy.dimensions && <DeploymentOwnedNote envVar={ownedBy.dimensions} />}
         </SettingsField>
@@ -722,16 +722,16 @@ export default function AIServicesPage() {
         description="Configure here, or set environment variables for deployment-wide overrides."
         flush
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-sc-fg-subtle/5 px-6 py-3 text-[11px] text-sc-fg-muted">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b-4 border-sc-bg-dark px-6 py-3 text-xs text-sc-fg-muted">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-full bg-sc-purple/10 px-2 py-0.5 text-sc-purple">
+            <span className="inline-flex items-center gap-1 bg-fill-magenta px-2 py-0.5 text-fill-ink">
               <Globe width={11} height={11} />
               env
             </span>
             from a deployment environment variable
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-full bg-sc-cyan/10 px-2 py-0.5 text-sc-cyan">
+            <span className="inline-flex items-center gap-1 bg-fill-cyan px-2 py-0.5 text-fill-ink">
               <Database width={11} height={11} />
               db
             </span>

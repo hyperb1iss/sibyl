@@ -43,10 +43,10 @@ function StatCard({
   icon: React.ReactNode;
 }) {
   return (
-    <div className="bg-sc-bg-highlight/50 rounded-lg p-4 border border-sc-fg-subtle/10">
+    <div className="bg-sc-bg-highlight rounded-lg p-4">
       <div className="flex items-center gap-2 text-sc-fg-muted mb-2">
         {icon}
-        <span className="text-xs font-medium uppercase tracking-wide">{label}</span>
+        <span className="text-xs font-medium">{label}</span>
       </div>
       <p className="text-2xl font-semibold text-sc-fg-primary">{value}</p>
     </div>
@@ -139,7 +139,7 @@ export default function SystemStatusPage() {
             </Button>
           }
         />
-        <div className="rounded-lg border border-sc-red/20 bg-sc-red/5 p-4 text-sm text-sc-red">
+        <div className="rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
           Failed to load system status. The server may be unavailable.
         </div>
       </div>
@@ -179,10 +179,10 @@ export default function SystemStatusPage() {
         />
       </div>
 
-      <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+      <div className="bg-sc-bg-elevated rounded-lg p-6">
         <h3 className="font-semibold text-sc-fg-primary mb-4">Connections</h3>
         <div className="space-y-3">
-          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
             <div className="flex items-center gap-3">
               <Network width={18} height={18} className="text-sc-coral" />
               <div>
@@ -197,9 +197,9 @@ export default function SystemStatusPage() {
             />
           </div>
 
-          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+          <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
             <div className="flex items-center gap-3">
-              <Database width={18} height={18} className="text-sc-purple" />
+              <Database width={18} height={18} className="text-sc-violet" />
               <div>
                 <p className="text-sm font-medium text-sc-fg-primary">Storage Runtime</p>
                 <p className="text-xs text-sc-fg-muted">Auth, content, and services</p>
@@ -214,7 +214,7 @@ export default function SystemStatusPage() {
         </div>
       </div>
 
-      <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+      <div className="bg-sc-bg-elevated rounded-lg p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <div className="flex items-center gap-3 mb-2">
@@ -250,7 +250,7 @@ export default function SystemStatusPage() {
           {[
             {
               title: 'Latest Reflection Dream',
-              icon: <LightBulb width={16} height={16} className="text-sc-purple" />,
+              icon: <LightBulb width={16} height={16} className="text-sc-violet" />,
               job: latestReflection,
               empty: 'No reflection dream run recorded yet.',
             },
@@ -261,10 +261,7 @@ export default function SystemStatusPage() {
               empty: 'No forgetting sweep recorded yet.',
             },
           ].map(section => (
-            <div
-              key={section.title}
-              className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/40 p-4"
-            >
+            <div key={section.title} className="rounded-lg bg-sc-bg-highlight p-4">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div className="flex items-center gap-2">
                   {section.icon}
@@ -301,7 +298,7 @@ export default function SystemStatusPage() {
         <div className="mt-6">
           <h4 className="text-sm font-medium text-sc-fg-primary mb-3">Recent Activity</h4>
           {jobsLoading && maintenanceJobs.length === 0 ? (
-            <div className="flex items-center justify-center rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/30 py-6">
+            <div className="flex items-center justify-center rounded-lg bg-sc-bg-highlight py-6">
               <Spinner size="sm" color="purple" />
             </div>
           ) : maintenanceJobs.length > 0 ? (
@@ -312,7 +309,7 @@ export default function SystemStatusPage() {
                 return (
                   <div
                     key={job.job_id}
-                    className="flex flex-col gap-3 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/30 p-4 md:flex-row md:items-center md:justify-between"
+                    className="flex flex-col gap-3 rounded-lg bg-sc-bg-highlight p-4 md:flex-row md:items-center md:justify-between"
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-3">
@@ -343,7 +340,7 @@ export default function SystemStatusPage() {
               })}
             </div>
           ) : (
-            <div className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/30 p-4 text-sm text-sc-fg-muted">
+            <div className="rounded-lg bg-sc-bg-highlight p-4 text-sm text-sc-fg-muted">
               No maintenance jobs have run for this organization yet.
             </div>
           )}
@@ -351,7 +348,7 @@ export default function SystemStatusPage() {
       </div>
 
       {stats?.entity_counts && Object.keys(stats.entity_counts).length > 0 && (
-        <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+        <div className="bg-sc-bg-elevated rounded-lg p-6">
           <h3 className="font-semibold text-sc-fg-primary mb-4">Entity Breakdown</h3>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {Object.entries(stats.entity_counts)
@@ -359,9 +356,9 @@ export default function SystemStatusPage() {
               .map(([type, count]) => (
                 <div
                   key={type}
-                  className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10"
+                  className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight"
                 >
-                  <span className="text-sm text-sc-fg-secondary capitalize">{type}</span>
+                  <span className="text-sm text-sc-fg-secondary lowercase">{type}</span>
                   <span className="text-sm font-semibold text-sc-fg-primary">
                     {count.toLocaleString()}
                   </span>
@@ -372,14 +369,11 @@ export default function SystemStatusPage() {
       )}
 
       {health?.errors && health.errors.length > 0 && (
-        <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-red/20 p-6">
+        <div className="bg-sc-bg-elevated rounded-lg p-6">
           <h3 className="font-semibold text-sc-red mb-4">Active Errors</h3>
           <div className="space-y-2">
             {health.errors.map((error, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-lg bg-sc-red/5 border border-sc-red/10 text-sm text-sc-red"
-              >
+              <div key={idx} className="p-3 rounded-lg bg-fill-red text-sm text-fill-ink">
                 {error}
               </div>
             ))}

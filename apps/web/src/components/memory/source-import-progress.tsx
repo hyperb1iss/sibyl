@@ -6,12 +6,12 @@ import type { SourceImportStatus, SourceImportStatusResponse } from '@/lib/api/m
 import { formatDateTime, formatDistanceToNow } from '@/lib/constants/formatting';
 
 const STATUS_STYLES: Record<SourceImportStatus, string> = {
-  pending: 'border-sc-fg-subtle/20 bg-sc-fg-subtle/10 text-sc-fg-muted',
-  running: 'border-sc-yellow/30 bg-sc-yellow/10 text-sc-yellow',
-  paused: 'border-sc-purple/30 bg-sc-purple/10 text-sc-purple',
-  completed: 'border-sc-green/30 bg-sc-green/10 text-sc-green',
-  failed: 'border-sc-red/30 bg-sc-red/10 text-sc-red',
-  canceled: 'border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-muted',
+  pending: 'bg-sc-fg-subtle/10 text-sc-fg-muted',
+  running: 'bg-fill-yellow text-fill-ink',
+  paused: 'bg-fill-magenta text-fill-ink',
+  completed: 'bg-fill-green text-fill-ink',
+  failed: 'bg-fill-red text-fill-ink',
+  canceled: 'bg-sc-bg-highlight text-sc-fg-muted',
 };
 
 const SAFE_RECORD_KEYS = new Set([
@@ -52,7 +52,7 @@ function safeRecordEntries(item: Record<string, unknown>): [string, string][] {
 function StatusBadge({ status }: { status: SourceImportStatus }) {
   return (
     <span
-      className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
+      className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
     >
       {titleCase(status)}
     </span>
@@ -61,7 +61,7 @@ function StatusBadge({ status }: { status: SourceImportStatus }) {
 
 function LabelChip({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex items-center rounded-full bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
+    <span className="inline-flex items-center bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
       {children}
     </span>
   );
@@ -69,8 +69,8 @@ function LabelChip({ children }: { children: ReactNode }) {
 
 function CounterCard({ label, value, hint }: { label: string; value: number; hint: string }) {
   return (
-    <div className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-elevated p-3">
-      <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">{label}</p>
+    <div className="rounded-lg bg-sc-bg-elevated p-3">
+      <p className="text-xs text-sc-fg-subtle">{label}</p>
       <p className="mt-2 text-xl font-semibold text-sc-fg-primary">{numberLabel(value)}</p>
       <p className="mt-1 text-xs text-sc-fg-muted">{hint}</p>
     </div>
@@ -79,8 +79,8 @@ function CounterCard({ label, value, hint }: { label: string; value: number; hin
 
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid gap-1 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/40 px-3 py-2 sm:grid-cols-[150px_minmax(0,1fr)]">
-      <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">{label}</p>
+    <div className="grid gap-1 rounded-lg bg-sc-bg-highlight px-3 py-2 sm:grid-cols-[150px_minmax(0,1fr)]">
+      <p className="text-xs text-sc-fg-subtle">{label}</p>
       <div className="min-w-0 text-sm text-sc-fg-primary">{children}</div>
     </div>
   );
@@ -105,7 +105,7 @@ function ObjectRows({
         return (
           <div
             key={`${item.adapter_record_id ?? index}`}
-            className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3"
+            className="rounded-lg bg-sc-bg-highlight p-3"
           >
             {entries.length > 0 ? (
               <dl className="grid gap-2 text-xs sm:grid-cols-2">
@@ -130,7 +130,7 @@ export function SourceImportProgress({ status }: { status: SourceImportStatusRes
   const progress = status.progress;
 
   return (
-    <section className="space-y-4 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated p-4 shadow-card">
+    <section className="space-y-4 rounded-xl bg-sc-bg-elevated p-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -190,7 +190,7 @@ export function SourceImportProgress({ status }: { status: SourceImportStatusRes
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/30 p-4">
+        <section className="rounded-lg bg-sc-bg-highlight p-4">
           <h3 className="text-sm font-semibold text-sc-fg-primary">Raw Memory Records</h3>
           {status.raw_memory_ids.length === 0 ? (
             <p className="mt-3 text-sm text-sc-fg-muted">No raw records have been published yet</p>
@@ -201,7 +201,7 @@ export function SourceImportProgress({ status }: { status: SourceImportStatusRes
                   key={id}
                   href={`/memory/sources/${encodeURIComponent(id)}`}
                   title={id}
-                  className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-2 py-1 font-mono text-xs text-sc-cyan transition-colors hover:border-sc-cyan/50 hover:bg-sc-cyan/20"
+                  className="rounded bg-fill-cyan px-2 py-1 font-mono text-xs text-fill-ink transition-colors"
                 >
                   {id.length > 16 ? `…${id.slice(-12)}` : id}
                 </Link>
@@ -210,17 +210,14 @@ export function SourceImportProgress({ status }: { status: SourceImportStatusRes
           )}
         </section>
 
-        <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/30 p-4">
+        <section className="rounded-lg bg-sc-bg-highlight p-4">
           <h3 className="text-sm font-semibold text-sc-fg-primary">Dedupe Keys</h3>
           {status.duplicate_dedupe_keys.length === 0 ? (
             <p className="mt-3 text-sm text-sc-fg-muted">No duplicate records reported</p>
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
               {status.duplicate_dedupe_keys.slice(0, 18).map(key => (
-                <code
-                  key={key}
-                  className="rounded border border-sc-yellow/20 bg-sc-yellow/10 px-2 py-1 text-xs text-sc-yellow"
-                >
+                <code key={key} className="rounded bg-fill-yellow px-2 py-1 text-xs text-fill-ink">
                   {key}
                 </code>
               ))}
@@ -230,14 +227,14 @@ export function SourceImportProgress({ status }: { status: SourceImportStatusRes
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/30 p-4">
+        <section className="rounded-lg bg-sc-bg-highlight p-4">
           <h3 className="text-sm font-semibold text-sc-fg-primary">Skipped Records</h3>
           <div className="mt-3">
             <ObjectRows items={status.skipped_records} emptyLabel="No skipped records reported" />
           </div>
         </section>
 
-        <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/30 p-4">
+        <section className="rounded-lg bg-sc-bg-highlight p-4">
           <h3 className="text-sm font-semibold text-sc-fg-primary">Errors</h3>
           <div className="mt-3">
             <ObjectRows items={status.errors} emptyLabel="No import errors reported" />

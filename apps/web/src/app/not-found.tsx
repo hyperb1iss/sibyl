@@ -14,7 +14,7 @@ export default function NotFound() {
             404
           </div>
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="text-[120px] font-bold leading-none tracking-tighter bg-gradient-to-r from-sc-purple to-sc-cyan bg-clip-text text-transparent animate-pulse">
+            <div className="text-[120px] font-bold leading-none tracking-tighter bg-fill-violet text-fill-ink bg-clip-text text-transparent animate-pulse">
               404
             </div>
           </div>
@@ -32,14 +32,14 @@ export default function NotFound() {
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link
             href="/"
-            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-gradient-to-r from-sc-purple to-sc-purple/80 text-sc-on-accent font-medium transition-all hover:opacity-90 hover:scale-[0.98]"
+            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-fill-violet text-fill-ink font-medium transition-all hover:opacity-90"
           >
             Return to safety
           </Link>
           <button
             type="button"
             onClick={() => router.back()}
-            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-sc-bg-elevated border border-sc-bg-surface text-sc-fg-muted font-medium transition-all hover:bg-sc-bg-surface hover:text-sc-fg-primary"
+            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-sc-bg-elevated text-sc-fg-muted font-medium transition-all hover:bg-sc-bg-surface hover:text-sc-fg-primary"
           >
             Go back
           </button>
@@ -50,7 +50,7 @@ export default function NotFound() {
           {[...Array(5)].map((_, i) => (
             <div
               key={i}
-              className="w-2 h-2 rounded-full bg-sc-purple/30"
+              className="w-2 h-2 rounded-full bg-sc-bg-highlight"
               style={{
                 animation: `pulse 1.5s ease-in-out ${i * 0.2}s infinite`,
               }}

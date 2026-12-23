@@ -16,13 +16,13 @@ interface SettingsPageHeaderProps {
 
 export function SettingsPageHeader({
   icon: Icon,
-  iconColor = 'text-sc-purple',
+  iconColor = 'text-sc-violet',
   title,
   description,
   actions,
 }: SettingsPageHeaderProps) {
   return (
-    <header className="flex flex-col gap-3 pb-5 border-b border-sc-fg-subtle/10 sm:flex-row sm:items-start sm:justify-between">
+    <header className="flex flex-col gap-3 pb-5 border-b-4 border-sc-bg-dark sm:flex-row sm:items-start sm:justify-between">
       <div className="flex items-start gap-3 min-w-0">
         {Icon && (
           <span
@@ -70,19 +70,13 @@ export function SettingsSection({
 }: SettingsSectionProps) {
   const showHeader = !!(title || description || actions || aside);
   return (
-    <section
-      className={`rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card ${className}`}
-    >
+    <section className={`rounded-lg bg-sc-bg-elevated ${className}`}>
       {showHeader && (
         <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-2.5 min-w-0">
             {Icon && <Icon width={16} height={16} className={`mt-1 shrink-0 ${iconColor}`} />}
             <div className="min-w-0">
-              {title && (
-                <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-sc-fg-secondary">
-                  {title}
-                </h2>
-              )}
+              {title && <h2 className="text-sm font-semibold text-sc-fg-secondary">{title}</h2>}
               {description && (
                 <p className="mt-1 text-sm text-sc-fg-muted leading-relaxed">{description}</p>
               )}
@@ -97,7 +91,7 @@ export function SettingsSection({
         </div>
       )}
       <div className={flush ? '' : 'px-6 pb-5 pt-1'}>
-        {showHeader && !flush && <div className="border-t border-sc-fg-subtle/5 mb-5" />}
+        {showHeader && !flush && <div className="border-t-4 border-sc-bg-dark mb-5" />}
         {children}
       </div>
     </section>
@@ -125,7 +119,7 @@ export function SettingsRow({
     <div
       className={`flex flex-col gap-3 py-4 first:pt-0 last:pb-0 ${
         stack ? 'sm:flex-row sm:items-center sm:justify-between' : ''
-      } ${divider ? 'border-b border-sc-fg-subtle/5' : ''}`}
+      } ${divider ? 'border-b-4 border-sc-bg-dark' : ''}`}
     >
       <div className="min-w-0 sm:pr-6">
         <p className="text-sm font-medium text-sc-fg-primary">{label}</p>
@@ -162,10 +156,7 @@ export function SettingsField({
   return (
     <div className={`block ${className}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label
-          htmlFor={htmlFor}
-          className="text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle"
-        >
+        <label htmlFor={htmlFor} className="text-xs font-medium text-sc-fg-subtle">
           {label}
         </label>
         {source && source !== 'none' && (
@@ -193,7 +184,7 @@ export function SourceIndicator({ source, locked, envVar }: SourceIndicatorProps
 
   if (source === 'env') {
     Icon = locked ? Key : Globe;
-    color = 'text-sc-purple';
+    color = 'text-sc-violet';
     label = locked && envVar ? `Locked by ${envVar}` : 'Set via environment variable';
   } else if (source === 'db') {
     Icon = Database;
@@ -222,9 +213,9 @@ interface HelpNoteProps {
 
 export function HelpNote({ children, tone = 'muted', icon: Icon }: HelpNoteProps) {
   const palette = {
-    muted: 'border-sc-fg-subtle/10 bg-sc-bg-highlight/40 text-sc-fg-muted',
-    warning: 'border-sc-yellow/20 bg-sc-yellow/5 text-sc-fg-secondary',
-    info: 'border-sc-cyan/20 bg-sc-cyan/5 text-sc-fg-secondary',
+    muted: 'bg-sc-bg-highlight text-sc-fg-muted',
+    warning: 'bg-sc-bg-highlight text-sc-fg-secondary',
+    info: 'bg-sc-bg-highlight text-sc-fg-secondary',
   }[tone];
 
   const iconColor = {
@@ -234,7 +225,7 @@ export function HelpNote({ children, tone = 'muted', icon: Icon }: HelpNoteProps
   }[tone];
 
   return (
-    <div className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${palette}`}>
+    <div className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-sm ${palette}`}>
       {Icon && <Icon width={14} height={14} className={`mt-0.5 shrink-0 ${iconColor}`} />}
       <div className="leading-relaxed">{children}</div>
     </div>
@@ -251,16 +242,16 @@ interface StatusPillProps {
 
 export function StatusPill({ tone, icon: Icon, children }: StatusPillProps) {
   const palette = {
-    success: 'border-sc-green/30 bg-sc-green/10 text-sc-green',
-    danger: 'border-sc-red/30 bg-sc-red/10 text-sc-red',
-    warning: 'border-sc-yellow/30 bg-sc-yellow/10 text-sc-yellow',
-    neutral: 'border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-muted',
-    info: 'border-sc-cyan/30 bg-sc-cyan/10 text-sc-cyan',
+    success: 'bg-fill-green text-fill-ink',
+    danger: 'bg-fill-red text-fill-ink',
+    warning: 'bg-fill-yellow text-fill-ink',
+    neutral: 'bg-sc-bg-highlight text-sc-fg-muted',
+    info: 'bg-fill-cyan text-fill-ink',
   }[tone];
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${palette}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium ${palette}`}
     >
       {Icon && <Icon width={11} height={11} />}
       {children}
@@ -280,7 +271,7 @@ export function SettingsSectionSkeleton({
   showHeader = true,
 }: SettingsSectionSkeletonProps) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card">
+    <section className="rounded-lg bg-sc-bg-elevated">
       {showHeader && (
         <div className="flex items-start gap-2.5 px-6 py-4">
           <Skeleton className="mt-1 h-4 w-4 rounded" />
@@ -290,11 +281,11 @@ export function SettingsSectionSkeleton({
           </div>
         </div>
       )}
-      <div className="border-t border-sc-fg-subtle/5">
+      <div className="border-t-4 border-sc-bg-dark">
         {Array.from({ length: rows }).map((_, i) => (
           <div
             key={`row-${i}`}
-            className="flex items-center justify-between border-b border-sc-fg-subtle/5 px-6 last:border-b-0"
+            className="flex items-center justify-between border-b-4 border-sc-bg-dark px-6 last:border-b-0"
             style={{ height: rowHeight }}
           >
             <div className="space-y-1.5">
@@ -319,7 +310,7 @@ interface SettingsPageSkeletonProps {
 export function SettingsPageSkeleton({ sections = 3 }: SettingsPageSkeletonProps) {
   return (
     <div className="space-y-6">
-      <div className="flex items-start gap-3 border-b border-sc-fg-subtle/10 pb-5">
+      <div className="flex items-start gap-3 border-b-4 border-sc-bg-dark pb-5">
         <Skeleton className="h-9 w-9 rounded-lg" />
         <div className="flex-1 space-y-2">
           <Skeleton className="h-5 w-40" />

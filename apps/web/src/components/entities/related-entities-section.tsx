@@ -7,14 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ForceGraphMethods } from 'react-force-graph-2d';
 import { EntityBadge, RelationshipBadge } from '@/components/ui/badge';
 import type { RelatedEntitySummary } from '@/lib/api/graph';
-import { ENTITY_COLORS, type EntityType } from '@/lib/constants/entities';
+import { ENTITY_COLORS, type EntityType, entityHref } from '@/lib/constants/entities';
 import { useTheme } from '@/lib/theme';
 
 // Dynamic import to avoid SSR issues with canvas
 const ForceGraph2D = dynamic(() => import('react-force-graph-2d'), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center h-full bg-sc-bg-highlight/50 rounded-lg">
+    <div className="flex items-center justify-center h-full bg-sc-bg-highlight rounded-lg">
       <div className="text-sc-fg-muted text-xs">Loading...</div>
     </div>
   ),
@@ -170,7 +170,7 @@ function MiniGraph({
 
       // Label
       const fontSize = node.isCenter ? 8 : 6;
-      ctx.font = `${fontSize}px "Space Grotesk", sans-serif`;
+      ctx.font = `${fontSize}px Saira, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillStyle = colors.fgMuted;
@@ -198,16 +198,7 @@ function MiniGraph({
   // Click handler for navigation
   const handleNodeClick = useCallback((node: GraphNode) => {
     if (!node.isCenter && node.id) {
-      const type = node.type;
-      if (type === 'task') {
-        window.location.href = `/tasks/${node.id}`;
-      } else if (type === 'project') {
-        window.location.href = `/projects/${node.id}`;
-      } else if (type === 'epic') {
-        window.location.href = `/epics/${node.id}`;
-      } else {
-        window.location.href = `/entities/${node.id}`;
-      }
+      window.location.href = entityHref(node.id, node.type ?? '');
     }
   }, []);
 
@@ -267,14 +258,6 @@ export function RelatedEntitiesSection({
 }: RelatedEntitiesSectionProps) {
   const [view, setView] = useState<'list' | 'graph'>('list');
 
-  const getEntityUrl = useCallback((id: string, type: string) => {
-    if (type === 'task') return `/tasks/${id}`;
-    if (type === 'project') return `/projects/${id}`;
-    if (type === 'epic') return `/epics/${id}`;
-    if (type === 'source') return `/sources/${id}`;
-    return `/entities/${id}`;
-  }, []);
-
   if (!related || related.length === 0) {
     return null;
   }
@@ -321,8 +304,8 @@ export function RelatedEntitiesSection({
           {displayedItems.map(item => (
             <Link
               key={item.id}
-              href={getEntityUrl(item.id, item.entity_type)}
-              className="flex items-center gap-2 p-2 rounded-lg bg-sc-bg-highlight/50 hover:bg-sc-bg-highlight transition-colors group"
+              href={entityHref(item.id, item.entity_type)}
+              className="flex items-center gap-2 p-2 rounded-lg bg-sc-bg-highlight hover:bg-sc-bg-surface transition-colors group"
             >
               <RelationshipBadge type={item.relationship} direction={item.direction} size="xs" />
               <EntityBadge type={item.entity_type} size="sm" showIcon />
@@ -349,7 +332,7 @@ export function RelatedEntitiesSection({
           />
           <Link
             href={`/graph?selected=${entityId}`}
-            className="absolute bottom-2 right-2 text-xs text-sc-cyan hover:text-sc-cyan/80 bg-sc-bg-highlight/90 px-2 py-1 rounded"
+            className="absolute bottom-2 right-2 text-xs text-sc-cyan hover:text-sc-cyan/80 bg-sc-bg-highlight px-2 py-1 rounded"
           >
             Open in Graph
           </Link>

@@ -11,9 +11,6 @@ import { ChannelName, RelativeTime, SafeText } from './net-primitives';
 /** Threads listed under the open channel before "Show more". */
 export const THREADS_SHOWN = 8;
 
-const ROW_FOCUS =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-inset';
-
 function RailLink({
   href,
   current,
@@ -34,18 +31,18 @@ function RailLink({
       href={href}
       onClick={onNavigate}
       aria-current={current ? 'page' : undefined}
-      className={`relative block rounded-md px-2.5 py-2 transition-colors ${ROW_FOCUS} ${
+      className={`relative block rounded-md px-2.5 py-2 transition-colors ${
         current
           ? 'bg-sc-bg-highlight text-sc-fg-primary'
           : within
-            ? 'text-sc-fg-primary hover:bg-sc-bg-highlight/60'
-            : 'text-sc-fg-secondary hover:bg-sc-bg-highlight/60 hover:text-sc-fg-primary'
+            ? 'text-sc-fg-primary hover:bg-sc-bg-surface'
+            : 'text-sc-fg-secondary hover:bg-sc-bg-surface hover:text-sc-fg-primary'
       }`}
     >
       {current && (
         <span
           aria-hidden="true"
-          className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-sc-purple"
+          className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-sc-violet"
         />
       )}
       {children}
@@ -68,7 +65,7 @@ function ThreadTree({
   const listId = useId();
   if (threads === undefined) {
     return (
-      <div className="mt-1 mb-1.5 ml-4 space-y-2 border-l border-sc-fg-subtle/20 py-1 pl-3">
+      <div className="mt-1 mb-1.5 ml-4 space-y-2 border-l-4 border-sc-bg-dark py-1 pl-3">
         <Skeleton className="h-3 w-32" />
         <Skeleton className="h-3 w-24" />
       </div>
@@ -89,7 +86,7 @@ function ThreadTree({
     <ul
       id={listId}
       aria-label={`Threads in ${channel}`}
-      className="mt-0.5 mb-1.5 ml-4 space-y-px border-l border-sc-fg-subtle/20 pl-1.5"
+      className="mt-0.5 mb-1.5 ml-4 space-y-px border-l-4 border-sc-bg-dark pl-1.5"
     >
       {visible.map(thread => {
         const current = thread.thread === selectedThread;
@@ -100,22 +97,22 @@ function ThreadTree({
               onClick={onNavigate}
               aria-current={current ? 'page' : undefined}
               title={visibleText(thread.thread)}
-              className={`relative flex items-center justify-between gap-2 rounded-md px-2 py-1 transition-colors ${ROW_FOCUS} ${
+              className={`relative flex items-center justify-between gap-2 rounded-md px-2 py-1 transition-colors ${
                 current
                   ? 'bg-sc-bg-highlight text-sc-fg-primary'
-                  : 'text-sc-fg-muted hover:bg-sc-bg-highlight/60 hover:text-sc-fg-primary'
+                  : 'text-sc-fg-muted hover:bg-sc-bg-surface hover:text-sc-fg-primary'
               }`}
             >
               {current && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-y-1 left-0 w-0.5 rounded-full bg-sc-purple"
+                  className="absolute inset-y-1 left-0 w-0.5 rounded-full bg-sc-violet"
                 />
               )}
-              <span className="min-w-0 truncate font-mono text-[11px]">
+              <span className="min-w-0 truncate font-mono text-xs">
                 <SafeText text={thread.thread} />
               </span>
-              <span className="shrink-0 text-[11px] tabular-nums">
+              <span className="shrink-0 text-xs tabular-nums">
                 {thread.message_count.toLocaleString('en-US')}
               </span>
             </Link>
@@ -129,7 +126,7 @@ function ThreadTree({
             aria-expanded={showAll}
             aria-controls={listId}
             onClick={() => setShowAll(value => !value)}
-            className={`w-full rounded-md px-2 py-1 text-left text-[11px] font-medium text-sc-cyan hover:bg-sc-bg-highlight/60 ${ROW_FOCUS}`}
+            className={`w-full rounded-md px-2 py-1 text-left text-xs font-medium text-sc-cyan hover:bg-sc-bg-surface`}
           >
             {showAll ? 'Show fewer threads' : `Show ${plural(hidden, 'more thread')}`}
           </button>
@@ -142,7 +139,7 @@ function ThreadTree({
 function ChannelMeta({ parts }: { parts: ReactNode[] }) {
   const shown = parts.filter(Boolean);
   return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-sc-fg-muted">
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-sc-fg-muted">
       {shown.flatMap((part, index) =>
         index === 0
           ? [part]
@@ -223,15 +220,13 @@ export function ChannelList({
     <nav aria-label="Channels" className="flex flex-col">
       {showHeading && (
         <div className="flex items-baseline justify-between px-4 pt-3.5 pb-2">
-          <h2 className="text-[10px] font-semibold tracking-wider text-sc-fg-muted uppercase">
-            Channels
-          </h2>
-          <span className="text-[11px] text-sc-fg-muted tabular-nums">{channels.length}</span>
+          <h2 className="text-xs font-semibold text-sc-fg-muted">Channels</h2>
+          <span className="text-xs text-sc-fg-muted tabular-nums">{channels.length}</span>
         </div>
       )}
       <ul className={`space-y-0.5 px-2 pb-2 ${showHeading ? '' : 'pt-2'}`}>
         {inbox && (
-          <li className="mb-1.5 border-b border-sc-fg-subtle/10 pb-1.5">
+          <li className="mb-1.5 border-b-4 border-sc-bg-dark pb-1.5">
             <RailLink
               href={netHref(inbox.channel)}
               current={selectedChannel === inbox.channel && selectedThread === null}
@@ -241,7 +236,7 @@ export function ChannelList({
               <span className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold">Your inbox</span>
                 {inbox.newCount > 0 ? (
-                  <span className="shrink-0 rounded-full bg-sc-purple px-1.5 text-[10px] leading-4 font-semibold text-sc-on-accent tabular-nums">
+                  <span className="shrink-0 bg-fill-magenta px-1.5 text-xs leading-4 font-semibold text-fill-ink tabular-nums">
                     {inbox.newCount > 99 ? '99+' : inbox.newCount} new
                   </span>
                 ) : (

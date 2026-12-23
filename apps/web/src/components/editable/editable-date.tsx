@@ -80,8 +80,7 @@ export function EditableDate({
           className={`
             inline-flex items-center gap-1.5 rounded-lg px-1 -mx-1 py-0.5 -my-0.5
             transition-all duration-150 group
-            ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-sc-bg-highlight/50'}
-            focus:outline-none focus:ring-2 focus:ring-sc-purple/30
+            ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-sc-bg-surface'}
             ${!value ? 'text-sc-fg-subtle' : isOverdue ? 'text-sc-red' : 'text-sc-fg-primary'}
           `}
         >
@@ -120,14 +119,14 @@ export function EditableDate({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.96 }}
                 transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="z-50 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-xl shadow-black/30 p-3"
+                className="z-50 bg-sc-bg-elevated rounded-xl p-3"
               >
                 <input
                   ref={inputRef}
                   type="date"
                   value={value || ''}
                   onChange={e => void handleChange(e.target.value)}
-                  className="bg-sc-bg-highlight border border-sc-fg-subtle/30 rounded-lg px-3 py-2 text-sc-fg-primary focus:border-sc-purple focus:outline-none focus:ring-2 focus:ring-sc-purple/20"
+                  className="bg-sc-bg-highlight rounded-lg px-3 py-2 text-sc-fg-primary"
                 />
                 <div className="flex gap-2 mt-2">
                   <button
@@ -136,7 +135,7 @@ export function EditableDate({
                       const today = new Date().toISOString().split('T')[0];
                       void handleChange(today);
                     }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight rounded transition-colors"
+                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
                   >
                     Today
                   </button>
@@ -147,7 +146,7 @@ export function EditableDate({
                       tomorrow.setDate(tomorrow.getDate() + 1);
                       void handleChange(tomorrow.toISOString().split('T')[0]);
                     }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight rounded transition-colors"
+                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
                   >
                     Tomorrow
                   </button>
@@ -158,7 +157,7 @@ export function EditableDate({
                       nextWeek.setDate(nextWeek.getDate() + 7);
                       void handleChange(nextWeek.toISOString().split('T')[0]);
                     }}
-                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight rounded transition-colors"
+                    className="flex-1 px-2 py-1 text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded transition-colors"
                   >
                     +1 week
                   </button>

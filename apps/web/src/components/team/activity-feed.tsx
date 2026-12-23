@@ -82,9 +82,9 @@ function FeedRow({
   const actorAvatar = item.actor_avatar_url ?? actor?.avatar_url;
 
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3 transition-colors hover:bg-sc-bg-highlight/40">
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3 transition-colors hover:bg-sc-bg-surface">
       <span
-        className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg border ${config.chip} ${config.text}`}
+        className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg ${config.chip} ${config.text}`}
         aria-hidden="true"
       >
         <Icon width={15} height={15} />
@@ -92,7 +92,7 @@ function FeedRow({
       <div className="min-w-0">
         <Link
           href={item.href}
-          className="line-clamp-2 rounded text-sm font-medium break-words text-sc-fg-primary transition-colors hover:text-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="line-clamp-2 rounded text-sm font-medium break-words text-sc-fg-primary transition-colors hover:text-sc-fg-primary"
         >
           {item.title || 'Untitled'}
         </Link>
@@ -107,14 +107,14 @@ function FeedRow({
             {item.actor_kind === 'service' && (
               <span
                 title={TEAM_BOT_BADGE.title}
-                className={`shrink-0 rounded border px-1 text-[10px] font-medium ${TEAM_BOT_BADGE.badge}`}
+                className={`shrink-0 rounded px-1 text-xs font-medium ${TEAM_BOT_BADGE.badge}`}
               >
                 {TEAM_BOT_BADGE.label}
               </span>
             )}
           </span>
           {projectName && (
-            <span className="inline-flex max-w-[12rem] items-center gap-1 rounded border border-sc-fg-subtle/20 bg-sc-bg-highlight px-1.5 py-0.5 text-[10px] text-sc-fg-secondary">
+            <span className="inline-flex max-w-[12rem] items-center gap-1 rounded bg-sc-bg-highlight px-1.5 py-0.5 text-xs text-sc-fg-secondary">
               <Folder width={10} height={10} aria-hidden="true" className="shrink-0" />
               <span className="truncate">{projectName}</span>
             </span>
@@ -151,13 +151,10 @@ export function ActivityFeed({
   const groups = useMemo(() => groupByDay(items, now), [items, now]);
 
   return (
-    <section
-      aria-labelledby="team-activity-feed-heading"
-      className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-card"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section aria-labelledby="team-activity-feed-heading" className="rounded-xl bg-sc-bg-elevated">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-sc-bg-dark px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sc-cyan/20 bg-sc-cyan/10">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sc-bg-highlight">
             <Activity width={16} height={16} className="text-sc-cyan" aria-hidden="true" />
           </span>
           <h2
@@ -166,7 +163,7 @@ export function ActivityFeed({
           >
             Activity
           </h2>
-          <span className="rounded-full bg-sc-bg-highlight px-2 py-0.5 text-[11px] font-medium text-sc-fg-muted tabular-nums">
+          <span className="bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted tabular-nums">
             {items.length}
           </span>
         </div>
@@ -174,7 +171,7 @@ export function ActivityFeed({
           <button
             type="button"
             onClick={onClearPerson}
-            className="inline-flex max-w-full items-center gap-2 rounded-full border border-sc-purple/30 bg-sc-purple/10 py-1 pr-2 pl-1 text-xs font-medium text-sc-purple transition-colors hover:bg-sc-purple/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="inline-flex max-w-full items-center gap-2 rounded-full bg-fill-magenta py-1 pr-2 pl-1 text-xs font-medium text-fill-ink transition-colors"
             aria-label={`Show everyone, not only ${person.name}`}
           >
             <PersonAvatar
@@ -214,14 +211,14 @@ export function ActivityFeed({
           />
         )
       ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
+        <div className="divide-y-4 divide-sc-bg-dark">
           {groups.map(group => (
             <section key={group.key} aria-label={group.label}>
-              <h3 className="flex items-center justify-between bg-sc-bg-highlight/40 px-4 py-1.5 text-[11px] font-semibold tracking-wider text-sc-fg-muted uppercase">
+              <h3 className="flex items-center justify-between bg-sc-bg-highlight px-4 py-1.5 text-xs font-semibold text-sc-fg-muted">
                 <span>{group.label}</span>
                 <span className="font-medium tabular-nums">{group.items.length}</span>
               </h3>
-              <ul className="divide-y divide-sc-fg-subtle/10">
+              <ul className="divide-y-4 divide-sc-bg-dark">
                 {group.items.map(item => (
                   <FeedRow
                     key={`${item.kind}:${item.id}`}
@@ -242,7 +239,7 @@ export function ActivityFeed({
       )}
 
       {truncated && (!person || (personScoped && items.length > 0)) && (
-        <p className="flex items-start gap-2 border-t border-sc-fg-subtle/10 px-4 py-3 text-xs text-sc-fg-muted">
+        <p className="flex items-start gap-2 border-t-4 border-sc-bg-dark px-4 py-3 text-xs text-sc-fg-muted">
           <InfoCircle
             width={14}
             height={14}

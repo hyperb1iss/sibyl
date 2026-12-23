@@ -53,14 +53,14 @@ function DetailGrid({ source }: { source: MemorySourceInspectResponse }) {
   ] as const;
 
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Source Metadata</h2>
       </div>
       <dl className="grid gap-px bg-sc-fg-subtle/10 sm:grid-cols-2">
         {details.map(([label, value]) => (
           <div key={label} className="bg-sc-bg-base px-4 py-3">
-            <dt className="text-xs uppercase tracking-[0.1em] text-sc-fg-subtle">{label}</dt>
+            <dt className="text-xs text-sc-fg-subtle">{label}</dt>
             <dd className="mt-1 truncate text-sm text-sc-fg-primary">{valueLabel(value)}</dd>
           </div>
         ))}
@@ -73,15 +73,15 @@ function ReflectionFindings({ source }: { source: MemorySourceInspectResponse })
   const findings = metadataRecords(source.reflection_findings);
 
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="flex items-center justify-between border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Reflection Findings</h2>
         <span className="text-xs text-sc-fg-subtle">{findings.length}</span>
       </div>
       {findings.length === 0 ? (
         <p className="px-4 py-6 text-sm text-sc-fg-muted">No reflection findings recorded</p>
       ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
+        <div className="divide-y-4 divide-sc-bg-dark">
           {findings.map((finding, index) => {
             const sourceIds = stringList(finding.source_ids);
             const relatedIds = stringList(finding.related_source_ids);
@@ -91,18 +91,18 @@ function ReflectionFindings({ source }: { source: MemorySourceInspectResponse })
                   <p className="text-sm font-medium text-sc-fg-primary">
                     {valueLabel(finding.kind)}
                   </p>
-                  <span className="rounded border border-sc-coral/20 bg-sc-coral/10 px-1.5 py-0.5 text-[10px] text-sc-coral">
+                  <span className="rounded bg-fill-coral px-1.5 py-0.5 text-xs text-fill-ink">
                     {valueLabel(finding.status)}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-sc-fg-muted">{valueLabel(finding.reason)}</p>
                 {(sourceIds.length > 0 || relatedIds.length > 0) && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                     {sourceIds.slice(0, 3).map(id => (
                       <Link
                         key={`source-${id}`}
                         href={`/memory/sources/${encodeURIComponent(id)}`}
-                        className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 text-sc-cyan"
+                        className="rounded bg-fill-cyan px-1.5 py-0.5 text-fill-ink"
                         title={id}
                       >
                         source:{shortId(id)}
@@ -112,7 +112,7 @@ function ReflectionFindings({ source }: { source: MemorySourceInspectResponse })
                       <Link
                         key={`related-${id}`}
                         href={`/memory/sources/${encodeURIComponent(id)}`}
-                        className="rounded border border-sc-purple/20 bg-sc-purple/10 px-1.5 py-0.5 text-sc-purple"
+                        className="rounded bg-fill-magenta px-1.5 py-0.5 text-fill-ink"
                         title={id}
                       >
                         related:{shortId(id)}
@@ -131,8 +131,8 @@ function ReflectionFindings({ source }: { source: MemorySourceInspectResponse })
 
 function RawContentPanel({ source }: { source: MemorySourceInspectResponse }) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="flex items-center justify-between border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Raw Source</h2>
         <span className="text-xs text-sc-fg-subtle">{source.raw_content_length} bytes</span>
       </div>
@@ -152,15 +152,15 @@ function RawContentPanel({ source }: { source: MemorySourceInspectResponse }) {
 
 function DerivedRecords({ source }: { source: MemorySourceInspectResponse }) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="flex items-center justify-between border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Derived Records</h2>
         <span className="text-xs text-sc-fg-subtle">{source.derived_records.length}</span>
       </div>
       {source.derived_records.length === 0 ? (
         <p className="px-4 py-6 text-sm text-sc-fg-muted">No derived records yet</p>
       ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
+        <div className="divide-y-4 divide-sc-bg-dark">
           {source.derived_records.map(record => (
             <article
               key={record.id}
@@ -183,15 +183,15 @@ function DerivedRecords({ source }: { source: MemorySourceInspectResponse }) {
 
 function CorrectionHistory({ source }: { source: MemorySourceInspectResponse }) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="flex items-center justify-between border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Correction History</h2>
         <span className="text-xs text-sc-fg-subtle">{source.correction_history.length}</span>
       </div>
       {source.correction_history.length === 0 ? (
         <p className="px-4 py-6 text-sm text-sc-fg-muted">No lifecycle corrections yet</p>
       ) : (
-        <div className="divide-y divide-sc-fg-subtle/10">
+        <div className="divide-y-4 divide-sc-bg-dark">
           {source.correction_history.map((entry, index) => (
             <article key={`${valueLabel(entry.audit_event_id)}-${index}`} className="px-4 py-3">
               <p className="text-sm font-medium text-sc-fg-primary">
@@ -210,11 +210,11 @@ function CorrectionHistory({ source }: { source: MemorySourceInspectResponse }) 
 
 function AvailableActions({ source }: { source: MemorySourceInspectResponse }) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Lifecycle Actions</h2>
       </div>
-      <div className="divide-y divide-sc-fg-subtle/10">
+      <div className="divide-y-4 divide-sc-bg-dark">
         {source.available_actions.map(action => (
           <article
             key={valueLabel(action.action)}
@@ -229,10 +229,8 @@ function AvailableActions({ source }: { source: MemorySourceInspectResponse }) {
               </p>
             </div>
             <span
-              className={`rounded border px-2 py-0.5 text-xs ${
-                action.available
-                  ? 'border-sc-green/25 bg-sc-green/10 text-sc-green'
-                  : 'border-sc-red/25 bg-sc-red/10 text-sc-red'
+              className={`rounded px-2 py-0.5 text-xs ${
+                action.available ? 'bg-fill-green text-fill-ink' : 'bg-fill-red text-fill-ink'
               }`}
             >
               {action.available ? 'available' : 'blocked'}
@@ -248,8 +246,8 @@ function MetadataPanel({ source }: { source: MemorySourceInspectResponse }) {
   const metadata = Object.entries(source.metadata).slice(0, 10);
   const versions = Object.entries(source.transform_versions);
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card">
-      <div className="border-b border-sc-fg-subtle/10 px-4 py-3">
+    <section className="rounded-lg bg-sc-bg-base">
+      <div className="border-b-4 border-sc-bg-dark px-4 py-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Metadata</h2>
       </div>
       <div className="grid gap-4 p-4">
@@ -257,7 +255,7 @@ function MetadataPanel({ source }: { source: MemorySourceInspectResponse }) {
           {source.tags.map(tag => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1 rounded border border-sc-cyan/20 bg-sc-cyan/10 px-2 py-0.5 text-xs text-sc-cyan"
+              className="inline-flex items-center gap-1 rounded bg-fill-cyan px-2 py-0.5 text-xs text-fill-ink"
             >
               <Hash width={12} height={12} />
               {tag}
@@ -276,10 +274,8 @@ function MetadataPanel({ source }: { source: MemorySourceInspectResponse }) {
           </dl>
         )}
         {versions.length > 0 && (
-          <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/50 p-3">
-            <p className="text-xs font-medium uppercase tracking-[0.1em] text-sc-fg-subtle">
-              Transform Versions
-            </p>
+          <div className="rounded-lg bg-sc-bg-highlight p-3">
+            <p className="text-xs font-medium text-sc-fg-subtle">Transform Versions</p>
             <dl className="mt-2 grid gap-1 text-sm">
               {versions.map(([key, value]) => (
                 <div key={key} className="flex items-center justify-between gap-3">
@@ -324,7 +320,7 @@ export function SourceInspectPanel({ sourceId, initialData }: SourceInspectPanel
         <div className="min-w-0">
           <Link
             href="/memory"
-            className="inline-flex items-center gap-1.5 text-sm text-sc-fg-muted transition-colors hover:text-sc-purple"
+            className="inline-flex items-center gap-1.5 text-sm text-sc-fg-muted transition-colors hover:text-sc-fg-primary"
           >
             <ExternalLink width={14} height={14} />
             Memory Workspace

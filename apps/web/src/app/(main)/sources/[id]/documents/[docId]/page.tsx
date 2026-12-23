@@ -18,7 +18,7 @@ import {
   X,
 } from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
-import { ENTITY_STYLES } from '@/lib/constants/entities';
+import { getEntityColorVar } from '@/lib/constants/entities';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useDocumentEntities, useFullPage, useUpdateDocument } from '@/lib/hooks';
 
@@ -117,14 +117,14 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
   if (error) {
     return (
       <div className="space-y-4 animate-fade-in">
-        <div className="bg-sc-bg-elevated border border-sc-red/30 rounded-xl p-8 text-center">
+        <div className="bg-sc-bg-elevated rounded-xl p-8 text-center">
           <p className="text-sc-red font-medium">Failed to load document</p>
           <p className="text-sc-fg-muted text-sm mt-2">
             {error instanceof Error ? error.message : 'Unknown error'}
           </p>
           <Link
             href={`/sources/${sourceId}`}
-            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-purple transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
           >
             <ArrowLeft width={16} height={16} />
             Back to Source
@@ -137,7 +137,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
   if (isLoading || !document) {
     return (
       <div className="space-y-6 animate-fade-in">
-        <div className="bg-sc-bg-elevated border border-sc-fg-subtle/10 rounded-xl p-8">
+        <div className="bg-sc-bg-elevated rounded-xl p-8">
           <div className="animate-pulse space-y-4">
             <div className="h-8 bg-sc-bg-highlight rounded w-2/3" />
             <div className="h-4 bg-sc-bg-highlight rounded w-1/3" />
@@ -154,7 +154,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
         {/* Main Content */}
         <div className="lg:col-span-3 space-y-6">
           {/* Header Card */}
-          <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-6 shadow-card">
+          <div className="bg-sc-bg-elevated rounded-xl p-6">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 {/* Title */}
@@ -172,14 +172,14 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                           if (e.key === 'Enter') void handleSaveTitle();
                           if (e.key === 'Escape') handleCancelTitle();
                         }}
-                        className="flex-1 bg-sc-bg-highlight border border-sc-purple/50 rounded-lg px-3 py-1.5 text-xl font-bold text-sc-fg-primary transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                        className="flex-1 bg-sc-bg-highlight rounded-lg px-3 py-1.5 text-xl font-bold text-sc-fg-primary transition-colors duration-200"
                       />
                       <button
                         type="button"
                         onClick={handleSaveTitle}
                         disabled={updateDocument.isPending}
                         aria-label="Save title"
-                        className="p-1.5 text-sc-green hover:bg-sc-green/10 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                        className="p-1.5 text-sc-green hover:bg-sc-bg-surface rounded-lg transition-colors"
                       >
                         <Check width={18} height={18} />
                       </button>
@@ -187,7 +187,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                         type="button"
                         onClick={handleCancelTitle}
                         aria-label="Cancel editing title"
-                        className="p-1.5 text-sc-fg-subtle hover:text-sc-red hover:bg-sc-red/10 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                        className="p-1.5 text-sc-fg-subtle hover:text-sc-red hover:bg-sc-bg-surface rounded-lg transition-colors"
                       >
                         <X width={18} height={18} />
                       </button>
@@ -201,7 +201,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                         type="button"
                         onClick={() => setIsEditingTitle(true)}
                         aria-label="Edit title"
-                        className="p-1.5 text-sc-fg-subtle opacity-0 group-hover:opacity-100 hover:text-sc-purple hover:bg-sc-purple/10 rounded-lg transition-colors duration-200 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                        className="p-1.5 text-sc-fg-subtle opacity-0 group-hover:opacity-100 hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-lg transition-colors duration-200 focus-visible:opacity-100"
                       >
                         <Pencil width={14} height={14} />
                       </button>
@@ -214,7 +214,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                   href={document.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sc-cyan hover:text-sc-purple transition-colors duration-200 text-sm rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="inline-flex items-center gap-1.5 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 text-sm rounded"
                 >
                   <ExternalLink width={14} height={14} />
                   {document.url}
@@ -223,14 +223,14 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                 {/* Badges */}
                 <div className="flex flex-wrap items-center gap-2 mt-3">
                   {document.has_code && (
-                    <span className="px-2 py-0.5 text-xs bg-sc-cyan/20 text-sc-cyan rounded">
+                    <span className="px-2 py-0.5 text-xs bg-fill-cyan text-fill-ink rounded">
                       Code
                     </span>
                   )}
                   {document.code_languages.map(lang => (
                     <span
                       key={lang}
-                      className="px-2 py-0.5 text-xs bg-sc-purple/20 text-sc-purple rounded"
+                      className="px-2 py-0.5 text-xs bg-fill-magenta text-fill-ink rounded"
                     >
                       {lang}
                     </span>
@@ -241,12 +241,10 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
           </div>
 
           {/* Content Card */}
-          <div className="bg-sc-bg-elevated border border-sc-fg-subtle/10 rounded-xl overflow-hidden">
+          <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
             {/* Content Header */}
-            <div className="flex items-center justify-between px-6 py-3 border-b border-sc-fg-subtle/10">
-              <h2 className="text-sm font-semibold text-sc-fg-muted uppercase tracking-wide">
-                Content
-              </h2>
+            <div className="flex items-center justify-between px-6 py-3 border-b-4 border-sc-bg-dark">
+              <h2 className="text-sm font-semibold text-sc-fg-muted">Content</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -257,10 +255,10 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                   }
                 }}
                 aria-label={isEditingContent ? 'Cancel editing content' : 'Edit content'}
-                className={`flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                className={`flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg transition-colors duration-200 ${
                   isEditingContent
                     ? 'bg-sc-bg-highlight text-sc-fg-muted'
-                    : 'text-sc-fg-muted hover:text-sc-purple hover:bg-sc-purple/10'
+                    : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
                 }`}
               >
                 {isEditingContent ? (
@@ -286,7 +284,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                     value={editedContent}
                     aria-label="Document content"
                     onChange={e => setEditedContent(e.target.value)}
-                    className="w-full min-h-[400px] bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl p-4 text-sc-fg-primary font-mono text-sm leading-relaxed transition-colors duration-200 focus:border-sc-purple/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-y"
+                    className="w-full min-h-[400px] bg-sc-bg-dark rounded-xl p-4 text-sc-fg-primary font-mono text-sm leading-relaxed transition-colors duration-200 resize-y"
                     placeholder="Document content (Markdown supported)..."
                   />
                   <div className="flex items-center justify-end gap-2">
@@ -313,10 +311,8 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
         {/* Sidebar */}
         <div className="space-y-6">
           {/* Stats Card */}
-          <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
-            <h3 className="text-xs font-semibold text-sc-fg-subtle uppercase tracking-wide mb-4">
-              Document Info
-            </h3>
+          <div className="bg-sc-bg-elevated rounded-xl p-5">
+            <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">Document Info</h3>
             <div className="space-y-4">
               <StatRow
                 icon={<FileText width={14} height={14} className="text-sc-cyan" />}
@@ -329,7 +325,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                 value={document.token_count.toLocaleString()}
               />
               <StatRow
-                icon={<Calendar width={14} height={14} className="text-sc-purple" />}
+                icon={<Calendar width={14} height={14} className="text-sc-violet" />}
                 label="Crawled"
                 value={formatDateTime(document.crawled_at)}
               />
@@ -338,10 +334,8 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
 
           {/* Outline Card */}
           {document.headings.length > 0 && (
-            <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
-              <h3 className="text-xs font-semibold text-sc-fg-subtle uppercase tracking-wide mb-4">
-                Outline
-              </h3>
+            <div className="bg-sc-bg-elevated rounded-xl p-5">
+              <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">Outline</h3>
               <ul className="space-y-1.5">
                 {document.headings.slice(0, 15).map((heading, i) => (
                   <li
@@ -363,8 +357,8 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
 
           {/* Links Card */}
           {document.links.length > 0 && (
-            <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
-              <h3 className="text-xs font-semibold text-sc-fg-subtle uppercase tracking-wide mb-4">
+            <div className="bg-sc-bg-elevated rounded-xl p-5">
+              <h3 className="text-xs font-semibold text-sc-fg-subtle mb-4">
                 Links ({document.links.length})
               </h3>
               <div className="space-y-1.5 max-h-48 overflow-y-auto">
@@ -374,7 +368,7 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
                     href={link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-2 text-xs text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="flex items-center gap-2 text-xs text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 truncate rounded"
                   >
                     <ExternalLink width={10} height={10} className="shrink-0" />
                     <span className="truncate">{link}</span>
@@ -391,24 +385,26 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
 
           {/* Graph Connections */}
           {entitiesData && entitiesData.entities.length > 0 && (
-            <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+            <div className="bg-sc-bg-elevated rounded-xl p-5">
               <div className="flex items-center gap-2 mb-4">
-                <Network width={14} height={14} className="text-sc-purple" />
-                <h3 className="text-xs font-semibold text-sc-fg-subtle uppercase tracking-wide">
+                <Network width={14} height={14} className="text-sc-violet" />
+                <h3 className="text-xs font-semibold text-sc-fg-subtle">
                   Graph Connections ({entitiesData.total})
                 </h3>
               </div>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {entitiesData.entities.slice(0, 12).map(entity => {
-                  const style = ENTITY_STYLES[entity.entity_type as keyof typeof ENTITY_STYLES];
-                  const dotClass = style?.dot ?? 'bg-sc-fg-subtle';
                   return (
                     <Link
                       key={entity.id}
                       href={`/entities/${entity.id}`}
-                      className="flex items-center gap-3 p-2 -mx-2 rounded-lg hover:bg-sc-bg-highlight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated group"
+                      className="flex items-center gap-3 p-2 -mx-2 rounded-lg hover:bg-sc-bg-surface transition-colors duration-200 group"
                     >
-                      <div className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                      <span
+                        aria-hidden="true"
+                        className="hex w-3.5 shrink-0"
+                        style={{ backgroundColor: getEntityColorVar(entity.entity_type) }}
+                      />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm text-sc-fg-primary truncate group-hover:text-sc-cyan transition-colors">
                           {entity.name}
@@ -441,10 +437,10 @@ export default function DocumentDetailPage({ params }: DocumentDetailPageProps) 
           )}
 
           {/* Actions */}
-          <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+          <div className="bg-sc-bg-elevated rounded-xl p-5">
             <Link
               href={`/sources/${sourceId}`}
-              className="flex items-center gap-2 w-full px-4 py-2.5 text-sm text-sc-fg-muted hover:text-sc-purple hover:bg-sc-purple/10 rounded-xl transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="flex items-center gap-2 w-full px-4 py-2.5 text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-xl transition-colors duration-200"
             >
               <ArrowLeft width={16} height={16} />
               Back to Source

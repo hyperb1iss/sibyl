@@ -59,7 +59,7 @@ export function ConnectPanel() {
   }
 
   return (
-    <div className="rounded-xl border border-sc-fg-subtle/10 bg-sc-bg-highlight/40 p-4 text-left">
+    <div className="rounded-xl bg-sc-bg-highlight p-4 text-left">
       <Tabs defaultValue="terminal" variant="pills">
         <TabsList>
           <TabsTrigger value="terminal">Terminal</TabsTrigger>
@@ -75,9 +75,9 @@ export function ConnectPanel() {
                 type="button"
                 aria-pressed={os === option}
                 onClick={() => setOs(option)}
-                className={`rounded-md px-2 py-0.5 text-xs transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan ${
+                className={`rounded-md px-2 py-0.5 text-xs transition-colors duration-200 ${
                   os === option
-                    ? 'bg-sc-purple/15 text-sc-purple'
+                    ? 'bg-fill-magenta text-fill-ink'
                     : 'text-sc-fg-muted hover:text-sc-fg-primary'
                 }`}
               >
@@ -130,7 +130,7 @@ function CopyBlock({ value, label }: { value: string; label: string }) {
   return (
     <div>
       <div className="relative">
-        <pre className="w-full rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-dark p-3 pr-11">
+        <pre className="w-full rounded-lg bg-sc-bg-dark p-3 pr-11">
           <code
             ref={codeRef}
             className="whitespace-pre-wrap font-mono text-xs text-sc-cyan [overflow-wrap:anywhere]"
@@ -141,7 +141,7 @@ function CopyBlock({ value, label }: { value: string; label: string }) {
         <button
           type="button"
           onClick={handleCopy}
-          className="absolute right-2 top-2 rounded-lg bg-sc-bg-elevated/80 p-1.5 text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-elevated hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-dark"
+          className="absolute right-2 top-2 rounded-lg bg-sc-bg-elevated p-1.5 text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
           title={label}
           aria-label={label}
         >

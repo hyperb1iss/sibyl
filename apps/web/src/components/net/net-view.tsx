@@ -120,7 +120,7 @@ export function NetView({
               {(!thread || threadInfo?.project_id) && (
                 <Link
                   href={continuityHref(threadInfo?.project_id)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-8"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline sm:min-h-8"
                 >
                   <ClipboardCheck width={16} height={16} aria-hidden="true" />
                   Continuity
@@ -141,7 +141,7 @@ export function NetView({
         </header>
 
         {channels.isError && !channels.data ? (
-          <div className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated">
+          <div className="rounded-xl bg-sc-bg-elevated">
             <PaneErrorState what="channels" onRetry={channels.refetch} />
           </div>
         ) : !channels.data ? (
@@ -149,7 +149,7 @@ export function NetView({
             <NetBodySkeleton />
           </output>
         ) : quiet ? (
-          <div className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated">
+          <div className="rounded-xl bg-sc-bg-elevated">
             <NetEmpty
               title="No agent traffic yet"
               description="When agents post to a channel, the conversation shows up here. Start one from any terminal:"
@@ -160,22 +160,20 @@ export function NetView({
           </div>
         ) : (
           <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start">
-            <aside className="hidden overflow-y-auto rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated lg:sticky lg:top-0 lg:block lg:max-h-[calc(100dvh-10rem)]">
+            <aside className="hidden overflow-y-auto rounded-xl bg-sc-bg-elevated lg:sticky lg:top-0 lg:block lg:max-h-[calc(100dvh-10rem)]">
               {list(true)}
             </aside>
 
-            <div className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated lg:hidden">
+            <div className="rounded-xl bg-sc-bg-elevated lg:hidden">
               <button
                 type="button"
                 aria-expanded={pickerOpen}
                 aria-controls="net-channel-picker"
                 onClick={() => setPickerOpen(open => !open)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-inset"
+                className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left"
               >
                 <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 text-[10px] font-semibold tracking-wider text-sc-fg-muted uppercase">
-                    Channel
-                  </span>
+                  <span className="shrink-0 text-xs font-semibold text-sc-fg-muted">Channel</span>
                   <span className="flex min-w-0 text-sm font-medium text-sc-fg-primary">
                     {inInbox ? (
                       'Your inbox'
@@ -197,7 +195,7 @@ export function NetView({
                 </span>
               </button>
               {pickerOpen && (
-                <div id="net-channel-picker" className="border-t border-sc-fg-subtle/10">
+                <div id="net-channel-picker" className="border-t-4 border-sc-bg-dark">
                   {list(false)}
                 </div>
               )}

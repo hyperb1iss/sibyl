@@ -29,7 +29,7 @@ export function Reference({ url, evidence = false }: { url: string; evidence?: b
       target="_blank"
       rel="noopener noreferrer"
       title={visibleText(url)}
-      className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-7"
+      className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded text-sm font-medium text-sc-cyan hover:underline sm:min-h-7"
     >
       <span className="min-w-0">
         {evidence ? 'View evidence' : <SafeText text={host + pathname + search + hash} />}
@@ -90,14 +90,14 @@ export function SubjectBrief({ brief, href }: { brief: ContinuityBrief; href?: s
   return (
     <article
       aria-label={visibleText(brief.subject)}
-      className="grid min-w-0 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated [overflow-wrap:anywhere] lg:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)]"
+      className="grid min-w-0 rounded-xl bg-sc-bg-elevated [overflow-wrap:anywhere] lg:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)]"
     >
-      <header className="min-w-0 border-b border-sc-fg-subtle/15 p-4 sm:p-5 lg:border-r lg:border-b-0">
+      <header className="min-w-0 border-b-4 border-sc-bg-dark p-4 sm:p-5 lg:border-r lg:border-b-0">
         <h2 className="font-mono text-base font-semibold text-sc-fg-primary">
           {href ? (
             <Link
               href={href}
-              className="-my-2 inline-flex min-h-11 max-w-full items-center gap-2 rounded hover:text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:my-0 sm:min-h-6"
+              className="-my-2 inline-flex min-h-11 max-w-full items-center gap-2 rounded hover:text-sc-cyan hover:underline sm:my-0 sm:min-h-6"
             >
               <SafeText text={brief.subject} />
               <LinkIcon className="size-4 shrink-0 text-sc-cyan" aria-hidden="true" />
@@ -121,7 +121,7 @@ export function SubjectBrief({ brief, href }: { brief: ContinuityBrief; href?: s
         ))}
       </header>
       {brief.reasons.length > 0 ? (
-        <ul aria-label="Reasons" className="min-w-0 divide-y divide-sc-fg-subtle/15 p-4 sm:p-5">
+        <ul aria-label="Reasons" className="min-w-0 divide-y-4 divide-sc-bg-dark p-4 sm:p-5">
           {[...open, ...settled].map(reason => (
             <Reason key={reason.reason_id} reason={reason} />
           ))}

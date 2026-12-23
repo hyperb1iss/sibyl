@@ -16,9 +16,9 @@ export function StatsOverlay({
   const showingAll = displayedNodes >= totalNodes;
 
   return (
-    <div className="bg-sc-bg-elevated rounded-lg px-3 py-2 border border-sc-fg-subtle/20 flex items-center gap-4 text-xs shadow-card">
+    <div className="bg-sc-bg-elevated rounded-lg px-3 py-2 flex items-center gap-4 text-xs">
       <div className="flex items-center gap-1.5">
-        <span className="text-sc-purple font-bold">{totalNodes.toLocaleString()}</span>
+        <span className="text-sc-violet font-bold">{totalNodes.toLocaleString()}</span>
         <span className="text-sc-fg-subtle">nodes</span>
         {!showingAll && (
           <span className="text-sc-fg-subtle/60">({displayedNodes.toLocaleString()})</span>

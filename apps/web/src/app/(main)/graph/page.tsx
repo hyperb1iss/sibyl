@@ -75,7 +75,7 @@ function GraphPageContent() {
     >
       <div className="flex-1 flex gap-4 min-h-0 mt-0 md:mt-4">
         <div
-          className="@container flex-1 relative md:rounded-xl md:border border-sc-fg-subtle/20 overflow-hidden"
+          className="@container flex-1 relative md:rounded-xl md:border overflow-hidden"
           style={{ backgroundColor: colors.bg }}
           suppressHydrationWarning
         >
@@ -147,18 +147,9 @@ function GraphPageContent() {
           )}
 
           <div className="absolute bottom-4 right-4 z-10 text-xs text-sc-fg-subtle/50 hidden md:@2xl:block">
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              scroll
-            </kbd>{' '}
-            zoom ·{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              drag
-            </kbd>{' '}
-            pan ·{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
-              click
-            </kbd>{' '}
-            select
+            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight">scroll</kbd> zoom ·{' '}
+            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight">drag</kbd> pan ·{' '}
+            <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight">click</kbd> select
           </div>
         </div>
 

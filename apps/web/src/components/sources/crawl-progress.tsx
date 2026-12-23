@@ -46,12 +46,12 @@ interface CrawlProgressProps {
 }
 
 const STATUS_CONFIG = {
-  starting: { label: 'Starting', color: 'text-sc-yellow', bg: 'bg-sc-yellow/10' },
-  discovering: { label: 'Discovering', color: 'text-sc-cyan', bg: 'bg-sc-cyan/10' },
-  crawling: { label: 'Crawling', color: 'text-sc-purple', bg: 'bg-sc-purple/10' },
-  processing: { label: 'Processing', color: 'text-sc-coral', bg: 'bg-sc-coral/10' },
-  completed: { label: 'Completed', color: 'text-sc-green', bg: 'bg-sc-green/10' },
-  error: { label: 'Error', color: 'text-sc-red', bg: 'bg-sc-red/10' },
+  starting: { label: 'Starting', color: 'text-sc-yellow', bg: 'bg-sc-bg-highlight' },
+  discovering: { label: 'Discovering', color: 'text-sc-cyan', bg: 'bg-sc-bg-highlight' },
+  crawling: { label: 'Crawling', color: 'text-sc-violet', bg: 'bg-sc-bg-highlight' },
+  processing: { label: 'Processing', color: 'text-sc-coral', bg: 'bg-sc-bg-highlight' },
+  completed: { label: 'Completed', color: 'text-sc-green', bg: 'bg-sc-bg-highlight' },
+  error: { label: 'Error', color: 'text-sc-red', bg: 'bg-sc-bg-highlight' },
   stopped: { label: 'Stopped', color: 'text-sc-fg-muted', bg: 'bg-sc-fg-subtle/10' },
 };
 
@@ -78,12 +78,8 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, x: 100, scale: 0.95 }}
       transition={{ duration: 0.2 }}
-      className={`relative bg-sc-bg-base border rounded-xl overflow-hidden ${
-        isActive
-          ? 'border-sc-purple/40'
-          : isFinished
-            ? 'border-sc-fg-subtle/20'
-            : 'border-sc-fg-subtle/20'
+      className={`relative bg-sc-bg-base rounded-xl overflow-hidden ${
+        isActive ? '' : isFinished ? '' : ''
       }`}
     >
       {/* Progress bar */}
@@ -93,7 +89,7 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
             initial={{ width: 0 }}
             animate={{ width: `${operation.progress}%` }}
             transition={{ duration: 0.3 }}
-            className="h-full bg-gradient-to-r from-sc-purple to-sc-cyan"
+            className="h-full bg-fill-violet text-fill-ink"
           />
         </div>
       )}
@@ -135,7 +131,7 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
               <button
                 type="button"
                 onClick={() => onStop(operation.id)}
-                className="p-1.5 text-sc-fg-muted hover:text-sc-red hover:bg-sc-red/10 rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="p-1.5 text-sc-fg-muted hover:text-sc-red hover:bg-sc-bg-surface rounded-lg transition-colors duration-200"
                 title="Stop crawl"
                 aria-label={`Stop crawl for ${operation.sourceName}`}
               >
@@ -146,7 +142,7 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
               <button
                 type="button"
                 onClick={() => onDismiss(operation.id)}
-                className="p-1.5 text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="p-1.5 text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-lg transition-colors duration-200"
                 title="Dismiss"
                 aria-label={`Dismiss ${operation.sourceName}`}
               >
@@ -160,11 +156,11 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
         <div className="grid grid-cols-3 gap-3 mb-3">
           <div className="text-center p-2 bg-sc-bg-dark rounded-lg">
             <p className="text-lg font-bold text-sc-cyan">{operation.pagesProcessed}</p>
-            <p className="text-[10px] text-sc-fg-subtle uppercase tracking-wide">Pages</p>
+            <p className="text-xs text-sc-fg-subtle">Pages</p>
           </div>
           <div className="text-center p-2 bg-sc-bg-dark rounded-lg">
             <p className="text-lg font-bold text-sc-green">{operation.documentsCreated}</p>
-            <p className="text-[10px] text-sc-fg-subtle uppercase tracking-wide">Docs</p>
+            <p className="text-xs text-sc-fg-subtle">Docs</p>
           </div>
           <div className="text-center p-2 bg-sc-bg-dark rounded-lg">
             <p
@@ -172,35 +168,33 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
             >
               {operation.errorsCount}
             </p>
-            <p className="text-[10px] text-sc-fg-subtle uppercase tracking-wide">Errors</p>
+            <p className="text-xs text-sc-fg-subtle">Errors</p>
           </div>
         </div>
 
         {/* Current URL */}
         {isActive && operation.currentUrl && (
           <div className="mb-3 p-2 bg-sc-bg-dark rounded-lg">
-            <p className="text-[10px] text-sc-fg-subtle uppercase tracking-wide mb-1">
-              Currently Processing
-            </p>
+            <p className="text-xs text-sc-fg-subtle mb-1">Currently Processing</p>
             <p className="text-xs text-sc-cyan font-mono truncate">{operation.currentUrl}</p>
           </div>
         )}
 
         {/* Error Message */}
         {operation.status === 'error' && operation.error && (
-          <div className="mb-3 p-2 bg-sc-red/10 border border-sc-red/20 rounded-lg">
+          <div className="mb-3 p-2 bg-sc-bg-highlight rounded-lg">
             <p className="text-xs text-sc-red">{operation.error}</p>
           </div>
         )}
 
         {/* Discovered URLs Expandable */}
         {operation.discoveredUrls && operation.discoveredUrls.length > 0 && (
-          <div className="border-t border-sc-fg-subtle/10 pt-2">
+          <div className="border-t-4 border-sc-bg-dark pt-2">
             <button
               type="button"
               onClick={() => setIsExpanded(!isExpanded)}
               aria-expanded={isExpanded}
-              className="w-full flex items-center justify-between text-xs text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="w-full flex items-center justify-between text-xs text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded"
             >
               <span>{operation.discoveredUrls.length} discovered URLs</span>
               {isExpanded ? (
@@ -236,7 +230,7 @@ const CrawlOperationCard = memo(function CrawlOperationCard({
           <button
             type="button"
             onClick={() => onViewSource(operation.sourceId)}
-            className="w-full mt-2 px-3 py-2 text-sm text-sc-fg-muted hover:text-sc-purple hover:bg-sc-purple/10 rounded-lg transition-colors duration-200 flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="w-full mt-2 px-3 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface rounded-lg transition-colors duration-200 flex items-center justify-center gap-2"
           >
             <Globe width={14} height={14} />
             View Source
@@ -265,14 +259,14 @@ export const CrawlProgressPanel = memo(function CrawlProgressPanel({
   if (operations.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 w-80 max-h-[60vh] flex flex-col bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-card-elevated overflow-hidden">
+    <div className="fixed bottom-4 right-4 z-40 w-80 max-h-[60vh] flex flex-col bg-sc-bg-elevated rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-sc-fg-subtle/10 bg-sc-bg-base">
+      <div className="flex items-center justify-between px-4 py-3 border-b-4 border-sc-bg-dark bg-sc-bg-base">
         <div className="flex items-center gap-2">
           {activeOperations.length > 0 && (
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sc-purple opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-sc-purple" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sc-violet opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-sc-violet" />
             </span>
           )}
           <h3 className="text-sm font-semibold text-sc-fg-primary">Crawl Operations</h3>
@@ -285,7 +279,7 @@ export const CrawlProgressPanel = memo(function CrawlProgressPanel({
           onClick={() => setIsCollapsed(!isCollapsed)}
           aria-label={isCollapsed ? 'Expand crawl operations' : 'Collapse crawl operations'}
           aria-expanded={!isCollapsed}
-          className="p-1 text-sc-fg-muted hover:text-sc-fg-primary rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+          className="p-1 text-sc-fg-muted hover:text-sc-fg-primary rounded-lg transition-colors duration-200"
         >
           {isCollapsed ? (
             <ChevronUp width={16} height={16} />
@@ -308,8 +302,8 @@ export const CrawlProgressPanel = memo(function CrawlProgressPanel({
               {/* Active Operations */}
               {activeOperations.length > 0 && (
                 <div className="space-y-2">
-                  <h4 className="text-xs text-sc-fg-subtle uppercase tracking-wide flex items-center gap-2">
-                    <Loader2 width={12} height={12} className="animate-spin text-sc-purple" />
+                  <h4 className="text-xs text-sc-fg-subtle flex items-center gap-2">
+                    <Loader2 width={12} height={12} className="animate-spin text-sc-violet" />
                     Active ({activeOperations.length})
                   </h4>
                   <AnimatePresence mode="popLayout">
@@ -328,7 +322,7 @@ export const CrawlProgressPanel = memo(function CrawlProgressPanel({
               {/* Finished Operations */}
               {finishedOperations.length > 0 && (
                 <div className="space-y-2">
-                  <h4 className="text-xs text-sc-fg-subtle uppercase tracking-wide flex items-center gap-2">
+                  <h4 className="text-xs text-sc-fg-subtle flex items-center gap-2">
                     <FileText width={12} height={12} />
                     Recent ({finishedOperations.length})
                   </h4>

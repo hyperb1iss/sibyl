@@ -82,7 +82,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="absolute inset-0 bg-sc-bg-dark/95 backdrop-blur-sm"
+        className="absolute inset-0 bg-sc-bg-dark/95"
       />
 
       {/* Modal */}
@@ -93,10 +93,10 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
         transition={{ type: 'spring', duration: 0.5 }}
         className="relative w-full max-w-2xl mx-4 max-h-dvh overflow-y-auto"
       >
-        <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
+        <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
           {/* Progress indicator */}
           {step !== 'complete' && (
-            <div className="px-6 pt-5 pb-3 border-b border-sc-fg-subtle/10">
+            <div className="px-6 pt-5 pb-3 border-b-4 border-sc-bg-dark">
               <div className="flex items-center justify-between">
                 <div className="flex gap-2">
                   {steps.map((s, i) => (
@@ -104,9 +104,9 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                       key={s}
                       className={`w-2 h-2 rounded-full transition-colors ${
                         s === step
-                          ? 'bg-sc-purple'
+                          ? 'bg-sc-violet'
                           : i < stepIndex
-                            ? 'bg-sc-purple/60'
+                            ? 'bg-sc-bg-highlight'
                             : 'bg-sc-fg-subtle/30'
                       }`}
                     />
@@ -138,7 +138,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                   <button
                     type="button"
                     onClick={goNext}
-                    className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
                   >
                     Set up models later
                   </button>

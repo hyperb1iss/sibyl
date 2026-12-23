@@ -42,7 +42,7 @@ const TIMEZONE_OPTIONS = [
 function ProfileSkeleton() {
   return (
     <div className="space-y-6 animate-pulse">
-      <div className="bg-sc-bg-elevated shadow-card rounded-xl border border-sc-fg-subtle/10 p-8">
+      <div className="bg-sc-bg-elevated rounded-xl p-8">
         <div className="flex items-start gap-8">
           <div className="w-28 h-28 rounded-full bg-sc-bg-highlight" />
           <div className="flex-1 space-y-4">
@@ -117,7 +117,7 @@ function AvatarUploadModal({
     <Dialog open={isOpen} onOpenChange={open => !open && onClose()}>
       <DialogContent size="md" className="p-0 overflow-hidden">
         {/* Header */}
-        <DialogHeader className="mb-0 px-6 py-4 border-b border-sc-fg-subtle/10">
+        <DialogHeader className="mb-0 px-6 py-4 border-b-4 border-sc-bg-dark">
           <DialogTitle>Update Avatar</DialogTitle>
         </DialogHeader>
 
@@ -126,9 +126,9 @@ function AvatarUploadModal({
           <button
             type="button"
             onClick={() => setMode('url')}
-            className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated ${
+            className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors duration-200 ${
               mode === 'url'
-                ? 'bg-sc-purple text-sc-on-accent shadow-glow-purple'
+                ? 'bg-fill-magenta text-fill-ink'
                 : 'text-sc-fg-muted hover:text-sc-fg-primary'
             }`}
           >
@@ -138,9 +138,9 @@ function AvatarUploadModal({
           <button
             type="button"
             onClick={() => setMode('upload')}
-            className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated ${
+            className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors duration-200 ${
               mode === 'upload'
-                ? 'bg-sc-purple text-sc-on-accent shadow-glow-purple'
+                ? 'bg-fill-magenta text-fill-ink'
                 : 'text-sc-fg-muted hover:text-sc-fg-primary'
             }`}
           >
@@ -166,7 +166,7 @@ function AvatarUploadModal({
                     setPreviewUrl(null);
                   }}
                   placeholder="https://example.com/avatar.jpg"
-                  className="w-full px-4 py-3 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="w-full px-4 py-3 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                 />
               </div>
               <p className="text-xs text-sc-fg-subtle">
@@ -175,10 +175,8 @@ function AvatarUploadModal({
             </div>
           ) : (
             <div
-              className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-all ${
-                dragActive
-                  ? 'border-sc-purple bg-sc-purple/10'
-                  : 'border-sc-fg-subtle/30 hover:border-sc-fg-subtle/50'
+              className={`relative border-2 rounded-xl p-8 text-center transition-all ${
+                dragActive ? 'border-sc-purple bg-sc-bg-highlight' : 'hover:bg-sc-bg-surface'
               }`}
               onDragOver={e => {
                 e.preventDefault();
@@ -203,7 +201,7 @@ function AvatarUploadModal({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="rounded font-medium text-sc-purple transition-colors duration-200 hover:text-sc-purple/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="rounded font-medium text-sc-violet transition-colors duration-200 hover:text-sc-fg-primary"
                 >
                   browse
                 </button>
@@ -218,7 +216,7 @@ function AvatarUploadModal({
               <img
                 src={previewUrl || urlInput}
                 alt="Preview"
-                className="w-16 h-16 rounded-full object-cover border-2 border-sc-purple/30"
+                className="w-16 h-16 rounded-full object-cover border-2 border-sc-purple"
                 onError={e => {
                   (e.target as HTMLImageElement).style.display = 'none';
                 }}
@@ -234,7 +232,7 @@ function AvatarUploadModal({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="mt-0 px-6 py-4 border-t border-sc-fg-subtle/10 bg-sc-bg-highlight/50">
+        <DialogFooter className="mt-0 px-6 py-4 border-t-4 border-sc-bg-dark bg-sc-bg-highlight">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -292,7 +290,7 @@ export default function ProfilePage() {
 
   if (error || !profile) {
     return (
-      <div className="bg-sc-bg-elevated shadow-card rounded-xl border border-sc-red/20 p-8">
+      <div className="bg-sc-bg-elevated rounded-xl p-8">
         <p className="text-sc-red">Failed to load profile. Please try again.</p>
       </div>
     );
@@ -304,9 +302,9 @@ export default function ProfilePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       {/* Hero Card - Avatar & Name */}
-      <div className="bg-gradient-to-br from-sc-bg-elevated to-sc-bg-highlight shadow-card rounded-xl border border-sc-fg-subtle/10 p-8 relative overflow-hidden">
+      <div className="bg-sc-bg-elevated rounded-xl p-8 relative overflow-hidden">
         {/* Decorative gradient orb */}
-        <div className="absolute -top-20 -right-20 w-40 h-40 bg-sc-purple/20 rounded-full blur-3xl" />
+        <div className="absolute -top-20 -right-20 w-40 h-40 bg-sc-bg-highlight rounded-full blur-3xl" />
 
         <div className="relative flex items-start gap-6 sm:gap-8">
           {/* Avatar with edit overlay */}
@@ -314,22 +312,22 @@ export default function ProfilePage() {
             type="button"
             onClick={() => setShowAvatarModal(true)}
             aria-label="Change avatar"
-            className="relative group shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="relative group shrink-0 rounded-full"
           >
             {profile.avatar_url ? (
               <img
                 src={profile.avatar_url}
                 alt={profile.name || 'Avatar'}
-                className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover border-4 border-sc-purple/30 shadow-xl shadow-sc-purple/10 group-hover:border-sc-purple/50 transition-all"
+                className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover border-4 border-sc-purple transition-all"
               />
             ) : (
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-sc-bg-elevated border-4 border-sc-fg-subtle/20 flex items-center justify-center group-hover:border-sc-purple/30 transition-all">
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-sc-bg-elevated border-4 border-sc-bg-surface flex items-center justify-center transition-all">
                 <User width={40} height={40} className="text-sc-fg-muted" />
               </div>
             )}
             {/* Edit overlay */}
             <div className="absolute inset-0 flex items-center justify-center bg-sc-bg-dark/60 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-              <EditPencil width={24} height={24} className="text-sc-on-accent" />
+              <EditPencil width={24} height={24} className="text-fill-ink" />
             </div>
           </button>
 
@@ -346,7 +344,7 @@ export default function ProfilePage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-sc-fg-muted">{profile.email || 'No email set'}</span>
               {profile.email_verified_at && (
-                <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 bg-sc-green/10 text-sc-green rounded-full">
+                <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 bg-fill-green text-fill-ink">
                   <Check width={12} height={12} />
                   Verified
                 </span>
@@ -357,8 +355,8 @@ export default function ProfilePage() {
       </div>
 
       {/* Bio */}
-      <div className="bg-sc-bg-elevated shadow-card rounded-xl border border-sc-fg-subtle/10 p-6">
-        <h3 className="text-sm font-medium text-sc-fg-muted uppercase tracking-wider mb-3">Bio</h3>
+      <div className="bg-sc-bg-elevated rounded-xl p-6">
+        <h3 className="text-sm font-medium text-sc-fg-muted mb-3">Bio</h3>
         <EditableText
           value={profile.bio || ''}
           onSave={async bio => {
@@ -372,10 +370,8 @@ export default function ProfilePage() {
       </div>
 
       {/* Timezone */}
-      <div className="bg-sc-bg-elevated shadow-card rounded-xl border border-sc-fg-subtle/10 p-6">
-        <h3 className="text-sm font-medium text-sc-fg-muted uppercase tracking-wider mb-3">
-          Timezone
-        </h3>
+      <div className="bg-sc-bg-elevated rounded-xl p-6">
+        <h3 className="text-sm font-medium text-sc-fg-muted mb-3">Timezone</h3>
         <Select
           value={profile.timezone || ''}
           onValueChange={async value => {
@@ -399,14 +395,12 @@ export default function ProfilePage() {
       </div>
 
       {/* Account Stats */}
-      <div className="bg-sc-bg-elevated shadow-card rounded-xl border border-sc-fg-subtle/10 p-6">
-        <h3 className="text-sm font-medium text-sc-fg-muted uppercase tracking-wider mb-4">
-          Account
-        </h3>
+      <div className="bg-sc-bg-elevated rounded-xl p-6">
+        <h3 className="text-sm font-medium text-sc-fg-muted mb-4">Account</h3>
         <div className="grid sm:grid-cols-2 gap-4">
-          <div className="flex items-center gap-3 p-4 bg-sc-bg-highlight/50 rounded-lg">
-            <div className="w-10 h-10 rounded-lg bg-sc-purple/10 flex items-center justify-center">
-              <Calendar width={20} height={20} className="text-sc-purple" />
+          <div className="flex items-center gap-3 p-4 bg-sc-bg-highlight rounded-lg">
+            <div className="w-10 h-10 rounded-lg bg-sc-bg-highlight flex items-center justify-center">
+              <Calendar width={20} height={20} className="text-sc-violet" />
             </div>
             <div>
               <p className="text-sm text-sc-fg-muted">Member since</p>
@@ -419,8 +413,8 @@ export default function ProfilePage() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-3 p-4 bg-sc-bg-highlight/50 rounded-lg">
-            <div className="w-10 h-10 rounded-lg bg-sc-cyan/10 flex items-center justify-center">
+          <div className="flex items-center gap-3 p-4 bg-sc-bg-highlight rounded-lg">
+            <div className="w-10 h-10 rounded-lg bg-sc-bg-highlight flex items-center justify-center">
               <User width={20} height={20} className="text-sc-cyan" />
             </div>
             <div>
@@ -431,7 +425,7 @@ export default function ProfilePage() {
             </div>
           </div>
         </div>
-        <div className="mt-4 pt-4 border-t border-sc-fg-subtle/10">
+        <div className="mt-4 pt-4 border-t-4 border-sc-bg-dark">
           <div className="flex justify-between items-center gap-3 text-sm">
             <span className="text-sc-fg-muted">User ID</span>
             <button
@@ -441,7 +435,7 @@ export default function ProfilePage() {
                 toast.success('User ID copied to clipboard');
               }}
               aria-label="Copy user ID"
-              className="group inline-flex min-w-0 items-center gap-2 rounded-lg bg-sc-bg-highlight px-2 py-1 transition-colors duration-200 hover:bg-sc-bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="group inline-flex min-w-0 items-center gap-2 rounded-lg bg-sc-bg-highlight px-2 py-1 transition-colors duration-200 hover:bg-sc-bg-surface"
             >
               <code className="truncate font-mono text-xs text-sc-fg-muted">{profile.id}</code>
               <Copy

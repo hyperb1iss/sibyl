@@ -301,10 +301,10 @@ export function EntitiesContent({
                 onClick={() => setTypeMenuOpen(open => !open)}
                 aria-expanded={typeMenuOpen}
                 aria-label="Filter by entity type"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg transition-colors duration-200 ${
                   typeFilter
-                    ? 'bg-sc-purple/10 text-sc-purple border-sc-purple/30'
-                    : 'text-sc-fg-muted border-sc-fg-subtle/20 hover:text-sc-fg-primary hover:border-sc-fg-subtle/40'
+                    ? 'bg-fill-magenta text-fill-ink'
+                    : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
                 }`}
               >
                 <span>Type</span>
@@ -317,8 +317,8 @@ export function EntitiesContent({
               </button>
 
               {typeMenuOpen && (
-                <div className="absolute top-full left-0 mt-1.5 w-72 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-card-elevated z-50 overflow-hidden animate-fade-in">
-                  <div className="p-2 border-b border-sc-fg-subtle/10">
+                <div className="absolute top-full left-0 mt-1.5 w-72 bg-sc-bg-elevated rounded-xl z-50 overflow-hidden animate-fade-in">
+                  <div className="p-2 border-b-4 border-sc-bg-dark">
                     <div className="relative">
                       <Search
                         width={14}
@@ -333,7 +333,7 @@ export function EntitiesContent({
                         aria-label="Search entity types"
                         // biome-ignore lint/a11y/noAutofocus: focus the search when the menu opens
                         autoFocus
-                        className="w-full pl-7 pr-2 py-1.5 text-xs bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-subtle focus-visible:outline-none focus-visible:border-sc-cyan focus-visible:ring-2 focus-visible:ring-sc-cyan/20"
+                        className="w-full pl-7 pr-2 py-1.5 text-xs bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-subtle"
                       />
                     </div>
                   </div>

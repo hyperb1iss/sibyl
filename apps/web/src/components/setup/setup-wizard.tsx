@@ -94,10 +94,10 @@ export function SetupWizard({ initialStatus, onComplete }: SetupWizardProps) {
 
   return (
     <div className="w-full max-w-2xl">
-      <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-card-elevated overflow-hidden">
+      <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
         {/* Progress indicator */}
         {!isLastStep && (
-          <div className="px-6 pt-5 pb-3 border-b border-sc-fg-subtle/10">
+          <div className="px-6 pt-5 pb-3 border-b-4 border-sc-bg-dark">
             <div className="flex items-center justify-between">
               <div className="flex gap-2">
                 {steps.slice(0, -1).map((s, i) => (
@@ -105,9 +105,9 @@ export function SetupWizard({ initialStatus, onComplete }: SetupWizardProps) {
                     key={s}
                     className={`w-2 h-2 rounded-full transition-colors duration-200 ${
                       s === step
-                        ? 'bg-sc-purple'
+                        ? 'bg-sc-violet'
                         : i < currentIndex
-                          ? 'bg-sc-purple/60'
+                          ? 'bg-sc-bg-highlight'
                           : 'bg-sc-fg-subtle/30'
                     }`}
                   />

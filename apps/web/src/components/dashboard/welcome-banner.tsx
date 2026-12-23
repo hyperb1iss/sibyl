@@ -56,16 +56,16 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
     mounted && setupStatus !== undefined && (modelsReady || me?.user.is_admin === true);
 
   return (
-    <div className="relative bg-gradient-to-r from-sc-purple/10 via-sc-cyan/5 to-sc-coral/10 border border-sc-purple/20 rounded-xl sm:rounded-xl p-4 sm:p-6 mb-4 sm:mb-6 animate-fade-in overflow-hidden">
+    <div className="relative bg-sc-bg-elevated rounded-xl sm:rounded-xl p-4 sm:p-6 mb-4 sm:mb-6 animate-fade-in overflow-hidden">
       {/* Background glow effect */}
-      <div className="absolute -top-20 -right-20 w-40 h-40 bg-sc-purple/10 rounded-full blur-3xl" />
-      <div className="absolute -bottom-10 -left-10 w-32 h-32 bg-sc-cyan/10 rounded-full blur-2xl" />
+      <div className="absolute -top-20 -right-20 w-40 h-40 bg-sc-bg-highlight rounded-full blur-3xl" />
+      <div className="absolute -bottom-10 -left-10 w-32 h-32 bg-sc-bg-highlight rounded-full blur-2xl" />
 
       {/* Dismiss button */}
       <button
         type="button"
         onClick={handleDismiss}
-        className="absolute top-3 right-3 p-1.5 rounded-lg text-sc-fg-subtle hover:text-sc-fg-primary hover:bg-sc-bg-highlight/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+        className="absolute top-3 right-3 p-1.5 rounded-lg text-sc-fg-subtle hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
         aria-label="Dismiss welcome banner"
       >
         <Xmark width={16} height={16} />
@@ -74,8 +74,8 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
       <div className="relative">
         {/* Header */}
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-sc-purple via-sc-magenta to-sc-coral flex items-center justify-center shadow-glow-purple">
-            <Network width={20} height={20} className="text-sc-on-accent sm:w-6 sm:h-6" />
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-fill-violet text-fill-ink flex items-center justify-center">
+            <Network width={20} height={20} className="text-fill-ink sm:w-6 sm:h-6" />
           </div>
           <div>
             <h2 className="text-lg sm:text-xl font-bold text-sc-fg-primary">
@@ -105,7 +105,7 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
                   setShowConnectModal(true);
                   markConnectedAgent();
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sc-purple/10 border border-sc-purple/20 text-xs font-medium text-sc-purple hover:bg-sc-purple/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-fill-magenta text-xs font-medium text-fill-ink transition-colors duration-200"
               >
                 {checklist.connected_agent ? (
                   <>
@@ -133,7 +133,7 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
               <Link
                 href="/sources"
                 onClick={() => markAddedSource()}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sc-cyan/10 border border-sc-cyan/20 text-xs font-medium text-sc-cyan hover:bg-sc-cyan/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-fill-cyan text-xs font-medium text-fill-ink transition-colors duration-200"
               >
                 {checklist.added_source ? (
                   <>
@@ -161,7 +161,7 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
               <Link
                 href="/search"
                 onClick={() => markTriedSearch()}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sc-coral/10 border border-sc-coral/20 text-xs font-medium text-sc-coral hover:bg-sc-coral/20 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-fill-coral text-xs font-medium text-fill-ink transition-colors duration-200"
               >
                 {checklist.tried_search ? (
                   <>
@@ -184,7 +184,7 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
           {showModels && (
             <div className="flex items-center gap-1.5">
               <div
-                className={`w-2 h-2 rounded-full ${modelsReady ? 'bg-sc-green shadow-[0_0_6px_color-mix(in_oklch,var(--sc-green)_60%,transparent)]' : 'bg-sc-fg-subtle'}`}
+                className={`w-2 h-2 rounded-full ${modelsReady ? 'bg-sc-green' : 'bg-sc-fg-subtle'}`}
               />
               <span className="text-sc-fg-muted">
                 {modelsReady ? 'Models ready' : 'Models need setup'}
@@ -193,7 +193,7 @@ export function WelcomeBanner({ totalEntities, onDismiss }: WelcomeBannerProps) 
           )}
           <Link
             href="/graph"
-            className="flex items-center gap-1.5 rounded text-sc-purple hover:text-sc-purple/80 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="flex items-center gap-1.5 rounded text-sc-violet hover:text-sc-fg-primary transition-colors duration-200"
           >
             <Network width={12} height={12} />
             <span>View Graph</span>
@@ -225,17 +225,17 @@ function ChecklistStep({
   action: React.ReactNode;
 }) {
   const colorClasses = {
-    purple: 'bg-sc-purple/20 text-sc-purple',
-    cyan: 'bg-sc-cyan/20 text-sc-cyan',
-    coral: 'bg-sc-coral/20 text-sc-coral',
+    purple: 'bg-fill-magenta text-fill-ink',
+    cyan: 'bg-fill-cyan text-fill-ink',
+    coral: 'bg-fill-coral text-fill-ink',
   };
 
   return (
-    <div className="bg-sc-bg-base/60 backdrop-blur-sm rounded-lg p-3 sm:p-4 border border-sc-fg-subtle/10">
+    <div className="bg-sc-bg-base/60 rounded-lg p-3 sm:p-4">
       <div className="flex items-center gap-2 mb-2">
         <div
           className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-            isComplete ? 'bg-sc-green/20 text-sc-green' : colorClasses[color]
+            isComplete ? 'bg-fill-green text-fill-ink' : colorClasses[color]
           }`}
         >
           {isComplete ? <Check width={14} height={14} /> : step}

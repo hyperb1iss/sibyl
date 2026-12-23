@@ -313,10 +313,10 @@ export function ProjectsContent({
                     onClick={() => setShowArchived(!showArchived)}
                     aria-label={showArchived ? 'Hide archived projects' : 'Show archived projects'}
                     aria-pressed={showArchived}
-                    className={`p-1.5 rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`p-1.5 rounded-lg transition-colors duration-200 ${
                       showArchived
-                        ? 'bg-sc-yellow/20 text-sc-yellow'
-                        : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight/50'
+                        ? 'bg-fill-yellow text-fill-ink'
+                        : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
                     }`}
                   >
                     <Archive width={14} height={14} />
@@ -331,7 +331,7 @@ export function ProjectsContent({
                     aria-label="Sort projects"
                     aria-haspopup="listbox"
                     aria-expanded={isSortOpen}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-xs text-sc-fg-muted hover:text-sc-fg-primary hover:border-sc-fg-subtle/40 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 bg-sc-bg-elevated rounded-lg text-xs text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 hover:bg-sc-bg-surface"
                   >
                     {PROJECT_SORT_OPTIONS.find(o => o.value === sortBy)?.icon}
                     <span>
@@ -353,7 +353,7 @@ export function ProjectsContent({
                       />
                       <div
                         role="listbox"
-                        className="absolute right-0 top-full mt-1 z-20 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-card-elevated py-1 min-w-[160px]"
+                        className="absolute right-0 top-full mt-1 z-20 bg-sc-bg-elevated rounded-lg py-1 min-w-[160px]"
                       >
                         {PROJECT_SORT_OPTIONS.map(option => (
                           <button
@@ -365,10 +365,10 @@ export function ProjectsContent({
                               setSortBy(option.value);
                               setIsSortOpen(false);
                             }}
-                            className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+                            className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors duration-200 ${
                               sortBy === option.value
-                                ? 'text-sc-purple bg-sc-purple/10'
-                                : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight'
+                                ? 'text-fill-ink bg-fill-magenta'
+                                : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
                             }`}
                           >
                             {option.icon}
@@ -469,22 +469,22 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
   const isBlocked = (stats?.blocked ?? 0) > 0 || (stats?.critical ?? 0) > 0;
   const isComplete = stats != null && stats.total > 0 && progress >= 80;
   const accent = isBlocked
-    ? { bar: 'bg-sc-red', border: 'hover:border-sc-red/40', title: 'group-hover:text-sc-red' }
+    ? { bar: 'bg-sc-red', border: 'hover:bg-sc-bg-surface', title: 'group-hover:text-sc-red' }
     : isComplete
       ? {
           bar: 'bg-sc-green',
-          border: 'hover:border-sc-green/40',
+          border: 'hover:bg-sc-bg-surface',
           title: 'group-hover:text-sc-green',
         }
       : hasActive
         ? {
-            bar: 'bg-sc-purple',
-            border: 'hover:border-sc-purple/40',
-            title: 'group-hover:text-sc-purple',
+            bar: 'bg-sc-violet',
+            border: 'hover:bg-sc-bg-surface',
+            title: 'group-hover:text-sc-fg-primary',
           }
         : {
             bar: 'bg-sc-cyan',
-            border: 'hover:border-sc-cyan/40',
+            border: 'hover:bg-sc-bg-surface',
             title: 'group-hover:text-sc-cyan',
           };
 
@@ -495,13 +495,12 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
       aria-label={`Open project ${project.name}`}
       className={`
         w-full text-left p-4 rounded-xl transition-all duration-200
-        border group relative overflow-hidden
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
+        group relative overflow-hidden
         ${
           isArchived
-            ? 'bg-sc-bg-base/50 border-sc-fg-subtle/10 opacity-75'
+            ? 'bg-sc-bg-base/50 opacity-75'
             : isSelected
-              ? 'bg-gradient-to-br from-sc-purple/15 via-sc-bg-base to-sc-bg-base border-sc-purple/50 shadow-glow-purple'
+              ? 'bg-sc-bg-elevated'
               : `bg-sc-bg-base border-sc-fg-subtle/30 shadow-card ${accent.border} hover:shadow-card-hover hover:bg-sc-bg-highlight/30`
         }
       `}
@@ -511,7 +510,7 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
         <div className={`absolute left-0 top-0 bottom-0 w-1 ${accent.bar}`} />
       )}
       {/* Archived indicator bar */}
-      {isArchived && <div className="absolute left-0 top-0 bottom-0 w-1 bg-sc-yellow/50" />}
+      {isArchived && <div className="absolute left-0 top-0 bottom-0 w-1 bg-sc-bg-highlight" />}
 
       {/* Header with name and badges */}
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -520,7 +519,7 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
             isArchived
               ? 'text-sc-fg-muted'
               : isSelected
-                ? 'text-sc-purple'
+                ? 'text-sc-violet'
                 : `text-sc-fg-primary ${accent.title}`
           }`}
         >
@@ -530,18 +529,18 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
         {/* Status badges */}
         <div className="flex items-center gap-1 shrink-0">
           {isArchived && (
-            <span className="flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-sc-yellow/20 text-sc-yellow">
+            <span className="flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded bg-fill-yellow text-fill-ink">
               <Archive width={10} height={10} />
             </span>
           )}
           {!isArchived && (stats?.blocked ?? 0) > 0 && (
-            <span className="flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-sc-yellow/20 text-sc-yellow">
+            <span className="flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded bg-fill-yellow text-fill-ink">
               <Pause width={10} height={10} />
               {stats?.blocked}
             </span>
           )}
           {!isArchived && (stats?.critical ?? 0) > 0 && (
-            <span className="flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-sc-red/20 text-sc-red">
+            <span className="flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded bg-fill-red text-fill-ink">
               <Zap width={10} height={10} />
               {stats?.critical}
             </span>
@@ -568,14 +567,14 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
           </div>
 
           {/* Stats row */}
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-sc-fg-muted">
               <span className="flex items-center gap-1">
                 <CheckCircle2 width={10} height={10} className="text-sc-green" />
                 {stats.done}/{stats.total}
               </span>
               {stats.doing > 0 && (
-                <span className="flex items-center gap-1 text-sc-purple">
+                <span className="flex items-center gap-1 text-sc-violet">
                   <Clock width={10} height={10} />
                   {stats.doing} active
                 </span>
@@ -600,7 +599,7 @@ function ProjectCard({ project, stats, isSelected, onClick }: ProjectCardProps) 
 
 function ProjectCardSkeleton() {
   return (
-    <div className="p-4 rounded-xl bg-sc-bg-base border border-sc-fg-subtle/30 shadow-card animate-pulse">
+    <div className="p-4 rounded-xl bg-sc-bg-base animate-pulse">
       <div className="h-5 w-3/4 bg-sc-bg-elevated rounded mb-2" />
       <div className="h-3 w-full bg-sc-bg-elevated rounded mb-3" />
       <div className="h-1.5 w-full bg-sc-bg-elevated rounded mb-2" />
@@ -802,7 +801,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
               href={repoUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="p-2 bg-sc-bg-elevated hover:bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="p-2 bg-sc-bg-elevated hover:bg-sc-bg-surface rounded-lg text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200"
               title="View Repository"
               aria-label="View repository"
             >
@@ -811,7 +810,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
           )}
           <Link
             href={withProjectsContext('/tasks', project.id)}
-            className="px-3 py-2 bg-sc-bg-elevated hover:bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 flex items-center gap-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="px-3 py-2 bg-sc-bg-elevated hover:bg-sc-bg-surface rounded-lg text-sc-fg-muted hover:text-sc-cyan transition-colors duration-200 flex items-center gap-1.5 text-sm"
           >
             <FolderKanban width={14} height={14} />
             <span>Tasks</span>
@@ -821,10 +820,10 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
               type="button"
               onClick={handleArchiveToggle}
               aria-label={isArchived ? 'Restore project' : 'Archive project'}
-              className={`p-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+              className={`p-2 bg-sc-bg-elevated rounded-lg transition-colors duration-200 ${
                 isArchived
-                  ? 'hover:bg-sc-green/20 hover:border-sc-green/30 text-sc-yellow hover:text-sc-green'
-                  : 'hover:bg-sc-yellow/20 hover:border-sc-yellow/30 text-sc-fg-muted hover:text-sc-yellow'
+                  ? 'hover:bg-sc-bg-surface text-sc-yellow hover:text-sc-green'
+                  : 'hover:bg-sc-bg-surface text-sc-fg-muted hover:text-sc-yellow'
               }`}
             >
               <Archive width={18} height={18} />
@@ -833,7 +832,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
           <button
             type="button"
             onClick={() => setShowDeleteConfirm(true)}
-            className="p-2 bg-sc-bg-elevated hover:bg-sc-red/20 border border-sc-fg-subtle/20 hover:border-sc-red/30 rounded-lg text-sc-fg-muted hover:text-sc-red transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="p-2 bg-sc-bg-elevated hover:bg-sc-bg-surface rounded-lg text-sc-fg-muted hover:text-sc-red transition-colors duration-200"
             title="Delete Project"
             aria-label="Delete project"
           >
@@ -868,11 +867,11 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
       {/* Stats Overview */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {/* Progress Card */}
-        <div className="col-span-2 bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="col-span-2 bg-sc-bg-base rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-semibold text-sc-fg-primary">Progress</h2>
             <span
-              className={`text-2xl font-bold ${progress === 100 ? 'text-sc-green' : 'text-sc-purple'}`}
+              className={`text-2xl font-bold ${progress === 100 ? 'text-sc-green' : 'text-sc-violet'}`}
             >
               {progress}%
             </span>
@@ -880,7 +879,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
           <div className="h-3 bg-sc-bg-elevated rounded-full overflow-hidden mb-2">
             <div
               className={`h-full transition-all duration-500 ${
-                progress === 100 ? 'bg-sc-green' : 'bg-sc-purple'
+                progress === 100 ? 'bg-sc-green' : 'bg-sc-violet'
               }`}
               style={{ width: `${progress}%` }}
             />
@@ -892,8 +891,8 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
         </div>
 
         {/* Active Work */}
-        <div className="bg-sc-bg-base border border-sc-purple/30 rounded-xl p-5 shadow-card">
-          <div className="flex items-center gap-2 text-sc-purple mb-1">
+        <div className="bg-sc-bg-base rounded-xl p-5">
+          <div className="flex items-center gap-2 text-sc-violet mb-1">
             <Clock width={16} height={16} />
             <span className="text-sm font-medium">Active</span>
           </div>
@@ -903,10 +902,8 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
 
         {/* Blocked/Urgent */}
         <div
-          className={`bg-sc-bg-base border rounded-xl p-5 shadow-card ${
-            (stats?.blocked ?? 0) > 0 || (stats?.critical ?? 0) > 0
-              ? 'border-sc-red/30'
-              : 'border-sc-fg-subtle/30'
+          className={`bg-sc-bg-base rounded-xl p-5 ${
+            (stats?.blocked ?? 0) > 0 || (stats?.critical ?? 0) > 0 ? '' : ''
           }`}
         >
           <div
@@ -937,7 +934,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
       {/* Velocity Chart - Show if we have trend data */}
       {projectMetrics?.metrics?.velocity_trend &&
         projectMetrics.metrics.velocity_trend.length > 0 && (
-          <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+          <div className="bg-sc-bg-base rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <TrendingUp width={16} height={16} className="text-sc-green" />
@@ -958,7 +955,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
 
       {/* Active Work Section */}
       {activeTasks.length > 0 && (
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold text-sc-fg-primary">Active Work</h2>
             <span className="text-xs text-sc-fg-muted">{activeTasks.length} tasks</span>
@@ -970,7 +967,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
             {activeTasks.length > 5 && (
               <Link
                 href={withProjectsContext('/tasks', project.id)}
-                className="block text-center text-sm text-sc-purple hover:text-sc-purple/80 py-2"
+                className="block text-center text-sm text-sc-violet hover:text-sc-fg-primary py-2"
               >
                 View all {activeTasks.length} active tasks →
               </Link>
@@ -981,7 +978,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
 
       {/* Up Next Section */}
       {upcomingTasks.length > 0 && (
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold text-sc-fg-primary">Up Next</h2>
             <span className="text-xs text-sc-fg-muted">
@@ -998,31 +995,31 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
 
       {/* Tech & Features Grid - Always show for editing */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <h2 className="font-semibold text-sc-fg-primary mb-3">Tech Stack</h2>
           <EditableTags
             values={techStack}
             onSave={handleTechStackSave}
             placeholder="Add technology..."
             addPlaceholder="e.g., React, Python"
-            tagClassName="bg-sc-cyan/10 text-sc-cyan border-sc-cyan/20"
+            tagClassName="bg-fill-cyan text-fill-ink"
           />
         </div>
 
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <h2 className="font-semibold text-sc-fg-primary mb-3">Features</h2>
           <EditableTags
             values={features}
             onSave={handleFeaturesSave}
             placeholder="Add feature..."
             addPlaceholder="e.g., Auth, API"
-            tagClassName="bg-sc-purple/10 text-sc-purple border-sc-purple/20"
+            tagClassName="bg-fill-magenta text-fill-ink"
           />
         </div>
       </div>
 
       {/* Repository URL */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+      <div className="bg-sc-bg-base rounded-xl p-5">
         <h2 className="font-semibold text-sc-fg-primary mb-3 flex items-center gap-2">
           <GitBranch width={16} height={16} className="text-sc-coral" />
           Repository
@@ -1036,9 +1033,9 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
       </div>
 
       {/* Team Members */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+      <div className="bg-sc-bg-base rounded-xl p-5">
         <h2 className="font-semibold text-sc-fg-primary mb-3 flex items-center gap-2">
-          <Users width={16} height={16} className="text-sc-purple" />
+          <Users width={16} height={16} className="text-sc-violet" />
           Team
         </h2>
         <ProjectMembersList projectId={project.id} />
@@ -1047,7 +1044,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
 
       {/* Empty state for no tasks */}
       {(!stats || stats.total === 0) && (
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-8 text-center shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-8 text-center">
           <div className="mb-4 flex justify-center">
             <FolderKanban width={40} height={40} className="text-sc-yellow" />
           </div>
@@ -1055,7 +1052,7 @@ function ProjectDetail({ project, stats, tasks, onDeleted }: ProjectDetailProps)
           <p className="text-sc-fg-muted mb-4">Create your first task to get started</p>
           <Link
             href={withProjectsContext('/tasks', project.id)}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-lg font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink rounded-lg font-medium transition-colors duration-200"
           >
             <Plus width={16} height={16} />
             <span>Add Task</span>
@@ -1075,7 +1072,7 @@ function TaskRow({ task }: { task: TaskSummary }) {
   const priorityColors: Record<string, string> = {
     critical: 'text-sc-red',
     high: 'text-sc-coral',
-    medium: 'text-sc-purple',
+    medium: 'text-sc-violet',
     low: 'text-sc-cyan',
     someday: 'text-sc-fg-subtle',
   };
@@ -1083,7 +1080,7 @@ function TaskRow({ task }: { task: TaskSummary }) {
   return (
     <Link
       href={`/tasks/${task.id}`}
-      className="flex items-center gap-3 p-3 rounded-lg bg-sc-bg-highlight/30 hover:bg-sc-bg-highlight/50 transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+      className="flex items-center gap-3 p-3 rounded-lg bg-sc-bg-highlight hover:bg-sc-bg-surface transition-colors duration-200 group"
     >
       <span className={config?.textClass}>{config?.icon}</span>
       <span className="flex-1 text-sm text-sc-fg-primary group-hover:text-sc-cyan transition-colors duration-200 truncate">
@@ -1094,9 +1091,7 @@ function TaskRow({ task }: { task: TaskSummary }) {
           {priority}
         </span>
       )}
-      <span className={`text-xs px-2 py-0.5 rounded ${config?.bgClass} ${config?.textClass}`}>
-        {config?.label}
-      </span>
+      <span className={`text-xs px-2 py-0.5 rounded ${config?.bgClass}`}>{config?.label}</span>
     </Link>
   );
 }
@@ -1109,20 +1104,20 @@ function ProjectDetailSkeleton() {
         <div className="h-4 w-2/3 bg-sc-bg-elevated rounded mt-3" />
       </div>
       <div className="grid grid-cols-4 gap-4">
-        <div className="col-span-2 bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="col-span-2 bg-sc-bg-base rounded-xl p-5">
           <div className="h-4 w-20 bg-sc-bg-elevated rounded mb-3" />
           <div className="h-3 w-full bg-sc-bg-elevated rounded" />
         </div>
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <div className="h-4 w-16 bg-sc-bg-elevated rounded mb-2" />
           <div className="h-8 w-12 bg-sc-bg-elevated rounded" />
         </div>
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+        <div className="bg-sc-bg-base rounded-xl p-5">
           <div className="h-4 w-16 bg-sc-bg-elevated rounded mb-2" />
           <div className="h-8 w-12 bg-sc-bg-elevated rounded" />
         </div>
       </div>
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-5 shadow-card">
+      <div className="bg-sc-bg-base rounded-xl p-5">
         <div className="h-4 w-24 bg-sc-bg-elevated rounded mb-4" />
         <div className="space-y-2">
           <div className="h-12 w-full bg-sc-bg-elevated rounded" />
@@ -1169,7 +1164,7 @@ function ProjectMemorySharing({ projectId }: { projectId: string }) {
   };
 
   return (
-    <div className="mt-4 pt-4 border-t border-sc-fg-subtle/10 flex items-start gap-3">
+    <div className="mt-4 pt-4 border-t-4 border-sc-bg-dark flex items-start gap-3">
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-sc-fg-primary">Memory sharing</p>
         <p className="text-xs text-sc-fg-muted">{current.description}</p>
@@ -1195,7 +1190,7 @@ function ProjectMemorySharing({ projectId }: { projectId: string }) {
           </SelectContent>
         </Select>
       ) : (
-        <span className="text-xs text-sc-fg-muted px-2 py-1 bg-sc-bg-highlight rounded-full">
+        <span className="text-xs text-sc-fg-muted px-2 py-1 bg-sc-bg-highlight">
           {current.label}
         </span>
       )}
@@ -1267,15 +1262,11 @@ function ProjectMembersList({ projectId }: { projectId: string }) {
   };
 
   return (
-    <div className="divide-y divide-sc-fg-subtle/10">
+    <div className="divide-y-4 divide-sc-bg-dark">
       {data.members.map(member => (
         <div key={member.user.id} className="flex items-center gap-3 py-3 px-1">
           {member.user.avatar_url ? (
-            <img
-              src={member.user.avatar_url}
-              alt=""
-              className="w-8 h-8 rounded-full border border-sc-fg-subtle/20"
-            />
+            <img src={member.user.avatar_url} alt="" className="w-8 h-8 rounded-full" />
           ) : (
             <div className="w-8 h-8 rounded-full bg-sc-bg-highlight flex items-center justify-center">
               <User width={14} height={14} className="text-sc-fg-muted" />
@@ -1285,7 +1276,7 @@ function ProjectMembersList({ projectId }: { projectId: string }) {
             <p className="text-sm font-medium text-sc-fg-primary truncate">
               {member.user.name || member.user.email || 'Unknown'}
               {member.user.id === currentUserId && (
-                <span className="ml-2 text-xs text-sc-purple">(you)</span>
+                <span className="ml-2 text-xs text-sc-violet">(you)</span>
               )}
               {member.is_owner && <span className="ml-2 text-xs text-sc-yellow">(owner)</span>}
             </p>
@@ -1319,7 +1310,7 @@ function ProjectMembersList({ projectId }: { projectId: string }) {
                     userName: member.user.name || member.user.email || 'this member',
                   })
                 }
-                className="p-1 rounded text-sc-fg-muted hover:text-sc-red transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="p-1 rounded text-sc-fg-muted hover:text-sc-red transition-colors duration-200"
                 title="Remove member"
                 aria-label={`Remove ${member.user.name || member.user.email || 'member'}`}
               >
@@ -1327,7 +1318,7 @@ function ProjectMembersList({ projectId }: { projectId: string }) {
               </button>
             </div>
           ) : (
-            <span className="text-xs text-sc-fg-muted px-2 py-1 bg-sc-bg-highlight rounded-full">
+            <span className="text-xs text-sc-fg-muted px-2 py-1 bg-sc-bg-highlight">
               {ROLE_DISPLAY[member.role]}
             </span>
           )}

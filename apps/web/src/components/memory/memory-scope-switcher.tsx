@@ -24,7 +24,7 @@ interface MemoryScopeSwitcherProps {
 export function MemoryScopeSwitcher({ value, onChange, counts = {} }: MemoryScopeSwitcherProps) {
   return (
     <div className="overflow-x-auto">
-      <div className="inline-flex min-w-max items-center rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base p-1 shadow-card">
+      <div className="inline-flex min-w-max items-center rounded-lg bg-sc-bg-base p-1">
         {SCOPES.map(scope => {
           const active = scope.value === value;
           const count = counts[scope.value];
@@ -35,8 +35,8 @@ export function MemoryScopeSwitcher({ value, onChange, counts = {} }: MemoryScop
               onClick={() => onChange(scope.value)}
               className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
                 active
-                  ? 'bg-sc-purple/20 text-sc-purple'
-                  : 'text-sc-fg-muted hover:bg-sc-bg-highlight hover:text-sc-fg-primary'
+                  ? 'bg-fill-magenta text-fill-ink'
+                  : 'text-sc-fg-muted hover:bg-sc-bg-surface hover:text-sc-fg-primary'
               }`}
               aria-pressed={active}
             >

@@ -16,7 +16,7 @@ interface TableProps extends HTMLAttributes<HTMLTableElement> {
 
 const Table = forwardRef<HTMLTableElement, TableProps>(
   ({ className = '', striped = false, compact = false, ...props }, ref) => (
-    <div className="relative w-full overflow-auto rounded-lg border border-sc-fg-subtle/20">
+    <div className="relative w-full overflow-auto rounded-lg">
       <table
         ref={ref}
         data-striped={striped}
@@ -32,11 +32,7 @@ Table.displayName = 'Table';
 // Table header section
 const TableHeader = forwardRef<HTMLTableSectionElement, HTMLAttributes<HTMLTableSectionElement>>(
   ({ className = '', ...props }, ref) => (
-    <thead
-      ref={ref}
-      className={`bg-sc-bg-highlight/50 [&_tr]:border-b [&_tr]:border-sc-fg-subtle/20 ${className}`}
-      {...props}
-    />
+    <thead ref={ref} className={`bg-sc-bg-highlight  ${className}`} {...props} />
   )
 );
 TableHeader.displayName = 'TableHeader';
@@ -48,7 +44,7 @@ const TableBody = forwardRef<HTMLTableSectionElement, HTMLAttributes<HTMLTableSe
       ref={ref}
       className={`
         [&_tr:last-child]:border-0
-        [&_tr]:border-b [&_tr]:border-sc-fg-subtle/10
+        [&_tr]:border-t-4 [&_tr]:border-sc-bg-dark
         [table[data-striped=true]_&_tr:nth-child(even)]:bg-sc-bg-highlight/30
         ${className}
       `}
@@ -63,7 +59,7 @@ const TableFooter = forwardRef<HTMLTableSectionElement, HTMLAttributes<HTMLTable
   ({ className = '', ...props }, ref) => (
     <tfoot
       ref={ref}
-      className={`border-t border-sc-fg-subtle/20 bg-sc-bg-highlight/30 font-medium ${className}`}
+      className={`border-t-4 border-sc-bg-dark bg-sc-bg-highlight font-medium ${className}`}
       {...props}
     />
   )
@@ -83,8 +79,8 @@ const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(
       data-selected={selected}
       className={`
         transition-colors duration-150
-        ${interactive ? 'cursor-pointer hover:bg-sc-bg-highlight/50' : ''}
-        ${selected ? 'bg-sc-purple/10 hover:bg-sc-purple/15' : ''}
+        ${interactive ? 'cursor-pointer hover:bg-sc-bg-surface' : ''}
+        ${selected ? 'bg-sc-bg-highlight hover:bg-sc-bg-surface' : ''}
         ${className}
       `}
       {...props}
@@ -111,9 +107,8 @@ const TableHead = forwardRef<HTMLTableCellElement, TableHeadProps>(
         className={`
           inline-flex items-center gap-1.5 -mx-2 px-2 py-1 rounded
           transition-colors duration-150
-          hover:bg-sc-bg-highlight/50
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-          ${sortDirection ? 'text-sc-purple' : ''}
+          hover:bg-sc-bg-surface
+          ${sortDirection ? 'text-sc-violet' : ''}
         `}
       >
         {children}

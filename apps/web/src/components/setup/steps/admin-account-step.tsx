@@ -64,8 +64,8 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
     <div className="p-8">
       {/* Header */}
       <div className="text-center mb-8">
-        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-gradient-to-br from-sc-purple/20 to-sc-coral/20 flex items-center justify-center">
-          <User aria-hidden="true" width={28} height={28} className="text-sc-purple" />
+        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-sc-bg-elevated flex items-center justify-center">
+          <User aria-hidden="true" width={28} height={28} className="text-sc-violet" />
         </div>
         <h2 className="text-xl font-semibold text-sc-fg-primary mb-2">Create Admin Account</h2>
         <p className="text-sc-fg-muted text-sm max-w-md mx-auto">
@@ -75,9 +75,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
 
       {/* Error */}
       {error && (
-        <div className="mb-6 p-3 rounded-lg bg-sc-red/10 border border-sc-red/20 text-sc-red text-sm">
-          {error}
-        </div>
+        <div className="mb-6 p-3 rounded-lg bg-fill-red text-fill-ink text-sm">{error}</div>
       )}
 
       {/* Form */}
@@ -93,7 +91,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
             required
             autoComplete="name"
             placeholder="Your name"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
         </div>
 
@@ -108,7 +106,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
             required
             autoComplete="email"
             placeholder="admin@example.com"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
         </div>
 
@@ -124,7 +122,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
             autoComplete="new-password"
             minLength={8}
             placeholder="At least 8 characters"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
         </div>
 
@@ -140,7 +138,7 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
             autoComplete="new-password"
             minLength={8}
             placeholder="Repeat password"
-            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200"
           />
         </div>
 
@@ -151,16 +149,11 @@ export function AdminAccountStep({ onBack, onAccountCreated }: AdminAccountStepP
             variant="secondary"
             onClick={onBack}
             disabled={isSubmitting}
-            className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex-1"
           >
             Back
           </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={isSubmitting}
-            className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
-          >
+          <Button type="submit" variant="primary" loading={isSubmitting} className="flex-1">
             {isSubmitting ? 'Creating...' : 'Create Account'}
           </Button>
         </div>

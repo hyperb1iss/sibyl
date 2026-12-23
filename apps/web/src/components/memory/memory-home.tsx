@@ -121,19 +121,19 @@ function scopeCounts(
 function scopeDot(scope: MemoryScope | null): string {
   switch (scope) {
     case 'private':
-      return 'bg-sc-purple shadow-[0_0_8px_color-mix(in_oklch,var(--sc-purple)_60%,transparent)]';
+      return 'bg-sc-violet';
     case 'delegated':
-      return 'bg-sc-magenta shadow-[0_0_8px_color-mix(in_oklch,var(--sc-magenta)_60%,transparent)]';
+      return 'bg-sc-violet';
     case 'project':
-      return 'bg-sc-cyan shadow-[0_0_8px_color-mix(in_oklch,var(--sc-cyan)_60%,transparent)]';
+      return 'bg-sc-cyan';
     case 'team':
-      return 'bg-sc-coral shadow-[0_0_8px_color-mix(in_oklch,var(--sc-coral)_60%,transparent)]';
+      return 'bg-sc-coral';
     case 'organization':
-      return 'bg-sc-yellow shadow-[0_0_8px_color-mix(in_oklch,var(--sc-yellow)_60%,transparent)]';
+      return 'bg-sc-yellow';
     case 'shared':
-      return 'bg-sc-green shadow-[0_0_8px_color-mix(in_oklch,var(--sc-green)_60%,transparent)]';
+      return 'bg-sc-green';
     case 'public':
-      return 'bg-sc-red shadow-[0_0_8px_color-mix(in_oklch,var(--sc-red)_60%,transparent)]';
+      return 'bg-sc-red';
     default:
       return 'bg-sc-fg-subtle/50';
   }
@@ -155,30 +155,30 @@ function MemoryHero({
   scopeChip,
 }: HeroProps) {
   return (
-    <div className="relative overflow-hidden rounded-lg border border-sc-purple/20 bg-gradient-to-r from-sc-purple/10 via-sc-bg-base to-sc-cyan/5 px-4 py-3 shadow-card">
-      <div className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full bg-sc-purple/15 blur-2xl" />
-      <div className="pointer-events-none absolute -bottom-8 -left-8 h-24 w-24 rounded-full bg-sc-cyan/10 blur-2xl" />
+    <div className="relative overflow-hidden rounded-lg bg-sc-bg-elevated px-4 py-3">
+      <div className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full bg-sc-bg-highlight blur-2xl" />
+      <div className="pointer-events-none absolute -bottom-8 -left-8 h-24 w-24 rounded-full bg-sc-bg-highlight blur-2xl" />
 
       <div className="relative flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sc-purple via-sc-magenta to-sc-coral shadow-md shadow-sc-purple/30">
-            <Database width={16} height={16} className="text-sc-on-accent" />
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fill-violet text-fill-ink">
+            <Database width={16} height={16} className="text-fill-ink" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-semibold text-sc-fg-primary">Memory Workspace</h1>
               {scopeChip && (
-                <span className="rounded-full border border-sc-purple/30 bg-sc-purple/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-sc-purple">
+                <span className="bg-fill-magenta px-2 py-0.5 text-xs font-medium text-fill-ink">
                   {scopeChip}
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-sc-fg-muted">
+            <p className="text-xs text-sc-fg-muted">
               Saved memory, imports, recall, and source-grounded synthesis.
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 pl-10 text-[11px] sm:pl-0">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 pl-10 text-xs sm:pl-0">
           <HeroStat icon={Database} tone="cyan" value={captureCount} label="captures" />
           <HeroStat icon={WarningCircle} tone="yellow" value={unlinkedCount} label="unlinked" />
           <HeroStat icon={Search} tone="coral" value={recallCount} label="recalls" />
@@ -204,7 +204,7 @@ function HeroStat({
 }) {
   const toneClass = {
     cyan: 'text-sc-cyan',
-    purple: 'text-sc-purple',
+    purple: 'text-sc-violet',
     coral: 'text-sc-coral',
     yellow: 'text-sc-yellow',
     green: 'text-sc-green',
@@ -256,25 +256,23 @@ function MemoryExplainer({ onDismiss }: { onDismiss: () => void }) {
   ];
 
   return (
-    <div className="relative rounded-xl border border-sc-fg-subtle/15 bg-sc-bg-elevated p-3 shadow-card">
+    <div className="relative rounded-xl bg-sc-bg-elevated p-3">
       <button
         type="button"
         onClick={onDismiss}
-        className="absolute top-2 right-2 rounded p-1 text-sc-fg-subtle transition-colors duration-200 hover:bg-sc-bg-highlight hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+        className="absolute top-2 right-2 rounded p-1 text-sc-fg-subtle transition-colors duration-200 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
         aria-label="Dismiss memory explainer"
       >
         <Xmark width={12} height={12} />
       </button>
-      <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-sc-fg-subtle">
-        What you're looking at
-      </p>
+      <p className="mb-2 text-xs font-medium text-sc-fg-subtle">What you're looking at</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {concepts.map(concept => {
           const toneClass = {
             cyan: 'text-sc-cyan',
             yellow: 'text-sc-yellow',
             coral: 'text-sc-coral',
-            purple: 'text-sc-purple',
+            purple: 'text-sc-violet',
           }[concept.tone];
           const Icon = concept.icon;
           return (
@@ -282,7 +280,7 @@ function MemoryExplainer({ onDismiss }: { onDismiss: () => void }) {
               <Icon width={14} height={14} className={`${toneClass} mt-0.5 shrink-0`} />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-sc-fg-primary">{concept.title}</p>
-                <p className="text-[11px] leading-snug text-sc-fg-muted">{concept.body}</p>
+                <p className="text-xs leading-snug text-sc-fg-muted">{concept.body}</p>
               </div>
             </div>
           );
@@ -309,39 +307,39 @@ function PrimaryActionTile({
 }) {
   const toneClasses = {
     purple: {
-      ring: 'border-sc-purple/25 hover:border-sc-purple/60',
+      ring: 'hover:bg-sc-bg-surface',
       tint: 'from-sc-purple/12 to-transparent',
-      icon: 'bg-sc-purple/15 text-sc-purple border-sc-purple/25',
-      arrow: 'text-sc-purple',
-      badge: 'border-sc-purple/30 bg-sc-purple/10 text-sc-purple',
+      icon: 'bg-fill-magenta text-fill-ink',
+      arrow: 'text-sc-violet',
+      badge: 'bg-fill-magenta text-fill-ink',
     },
     cyan: {
-      ring: 'border-sc-cyan/25 hover:border-sc-cyan/60',
+      ring: 'hover:bg-sc-bg-surface',
       tint: 'from-sc-cyan/12 to-transparent',
-      icon: 'bg-sc-cyan/15 text-sc-cyan border-sc-cyan/25',
+      icon: 'bg-fill-cyan text-fill-ink',
       arrow: 'text-sc-cyan',
-      badge: 'border-sc-cyan/30 bg-sc-cyan/10 text-sc-cyan',
+      badge: 'bg-fill-cyan text-fill-ink',
     },
     coral: {
-      ring: 'border-sc-coral/25 hover:border-sc-coral/60',
+      ring: 'hover:bg-sc-bg-surface',
       tint: 'from-sc-coral/12 to-transparent',
-      icon: 'bg-sc-coral/15 text-sc-coral border-sc-coral/25',
+      icon: 'bg-fill-coral text-fill-ink',
       arrow: 'text-sc-coral',
-      badge: 'border-sc-coral/30 bg-sc-coral/10 text-sc-coral',
+      badge: 'bg-fill-coral text-fill-ink',
     },
   }[tone];
 
   return (
     <Link
       href={href}
-      className={`group relative overflow-hidden rounded-xl border bg-sc-bg-elevated p-4 shadow-card transition-all duration-200 hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${toneClasses.ring}`}
+      className={`group relative overflow-hidden rounded-xl bg-sc-bg-elevated p-4 transition-all duration-200 ${toneClasses.ring}`}
     >
       <div
-        className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${toneClasses.tint} opacity-60 transition-opacity group-hover:opacity-100`}
+        className={`pointer-events-none absolute inset-0 bg-sc-bg-elevated ${toneClasses.tint} opacity-60 transition-opacity group-hover:opacity-100`}
       />
       <div className="relative flex items-start gap-3">
         <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${toneClasses.icon}`}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${toneClasses.icon}`}
         >
           <Icon width={18} height={18} />
         </div>
@@ -349,9 +347,7 @@ function PrimaryActionTile({
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-sc-fg-primary">{label}</h3>
             {badge && (
-              <span
-                className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${toneClasses.badge}`}
-              >
+              <span className={`px-1.5 py-0.5 text-xs font-medium ${toneClasses.badge}`}>
                 {badge}
               </span>
             )}
@@ -385,20 +381,20 @@ function Panel({
 }) {
   const iconColor = {
     cyan: 'text-sc-cyan',
-    purple: 'text-sc-purple',
+    purple: 'text-sc-violet',
     coral: 'text-sc-coral',
     yellow: 'text-sc-yellow',
     green: 'text-sc-green',
   }[iconTone ?? 'cyan'];
 
   return (
-    <section className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-card overflow-hidden">
-      <header className="flex items-center justify-between gap-3 border-b border-sc-fg-subtle/10 px-4 py-2.5">
+    <section className="rounded-xl bg-sc-bg-elevated overflow-hidden">
+      <header className="flex items-center justify-between gap-3 border-b-4 border-sc-bg-dark px-4 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           {Icon && <Icon width={14} height={14} className={`${iconColor} shrink-0`} />}
           <h2 className="text-sm font-semibold text-sc-fg-primary truncate">{title}</h2>
           {typeof count === 'number' && (
-            <span className="rounded-full bg-sc-bg-highlight px-2 py-0.5 text-[11px] font-medium text-sc-fg-muted">
+            <span className="bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
               {count}
             </span>
           )}
@@ -428,7 +424,7 @@ function CaptureRows({
   }
 
   return (
-    <div className="divide-y divide-sc-fg-subtle/10">
+    <div className="divide-y-4 divide-sc-bg-dark">
       {captures.map(capture => {
         const scope = captureScope(capture);
         const body = (
@@ -439,9 +435,7 @@ function CaptureRows({
                 <p className="truncate text-sm font-medium text-sc-fg-primary group-hover:text-sc-cyan transition-colors">
                   {capture.title}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-sc-fg-subtle">
-                  {captureMeta(capture)}
-                </p>
+                <p className="mt-0.5 truncate text-xs text-sc-fg-subtle">{captureMeta(capture)}</p>
               </div>
             </div>
             <EntityBadge type={capture.entity_type} />
@@ -456,7 +450,7 @@ function CaptureRows({
           <Link
             key={capture.id}
             href={href}
-            className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 transition-colors duration-200 hover:bg-sc-bg-highlight/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan"
+            className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 transition-colors duration-200 hover:bg-sc-bg-surface"
           >
             {body}
           </Link>
@@ -479,14 +473,14 @@ function MemorySpacesPanel({ spaces }: { spaces: MemorySpace[] }) {
 
   return (
     <Panel title="Memory Spaces" icon={Users} iconTone="cyan" count={spaces.length}>
-      <div className="divide-y divide-sc-fg-subtle/10">
+      <div className="divide-y-4 divide-sc-bg-dark">
         {spaces.slice(0, 5).map(space => {
           const memberCount = space.members.length;
           return (
             <Link
               key={space.id}
               href={`/memory?space=${encodeURIComponent(space.id)}`}
-              className="group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors duration-200 hover:bg-sc-bg-highlight/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan"
+              className="group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors duration-200 hover:bg-sc-bg-surface"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <span
@@ -496,7 +490,7 @@ function MemorySpacesPanel({ spaces }: { spaces: MemorySpace[] }) {
                   <p className="truncate text-sm font-medium text-sc-fg-primary group-hover:text-sc-cyan transition-colors">
                     {space.name}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-sc-fg-subtle">
+                  <p className="mt-0.5 truncate text-xs text-sc-fg-subtle">
                     {space.memory_scope}
                     {space.scope_key ? ` · ${space.scope_key}` : ''} · {memberCount}{' '}
                     {memberCount === 1 ? 'reader' : 'readers'}
@@ -504,7 +498,7 @@ function MemorySpacesPanel({ spaces }: { spaces: MemorySpace[] }) {
                 </div>
               </div>
               {space.state === 'disabled' && (
-                <span className="rounded border border-sc-yellow/30 bg-sc-yellow/10 px-1.5 py-0.5 text-[10px] font-medium text-sc-yellow">
+                <span className="rounded bg-fill-yellow px-1.5 py-0.5 text-xs font-medium text-fill-ink">
                   disabled
                 </span>
               )}
@@ -537,7 +531,7 @@ function AgentAccessPanel({
         <div className="px-4 py-6 text-center">
           <Key width={20} height={20} className="mx-auto mb-2 text-sc-fg-subtle/40" />
           <p className="text-sm text-sc-fg-muted">No agent access previews yet</p>
-          <p className="mt-1 text-[11px] text-sc-fg-subtle">Delegated readers will appear here</p>
+          <p className="mt-1 text-xs text-sc-fg-subtle">Delegated readers will appear here</p>
         </div>
       </Panel>
     );
@@ -545,7 +539,7 @@ function AgentAccessPanel({
 
   return (
     <Panel title="Agent Access" icon={Key} iconTone="purple" count={events.length + members.length}>
-      <div className="divide-y divide-sc-fg-subtle/10">
+      <div className="divide-y-4 divide-sc-bg-dark">
         {events.slice(0, 3).map(event => (
           <article key={event.id} className="px-4 py-2.5">
             <div className="flex items-start justify-between gap-3">
@@ -553,11 +547,11 @@ function AgentAccessPanel({
                 <p className="truncate text-sm font-medium text-sc-fg-primary">
                   {event.policy_reason || 'access preview'}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-sc-fg-subtle">
+                <p className="mt-0.5 truncate text-xs text-sc-fg-subtle">
                   {event.source_surface || 'memory access'} · {event.memory_scope || 'scope'}
                 </p>
               </div>
-              <Key width={13} height={13} className="mt-1 shrink-0 text-sc-purple" />
+              <Key width={13} height={13} className="mt-1 shrink-0 text-sc-violet" />
             </div>
           </article>
         ))}
@@ -568,11 +562,11 @@ function AgentAccessPanel({
                 <p className="truncate text-sm font-medium text-sc-fg-primary">
                   {member.principal_type}:{member.principal_id}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-sc-fg-subtle">
+                <p className="mt-0.5 truncate text-xs text-sc-fg-subtle">
                   {member.spaceName} · {member.scope}
                 </p>
               </div>
-              <span className="rounded border border-sc-purple/20 bg-sc-purple/10 px-1.5 py-0.5 text-[10px] font-medium text-sc-purple shrink-0">
+              <span className="rounded bg-fill-magenta px-1.5 py-0.5 text-xs font-medium text-fill-ink shrink-0">
                 {member.role}
               </span>
             </div>
@@ -698,7 +692,7 @@ export function MemoryHome() {
       {!explainerDismissed && <MemoryExplainer onDismiss={dismissExplainer} />}
 
       {panelErrors.length > 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-sc-yellow/30 bg-sc-yellow/10 px-4 py-3 text-sm text-sc-yellow">
+        <div className="flex items-start gap-2 rounded-lg bg-fill-yellow px-4 py-3 text-sm text-fill-ink">
           <WarningCircle width={16} height={16} className="mt-0.5 shrink-0" />
           <span>Some memory panels are unavailable from the current role or backend state.</span>
         </div>
@@ -748,7 +742,7 @@ export function MemoryHome() {
               captures.length > 6 && (
                 <Link
                   href="/memory/captures"
-                  className="rounded text-[11px] font-medium text-sc-cyan transition-colors duration-200 hover:text-sc-cyan/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="rounded text-xs font-medium text-sc-cyan transition-colors duration-200 hover:text-sc-cyan/80"
                 >
                   View all →
                 </Link>

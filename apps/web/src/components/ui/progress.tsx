@@ -9,24 +9,24 @@ interface ProgressProps {
 }
 
 const sizes: Record<NonNullable<ProgressProps['size']>, string> = {
-  sm: 'h-1',
-  md: 'h-2',
-  lg: 'h-3',
+  sm: 'h-1.5',
+  md: 'h-2.5',
+  lg: 'h-4',
 };
 
 const colors: Record<NonNullable<ProgressProps['color']>, string> = {
-  purple: 'bg-sc-purple',
-  cyan: 'bg-sc-cyan',
-  green: 'bg-sc-green',
-  yellow: 'bg-sc-yellow',
-  red: 'bg-sc-red',
+  purple: 'bg-fill-violet',
+  cyan: 'bg-fill-cyan',
+  green: 'bg-fill-green',
+  yellow: 'bg-fill-yellow',
+  red: 'bg-fill-red',
 };
 
 export function Progress({
   value,
   max = 100,
   size = 'md',
-  color = 'purple',
+  color = 'cyan',
   showLabel = false,
   animate = true,
   className = '',
@@ -44,10 +44,10 @@ export function Progress({
           <span>{percentDisplay}%</span>
         </div>
       )}
-      <div className={`bg-sc-bg-highlight rounded-full overflow-hidden ${sizes[size]}`}>
+      <div className={`bg-sc-bg-surface overflow-hidden ${sizes[size]}`}>
         <div
           className={`
-            h-full rounded-full
+            h-full
             ${colors[color]}
             ${animate ? 'transition-all duration-500 ease-out' : ''}
           `}
@@ -72,16 +72,11 @@ interface ScoreBarProps {
 export function ScoreBar({ score, size = 'sm', className = '' }: ScoreBarProps) {
   const percentage = Math.round(score * 100);
   const width = size === 'sm' ? 'w-12' : 'w-16';
-  const height = size === 'sm' ? 'h-1' : 'h-1.5';
+  const height = size === 'sm' ? 'h-1.5' : 'h-2';
 
   return (
-    <div
-      className={`${width} ${height} bg-sc-bg-highlight rounded-full overflow-hidden ${className}`}
-    >
-      <div
-        className="h-full bg-sc-purple rounded-full transition-all"
-        style={{ width: `${percentage}%` }}
-      />
+    <div className={`${width} ${height} bg-sc-bg-surface overflow-hidden ${className}`}>
+      <div className="h-full bg-fill-cyan transition-all" style={{ width: `${percentage}%` }} />
     </div>
   );
 }
@@ -98,7 +93,7 @@ export function CircularProgress({
   value,
   size = 48,
   strokeWidth = 4,
-  color = 'purple',
+  color = 'cyan',
 }: CircularProgressProps) {
   const radius = (size - strokeWidth) / 2;
   const circumference = radius * 2 * Math.PI;
@@ -134,7 +129,6 @@ export function CircularProgress({
         strokeWidth={strokeWidth}
         strokeDasharray={circumference}
         strokeDashoffset={offset}
-        strokeLinecap="round"
         className={`${colorClass} transition-all duration-500 ease-out`}
         style={{ color: `var(--sc-${color})` }}
       />

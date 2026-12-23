@@ -11,9 +11,9 @@ import { netHref, plural, presenceFor } from './net-format';
 import { ChannelName, RelativeTime, SafeText } from './net-primitives';
 
 const ROW =
-  'block rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight px-3 py-2.5 transition-colors duration-200 hover:border-sc-cyan/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated';
+  'block rounded-lg bg-sc-bg-highlight px-3 py-2.5 transition-colors duration-200 hover:bg-sc-bg-surface';
 
-const LABEL = 'text-[10px] font-semibold tracking-wider text-sc-fg-muted uppercase';
+const LABEL = 'text-xs font-semibold text-sc-fg-muted';
 
 /** The channel with the most of the organization's recent messages. */
 export function busiestChannel(messages: NetMessage[]): { channel: string; count: number } | null {
@@ -51,13 +51,10 @@ export function NetDashboardCard({
   if (hideWhenQuiet && (quiet || channelCount === undefined)) return null;
 
   return (
-    <section
-      aria-labelledby="net-card-heading"
-      className="rounded-xl border border-sc-fg-subtle/30 bg-sc-bg-elevated p-4 shadow-card sm:p-6"
-    >
+    <section aria-labelledby="net-card-heading" className="rounded-xl bg-sc-bg-elevated p-4 sm:p-6">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sc-cyan/20 bg-sc-cyan/10 sm:h-10 sm:w-10 sm:rounded-xl">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sc-bg-highlight sm:h-10 sm:w-10 sm:rounded-xl">
             <AntennaSignal width={16} height={16} className="text-sc-cyan sm:h-5 sm:w-5" />
           </div>
           <div className="min-w-0">
@@ -74,7 +71,7 @@ export function NetDashboardCard({
         </div>
         <Link
           href="/net"
-          className="inline-flex shrink-0 items-center gap-1 rounded text-xs font-medium text-sc-cyan hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan"
+          className="inline-flex shrink-0 items-center gap-1 rounded text-xs font-medium text-sc-cyan hover:underline"
         >
           Open Net
           <ArrowRight width={12} height={12} aria-hidden="true" />
@@ -101,12 +98,12 @@ export function NetDashboardCard({
               <span className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-baseline gap-2">
                   <span className={LABEL}>Your inbox</span>
-                  <span className="truncate font-mono text-[11px] text-sc-fg-muted">
+                  <span className="truncate font-mono text-xs text-sc-fg-muted">
                     <SafeText text={inbox} />
                   </span>
                 </span>
                 {newCount > 0 && (
-                  <span className="shrink-0 rounded-full bg-sc-purple px-1.5 text-[10px] leading-4 font-semibold text-sc-on-accent tabular-nums">
+                  <span className="shrink-0 bg-fill-magenta px-1.5 text-xs leading-4 font-semibold text-fill-ink tabular-nums">
                     {newCount > 99 ? '99+' : newCount} new
                   </span>
                 )}

@@ -119,7 +119,7 @@ function BackupRow({
   };
 
   return (
-    <div className="flex items-center justify-between p-4 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+    <div className="flex items-center justify-between p-4 rounded-lg bg-sc-bg-highlight">
       <div className="flex items-center gap-4 flex-1 min-w-0">
         <Archive width={20} height={20} className="text-sc-coral flex-shrink-0" />
         <div className="flex-1 min-w-0">
@@ -152,7 +152,7 @@ function BackupRow({
           <button
             type="button"
             onClick={handleDownload}
-            className="p-2 rounded-lg text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-highlight hover:text-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="p-2 rounded-lg text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-surface hover:text-sc-cyan"
             aria-label={`Download backup ${backup.backup_id}`}
             title="Download backup"
           >
@@ -163,7 +163,7 @@ function BackupRow({
           type="button"
           onClick={() => onDelete(backup.backup_id)}
           disabled={isDeleting || backup.status === 'in_progress'}
-          className="p-2 rounded-lg text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-highlight hover:text-sc-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:opacity-50"
+          className="p-2 rounded-lg text-sc-fg-muted transition-colors duration-200 hover:bg-sc-bg-surface hover:text-sc-red disabled:opacity-50"
           aria-label={`Delete backup ${backup.backup_id}`}
           title="Delete backup"
         >
@@ -237,10 +237,10 @@ function CreateBackupModal({
     >
       <DialogContent size="md" showClose={step !== 'running'} className="p-0 overflow-hidden">
         {/* Header */}
-        <DialogHeader className="mb-0 px-6 py-4 border-b border-sc-fg-subtle/10">
+        <DialogHeader className="mb-0 px-6 py-4 border-b-4 border-sc-bg-dark">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-sc-purple/10">
-              <Archive width={20} height={20} className="text-sc-purple" />
+            <div className="p-2 rounded-lg bg-sc-bg-highlight">
+              <Archive width={20} height={20} className="text-sc-violet" />
             </div>
             <div>
               <DialogTitle>Create Backup</DialogTitle>
@@ -253,10 +253,10 @@ function CreateBackupModal({
         <div className="px-6 py-5">
           {step === 'options' && (
             <div className="space-y-4">
-              <div className="w-full p-4 rounded-lg border bg-sc-cyan/5 border-sc-cyan/30">
+              <div className="w-full p-4 rounded-lg bg-sc-bg-highlight">
                 <div className="flex items-start gap-3">
                   <div className="mt-0.5 w-5 h-5 rounded border-2 flex items-center justify-center bg-sc-cyan border-sc-cyan">
-                    <Check width={12} height={12} className="text-sc-on-accent" />
+                    <Check width={12} height={12} className="text-fill-ink" />
                   </div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
@@ -272,7 +272,7 @@ function CreateBackupModal({
               </div>
 
               {/* Info */}
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-sc-bg-highlight/50 text-xs text-sc-fg-muted">
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-sc-bg-highlight text-xs text-sc-fg-muted">
                 <Clock width={14} height={14} className="flex-shrink-0 mt-0.5" />
                 <div>
                   <p>Backups are compressed and include {archiveSummary}.</p>
@@ -290,12 +290,12 @@ function CreateBackupModal({
           {step === 'running' && (
             <div className="py-8 text-center">
               <div className="relative mx-auto w-16 h-16 mb-4">
-                <div className="absolute inset-0 rounded-full border-4 border-sc-purple/20" />
+                <div className="absolute inset-0 rounded-full border-4 border-sc-purple" />
                 <div className="absolute inset-0 rounded-full border-4 border-sc-purple border-t-transparent animate-spin" />
                 <Archive
                   width={24}
                   height={24}
-                  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-sc-purple"
+                  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-sc-violet"
                 />
               </div>
               <h3 className="text-lg font-semibold text-sc-fg-primary mb-1">Creating Backup</h3>
@@ -315,7 +315,7 @@ function CreateBackupModal({
 
           {step === 'success' && (
             <div className="py-8 text-center">
-              <div className="mx-auto w-16 h-16 rounded-full bg-sc-green/10 flex items-center justify-center mb-4">
+              <div className="mx-auto w-16 h-16 rounded-full bg-sc-bg-highlight flex items-center justify-center mb-4">
                 <Check width={32} height={32} className="text-sc-green" />
               </div>
               <h3 className="text-lg font-semibold text-sc-fg-primary mb-1">Backup Created</h3>
@@ -327,7 +327,7 @@ function CreateBackupModal({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="mt-0 px-6 py-4 border-t border-sc-fg-subtle/10">
+        <DialogFooter className="mt-0 px-6 py-4 border-t-4 border-sc-bg-dark">
           {step === 'options' && (
             <>
               <Button variant="ghost" onClick={onClose}>
@@ -444,11 +444,11 @@ export default function BackupsPage() {
 
       {/* Scheduled Backup Configuration */}
       {settings && (
-        <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+        <div className="bg-sc-bg-elevated rounded-lg p-6">
           <h3 className="font-semibold text-sc-fg-primary mb-4">Scheduled Backups</h3>
           <div className="space-y-4">
             {/* Enable Toggle */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
               <div className="flex items-center gap-3">
                 <Clock width={18} height={18} className="text-sc-cyan" />
                 <div>
@@ -467,7 +467,7 @@ export default function BackupsPage() {
             </div>
 
             {/* Schedule */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
               <div className="flex items-center gap-3">
                 <Calendar width={18} height={18} className="text-sc-coral" />
                 <div>
@@ -494,7 +494,7 @@ export default function BackupsPage() {
             </div>
 
             {/* Retention */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
               <div className="flex items-center gap-3">
                 <Archive width={18} height={18} className="text-sc-yellow" />
                 <div>
@@ -521,7 +521,7 @@ export default function BackupsPage() {
             </div>
 
             {/* Last Backup */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
               <div className="flex items-center gap-3">
                 <Check width={18} height={18} className="text-sc-green" />
                 <div>
@@ -535,11 +535,9 @@ export default function BackupsPage() {
             </div>
 
             {/* Contents */}
-            <div className="pt-4 border-t border-sc-fg-subtle/10">
-              <p className="text-xs text-sc-fg-muted uppercase tracking-wide mb-3">
-                Backup Contents
-              </p>
-              <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight/50 border border-sc-fg-subtle/10">
+            <div className="pt-4 border-t-4 border-sc-bg-dark">
+              <p className="text-xs text-sc-fg-muted mb-3">Backup Contents</p>
+              <div className="flex items-center justify-between p-3 rounded-lg bg-sc-bg-highlight">
                 <div className="flex items-center gap-3">
                   <Database width={18} height={18} className="text-sc-cyan" />
                   <div>
@@ -559,14 +557,14 @@ export default function BackupsPage() {
       )}
 
       {/* Backup List */}
-      <div className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+      <div className="bg-sc-bg-elevated rounded-lg p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-semibold text-sc-fg-primary">Archives ({backupsData?.total ?? 0})</h3>
           <button
             type="button"
             onClick={() => refetchBackups()}
             aria-label="Refresh backups list"
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sm text-sc-fg-secondary transition-colors duration-200 hover:bg-sc-bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sc-bg-highlight text-sm text-sc-fg-secondary transition-colors duration-200 hover:bg-sc-bg-surface"
           >
             <RefreshDouble width={14} height={14} />
             Refresh

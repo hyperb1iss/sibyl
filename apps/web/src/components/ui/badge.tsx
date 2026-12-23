@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, RefreshDouble, Xmark } from '@/components/ui/icons';
-import { getEntityStyles } from '@/lib/constants/entities';
+import { getEntityFill } from '@/lib/constants/entities';
 import { getRelationshipConfig } from '@/lib/constants/relationships';
 import { EntityIcon } from './entity-icon';
 
@@ -14,7 +14,7 @@ const sizes: Record<BadgeSize, { classes: string; iconSize: number }> = {
   lg: { classes: 'px-3 py-1.5 text-sm gap-2', iconSize: 16 },
 };
 
-// Entity type badge with SilkCircuit colors
+// A kind of memory, as a solid block in its color
 interface EntityBadgeProps {
   type: string;
   size?: BadgeSize;
@@ -29,19 +29,18 @@ export function EntityBadge({
   className = '',
 }: EntityBadgeProps) {
   const sizeConfig = sizes[size];
-  const styles = getEntityStyles(type);
 
   return (
     <span
-      className={`inline-flex items-center rounded font-medium capitalize border ${sizeConfig.classes} ${styles.badge} ${className}`}
+      className={`inline-flex items-center font-semibold font-wide lowercase ${sizeConfig.classes} ${getEntityFill(type)} ${className}`}
     >
-      {showIcon && <EntityIcon type={type} size={sizeConfig.iconSize} className="opacity-80" />}
+      {showIcon && <EntityIcon type={type} size={sizeConfig.iconSize} />}
       {type.replace(/_/g, ' ')}
     </span>
   );
 }
 
-// Relationship type badge with SilkCircuit colors
+// Relationship label with a chip of its color
 interface RelationshipBadgeProps {
   type: string;
   direction?: 'outgoing' | 'incoming';
@@ -50,7 +49,7 @@ interface RelationshipBadgeProps {
 }
 
 const relationshipBadgeSizes = {
-  xs: 'px-1.5 py-0.5 text-[10px]',
+  xs: 'px-2 py-0.5 text-xs',
 } as const;
 
 export function RelationshipBadge({
@@ -64,16 +63,13 @@ export function RelationshipBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded font-medium ${sizeClasses} ${className}`}
-      style={{
-        backgroundColor: `${config.color}15`,
-        color: config.color,
-      }}
+      className={`inline-flex items-center gap-1.5 bg-sc-bg-highlight font-medium text-sc-fg-secondary ${sizeClasses} ${className}`}
       title={`${direction === 'incoming' ? '← ' : '→ '}${config.label}`}
     >
-      {direction === 'incoming' && <span className="opacity-60">←</span>}
+      <span aria-hidden="true" className="size-2" style={{ backgroundColor: config.color }} />
+      {direction === 'incoming' && <span>←</span>}
       {config.label}
-      {direction === 'outgoing' && <span className="opacity-60">→</span>}
+      {direction === 'outgoing' && <span>→</span>}
     </span>
   );
 }
@@ -89,50 +85,35 @@ interface StatusBadgeProps {
   variant?: 'dot' | 'chip';
 }
 
-const statusStyles: Record<
-  StatusType,
-  { bg: string; text: string; dot: string; border: string; icon: React.ReactNode }
-> = {
+const statusStyles: Record<StatusType, { chip: string; dot: string; icon: React.ReactNode }> = {
   healthy: {
-    bg: 'bg-sc-green/20',
-    text: 'text-sc-green',
+    chip: 'bg-fill-green text-fill-ink',
     dot: 'bg-sc-green',
-    border: 'border-sc-green/20',
     icon: <Check width={14} height={14} />,
   },
   unhealthy: {
-    bg: 'bg-sc-red/20',
-    text: 'text-sc-red',
+    chip: 'bg-fill-red text-fill-ink',
     dot: 'bg-sc-red',
-    border: 'border-sc-red/20',
     icon: <Xmark width={14} height={14} />,
   },
   warning: {
-    bg: 'bg-sc-yellow/20',
-    text: 'text-sc-yellow',
+    chip: 'bg-fill-yellow text-fill-ink',
     dot: 'bg-sc-yellow',
-    border: 'border-sc-yellow/20',
     icon: <RefreshDouble width={14} height={14} />,
   },
   idle: {
-    bg: 'bg-sc-green/20',
-    text: 'text-sc-green',
+    chip: 'bg-fill-green text-fill-ink',
     dot: 'bg-sc-green',
-    border: 'border-sc-green/20',
     icon: <RefreshDouble width={14} height={14} />,
   },
   running: {
-    bg: 'bg-sc-yellow/20',
-    text: 'text-sc-yellow',
-    dot: 'bg-sc-yellow',
-    border: 'border-sc-yellow/20',
+    chip: 'bg-fill-cyan text-fill-ink',
+    dot: 'bg-sc-cyan',
     icon: <RefreshDouble width={14} height={14} />,
   },
   unknown: {
-    bg: 'bg-sc-fg-subtle/10',
-    text: 'text-sc-fg-muted',
+    chip: 'bg-sc-bg-highlight text-sc-fg-muted',
     dot: 'bg-sc-fg-subtle',
-    border: 'border-sc-fg-subtle/20',
     icon: <RefreshDouble width={14} height={14} />,
   },
 };
@@ -165,10 +146,7 @@ export function StatusBadge({ status, label, pulse = false, variant = 'dot' }: S
   if (variant === 'chip') {
     return (
       <span
-        className={`
-          inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium
-          ${style.bg} ${style.text} ${style.border}
-        `}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold ${style.chip}`}
       >
         <span className={pulse ? 'animate-pulse' : ''}>{style.icon}</span>
         <span>{displayLabel}</span>
@@ -177,18 +155,8 @@ export function StatusBadge({ status, label, pulse = false, variant = 'dot' }: S
   }
 
   return (
-    <span
-      className={`
-        inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium
-        ${style.bg} ${style.text}
-      `}
-    >
-      <span
-        className={`
-          w-2 h-2 rounded-full ${style.dot}
-          ${pulse ? 'animate-pulse' : ''}
-        `}
-      />
+    <span className="inline-flex items-center gap-2 text-sm font-medium text-sc-fg-primary">
+      <span className={`size-2.5 rounded-full ${style.dot} ${pulse ? 'animate-pulse' : ''}`} />
       {displayLabel}
     </span>
   );
@@ -205,51 +173,15 @@ interface RemovableBadgeProps {
   disabled?: boolean;
 }
 
-const badgeColors: Record<BadgeColor, { bg: string; text: string; border: string; hover: string }> =
-  {
-    purple: {
-      bg: 'bg-sc-purple/20',
-      text: 'text-sc-purple',
-      border: 'border-sc-purple/30',
-      hover: 'hover:bg-sc-purple/30',
-    },
-    cyan: {
-      bg: 'bg-sc-cyan/20',
-      text: 'text-sc-cyan',
-      border: 'border-sc-cyan/30',
-      hover: 'hover:bg-sc-cyan/30',
-    },
-    coral: {
-      bg: 'bg-sc-coral/20',
-      text: 'text-sc-coral',
-      border: 'border-sc-coral/30',
-      hover: 'hover:bg-sc-coral/30',
-    },
-    yellow: {
-      bg: 'bg-sc-yellow/20',
-      text: 'text-sc-yellow',
-      border: 'border-sc-yellow/30',
-      hover: 'hover:bg-sc-yellow/30',
-    },
-    green: {
-      bg: 'bg-sc-green/20',
-      text: 'text-sc-green',
-      border: 'border-sc-green/30',
-      hover: 'hover:bg-sc-green/30',
-    },
-    red: {
-      bg: 'bg-sc-red/20',
-      text: 'text-sc-red',
-      border: 'border-sc-red/30',
-      hover: 'hover:bg-sc-red/30',
-    },
-    gray: {
-      bg: 'bg-sc-fg-subtle/10',
-      text: 'text-sc-fg-muted',
-      border: 'border-sc-fg-subtle/20',
-      hover: 'hover:bg-sc-fg-subtle/20',
-    },
-  };
+const badgeColors: Record<BadgeColor, string> = {
+  purple: 'bg-fill-magenta text-fill-ink',
+  cyan: 'bg-fill-cyan text-fill-ink',
+  coral: 'bg-fill-coral text-fill-ink',
+  yellow: 'bg-fill-yellow text-fill-ink',
+  green: 'bg-fill-green text-fill-ink',
+  red: 'bg-fill-red text-fill-ink',
+  gray: 'bg-sc-bg-highlight text-sc-fg-primary',
+};
 
 export function RemovableBadge({
   children,
@@ -258,7 +190,6 @@ export function RemovableBadge({
   size = 'md',
   disabled = false,
 }: RemovableBadgeProps) {
-  const colorConfig = badgeColors[color];
   const sizeConfig = sizes[size];
 
   return (
@@ -267,25 +198,14 @@ export function RemovableBadge({
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.8 }}
       transition={{ duration: 0.15 }}
-      className={`
-        inline-flex items-center rounded-full font-medium border
-        ${sizeConfig.classes}
-        ${colorConfig.bg} ${colorConfig.text} ${colorConfig.border}
-        ${disabled ? 'opacity-50' : ''}
-      `}
+      className={`inline-flex items-center font-medium ${sizeConfig.classes} ${badgeColors[color]} ${disabled ? 'opacity-50' : ''}`}
     >
       <span className="truncate max-w-[200px]">{children}</span>
       <button
         type="button"
         onClick={onRemove}
         disabled={disabled}
-        className={`
-          -mr-1 ml-1 p-0.5 rounded-full
-          transition-colors duration-150
-          ${colorConfig.hover}
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan
-          disabled:cursor-not-allowed disabled:opacity-50
-        `}
+        className="-mr-1 ml-1 p-0.5 hover:bg-fill-ink hover:text-fill-paper disabled:cursor-not-allowed disabled:opacity-50"
         aria-label="Remove"
       >
         <Xmark className="w-3 h-3" />

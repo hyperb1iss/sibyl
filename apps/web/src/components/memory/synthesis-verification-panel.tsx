@@ -3,9 +3,9 @@
 import type { SynthesisSourcePack, SynthesisVerification } from '@/lib/api/memory';
 
 const STATUS_STYLES: Record<SynthesisVerification['status'], string> = {
-  pending: 'border-sc-fg-subtle/20 bg-sc-fg-subtle/10 text-sc-fg-muted',
-  gaps: 'border-sc-yellow/30 bg-sc-yellow/10 text-sc-yellow',
-  pass: 'border-sc-green/30 bg-sc-green/10 text-sc-green',
+  pending: 'bg-sc-fg-subtle/10 text-sc-fg-muted',
+  gaps: 'bg-fill-yellow text-fill-ink',
+  pass: 'bg-fill-green text-fill-ink',
 };
 
 function titleCase(value: string): string {
@@ -43,25 +43,25 @@ export function SynthesisVerificationPanel({
     hiddenCount > 0 || redactionCount > 0 || correctionCount > 0 || freshnessCount > 0;
 
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base p-4 shadow-card">
+    <section className="rounded-lg bg-sc-bg-base p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-sc-fg-primary">Verification</h2>
         <span
-          className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[verification.status]}`}
+          className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[verification.status]}`}
         >
           {titleCase(verification.status)}
         </span>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3">
-          <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">Sources</p>
+        <div className="rounded-lg bg-sc-bg-highlight p-3">
+          <p className="text-xs text-sc-fg-subtle">Sources</p>
           <p className="mt-2 text-xl font-semibold text-sc-fg-primary">
             {verification.source_count}
           </p>
         </div>
-        <div className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3">
-          <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">Gaps</p>
+        <div className="rounded-lg bg-sc-bg-highlight p-3">
+          <p className="text-xs text-sc-fg-subtle">Gaps</p>
           <p className="mt-2 text-xl font-semibold text-sc-fg-primary">{verification.gap_count}</p>
         </div>
       </div>
@@ -71,7 +71,7 @@ export function SynthesisVerificationPanel({
           {verification.gaps.map(gap => (
             <article
               key={`${gap.section_id}-${gap.reason}-${gap.query}`}
-              className="rounded-lg border border-sc-yellow/20 bg-sc-yellow/10 p-3"
+              className="rounded-lg bg-sc-bg-highlight p-3"
             >
               <p className="text-sm font-medium text-sc-yellow">{gap.title}</p>
               <p className="mt-1 text-sm text-sc-fg-muted">{gap.reason}</p>
@@ -86,7 +86,7 @@ export function SynthesisVerificationPanel({
       )}
 
       {hasImpact && (
-        <div className="mt-4 rounded-lg border border-sc-yellow/20 bg-sc-yellow/10 p-3">
+        <div className="mt-4 rounded-lg bg-sc-bg-highlight p-3">
           <h3 className="text-sm font-medium text-sc-yellow">Correction Impact</h3>
           <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-4">
             <div>
@@ -111,7 +111,7 @@ export function SynthesisVerificationPanel({
               {correctionReasonEntries.slice(0, 5).map(([reason, count]) => (
                 <span
                   key={reason}
-                  className="rounded border border-sc-yellow/20 bg-sc-bg-base/70 px-1.5 py-0.5 text-[11px] text-sc-yellow"
+                  className="rounded bg-sc-bg-base/70 px-1.5 py-0.5 text-xs text-sc-yellow"
                 >
                   {reason.replace(/_/g, ' ')}
                   {count > 1 ? ` (${count})` : ''}

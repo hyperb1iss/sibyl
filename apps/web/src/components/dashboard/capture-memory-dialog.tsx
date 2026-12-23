@@ -13,25 +13,25 @@ const CAPTURE_TYPES = [
     value: 'episode',
     label: 'Learning',
     description: 'Save a fresh insight or debugging note',
-    classes: 'border-sc-green/30 bg-sc-green/10 text-sc-green',
+    classes: 'bg-fill-green text-fill-ink',
   },
   {
     value: 'pattern',
     label: 'Pattern',
     description: 'Promote something repeatable',
-    classes: 'border-sc-purple/30 bg-sc-purple/10 text-sc-purple',
+    classes: 'bg-fill-magenta text-fill-ink',
   },
   {
     value: 'procedure',
     label: 'Procedure',
     description: 'Capture a reusable step-by-step workflow',
-    classes: 'border-sc-cyan/30 bg-sc-cyan/10 text-sc-cyan',
+    classes: 'bg-fill-cyan text-fill-ink',
   },
   {
     value: 'error_pattern',
     label: 'Failure Mode',
     description: 'Capture a trap worth avoiding later',
-    classes: 'border-sc-coral/30 bg-sc-coral/10 text-sc-coral',
+    classes: 'bg-fill-coral text-fill-ink',
   },
 ] as const;
 
@@ -124,7 +124,7 @@ export function CaptureMemoryDialog({
     >
       <button
         type="button"
-        className="absolute inset-0 cursor-default bg-sc-bg-dark/80 backdrop-blur-sm"
+        className="absolute inset-0 cursor-default bg-sc-bg-dark/80"
         onClick={onClose}
         aria-label="Close modal"
       />
@@ -133,10 +133,10 @@ export function CaptureMemoryDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="capture-memory-title"
-        className="relative mx-4 w-full max-w-2xl overflow-hidden rounded-xl border border-sc-purple/20 bg-sc-bg-elevated shadow-glow-purple"
+        className="relative mx-4 w-full max-w-2xl overflow-hidden rounded-xl bg-sc-bg-elevated"
         onKeyDown={handleKeyDown}
       >
-        <div className="border-b border-sc-fg-subtle/10 bg-gradient-to-r from-sc-purple/10 via-transparent to-sc-cyan/10 px-5 py-4">
+        <div className="border-b-4 border-sc-bg-dark bg-sc-bg-elevated px-5 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2
@@ -153,7 +153,7 @@ export function CaptureMemoryDialog({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1 text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="rounded-lg p-1 text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
               aria-label="Close capture dialog"
             >
               <Xmark width={18} height={18} />
@@ -171,10 +171,10 @@ export function CaptureMemoryDialog({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setEntityType(option.value)}
-                  className={`rounded-lg border px-3 py-3 text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated ${
+                  className={`rounded-lg px-3 py-3 text-left transition-colors duration-200 ${
                     active
                       ? option.classes
-                      : 'border-sc-fg-subtle/20 bg-sc-bg-highlight/40 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                      : 'bg-sc-bg-highlight text-sc-fg-muted hover:bg-sc-bg-surface'
                   }`}
                 >
                   <div className="text-sm font-medium">{option.label}</div>
@@ -196,7 +196,7 @@ export function CaptureMemoryDialog({
                 value={title}
                 onChange={event => setTitle(event.target.value)}
                 placeholder="Optional. We’ll derive one from the memory if you leave it blank."
-                className="w-full rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="w-full rounded-lg bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
               />
             </div>
 
@@ -210,7 +210,7 @@ export function CaptureMemoryDialog({
                 onChange={event => setContent(event.target.value)}
                 rows={8}
                 placeholder="What just happened, what worked, what failed, or what future-you should remember."
-                className="w-full resize-none rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="w-full resize-none rounded-lg bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
               />
             </div>
 
@@ -224,12 +224,12 @@ export function CaptureMemoryDialog({
                 value={tags}
                 onChange={event => setTags(event.target.value)}
                 placeholder="optional, comma-separated"
-                className="w-full rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="w-full rounded-lg bg-sc-bg-highlight px-4 py-3 text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
               />
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 border-t border-sc-fg-subtle/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-t-4 border-sc-bg-dark pt-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-xs text-sc-fg-muted">
               {title.trim() ? 'Title locked in.' : `Auto title: ${resolvedTitle}`}
             </div>

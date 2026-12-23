@@ -49,9 +49,7 @@ export function MetadataFields({ metadata }: MetadataFieldsProps) {
           return (
             <div key={key} className="min-w-0">
               <dt
-                className={`text-xs uppercase tracking-wide ${
-                  isInternal ? 'text-sc-fg-subtle/70' : 'text-sc-fg-subtle'
-                }`}
+                className={`text-xs ${isInternal ? 'text-sc-fg-subtle/70' : 'text-sc-fg-subtle'}`}
               >
                 {labelFor(key)}
               </dt>
@@ -65,7 +63,7 @@ export function MetadataFields({ metadata }: MetadataFieldsProps) {
                     {formatScalar(value)}
                   </span>
                 ) : (
-                  <code className="block max-h-32 overflow-auto rounded-md border border-sc-fg-subtle/15 bg-sc-bg-highlight px-2 py-1 font-mono text-xs whitespace-pre-wrap">
+                  <code className="block max-h-32 overflow-auto rounded-md bg-sc-bg-highlight px-2 py-1 font-mono text-xs whitespace-pre-wrap">
                     {JSON.stringify(value, null, 1)}
                   </code>
                 )}
@@ -75,10 +73,10 @@ export function MetadataFields({ metadata }: MetadataFieldsProps) {
         })}
       </dl>
       <details className="group">
-        <summary className="cursor-pointer text-xs text-sc-fg-subtle transition-colors hover:text-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan rounded">
+        <summary className="cursor-pointer text-xs text-sc-fg-subtle transition-colors hover:text-sc-cyan rounded">
           Raw JSON
         </summary>
-        <pre className="mt-2 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight p-3 font-mono text-xs text-sc-fg-muted whitespace-pre-wrap overflow-x-auto">
+        <pre className="mt-2 rounded-lg bg-sc-bg-highlight p-3 font-mono text-xs text-sc-fg-muted whitespace-pre-wrap overflow-x-auto">
           {JSON.stringify(metadata, null, 2)}
         </pre>
       </details>

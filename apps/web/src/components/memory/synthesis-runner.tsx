@@ -164,15 +164,15 @@ function StepDot({
   icon: IconComponent;
 }) {
   const dotClass = done
-    ? 'bg-sc-green/20 border-sc-green/40 text-sc-green'
+    ? 'bg-fill-green text-fill-ink'
     : active
-      ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple shadow-[0_0_12px_color-mix(in_oklch,var(--sc-purple)_40%,transparent)]'
-      : 'bg-sc-bg-highlight border-sc-fg-subtle/20 text-sc-fg-subtle';
+      ? 'bg-fill-magenta text-fill-ink'
+      : 'bg-sc-bg-highlight text-sc-fg-subtle';
   const textClass = done || active ? 'text-sc-fg-primary' : 'text-sc-fg-muted';
   return (
     <div className="flex items-center gap-2">
       <div
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold transition-all duration-200 ${dotClass}`}
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-all duration-200 ${dotClass}`}
       >
         {done ? <Check width={12} height={12} /> : <Icon width={12} height={12} />}
       </div>
@@ -193,7 +193,7 @@ function Stepper({
   hasRemembered: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/60 px-4 py-2.5 shadow-card">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-sc-bg-highlight px-4 py-2.5">
       <StepDot active={!hasPlan} done={hasPlan} label="1. Plan outline" icon={LightBulb} />
       <span className="h-px w-6 bg-sc-fg-subtle/20 sm:w-8" />
       <StepDot active={hasPlan && !hasDraft} done={hasDraft} label="2. Review & draft" icon={Eye} />
@@ -310,14 +310,14 @@ export function SynthesisRunner() {
   return (
     <div className="space-y-4">
       {/* Hero / intro band */}
-      <div className="relative overflow-hidden rounded-xl border border-sc-purple/25 bg-gradient-to-br from-sc-bg-base via-sc-bg-elevated to-sc-purple/8 p-5 shadow-card-elevated">
-        <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-sc-purple/18 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-16 -left-12 h-48 w-48 rounded-full bg-sc-cyan/12 blur-3xl" />
+      <div className="relative overflow-hidden rounded-xl bg-sc-bg-elevated p-5">
+        <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-sc-bg-highlight blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-16 -left-12 h-48 w-48 rounded-full bg-sc-bg-highlight blur-3xl" />
 
         <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sc-purple via-sc-magenta to-sc-coral shadow-lg shadow-sc-purple/30">
-              <Flash width={20} height={20} className="text-sc-on-accent" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-fill-violet text-fill-ink">
+              <Flash width={20} height={20} className="text-fill-ink" />
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold text-sc-fg-primary">Memory Synthesis</h1>
@@ -335,8 +335,8 @@ export function SynthesisRunner() {
       {/* Templates */}
       {!hasPlan && (
         <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-sc-fg-subtle">
-            <Flash width={12} height={12} className="text-sc-purple" />
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium text-sc-fg-subtle">
+            <Flash width={12} height={12} className="text-sc-violet" />
             <span>Quick start templates</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -348,10 +348,8 @@ export function SynthesisRunner() {
                   type="button"
                   aria-label={`Apply ${template.label} template`}
                   onClick={() => applyTemplate(template)}
-                  className={`group relative overflow-hidden rounded-xl border p-3 text-left transition-all duration-200 shadow-card hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
-                    isApplied
-                      ? 'border-sc-purple/50 bg-sc-purple/10'
-                      : 'border-sc-fg-subtle/20 bg-sc-bg-elevated hover:border-sc-purple/40 hover:bg-sc-bg-highlight/50'
+                  className={`group relative overflow-hidden rounded-xl p-3 text-left transition-all duration-200 ${
+                    isApplied ? 'bg-sc-bg-highlight' : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
                   }`}
                 >
                   <div className="flex items-start gap-2">
@@ -365,7 +363,7 @@ export function SynthesisRunner() {
                           <Check width={12} height={12} className="shrink-0 text-sc-green" />
                         )}
                       </div>
-                      <p className="mt-1 text-[11px] text-sc-fg-muted line-clamp-2">
+                      <p className="mt-1 text-xs text-sc-fg-muted line-clamp-2">
                         {template.description}
                       </p>
                     </div>
@@ -379,7 +377,7 @@ export function SynthesisRunner() {
 
       <div className="grid gap-4 xl:grid-cols-[minmax(320px,440px)_minmax(0,1fr)]">
         {/* Left form column */}
-        <section className="space-y-4 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated p-4 shadow-card">
+        <section className="space-y-4 rounded-xl bg-sc-bg-elevated p-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-sc-fg-primary">Synthesis Setup</h2>
@@ -391,7 +389,7 @@ export function SynthesisRunner() {
               <button
                 type="button"
                 onClick={() => setAppliedTemplate(null)}
-                className="rounded text-[11px] text-sc-fg-subtle transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="rounded text-xs text-sc-fg-subtle transition-colors duration-200 hover:text-sc-fg-primary"
               >
                 Clear template
               </button>
@@ -462,22 +460,20 @@ export function SynthesisRunner() {
             </FormField>
 
             {/* Advanced */}
-            <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/30">
+            <div className="rounded-lg bg-sc-bg-highlight">
               <button
                 type="button"
                 onClick={() => setAdvancedOpen(open => !open)}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition-colors duration-200"
                 aria-expanded={advancedOpen}
               >
-                <span className="text-xs font-medium uppercase tracking-wider text-sc-fg-subtle">
-                  Advanced
-                </span>
-                <span className="text-[11px] text-sc-fg-muted">
+                <span className="text-xs font-medium text-sc-fg-subtle">Advanced</span>
+                <span className="text-xs text-sc-fg-muted">
                   {advancedOpen ? 'Hide' : 'Show'} retrieval & constraints
                 </span>
               </button>
               {advancedOpen && (
-                <div className="space-y-4 border-t border-sc-fg-subtle/10 px-3 py-3">
+                <div className="space-y-4 border-t-4 border-sc-bg-dark px-3 py-3">
                   <FormField label="Seed Query">
                     {field => (
                       <Input
@@ -543,7 +539,7 @@ export function SynthesisRunner() {
               )}
             </div>
 
-            <div className="space-y-3 rounded-lg border border-sc-coral/20 bg-sc-coral/5 p-3">
+            <div className="space-y-3 rounded-lg bg-sc-bg-highlight p-3">
               <Checkbox
                 checked={remember}
                 onCheckedChange={checked => setRemember(checked === true)}
@@ -600,7 +596,7 @@ export function SynthesisRunner() {
                     )}
                   </FormField>
 
-                  <div className="rounded border border-sc-yellow/20 bg-sc-yellow/10 px-3 py-2 text-[11px] text-sc-yellow">
+                  <div className="rounded bg-fill-yellow px-3 py-2 text-xs text-fill-ink">
                     Broad share scopes stay preview-only in this surface.
                   </div>
                 </>
@@ -673,7 +669,7 @@ export function SynthesisRunner() {
           )}
 
           {draft?.artifact && (
-            <section className="space-y-4 rounded-xl border border-sc-green/25 bg-gradient-to-br from-sc-green/5 to-sc-bg-base p-5 shadow-card">
+            <section className="space-y-4 rounded-xl bg-sc-bg-elevated p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -682,33 +678,31 @@ export function SynthesisRunner() {
                       {draft.artifact.title}
                     </h2>
                   </div>
-                  <p className="mt-1 truncate font-mono text-[11px] text-sc-fg-subtle">
+                  <p className="mt-1 truncate font-mono text-xs text-sc-fg-subtle">
                     {draft.artifact.artifact_id} · {draft.artifact.generated_text_hash}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {draft.artifact.remembered_memory_id && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-sc-green/40 bg-sc-green/10 px-2.5 py-0.5 text-xs font-medium text-sc-green">
+                    <span className="inline-flex items-center gap-1.5 bg-fill-green px-2.5 py-0.5 text-xs font-medium text-fill-ink">
                       <Check width={12} height={12} />
                       Remembered
                     </span>
                   )}
                   {draft.artifact.remembered_source_id && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-sc-cyan/40 bg-sc-cyan/10 px-2.5 py-0.5 text-xs font-medium text-sc-cyan">
+                    <span className="inline-flex items-center gap-1.5 bg-fill-cyan px-2.5 py-0.5 text-xs font-medium text-fill-ink">
                       <FileText width={12} height={12} />
                       Source
                     </span>
                   )}
                 </div>
               </div>
-              <div className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/60 p-4">
+              <div className="rounded-lg bg-sc-bg-highlight p-4">
                 <Markdown content={draft.artifact.markdown} />
               </div>
               <div className="grid gap-3 lg:grid-cols-2">
-                <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/60 p-3">
-                  <p className="text-xs font-medium uppercase tracking-[0.12em] text-sc-fg-subtle">
-                    Artifact Receipts
-                  </p>
+                <div className="rounded-lg bg-sc-bg-highlight p-3">
+                  <p className="text-xs font-medium text-sc-fg-subtle">Artifact Receipts</p>
                   <dl className="mt-2 grid gap-1.5 text-xs">
                     <div className="flex min-w-0 items-center justify-between gap-3">
                       <dt className="text-sc-fg-muted">Artifact</dt>
@@ -730,7 +724,7 @@ export function SynthesisRunner() {
                         <dd className="truncate">
                           <Link
                             href={sourceHref(draft.artifact.remembered_source_id)}
-                            className="font-mono text-sc-cyan transition-colors hover:text-sc-purple"
+                            className="font-mono text-sc-cyan transition-colors hover:text-sc-fg-primary"
                           >
                             {draft.artifact.remembered_source_id}
                           </Link>
@@ -740,10 +734,8 @@ export function SynthesisRunner() {
                   </dl>
                 </div>
 
-                <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/60 p-3">
-                  <p className="text-xs font-medium uppercase tracking-[0.12em] text-sc-fg-subtle">
-                    Source Receipts
-                  </p>
+                <div className="rounded-lg bg-sc-bg-highlight p-3">
+                  <p className="text-xs font-medium text-sc-fg-subtle">Source Receipts</p>
                   {draft.artifact.source_ids.length === 0 ? (
                     <p className="mt-2 text-sm text-sc-fg-muted">No source receipts recorded</p>
                   ) : (
@@ -752,7 +744,7 @@ export function SynthesisRunner() {
                         <Link
                           key={id}
                           href={sourceHref(id)}
-                          className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 font-mono text-[11px] text-sc-cyan transition-colors hover:border-sc-purple/40 hover:text-sc-purple"
+                          className="rounded bg-fill-cyan px-1.5 py-0.5 font-mono text-xs text-fill-ink transition-colors hover:text-sc-fg-primary"
                           title={id}
                         >
                           {shortId(id)}
@@ -784,18 +776,16 @@ function StatusCard({
   truncate?: boolean;
 }) {
   const toneClasses = {
-    purple: 'border-sc-purple/25 bg-sc-purple/5 text-sc-purple',
-    cyan: 'border-sc-cyan/25 bg-sc-cyan/5 text-sc-cyan',
-    green: 'border-sc-green/25 bg-sc-green/5 text-sc-green',
-    yellow: 'border-sc-yellow/25 bg-sc-yellow/5 text-sc-yellow',
+    purple: 'bg-fill-magenta text-fill-ink',
+    cyan: 'bg-fill-cyan text-fill-ink',
+    green: 'bg-fill-green text-fill-ink',
+    yellow: 'bg-fill-yellow text-fill-ink',
   }[tone];
 
   return (
-    <div className={`rounded-xl border bg-sc-bg-elevated p-4 shadow-card ${toneClasses}`}>
+    <div className={`rounded-xl bg-sc-bg-elevated p-4 ${toneClasses}`}>
       <div className="flex items-center justify-between">
-        <p className="text-[10px] font-medium uppercase tracking-wider text-sc-fg-subtle">
-          {label}
-        </p>
+        <p className="text-xs font-medium text-sc-fg-subtle">{label}</p>
         <Icon width={14} height={14} />
       </div>
       <p className={`mt-2 text-sm font-semibold text-sc-fg-primary ${truncate ? 'truncate' : ''}`}>
@@ -807,16 +797,16 @@ function StatusCard({
 
 function EmptyResultState() {
   return (
-    <div className="rounded-xl border border-dashed border-sc-fg-subtle/25 bg-sc-bg-elevated/40 p-8 text-center shadow-card">
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-sc-purple/15 to-sc-cyan/10 shadow-inner">
-        <Flash width={20} height={20} className="text-sc-purple" />
+    <div className="rounded-xl bg-sc-bg-elevated p-8 text-center">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-sc-bg-elevated">
+        <Flash width={20} height={20} className="text-sc-violet" />
       </div>
       <h3 className="mt-3 text-sm font-semibold text-sc-fg-primary">Pick a goal, then plan</h3>
       <p className="mx-auto mt-1 max-w-sm text-xs text-sc-fg-muted">
         Sibyl will propose an outline from authorized memory and show you which sources back each
         section before drafting a thing.
       </p>
-      <div className="mt-4 grid gap-2 text-left text-[11px] text-sc-fg-muted sm:grid-cols-3">
+      <div className="mt-4 grid gap-2 text-left text-xs text-sc-fg-muted sm:grid-cols-3">
         <Hint icon={LightBulb} tone="purple" text="Plan reads the graph, never drafts text" />
         <Hint icon={Eye} tone="cyan" text="Review sources before drafting" />
         <Hint icon={Check} tone="green" text="Remember to keep provenance" />
@@ -835,12 +825,12 @@ function Hint({
   text: string;
 }) {
   const toneColor = {
-    purple: 'text-sc-purple',
+    purple: 'text-sc-violet',
     cyan: 'text-sc-cyan',
     green: 'text-sc-green',
   }[tone];
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/60 p-2.5">
+    <div className="flex items-start gap-2 rounded-lg bg-sc-bg-highlight p-2.5">
       <Icon width={12} height={12} className={`${toneColor} mt-0.5 shrink-0`} />
       <span>{text}</span>
     </div>

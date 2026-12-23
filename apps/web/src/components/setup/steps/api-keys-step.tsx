@@ -152,7 +152,7 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
     <div className="p-8">
       {/* Header */}
       <div className="text-center mb-8">
-        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-gradient-to-br from-sc-cyan/20 to-sc-purple/20 flex items-center justify-center">
+        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-sc-bg-elevated flex items-center justify-center">
           <Key width={28} height={28} className="text-sc-cyan" />
         </div>
         <h2 className="text-xl font-semibold text-sc-fg-primary mb-2">Configure API Keys</h2>
@@ -211,7 +211,7 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
 
       {/* Status message */}
       {updateSettings.isError && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-red/10 border border-sc-red/20">
+        <div className="mb-6 p-4 rounded-xl bg-sc-bg-highlight">
           <div className="flex gap-3">
             <Xmark width={20} height={20} className="text-sc-red flex-shrink-0 mt-0.5" />
             <p className="text-sm text-sc-red">
@@ -223,7 +223,7 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
 
       {/* Progress message */}
       {!requiredConfigured && progressMessage && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-green/10 border border-sc-green/20">
+        <div className="mb-6 p-4 rounded-xl bg-sc-bg-highlight">
           <div className="flex gap-3">
             <Check width={20} height={20} className="text-sc-green flex-shrink-0 mt-0.5" />
             <p className="text-sm text-sc-green">{progressMessage}</p>
@@ -233,7 +233,7 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
 
       {/* Help text */}
       {!requiredConfigured && !hasKeyInput && (
-        <div className="mb-6 p-4 rounded-xl bg-sc-cyan/10 border border-sc-cyan/20">
+        <div className="mb-6 p-4 rounded-xl bg-sc-bg-highlight">
           <div className="flex gap-3">
             <HelpCircle width={20} height={20} className="text-sc-cyan flex-shrink-0 mt-0.5" />
             <div>
@@ -275,22 +275,12 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
 
       {/* Buttons */}
       <div className="flex gap-3">
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={onBack}
-          className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
-        >
+        <Button type="button" variant="secondary" onClick={onBack} className="flex-1">
           Back
         </Button>
 
         {requiredConfigured ? (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={handleContinue}
-            className="flex-1 focus-visible:ring-offset-sc-bg-elevated"
-          >
+          <Button type="button" variant="primary" onClick={handleContinue} className="flex-1">
             Continue
           </Button>
         ) : hasKeyInput ? (
@@ -298,7 +288,7 @@ export function ApiKeysStep({ initialStatus, onBack, onValidated }: ApiKeysStepP
             type="button"
             onClick={handleSaveKeys}
             disabled={isSaving}
-            className="flex-1 py-2.5 px-4 rounded-lg bg-sc-cyan text-sc-bg-dark font-medium text-sm transition-colors duration-200 hover:bg-sc-cyan/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex-1 py-2.5 px-4 rounded-lg bg-sc-cyan text-sc-bg-dark font-medium text-sm transition-colors duration-200 hover:bg-fill-paper disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             {isSaving ? (
               <>
@@ -370,7 +360,7 @@ function ApiKeyInput({
   const inputId = `api-key-${name.toLowerCase()}`;
 
   return (
-    <div className="p-4 rounded-xl bg-sc-bg-highlight border border-sc-fg-subtle/10">
+    <div className="p-4 rounded-xl bg-sc-bg-highlight">
       <div className="flex items-center justify-between mb-2">
         <div>
           <label htmlFor={inputId} className="font-medium text-sc-fg-primary">
@@ -394,13 +384,13 @@ function ApiKeyInput({
           onChange={e => onChange(e.target.value)}
           placeholder={configured && masked ? masked : placeholder}
           aria-label={`${name} API key`}
-          className="w-full px-3 py-2 rounded-lg bg-sc-bg-dark border border-sc-fg-subtle/20 text-sc-fg-primary text-sm placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-highlight"
+          className="w-full px-3 py-2 rounded-lg bg-sc-bg-dark text-sc-fg-primary text-sm placeholder:text-sc-fg-subtle transition-colors duration-200"
         />
         <button
           type="button"
           onClick={onToggleShow}
           aria-label={showValue ? `Hide ${name} API key` : `Show ${name} API key`}
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-sc-fg-subtle hover:text-sc-fg-secondary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-highlight"
+          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-sc-fg-subtle hover:text-sc-fg-secondary transition-colors duration-200"
         >
           {showValue ? (
             <svg

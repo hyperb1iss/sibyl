@@ -32,8 +32,8 @@ export function ProjectStep({ onBack, onNext, onSkip }: ProjectStepProps) {
       {/* Header */}
       <div className="text-center mb-6">
         <div className="relative inline-flex items-center justify-center mb-4">
-          <div className="absolute w-16 h-16 rounded-full bg-sc-cyan/15 animate-pulse" />
-          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-sc-cyan/20 text-sc-cyan ring-1 ring-sc-cyan/30">
+          <div className="absolute w-16 h-16 rounded-full bg-sc-bg-highlight animate-pulse" />
+          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-fill-cyan text-fill-ink ring-1 ring-sc-cyan/30">
             <Folder className="w-7 h-7" />
           </div>
         </div>
@@ -53,7 +53,7 @@ export function ProjectStep({ onBack, onNext, onSkip }: ProjectStepProps) {
             value={name}
             onChange={e => setName(e.target.value)}
             placeholder="My First Project"
-            className="w-full px-4 py-2.5 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg
+            className="w-full px-4 py-2.5 bg-sc-bg-highlight border-sc-fg-subtle/20 rounded-lg
                        text-sc-fg-primary placeholder:text-sc-fg-muted
                        focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2
                        focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated
@@ -74,7 +74,7 @@ export function ProjectStep({ onBack, onNext, onSkip }: ProjectStepProps) {
             onChange={e => setDescription(e.target.value)}
             placeholder="What's this project about?"
             rows={3}
-            className="w-full px-4 py-2.5 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg
+            className="w-full px-4 py-2.5 bg-sc-bg-highlight border-sc-fg-subtle/20 rounded-lg
                        text-sc-fg-primary placeholder:text-sc-fg-muted
                        focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2
                        focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated
@@ -83,19 +83,19 @@ export function ProjectStep({ onBack, onNext, onSkip }: ProjectStepProps) {
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-between pt-4 border-t border-sc-fg-subtle/10">
+        <div className="flex items-center justify-between pt-4 border-t-4 border-sc-bg-dark">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="rounded px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="rounded px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200"
             >
               Back
             </button>
             <button
               type="button"
               onClick={onSkip}
-              className="rounded text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="rounded text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200"
             >
               Skip for now
             </button>
@@ -103,7 +103,7 @@ export function ProjectStep({ onBack, onNext, onSkip }: ProjectStepProps) {
           <button
             type="submit"
             disabled={!name.trim() || createEntity.isPending}
-            className="flex items-center gap-2 px-5 py-2.5 bg-sc-cyan hover:bg-sc-cyan/80 text-sc-bg-dark rounded-lg font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-glow-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex items-center gap-2 px-5 py-2.5 bg-sc-cyan hover:bg-fill-paper text-sc-bg-dark rounded-lg font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {createEntity.isPending ? (
               <>

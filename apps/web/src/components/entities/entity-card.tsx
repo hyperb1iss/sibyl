@@ -42,7 +42,7 @@ export const EntityCard = memo(function EntityCard({
 
   return (
     <article
-      className="relative overflow-hidden rounded-xl transition-all duration-200 group hover:-translate-y-0.5 border shadow-card hover:shadow-[var(--entity-glow)] hover:border-[var(--entity-color-60)]"
+      className="relative overflow-hidden rounded-xl transition-all duration-200 group hover:bg-sc-bg-surface"
       style={cardStyle}
     >
       {/* Accent bar - entity type color */}
@@ -63,7 +63,7 @@ export const EntityCard = memo(function EntityCard({
             <Tooltip content={entity.name}>
               <Link
                 href={`/entities/${entity.id}`}
-                className="block group/link rounded transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="block group/link rounded transition-colors duration-200"
               >
                 <h3 className="text-base font-semibold text-sc-fg-primary truncate transition-colors duration-200 group-hover/link:text-[var(--entity-color)]">
                   {entity.name}
@@ -92,7 +92,7 @@ export const EntityCard = memo(function EntityCard({
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
               <Link
                 href={`/entities/${entity.id}`}
-                className="p-2 text-sc-fg-muted hover:text-sc-cyan rounded-lg hover:bg-sc-cyan/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                className="p-2 text-sc-fg-muted hover:text-sc-cyan rounded-lg hover:bg-sc-bg-surface transition-colors duration-200"
                 title="View details"
                 aria-label={`View details for ${entity.name}`}
               >
@@ -102,7 +102,7 @@ export const EntityCard = memo(function EntityCard({
                 <button
                   type="button"
                   onClick={() => onDelete(entity.id)}
-                  className="p-2 text-sc-fg-muted hover:text-sc-red rounded-lg hover:bg-sc-red/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="p-2 text-sc-fg-muted hover:text-sc-red rounded-lg hover:bg-sc-bg-surface transition-colors duration-200"
                   title="Delete"
                   aria-label={`Delete ${entity.name}`}
                 >
@@ -119,7 +119,7 @@ export const EntityCard = memo(function EntityCard({
 
 export function EntityCardSkeleton() {
   return (
-    <div className="relative bg-sc-bg-elevated rounded-xl overflow-hidden border border-sc-fg-subtle/30 shadow-card animate-pulse">
+    <div className="relative bg-sc-bg-elevated rounded-xl overflow-hidden animate-pulse">
       <div className="absolute left-0 top-0 bottom-0 w-1 bg-sc-fg-subtle/20" />
       <div className="pl-4 pr-3 py-4">
         <div className="flex items-center gap-2 mb-2.5">

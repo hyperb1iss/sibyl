@@ -13,14 +13,14 @@ export function WelcomeStep({ onNext, onSkip }: WelcomeStepProps) {
       {/* Hero */}
       <div className="text-center mb-6">
         <div className="relative inline-flex items-center justify-center mb-4">
-          <div className="absolute w-20 h-20 rounded-full bg-sc-purple/10 animate-pulse" />
-          <div className="absolute w-16 h-16 rounded-full bg-sc-purple/15 animate-pulse delay-75" />
-          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-gradient-to-br from-sc-purple to-sc-coral text-sc-on-accent">
+          <div className="absolute w-20 h-20 rounded-full bg-sc-bg-highlight animate-pulse" />
+          <div className="absolute w-16 h-16 rounded-full bg-sc-bg-highlight animate-pulse delay-75" />
+          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-fill-violet text-fill-ink">
             <Brain className="w-7 h-7" />
           </div>
         </div>
         <h1 className="text-2xl font-bold text-sc-fg-primary mb-2">
-          Welcome to <span className="text-sc-purple">Sibyl</span>
+          Welcome to <span className="text-sc-violet">Sibyl</span>
         </h1>
         <p className="text-sc-fg-muted">Your AI-powered knowledge graph for dev teams</p>
       </div>
@@ -48,18 +48,18 @@ export function WelcomeStep({ onNext, onSkip }: WelcomeStepProps) {
       </div>
 
       {/* Actions */}
-      <div className="flex items-center justify-between pt-4 border-t border-sc-fg-subtle/10">
+      <div className="flex items-center justify-between pt-4 border-t-4 border-sc-bg-dark">
         <button
           type="button"
           onClick={onSkip}
-          className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
         >
           Skip for now
         </button>
         <button
           type="button"
           onClick={onNext}
-          className="flex items-center gap-2 px-5 py-2.5 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-lg font-medium transition-colors duration-200 shadow-glow-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="flex items-center gap-2 px-5 py-2.5 bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink rounded-lg font-medium transition-colors duration-200"
         >
           Get Started
           <ArrowRight className="w-4 h-4" />
@@ -82,22 +82,22 @@ function FeatureCard({
 }) {
   const colors = {
     purple: {
-      card: 'border-sc-purple/20 hover:border-sc-purple/40',
-      icon: 'bg-sc-purple/15 text-sc-purple',
+      card: 'hover:bg-sc-bg-surface',
+      icon: 'bg-fill-magenta text-fill-ink',
     },
     cyan: {
-      card: 'border-sc-cyan/20 hover:border-sc-cyan/40',
-      icon: 'bg-sc-cyan/15 text-sc-cyan',
+      card: 'hover:bg-sc-bg-surface',
+      icon: 'bg-fill-cyan text-fill-ink',
     },
     green: {
-      card: 'border-sc-green/20 hover:border-sc-green/40',
-      icon: 'bg-sc-green/15 text-sc-green',
+      card: 'hover:bg-sc-bg-surface',
+      icon: 'bg-fill-green text-fill-ink',
     },
   };
 
   return (
     <div
-      className={`p-3 rounded-xl bg-sc-bg-dark border transition-all duration-200 text-center ${colors[accent].card}`}
+      className={`p-3 rounded-xl bg-sc-bg-dark transition-all duration-200 text-center ${colors[accent].card}`}
     >
       <div
         className={`inline-flex items-center justify-center w-10 h-10 rounded-full mb-2 ${colors[accent].icon}`}

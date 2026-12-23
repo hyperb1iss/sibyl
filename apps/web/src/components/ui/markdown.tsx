@@ -21,16 +21,16 @@ const restrictedComponents: Components = {
         href={href}
         target="_blank"
         rel="noopener noreferrer nofollow"
-        className="text-sc-cyan underline underline-offset-2 hover:text-sc-purple"
+        className="text-sc-cyan underline underline-offset-2 hover:text-sc-fg-primary"
       >
         {children}
       </a>
     ) : (
       children
     ),
-  code: ({ children }) => <code className="font-mono text-sm text-sc-coral">{children}</code>,
+  code: ({ children }) => <code className="font-mono text-sm">{children}</code>,
   pre: ({ children }) => (
-    <pre className="my-4 rounded-lg border border-sc-fg-subtle/30 bg-sc-bg-elevated p-4 leading-relaxed whitespace-pre-wrap wrap-anywhere [&_code]:text-sc-fg-primary">
+    <pre className="my-4 bg-sc-bg-dark p-4 leading-relaxed whitespace-pre-wrap wrap-anywhere [&_code]:text-sc-fg-primary">
       {children}
     </pre>
   ),
@@ -69,7 +69,7 @@ function CodeBlock({ className, children, inline, ...props }: CodeBlockProps) {
   if (!isBlock) {
     return (
       <code
-        className="px-1.5 py-0.5 rounded bg-sc-bg-elevated text-sc-coral font-mono text-[0.9em] border border-sc-fg-subtle/20"
+        className="bg-sc-bg-surface px-1.5 py-0.5 font-mono text-[0.88em] text-sc-fg-primary"
         {...props}
       >
         {children}
@@ -82,12 +82,12 @@ function CodeBlock({ className, children, inline, ...props }: CodeBlockProps) {
     return (
       <div className="relative group my-4">
         {match && (
-          <div className="absolute top-2 right-2 text-[10px] font-mono text-sc-fg-subtle uppercase opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="absolute top-2 right-2 text-xs font-mono text-sc-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity">
             {lang}
           </div>
         )}
         <div
-          className="overflow-x-auto rounded-xl border border-sc-fg-subtle/20 [&>pre]:!bg-sc-bg-dark [&>pre]:p-4 [&>pre]:overflow-x-auto [&_code]:text-sm [&_code]:leading-relaxed"
+          className="overflow-x-auto [&>pre]:!bg-sc-bg-dark [&>pre]:p-4 [&>pre]:overflow-x-auto [&_code]:text-sm [&_code]:leading-relaxed"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: shiki output is safe
           dangerouslySetInnerHTML={{ __html: html }}
         />
@@ -99,11 +99,9 @@ function CodeBlock({ className, children, inline, ...props }: CodeBlockProps) {
   return (
     <div className="relative group my-4">
       {match && (
-        <div className="absolute top-2 right-2 text-[10px] font-mono text-sc-fg-subtle uppercase">
-          {lang}
-        </div>
+        <div className="absolute top-2 right-2 text-xs font-mono text-sc-fg-subtle">{lang}</div>
       )}
-      <pre className="overflow-x-auto rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-dark p-4">
+      <pre className="overflow-x-auto bg-sc-bg-dark p-4">
         <code className="text-sm font-mono text-sc-fg-primary leading-relaxed">{code}</code>
       </pre>
     </div>
@@ -114,127 +112,79 @@ export function Markdown({ content, className = '', restricted = false }: Markdo
   if (!content) return null;
 
   return (
-    <div className={`prose-silk ${className}`}>
+    <div className={`${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          // Headings - gradient accents for that electric feel
+          // Everything takes its color from the surface it sits on, so the
+          // same text reads on a page, a row or a filled block.
           h1: ({ children }) => (
-            <h1 className="text-2xl font-bold bg-gradient-to-r from-sc-purple via-sc-fg-primary to-sc-cyan bg-clip-text text-transparent mt-6 mb-4 first:mt-0">
-              {children}
-            </h1>
+            <h1 className="mt-8 mb-3 text-3xl leading-tight first:mt-0">{children}</h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-xl font-bold text-sc-purple mt-5 mb-3 first:mt-0">{children}</h2>
+            <h2 className="mt-7 mb-2.5 text-2xl leading-tight first:mt-0">{children}</h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-lg font-semibold text-sc-cyan mt-4 mb-2 first:mt-0">{children}</h3>
+            <h3 className="mt-6 mb-2 text-xl leading-tight first:mt-0">{children}</h3>
           ),
           h4: ({ children }) => (
-            <h4 className="text-base font-semibold text-sc-fg-secondary mt-3 mb-2 first:mt-0">
-              {children}
-            </h4>
+            <h4 className="mt-5 mb-1.5 leading-tight first:mt-0">{children}</h4>
           ),
-
-          // Paragraphs - softer, more readable
-          p: ({ children }) => (
-            <p className="text-sc-fg-secondary leading-relaxed mb-3 last:mb-0">{children}</p>
-          ),
-
-          // Lists - colored markers, better spacing
+          p: ({ children }) => <p className="mb-4 last:mb-0">{children}</p>,
           ul: ({ children }) => (
-            <ul className="mb-4 space-y-1.5 pl-5 [&>li]:relative [&>li]:before:content-['•'] [&>li]:before:absolute [&>li]:before:-left-4 [&>li]:before:text-sc-purple [&>li]:before:font-bold">
+            <ul className="mb-4 list-[square] space-y-1.5 pl-5 marker:text-sc-cyan last:mb-0">
               {children}
             </ul>
           ),
           ol: ({ children }) => (
-            <ol className="mb-4 space-y-1.5 pl-5 list-decimal marker:text-sc-cyan marker:font-semibold">
+            <ol className="mb-4 list-decimal space-y-1.5 pl-6 marker:font-bold last:mb-0">
               {children}
             </ol>
           ),
-          li: ({ children }) => (
-            <li className="text-sc-fg-secondary leading-relaxed [&>p]:inline [&>p]:m-0">
-              {children}
-            </li>
-          ),
-
-          // Links - cyan glow
+          li: ({ children }) => <li className="[&>p]:mb-1.5">{children}</li>,
           a: ({ href, children }) => (
             <a
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sc-cyan hover:text-sc-purple transition-colors decoration-sc-cyan/50 hover:decoration-sc-purple underline underline-offset-2"
+              className="underline decoration-2 underline-offset-4 hover:text-sc-cyan"
             >
               {children}
             </a>
           ),
-
-          // Blockquotes - purple accent with glow
           blockquote: ({ children }) => (
-            <blockquote className="border-l-2 border-sc-purple pl-4 py-2 my-4 text-sc-fg-muted italic bg-gradient-to-r from-sc-purple/10 to-transparent rounded-r-lg">
+            <blockquote className="my-5 border-l-6 border-fill-violet pl-4.5">
               {children}
             </blockquote>
           ),
-
-          // Code - both inline and block
           code: CodeBlock,
-
-          // Pre wrapper (shiki handles its own pre, but this catches non-highlighted)
+          // Highlighted code brings its own pre.
           pre: ({ children }) => <>{children}</>,
-
-          // Horizontal rules - gradient line
-          hr: () => (
-            <hr className="my-6 border-0 h-px bg-gradient-to-r from-transparent via-sc-purple/50 to-transparent" />
-          ),
-
-          // Tables - glass morphism style
+          hr: () => <hr className="my-7 h-1 border-0 bg-sc-bg-dark" />,
           table: ({ children }) => (
-            <div className="overflow-x-auto my-4 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-elevated/50">
-              <table className="w-full border-collapse text-sm">{children}</table>
+            <div className="my-5 overflow-x-auto">
+              <table className="w-full border-separate border-spacing-1">{children}</table>
             </div>
           ),
-          thead: ({ children }) => (
-            <thead className="bg-sc-purple/10 border-b border-sc-purple/20">{children}</thead>
-          ),
-          tbody: ({ children }) => (
-            <tbody className="divide-y divide-sc-fg-subtle/10">{children}</tbody>
-          ),
-          tr: ({ children }) => (
-            <tr className="hover:bg-sc-fg-subtle/5 transition-colors">{children}</tr>
-          ),
+          thead: ({ children }) => <thead>{children}</thead>,
+          tbody: ({ children }) => <tbody>{children}</tbody>,
+          tr: ({ children }) => <tr>{children}</tr>,
           th: ({ children }) => (
-            <th className="px-3 py-2.5 text-left text-sc-purple font-semibold text-xs uppercase tracking-wider">
-              {children}
-            </th>
+            <th className="bg-sc-bg-surface px-3.5 py-2 text-left font-bold">{children}</th>
           ),
-          td: ({ children }) => <td className="px-3 py-2.5 text-sc-fg-secondary">{children}</td>,
-
-          // Strong - coral accent for emphasis
-          strong: ({ children }) => (
-            <strong className="font-semibold text-sc-coral">{children}</strong>
+          td: ({ children }) => (
+            <td className="bg-sc-bg-highlight px-3.5 py-2 align-top">{children}</td>
           ),
-          em: ({ children }) => <em className="italic text-sc-fg-muted">{children}</em>,
-
-          // Strikethrough
-          del: ({ children }) => <del className="line-through text-sc-fg-subtle">{children}</del>,
-
-          // Images
-          img: ({ src, alt }) => (
-            <img
-              src={src}
-              alt={alt || ''}
-              className="rounded-xl my-4 max-w-full border border-sc-purple/20 shadow-lg shadow-sc-purple/5"
-            />
-          ),
-
-          // Task lists (GFM) - purple checkboxes
+          strong: ({ children }) => <strong className="font-bold">{children}</strong>,
+          em: ({ children }) => <em className="italic">{children}</em>,
+          del: ({ children }) => <del className="line-through">{children}</del>,
+          img: ({ src, alt }) => <img src={src} alt={alt || ''} className="my-5 max-w-full" />,
           input: ({ checked }) => (
             <input
               type="checkbox"
               checked={checked}
               readOnly
-              className="mr-2 accent-sc-purple rounded"
+              className="mr-2 size-4 accent-fill-magenta"
             />
           ),
           ...(restricted && restrictedComponents),

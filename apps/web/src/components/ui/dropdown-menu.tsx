@@ -21,12 +21,11 @@ const DropdownMenuSubTrigger = forwardRef<
     ref={ref}
     className={`
       flex items-center gap-2
-      px-2 py-1.5 rounded-lg
-      text-sm text-sc-fg-primary
+      min-h-10 px-3 py-2
+      text-base text-sc-fg-primary
       cursor-pointer select-none outline-none
       transition-colors duration-150
-      hover:bg-sc-bg-highlight hover:text-sc-cyan
-      focus:bg-sc-bg-highlight focus:text-sc-cyan
+      hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight
       data-[state=open]:bg-sc-bg-highlight
       ${inset ? 'pl-8' : ''}
       ${className}
@@ -47,12 +46,7 @@ const DropdownMenuSubContent = forwardRef<
     ref={ref}
     className={`
       z-50 min-w-[8rem] overflow-hidden
-      bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-xl p-1
-      data-[state=open]:animate-in data-[state=closed]:animate-out
-      data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0
-      data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95
-      data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2
-      data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2
+      animate-fade-in bg-sc-bg-surface p-1
       ${className}
     `}
     {...props}
@@ -70,13 +64,7 @@ const DropdownMenuContent = forwardRef<
       sideOffset={sideOffset}
       className={`
         z-50 min-w-[8rem] overflow-hidden
-        bg-sc-bg-elevated border border-sc-purple/20 rounded-lg p-1
-        shadow-[0_4px_24px_oklch(0%_0_0_/_0.4),0_0_32px_color-mix(in_oklch,var(--sc-purple)_12%,transparent),inset_0_1px_0_oklch(100%_0_0_/_0.05)]
-        data-[state=open]:animate-in data-[state=closed]:animate-out
-        data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0
-        data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95
-        data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2
-        data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2
+        animate-fade-in bg-sc-bg-surface p-1
         ${className}
       `}
       {...props}
@@ -96,13 +84,13 @@ const DropdownMenuItem = forwardRef<
     ref={ref}
     className={`
       relative flex items-center gap-2
-      px-2 py-1.5 rounded-lg
-      text-sm cursor-pointer select-none outline-none
+      min-h-10 px-3 py-2
+      text-base cursor-pointer select-none outline-none
       transition-colors duration-150
       ${
         destructive
-          ? 'text-sc-red hover:bg-sc-red/10 focus:bg-sc-red/10'
-          : 'text-sc-fg-primary hover:bg-sc-purple/10 hover:text-sc-cyan focus:bg-sc-purple/10 focus:text-sc-cyan'
+          ? 'text-sc-red hover:bg-fill-red hover:text-fill-ink focus:bg-fill-red focus:text-fill-ink'
+          : 'text-sc-fg-primary hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight'
       }
       data-[disabled]:pointer-events-none data-[disabled]:opacity-50
       ${inset ? 'pl-8' : ''}
@@ -121,12 +109,11 @@ const DropdownMenuCheckboxItem = forwardRef<
     ref={ref}
     className={`
       relative flex items-center gap-2
-      pl-8 pr-2 py-1.5 rounded-lg
-      text-sm text-sc-fg-primary
+      min-h-10 py-2 pl-9 pr-3
+      text-base text-sc-fg-primary
       cursor-pointer select-none outline-none
       transition-colors duration-150
-      hover:bg-sc-bg-highlight hover:text-sc-cyan
-      focus:bg-sc-bg-highlight focus:text-sc-cyan
+      hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight
       data-[disabled]:pointer-events-none data-[disabled]:opacity-50
       ${className}
     `}
@@ -151,12 +138,11 @@ const DropdownMenuRadioItem = forwardRef<
     ref={ref}
     className={`
       relative flex items-center gap-2
-      pl-8 pr-2 py-1.5 rounded-lg
-      text-sm text-sc-fg-primary
+      min-h-10 py-2 pl-9 pr-3
+      text-base text-sc-fg-primary
       cursor-pointer select-none outline-none
       transition-colors duration-150
-      hover:bg-sc-bg-highlight hover:text-sc-cyan
-      focus:bg-sc-bg-highlight focus:text-sc-cyan
+      hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight
       data-[disabled]:pointer-events-none data-[disabled]:opacity-50
       ${className}
     `}
@@ -197,7 +183,7 @@ const DropdownMenuSeparator = forwardRef<
 >(({ className = '', ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={`-mx-1 my-1 h-px bg-sc-fg-subtle/20 ${className}`}
+    className={`-mx-1 my-1 h-1 bg-sc-bg-highlight ${className}`}
     {...props}
   />
 ));
@@ -207,7 +193,7 @@ const DropdownMenuShortcut = ({
   className = '',
   ...props
 }: React.HTMLAttributes<HTMLSpanElement>) => (
-  <span className={`ml-auto text-xs tracking-widest text-sc-fg-subtle ${className}`} {...props} />
+  <span className={`ml-auto text-sm text-sc-fg-muted ${className}`} {...props} />
 );
 DropdownMenuShortcut.displayName = 'DropdownMenuShortcut';
 

@@ -22,7 +22,7 @@ export const RELATIONSHIP_TYPES = [
 export type RelationshipType = (typeof RELATIONSHIP_TYPES)[number];
 
 export const RELATIONSHIP_CONFIG: Record<string, { color: string; label: string; icon: string }> = {
-  APPLIES_TO: { color: '#e135ff', label: 'Applies to', icon: '→' },
+  APPLIES_TO: { color: '#9d78ff', label: 'Applies to', icon: '→' },
   REQUIRES: { color: '#80ffea', label: 'Requires', icon: '←' },
   CONFLICTS_WITH: { color: '#ff6363', label: 'Conflicts', icon: '⊗' },
   SUPERSEDES: { color: '#f1fa8c', label: 'Supersedes', icon: '↑' },
@@ -31,7 +31,7 @@ export const RELATIONSHIP_CONFIG: Record<string, { color: string; label: string;
   BELONGS_TO: { color: '#ff6ac1', label: 'Belongs to', icon: '⊂' },
   DEPENDS_ON: { color: '#80ffea', label: 'Depends on', icon: '⟵' },
   BLOCKS: { color: '#ff6363', label: 'Blocks', icon: '⊘' },
-  ASSIGNED_TO: { color: '#e135ff', label: 'Assigned to', icon: '◎' },
+  ASSIGNED_TO: { color: '#3aa9f5', label: 'Assigned to', icon: '◎' },
   REFERENCES: { color: '#8b85a0', label: 'References', icon: '↗' },
   MENTIONS: { color: '#8b85a0', label: 'Mentions', icon: '↗' },
   ENCOUNTERED: { color: '#ffb86c', label: 'Encountered', icon: '◈' },

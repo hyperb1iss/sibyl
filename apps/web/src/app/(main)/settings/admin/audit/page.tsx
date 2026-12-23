@@ -62,7 +62,7 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 function AuditRow({ event }: { event: AdminAuditEvent }) {
   return (
-    <tr className="border-b border-sc-fg-subtle/10 last:border-0">
+    <tr className="border-b-4 border-sc-bg-dark last:border-0">
       <td className="min-w-48 px-4 py-3 align-top text-sm text-sc-fg-secondary">
         {event.created_at ? formatDateTime(event.created_at) : 'Unknown'}
       </td>
@@ -198,12 +198,10 @@ export default function AdminAuditPage() {
         }
       />
 
-      <SettingsSection title="Filters" icon={Filter} iconColor="text-sc-purple">
+      <SettingsSection title="Filters" icon={Filter} iconColor="text-sc-violet">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
           <label className="block" htmlFor="audit-filter-action">
-            <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle">
-              Action
-            </span>
+            <span className="mb-1.5 block text-xs font-medium text-sc-fg-subtle">Action</span>
             <Input
               id="audit-filter-action"
               value={action}
@@ -216,9 +214,7 @@ export default function AdminAuditPage() {
             />
           </label>
           <label className="block" htmlFor="audit-filter-user">
-            <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle">
-              User
-            </span>
+            <span className="mb-1.5 block text-xs font-medium text-sc-fg-subtle">User</span>
             <Input
               id="audit-filter-user"
               value={userId}
@@ -231,9 +227,7 @@ export default function AdminAuditPage() {
             />
           </label>
           <label className="block" htmlFor="audit-filter-resource">
-            <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle">
-              Resource
-            </span>
+            <span className="mb-1.5 block text-xs font-medium text-sc-fg-subtle">Resource</span>
             <Input
               id="audit-filter-resource"
               value={resource}
@@ -246,9 +240,7 @@ export default function AdminAuditPage() {
             />
           </label>
           <label className="block" htmlFor="audit-filter-start">
-            <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle">
-              Start
-            </span>
+            <span className="mb-1.5 block text-xs font-medium text-sc-fg-subtle">Start</span>
             <Input
               id="audit-filter-start"
               type="datetime-local"
@@ -261,9 +253,7 @@ export default function AdminAuditPage() {
             />
           </label>
           <label className="block" htmlFor="audit-filter-end">
-            <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-sc-fg-subtle">
-              End
-            </span>
+            <span className="mb-1.5 block text-xs font-medium text-sc-fg-subtle">End</span>
             <Input
               id="audit-filter-end"
               type="datetime-local"
@@ -293,14 +283,14 @@ export default function AdminAuditPage() {
 
       <SettingsSection flush>
         {error ? (
-          <div className="m-6 rounded-lg border border-sc-red/20 bg-sc-red/5 p-4 text-sm text-sc-red">
+          <div className="m-6 rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
             Failed to load audit events.
           </div>
         ) : events.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
-                <tr className="border-b border-sc-fg-subtle/10 bg-sc-bg-highlight/50 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-sc-fg-subtle">
+                <tr className="border-b-4 border-sc-bg-dark bg-sc-bg-highlight text-left text-xs font-semibold text-sc-fg-subtle">
                   <th className="px-4 py-3">Time</th>
                   <th className="px-4 py-3">Action</th>
                   <th className="px-4 py-3">User</th>

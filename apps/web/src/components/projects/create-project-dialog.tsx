@@ -88,7 +88,7 @@ export function CreateProjectDialog({ isOpen, onClose, onCreated }: CreateProjec
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="Project name"
-              className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
             />
           </div>
 
@@ -103,7 +103,7 @@ export function CreateProjectDialog({ isOpen, onClose, onCreated }: CreateProjec
               onChange={e => setDescription(e.target.value)}
               placeholder="Description (optional)"
               rows={3}
-              className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted resize-none transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted resize-none transition-colors duration-200"
             />
           </div>
 

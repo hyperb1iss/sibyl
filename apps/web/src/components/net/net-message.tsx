@@ -41,15 +41,12 @@ function clockTime(iso: string): string {
 
 function DecisionLabel() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-wider text-sc-purple uppercase">
-      <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-sc-purple" />
+    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-sc-violet">
+      <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-sc-violet" />
       Decision
     </span>
   );
 }
-
-const CHIP_FOCUS =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-1 focus-visible:ring-offset-sc-bg-elevated';
 
 /** A stream says how long ago; a thread gives the clock, so its cadence shows. */
 function MessageTime({ iso, scope }: { iso: string; scope: NetListScope }) {
@@ -75,7 +72,7 @@ function MessageContext({ message, scope }: { message: NetMessage; scope: NetLis
       {showChannel && (
         <Link
           href={netHref(message.channel)}
-          className={`inline-flex min-w-0 max-w-[14rem] rounded font-medium text-sc-fg-secondary hover:text-sc-fg-primary ${CHIP_FOCUS}`}
+          className={`inline-flex min-w-0 max-w-[14rem] rounded font-medium text-sc-fg-secondary hover:text-sc-fg-primary`}
         >
           <ChannelName channel={message.channel} />
         </Link>
@@ -89,7 +86,7 @@ function MessageContext({ message, scope }: { message: NetMessage; scope: NetLis
         <Link
           href={netHref(message.channel, message.thread)}
           title={`Open thread ${visibleText(message.thread)}`}
-          className={`inline-flex min-w-0 max-w-[18rem] rounded font-mono text-[11px] text-sc-cyan hover:underline ${CHIP_FOCUS}`}
+          className={`inline-flex min-w-0 max-w-[18rem] rounded font-mono text-xs text-sc-cyan hover:underline`}
         >
           <span className="truncate">
             <SafeText text={message.thread} />
@@ -122,7 +119,7 @@ export const NetMessageRow = memo(function NetMessageRow({
       }`}
     >
       {decision && (
-        <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-sc-purple" />
+        <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-sc-violet" />
       )}
       <AuthorMark name={name} seed={message.author.user_id} />
       <div className="min-w-0">
@@ -144,7 +141,7 @@ export const NetMessageRow = memo(function NetMessageRow({
         {decision && message.decision_memory_id && (
           <Link
             href={decisionMemoryHref(message.decision_memory_id)}
-            className={`mt-2 inline-flex items-center gap-1 rounded text-xs font-medium text-sc-purple hover:underline ${CHIP_FOCUS}`}
+            className={`mt-2 inline-flex items-center gap-1 rounded text-xs font-medium text-sc-violet hover:underline`}
           >
             Saved to memory
             <ArrowRight width={12} height={12} aria-hidden="true" />
@@ -188,7 +185,7 @@ function NetRunRowView({ messages, scope }: { messages: NetMessage[]; scope: Net
           )}
           <span
             title={summary}
-            className="rounded border border-sc-yellow/40 bg-sc-yellow/10 px-1.5 font-mono text-[11px] leading-[1.125rem] font-semibold text-sc-yellow tabular-nums"
+            className="rounded bg-fill-yellow px-1.5 font-mono text-xs leading-[1.125rem] font-semibold text-fill-ink tabular-nums"
           >
             ×{count}
           </span>
@@ -204,7 +201,7 @@ function NetRunRowView({ messages, scope }: { messages: NetMessage[]; scope: Net
           <ol
             id={listId}
             aria-label={`${count} messages from ${visibleText(name)}`}
-            className="mt-1.5 space-y-1.5 border-l border-sc-yellow/30 pl-3"
+            className="mt-1.5 space-y-1.5 border-l pl-3"
           >
             {messages.map(message => (
               <li
@@ -214,7 +211,7 @@ function NetRunRowView({ messages, scope }: { messages: NetMessage[]; scope: Net
                 <time
                   dateTime={message.created_at}
                   title={formatDateTime(message.created_at)}
-                  className="text-[11px] whitespace-nowrap text-sc-fg-muted tabular-nums"
+                  className="text-xs whitespace-nowrap text-sc-fg-muted tabular-nums"
                 >
                   {clockTime(message.created_at)}
                 </time>
@@ -239,7 +236,7 @@ function NetRunRowView({ messages, scope }: { messages: NetMessage[]; scope: Net
               aria-expanded={expanded}
               aria-controls={expanded ? listId : undefined}
               onClick={() => setExpanded(open => !open)}
-              className={`rounded font-medium whitespace-nowrap text-sc-cyan hover:underline ${CHIP_FOCUS}`}
+              className={`rounded font-medium whitespace-nowrap text-sc-cyan hover:underline`}
             >
               {expanded ? 'Fold' : 'Show each'}
             </button>
@@ -287,7 +284,7 @@ function DaySection({
   const label = formatActivityDay(sample, useNow());
   return (
     <section aria-label={label}>
-      <h3 className="flex items-center justify-between border-b border-sc-fg-subtle/10 bg-sc-bg-highlight/50 px-4 py-1.5 text-[11px] font-semibold tracking-wider text-sc-fg-muted uppercase">
+      <h3 className="flex items-center justify-between border-b-4 border-sc-bg-dark bg-sc-bg-highlight px-4 py-1.5 text-xs font-semibold text-sc-fg-muted">
         <span>{label}</span>
         <span className="font-medium tabular-nums">{count}</span>
       </h3>
@@ -336,10 +333,10 @@ export function NetMessageList({
   }, [messages, scope]);
 
   return (
-    <div className="divide-y divide-sc-fg-subtle/10">
+    <div className="divide-y-4 divide-sc-bg-dark">
       {groups.map(group => (
         <DaySection key={group.key} sample={group.sample} count={group.count}>
-          <ol className="divide-y divide-sc-fg-subtle/10">
+          <ol className="divide-y-4 divide-sc-bg-dark">
             {group.items.map(item => (
               <li key={itemKey(item)}>
                 {item.kind === 'message' ? (

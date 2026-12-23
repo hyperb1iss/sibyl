@@ -96,11 +96,11 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
       {/* Header Card */}
       <div
         className={`
-          relative rounded-xl overflow-hidden border
-          ${isBlocked ? 'border-sc-red/40 bg-gradient-to-br from-sc-red/10 via-sc-bg-base to-sc-bg-base' : ''}
-          ${isInProgress ? 'border-sc-purple/40 bg-gradient-to-br from-sc-purple/10 via-sc-bg-base to-sc-bg-base' : ''}
-          ${isCompleted ? 'border-sc-green/40 bg-gradient-to-br from-sc-green/10 via-sc-bg-base to-sc-bg-base' : ''}
-          ${!isBlocked && !isInProgress && !isCompleted ? 'border-sc-orange/30 bg-sc-bg-base' : ''}
+          relative rounded-xl overflow-hidden
+          ${isBlocked ? 'bg-sc-bg-elevated' : ''}
+          ${isInProgress ? 'bg-sc-bg-elevated' : ''}
+          ${isCompleted ? 'bg-sc-bg-elevated' : ''}
+          ${!isBlocked && !isInProgress && !isCompleted ? 'bg-sc-bg-base' : ''}
         `}
       >
         {/* Priority accent bar */}
@@ -115,7 +115,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
           >
             {isBlocked && <Pause width={16} height={16} className="text-sc-red" />}
             {isInProgress && (
-              <Clock width={16} height={16} className="text-sc-purple animate-pulse" />
+              <Clock width={16} height={16} className="text-sc-violet animate-pulse" />
             )}
             {isCompleted && <CheckCircle width={16} height={16} className="text-sc-green" />}
             {!isBlocked && !isInProgress && !isCompleted && (
@@ -141,14 +141,14 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             {/* Priority */}
             <span
-              className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded border ${priorityConfig?.bgClass ?? 'bg-sc-orange/20'} ${priorityConfig?.textClass ?? 'text-sc-orange'} ${priorityConfig?.borderClass ?? 'border-sc-orange/30'}`}
+              className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded ${priorityConfig?.bgClass ?? 'bg-sc-bg-highlight'} ${priorityConfig?.textClass ?? 'text-sc-orange'} ${priorityConfig?.borderClass ?? ''}`}
             >
               {priority === 'critical' && <Zap width={12} height={12} className="animate-pulse" />}
               {priorityConfig?.label ?? priority}
             </span>
 
             {/* Epic badge */}
-            <span className="text-xs px-2 py-0.5 rounded bg-sc-orange/20 text-sc-orange border border-sc-orange/30 font-medium">
+            <span className="text-xs px-2 py-0.5 rounded bg-fill-orange text-fill-ink font-medium">
               Epic
             </span>
 
@@ -158,7 +158,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
                 type="button"
                 onClick={() => router.push(`/projects/${parentProject.id}`)}
                 aria-label={`View project ${parentProject.name}`}
-                className="text-xs px-2 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-cyan/10 transition-colors duration-200 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="text-xs px-2 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200 flex items-center gap-1"
               >
                 <Target width={12} height={12} />
                 {parentProject.name}
@@ -199,7 +199,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
               {(doingTasks > 0 || blockedTasks > 0) && (
                 <div className="flex items-center gap-3 mt-1.5 text-xs">
                   {doingTasks > 0 && (
-                    <span className="text-sc-purple">{doingTasks} in progress</span>
+                    <span className="text-sc-violet">{doingTasks} in progress</span>
                   )}
                   {blockedTasks > 0 && <span className="text-sc-red">{blockedTasks} blocked</span>}
                 </div>
@@ -220,10 +220,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
         {tasksLoading ? (
           <div className="space-y-2">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-3 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-base p-3"
-              >
+              <div key={i} className="flex items-center gap-3 rounded-lg bg-sc-bg-base p-3">
                 <Skeleton className="h-4 w-4 rounded-full" />
                 <Skeleton className="h-4 flex-1 max-w-md" />
                 <Skeleton className="h-4 w-16 rounded-full" />
@@ -231,7 +228,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
             ))}
           </div>
         ) : tasks.length === 0 ? (
-          <div className="bg-sc-bg-base border border-sc-fg-subtle/10 rounded-xl">
+          <div className="bg-sc-bg-base rounded-xl">
             <EnhancedEmptyState
               icon={<Layers width={40} height={40} className="text-sc-orange" />}
               title="No tasks in this epic yet"
@@ -253,7 +250,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
                   type="button"
                   onClick={() => router.push(`/tasks/${task.id}`)}
                   aria-label={`Open task ${task.name}`}
-                  className="w-full flex items-center gap-3 p-3 bg-sc-bg-base border border-sc-fg-subtle/10 rounded-lg hover:border-sc-fg-subtle/30 hover:bg-sc-bg-elevated transition-colors duration-200 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                  className="w-full flex items-center gap-3 p-3 bg-sc-bg-base rounded-lg hover:bg-sc-bg-surface transition-colors duration-200 text-left group"
                 >
                   {/* Status indicator */}
                   <span
@@ -261,7 +258,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
                       taskStatus === 'done'
                         ? 'bg-sc-green'
                         : taskStatus === 'doing'
-                          ? 'bg-sc-purple'
+                          ? 'bg-sc-violet'
                           : taskStatus === 'blocked'
                             ? 'bg-sc-red'
                             : taskStatus === 'review'
@@ -276,13 +273,13 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
                   </span>
 
                   {/* Priority badge */}
-                  <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted uppercase">
+                  <span className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted">
                     {taskPriority}
                   </span>
 
                   {/* Status badge */}
                   <span
-                    className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${taskStatusConfig?.bgClass} ${taskStatusConfig?.textClass}`}
+                    className={`shrink-0 text-xs px-1.5 py-0.5 rounded ${taskStatusConfig?.bgClass}`}
                   >
                     {taskStatusConfig?.label ?? taskStatus}
                   </span>
@@ -295,7 +292,7 @@ export default function EpicDetailPage({ params }: EpicDetailPageProps) {
 
       {/* Related Entities Section */}
       {epic.related && epic.related.length > 0 && (
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/10 rounded-xl p-4">
+        <div className="bg-sc-bg-base rounded-xl p-4">
           <RelatedEntitiesSection
             entityId={epic.id}
             entityName={epic.name}

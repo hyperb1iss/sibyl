@@ -13,8 +13,11 @@ export function ThemedToaster() {
       position="bottom-right"
       toastOptions={{
         style: {
-          background: 'var(--sc-bg-elevated)',
-          border: '1px solid var(--sc-fg-subtle)',
+          background: 'var(--sc-bg-surface)',
+          border: 0,
+          borderRadius: 0,
+          fontFamily: 'var(--font-sans)',
+          fontSize: '1rem',
           color: 'var(--sc-fg-primary)',
         },
       }}

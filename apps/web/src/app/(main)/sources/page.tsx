@@ -333,7 +333,7 @@ export default function SourcesPage() {
     return (
       <div className="space-y-4 animate-fade-in">
         <PageHeader description="Manage documentation sources for the knowledge graph" />
-        <div className="bg-sc-red/10 border border-sc-red/30 rounded-xl p-6 text-center">
+        <div className="bg-sc-bg-highlight rounded-xl p-6 text-center">
           <p className="text-sc-red font-medium mb-2">Failed to load sources</p>
           <p className="text-sm text-sc-fg-muted mb-4">
             {error instanceof Error ? error.message : 'Unknown error'}
@@ -341,7 +341,7 @@ export default function SourcesPage() {
           <button
             type="button"
             onClick={() => refetch()}
-            className="px-4 py-2 bg-sc-red/20 text-sc-red rounded-lg hover:bg-sc-red/30 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="px-4 py-2 bg-fill-red text-fill-ink rounded-lg transition-colors duration-200"
           >
             Try Again
           </button>
@@ -355,9 +355,9 @@ export default function SourcesPage() {
       <PageHeader
         description="Crawl documentation and upload files to build your knowledge graph"
         meta={
-          <div className="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs">
+          <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-xs">
             <span className="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 bg-sc-bg-base rounded-lg">
-              <Globe width={10} height={10} className="text-sc-purple sm:w-3 sm:h-3" />
+              <Globe width={10} height={10} className="text-sc-violet sm:w-3 sm:h-3" />
               <span className="text-sc-fg-muted">{stats.total}</span>
             </span>
             <span className="hidden xs:flex items-center gap-1.5 px-2 py-1 bg-sc-bg-base rounded-lg">
@@ -365,7 +365,7 @@ export default function SourcesPage() {
               <span className="text-sc-fg-muted">{stats.totalDocs} docs</span>
             </span>
             {stats.inProgress > 0 && (
-              <span className="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 bg-sc-purple/20 text-sc-purple rounded-lg animate-pulse">
+              <span className="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 bg-fill-magenta text-fill-ink rounded-lg animate-pulse">
                 {stats.inProgress} crawling
               </span>
             )}
@@ -375,7 +375,7 @@ export default function SourcesPage() {
           <button
             type="button"
             onClick={() => setShowAddDialog(true)}
-            className="shrink-0 px-4 py-2 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-lg font-medium transition-colors duration-200 flex items-center gap-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="shrink-0 px-4 py-2 bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink rounded-lg font-medium transition-colors duration-200 flex items-center gap-1.5 text-sm"
           >
             <Plus width={16} height={16} />
             <span>Add Source</span>
@@ -398,7 +398,7 @@ export default function SourcesPage() {
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="Search sources..."
             aria-label="Search sources"
-            className="w-full pl-10 pr-4 py-2 sm:py-2.5 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-lg sm:rounded-xl text-sm sm:text-base text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="w-full pl-10 pr-4 py-2 sm:py-2.5 bg-sc-bg-base rounded-lg sm:rounded-xl text-sm sm:text-base text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
           />
         </div>
 
@@ -410,29 +410,29 @@ export default function SourcesPage() {
             onClick={() => setShowFilters(!showFilters)}
             aria-label="Toggle filters"
             aria-expanded={showFilters}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-lg sm:rounded-xl border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-lg sm:rounded-xl transition-colors duration-200 ${
               showFilters || filterStatus !== 'all' || filterType !== 'all'
-                ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                : 'bg-sc-bg-base border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                ? 'bg-fill-magenta text-fill-ink'
+                : 'bg-sc-bg-base text-sc-fg-muted hover:bg-sc-bg-surface'
             }`}
           >
             <Filter width={16} height={16} />
             <span className="hidden xs:inline text-sm">Filters</span>
             {(filterStatus !== 'all' || filterType !== 'all') && (
-              <span className="w-2 h-2 bg-sc-purple rounded-full" />
+              <span className="w-2 h-2 bg-sc-violet rounded-full" />
             )}
           </button>
 
           {/* View Mode Toggle - Desktop only */}
-          <div className="hidden sm:flex bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl overflow-hidden">
+          <div className="hidden sm:flex bg-sc-bg-base rounded-xl overflow-hidden">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
               aria-label="Grid view"
               aria-pressed={viewMode === 'grid'}
-              className={`p-2.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+              className={`p-2.5 transition-colors duration-200 ${
                 viewMode === 'grid'
-                  ? 'bg-sc-purple/20 text-sc-purple'
+                  ? 'bg-fill-magenta text-fill-ink'
                   : 'text-sc-fg-muted hover:text-sc-fg-primary'
               }`}
               title="Grid view"
@@ -444,9 +444,9 @@ export default function SourcesPage() {
               onClick={() => setViewMode('list')}
               aria-label="List view"
               aria-pressed={viewMode === 'list'}
-              className={`p-2.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+              className={`p-2.5 transition-colors duration-200 ${
                 viewMode === 'list'
-                  ? 'bg-sc-purple/20 text-sc-purple'
+                  ? 'bg-fill-magenta text-fill-ink'
                   : 'text-sc-fg-muted hover:text-sc-fg-primary'
               }`}
               title="List view"
@@ -460,7 +460,7 @@ export default function SourcesPage() {
             type="button"
             onClick={() => refetch()}
             aria-label="Refresh sources"
-            className="p-2 sm:p-2.5 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-lg sm:rounded-xl text-sc-fg-muted hover:text-sc-fg-primary hover:border-sc-fg-subtle/40 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="p-2 sm:p-2.5 bg-sc-bg-base rounded-lg sm:rounded-xl text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 hover:bg-sc-bg-surface"
             title="Refresh"
           >
             <RefreshCw width={16} height={16} />
@@ -477,7 +477,7 @@ export default function SourcesPage() {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden"
           >
-            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 p-3 sm:p-4 bg-sc-bg-base border border-sc-fg-subtle/20 rounded-lg sm:rounded-xl">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 p-3 sm:p-4 bg-sc-bg-base rounded-lg sm:rounded-xl">
               {/* Status Filter */}
               <div className="flex-1 min-w-0">
                 <span className="block text-xs text-sc-fg-subtle mb-2">Status</span>
@@ -496,9 +496,9 @@ export default function SourcesPage() {
                       type="button"
                       onClick={() => setFilterStatus(status.value)}
                       aria-pressed={filterStatus === status.value}
-                      className={`px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                      className={`px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 lowercase ${
                         filterStatus === status.value
-                          ? 'bg-sc-purple text-sc-on-accent'
+                          ? 'bg-fill-magenta text-fill-ink'
                           : 'bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary'
                       }`}
                     >
@@ -526,11 +526,11 @@ export default function SourcesPage() {
                         type="button"
                         onClick={() => setFilterType(type.value)}
                         aria-pressed={filterType === type.value}
-                        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 ${
                           filterType === type.value
                             ? type.value === 'local'
                               ? 'bg-sc-yellow text-sc-bg-dark'
-                              : 'bg-sc-purple text-sc-on-accent'
+                              : 'bg-fill-magenta text-fill-ink'
                             : 'bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary'
                         }`}
                       >
@@ -558,7 +558,7 @@ export default function SourcesPage() {
                       type="button"
                       onClick={() => setSortBy(option.value)}
                       aria-pressed={sortBy === option.value}
-                      className={`px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                      className={`px-2.5 sm:px-3 py-1.5 text-xs rounded-lg transition-colors duration-200 ${
                         sortBy === option.value
                           ? 'bg-sc-cyan text-sc-bg-dark'
                           : 'bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary'

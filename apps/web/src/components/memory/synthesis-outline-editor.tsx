@@ -49,7 +49,7 @@ export function SynthesisOutlineEditor({
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated p-4 shadow-card">
+    <section className="space-y-3 rounded-xl bg-sc-bg-elevated p-4">
       <div>
         <h2 className="text-sm font-semibold text-sc-fg-primary">Outline Review</h2>
         <p className="mt-1 text-sm text-sc-fg-muted">
@@ -58,7 +58,7 @@ export function SynthesisOutlineEditor({
       </div>
 
       {sections.length === 0 ? (
-        <p className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 px-3 py-4 text-sm text-sc-fg-muted">
+        <p className="rounded-lg bg-sc-bg-highlight px-3 py-4 text-sm text-sc-fg-muted">
           Plan a synthesis run to review the outline.
         </p>
       ) : (
@@ -77,13 +77,11 @@ export function SynthesisOutlineEditor({
             return (
               <article
                 key={`section-${index}`}
-                className="space-y-3 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 p-3"
+                className="space-y-3 rounded-lg bg-sc-bg-highlight p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs uppercase tracking-[0.12em] text-sc-fg-subtle">
-                    Section {index + 1}
-                  </p>
-                  <span className="inline-flex items-center rounded-full bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
+                  <p className="text-xs text-sc-fg-subtle">Section {index + 1}</p>
+                  <span className="inline-flex items-center bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
                     {sourceCount} {sourceCount === 1 ? 'source' : 'sources'}
                   </span>
                 </div>
@@ -125,24 +123,19 @@ export function SynthesisOutlineEditor({
                 </FormField>
 
                 {sourcePack && (
-                  <div className="rounded-lg border border-sc-cyan/20 bg-sc-cyan/10 p-3">
-                    <p className="text-xs font-medium uppercase tracking-[0.12em] text-sc-cyan">
-                      Source Pack
-                    </p>
+                  <div className="rounded-lg bg-sc-bg-highlight p-3">
+                    <p className="text-xs font-medium text-sc-cyan">Source Pack</p>
                     <div className="mt-2 space-y-2">
                       {sourcePack.sources.slice(0, 4).map(source => (
-                        <div
-                          key={source.id}
-                          className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight/40 px-3 py-2"
-                        >
+                        <div key={source.id} className="rounded-lg bg-sc-bg-highlight px-3 py-2">
                           <Link
                             href={sourceHref(source.id)}
-                            className="block truncate text-sm font-medium text-sc-fg-primary transition-colors hover:text-sc-purple"
+                            className="block truncate text-sm font-medium text-sc-fg-primary transition-colors hover:text-sc-fg-primary"
                             title={source.id}
                           >
                             {source.name}
                           </Link>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-sc-cyan">
+                          <p className="mt-0.5 truncate font-mono text-xs text-sc-cyan">
                             {shortId(source.id)}
                           </p>
                           <p className="mt-1 line-clamp-2 text-xs text-sc-fg-muted">
@@ -157,7 +150,7 @@ export function SynthesisOutlineEditor({
                           <Link
                             key={id}
                             href={sourceHref(id)}
-                            className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 font-mono text-[11px] text-sc-cyan transition-colors hover:border-sc-purple/40 hover:text-sc-purple"
+                            className="rounded bg-fill-cyan px-1.5 py-0.5 font-mono text-xs text-fill-ink transition-colors hover:text-sc-fg-primary"
                             title={id}
                           >
                             {shortId(id)}
@@ -173,7 +166,7 @@ export function SynthesisOutlineEditor({
                         {correctionReasonEntries.slice(0, 4).map(([reason, count]) => (
                           <span
                             key={reason}
-                            className="rounded border border-sc-yellow/20 bg-sc-yellow/10 px-1.5 py-0.5 text-[11px] text-sc-yellow"
+                            className="rounded bg-fill-yellow px-1.5 py-0.5 text-xs text-fill-ink"
                           >
                             {reason.replace(/_/g, ' ')}
                             {count > 1 ? ` (${count})` : ''}
@@ -182,7 +175,7 @@ export function SynthesisOutlineEditor({
                       </div>
                     )}
                     {freshnessEntries.length > 0 && (
-                      <dl className="mt-2 grid gap-1 text-[11px]">
+                      <dl className="mt-2 grid gap-1 text-xs">
                         {freshnessEntries.slice(0, 4).map(([id, timestamp]) => (
                           <div key={id} className="flex min-w-0 items-center justify-between gap-3">
                             <dt className="truncate font-mono text-sc-fg-subtle">{shortId(id)}</dt>

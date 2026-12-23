@@ -132,7 +132,7 @@ function AppearanceSection({ backendTheme, onBackendUpdate, isUpdating }: Appear
   ];
 
   return (
-    <SettingsSection title="Appearance" icon={Eye} iconColor="text-sc-purple">
+    <SettingsSection title="Appearance" icon={Eye} iconColor="text-sc-violet">
       <SettingsRow
         label="Theme"
         description="Choose your preferred color theme"
@@ -359,7 +359,7 @@ export default function PreferencesPage() {
           title="Preferences"
           description="Customize your display, language, and behavior."
         />
-        <div className="rounded-lg border border-sc-red/20 bg-sc-red/5 p-4 text-sm text-sc-red">
+        <div className="rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
           Failed to load preferences. Please try again.
         </div>
       </div>

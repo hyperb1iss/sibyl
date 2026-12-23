@@ -283,7 +283,7 @@ export function LLMSurfaceRow({
   const usesAwsCredentials = surface.provider.value === 'bedrock';
 
   return (
-    <div className="border-b border-sc-fg-subtle/5 px-6 py-5 last:border-b-0">
+    <div className="border-b-4 border-sc-bg-dark px-6 py-5 last:border-b-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -310,7 +310,7 @@ export function LLMSurfaceRow({
           onClick={handleTest}
           disabled={isTesting}
           aria-label={`Test ${label}`}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/40 px-3 py-1.5 text-sm font-medium text-sc-fg-secondary transition-colors hover:bg-sc-bg-highlight disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-sc-bg-highlight px-3 py-1.5 text-sm font-medium text-sc-fg-secondary transition-colors hover:bg-sc-bg-surface disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isTesting ? (
             <Spinner size="sm" color="current" />
@@ -389,7 +389,7 @@ export function LLMSurfaceRow({
           type="button"
           onClick={() => setAdvancedOpen(open => !open)}
           aria-expanded={advancedOpen}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-sc-cyan transition-colors hover:text-sc-purple"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-sc-cyan transition-colors hover:text-sc-fg-primary"
         >
           {advancedOpen ? (
             <NavArrowDown width={12} height={12} />
@@ -400,7 +400,7 @@ export function LLMSurfaceRow({
         </button>
 
         {advancedOpen && (
-          <div className="mt-3 grid gap-3 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/30 p-4 sm:grid-cols-3">
+          <div className="mt-3 grid gap-3 rounded-lg bg-sc-bg-highlight p-4 sm:grid-cols-3">
             <SettingsField
               label="Temperature"
               hint="0 = deterministic"
@@ -416,7 +416,7 @@ export function LLMSurfaceRow({
                 value={draft.temperature}
                 onChange={e => updateDraft({ temperature: e.target.value })}
                 disabled={surface.temperature.locked_by_env}
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50"
               />
             </SettingsField>
 
@@ -435,7 +435,7 @@ export function LLMSurfaceRow({
                 onChange={e => updateDraft({ maxTokens: e.target.value })}
                 disabled={surface.max_tokens.locked_by_env}
                 placeholder="default"
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50"
               />
             </SettingsField>
 
@@ -453,7 +453,7 @@ export function LLMSurfaceRow({
                 value={draft.timeoutSeconds}
                 onChange={e => updateDraft({ timeoutSeconds: e.target.value })}
                 disabled={surface.timeout_seconds.locked_by_env}
-                className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50"
               />
             </SettingsField>
 
@@ -475,7 +475,7 @@ export function LLMSurfaceRow({
                     }
                     placeholder="provider model id"
                     aria-label="Custom model ID"
-                    className="w-full rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="w-full rounded-lg bg-sc-bg-highlight px-3 py-2 text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                   />
                   <Checkbox
                     checked={draft.customConfirmed}
@@ -491,17 +491,17 @@ export function LLMSurfaceRow({
       </div>
 
       {saveError && (
-        <div className="mt-3 rounded-lg border border-sc-red/20 bg-sc-red/5 px-3 py-2 text-sm text-sc-red">
+        <div className="mt-3 rounded-lg bg-fill-red px-3 py-2 text-sm text-fill-ink">
           {saveError}
         </div>
       )}
 
       {testResult && (
         <div
-          className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
+          className={`mt-3 rounded-lg px-3 py-2 text-sm ${
             testResult.valid
-              ? 'border-sc-green/20 bg-sc-green/5 text-sc-fg-secondary'
-              : 'border-sc-red/20 bg-sc-red/5 text-sc-red'
+              ? 'bg-sc-bg-highlight text-sc-fg-secondary'
+              : 'bg-fill-red text-fill-ink'
           }`}
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

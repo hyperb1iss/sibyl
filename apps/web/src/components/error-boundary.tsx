@@ -115,7 +115,7 @@ export function ErrorFallback({ error, reset, level = 'section' }: ErrorFallback
 
   return (
     <div className={`text-center animate-fade-in ${styles.container}`}>
-      <div className="mb-4 flex justify-center animate-wiggle">
+      <div className="mb-4 flex justify-center">
         <AlertTriangle width={iconSize} height={iconSize} className="text-sc-red" />
       </div>
       <h2 className={`font-semibold text-sc-red ${styles.title}`}>Something went wrong</h2>

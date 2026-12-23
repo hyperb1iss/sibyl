@@ -109,7 +109,7 @@ function CustomTooltip({
   if (!active || !payload?.length) return null;
 
   return (
-    <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-lg px-3 py-2 shadow-card-elevated">
+    <div className="bg-sc-bg-elevated rounded-lg px-3 py-2">
       {label && <p className="text-xs text-sc-fg-muted mb-1">{label}</p>}
       {payload.map((entry, index) => (
         <p
@@ -508,7 +508,7 @@ export function AssigneeBarChart({ data, className, maxItems = 8 }: AssigneeChar
             verticalAlign="top"
             height={36}
             formatter={(value: string) => (
-              <span className="text-xs text-sc-fg-muted capitalize">{value.replace('_', ' ')}</span>
+              <span className="text-xs text-sc-fg-muted lowercase">{value.replace('_', ' ')}</span>
             )}
           />
           <Bar

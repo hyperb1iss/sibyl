@@ -304,22 +304,22 @@ export function StatusIndicator({ status, showLabel = true }: StatusIndicatorPro
       icon: Wifi,
       label: 'Live',
       className: 'text-sc-green',
-      glow: 'shadow-[0_0_8px_color-mix(in_oklch,var(--sc-green)_80%,transparent)]',
-      bg: 'bg-sc-green/5 border-sc-green/20',
+      glow: '',
+      bg: 'bg-sc-bg-highlight',
     },
     connecting: {
       icon: RefreshDouble,
       label: 'Syncing',
       className: 'text-sc-yellow animate-spin',
       glow: '',
-      bg: 'bg-sc-yellow/5 border-sc-yellow/20',
+      bg: 'bg-sc-bg-highlight',
     },
     disconnected: {
       icon: WifiOff,
       label: 'Offline',
       className: 'text-sc-red',
-      glow: 'shadow-[0_0_8px_color-mix(in_oklch,var(--sc-red)_60%,transparent)]',
-      bg: 'bg-sc-red/5 border-sc-red/20',
+      glow: '',
+      bg: 'bg-sc-bg-highlight',
     },
   };
 
@@ -328,8 +328,8 @@ export function StatusIndicator({ status, showLabel = true }: StatusIndicatorPro
   return (
     <div
       className={`
-        flex items-center gap-2 px-3 py-1.5 rounded-full
-        text-xs font-medium tracking-wide uppercase
+        flex items-center gap-2 px-3 py-1.5
+        text-xs font-medium
         border transition-all duration-500
         ${bg} ${className}
       `}

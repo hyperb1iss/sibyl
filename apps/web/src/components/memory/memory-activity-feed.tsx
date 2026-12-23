@@ -175,11 +175,11 @@ function eventIcon(action: string) {
 }
 
 function eventTone(event: MemoryAuditEvent): string {
-  if (event.policy_allowed === false) return 'text-sc-red bg-sc-red/10 border-sc-red/25';
-  if (event.action.includes('access')) return 'text-sc-purple bg-sc-purple/10 border-sc-purple/25';
-  if (event.action.includes('recall')) return 'text-sc-cyan bg-sc-cyan/10 border-sc-cyan/25';
-  if (event.action.includes('reflect')) return 'text-sc-coral bg-sc-coral/10 border-sc-coral/25';
-  return 'text-sc-green bg-sc-green/10 border-sc-green/25';
+  if (event.policy_allowed === false) return 'text-fill-ink bg-fill-red';
+  if (event.action.includes('access')) return 'text-fill-ink bg-fill-magenta';
+  if (event.action.includes('recall')) return 'text-fill-ink bg-fill-cyan';
+  if (event.action.includes('reflect')) return 'text-fill-ink bg-fill-coral';
+  return 'text-fill-ink bg-fill-green';
 }
 
 function policyLabel(event: MemoryAuditEvent): { label: string; raw: string | null } {
@@ -214,14 +214,14 @@ export function MemoryActivityFeed({
   emptyLabel = 'No memory activity yet',
 }: MemoryActivityFeedProps) {
   return (
-    <section className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-base shadow-card overflow-hidden">
-      <div className="flex items-center justify-between border-b border-sc-fg-subtle/10 px-4 py-2.5">
+    <section className="rounded-xl bg-sc-bg-base overflow-hidden">
+      <div className="flex items-center justify-between border-b-4 border-sc-bg-dark px-4 py-2.5">
         <h2 className="text-sm font-semibold text-sc-fg-primary">{title}</h2>
-        <span className="rounded-full bg-sc-bg-highlight px-2 py-0.5 text-[11px] font-medium text-sc-fg-muted">
+        <span className="bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted">
           {events.length}
         </span>
       </div>
-      <div className="divide-y divide-sc-fg-subtle/10">
+      <div className="divide-y-4 divide-sc-bg-dark">
         {events.length === 0 ? (
           <p className="px-4 py-6 text-sm text-sc-fg-muted">{emptyLabel}</p>
         ) : (
@@ -235,7 +235,7 @@ export function MemoryActivityFeed({
                 className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 px-4 py-2.5"
               >
                 <span
-                  className={`mt-0.5 flex h-7 w-7 items-center justify-center rounded-lg border ${eventTone(event)}`}
+                  className={`mt-0.5 flex h-7 w-7 items-center justify-center rounded-lg ${eventTone(event)}`}
                   title={event.action}
                 >
                   <Icon width={13} height={13} />
@@ -246,31 +246,31 @@ export function MemoryActivityFeed({
                       {actionLabel(event.action)}
                     </p>
                     <span
-                      className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-[10px] text-sc-fg-muted"
+                      className="rounded px-1.5 py-0.5 text-xs text-sc-fg-muted"
                       title={policy.raw ?? undefined}
                     >
                       {policy.label}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-sc-fg-subtle">
+                  <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-sc-fg-subtle">
                     {event.memory_scope && <span>{event.memory_scope}</span>}
                     {surface && <span>{surface}</span>}
                     {event.created_at && <span>{formatDistanceToNow(event.created_at)}</span>}
                   </div>
                   {(event.source_ids.length > 0 || event.derived_ids.length > 0) && (
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                       {receiptLinks(event.source_ids, 'source').map(link => (
                         <Link
                           key={`source-${link.id}`}
                           href={link.href}
-                          className="rounded border border-sc-cyan/20 bg-sc-cyan/10 px-1.5 py-0.5 text-sc-cyan transition-colors hover:border-sc-cyan/40 hover:bg-sc-cyan/15"
+                          className="rounded bg-fill-cyan px-1.5 py-0.5 text-fill-ink transition-colors"
                           title={link.id}
                         >
                           source:{link.label}
                         </Link>
                       ))}
                       {truncatedCount(event.source_ids, event.source_ids_truncated) > 0 && (
-                        <span className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-sc-fg-subtle">
+                        <span className="rounded px-1.5 py-0.5 text-sc-fg-subtle">
                           +{truncatedCount(event.source_ids, event.source_ids_truncated)} sources
                         </span>
                       )}
@@ -278,14 +278,14 @@ export function MemoryActivityFeed({
                         <Link
                           key={`derived-${link.id}`}
                           href={link.href}
-                          className="rounded border border-sc-purple/20 bg-sc-purple/10 px-1.5 py-0.5 text-sc-purple transition-colors hover:border-sc-purple/40 hover:bg-sc-purple/15"
+                          className="rounded bg-fill-magenta px-1.5 py-0.5 text-fill-ink transition-colors"
                           title={link.id}
                         >
                           entity:{link.label}
                         </Link>
                       ))}
                       {truncatedCount(event.derived_ids, event.derived_ids_truncated) > 0 && (
-                        <span className="rounded border border-sc-fg-subtle/15 px-1.5 py-0.5 text-sc-fg-subtle">
+                        <span className="rounded px-1.5 py-0.5 text-sc-fg-subtle">
                           +{truncatedCount(event.derived_ids, event.derived_ids_truncated)} entities
                         </span>
                       )}

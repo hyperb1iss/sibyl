@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { Flash, InfoCircle, LightBulb } from '@/components/ui/icons';
 
-// Radix Tooltip primitives with SilkCircuit styling
+// Radix tooltip primitives
 const TooltipProvider = TooltipPrimitive.Provider;
 const TooltipRoot = TooltipPrimitive.Root;
 const TooltipTrigger = TooltipPrimitive.Trigger;
@@ -23,17 +23,7 @@ const TooltipContent = forwardRef<
     <TooltipPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}
-      className={`
-        z-50 overflow-hidden
-        px-3 py-1.5
-        text-xs text-sc-fg-primary
-        bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-xl
-        animate-in fade-in-0 zoom-in-95
-        data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95
-        data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2
-        data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2
-        ${className}
-      `}
+      className={`z-50 overflow-hidden bg-fill-paper px-3 py-1.5 text-sm font-medium text-fill-ink ${className}`}
       {...props}
     />
   </TooltipPrimitive.Portal>
@@ -70,27 +60,15 @@ interface InfoTooltipProps {
 
 export function InfoTooltip({ content, size = 'sm' }: InfoTooltipProps) {
   const sizeClasses = {
-    sm: 'w-3.5 h-3.5 text-[10px]',
-    md: 'w-4 h-4 text-xs',
+    sm: 'size-4.5 text-xs',
+    md: 'size-5.5 text-sm',
   };
 
   return (
     <Tooltip content={content} side="top">
       <button
         type="button"
-        className={`
-          inline-flex items-center justify-center
-          ${sizeClasses[size]}
-          rounded-full
-          bg-sc-bg-highlight
-          border border-sc-fg-subtle/30
-          text-sc-fg-muted
-          hover:text-sc-cyan
-          hover:border-sc-cyan/50
-          hover:bg-sc-bg-elevated
-          transition-all duration-200
-          cursor-help
-        `}
+        className={`inline-flex cursor-help items-center justify-center rounded-full bg-sc-bg-surface font-semibold text-sc-fg-primary transition-colors duration-100 hover:bg-fill-cyan hover:text-fill-ink ${sizeClasses[size]}`}
         aria-label="More information"
       >
         ?
@@ -109,24 +87,9 @@ interface HintProps {
 }
 
 const HINT_VARIANTS = {
-  info: {
-    icon: <InfoCircle width={20} height={20} className="text-sc-cyan" />,
-    bg: 'bg-sc-cyan/10',
-    border: 'border-sc-cyan/30',
-    text: 'text-sc-cyan',
-  },
-  tip: {
-    icon: <LightBulb width={20} height={20} className="text-sc-purple" />,
-    bg: 'bg-sc-purple/10',
-    border: 'border-sc-purple/30',
-    text: 'text-sc-purple',
-  },
-  warning: {
-    icon: <Flash width={20} height={20} className="text-sc-yellow" />,
-    bg: 'bg-sc-yellow/10',
-    border: 'border-sc-yellow/30',
-    text: 'text-sc-yellow',
-  },
+  info: { icon: <InfoCircle width={22} height={22} />, block: 'bg-fill-cyan text-fill-ink' },
+  tip: { icon: <LightBulb width={22} height={22} />, block: 'bg-fill-violet text-fill-ink' },
+  warning: { icon: <Flash width={22} height={22} />, block: 'bg-fill-yellow text-fill-ink' },
 };
 
 export function Hint({
@@ -148,19 +111,14 @@ export function Hint({
   };
 
   return (
-    <div
-      className={`
-        flex items-start gap-3 p-3 rounded-lg border animate-slide-up
-        ${variantConfig.bg} ${variantConfig.border}
-      `}
-    >
-      {displayIcon && <span className="flex-shrink-0 animate-glow-pulse">{displayIcon}</span>}
-      <div className="flex-1 text-sm text-sc-fg-primary">{children}</div>
+    <div className={`flex animate-slide-up items-start gap-3 p-4 ${variantConfig.block}`}>
+      {displayIcon && <span className="shrink-0">{displayIcon}</span>}
+      <div className="flex-1 text-base font-medium">{children}</div>
       {dismissible && (
         <button
           type="button"
           onClick={handleDismiss}
-          className="flex-shrink-0 text-sc-fg-subtle hover:text-sc-fg-primary transition-colors"
+          className="shrink-0 hover:underline"
           aria-label="Dismiss"
         >
           ✕

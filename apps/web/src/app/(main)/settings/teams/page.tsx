@@ -41,7 +41,7 @@ import {
 
 const ROLE_CONFIG = {
   owner: { icon: Star, color: 'text-sc-yellow', label: 'Owner' },
-  admin: { icon: Settings, color: 'text-sc-purple', label: 'Admin' },
+  admin: { icon: Settings, color: 'text-sc-violet', label: 'Admin' },
   member: { icon: User, color: 'text-sc-cyan', label: 'Member' },
   viewer: { icon: Eye, color: 'text-sc-fg-muted', label: 'Viewer' },
 } as const;
@@ -166,10 +166,8 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
 
   return (
     <div
-      className={`bg-sc-bg-elevated shadow-card rounded-lg border transition-colors duration-200 ${
-        isCurrentOrg
-          ? 'border-sc-purple/50 shadow-glow-purple'
-          : 'border-sc-fg-subtle/10 hover:border-sc-fg-subtle/30'
+      className={`bg-sc-bg-elevated rounded-lg transition-colors duration-200 ${
+        isCurrentOrg ? '' : 'hover:bg-sc-bg-surface'
       }`}
     >
       {/* Header */}
@@ -181,13 +179,13 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
         >
           <div
             className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-              isCurrentOrg ? 'bg-sc-purple/20' : 'bg-sc-bg-highlight'
+              isCurrentOrg ? 'bg-sc-bg-highlight' : 'bg-sc-bg-highlight'
             }`}
           >
             <Users
               width={20}
               height={20}
-              className={isCurrentOrg ? 'text-sc-purple' : 'text-sc-fg-muted'}
+              className={isCurrentOrg ? 'text-sc-violet' : 'text-sc-fg-muted'}
             />
           </div>
           <div className="min-w-0">
@@ -222,7 +220,7 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
           )}
           <button
             type="button"
-            className="flex items-center justify-center rounded-lg p-1.5 text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary hover:bg-sc-bg-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex items-center justify-center rounded-lg p-1.5 text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary hover:bg-sc-bg-surface"
             onClick={() => setExpanded(!expanded)}
             aria-label={expanded ? 'Collapse members' : 'Expand members'}
           >
@@ -237,9 +235,9 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
 
       {/* Members List */}
       {expanded && (
-        <div className="border-t border-sc-fg-subtle/10 p-4">
+        <div className="border-t-4 border-sc-bg-dark p-4">
           {canManage && (
-            <div className="mb-4 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/35 p-3">
+            <div className="mb-4 rounded-lg bg-sc-bg-highlight p-3">
               <form
                 onSubmit={handleInvite}
                 className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_180px_auto]"
@@ -284,7 +282,7 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
                     readOnly
                     aria-label="Invite link"
                     value={latestInviteUrl}
-                    className="min-w-0 flex-1 rounded-lg border border-sc-cyan/20 bg-sc-bg-highlight px-3 py-2 text-xs text-sc-cyan"
+                    className="min-w-0 flex-1 rounded-lg bg-sc-bg-highlight px-3 py-2 text-xs text-sc-cyan"
                   />
                   <IconButton
                     icon={<Copy width={14} height={14} />}
@@ -300,21 +298,19 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
                   <Spinner size="sm" />
                 </div>
               ) : invitationsData?.invitations.length ? (
-                <div className="mt-3 space-y-2 border-t border-sc-fg-subtle/10 pt-3">
+                <div className="mt-3 space-y-2 border-t-4 border-sc-bg-dark pt-3">
                   {invitationsData.invitations.map(invitation => {
                     const inviteUrl = inviteSignupUrl(invitation.accept_url);
                     return (
                       <div
                         key={invitation.id}
-                        className="flex items-center gap-2 rounded-lg bg-sc-bg-highlight/60 px-2 py-2"
+                        className="flex items-center gap-2 rounded-lg bg-sc-bg-highlight px-2 py-2"
                       >
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-medium text-sc-fg-secondary">
                             {invitation.email}
                           </p>
-                          <p className="text-[11px] capitalize text-sc-fg-subtle">
-                            {invitation.role}
-                          </p>
+                          <p className="text-xs lowercase text-sc-fg-subtle">{invitation.role}</p>
                         </div>
                         {inviteUrl && (
                           <IconButton
@@ -350,7 +346,7 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs text-sc-fg-subtle uppercase tracking-wide">
+                <span className="text-xs text-sc-fg-subtle">
                   {data.members.length} member{data.members.length !== 1 ? 's' : ''}
                 </span>
               </div>
@@ -363,14 +359,10 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
                 return (
                   <div
                     key={member.user.id}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-sc-bg-highlight/50 transition-colors"
+                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-sc-bg-surface transition-colors"
                   >
                     {member.user.avatar_url ? (
-                      <img
-                        src={member.user.avatar_url}
-                        alt=""
-                        className="w-8 h-8 rounded-full border border-sc-fg-subtle/20"
-                      />
+                      <img src={member.user.avatar_url} alt="" className="w-8 h-8 rounded-full" />
                     ) : (
                       <div className="w-8 h-8 rounded-full bg-sc-bg-highlight flex items-center justify-center">
                         <User width={14} height={14} className="text-sc-fg-muted" />
@@ -379,7 +371,7 @@ function OrgMembersCard({ org, currentUserId, isCurrentOrg }: OrgMembersCardProp
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-sc-fg-primary truncate">
                         {member.user.name || member.user.email || 'Unknown'}
-                        {isYou && <span className="ml-2 text-xs text-sc-purple">(you)</span>}
+                        {isYou && <span className="ml-2 text-xs text-sc-violet">(you)</span>}
                       </p>
                       <p className="text-xs text-sc-fg-muted truncate">{member.user.email}</p>
                     </div>
@@ -484,7 +476,7 @@ export default function TeamsPage() {
           title="Teams"
           description="Members and roles across your organizations."
         />
-        <div className="rounded-lg border border-sc-red/20 bg-sc-red/5 p-4 text-sm text-sc-red">
+        <div className="rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
           Failed to load teams. Please try again.
         </div>
       </div>
@@ -506,7 +498,7 @@ export default function TeamsPage() {
       />
 
       {orgs.length === 0 ? (
-        <div className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card p-10 text-center">
+        <div className="rounded-lg bg-sc-bg-elevated p-10 text-center">
           <Users width={32} height={32} className="mx-auto mb-3 text-sc-fg-muted" />
           <p className="text-sc-fg-muted">No organizations yet.</p>
           <p className="mt-1 text-sm text-sc-fg-muted">
@@ -521,7 +513,7 @@ export default function TeamsPage() {
           {otherOrgs.length > 0 && (
             <>
               {currentOrg && (
-                <div className="px-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-sc-fg-subtle">
+                <div className="px-1 pt-3 text-xs font-semibold text-sc-fg-subtle">
                   Other organizations
                 </div>
               )}

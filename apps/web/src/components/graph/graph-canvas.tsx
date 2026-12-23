@@ -520,7 +520,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
         const countText =
           memberCount >= 1000 ? `${(memberCount / 1000).toFixed(1)}k` : String(memberCount);
         const countFont = Math.max(6, Math.min(size * 0.8, 22));
-        ctx.font = `600 ${countFont}px "Space Grotesk", sans-serif`;
+        ctx.font = `600 ${countFont}px Saira, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = colors.fgPrimary;
@@ -560,7 +560,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
         ctx.lineWidth = 1.5;
         ctx.stroke();
       } else if (isSearchMatch) {
-        ctx.strokeStyle = '#e135ff'; // Electric purple border
+        ctx.strokeStyle = '#e135ff'; // Electric purple
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -668,7 +668,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
         const label = expandedClusterLabels.get(clusterId);
         if (!label) continue;
         const fontSize = Math.min(34, 15 / globalScale + 9);
-        ctx.font = `700 ${fontSize}px "Space Grotesk", sans-serif`;
+        ctx.font = `700 ${fontSize}px Saira, sans-serif`;
         ctx.fillStyle = theme === 'neon' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(43, 37, 64, 0.11)';
         ctx.fillText(label.toUpperCase(), sum.x / sum.count, sum.y / sum.count);
       }
@@ -802,7 +802,7 @@ export const GraphCanvas = forwardRef<KnowledgeGraphRef, GraphCanvasProps>(funct
           suppressHydrationWarning
         >
           <div className="flex items-center gap-3 text-sc-fg-muted">
-            <Loader2 width={20} height={20} className="animate-spin text-sc-purple" />
+            <Loader2 width={20} height={20} className="animate-spin text-sc-violet" />
             <span>Detecting communities & building graph...</span>
           </div>
         </div>

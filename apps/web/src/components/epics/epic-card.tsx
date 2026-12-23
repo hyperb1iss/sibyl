@@ -19,34 +19,34 @@ const PRIORITY_STYLES: Record<
   { bg: string; border: string; accent: string; badge: string }
 > = {
   critical: {
-    bg: 'bg-gradient-to-br from-sc-red/15 via-sc-bg-base to-sc-bg-base',
-    border: 'border-sc-red/40 hover:border-sc-red/60',
+    bg: 'bg-sc-bg-elevated',
+    border: 'hover:bg-sc-bg-surface',
     accent: 'bg-sc-red',
-    badge: 'bg-sc-red/20 text-sc-red border-sc-red/30',
+    badge: 'bg-fill-red text-fill-ink',
   },
   high: {
-    bg: 'bg-gradient-to-br from-sc-coral/10 via-sc-bg-base to-sc-bg-base',
-    border: 'border-sc-coral/30 hover:border-sc-coral/50',
+    bg: 'bg-sc-bg-elevated',
+    border: 'hover:bg-sc-bg-surface',
     accent: 'bg-sc-coral',
-    badge: 'bg-sc-coral/20 text-sc-coral border-sc-coral/30',
+    badge: 'bg-fill-coral text-fill-ink',
   },
   medium: {
     bg: 'bg-sc-bg-base',
-    border: 'border-sc-orange/20 hover:border-sc-orange/40',
+    border: 'hover:bg-sc-bg-surface',
     accent: 'bg-sc-orange',
-    badge: 'bg-sc-orange/20 text-sc-orange border-sc-orange/30',
+    badge: 'bg-fill-orange text-fill-ink',
   },
   low: {
     bg: 'bg-sc-bg-base',
-    border: 'border-sc-cyan/20 hover:border-sc-cyan/40',
+    border: 'hover:bg-sc-bg-surface',
     accent: 'bg-sc-cyan',
-    badge: 'bg-sc-cyan/20 text-sc-cyan border-sc-cyan/30',
+    badge: 'bg-fill-cyan text-fill-ink',
   },
   someday: {
     bg: 'bg-sc-bg-base',
-    border: 'border-sc-fg-subtle/20 hover:border-sc-fg-subtle/40',
+    border: 'hover:bg-sc-bg-surface',
     accent: 'bg-sc-fg-subtle',
-    badge: 'bg-sc-fg-subtle/20 text-sc-fg-subtle border-sc-fg-subtle/30',
+    badge: 'bg-sc-fg-subtle/20 text-sc-fg-subtle',
   },
 };
 
@@ -99,32 +99,30 @@ export const EpicCard = memo(function EpicCard({
 
   // Override styles for special statuses
   const cardBg = isBlocked
-    ? 'bg-gradient-to-br from-sc-red/10 via-sc-bg-base to-sc-bg-base'
+    ? 'bg-sc-bg-elevated'
     : isInProgress
-      ? 'bg-gradient-to-br from-sc-purple/10 via-sc-bg-base to-sc-bg-base'
+      ? 'bg-sc-bg-elevated'
       : isCompleted
-        ? 'bg-gradient-to-br from-sc-green/10 via-sc-bg-base to-sc-bg-base'
+        ? 'bg-sc-bg-elevated'
         : priorityStyle.bg;
 
   const cardBorder = isBlocked
-    ? 'border-sc-red/40 hover:border-sc-red/60'
+    ? 'hover:bg-sc-bg-surface'
     : isInProgress
-      ? 'border-sc-purple/40 hover:border-sc-purple/60'
+      ? 'hover:bg-sc-bg-surface'
       : isCompleted
-        ? 'border-sc-green/40 hover:border-sc-green/60'
+        ? 'hover:bg-sc-bg-surface'
         : priorityStyle.border;
 
   return (
     <div
       onClick={() => onClick?.(epic.id)}
       className={`
-        relative rounded-xl overflow-hidden cursor-pointer shadow-card
+        relative rounded-xl overflow-hidden cursor-pointer
         transition-all duration-200
-        hover:shadow-card-hover
-        hover:-translate-y-0.5
         group select-none
-        border ${cardBorder} ${cardBg}
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
+        ${cardBorder} ${cardBg}
+
       `}
       role="button"
       tabIndex={0}
@@ -156,7 +154,7 @@ export const EpicCard = memo(function EpicCard({
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             {/* Priority badge */}
             <span
-              className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${priorityStyle.badge}`}
+              className={`shrink-0 inline-flex items-center gap-1 text-xs font-bold px-1.5 py-0.5 rounded ${priorityStyle.badge}`}
             >
               {priority === 'critical' && <Zap width={10} height={10} className="animate-pulse" />}
               {PRIORITY_LABELS[priority]}
@@ -170,7 +168,7 @@ export const EpicCard = memo(function EpicCard({
                   e.stopPropagation();
                   onProjectClick?.(projectId);
                 }}
-                className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-cyan/10 transition-colors duration-200 truncate max-w-[80px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-sc-bg-elevated text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200 truncate max-w-[80px]"
                 title={`View ${projectName}`}
                 aria-label={`View project ${projectName}`}
               >
@@ -179,14 +177,14 @@ export const EpicCard = memo(function EpicCard({
             )}
 
             {/* Epic indicator */}
-            <span className="text-[10px] text-sc-orange font-medium">Epic</span>
+            <span className="text-xs text-sc-orange font-medium">Epic</span>
           </div>
 
           {/* Status indicator */}
           <div className={`shrink-0 flex items-center gap-1 text-xs ${statusConfig?.textClass}`}>
             {isBlocked && <Pause width={12} height={12} className="text-sc-red" />}
             {isInProgress && (
-              <Clock width={12} height={12} className="text-sc-purple animate-pulse" />
+              <Clock width={12} height={12} className="text-sc-violet animate-pulse" />
             )}
             {isCompleted && <CheckCircle width={12} height={12} className="text-sc-green" />}
             {!isBlocked && !isInProgress && !isCompleted && (
@@ -216,7 +214,7 @@ export const EpicCard = memo(function EpicCard({
         {/* Progress bar */}
         {totalTasks > 0 && (
           <div className="mt-3">
-            <div className="flex items-center justify-between text-[10px] mb-1">
+            <div className="flex items-center justify-between text-xs mb-1">
               <span className="text-sc-fg-muted flex items-center gap-1">
                 <Layers width={10} height={10} />
                 {doneTasks}/{totalTasks} tasks
@@ -237,19 +235,19 @@ export const EpicCard = memo(function EpicCard({
         )}
 
         {/* Footer */}
-        <div className="flex items-center justify-between mt-3 pt-2 border-t border-sc-fg-subtle/10">
+        <div className="flex items-center justify-between mt-3 pt-2 border-t-4 border-sc-bg-dark">
           {/* Status label */}
           <span
-            className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded ${statusConfig?.bgClass} ${statusConfig?.textClass}`}
+            className={`inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded ${statusConfig?.bgClass}`}
           >
             {statusConfig?.label}
           </span>
 
           {/* Task breakdown if available */}
           {progress && (progress.doing > 0 || progress.blocked > 0) && (
-            <div className="flex items-center gap-2 text-[10px]">
+            <div className="flex items-center gap-2 text-xs">
               {progress.doing > 0 && (
-                <span className="text-sc-purple">{progress.doing} in progress</span>
+                <span className="text-sc-violet">{progress.doing} in progress</span>
               )}
               {progress.blocked > 0 && (
                 <span className="text-sc-red">{progress.blocked} blocked</span>
@@ -264,7 +262,7 @@ export const EpicCard = memo(function EpicCard({
 
 export function EpicCardSkeleton() {
   return (
-    <div className="relative bg-sc-bg-base rounded-xl overflow-hidden border border-sc-fg-subtle/30 shadow-card animate-pulse">
+    <div className="relative bg-sc-bg-base rounded-xl overflow-hidden animate-pulse">
       <div className="absolute left-0 top-0 bottom-0 w-1 bg-sc-fg-subtle/20" />
       <div className="pl-4 pr-3 py-3">
         <div className="flex items-center gap-2 mb-2">
@@ -276,7 +274,7 @@ export function EpicCardSkeleton() {
         <div className="mt-3">
           <div className="h-1.5 w-full bg-sc-bg-elevated rounded-full" />
         </div>
-        <div className="flex items-center justify-between mt-3 pt-2 border-t border-sc-fg-subtle/10">
+        <div className="flex items-center justify-between mt-3 pt-2 border-t-4 border-sc-bg-dark">
           <div className="h-4 w-16 bg-sc-bg-elevated rounded" />
           <div className="h-4 w-20 bg-sc-bg-elevated rounded" />
         </div>

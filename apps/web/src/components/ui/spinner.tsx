@@ -7,113 +7,56 @@ export type SpinnerSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 interface SpinnerProps {
   size?: SpinnerSize;
   color?: 'purple' | 'cyan' | 'white' | 'current';
-  variant?: 'default' | 'orbital' | 'gradient';
   className?: string;
 }
 
 const sizes: Record<SpinnerSize, string> = {
-  xs: 'w-3 h-3 border',
-  sm: 'w-4 h-4 border-2',
-  md: 'w-6 h-6 border-2',
-  lg: 'w-8 h-8 border-2',
-  xl: 'w-12 h-12 border-3',
+  xs: 'size-3',
+  sm: 'size-4',
+  md: 'size-6',
+  lg: 'size-10',
+  xl: 'size-14',
 };
 
 const colors: Record<NonNullable<SpinnerProps['color']>, string> = {
-  purple: 'border-sc-purple border-t-transparent',
-  cyan: 'border-sc-cyan border-t-transparent',
-  white: 'border-white border-t-transparent',
-  current: 'border-current border-t-transparent',
+  purple: 'text-sc-purple',
+  cyan: 'text-sc-cyan',
+  white: 'text-fill-paper',
+  current: 'text-current',
 };
 
-export function Spinner({
-  size = 'md',
-  color = 'purple',
-  variant = 'default',
-  className = '',
-}: SpinnerProps) {
-  if (variant === 'orbital') {
-    return <OrbitalSpinner size={size} />;
-  }
+const SIDES = [
+  'M10 1 18 5.5',
+  'M18 5.5 18 14.5',
+  'M18 14.5 10 19',
+  'M10 19 2 14.5',
+  'M2 14.5 2 5.5',
+  'M2 5.5 10 1',
+];
 
-  if (variant === 'gradient') {
-    return <GradientSpinner size={size} />;
-  }
-
+/** A hexagon whose sides light up one after another. */
+export function Spinner({ size = 'md', color = 'cyan', className = '' }: SpinnerProps) {
   return (
-    <div
-      className={`
-        rounded-full animate-spin
-        ${sizes[size]}
-        ${colors[color]}
-        ${className}
-      `}
+    <span
+      className={`inline-block shrink-0 ${sizes[size]} ${colors[color]} ${className}`}
       role="status"
       aria-label="Loading"
-    />
-  );
-}
-
-// Orbital spinner with multiple rotating dots
-function OrbitalSpinner({ size = 'md' }: { size: SpinnerSize }) {
-  const sizeMap = {
-    xs: { container: 'w-3 h-3', dot: 'w-0.5 h-0.5' },
-    sm: { container: 'w-4 h-4', dot: 'w-1 h-1' },
-    md: { container: 'w-6 h-6', dot: 'w-1.5 h-1.5' },
-    lg: { container: 'w-8 h-8', dot: 'w-2 h-2' },
-    xl: { container: 'w-12 h-12', dot: 'w-3 h-3' },
-  };
-
-  const { container, dot } = sizeMap[size];
-
-  return (
-    <div className={`relative ${container}`} role="status" aria-label="Loading">
-      <div className="absolute inset-0 animate-orbital">
-        <div
-          className={`absolute top-0 left-1/2 -translate-x-1/2 ${dot} rounded-full bg-sc-purple`}
-        />
-      </div>
-      <div className="absolute inset-0 animate-orbital" style={{ animationDelay: '0.2s' }}>
-        <div
-          className={`absolute top-0 left-1/2 -translate-x-1/2 ${dot} rounded-full bg-sc-cyan`}
-        />
-      </div>
-      <div className="absolute inset-0 animate-orbital" style={{ animationDelay: '0.4s' }}>
-        <div
-          className={`absolute top-0 left-1/2 -translate-x-1/2 ${dot} rounded-full bg-sc-coral`}
-        />
-      </div>
-    </div>
-  );
-}
-
-// Gradient spinner with animated border
-function GradientSpinner({ size = 'md' }: { size: SpinnerSize }) {
-  const sizeClasses = {
-    xs: 'w-3 h-3 border',
-    sm: 'w-4 h-4 border-2',
-    md: 'w-6 h-6 border-2',
-    lg: 'w-8 h-8 border-2',
-    xl: 'w-12 h-12 border-3',
-  };
-
-  return (
-    <div
-      className={`
-        rounded-full animate-spin
-        ${sizeClasses[size]}
-        border-transparent
-        bg-gradient-to-r from-sc-purple via-sc-cyan to-sc-coral
-        bg-clip-border
-      `}
-      style={{
-        backgroundClip: 'padding-box, border-box',
-        backgroundOrigin: 'padding-box, border-box',
-        borderImage: 'linear-gradient(135deg, var(--sc-purple), var(--sc-cyan), var(--sc-coral)) 1',
-      }}
-      role="status"
-      aria-label="Loading"
-    />
+    >
+      <svg viewBox="0 0 20 20" className="block size-full" aria-hidden="true">
+        {SIDES.map((side, index) => (
+          <path
+            key={side}
+            d={side}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="square"
+            className="spinner-side"
+            style={{ animationDelay: `${index * 0.15}s` }}
+          />
+        ))}
+      </svg>
+    </span>
   );
 }
 
@@ -121,29 +64,17 @@ function GradientSpinner({ size = 'md' }: { size: SpinnerSize }) {
 interface LoadingStateProps {
   size?: SpinnerSize;
   message?: string;
-  variant?: 'default' | 'orbital' | 'gradient';
   playful?: boolean;
 }
 
 const PLAYFUL_MESSAGES = [
-  'Summoning digital spirits...',
-  'Consulting the knowledge graph...',
-  'Wrangling electrons...',
-  'Teaching neurons new tricks...',
-  'Spinning up the quantum bits...',
-  'Brewing some fresh insights...',
-  'Untangling the web of wisdom...',
-  'Charging the flux capacitor...',
-  'Aligning the stars...',
-  'Decoding the matrix...',
+  'asking around',
+  'checking what everyone knows',
+  'following the links',
+  'nearly there',
 ];
 
-export function LoadingState({
-  size = 'lg',
-  message,
-  variant = 'orbital',
-  playful = false,
-}: LoadingStateProps) {
+export function LoadingState({ size = 'lg', message, playful = false }: LoadingStateProps) {
   const [currentMessage, setCurrentMessage] = useState(
     message || (playful ? PLAYFUL_MESSAGES[0] : undefined)
   );
@@ -167,7 +98,7 @@ export function LoadingState({
 
   return (
     <div className="flex flex-col items-center justify-center py-12 animate-fade-in">
-      <Spinner size={size} variant={variant} />
+      <Spinner size={size} />
       {currentMessage && (
         <p className="mt-4 text-sc-fg-muted text-sm animate-fade-in">{currentMessage}</p>
       )}
@@ -175,27 +106,18 @@ export function LoadingState({
   );
 }
 
-// Skeleton loaders for content placeholders with shimmer effect
+// Skeleton loaders for content placeholders
 interface SkeletonProps {
   className?: string;
-  shimmer?: boolean;
 }
 
-export function Skeleton({ className = '', shimmer = true }: SkeletonProps) {
-  return (
-    <div
-      className={`
-        bg-sc-bg-highlight rounded
-        ${shimmer ? 'animate-shimmer' : 'animate-pulse'}
-        ${className}
-      `}
-    />
-  );
+export function Skeleton({ className = '' }: SkeletonProps) {
+  return <div className={`animate-pulse bg-sc-bg-highlight ${className}`} />;
 }
 
 export function SkeletonCard() {
   return (
-    <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-6 space-y-4 animate-fade-in">
+    <div className="bg-sc-bg-elevated p-6 space-y-4 animate-fade-in">
       <div className="flex items-center justify-between">
         <Skeleton className="h-5 w-24" />
         <Skeleton className="h-5 w-5 rounded-full" />
@@ -212,7 +134,7 @@ export function SkeletonList({ count = 3 }: { count?: number }) {
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-4 animate-fade-in"
+          className="bg-sc-bg-elevated p-4 animate-fade-in"
           style={{ animationDelay: `${i * 0.1}s` }}
         >
           <div className="flex items-start gap-4">
@@ -228,7 +150,7 @@ export function SkeletonList({ count = 3 }: { count?: number }) {
   );
 }
 
-// Progress indicator with electric effect
+// Progress indicator
 interface ProgressSpinnerProps {
   progress: number; // 0-100
   size?: SpinnerSize;
@@ -241,9 +163,9 @@ export function ProgressSpinner({
   showPercent = true,
 }: ProgressSpinnerProps) {
   const sizeMap = {
-    xs: { container: 'w-6 h-6', text: 'text-[6px]', stroke: '2' },
-    sm: { container: 'w-8 h-8', text: 'text-[8px]', stroke: '3' },
-    md: { container: 'w-12 h-12', text: 'text-[10px]', stroke: '4' },
+    xs: { container: 'w-6 h-6', text: 'text-[0.5rem]', stroke: '2' },
+    sm: { container: 'w-8 h-8', text: 'text-[0.5rem]', stroke: '3' },
+    md: { container: 'w-12 h-12', text: 'text-[0.625rem]', stroke: '4' },
     lg: { container: 'w-16 h-16', text: 'text-xs', stroke: '4' },
     xl: { container: 'w-24 h-24', text: 'text-sm', stroke: '5' },
   };
@@ -279,7 +201,7 @@ export function ProgressSpinner({
           strokeDasharray={circumference}
           strokeDashoffset={offset}
           strokeLinecap="round"
-          className="text-sc-cyan transition-all duration-300 drop-shadow-[0_0_8px_color-mix(in_oklch,var(--sc-cyan)_50%,transparent)]"
+          className="text-sc-cyan transition-all duration-300"
         />
       </svg>
       {showPercent && (

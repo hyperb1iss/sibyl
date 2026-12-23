@@ -24,7 +24,7 @@ import { mostRecentProjectId } from '@/lib/project-context';
 import { ContinuityFleet, fleetHref } from './continuity-fleet';
 
 const backLink =
-  'inline-flex min-h-11 items-center gap-1.5 rounded text-sm text-sc-cyan hover:underline focus-visible:ring-2 focus-visible:ring-sc-cyan sm:min-h-8';
+  'inline-flex min-h-11 items-center gap-1.5 rounded text-sm text-sc-cyan hover:underline sm:min-h-8';
 
 export function ContinuityLoading() {
   return (
@@ -225,7 +225,7 @@ export function ContinuityContent() {
                 key={label}
                 href={url}
                 aria-current={active ? 'page' : undefined}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium text-sc-fg-secondary hover:text-sc-cyan focus-visible:ring-2 focus-visible:ring-sc-cyan aria-[current=page]:bg-sc-bg-highlight aria-[current=page]:text-sc-cyan sm:min-h-8"
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium text-sc-fg-secondary hover:text-sc-cyan aria-[current=page]:bg-sc-bg-highlight aria-[current=page]:text-sc-cyan sm:min-h-8"
               >
                 <Icon className="size-4" aria-hidden="true" />
                 {label}

@@ -136,11 +136,11 @@ export function TeamActivityView({
 
   return (
     <div className="space-y-4 sm:space-y-6 animate-fade-in">
-      <section className="rounded-xl border border-sc-fg-subtle/20 bg-gradient-to-br from-sc-bg-base via-sc-bg-elevated to-sc-purple/5 p-4 shadow-card sm:p-6">
+      <section className="rounded-xl bg-sc-bg-elevated p-4 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sc-purple via-sc-magenta to-sc-coral shadow-glow-purple sm:h-12 sm:w-12">
-              <Users width={22} height={22} className="text-sc-on-accent" aria-hidden="true" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fill-violet text-fill-ink sm:h-12 sm:w-12">
+              <Users width={22} height={22} className="text-fill-ink" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h1 className="text-xl font-bold text-sc-fg-primary sm:text-2xl">Team activity</h1>
@@ -169,10 +169,10 @@ export function TeamActivityView({
 
         {data && totalUpdates > 0 && (
           <ul
-            className="mt-4 flex flex-wrap gap-2 border-t border-sc-fg-subtle/10 pt-4"
+            className="mt-4 flex flex-wrap gap-2 border-t-4 border-sc-bg-dark pt-4"
             aria-label={`Team totals for ${windowPhrase}`}
           >
-            <li className="inline-flex items-center gap-1.5 rounded-full border border-sc-fg-subtle/20 bg-sc-bg-highlight px-2.5 py-1 text-xs">
+            <li className="inline-flex items-center gap-1.5 bg-sc-bg-highlight px-2.5 py-1 text-xs">
               <span className="font-semibold tabular-nums text-sc-fg-primary">{totalUpdates}</span>
               <span className="text-sc-fg-muted">{totalUpdates === 1 ? 'update' : 'updates'}</span>
             </li>
@@ -182,7 +182,7 @@ export function TeamActivityView({
               return (
                 <li
                   key={key}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${config.chip}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs ${config.chip}`}
                 >
                   <Icon width={12} height={12} className={config.text} aria-hidden="true" />
                   <span className="font-semibold tabular-nums text-sc-fg-primary">
@@ -201,7 +201,7 @@ export function TeamActivityView({
       {isError && data && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sc-yellow/40 bg-sc-yellow/5 px-4 py-2.5 text-sm text-sc-fg-secondary"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sc-bg-highlight px-4 py-2.5 text-sm text-sc-fg-secondary"
         >
           <span className="inline-flex items-center gap-2">
             <AlertTriangle width={16} height={16} className="text-sc-yellow" aria-hidden="true" />
@@ -222,7 +222,7 @@ export function TeamActivityView({
       )}
 
       {!data && accessDenied ? (
-        <div className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-card">
+        <div className="rounded-xl bg-sc-bg-elevated">
           <ErrorState
             title="You can't see one of these projects"
             message="Team activity only covers projects you can read. Pick projects you belong to, or show every project you can see."
@@ -230,7 +230,7 @@ export function TeamActivityView({
           />
         </div>
       ) : !data && isError ? (
-        <div className="rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-card">
+        <div className="rounded-xl bg-sc-bg-elevated">
           <ErrorState
             title="Couldn't load team activity"
             message="The activity service did not answer. Check the API is reachable, then retry."
@@ -269,7 +269,7 @@ export function TeamActivityView({
                 className="flex items-center gap-2 text-base font-semibold text-sc-fg-primary"
               >
                 People
-                <span className="rounded-full bg-sc-bg-highlight px-2 py-0.5 text-[11px] font-medium text-sc-fg-muted tabular-nums">
+                <span className="bg-sc-bg-highlight px-2 py-0.5 text-xs font-medium text-sc-fg-muted tabular-nums">
                   {people.length}
                 </span>
               </h2>

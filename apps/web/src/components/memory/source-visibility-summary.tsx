@@ -10,12 +10,12 @@ interface SourceVisibilitySummaryProps {
 
 function statusTone(source: MemorySourceInspectResponse): string {
   if (source.content_redacted || !source.policy_allowed) {
-    return 'border-sc-red/30 bg-sc-red/10 text-sc-red';
+    return 'bg-fill-red text-fill-ink';
   }
   if (source.review_state === 'pending') {
-    return 'border-sc-yellow/30 bg-sc-yellow/10 text-sc-yellow';
+    return 'bg-fill-yellow text-fill-ink';
   }
-  return 'border-sc-green/30 bg-sc-green/10 text-sc-green';
+  return 'bg-fill-green text-fill-ink';
 }
 
 function visibilityLabel(source: MemorySourceInspectResponse): string {
@@ -26,13 +26,13 @@ function visibilityLabel(source: MemorySourceInspectResponse): string {
 
 export function SourceVisibilitySummary({ source }: SourceVisibilitySummaryProps) {
   return (
-    <section className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base p-4 shadow-card">
+    <section className="rounded-lg bg-sc-bg-base p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <EntityBadge type={source.entity_type} />
             <span
-              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs ${statusTone(source)}`}
+              className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${statusTone(source)}`}
             >
               {source.content_redacted ? (
                 <AlertTriangle width={13} height={13} />
@@ -74,7 +74,7 @@ export function SourceVisibilitySummary({ source }: SourceVisibilitySummaryProps
             <span className="text-sc-fg-primary">{source.raw_content_length}</span>
           </div>
           {source.content_redacted && (
-            <div className="mt-1 flex items-center gap-2 rounded border border-sc-red/25 bg-sc-red/10 px-2 py-1 text-sc-red">
+            <div className="mt-1 flex items-center gap-2 rounded bg-fill-red px-2 py-1 text-fill-ink">
               <WarningCircle width={13} height={13} />
               Raw text hidden
             </div>

@@ -106,7 +106,7 @@ export function EntityDetailContent({ initialEntity }: EntityDetailContentProps)
 
       {/* Hero Header */}
       <div
-        className="relative overflow-hidden rounded-xl border"
+        className="relative overflow-hidden rounded-xl"
         style={{
           background: `linear-gradient(135deg, color-mix(in oklch, ${color} 9%, transparent) 0%, var(--sc-bg-base) 50%, var(--sc-bg-base) 100%)`,
           borderColor: `color-mix(in oklch, ${color} 25%, transparent)`,
@@ -220,14 +220,14 @@ export function EntityDetailContent({ initialEntity }: EntityDetailContentProps)
             <h2 className="text-lg font-semibold text-sc-fg-primary mb-4">Details</h2>
             <dl className="space-y-3">
               <div>
-                <dt className="text-xs text-sc-fg-subtle uppercase tracking-wide">ID</dt>
+                <dt className="text-xs text-sc-fg-subtle">ID</dt>
                 <dd className="text-sc-fg-muted font-mono text-sm mt-1 break-all">
                   {currentEntity.id}
                 </dd>
               </div>
               {currentEntity.source_file && (
                 <div>
-                  <dt className="text-xs text-sc-fg-subtle uppercase tracking-wide">Source File</dt>
+                  <dt className="text-xs text-sc-fg-subtle">Source File</dt>
                   <dd className="text-sc-fg-muted font-mono text-sm mt-1 break-all">
                     {currentEntity.source_file}
                   </dd>
@@ -235,7 +235,7 @@ export function EntityDetailContent({ initialEntity }: EntityDetailContentProps)
               )}
               {currentEntity.created_at && (
                 <div>
-                  <dt className="text-xs text-sc-fg-subtle uppercase tracking-wide">Created</dt>
+                  <dt className="text-xs text-sc-fg-subtle">Created</dt>
                   <dd className="text-sc-fg-muted text-sm mt-1">
                     {formatDateTime(currentEntity.created_at)}
                   </dd>
@@ -243,7 +243,7 @@ export function EntityDetailContent({ initialEntity }: EntityDetailContentProps)
               )}
               {currentEntity.updated_at && (
                 <div>
-                  <dt className="text-xs text-sc-fg-subtle uppercase tracking-wide">Updated</dt>
+                  <dt className="text-xs text-sc-fg-subtle">Updated</dt>
                   <dd className="text-sc-fg-muted text-sm mt-1">
                     {formatDateTime(currentEntity.updated_at)}
                   </dd>

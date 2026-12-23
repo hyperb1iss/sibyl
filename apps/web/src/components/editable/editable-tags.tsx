@@ -20,7 +20,7 @@ export function EditableTags({
   onSave,
   placeholder = 'Add...',
   addPlaceholder = 'Type and press Enter',
-  tagClassName = 'bg-sc-cyan/10 text-sc-cyan border-sc-cyan/20',
+  tagClassName = 'bg-fill-cyan text-fill-ink',
   disabled = false,
   suggestions = [],
 }: EditableTagsProps) {
@@ -92,7 +92,7 @@ export function EditableTags({
             exit={{ opacity: 0, scale: 0.8 }}
             transition={{ duration: 0.15 }}
             className={`
-              inline-flex items-center gap-1 px-2 py-0.5 text-sm rounded-lg border
+              inline-flex items-center gap-1 px-2 py-0.5 text-sm rounded-lg
               ${tagClassName}
               ${disabled ? '' : 'group'}
             `}
@@ -119,9 +119,8 @@ export function EditableTags({
               type="button"
               className={`
                 inline-flex items-center gap-1 px-2 py-0.5 text-sm rounded-lg
-                text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-highlight/50
+                text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-surface
                 transition-colors duration-150
-                focus:outline-none focus:ring-2 focus:ring-sc-purple/30
               `}
             >
               <Plus width={14} height={14} />
@@ -146,7 +145,7 @@ export function EditableTags({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -4, scale: 0.96 }}
                     transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="z-50 w-[200px] bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-xl shadow-black/30 overflow-hidden"
+                    className="z-50 w-[200px] bg-sc-bg-elevated rounded-xl overflow-hidden"
                   >
                     <div className="p-2">
                       <input
@@ -157,18 +156,18 @@ export function EditableTags({
                         onKeyDown={handleKeyDown}
                         placeholder={addPlaceholder}
                         disabled={isSaving}
-                        className="w-full px-2 py-1.5 bg-sc-bg-highlight border border-sc-fg-subtle/30 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle focus:border-sc-purple focus:outline-none"
+                        className="w-full px-2 py-1.5 bg-sc-bg-highlight rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle"
                       />
                     </div>
 
                     {filteredSuggestions.length > 0 && (
-                      <div className="border-t border-sc-fg-subtle/10 py-1 max-h-[150px] overflow-y-auto">
+                      <div className="border-t-4 border-sc-bg-dark py-1 max-h-[150px] overflow-y-auto">
                         {filteredSuggestions.slice(0, 5).map(suggestion => (
                           <button
                             key={suggestion}
                             type="button"
                             onClick={() => void handleAdd(suggestion)}
-                            className="w-full px-3 py-1.5 text-sm text-left text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight/50 transition-colors"
+                            className="w-full px-3 py-1.5 text-sm text-left text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors"
                           >
                             {suggestion}
                           </button>

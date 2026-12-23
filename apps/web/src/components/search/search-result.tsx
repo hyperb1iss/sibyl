@@ -1,8 +1,6 @@
 import Link from 'next/link';
-import { EntityBadge } from '@/components/ui/badge';
 import { ExternalLink } from '@/components/ui/icons';
-import { ENTITY_ICONS, type EntityType, getEntityStyles } from '@/lib/constants/entities';
-import { formatScorePercent } from '@/lib/constants/formatting';
+import { getEntityFill } from '@/lib/constants/entities';
 import { getSearchResultHref } from '@/lib/search-links';
 
 interface SearchResult {
@@ -42,7 +40,7 @@ function HighlightedText({ value }: { value: string }) {
           return (
             <mark
               key={`${index}-${part.slice(0, 12)}`}
-              className="rounded bg-sc-cyan/15 px-0.5 text-sc-cyan"
+              className="rounded bg-fill-cyan px-0.5 text-fill-ink"
             >
               {part}
             </mark>
@@ -55,103 +53,50 @@ function HighlightedText({ value }: { value: string }) {
 }
 
 export function SearchResultCard({ result }: SearchResultCardProps) {
-  const styles = getEntityStyles(result.type);
-  const icon = ENTITY_ICONS[result.type as EntityType] ?? '◇';
-  const scorePercent = formatScorePercent(result.score);
-
   const externalUrl = result.url;
-  const href = getSearchResultHref(result);
 
   return (
-    <Link
-      href={href}
-      className={`
-        relative block overflow-hidden rounded-xl
-        bg-gradient-to-br ${styles.gradient}
-        border ${styles.border}
-        transition-all duration-200 group
-        hover:shadow-lg ${styles.glow}
-        hover:-translate-y-0.5
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-      `}
-    >
-      {/* Accent bar */}
-      <div className={`absolute left-0 top-0 bottom-0 w-1 ${styles.accent}`} />
-
-      <div className="pl-4 pr-3 py-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
-            {/* Header: Icon + Badge + Score */}
-            <div className="flex items-center gap-2 mb-2.5">
-              <span className={`text-lg ${styles.dot.replace('bg-', 'text-')}`}>{icon}</span>
-              <EntityBadge type={result.type} />
-              <span className="ml-auto text-xs text-sc-fg-subtle flex items-center gap-1">
-                <span className={`inline-block w-1.5 h-1.5 rounded-full ${styles.dot}`} />
-                {scorePercent}%
-              </span>
-            </div>
-
-            {/* Title */}
-            <h3 className="text-base font-semibold text-sc-fg-primary truncate transition-colors group-hover:text-sc-fg-primary">
-              {result.name}
-            </h3>
-
-            {/* Content preview */}
-            {result.content && (
-              <p className="text-sc-fg-muted text-sm mt-1.5 line-clamp-2 leading-relaxed">
-                <HighlightedText value={result.content} />
-              </p>
-            )}
-
-            {/* External URL for documents */}
-            {externalUrl && (
-              <div className="flex items-center justify-between mt-2 pt-2 border-t border-sc-fg-subtle/10">
-                <span className="text-xs text-sc-fg-subtle truncate max-w-[250px]">
-                  {externalUrl}
-                </span>
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    window.open(externalUrl, '_blank', 'noopener,noreferrer');
-                  }}
-                  className="shrink-0 p-1 text-sc-fg-subtle hover:text-sc-cyan transition-colors"
-                  title="Open original page"
-                >
-                  <ExternalLink width={14} height={14} />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Score indicator */}
-          <div className="shrink-0 flex flex-col items-end gap-1 pt-1">
-            <div className="w-20 h-1.5 bg-sc-bg-highlight rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-200 ${styles.accent}`}
-                style={{ width: `${scorePercent}%` }}
-              />
-            </div>
-          </div>
-        </div>
+    <article className="relative flex flex-col bg-sc-bg-elevated transition-colors duration-100 hover:bg-sc-bg-surface sm:flex-row">
+      <span
+        className={`shrink-0 px-4.5 py-1.5 font-bold font-wide sm:w-32 sm:py-4 ${getEntityFill(result.type)}`}
+      >
+        {result.type.replace(/_/g, ' ')}
+      </span>
+      <div className="min-w-0 flex-1 px-4.5 py-4">
+        <h3 className="text-xl font-semibold">
+          {/* The whole row is the link; the source link below sits above it. */}
+          <Link href={getSearchResultHref(result)} className="after:absolute after:inset-0">
+            {result.name}
+          </Link>
+        </h3>
+        {result.content && (
+          <p className="mt-1 line-clamp-2 text-sc-fg-muted">
+            <HighlightedText value={result.content} />
+          </p>
+        )}
+        {externalUrl && (
+          <a
+            href={externalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="relative z-10 mt-2 inline-flex max-w-full items-center gap-1.5 text-sm text-sc-cyan hover:underline"
+          >
+            <span className="truncate">{externalUrl}</span>
+            <ExternalLink width={14} height={14} aria-label="opens in a new tab" />
+          </a>
+        )}
       </div>
-    </Link>
+    </article>
   );
 }
 
 export function SearchResultSkeleton() {
   return (
-    <div className="relative bg-sc-bg-elevated rounded-xl overflow-hidden border border-sc-fg-subtle/10 animate-pulse">
-      <div className="absolute left-0 top-0 bottom-0 w-1 bg-sc-fg-subtle/20" />
-      <div className="pl-4 pr-3 py-4">
-        <div className="flex items-center gap-2 mb-2.5">
-          <div className="w-5 h-5 bg-sc-bg-highlight rounded" />
-          <div className="h-5 w-16 bg-sc-bg-highlight rounded" />
-          <div className="ml-auto h-4 w-10 bg-sc-bg-highlight rounded" />
-        </div>
-        <div className="h-5 w-3/4 bg-sc-bg-highlight rounded mb-2" />
-        <div className="h-4 w-full bg-sc-bg-highlight rounded" />
+    <div className="flex animate-pulse bg-sc-bg-elevated">
+      <div className="w-32 shrink-0 bg-sc-bg-surface" />
+      <div className="flex-1 space-y-2.5 p-4.5">
+        <div className="h-6 w-3/5 bg-sc-bg-highlight" />
+        <div className="h-4 w-full bg-sc-bg-highlight" />
       </div>
     </div>
   );

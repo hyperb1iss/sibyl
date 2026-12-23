@@ -14,18 +14,7 @@ const SelectTrigger = forwardRef<
 >(({ className = '', children, ...props }, ref) => (
   <SelectPrimitive.Trigger
     ref={ref}
-    className={`
-      inline-flex items-center justify-between gap-2
-      px-3 py-2 w-full min-w-[180px]
-      bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg
-      text-sm text-sc-fg-primary
-      transition-all duration-200 ease-out
-      hover:border-sc-purple/50 hover:shadow-lg hover:shadow-sc-purple/10
-      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-      disabled:opacity-50 disabled:cursor-not-allowed
-      data-[placeholder]:text-sc-fg-muted
-      ${className}
-    `}
+    className={`inline-flex min-h-11 w-full min-w-[180px] items-center justify-between gap-2 bg-sc-bg-highlight px-4 text-left text-base font-medium text-sc-fg-primary transition-colors duration-100 hover:bg-sc-bg-surface disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-sc-fg-muted ${className}`}
     {...props}
   >
     {children}
@@ -45,13 +34,7 @@ const SelectContent = forwardRef<
       ref={ref}
       className={`
         relative z-50 max-h-[min(var(--radix-select-content-available-height),16rem)] min-w-[180px] overflow-y-auto
-        bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-xl
-        animate-fade-in
-        data-[state=open]:animate-in data-[state=closed]:animate-out
-        data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0
-        data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95
-        data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2
-        data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2
+        animate-fade-in bg-sc-bg-surface
         ${position === 'popper' ? 'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1' : ''}
         ${className}
       `}
@@ -74,7 +57,7 @@ const SelectLabel = forwardRef<
 >(({ className = '', ...props }, ref) => (
   <SelectPrimitive.Label
     ref={ref}
-    className={`px-2 py-1.5 text-xs font-medium text-sc-fg-muted ${className}`}
+    className={`px-3 py-1.5 text-sm font-medium text-sc-fg-muted ${className}`}
     {...props}
   />
 ));
@@ -86,18 +69,7 @@ const SelectItem = forwardRef<
 >(({ className = '', children, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
-    className={`
-      relative flex items-center gap-2
-      px-2 py-1.5 pr-8 w-full
-      text-sm text-sc-fg-primary rounded-lg
-      cursor-pointer select-none outline-none
-      transition-colors duration-150
-      hover:bg-sc-bg-highlight hover:text-sc-cyan
-      focus:bg-sc-bg-highlight focus:text-sc-cyan
-      data-[disabled]:pointer-events-none data-[disabled]:opacity-50
-      data-[highlighted]:bg-sc-bg-highlight data-[highlighted]:text-sc-cyan
-      ${className}
-    `}
+    className={`relative flex min-h-10 w-full cursor-pointer select-none items-center gap-2 px-3 py-2 pr-9 text-base text-sc-fg-primary outline-none transition-colors duration-100 data-[highlighted]:bg-sc-bg-highlight data-[disabled]:pointer-events-none data-[disabled]:opacity-50 ${className}`}
     {...props}
   >
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -116,7 +88,7 @@ const SelectSeparator = forwardRef<
 >(({ className = '', ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={`-mx-1 my-1 h-px bg-sc-fg-subtle/20 ${className}`}
+    className={`-mx-1 my-1 h-1 bg-sc-bg-highlight ${className}`}
     {...props}
   />
 ));

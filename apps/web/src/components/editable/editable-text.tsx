@@ -98,7 +98,7 @@ export function EditableText({
 
   const baseInputClass = `
     w-full bg-transparent border-none outline-none
-    focus:ring-2 focus:ring-sc-purple/30 focus:bg-sc-bg-highlight
+      focus:bg-sc-bg-highlight
     rounded-lg px-1 -mx-1 py-0.5 -my-0.5
     transition-all duration-150
     ${inputClassName}
@@ -154,10 +154,9 @@ export function EditableText({
       disabled={disabled}
       className={`
         ${className}
-        ${disabled ? 'cursor-default' : 'cursor-text hover:bg-sc-bg-highlight/50'}
+        ${disabled ? 'cursor-default' : 'cursor-text hover:bg-sc-bg-surface'}
         rounded-lg px-1 -mx-1 py-0.5 -my-0.5
         transition-colors duration-150
-        focus:outline-none focus:ring-2 focus:ring-sc-purple/30
         ${!value && placeholder ? 'text-sc-fg-subtle italic' : ''}
         text-left
       `}

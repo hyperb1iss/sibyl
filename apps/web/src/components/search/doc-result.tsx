@@ -31,7 +31,7 @@ function HighlightedSnippet({ value }: { value: string }) {
           return (
             <mark
               key={`${index}-${part.slice(0, 12)}`}
-              className="rounded bg-sc-cyan/15 px-0.5 text-sc-cyan"
+              className="rounded bg-fill-cyan px-0.5 text-fill-ink"
             >
               {part}
             </mark>
@@ -55,13 +55,13 @@ export function DocChunkResult({ result }: DocChunkResultProps) {
   return (
     <Link
       href={internalUrl}
-      className="block bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-4 transition-all duration-200 shadow-card hover:shadow-card-hover hover:border-sc-cyan/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+      className="block bg-sc-bg-elevated rounded-xl p-4 transition-all duration-200 hover:bg-sc-bg-surface"
     >
       <div className="space-y-2">
         {/* Header: Source + Score */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-sc-cyan/10 text-sc-cyan border border-sc-cyan/20">
+            <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-fill-cyan text-fill-ink">
               {result.source_name}
             </span>
             <span className="text-xs text-sc-fg-subtle shrink-0">{result.chunk_type}</span>
@@ -136,17 +136,17 @@ export function DocPageResult({ result }: DocPageResultProps) {
   return (
     <Link
       href={internalUrl}
-      className="block bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-4 transition-all duration-200 shadow-card hover:shadow-card-hover hover:border-sc-cyan/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+      className="block bg-sc-bg-elevated rounded-xl p-4 transition-all duration-200 hover:bg-sc-bg-surface"
     >
       <div className="space-y-2">
         {/* Header: Source + Score */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-sc-cyan/10 text-sc-cyan border border-sc-cyan/20">
+            <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-fill-cyan text-fill-ink">
               {result.source_name}
             </span>
             {result.has_code && (
-              <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-sc-purple/10 text-sc-purple border border-sc-purple/20">
+              <span className="shrink-0 px-2 py-0.5 text-xs font-medium rounded bg-fill-magenta text-fill-ink">
                 has code
               </span>
             )}

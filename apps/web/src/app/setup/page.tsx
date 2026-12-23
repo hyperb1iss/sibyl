@@ -1,8 +1,8 @@
 'use client';
 
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { SibylLockup } from '@/components/brand/sibyl-logo';
 import { SetupWizard } from '@/components/setup';
 import { Button } from '@/components/ui';
 import { WarningTriangle } from '@/components/ui/icons';
@@ -50,7 +50,7 @@ export default function SetupPage() {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center bg-sc-bg-dark px-4">
         <div className="text-center max-w-md">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-sc-red/10 flex items-center justify-center">
+          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-sc-bg-highlight flex items-center justify-center">
             <WarningTriangle aria-hidden="true" width={32} height={32} className="text-sc-red" />
           </div>
           <h1 className="text-xl font-semibold text-sc-fg-primary mb-2">
@@ -82,22 +82,7 @@ export default function SetupPage() {
     <div className="min-h-dvh flex flex-col bg-sc-bg-dark">
       {/* Header */}
       <header className="flex items-center justify-center py-8">
-        <div className="flex flex-col items-center group">
-          <div className="relative mb-2">
-            <div className="absolute -inset-4 rounded-xl bg-sc-purple/10 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-            <Image
-              src="/sibyl-logo.png"
-              alt="Sibyl"
-              width={180}
-              height={52}
-              className="h-12 w-auto relative z-10"
-              priority
-            />
-          </div>
-          <p className="text-[10px] uppercase tracking-[0.1em] text-sc-fg-muted font-medium">
-            First-Time Setup
-          </p>
-        </div>
+        <SibylLockup />
       </header>
 
       {/* Wizard */}

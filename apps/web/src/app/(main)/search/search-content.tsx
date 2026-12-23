@@ -80,7 +80,7 @@ const CODE_LANGUAGES = [
 ] as const;
 
 const FILTER_INPUT_CLASS =
-  'w-full rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-2.5 py-2 text-sm text-sc-fg-primary transition-colors duration-200 placeholder:text-sc-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base';
+  'w-full rounded-lg bg-sc-bg-highlight px-2.5 py-2 text-sm text-sc-fg-primary transition-colors duration-200 placeholder:text-sc-fg-subtle';
 
 function parseSearchMode(value: string | null): SearchMode {
   return SEARCH_MODES.some(mode => mode.id === value) ? (value as SearchMode) : 'all';
@@ -441,7 +441,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
         </div>
 
         {/* Mode-specific Filters */}
-        <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4 shadow-card">
+        <div className="bg-sc-bg-elevated rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4">
           {/* All/Memory Mode Filters */}
           {(mode === 'all' || mode === 'memory') && (
             <div className="space-y-3">
@@ -451,7 +451,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                   <button
                     type="button"
                     onClick={clearMemoryFacets}
-                    className="text-xs text-sc-purple hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base rounded"
+                    className="text-xs text-sc-violet hover:underline rounded"
                   >
                     Clear
                   </button>
@@ -568,7 +568,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                         setSelectedTypes([]);
                         setSelectedStatus(null);
                       }}
-                      className="text-xs text-sc-purple hover:underline"
+                      className="text-xs text-sc-violet hover:underline"
                     >
                       Clear
                     </button>
@@ -584,9 +584,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                         onClick={() => toggleType(type)}
                       >
                         {type.replace(/_/g, ' ')}
-                        {count > 0 && (
-                          <span className="ml-1 text-[10px] opacity-70">({count})</span>
-                        )}
+                        {count > 0 && <span className="ml-1 text-xs opacity-70">({count})</span>}
                       </FilterChip>
                     );
                   })}
@@ -595,14 +593,14 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
 
               {/* Task Status Filter */}
               {showStatusFilter && (
-                <div className="space-y-2 pt-2 border-t border-sc-fg-subtle/10">
+                <div className="space-y-2 pt-2 border-t-4 border-sc-bg-dark">
                   <div className="flex items-center gap-2">
                     <span className="text-sc-fg-muted text-sm font-medium">Task Status</span>
                     {selectedStatus && (
                       <button
                         type="button"
                         onClick={() => setSelectedStatus(null)}
-                        className="text-xs text-sc-purple hover:underline"
+                        className="text-xs text-sc-violet hover:underline"
                       >
                         Clear
                       </button>
@@ -629,7 +627,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
               )}
 
               {/* Date Range Filter */}
-              <div className="space-y-2 pt-2 border-t border-sc-fg-subtle/10">
+              <div className="space-y-2 pt-2 border-t-4 border-sc-bg-dark">
                 <div className="flex items-center gap-2">
                   <span id="since-date-label" className="text-sc-fg-muted text-sm font-medium">
                     Created Since
@@ -638,7 +636,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                     <button
                       type="button"
                       onClick={() => setSinceDate('')}
-                      className="text-xs text-sc-purple hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base rounded"
+                      className="text-xs text-sc-violet hover:underline rounded"
                     >
                       Clear
                     </button>
@@ -660,11 +658,11 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                       !!sinceDate &&
                       new Date(sinceDate) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
                     }
-                    className={`text-xs px-2 py-1 rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`text-xs px-2 py-1 rounded transition-colors duration-200 ${
                       sinceDate &&
                       new Date(sinceDate) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                        ? 'bg-fill-magenta text-fill-ink'
+                        : 'text-sc-fg-muted hover:bg-sc-bg-surface'
                     }`}
                   >
                     Last 7 days
@@ -681,12 +679,12 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                       new Date(sinceDate) >= new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) &&
                       new Date(sinceDate) < new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
                     }
-                    className={`text-xs px-2 py-1 rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`text-xs px-2 py-1 rounded transition-colors duration-200 ${
                       sinceDate &&
                       new Date(sinceDate) >= new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) &&
                       new Date(sinceDate) < new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                        ? 'bg-fill-magenta text-fill-ink'
+                        : 'text-sc-fg-muted hover:bg-sc-bg-surface'
                     }`}
                   >
                     Last 30 days
@@ -696,7 +694,7 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                     value={sinceDate}
                     onChange={e => setSinceDate(e.target.value)}
                     aria-label="Created since date"
-                    className="text-xs px-2 py-1 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                    className="text-xs px-2 py-1 rounded-lg bg-sc-bg-highlight text-sc-fg-primary transition-colors duration-200"
                   />
                 </div>
               </div>
@@ -740,9 +738,9 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                     type="button"
                     onClick={() => setReturnMode('chunks')}
                     aria-pressed={returnMode === 'chunks'}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 ${
                       returnMode === 'chunks'
-                        ? 'bg-sc-cyan/15 text-sc-cyan'
+                        ? 'bg-fill-cyan text-fill-ink'
                         : 'text-sc-fg-muted hover:text-sc-fg-primary'
                     }`}
                   >
@@ -752,9 +750,9 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                     type="button"
                     onClick={() => setReturnMode('pages')}
                     aria-pressed={returnMode === 'pages'}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors duration-200 ${
                       returnMode === 'pages'
-                        ? 'bg-sc-cyan/15 text-sc-cyan'
+                        ? 'bg-fill-cyan text-fill-ink'
                         : 'text-sc-fg-muted hover:text-sc-fg-primary'
                     }`}
                   >
@@ -802,10 +800,10 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                     type="button"
                     onClick={() => setSelectedLanguage('')}
                     aria-pressed={!selectedLanguage}
-                    className={`px-2 py-1 text-xs rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                    className={`px-2 py-1 text-xs rounded transition-colors duration-200 ${
                       !selectedLanguage
-                        ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                        : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                        ? 'bg-fill-magenta text-fill-ink'
+                        : 'text-sc-fg-muted hover:bg-sc-bg-surface'
                     }`}
                   >
                     All
@@ -816,10 +814,10 @@ export function SearchContent({ initialQuery, initialStats }: SearchContentProps
                       type="button"
                       onClick={() => setSelectedLanguage(lang)}
                       aria-pressed={selectedLanguage === lang}
-                      className={`px-2 py-1 text-xs rounded border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                      className={`px-2 py-1 text-xs rounded transition-colors duration-200 ${
                         selectedLanguage === lang
-                          ? 'bg-sc-purple/20 border-sc-purple/40 text-sc-purple'
-                          : 'border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                          ? 'bg-fill-magenta text-fill-ink'
+                          : 'text-sc-fg-muted hover:bg-sc-bg-surface'
                       }`}
                     >
                       {lang}

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { SibylLogo } from '@/components/brand/sibyl-logo';
 import { ArtifactViewer } from './artifact-viewer';
 
 export const metadata: Metadata = {
@@ -20,17 +20,11 @@ export default async function ArtifactPage({ params }: PageProps<'/a/[artifact_i
 
   return (
     <main className="mx-auto min-h-dvh max-w-4xl px-4 pb-16 sm:px-8">
-      <header className="flex items-center gap-4 border-b border-sc-fg-subtle/30 py-4">
-        <Link
-          href="/"
-          aria-label="Sibyl home"
-          className="rounded focus-visible:ring-2 focus-visible:ring-sc-cyan"
-        >
-          <Image src="/sibyl-logo.png" alt="Sibyl" width={124} height={36} className="h-9 w-auto" />
+      <header className="flex items-center gap-4 border-b-4 border-sc-bg-dark py-4">
+        <Link href="/" aria-label="Sibyl home" className="rounded">
+          <SibylLogo className="h-10" />
         </Link>
-        <span className="border-l border-sc-fg-subtle/40 pl-4 text-sm text-sc-fg-muted">
-          Artifact
-        </span>
+        <span className="border-l-4 border-sc-bg-dark pl-4 text-sm text-sc-fg-muted">Artifact</span>
       </header>
       <ArtifactViewer artifactId={id.toLowerCase()} revision={Number(revision)} />
     </main>

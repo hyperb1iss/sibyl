@@ -68,10 +68,7 @@ export function ProjectScopeSelect({
         else if (next !== SEVERAL_PROJECTS_VALUE) onSelectProject(next);
       }}
     >
-      <SelectTrigger
-        aria-label="Project scope"
-        className="h-[42px] min-w-0 sm:w-[220px] focus-visible:ring-offset-sc-bg-elevated"
-      >
+      <SelectTrigger aria-label="Project scope" className="h-[42px] min-w-0 sm:w-[220px]">
         <span className="flex min-w-0 items-center gap-2">
           <Folder width={14} height={14} aria-hidden="true" className="shrink-0 text-sc-fg-muted" />
           <SelectValue>

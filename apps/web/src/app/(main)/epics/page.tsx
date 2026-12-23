@@ -230,14 +230,14 @@ function EpicsPageContent() {
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="Search epics..."
               aria-label="Search epics"
-              className="w-full pl-9 pr-3 py-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="w-full pl-9 pr-3 py-2 bg-sc-bg-elevated rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded"
               >
                 <X width={14} height={14} />
               </button>
@@ -252,7 +252,7 @@ function EpicsPageContent() {
               aria-label="Sort epics"
               aria-haspopup="listbox"
               aria-expanded={isSortOpen}
-              className="flex items-center gap-2 px-3 py-2 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-muted hover:text-sc-fg-primary hover:border-sc-fg-subtle/40 transition-colors duration-200 min-w-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="flex items-center gap-2 px-3 py-2 bg-sc-bg-elevated rounded-lg text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 min-w-[160px] hover:bg-sc-bg-surface"
             >
               <span className="flex-1 text-left">
                 {SORT_OPTIONS.find(o => o.value === sortOption)?.label ?? 'Sort'}
@@ -273,7 +273,7 @@ function EpicsPageContent() {
                 />
                 <div
                   role="listbox"
-                  className="absolute right-0 top-full mt-1 z-20 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-lg shadow-card-elevated py-1 min-w-[160px]"
+                  className="absolute right-0 top-full mt-1 z-20 bg-sc-bg-elevated rounded-lg py-1 min-w-[160px]"
                 >
                   {SORT_OPTIONS.map(option => (
                     <button
@@ -282,10 +282,10 @@ function EpicsPageContent() {
                       role="option"
                       aria-selected={sortOption === option.value}
                       onClick={() => handleSortChange(option.value)}
-                      className={`w-full px-3 py-1.5 text-left text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+                      className={`w-full px-3 py-1.5 text-left text-sm transition-colors duration-200 ${
                         sortOption === option.value
-                          ? 'text-sc-purple bg-sc-purple/10'
-                          : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight'
+                          ? 'text-fill-ink bg-fill-magenta'
+                          : 'text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface'
                       }`}
                     >
                       {option.label}
@@ -326,7 +326,7 @@ function EpicsPageContent() {
               type="button"
               onClick={handleClearStatuses}
               aria-label="Clear status filters"
-              className="text-xs text-sc-fg-muted hover:text-sc-fg-primary flex items-center gap-1 px-2 py-1 rounded bg-sc-bg-elevated hover:bg-sc-bg-highlight transition-colors duration-200 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+              className="text-xs text-sc-fg-muted hover:text-sc-fg-primary flex items-center gap-1 px-2 py-1 rounded bg-sc-bg-elevated hover:bg-sc-bg-surface transition-colors duration-200 shrink-0"
             >
               <X width={12} height={12} />
               Clear

@@ -14,8 +14,8 @@ export function ConnectStep({ onBack, onNext, onSkip }: ConnectStepProps) {
     <div className="p-5">
       <div className="text-center mb-5">
         <div className="relative inline-flex items-center justify-center mb-4">
-          <div className="absolute w-16 h-16 rounded-full bg-sc-purple/15 animate-pulse" />
-          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-sc-purple/20 text-sc-purple ring-1 ring-sc-purple/30">
+          <div className="absolute w-16 h-16 rounded-full bg-sc-bg-highlight animate-pulse" />
+          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-fill-magenta text-fill-ink ring-1 ring-sc-purple/30">
             <Terminal className="w-7 h-7" />
           </div>
         </div>
@@ -25,19 +25,19 @@ export function ConnectStep({ onBack, onNext, onSkip }: ConnectStepProps) {
 
       <ConnectPanel />
 
-      <div className="flex items-center justify-between pt-4 mt-5 border-t border-sc-fg-subtle/10">
+      <div className="flex items-center justify-between pt-4 mt-5 border-t-4 border-sc-bg-dark">
         <div className="flex items-center gap-4">
           <button
             type="button"
             onClick={onBack}
-            className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
           >
             Back
           </button>
           <button
             type="button"
             onClick={onSkip}
-            className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="rounded text-sm text-sc-fg-muted transition-colors duration-200 hover:text-sc-fg-primary"
           >
             Skip for now
           </button>
@@ -45,7 +45,7 @@ export function ConnectStep({ onBack, onNext, onSkip }: ConnectStepProps) {
         <button
           type="button"
           onClick={onNext}
-          className="flex items-center gap-2 px-5 py-2.5 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-lg font-medium transition-colors duration-200 shadow-glow-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="flex items-center gap-2 px-5 py-2.5 bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink rounded-lg font-medium transition-colors duration-200"
         >
           Continue
           <ArrowRight className="w-4 h-4" />

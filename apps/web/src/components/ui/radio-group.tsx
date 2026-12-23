@@ -2,7 +2,6 @@
 
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';
 import { type ComponentPropsWithoutRef, type ElementRef, forwardRef } from 'react';
-import { Circle } from '@/components/ui/icons';
 
 interface RadioGroupProps extends ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Root> {
   orientation?: 'horizontal' | 'vertical';
@@ -33,21 +32,11 @@ const RadioGroupItem = forwardRef<ElementRef<typeof RadioGroupPrimitive.Item>, R
     const radio = (
       <RadioGroupPrimitive.Item
         ref={ref}
-        className={`
-          aspect-square h-5 w-5 rounded-full
-          border border-sc-fg-subtle/30
-          bg-sc-bg-highlight
-          transition-all duration-150
-          hover:border-sc-purple/50
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-          disabled:cursor-not-allowed disabled:opacity-50
-          data-[state=checked]:border-sc-purple
-          ${className}
-        `}
+        className={`hex flex w-6 shrink-0 items-center justify-center bg-sc-bg-surface transition-colors duration-100 hover:bg-sc-fg-subtle disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-fill-magenta ${className}`}
         {...props}
       >
         <RadioGroupPrimitive.Indicator className="flex items-center justify-center">
-          <Circle className="h-2.5 w-2.5 fill-sc-purple text-sc-purple" />
+          <span className="hex block w-2.5 bg-fill-ink" />
         </RadioGroupPrimitive.Indicator>
       </RadioGroupPrimitive.Item>
     );
@@ -61,8 +50,8 @@ const RadioGroupItem = forwardRef<ElementRef<typeof RadioGroupPrimitive.Item>, R
       <label className="flex items-start gap-3 cursor-pointer">
         {radio}
         <div className="grid gap-0.5 leading-none">
-          {label && <span className="text-sm font-medium text-sc-fg-primary">{label}</span>}
-          {description && <p className="text-xs text-sc-fg-muted">{description}</p>}
+          {label && <span className="text-base font-medium text-sc-fg-primary">{label}</span>}
+          {description && <p className="text-sm text-sc-fg-muted">{description}</p>}
         </div>
       </label>
     );

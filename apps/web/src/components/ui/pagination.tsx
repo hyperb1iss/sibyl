@@ -87,14 +87,13 @@ export function Pagination({
   const buttonBase = `
     inline-flex items-center justify-center rounded-lg font-medium
     transition-colors duration-150
-    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
     disabled:opacity-50 disabled:cursor-not-allowed
   `;
 
   const buttonVariant = (isActive: boolean) =>
     isActive
-      ? 'bg-sc-purple text-sc-on-accent'
-      : 'bg-sc-bg-highlight text-sc-fg-muted hover:bg-sc-bg-elevated hover:text-sc-fg-primary';
+      ? 'bg-fill-magenta text-fill-ink'
+      : 'bg-sc-bg-highlight text-sc-fg-muted hover:bg-sc-bg-surface hover:text-sc-fg-primary';
 
   return (
     <nav aria-label="Pagination" className={`flex items-center gap-1 ${className}`}>
@@ -209,8 +208,7 @@ export function SimplePagination({
     inline-flex items-center gap-2 rounded-lg font-medium
     transition-colors duration-150
     bg-sc-bg-highlight text-sc-fg-muted
-    hover:bg-sc-bg-elevated hover:text-sc-fg-primary
-    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
+    hover:bg-sc-bg-surface hover:text-sc-fg-primary
     disabled:opacity-50 disabled:cursor-not-allowed
   `;
 

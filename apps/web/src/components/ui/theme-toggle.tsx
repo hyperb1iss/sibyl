@@ -33,7 +33,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggleTheme}
-      className="flex items-center gap-2 px-3 py-2 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors"
+      className="flex items-center gap-2 px-3 py-2 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors"
       title={`Theme: ${current.label} (⌘⇧L to cycle)`}
     >
       <Icon className="w-4 h-4" />
@@ -65,7 +65,7 @@ export function ThemeToggleCompact() {
       type="button"
       onClick={toggleTheme}
       aria-label={`Theme: ${current.label}. Toggle theme`}
-      className="p-2 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+      className="flex size-11 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
       title={`Theme: ${current.label} (⌘⇧L)`}
     >
       <Icon className="w-5 h-5" />

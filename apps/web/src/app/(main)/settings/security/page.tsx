@@ -91,7 +91,7 @@ function PasswordSection() {
     <SettingsSection
       title="Password"
       icon={Settings}
-      iconColor="text-sc-purple"
+      iconColor="text-sc-violet"
       actions={
         !isEditing && (
           <Button variant="secondary" size="sm" onClick={() => setIsEditing(true)}>
@@ -103,10 +103,7 @@ function PasswordSection() {
       {isEditing ? (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label
-              htmlFor="current-password"
-              className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-            >
+            <label htmlFor="current-password" className="block text-xs text-sc-fg-subtle mb-1">
               Current Password
             </label>
             <div className="relative">
@@ -121,10 +118,7 @@ function PasswordSection() {
             </div>
           </div>
           <div>
-            <label
-              htmlFor="new-password"
-              className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-            >
+            <label htmlFor="new-password" className="block text-xs text-sc-fg-subtle mb-1">
               New Password
             </label>
             <Input
@@ -136,10 +130,7 @@ function PasswordSection() {
             />
           </div>
           <div>
-            <label
-              htmlFor="confirm-password"
-              className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-            >
+            <label htmlFor="confirm-password" className="block text-xs text-sc-fg-subtle mb-1">
               Confirm New Password
             </label>
             <Input
@@ -241,7 +232,7 @@ function SessionsSection() {
       {/* A failed fetch on the trust surface gets a quiet inline notice plus a
           retry, never a hard red wall that reads like the account is broken. */}
       {error && (
-        <div className="flex flex-col items-start gap-3 rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-highlight/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col items-start gap-3 rounded-lg bg-sc-bg-highlight px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-sc-fg-muted">We couldn&apos;t load your sessions just now.</p>
           <Button
             variant="secondary"
@@ -266,10 +257,8 @@ function SessionsSection() {
           {data.sessions.map(session => (
             <div
               key={session.id}
-              className={`flex items-center gap-3 p-3 rounded-lg border ${
-                session.is_current
-                  ? 'bg-sc-purple/10 border-sc-purple/30'
-                  : 'bg-sc-bg-highlight border-sc-fg-subtle/10'
+              className={`flex items-center gap-3 p-3 rounded-lg ${
+                session.is_current ? 'bg-sc-bg-highlight' : 'bg-sc-bg-highlight'
               }`}
             >
               <div className="flex-1 min-w-0">
@@ -418,7 +407,7 @@ function ApiKeysSection() {
 
       {/* New Key Display */}
       {newKey && (
-        <div className="mb-4 p-4 bg-sc-green/10 border border-sc-green/30 rounded-lg">
+        <div className="mb-4 p-4 bg-sc-bg-highlight rounded-lg">
           <p className="text-sm font-medium text-sc-green mb-2">
             New API key created! Copy it now—it won't be shown again.
           </p>
@@ -445,14 +434,8 @@ function ApiKeysSection() {
 
       {/* Create Form */}
       {showCreate && !newKey && (
-        <form
-          onSubmit={handleCreate}
-          className="mb-4 p-4 bg-sc-bg-highlight rounded-lg border border-sc-fg-subtle/10"
-        >
-          <label
-            htmlFor="api-key-name"
-            className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-          >
+        <form onSubmit={handleCreate} className="mb-4 p-4 bg-sc-bg-highlight rounded-lg">
+          <label htmlFor="api-key-name" className="block text-xs text-sc-fg-subtle mb-1">
             Key Name
           </label>
           <Input
@@ -494,22 +477,20 @@ function ApiKeysSection() {
             return (
               <div
                 key={key.id}
-                className={`flex items-center gap-3 p-3 rounded-lg border ${
-                  isExpired
-                    ? 'bg-sc-bg-highlight/40 border-sc-red/30 opacity-75'
-                    : 'bg-sc-bg-highlight border-sc-fg-subtle/10'
+                className={`flex items-center gap-3 p-3 rounded-lg ${
+                  isExpired ? 'bg-sc-bg-highlight opacity-75' : 'bg-sc-bg-highlight'
                 }`}
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="text-sm font-medium text-sc-fg-primary truncate">{key.name}</p>
                     {isExpired && (
-                      <span className="shrink-0 rounded-full bg-sc-red/15 px-2 py-0.5 text-[11px] font-medium text-sc-red">
+                      <span className="shrink-0 bg-fill-red px-2 py-0.5 text-xs font-medium text-fill-ink">
                         Expired
                       </span>
                     )}
                     {expiry === 'near' && (
-                      <span className="shrink-0 rounded-full bg-sc-yellow/15 px-2 py-0.5 text-[11px] font-medium text-sc-yellow">
+                      <span className="shrink-0 bg-fill-yellow px-2 py-0.5 text-xs font-medium text-fill-ink">
                         Expiring soon
                       </span>
                     )}

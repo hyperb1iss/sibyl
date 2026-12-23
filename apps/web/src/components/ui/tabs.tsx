@@ -24,23 +24,7 @@ const TabsList = forwardRef<ElementRef<typeof TabsPrimitive.List>, TabsListProps
   ({ className = '', fullWidth = false, ...props }, ref) => (
     <TabsPrimitive.List
       ref={ref}
-      className={`
-        inline-flex items-center gap-1 p-1
-
-        /* Underline variant */
-        [div[data-variant=underline]_&]:gap-0 [div[data-variant=underline]_&]:p-0
-        [div[data-variant=underline]_&]:border-b [div[data-variant=underline]_&]:border-sc-fg-subtle/20
-
-        /* Pills variant */
-        [div[data-variant=pills]_&]:bg-sc-bg-highlight [div[data-variant=pills]_&]:rounded-lg
-
-        /* Enclosed variant */
-        [div[data-variant=enclosed]_&]:bg-sc-bg-highlight [div[data-variant=enclosed]_&]:rounded-t-lg
-        [div[data-variant=enclosed]_&]:border-b-0
-
-        ${fullWidth ? 'w-full' : ''}
-        ${className}
-      `}
+      className={`inline-flex items-stretch gap-1 [div[data-variant=underline]_&]:gap-6 ${fullWidth ? 'w-full' : ''} ${className}`}
       {...props}
     />
   )
@@ -55,39 +39,24 @@ const TabsTrigger = forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={`
-      inline-flex items-center justify-center gap-2
-      px-4 py-2 text-sm font-medium
-      transition-all duration-150
-      text-sc-fg-muted
-
+      inline-flex min-h-11 items-center justify-center gap-2
+      text-base font-semibold font-wide text-sc-fg-muted
+      transition-colors duration-100
       hover:text-sc-fg-primary
-
-      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-
       disabled:pointer-events-none disabled:opacity-50
 
-      /* Underline variant */
-      [div[data-variant=underline]_&]:relative
-      [div[data-variant=underline]_&]:rounded-none
-      [div[data-variant=underline]_&]:border-b-2
+      /* Underline: a thick rule under the open tab */
+      [div[data-variant=underline]_&]:border-b-4
       [div[data-variant=underline]_&]:border-transparent
-      [div[data-variant=underline]_&]:-mb-px
-      [div[data-variant=underline]_&]:data-[state=active]:border-sc-purple
+      [div[data-variant=underline]_&]:data-[state=active]:border-fill-magenta
       [div[data-variant=underline]_&]:data-[state=active]:text-sc-fg-primary
 
-      /* Pills variant */
-      [div[data-variant=pills]_&]:rounded-lg
-      [div[data-variant=pills]_&]:data-[state=active]:bg-sc-purple
-      [div[data-variant=pills]_&]:data-[state=active]:text-sc-on-accent
-      [div[data-variant=pills]_&]:data-[state=active]:shadow-sm
-
-      /* Enclosed variant */
-      [div[data-variant=enclosed]_&]:rounded-t-lg
-      [div[data-variant=enclosed]_&]:border
-      [div[data-variant=enclosed]_&]:border-transparent
-      [div[data-variant=enclosed]_&]:border-b-0
-      [div[data-variant=enclosed]_&]:data-[state=active]:bg-sc-bg-base
-      [div[data-variant=enclosed]_&]:data-[state=active]:border-sc-fg-subtle/20
+      /* Pills and enclosed: solid blocks */
+      [div[data-variant=pills]_&]:bg-sc-bg-highlight [div[data-variant=enclosed]_&]:bg-sc-bg-highlight
+      [div[data-variant=pills]_&]:px-4 [div[data-variant=enclosed]_&]:px-4
+      [div[data-variant=pills]_&]:data-[state=active]:bg-fill-magenta
+      [div[data-variant=pills]_&]:data-[state=active]:text-fill-ink
+      [div[data-variant=enclosed]_&]:data-[state=active]:bg-sc-bg-elevated
       [div[data-variant=enclosed]_&]:data-[state=active]:text-sc-fg-primary
 
       ${className}
@@ -104,21 +73,7 @@ const TabsContent = forwardRef<
 >(({ className = '', ...props }, ref) => (
   <TabsPrimitive.Content
     ref={ref}
-    className={`
-      mt-4
-      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base
-
-      /* Enclosed variant - connected to tabs */
-      [div[data-variant=enclosed]_&]:mt-0
-      [div[data-variant=enclosed]_&]:p-4
-      [div[data-variant=enclosed]_&]:bg-sc-bg-base
-      [div[data-variant=enclosed]_&]:border
-      [div[data-variant=enclosed]_&]:border-sc-fg-subtle/20
-      [div[data-variant=enclosed]_&]:rounded-b-lg
-      [div[data-variant=enclosed]_&]:rounded-tr-lg
-
-      ${className}
-    `}
+    className={`mt-4 [div[data-variant=enclosed]_&]:mt-0 [div[data-variant=enclosed]_&]:bg-sc-bg-elevated [div[data-variant=enclosed]_&]:p-4 ${className}`}
     {...props}
   />
 ));

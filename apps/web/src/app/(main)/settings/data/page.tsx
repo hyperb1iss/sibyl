@@ -77,9 +77,9 @@ export default function DataSettingsPage() {
         title="Data"
         description="Export and restore your graph as a JSON archive."
       />
-      <section className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+      <section className="bg-sc-bg-elevated rounded-lg p-6">
         <div className="flex items-start gap-4">
-          <div className="p-3 rounded-lg bg-sc-cyan/10">
+          <div className="p-3 rounded-lg bg-sc-bg-highlight">
             <Download className="w-6 h-6 text-sc-cyan" />
           </div>
           <div className="flex-1">
@@ -118,10 +118,10 @@ export default function DataSettingsPage() {
       </section>
 
       {/* Restore Section */}
-      <section className="bg-sc-bg-elevated shadow-card rounded-lg border border-sc-fg-subtle/10 p-6">
+      <section className="bg-sc-bg-elevated rounded-lg p-6">
         <div className="flex items-start gap-4">
-          <div className="p-3 rounded-lg bg-sc-purple/10">
-            <Upload className="w-6 h-6 text-sc-purple" />
+          <div className="p-3 rounded-lg bg-sc-bg-highlight">
+            <Upload className="w-6 h-6 text-sc-violet" />
           </div>
           <div className="flex-1">
             <h2 className="text-base font-semibold text-sc-fg-primary mb-1">Restore from backup</h2>
@@ -150,7 +150,7 @@ export default function DataSettingsPage() {
             ) : (
               <div className="space-y-4">
                 {/* Selected File Info */}
-                <div className="flex items-center gap-3 p-3 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/10">
+                <div className="flex items-center gap-3 p-3 rounded-lg bg-sc-bg-highlight">
                   <Archive className="w-5 h-5 text-sc-coral" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-sc-fg-primary truncate">
@@ -192,7 +192,7 @@ export default function DataSettingsPage() {
 
             {/* Restore Result */}
             {restoreMutation.isSuccess && (
-              <div className="mt-4 p-4 rounded-lg bg-sc-green/10 border border-sc-green/30">
+              <div className="mt-4 p-4 rounded-lg bg-sc-bg-highlight">
                 <div className="flex items-center gap-2 text-sc-green text-sm font-medium mb-2">
                   <Check className="w-4 h-4" />
                   Restore completed!
@@ -227,7 +227,7 @@ export default function DataSettingsPage() {
       </section>
 
       {/* Info Section */}
-      <section className="bg-sc-bg-highlight/40 rounded-lg border border-sc-fg-subtle/5 p-4">
+      <section className="bg-sc-bg-highlight rounded-lg p-4">
         <h3 className="text-sm font-medium text-sc-fg-muted mb-2">About Backups</h3>
         <ul className="text-xs text-sc-fg-subtle space-y-1">
           <li>

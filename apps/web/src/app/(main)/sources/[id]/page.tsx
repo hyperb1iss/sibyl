@@ -139,14 +139,14 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   if (error) {
     return (
       <div className="space-y-4 animate-fade-in">
-        <div className="bg-sc-bg-elevated border border-sc-red/40 rounded-xl p-8 text-center shadow-glow-red">
+        <div className="bg-sc-bg-elevated rounded-xl p-8 text-center">
           <p className="text-sc-red font-medium">Failed to load source</p>
           <p className="text-sc-fg-muted text-sm mt-2">
             {error instanceof Error ? error.message : 'Unknown error'}
           </p>
           <Link
             href="/sources"
-            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-purple transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+            className="inline-flex items-center gap-2 mt-4 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
           >
             <ArrowLeft width={16} height={16} />
             Back to Sources
@@ -159,16 +159,13 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   if (isLoading || !source) {
     return (
       <div className="space-y-6 animate-fade-in">
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-8 shadow-card-elevated">
+        <div className="bg-sc-bg-base rounded-xl p-8">
           <div className="animate-pulse space-y-4">
             <div className="h-8 bg-sc-bg-highlight rounded w-1/3" />
             <div className="h-4 bg-sc-bg-highlight rounded w-2/3" />
             <div className="grid grid-cols-4 gap-4 mt-6">
               {[...Array(4)].map((_, i) => (
-                <div
-                  key={`skeleton-${i}`}
-                  className="h-20 bg-sc-bg-highlight rounded-xl shadow-card"
-                />
+                <div key={`skeleton-${i}`} className="h-20 bg-sc-bg-highlight rounded-xl" />
               ))}
             </div>
           </div>
@@ -185,19 +182,17 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-6 shadow-card-elevated">
+      <div className="bg-sc-bg-base rounded-xl p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-3 mb-2">
               {source.source_type === 'local' ? (
                 <Folder width={24} height={24} className="text-sc-yellow shrink-0" />
               ) : (
-                <Globe width={24} height={24} className="text-sc-purple shrink-0" />
+                <Globe width={24} height={24} className="text-sc-violet shrink-0" />
               )}
               <h1 className="text-2xl font-bold text-sc-fg-primary truncate">{source.name}</h1>
-              <span
-                className={`px-2.5 py-1 text-xs font-medium rounded-full ${statusConfig.bgClass} ${statusConfig.textClass}`}
-              >
+              <span className={`px-2.5 py-1 text-xs font-medium ${statusConfig.bgClass}`}>
                 {statusConfig.label}
               </span>
             </div>
@@ -212,7 +207,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 href={source.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 mt-3 text-sc-cyan hover:text-sc-purple transition-colors duration-200 text-sm rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="inline-flex items-center gap-1.5 mt-3 text-sc-cyan hover:text-sc-fg-primary transition-colors duration-200 text-sm rounded"
               >
                 <ExternalLink width={14} height={14} />
                 {source.url}
@@ -226,7 +221,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
               <button
                 type="button"
                 onClick={handleCancel}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-red/20 text-sc-red hover:bg-sc-red/30 border border-sc-red/30 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-fill-red text-fill-ink transition-colors duration-200"
               >
                 <StopCircle width={16} height={16} />
                 Cancel {source.source_type === 'local' ? 'Sync' : 'Crawl'}
@@ -235,10 +230,10 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
               <button
                 type="button"
                 onClick={handleCrawl}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base ${
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 ${
                   source.source_type === 'local'
-                    ? 'bg-sc-yellow hover:bg-sc-yellow/80 text-sc-bg-dark'
-                    : 'bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent'
+                    ? 'bg-sc-yellow hover:bg-fill-paper text-sc-bg-dark'
+                    : 'bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink'
                 }`}
               >
                 {source.crawl_status === 'completed' ? (
@@ -262,7 +257,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                   type="button"
                   onClick={handleSync}
                   aria-label="Sync source to pick up changes"
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-cyan/10 border border-sc-fg-subtle/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200"
                 >
                   <RefreshCw width={16} height={16} />
                   Sync
@@ -274,7 +269,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 type="button"
                 onClick={openEditModal}
                 aria-label="Open crawl settings"
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-purple hover:bg-sc-purple/10 border border-sc-fg-subtle/10 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-sc-bg-highlight text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
               >
                 <Settings width={16} height={16} />
                 Settings
@@ -300,7 +295,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
               source.source_type === 'local' ? (
                 <Folder width={18} height={18} className="text-sc-yellow" />
               ) : (
-                <Globe width={18} height={18} className="text-sc-purple" />
+                <Globe width={18} height={18} className="text-sc-violet" />
               )
             }
             label="Type"
@@ -334,7 +329,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
 
         {/* Error Message */}
         {source.last_error && (
-          <div className="mt-4 p-3 bg-sc-red/10 border border-sc-red/20 rounded-xl">
+          <div className="mt-4 p-3 bg-sc-bg-highlight rounded-xl">
             <p className="text-sm text-sc-red">{source.last_error}</p>
           </div>
         )}
@@ -349,7 +344,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                   {source.include_patterns.map(p => (
                     <span
                       key={p}
-                      className="px-2 py-0.5 text-xs font-mono bg-sc-green/10 text-sc-green rounded"
+                      className="px-2 py-0.5 text-xs font-mono bg-fill-green text-fill-ink rounded"
                     >
                       {p}
                     </span>
@@ -364,7 +359,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                   {source.exclude_patterns.map(p => (
                     <span
                       key={p}
-                      className="px-2 py-0.5 text-xs font-mono bg-sc-red/10 text-sc-red rounded"
+                      className="px-2 py-0.5 text-xs font-mono bg-fill-red text-fill-ink rounded"
                     >
                       {p}
                     </span>
@@ -377,7 +372,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
       </div>
 
       {/* Documents List */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/30 rounded-xl p-6 shadow-card-elevated">
+      <div className="bg-sc-bg-base rounded-xl p-6">
         <h2 className="text-lg font-semibold text-sc-fg-primary mb-4 flex items-center gap-2">
           <FileText width={20} height={20} className="text-sc-cyan" />
           {source.source_type === 'local' ? 'Files' : 'Documents'}
@@ -386,7 +381,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
 
         {pagesLoading ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 width={24} height={24} className="animate-spin text-sc-purple" />
+            <Loader2 width={24} height={24} className="animate-spin text-sc-violet" />
           </div>
         ) : pages.length === 0 ? (
           <div className="text-center py-8 text-sc-fg-subtle">
@@ -404,7 +399,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
               <Link
                 key={page.id}
                 href={`/sources/${id}/documents/${page.id}`}
-                className="flex items-center justify-between gap-4 p-3 bg-sc-bg-dark rounded-xl hover:bg-sc-bg-highlight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base group"
+                className="flex items-center justify-between gap-4 p-3 bg-sc-bg-dark rounded-xl hover:bg-sc-bg-surface transition-colors duration-200 group"
               >
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sc-fg-primary truncate group-hover:text-sc-cyan transition-colors">
@@ -414,12 +409,12 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   {page.is_index && (
-                    <span className="px-2 py-0.5 text-xs bg-sc-purple/20 text-sc-purple rounded">
+                    <span className="px-2 py-0.5 text-xs bg-fill-magenta text-fill-ink rounded">
                       Index
                     </span>
                   )}
                   {page.has_code && (
-                    <span className="px-2 py-0.5 text-xs bg-sc-cyan/20 text-sc-cyan rounded">
+                    <span className="px-2 py-0.5 text-xs bg-fill-cyan text-fill-ink rounded">
                       Code
                     </span>
                   )}
@@ -434,7 +429,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                       window.open(page.url, '_blank', 'noopener,noreferrer');
                     }}
                     aria-label={`Open ${page.title} in a new tab`}
-                    className="p-1.5 text-sc-fg-subtle hover:text-sc-cyan transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                    className="p-1.5 text-sc-fg-subtle hover:text-sc-cyan transition-colors duration-200"
                   >
                     <ExternalLink width={14} height={14} />
                   </button>
@@ -472,7 +467,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 max={5}
                 value={editForm.crawl_depth}
                 onChange={e => setEditForm(f => ({ ...f, crawl_depth: Number(e.target.value) }))}
-                className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
+                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary transition-colors duration-200"
               />
               <p className="text-xs text-sc-fg-muted mt-1">How many links deep to follow (1-5)</p>
             </div>
@@ -490,7 +485,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 onChange={e => setEditForm(f => ({ ...f, include_patterns: e.target.value }))}
                 placeholder="One pattern per line"
                 rows={3}
-                className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base resize-none"
+                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 resize-none"
               />
             </div>
 
@@ -507,7 +502,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                 onChange={e => setEditForm(f => ({ ...f, exclude_patterns: e.target.value }))}
                 placeholder="One pattern per line"
                 rows={3}
-                className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base resize-none"
+                className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary font-mono text-sm transition-colors duration-200 resize-none"
               />
             </div>
           </div>
@@ -536,7 +531,7 @@ function StatCard({
   value: string | number;
 }) {
   return (
-    <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-4 shadow-card">
+    <div className="bg-sc-bg-elevated rounded-xl p-4">
       <div className="flex items-center gap-2 mb-1">
         {icon}
         <span className="text-xs text-sc-fg-muted">{label}</span>

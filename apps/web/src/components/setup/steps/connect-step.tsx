@@ -12,7 +12,7 @@ export function ConnectStep({ onFinish }: ConnectStepProps) {
   return (
     <div className="p-8">
       {/* Success Icon */}
-      <div className="w-20 h-20 mx-auto mb-6 rounded-full bg-gradient-to-br from-sc-green/20 to-sc-cyan/20 flex items-center justify-center">
+      <div className="w-20 h-20 mx-auto mb-6 rounded-full bg-sc-bg-elevated flex items-center justify-center">
         <CheckCircle aria-hidden="true" width={40} height={40} className="text-sc-green" />
       </div>
 
@@ -30,13 +30,7 @@ export function ConnectStep({ onFinish }: ConnectStepProps) {
       </div>
 
       {/* CTA */}
-      <Button
-        type="button"
-        variant="primary"
-        size="lg"
-        onClick={onFinish}
-        className="w-full focus-visible:ring-offset-sc-bg-elevated"
-      >
+      <Button type="button" variant="primary" size="lg" onClick={onFinish} className="w-full">
         Start Using Sibyl
       </Button>
     </div>

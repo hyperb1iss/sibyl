@@ -52,8 +52,8 @@ function impactEntries(value: Record<string, unknown>): [string, string][] {
 function ImpactList({ title, value }: { title: string; value: Record<string, unknown> }) {
   const entries = impactEntries(value);
   return (
-    <div className="rounded-lg border border-sc-fg-subtle/15 bg-sc-bg-highlight/50 p-3">
-      <p className="text-xs font-medium uppercase tracking-[0.1em] text-sc-fg-subtle">{title}</p>
+    <div className="rounded-lg bg-sc-bg-highlight p-3">
+      <p className="text-xs font-medium text-sc-fg-subtle">{title}</p>
       {entries.length === 0 ? (
         <p className="mt-2 text-sm text-sc-fg-muted">No impact reported</p>
       ) : (
@@ -72,13 +72,11 @@ function ImpactList({ title, value }: { title: string; value: Record<string, unk
 
 function PreviewSummary({ preview }: { preview: MemoryCorrectionResponse }) {
   return (
-    <div className="space-y-3 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight p-3">
+    <div className="space-y-3 rounded-lg bg-sc-bg-highlight p-3">
       <div className="flex items-center justify-between gap-3">
         <span
-          className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs ${
-            preview.allowed
-              ? 'border-sc-green/30 bg-sc-green/10 text-sc-green'
-              : 'border-sc-red/30 bg-sc-red/10 text-sc-red'
+          className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs ${
+            preview.allowed ? 'bg-fill-green text-fill-ink' : 'bg-fill-red text-fill-ink'
           }`}
         >
           {preview.allowed ? (
@@ -144,7 +142,7 @@ export function SourceCorrectionDialog({ source, onApplied }: SourceCorrectionDi
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-highlight px-3 py-1.5 text-sm font-medium text-sc-fg-primary transition-colors hover:border-sc-purple/50 hover:text-sc-purple">
+      <DialogTrigger className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sc-bg-highlight px-3 py-1.5 text-sm font-medium text-sc-fg-primary transition-colors hover:text-sc-fg-primary hover:bg-sc-bg-surface">
         <EditPencil width={15} height={15} />
         Correction
       </DialogTrigger>

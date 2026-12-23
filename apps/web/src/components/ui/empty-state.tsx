@@ -33,6 +33,12 @@ interface EnhancedEmptyStateProps {
   variant?: 'default' | 'success' | 'filtered';
 }
 
+const EMPTY_FILL = {
+  default: 'bg-fill-violet text-fill-ink',
+  success: 'bg-fill-green text-fill-ink',
+  filtered: 'bg-fill-yellow text-fill-ink',
+};
+
 export function EnhancedEmptyState({
   icon,
   title,
@@ -40,38 +46,25 @@ export function EnhancedEmptyState({
   actions,
   variant = 'default',
 }: EnhancedEmptyStateProps) {
-  const iconVariants = {
-    default: 'text-sc-fg-subtle',
-    success: 'text-sc-green',
-    filtered: 'text-sc-yellow',
-  };
-
   return (
-    <div className="flex flex-col items-center justify-center py-16 px-4 text-center animate-fade-in">
-      {/* Icon with glow effect */}
-      <div
-        className={`
-          text-5xl mb-4 p-4 rounded-xl
-          ${variant === 'success' ? 'bg-sc-green/10 shadow-lg shadow-sc-green/20' : ''}
-          ${variant === 'filtered' ? 'bg-sc-yellow/10' : ''}
-          ${variant === 'default' ? 'bg-sc-bg-highlight' : ''}
-          ${iconVariants[variant]}
-        `}
+    <div className="flex animate-fade-in flex-col items-start gap-3 bg-sc-bg-elevated px-6 py-10 sm:px-10 sm:py-14">
+      <span
+        aria-hidden="true"
+        className={`hex mb-3 flex w-18 items-center justify-center ${EMPTY_FILL[variant]}`}
       >
         {icon}
-      </div>
+      </span>
+      <h3 className="text-2xl font-extrabold font-widest sm:text-3xl">{title}</h3>
+      <p className="max-w-lg text-lg text-sc-fg-muted">{description}</p>
 
-      <h3 className="text-lg font-semibold text-sc-fg-primary mb-2">{title}</h3>
-      <p className="text-sc-fg-muted max-w-md mb-6">{description}</p>
-
-      {/* Actions */}
       {actions && actions.length > 0 && (
-        <div className="flex items-center gap-3 flex-wrap justify-center">
+        <div className="mt-4 flex flex-wrap gap-1">
           {actions.map(action => {
-            const isPrimary = action.variant !== 'secondary';
-            const className = isPrimary
-              ? 'px-4 py-2 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-lg font-medium transition-colors'
-              : 'px-4 py-2 bg-sc-bg-highlight hover:bg-sc-bg-elevated text-sc-fg-muted rounded-lg transition-colors';
+            const className = `inline-flex min-h-11 items-center px-4.5 font-semibold font-wide transition-colors duration-100 ${
+              action.variant === 'secondary'
+                ? 'bg-sc-bg-highlight text-sc-fg-primary hover:bg-sc-bg-surface'
+                : 'bg-fill-magenta text-fill-ink hover:bg-fill-magenta-bright'
+            }`;
 
             if (action.href) {
               return (
@@ -102,7 +95,7 @@ export function EnhancedEmptyState({
 export function TasksEmptyState({ onCreateTask }: { onCreateTask?: () => void }) {
   return (
     <EnhancedEmptyState
-      icon={<List width={40} height={40} className="text-sc-fg-subtle" />}
+      icon={<List width={30} height={30} />}
       title="No tasks found"
       description="No tasks match your current filters. Press C or use the button below to create a new task."
       actions={[
@@ -116,7 +109,7 @@ export function TasksEmptyState({ onCreateTask }: { onCreateTask?: () => void })
 export function ProjectsEmptyState({ onCreateProject }: { onCreateProject?: () => void }) {
   return (
     <EnhancedEmptyState
-      icon={<KanbanBoard width={40} height={40} className="text-sc-cyan" />}
+      icon={<KanbanBoard width={30} height={30} />}
       title="No projects yet"
       description="Projects help you organize related tasks and track progress. Start by creating your first project."
       actions={[
@@ -129,7 +122,7 @@ export function ProjectsEmptyState({ onCreateProject }: { onCreateProject?: () =
 export function AllCaughtUpState() {
   return (
     <EnhancedEmptyState
-      icon={<Check width={40} height={40} className="text-sc-green" />}
+      icon={<Check width={30} height={30} />}
       title="You're all caught up!"
       description="All tasks are complete. Great work! Take a break or start something new."
       variant="success"
@@ -142,7 +135,7 @@ export function SearchEmptyState({ query, onClear }: { query?: string; onClear?:
   if (query) {
     return (
       <EnhancedEmptyState
-        icon={<Search width={40} height={40} className="text-sc-yellow" />}
+        icon={<Search width={30} height={30} />}
         title="No results found"
         description={`No matches for "${query}". Try a different search term or browse entities.`}
         variant="filtered"
@@ -156,7 +149,7 @@ export function SearchEmptyState({ query, onClear }: { query?: string; onClear?:
 
   return (
     <EnhancedEmptyState
-      icon={<Search width={40} height={40} className="text-sc-cyan" />}
+      icon={<Search width={30} height={30} />}
       title="Search your knowledge"
       description="Enter a query to search across all entities, projects, and tasks."
     />
@@ -166,7 +159,7 @@ export function SearchEmptyState({ query, onClear }: { query?: string; onClear?:
 export function SourcesEmptyState({ onAddSource }: { onAddSource?: () => void }) {
   return (
     <EnhancedEmptyState
-      icon={<Globe width={40} height={40} className="text-sc-cyan" />}
+      icon={<Globe width={30} height={30} />}
       title="No documentation sources"
       description="Add external documentation sources to search alongside your knowledge graph. Crawl API docs, guides, and references."
       actions={[...(onAddSource ? [{ label: 'Add Source', onClick: onAddSource }] : [])]}
@@ -188,7 +181,7 @@ export function EntitiesEmptyState({
     const filterContext = entityType ? ` in "${entityType}" entities` : '';
     return (
       <EnhancedEmptyState
-        icon={<Search width={40} height={40} className="text-sc-yellow" />}
+        icon={<Search width={30} height={30} />}
         title="No matches found"
         description={`No entities matching "${searchQuery}"${filterContext}. Try a different search term.`}
         variant="filtered"
@@ -201,7 +194,7 @@ export function EntitiesEmptyState({
   if (entityType) {
     return (
       <EnhancedEmptyState
-        icon={<Cube width={40} height={40} className="text-sc-yellow" />}
+        icon={<Cube width={30} height={30} />}
         title={`No ${entityType} entities`}
         description={`No entities of type "${entityType}" found. Try a different filter or add some knowledge.`}
         variant="filtered"
@@ -215,7 +208,7 @@ export function EntitiesEmptyState({
 
   return (
     <EnhancedEmptyState
-      icon={<Cube width={40} height={40} className="text-sc-fg-subtle" />}
+      icon={<Cube width={30} height={30} />}
       title="No entities yet"
       description="Your knowledge graph is empty. Start by adding patterns, learnings, or importing documentation."
       actions={[
@@ -229,7 +222,7 @@ export function EntitiesEmptyState({
 export function GraphEmptyState() {
   return (
     <EnhancedEmptyState
-      icon={<Database width={40} height={40} className="text-sc-purple" />}
+      icon={<Database width={30} height={30} />}
       title="Graph is empty"
       description="Add some knowledge to see your connections visualized. Entities and their relationships will appear here."
       actions={[
@@ -250,7 +243,7 @@ export function EpicsEmptyState({
   if (isFiltered) {
     return (
       <EnhancedEmptyState
-        icon={<Flash width={40} height={40} className="text-sc-yellow" />}
+        icon={<Flash width={30} height={30} />}
         title="No epics match your filters"
         description="Try adjusting your search or project filter to find what you're looking for."
         variant="filtered"
@@ -260,7 +253,7 @@ export function EpicsEmptyState({
 
   return (
     <EnhancedEmptyState
-      icon={<Flash width={40} height={40} className="text-sc-coral" />}
+      icon={<Flash width={30} height={30} />}
       title="No epics yet"
       description="Epics group related tasks into larger initiatives. Create an epic to organize your feature work."
       actions={[
@@ -271,8 +264,7 @@ export function EpicsEmptyState({
   );
 }
 
-// Basic empty state for when there's no data - with personality.
-// (Relocated from tooltip.tsx; tooltip.tsx re-exports these for compatibility.)
+// Basic empty state for when there's no data.
 interface EmptyStateProps {
   icon?: ReactNode;
   title: string;
@@ -281,23 +273,11 @@ interface EmptyStateProps {
   variant?: 'default' | 'search' | 'data' | 'create';
 }
 
-const EMPTY_STATE_DEFAULTS = {
-  search: {
-    icon: <Search width={48} height={48} className="text-sc-cyan" />,
-    floatingClass: 'animate-float',
-  },
-  data: {
-    icon: <BarChart3 width={48} height={48} className="text-sc-purple" />,
-    floatingClass: 'animate-wiggle',
-  },
-  create: {
-    icon: <PlusCircle width={48} height={48} className="text-sc-yellow" />,
-    floatingClass: 'animate-bounce-in',
-  },
-  default: {
-    icon: <Cube width={48} height={48} className="text-sc-coral" />,
-    floatingClass: 'animate-float',
-  },
+const EMPTY_STATE_ICONS = {
+  search: <Search width={30} height={30} />,
+  data: <BarChart3 width={30} height={30} />,
+  create: <PlusCircle width={30} height={30} />,
+  default: <Cube width={30} height={30} />,
 };
 
 export function EmptyState({
@@ -307,21 +287,17 @@ export function EmptyState({
   action,
   variant = 'default',
 }: EmptyStateProps) {
-  const defaults = EMPTY_STATE_DEFAULTS[variant];
-  const displayIcon = icon ?? defaults.icon;
-
   return (
-    <div className="text-center py-16 animate-fade-in">
-      {displayIcon && (
-        <div className={`mb-4 flex justify-center text-6xl opacity-80 ${defaults.floatingClass}`}>
-          {displayIcon}
-        </div>
-      )}
-      <p className="text-sc-fg-muted text-lg font-medium">{title}</p>
-      {description && (
-        <p className="text-sc-fg-subtle text-sm mt-2 max-w-md mx-auto">{description}</p>
-      )}
-      {action && <div className="mt-6 animate-slide-up">{action}</div>}
+    <div className="flex animate-fade-in flex-col items-center gap-2 py-14 text-center">
+      <span
+        aria-hidden="true"
+        className="hex mb-3 flex w-16 items-center justify-center bg-sc-bg-surface text-sc-fg-primary"
+      >
+        {icon ?? EMPTY_STATE_ICONS[variant]}
+      </span>
+      <p className="text-xl font-bold font-wide text-sc-fg-primary">{title}</p>
+      {description && <p className="max-w-md text-sc-fg-muted">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
@@ -336,58 +312,60 @@ interface ErrorStateProps {
 
 const ERROR_VARIANTS = {
   error: {
-    icon: <AlertTriangle width={32} height={32} className="text-sc-red" />,
-    title: 'Oops, something went sideways',
-    color: 'text-sc-red',
-    iconClass: 'animate-wiggle',
+    icon: <AlertTriangle width={30} height={30} />,
+    title: 'That did not work',
+    fill: 'bg-fill-red text-fill-ink',
   },
   warning: {
-    icon: <Flash width={32} height={32} className="text-sc-yellow" />,
+    icon: <Flash width={30} height={30} />,
     title: 'Heads up',
-    color: 'text-sc-yellow',
-    iconClass: 'animate-pulse',
+    fill: 'bg-fill-yellow text-fill-ink',
   },
   offline: {
-    icon: <WifiOff width={32} height={32} className="text-sc-coral" />,
+    icon: <WifiOff width={30} height={30} />,
     title: 'Connection lost',
-    color: 'text-sc-coral',
-    iconClass: 'animate-float',
+    fill: 'bg-fill-coral text-fill-ink',
   },
 };
 
 export function ErrorState({ title, message, action, variant = 'error' }: ErrorStateProps) {
   const variantConfig = ERROR_VARIANTS[variant];
-  const displayTitle = title ?? variantConfig.title;
 
   return (
-    <div className="text-center py-12 animate-fade-in">
-      <div className={`mb-4 flex justify-center text-4xl ${variantConfig.iconClass}`}>
+    <div className="flex animate-fade-in flex-col items-center gap-2 py-12 text-center">
+      <span
+        aria-hidden="true"
+        className={`hex mb-3 flex w-16 items-center justify-center ${variantConfig.fill}`}
+      >
         {variantConfig.icon}
-      </div>
-      <p className={`text-lg font-medium ${variantConfig.color}`}>{displayTitle}</p>
-      <p className="text-sc-fg-muted text-sm mt-1 max-w-md mx-auto">{message}</p>
-      {action && <div className="mt-4 animate-slide-up">{action}</div>}
+      </span>
+      <p className="text-xl font-bold font-wide text-sc-fg-primary">
+        {title ?? variantConfig.title}
+      </p>
+      <p className="max-w-md text-sc-fg-muted">{message}</p>
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
 
-// Success celebration component
 interface SuccessStateProps {
   title: string;
   message?: string;
   action?: ReactNode;
-  celebratory?: boolean;
 }
 
-export function SuccessState({ title, message, action, celebratory = true }: SuccessStateProps) {
+export function SuccessState({ title, message, action }: SuccessStateProps) {
   return (
-    <div className="text-center py-12 animate-bounce-in">
-      <div className={`mb-4 flex justify-center ${celebratory ? 'animate-glow-pulse' : ''}`}>
-        <CheckCircle2 width={48} height={48} className="text-sc-green" />
-      </div>
-      <p className="text-sc-green text-xl font-semibold gradient-text">{title}</p>
-      {message && <p className="text-sc-fg-muted text-sm mt-2 max-w-md mx-auto">{message}</p>}
-      {action && <div className="mt-6 animate-slide-up">{action}</div>}
+    <div className="flex animate-fade-in flex-col items-center gap-2 py-12 text-center">
+      <span
+        aria-hidden="true"
+        className="hex mb-3 flex w-16 items-center justify-center bg-fill-green text-fill-ink"
+      >
+        <CheckCircle2 width={30} height={30} />
+      </span>
+      <p className="text-xl font-bold font-wide text-sc-fg-primary">{title}</p>
+      {message && <p className="max-w-md text-sc-fg-muted">{message}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }

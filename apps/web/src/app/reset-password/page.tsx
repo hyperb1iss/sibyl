@@ -1,14 +1,14 @@
 'use client';
 
-import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useState } from 'react';
+import { SibylLockup } from '@/components/brand/sibyl-logo';
 import { Button } from '@/components/ui';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 
 const inputClasses =
-  'w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight border border-sc-fg-subtle/20 text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated';
+  'w-full px-3 py-2.5 rounded-lg bg-sc-bg-highlight text-sc-fg-primary placeholder:text-sc-fg-subtle/50 transition-colors duration-200';
 
 export default function ResetPasswordPage() {
   return (
@@ -57,52 +57,35 @@ function ResetPasswordContent() {
 
   return (
     <div className="min-h-dvh flex flex-col items-center justify-center px-4 py-12 bg-sc-bg-dark">
-      <div className="mb-8 flex flex-col items-center animate-fade-in group">
-        <div className="relative mb-3">
-          <div className="absolute -inset-4 rounded-xl bg-sc-purple/10 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-          <Image
-            src="/sibyl-logo.png"
-            alt="Sibyl"
-            width={200}
-            height={58}
-            className="h-14 w-auto relative z-10 animate-logo-glow"
-            priority
-          />
-        </div>
-        <p className="tagline text-[11px] uppercase tracking-[0.1em] font-medium">
-          <span className="tagline-word">Collective</span>
-          <span className="tagline-separator mx-1.5">·</span>
-          <span className="tagline-word">Intelligence</span>
-        </p>
-      </div>
+      <SibylLockup className="mb-10" />
 
       <div className="w-full max-w-sm animate-slide-up">
-        <div className="bg-sc-bg-elevated rounded-xl border border-sc-fg-subtle/20 shadow-card-elevated overflow-hidden">
-          <div className="border-b border-sc-fg-subtle/10 py-3 text-center text-sm font-medium text-sc-fg-primary">
+        <div className="bg-sc-bg-elevated rounded-xl overflow-hidden">
+          <div className="border-b-4 border-sc-bg-dark py-3 text-center text-sm font-medium text-sc-fg-primary">
             Reset Password
           </div>
 
           <div className="p-6">
             {!token ? (
               <div className="space-y-5">
-                <div className="text-sm px-3 py-2 rounded-lg border border-sc-red/30 bg-sc-red/10 text-sc-red">
+                <div className="text-sm px-3 py-2 rounded-lg bg-fill-red text-fill-ink">
                   Reset link is missing or expired.
                 </div>
                 <a
                   href="/login"
-                  className="flex w-full items-center justify-center rounded-lg bg-sc-purple px-4 py-2 text-sm font-medium text-sc-on-accent shadow-lg shadow-sc-purple/20 transition-all duration-200 hover:bg-sc-purple/80 hover:shadow-xl hover:shadow-sc-purple/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="flex w-full items-center justify-center rounded-lg bg-fill-magenta px-4 py-2 text-sm font-medium text-fill-ink transition-all duration-200 hover:bg-fill-magenta-bright"
                 >
                   Back to Sign In
                 </a>
               </div>
             ) : isComplete ? (
               <div className="space-y-5">
-                <div className="text-sm px-3 py-2 rounded-lg border border-sc-green/30 bg-sc-green/10 text-sc-green">
+                <div className="text-sm px-3 py-2 rounded-lg bg-fill-green text-fill-ink">
                   Password updated.
                 </div>
                 <a
                   href="/login?reset=complete"
-                  className="flex w-full items-center justify-center rounded-lg bg-sc-purple px-4 py-2 text-sm font-medium text-sc-on-accent shadow-lg shadow-sc-purple/20 transition-all duration-200 hover:bg-sc-purple/80 hover:shadow-xl hover:shadow-sc-purple/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                  className="flex w-full items-center justify-center rounded-lg bg-fill-magenta px-4 py-2 text-sm font-medium text-fill-ink transition-all duration-200 hover:bg-fill-magenta-bright"
                 >
                   Sign In
                 </a>
@@ -110,7 +93,7 @@ function ResetPasswordContent() {
             ) : (
               <form aria-label="Set new password" onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                  <div className="text-sm px-3 py-2 rounded-lg border border-sc-red/30 bg-sc-red/10 text-sc-red">
+                  <div className="text-sm px-3 py-2 rounded-lg bg-fill-red text-fill-ink">
                     {error}
                   </div>
                 )}
@@ -159,12 +142,7 @@ function ResetPasswordContent() {
                   />
                 </div>
 
-                <Button
-                  type="submit"
-                  variant="primary"
-                  loading={isSubmitting}
-                  className="w-full focus-visible:ring-offset-sc-bg-elevated"
-                >
+                <Button type="submit" variant="primary" loading={isSubmitting} className="w-full">
                   Update Password
                 </Button>
               </form>

@@ -16,25 +16,25 @@ const PRIORITY_OPTIONS = [
     value: 'low',
     label: 'Low',
     color: 'text-sc-fg-muted',
-    bg: 'bg-sc-fg-subtle/10 border-sc-fg-subtle/30',
+    bg: 'bg-sc-fg-subtle/10',
   },
   {
     value: 'medium',
     label: 'Medium',
     color: 'text-sc-cyan',
-    bg: 'bg-sc-cyan/10 border-sc-cyan/30',
+    bg: 'bg-sc-bg-highlight',
   },
   {
     value: 'high',
     label: 'High',
     color: 'text-sc-yellow',
-    bg: 'bg-sc-yellow/10 border-sc-yellow/30',
+    bg: 'bg-sc-bg-highlight',
   },
   {
     value: 'critical',
     label: 'Critical',
     color: 'text-sc-coral',
-    bg: 'bg-sc-coral/10 border-sc-coral/30',
+    bg: 'bg-sc-bg-highlight',
   },
 ] as const;
 
@@ -64,8 +64,8 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
       {/* Header */}
       <div className="text-center mb-6">
         <div className="relative inline-flex items-center justify-center mb-4">
-          <div className="absolute w-16 h-16 rounded-full bg-sc-green/15 animate-pulse" />
-          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-sc-green/20 text-sc-green ring-1 ring-sc-green/30">
+          <div className="absolute w-16 h-16 rounded-full bg-sc-bg-highlight animate-pulse" />
+          <div className="relative inline-flex items-center justify-center w-14 h-14 rounded-full bg-fill-green text-fill-ink ring-1 ring-sc-green/30">
             <CheckSquare className="w-7 h-7" />
           </div>
         </div>
@@ -87,7 +87,7 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
             value={title}
             onChange={e => setTitle(e.target.value)}
             placeholder="e.g., Set up development environment"
-            className="w-full px-4 py-2.5 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg
+            className="w-full px-4 py-2.5 bg-sc-bg-highlight border-sc-fg-subtle/20 rounded-lg
                        text-sc-fg-primary placeholder:text-sc-fg-muted
                        focus-visible:border-sc-cyan focus-visible:outline-none focus-visible:ring-2
                        focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated
@@ -104,13 +104,11 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
                 type="button"
                 aria-pressed={priority === opt.value}
                 onClick={() => setPriority(opt.value)}
-                className={`flex-1 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors duration-200
-                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan
-                  focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated
+                className={`flex-1 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-200
                   ${
                     priority === opt.value
                       ? `${opt.bg} ${opt.color}`
-                      : 'bg-sc-bg-highlight border-sc-fg-subtle/20 text-sc-fg-muted hover:border-sc-fg-subtle/40'
+                      : 'bg-sc-bg-highlight text-sc-fg-muted hover:bg-sc-bg-surface'
                   }`}
               >
                 {opt.label}
@@ -120,19 +118,19 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
         </fieldset>
 
         {/* Actions */}
-        <div className="flex items-center justify-between pt-4 border-t border-sc-fg-subtle/10">
+        <div className="flex items-center justify-between pt-4 border-t-4 border-sc-bg-dark">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="rounded px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="rounded px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200"
             >
               Back
             </button>
             <button
               type="button"
               onClick={onSkip}
-              className="rounded text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="rounded text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200"
             >
               Skip for now
             </button>
@@ -140,7 +138,7 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
           <button
             type="submit"
             disabled={!title.trim() || createEntity.isPending}
-            className="flex items-center gap-2 px-5 py-2.5 bg-sc-green hover:bg-sc-green/80 text-sc-bg-dark rounded-lg font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-glow-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+            className="flex items-center gap-2 px-5 py-2.5 bg-sc-green hover:bg-fill-paper text-sc-bg-dark rounded-lg font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {createEntity.isPending ? (
               <>

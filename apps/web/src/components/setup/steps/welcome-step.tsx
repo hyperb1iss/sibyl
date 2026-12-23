@@ -13,8 +13,8 @@ export function WelcomeStep({ onNext, configuredProviders = [] }: WelcomeStepPro
   return (
     <div className="p-8">
       {/* Icon */}
-      <div className="w-16 h-16 mx-auto mb-6 rounded-xl bg-gradient-to-br from-sc-purple/20 to-sc-cyan/20 flex items-center justify-center">
-        <LightBulb width={32} height={32} className="text-sc-purple" />
+      <div className="w-16 h-16 mx-auto mb-6 rounded-xl bg-sc-bg-elevated flex items-center justify-center">
+        <LightBulb width={32} height={32} className="text-sc-violet" />
       </div>
 
       {/* Content */}
@@ -53,13 +53,7 @@ export function WelcomeStep({ onNext, configuredProviders = [] }: WelcomeStepPro
       )}
 
       {/* CTA */}
-      <Button
-        type="button"
-        variant="primary"
-        size="lg"
-        onClick={onNext}
-        className="w-full focus-visible:ring-offset-sc-bg-elevated"
-      >
+      <Button type="button" variant="primary" size="lg" onClick={onNext} className="w-full">
         Let's Get Started
       </Button>
     </div>
@@ -76,8 +70,8 @@ function Feature({
   description: string;
 }) {
   return (
-    <div className="flex gap-4 p-4 rounded-xl bg-sc-bg-highlight border border-sc-fg-subtle/10">
-      <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-sc-purple/10 flex items-center justify-center text-sc-purple">
+    <div className="flex gap-4 p-4 rounded-xl bg-sc-bg-highlight">
+      <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-fill-magenta flex items-center justify-center text-fill-ink">
         {icon}
       </div>
       <div>

@@ -33,7 +33,7 @@ export function readDocument(root: HTMLElement) {
 }
 
 const control =
-  'min-h-10 max-w-full rounded-md border border-sc-fg-subtle/40 bg-sc-bg-elevated px-3 text-sm focus-visible:outline-sc-cyan';
+  'min-h-10 max-w-full rounded-md bg-sc-bg-elevated px-3 text-sm focus-visible:outline-sc-cyan';
 
 export function ArtifactReport({ tables }: { tables: ReportTable[] }) {
   const [index, setIndex] = useState(0);
@@ -130,7 +130,7 @@ function TableExplorer({ table: { headers, rows } }: { table: ReportTable }) {
       ) : (
         <>
           {metric >= 0 && <BarChart rows={visible} metric={metric} label={headers[metric]} />}
-          <div className="overflow-x-auto rounded-lg border border-sc-fg-subtle/30">
+          <div className="overflow-x-auto rounded-lg">
             <table className="w-full text-left text-sm tabular-nums">
               <thead className="bg-sc-bg-elevated text-sc-cyan">
                 <tr>
@@ -159,9 +159,9 @@ function TableExplorer({ table: { headers, rows } }: { table: ReportTable }) {
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-sc-fg-subtle/20 text-sc-fg-secondary">
+              <tbody className="divide-y-4 divide-sc-bg-dark text-sc-fg-secondary">
                 {visible.map((row, index) => (
-                  <tr key={index} className="hover:bg-sc-bg-highlight">
+                  <tr key={index} className="hover:bg-sc-bg-surface">
                     {row.map((cell, i) => (
                       <td key={i} className="px-3 py-2">
                         {cell}

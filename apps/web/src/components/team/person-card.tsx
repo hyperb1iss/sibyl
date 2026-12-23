@@ -80,12 +80,12 @@ export function PersonCard({
   return (
     <article
       data-quiet={quiet ? '' : undefined}
-      className={`relative rounded-xl border p-4 transition-all duration-200 ${
+      className={`relative rounded-xl p-4 transition-all duration-200 ${
         selected
-          ? 'border-sc-purple/60 bg-sc-bg-elevated shadow-glow-purple'
+          ? 'bg-sc-bg-elevated'
           : quiet
-            ? 'border-dashed border-sc-fg-subtle/25 bg-sc-bg-elevated/50 hover:border-sc-fg-subtle/50'
-            : 'border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-card hover:border-sc-purple/40 hover:shadow-card-hover'
+            ? 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+            : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
       <div className="flex items-start gap-3">
@@ -105,17 +105,17 @@ export function PersonCard({
               title={
                 selected ? 'Show everyone in the feed' : `Show only ${person.name} in the feed`
               }
-              className={`min-w-0 truncate text-left text-sm font-semibold transition-colors after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sc-cyan focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-sc-bg-dark ${
+              className={`min-w-0 truncate text-left text-sm font-semibold transition-colors after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-sc-cyan focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-sc-bg-dark ${
                 quiet ? 'text-sc-fg-secondary' : 'text-sc-fg-primary'
               }`}
             >
               {person.name}
             </button>
-            {isYou && <span className="shrink-0 text-xs text-sc-purple">(you)</span>}
+            {isYou && <span className="shrink-0 text-xs text-sc-violet">(you)</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-sc-fg-muted">
             <span
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${role.badge}`}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${role.badge}`}
             >
               <RoleIcon width={10} height={10} aria-hidden="true" />
               {role.label}
@@ -123,7 +123,7 @@ export function PersonCard({
             {person.kind === 'service' && (
               <span
                 title={TEAM_BOT_BADGE.title}
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TEAM_BOT_BADGE.badge}`}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${TEAM_BOT_BADGE.badge}`}
               >
                 <TEAM_BOT_BADGE.icon width={10} height={10} aria-hidden="true" />
                 {TEAM_BOT_BADGE.label}
@@ -135,7 +135,7 @@ export function PersonCard({
               <Link
                 href={`/net?${new URLSearchParams({ channel: inbox }).toString()}`}
                 title={`Their inbox: agents reach ${person.name} at ${inbox}`}
-                className="relative z-10 rounded font-mono text-[11px] text-sc-fg-muted hover:text-sc-cyan hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan"
+                className="relative z-10 rounded font-mono text-xs text-sc-fg-muted hover:text-sc-cyan hover:underline"
               >
                 {inbox}
               </Link>
@@ -150,9 +150,7 @@ export function PersonCard({
           >
             {total}
           </p>
-          <p className="mt-1 text-[10px] uppercase tracking-wider text-sc-fg-muted">
-            {total === 1 ? 'update' : 'updates'}
-          </p>
+          <p className="mt-1 text-xs text-sc-fg-muted">{total === 1 ? 'update' : 'updates'}</p>
         </div>
       </div>
 
@@ -169,7 +167,7 @@ export function PersonCard({
               return (
                 <li
                   key={key}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${config.chip}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs ${config.chip}`}
                 >
                   <Icon width={11} height={11} className={config.text} aria-hidden="true" />
                   <span className="font-semibold tabular-nums text-sc-fg-primary">{count}</span>
@@ -184,7 +182,7 @@ export function PersonCard({
       )}
 
       {selected && (
-        <span className="pointer-events-none absolute -top-2 right-3 rounded-full bg-sc-purple px-2 py-0.5 text-[10px] font-semibold text-sc-on-accent shadow-glow-purple">
+        <span className="pointer-events-none absolute -top-2 right-3 bg-fill-magenta px-2 py-0.5 text-xs font-semibold text-fill-ink">
           Filtering feed
         </span>
       )}

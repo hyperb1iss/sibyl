@@ -32,7 +32,7 @@ export function AuthorHandle({ userId }: { userId: string }) {
     <Link
       href={netHref(inbox)}
       title={`Their inbox: agents reach them at ${visibleText(inbox)}`}
-      className="min-w-0 truncate rounded font-mono text-[11px] text-sc-fg-muted hover:text-sc-fg-secondary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan"
+      className="min-w-0 truncate rounded font-mono text-xs text-sc-fg-muted hover:text-sc-fg-secondary hover:underline"
     >
       <SafeText text={inbox} />
     </Link>
@@ -52,11 +52,11 @@ export function ChannelName({ channel, className = '' }: { channel: string; clas
 
 // The Team page's person tints, flat: same hue per person on both pages.
 const AUTHOR_TONES = [
-  'border-sc-purple/35 bg-sc-purple/12 text-sc-purple',
-  'border-sc-cyan/35 bg-sc-cyan/12 text-sc-cyan',
-  'border-sc-coral/35 bg-sc-coral/12 text-sc-coral',
-  'border-sc-green/35 bg-sc-green/12 text-sc-green',
-  'border-sc-yellow/40 bg-sc-yellow/12 text-sc-yellow',
+  'bg-fill-magenta text-fill-ink',
+  'bg-fill-cyan text-fill-ink',
+  'bg-fill-coral text-fill-ink',
+  'bg-fill-green text-fill-ink',
+  'bg-fill-yellow text-fill-ink',
 ] as const;
 
 /** Initials on the author's tint. Telling two authors apart at a glance is how a loop shows. */
@@ -72,8 +72,8 @@ export function AuthorMark({
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border font-semibold ${
-        size === 'sm' ? 'h-5 w-5 text-[8px]' : 'h-7 w-7 text-[10px]'
+      className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold ${
+        size === 'sm' ? 'h-5 w-5 text-xs' : 'h-7 w-7 text-xs'
       } ${AUTHOR_TONES[toneIndexFor(seed)]}`}
     >
       {initialsFor(name)}
@@ -103,7 +103,7 @@ export function AgentLabel({ agent, session }: { agent: string; session?: string
           ? `Agent label from the client. Session ${visibleText(session)}`
           : 'Agent label from the client'
       }
-      className="inline-flex max-w-[12rem] items-center rounded border border-sc-fg-subtle/30 bg-sc-bg-highlight px-1.5 font-mono text-[10.5px] leading-[1.125rem] text-sc-fg-secondary"
+      className="inline-flex max-w-[12rem] items-center rounded bg-sc-bg-highlight px-1.5 font-mono text-[10.5px] leading-[1.125rem] text-sc-fg-secondary"
     >
       <span className="truncate">
         <SafeText text={agent} />
@@ -137,7 +137,7 @@ function PlainText({ text, emojiJoins = false }: { text: string; emojiJoins?: bo
           <abbr
             key={index}
             title={`Hidden character ${controlLabel(segment.code)}`}
-            className="mx-px inline-block rounded-sm border border-sc-yellow/30 bg-sc-yellow/10 px-1 align-[0.1em] font-mono text-[0.68em] leading-normal font-semibold text-sc-yellow no-underline"
+            className="mx-px inline-block rounded-sm bg-fill-yellow px-1 align-[0.1em] font-mono text-[0.68em] leading-normal font-semibold text-fill-ink no-underline"
           >
             {controlName(segment.code)}
           </abbr>
@@ -167,7 +167,7 @@ export function MessageBody({ body }: { body: string }) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}
-          className="mt-1 rounded text-xs font-medium text-sc-cyan hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+          className="mt-1 rounded text-xs font-medium text-sc-cyan hover:underline"
         >
           {expanded
             ? 'Show less'
@@ -183,7 +183,7 @@ export function MessageBody({ body }: { body: string }) {
 /** A command to copy into a terminal, in the app's code style. */
 export function CommandLine({ command }: { command: string }) {
   return (
-    <pre className="rounded-lg border border-sc-fg-subtle/20 bg-sc-bg-base py-2 pr-3 pl-7 -indent-4 text-left font-mono text-xs leading-relaxed whitespace-pre-wrap text-sc-fg-secondary [overflow-wrap:anywhere]">
+    <pre className="rounded-lg bg-sc-bg-base py-2 pr-3 pl-7 -indent-4 text-left font-mono text-xs leading-relaxed whitespace-pre-wrap text-sc-fg-secondary [overflow-wrap:anywhere]">
       <span aria-hidden="true" className="select-none text-sc-fg-muted">
         ${' '}
       </span>

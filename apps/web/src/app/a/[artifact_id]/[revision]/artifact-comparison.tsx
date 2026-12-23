@@ -146,15 +146,15 @@ function RevisionDiff({
       {!changed ? (
         <p className="text-sc-fg-secondary">No changes to the document text.</p>
       ) : (
-        <div className="grid grid-cols-[auto_auto_auto_1fr] rounded-lg border border-sc-fg-subtle/30 font-mono leading-6">
+        <div className="grid grid-cols-[auto_auto_auto_1fr] rounded-lg font-mono leading-6">
           {lines.map(({ before, after, text }, index) => {
             const sign = !before ? '+' : !after ? '-' : '';
             if (!sign && changesOnly) return null;
             const tone =
               sign === '+'
-                ? 'bg-sc-green/10 text-sc-green'
+                ? 'bg-fill-green text-fill-ink'
                 : sign === '-'
-                  ? 'bg-sc-red/10 text-sc-red'
+                  ? 'bg-fill-red text-fill-ink'
                   : 'text-sc-fg-secondary';
             return (
               <div key={index} className={`col-span-full grid grid-cols-subgrid py-0.5 ${tone}`}>

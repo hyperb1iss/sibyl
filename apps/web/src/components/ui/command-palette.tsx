@@ -95,8 +95,7 @@ function matchesQuery(item: PaletteItem, needle: string): boolean {
   return haystack.includes(needle);
 }
 
-const KBD_CLASS =
-  'rounded border border-sc-fg-subtle/20 bg-sc-bg-highlight px-1.5 py-0.5 font-mono text-[10px] text-sc-fg-muted';
+const KBD_CLASS = 'rounded bg-sc-bg-highlight px-1.5 py-0.5 font-mono text-xs text-sc-fg-muted';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -142,7 +141,7 @@ export function CommandPalette({ isOpen, onClose, onCreateTask }: CommandPalette
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: -6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="overflow-hidden rounded-xl border border-sc-fg-subtle/20 bg-sc-bg-elevated shadow-glow-purple"
+            className="overflow-hidden rounded-xl bg-sc-bg-elevated"
           >
             <PaletteBody onClose={onClose} onCreateTask={onCreateTask} />
           </motion.div>
@@ -344,8 +343,8 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
   return (
     <>
       {/* Query */}
-      <div className="flex items-center gap-3 border-b border-sc-fg-subtle/15 px-4 py-3">
-        <Search width={18} height={18} className="shrink-0 text-sc-purple" aria-hidden="true" />
+      <div className="flex items-center gap-3 border-b-4 border-sc-bg-dark px-4 py-3">
+        <Search width={18} height={18} className="shrink-0 text-sc-violet" aria-hidden="true" />
         <input
           type="text"
           role="combobox"
@@ -386,7 +385,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
           >
             <div
               id={`${listId}-group-${group.id}`}
-              className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-sc-fg-subtle"
+              className="px-3 pt-2 pb-1 text-xs font-semibold text-sc-fg-subtle"
             >
               {group.label}
             </div>
@@ -413,7 +412,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       </div>
 
       {/* Footer */}
-      <div className="flex items-center gap-4 border-t border-sc-fg-subtle/15 px-4 py-2 text-[11px] text-sc-fg-muted">
+      <div className="flex items-center gap-4 border-t-4 border-sc-bg-dark px-4 py-2 text-xs text-sc-fg-muted">
         <span className="flex items-center gap-1.5">
           <kbd className={KBD_CLASS}>↑↓</kbd> navigate
         </span>
@@ -453,21 +452,19 @@ function PaletteRow({ item, index, optionId, selected, onHover }: PaletteRowProp
       onClick={item.run}
       onMouseMove={() => onHover(index)}
       className={`relative flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 transition-colors duration-150 ${
-        selected ? 'bg-sc-purple/15 text-sc-fg-primary' : 'text-sc-fg-primary'
+        selected ? 'bg-sc-bg-highlight text-sc-fg-primary' : 'text-sc-fg-primary'
       }`}
     >
       {selected && (
         <span
           aria-hidden="true"
-          className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-sc-purple shadow-[0_0_8px_color-mix(in_oklch,var(--sc-purple)_60%,transparent)]"
+          className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-sc-violet"
         />
       )}
       <span
         aria-hidden="true"
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
-          selected
-            ? 'border-sc-purple/40 bg-sc-purple/10 text-sc-purple'
-            : 'border-sc-fg-subtle/15 bg-sc-bg-highlight text-sc-fg-muted'
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ${
+          selected ? 'bg-fill-magenta text-fill-ink' : 'bg-sc-bg-highlight text-sc-fg-muted'
         }`}
       >
         {item.icon}

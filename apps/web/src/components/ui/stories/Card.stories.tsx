@@ -14,8 +14,6 @@ const meta = {
       control: 'select',
       options: ['default', 'elevated', 'interactive', 'bordered', 'error', 'warning', 'success'],
     },
-    glow: { control: 'boolean' },
-    gradientBorder: { control: 'boolean' },
   },
 } satisfies Meta<typeof Card>;
 
@@ -66,14 +64,6 @@ export const Success: Story = {
   args: {
     children: <p className="text-sc-fg-muted">Operation completed successfully!</p>,
     variant: 'success',
-  },
-};
-
-export const WithGlow: Story = {
-  args: {
-    children: <p className="text-sc-fg-muted">This card has a glowing effect.</p>,
-    variant: 'default',
-    glow: true,
   },
 };
 

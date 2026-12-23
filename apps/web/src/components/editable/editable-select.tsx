@@ -64,8 +64,7 @@ export function EditableSelect({
           className={`
             inline-flex items-center gap-1 rounded-lg px-1 -mx-1 py-0.5 -my-0.5
             transition-all duration-150
-            ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-sc-bg-highlight/50'}
-            focus:outline-none focus:ring-2 focus:ring-sc-purple/30
+            ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-sc-bg-surface'}
           `}
         >
           {renderValue ? renderValue(currentOption) : defaultRenderValue(currentOption)}
@@ -89,7 +88,7 @@ export function EditableSelect({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.96 }}
                 transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="z-50 min-w-[140px] bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-xl shadow-black/30 overflow-hidden"
+                className="z-50 min-w-[140px] bg-sc-bg-elevated rounded-xl overflow-hidden"
               >
                 <div className="py-1">
                   {options.map(option => {
@@ -102,7 +101,7 @@ export function EditableSelect({
                         className={`
                           w-full flex items-center gap-2 px-3 py-2 text-sm text-left
                           transition-colors duration-100
-                          ${isSelected ? 'bg-sc-bg-highlight' : 'hover:bg-sc-bg-highlight/50'}
+                          ${isSelected ? 'bg-sc-bg-highlight' : 'hover:bg-sc-bg-surface'}
                         `}
                       >
                         <span className={option.color || 'text-sc-fg-primary'}>{option.icon}</span>

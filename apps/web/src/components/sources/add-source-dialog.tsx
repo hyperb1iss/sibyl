@@ -310,7 +310,7 @@ export function AddSourceDialog({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-sc-bg-dark/80 backdrop-blur-sm z-50"
+                className="fixed inset-0 bg-sc-bg-dark/80 z-50"
               />
             </Dialog.Overlay>
 
@@ -320,19 +320,19 @@ export function AddSourceDialog({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 20 }}
                 transition={{ duration: 0.2, ease: 'easeOut' }}
-                className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-xl max-h-[85vh] overflow-hidden bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl shadow-2xl shadow-black/40"
+                className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-xl max-h-[85vh] overflow-hidden bg-sc-bg-elevated rounded-xl"
               >
                 {/* Header */}
-                <div className="flex items-center justify-between p-5 border-b border-sc-fg-subtle/10">
+                <div className="flex items-center justify-between p-5 border-b-4 border-sc-bg-dark">
                   <Dialog.Title className="text-lg font-semibold text-sc-fg-primary flex items-center gap-2">
-                    <Plus width={20} height={20} className="text-sc-purple" />
+                    <Plus width={20} height={20} className="text-sc-violet" />
                     Add Knowledge Source
                   </Dialog.Title>
                   <Dialog.Close asChild>
                     <button
                       type="button"
                       aria-label="Close dialog"
-                      className="p-1.5 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-highlight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                      className="p-1.5 rounded-lg text-sc-fg-muted hover:text-sc-fg-primary hover:bg-sc-bg-surface transition-colors duration-200"
                     >
                       <X width={18} height={18} />
                     </button>
@@ -340,13 +340,13 @@ export function AddSourceDialog({
                 </div>
 
                 {/* Tabs */}
-                <div className="flex border-b border-sc-fg-subtle/10">
+                <div className="flex border-b-4 border-sc-bg-dark">
                   <button
                     type="button"
                     onClick={() => setActiveTab('url')}
-                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative ${
                       activeTab === 'url'
-                        ? 'text-sc-purple'
+                        ? 'text-sc-violet'
                         : 'text-sc-fg-muted hover:text-sc-fg-primary'
                     }`}
                   >
@@ -355,7 +355,7 @@ export function AddSourceDialog({
                     {activeTab === 'url' && (
                       <motion.div
                         layoutId="activeTab"
-                        className="absolute bottom-0 left-0 right-0 h-0.5 bg-sc-purple"
+                        className="absolute bottom-0 left-0 right-0 h-0.5 bg-sc-violet"
                       />
                     )}
                   </button>
@@ -363,7 +363,7 @@ export function AddSourceDialog({
                     type="button"
                     onClick={() => setActiveTab('file')}
                     disabled={!onSubmitFile}
-                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative ${
                       activeTab === 'file'
                         ? 'text-sc-cyan'
                         : 'text-sc-fg-muted hover:text-sc-fg-primary'
@@ -382,7 +382,7 @@ export function AddSourceDialog({
                     type="button"
                     onClick={() => setActiveTab('local')}
                     disabled={!onSubmitLocal}
-                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sc-cyan ${
+                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors duration-200 relative ${
                       activeTab === 'local'
                         ? 'text-sc-yellow'
                         : 'text-sc-fg-muted hover:text-sc-fg-primary'
@@ -427,7 +427,7 @@ export function AddSourceDialog({
                             onChange={e => handleUrlChange(e.target.value)}
                             placeholder="https://docs.example.com"
                             required
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                           />
                         </div>
 
@@ -439,7 +439,7 @@ export function AddSourceDialog({
                           >
                             Display Name
                             {isFetchingTitle && (
-                              <span className="ml-2 text-sc-purple text-xs">
+                              <span className="ml-2 text-sc-violet text-xs">
                                 <Loader2
                                   width={12}
                                   height={12}
@@ -459,7 +459,7 @@ export function AddSourceDialog({
                                 ? 'Fetching from website...'
                                 : 'Auto-generated from page title'
                             }
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                           />
                         </div>
 
@@ -477,7 +477,7 @@ export function AddSourceDialog({
                             onChange={e => setUrlDescription(e.target.value)}
                             placeholder="What is this documentation about?"
                             rows={2}
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 resize-none"
                           />
                         </div>
 
@@ -488,7 +488,7 @@ export function AddSourceDialog({
                             className="block text-sm font-medium text-sc-fg-muted mb-2"
                           >
                             Crawl Depth:{' '}
-                            <span className="text-sc-purple font-bold">{crawlDepth}</span>
+                            <span className="text-sc-violet font-bold">{crawlDepth}</span>
                           </label>
                           <input
                             id="crawl-depth"
@@ -517,14 +517,14 @@ export function AddSourceDialog({
                             {urlTags.map(tag => (
                               <span
                                 key={tag}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-sc-purple/15 text-sc-purple text-xs rounded-full border border-sc-purple/30"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-fill-magenta text-fill-ink text-xs"
                               >
                                 {tag}
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveTag(tag)}
                                   aria-label={`Remove tag ${tag}`}
-                                  className="rounded-full text-sc-purple hover:bg-sc-purple/25 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                  className="rounded-full text-sc-violet hover:bg-sc-bg-surface transition-colors duration-200"
                                 >
                                   <X width={12} height={12} />
                                 </button>
@@ -544,7 +544,7 @@ export function AddSourceDialog({
                                 }
                               }}
                               placeholder="Add a tag..."
-                              className="flex-1 px-3 py-2 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                              className="flex-1 px-3 py-2 bg-sc-bg-dark rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                             />
                           </div>
                           {/* Suggested tags */}
@@ -555,7 +555,7 @@ export function AddSourceDialog({
                                 type="button"
                                 onClick={() => handleAddTag(tag)}
                                 aria-label={`Add tag ${tag}`}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-sc-fg-muted border border-sc-fg-subtle/20 rounded-full hover:border-sc-purple/30 hover:text-sc-purple transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 hover:bg-sc-bg-surface"
                               >
                                 <Plus width={10} height={10} />
                                 {tag}
@@ -569,7 +569,7 @@ export function AddSourceDialog({
                           type="button"
                           onClick={() => setShowAdvanced(!showAdvanced)}
                           aria-expanded={showAdvanced}
-                          className="inline-flex items-center gap-1.5 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                          className="inline-flex items-center gap-1.5 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
                         >
                           {showAdvanced ? (
                             <NavArrowDown width={14} height={14} />
@@ -601,7 +601,7 @@ export function AddSourceDialog({
                                   onChange={e => setIncludePatterns(e.target.value)}
                                   placeholder="/docs/.*&#10;/api/.*"
                                   rows={2}
-                                  className="w-full px-3 py-2 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-lg text-sm font-mono text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+                                  className="w-full px-3 py-2 bg-sc-bg-dark rounded-lg text-sm font-mono text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 resize-none"
                                 />
                               </div>
                               <div>
@@ -617,7 +617,7 @@ export function AddSourceDialog({
                                   onChange={e => setExcludePatterns(e.target.value)}
                                   placeholder="/blog/.*&#10;/changelog/.*"
                                   rows={2}
-                                  className="w-full px-3 py-2 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-lg text-sm font-mono text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+                                  className="w-full px-3 py-2 bg-sc-bg-dark rounded-lg text-sm font-mono text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 resize-none"
                                 />
                               </div>
                             </motion.div>
@@ -629,14 +629,14 @@ export function AddSourceDialog({
                           <button
                             type="button"
                             onClick={handleClose}
-                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={!url.trim() || isSubmitting}
-                            className="flex items-center gap-2 px-5 py-2.5 bg-sc-purple hover:bg-sc-purple/80 text-sc-on-accent rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-sc-purple/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="flex items-center gap-2 px-5 py-2.5 bg-fill-magenta hover:bg-fill-magenta-bright text-fill-ink rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {isSubmitting ? (
                               <>
@@ -672,12 +672,12 @@ export function AddSourceDialog({
                           onDragLeave={() => setIsDragging(false)}
                           onDrop={handleDrop}
                           role="presentation"
-                          className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors ${
+                          className={`relative border-2 rounded-xl p-8 text-center transition-colors ${
                             isDragging
-                              ? 'border-sc-cyan bg-sc-cyan/10'
+                              ? 'border-sc-cyan bg-sc-bg-highlight'
                               : file
-                                ? 'border-sc-green bg-sc-green/5'
-                                : 'border-sc-fg-subtle/30 hover:border-sc-cyan/50'
+                                ? 'border-sc-green bg-sc-bg-highlight'
+                                : 'hover:bg-sc-bg-surface'
                           }`}
                         >
                           <input
@@ -697,7 +697,7 @@ export function AddSourceDialog({
                                 type="button"
                                 onClick={() => setFile(null)}
                                 aria-label="Remove selected file"
-                                className="text-xs text-sc-coral hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                className="text-xs text-sc-coral hover:underline rounded"
                               >
                                 Remove
                               </button>
@@ -733,7 +733,7 @@ export function AddSourceDialog({
                             value={fileName}
                             onChange={e => setFileName(e.target.value)}
                             placeholder="Auto-generated from filename"
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                           />
                         </div>
 
@@ -751,7 +751,7 @@ export function AddSourceDialog({
                             onChange={e => setFileDescription(e.target.value)}
                             placeholder="What is this document about?"
                             rows={2}
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 resize-none"
                           />
                         </div>
 
@@ -767,14 +767,14 @@ export function AddSourceDialog({
                             {fileTags.map(tag => (
                               <span
                                 key={tag}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-sc-cyan/15 text-sc-cyan text-xs rounded-full border border-sc-cyan/30"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-fill-cyan text-fill-ink text-xs"
                               >
                                 {tag}
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveTag(tag, 'file')}
                                   aria-label={`Remove tag ${tag}`}
-                                  className="rounded-full text-sc-cyan hover:bg-sc-cyan/25 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                  className="rounded-full text-sc-cyan hover:bg-sc-bg-surface transition-colors duration-200"
                                 >
                                   <X width={12} height={12} />
                                 </button>
@@ -792,7 +792,7 @@ export function AddSourceDialog({
                                 e.currentTarget.value = '';
                               }
                             }}
-                            className="w-full px-3 py-2 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="w-full px-3 py-2 bg-sc-bg-dark rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                           />
                         </div>
 
@@ -801,14 +801,14 @@ export function AddSourceDialog({
                           <button
                             type="button"
                             onClick={handleClose}
-                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={!file || isSubmitting}
-                            className="flex items-center gap-2 px-5 py-2.5 bg-sc-cyan hover:bg-sc-cyan/80 text-sc-bg-dark rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-sc-cyan/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="flex items-center gap-2 px-5 py-2.5 bg-sc-cyan hover:bg-fill-paper text-sc-bg-dark rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {isSubmitting ? (
                               <>
@@ -856,7 +856,7 @@ export function AddSourceDialog({
                               onChange={e => setLocalPath(e.target.value)}
                               placeholder="~/dev/knowledge or /absolute/path"
                               required
-                              className="w-full pl-10 pr-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary font-mono text-sm placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-yellow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                              className="w-full pl-10 pr-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary font-mono text-sm placeholder:text-sc-fg-subtle transition-colors duration-200"
                             />
                           </div>
                           <p className="text-xs text-sc-fg-subtle mt-1.5">
@@ -878,7 +878,7 @@ export function AddSourceDialog({
                             value={localName}
                             onChange={e => setLocalName(e.target.value)}
                             placeholder="Auto-generated from directory name"
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-yellow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                           />
                         </div>
 
@@ -896,7 +896,7 @@ export function AddSourceDialog({
                             onChange={e => setLocalDescription(e.target.value)}
                             placeholder="What's in this directory?"
                             rows={2}
-                            className="w-full px-4 py-2.5 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-yellow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+                            className="w-full px-4 py-2.5 bg-sc-bg-dark rounded-xl text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 resize-none"
                           />
                         </div>
 
@@ -912,14 +912,14 @@ export function AddSourceDialog({
                             {localTags.map(tag => (
                               <span
                                 key={tag}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-sc-yellow/15 text-sc-yellow text-xs rounded-full border border-sc-yellow/30"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-fill-yellow text-fill-ink text-xs"
                               >
                                 {tag}
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveTag(tag, 'local')}
                                   aria-label={`Remove tag ${tag}`}
-                                  className="rounded-full text-sc-yellow hover:bg-sc-yellow/25 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                  className="rounded-full text-sc-yellow hover:bg-sc-bg-surface transition-colors duration-200"
                                 >
                                   <X width={12} height={12} />
                                 </button>
@@ -939,7 +939,7 @@ export function AddSourceDialog({
                                 }
                               }}
                               placeholder="Add a tag..."
-                              className="flex-1 px-3 py-2 bg-sc-bg-dark border border-sc-fg-subtle/20 rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200 focus:border-sc-yellow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                              className="flex-1 px-3 py-2 bg-sc-bg-dark rounded-lg text-sm text-sc-fg-primary placeholder:text-sc-fg-subtle transition-colors duration-200"
                             />
                           </div>
                           {/* Suggested tags for local */}
@@ -952,7 +952,7 @@ export function AddSourceDialog({
                                   type="button"
                                   onClick={() => handleAddTag(tag, 'local')}
                                   aria-label={`Add tag ${tag}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-sc-fg-muted border border-sc-fg-subtle/20 rounded-full hover:border-sc-yellow/30 hover:text-sc-yellow transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-sc-fg-muted hover:text-sc-yellow transition-colors duration-200 hover:bg-sc-bg-surface"
                                 >
                                   <Plus width={10} height={10} />
                                   {tag}
@@ -966,14 +966,14 @@ export function AddSourceDialog({
                           <button
                             type="button"
                             onClick={handleClose}
-                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="px-4 py-2 text-sm text-sc-fg-muted hover:text-sc-fg-primary transition-colors duration-200 rounded-lg"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={!localPath.trim() || isSubmitting}
-                            className="flex items-center gap-2 px-5 py-2.5 bg-sc-yellow hover:bg-sc-yellow/80 text-sc-bg-dark rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-sc-yellow/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                            className="flex items-center gap-2 px-5 py-2.5 bg-sc-yellow hover:bg-fill-paper text-sc-bg-dark rounded-xl font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {isSubmitting ? (
                               <>

@@ -53,10 +53,7 @@ function CreateOrgForm({ onSuccess, onCancel }: CreateOrgFormProps) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div>
-        <label
-          htmlFor="org-name"
-          className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-        >
+        <label htmlFor="org-name" className="block text-xs text-sc-fg-subtle mb-1">
           Organization Name
         </label>
         <Input
@@ -68,10 +65,7 @@ function CreateOrgForm({ onSuccess, onCancel }: CreateOrgFormProps) {
         />
       </div>
       <div>
-        <label
-          htmlFor="org-slug"
-          className="block text-xs text-sc-fg-subtle uppercase tracking-wide mb-1"
-        >
+        <label htmlFor="org-slug" className="block text-xs text-sc-fg-subtle mb-1">
           Slug (optional)
         </label>
         <Input
@@ -156,10 +150,8 @@ function OrgCard({ org, isCurrent }: OrgCardProps) {
 
   return (
     <div
-      className={`bg-sc-bg-elevated shadow-card rounded-lg border p-4 transition-colors duration-200 ${
-        isCurrent
-          ? 'border-sc-purple/50 shadow-glow-purple'
-          : 'border-sc-fg-subtle/10 hover:border-sc-fg-subtle/30'
+      className={`bg-sc-bg-elevated rounded-lg p-4 transition-colors duration-200 ${
+        isCurrent ? '' : 'hover:bg-sc-bg-surface'
       }`}
     >
       {/* Header */}
@@ -167,13 +159,13 @@ function OrgCard({ org, isCurrent }: OrgCardProps) {
         <div className="flex items-center gap-3 flex-1 min-w-0">
           <div
             className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-              isCurrent ? 'bg-sc-purple/20' : 'bg-sc-bg-highlight'
+              isCurrent ? 'bg-sc-bg-highlight' : 'bg-sc-bg-highlight'
             }`}
           >
             <Users
               width={20}
               height={20}
-              className={isCurrent ? 'text-sc-purple' : 'text-sc-fg-muted'}
+              className={isCurrent ? 'text-sc-violet' : 'text-sc-fg-muted'}
             />
           </div>
           <div className="min-w-0">
@@ -226,8 +218,8 @@ function OrgCard({ org, isCurrent }: OrgCardProps) {
       </div>
 
       {/* Role and edit controls */}
-      <div className="mt-3 pt-3 border-t border-sc-fg-subtle/10 flex items-center justify-between">
-        <span className="text-xs text-sc-fg-subtle capitalize">
+      <div className="mt-3 pt-3 border-t-4 border-sc-bg-dark flex items-center justify-between">
+        <span className="text-xs text-sc-fg-subtle lowercase">
           Role: <span className="text-sc-coral">{org.role}</span>
         </span>
         <div className="flex items-center gap-2">
@@ -252,7 +244,7 @@ function OrgCard({ org, isCurrent }: OrgCardProps) {
             <>
               <Link
                 href="/settings/teams"
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-sc-fg-muted transition-colors hover:bg-sc-bg-highlight hover:text-sc-fg-primary"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-sc-fg-muted transition-colors hover:bg-sc-bg-surface hover:text-sc-fg-primary"
               >
                 <Users width={14} height={14} />
                 Members
@@ -321,7 +313,7 @@ export default function OrganizationsPage() {
           title="Organizations"
           description="Switch between organizations or create new ones."
         />
-        <div className="rounded-lg border border-sc-red/20 bg-sc-red/5 p-4 text-sm text-sc-red">
+        <div className="rounded-lg bg-fill-red p-4 text-sm text-fill-ink">
           Failed to load organizations. Please try again.
         </div>
       </div>
@@ -352,7 +344,7 @@ export default function OrganizationsPage() {
       />
 
       {showCreate && (
-        <div className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card p-5">
+        <div className="rounded-lg bg-sc-bg-elevated p-5">
           <h3 className="mb-4 text-sm font-medium text-sc-fg-primary">Create new organization</h3>
           <CreateOrgForm
             onSuccess={() => setShowCreate(false)}
@@ -362,7 +354,7 @@ export default function OrganizationsPage() {
       )}
 
       {orgs.length === 0 ? (
-        <div className="rounded-lg border border-sc-fg-subtle/10 bg-sc-bg-elevated shadow-card p-10 text-center">
+        <div className="rounded-lg bg-sc-bg-elevated p-10 text-center">
           <Users width={32} height={32} className="mx-auto mb-3 text-sc-fg-muted" />
           <p className="text-sc-fg-muted">No organizations yet.</p>
           <p className="mt-1 text-sm text-sc-fg-subtle">
