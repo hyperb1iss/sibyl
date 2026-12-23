@@ -327,6 +327,11 @@ In the Helm chart they share the validation receipts volume until you give them
 can then list and download an archive, whichever process wrote it. With Redis and no shared store,
 scheduled backups are off, and a manual one is refused with `backup_archive_store_not_shared`.
 
+On your own machine, a server that `sibyl up` started keeps the archives in the Docker volume
+`sibyl_files`, on the same disk as the database, so download one now and then. Stopping or upgrading
+the server keeps them, and `sibyl down --destroy` deletes them. Sibyl 1.6 and earlier kept them in
+the API container, so [update the CLI](../cli/server.md#down) before you stop such a server.
+
 An operator who can read the S3 prefix can also take `sibyl_<backup id>.tar.gz` from the bucket
 directly.
 

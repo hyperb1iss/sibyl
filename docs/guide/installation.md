@@ -67,6 +67,7 @@ for the API, and keep their data apart, so run one at a time.
 | **Web app**  | Yes, on port 3337             | No                                |
 | **Database** | SurrealDB, on port 8000       | Built in                          |
 | **Data**     | Docker volume `sibyl_surreal` | `~/.sibyl/data/surreal`           |
+| **Backups**  | Docker volume `sibyl_files`   | `~/.sibyl/backups`                |
 | **Settings** | `~/.sibyl/docker`             | Environment variables             |
 
 A server needs access to two kinds of model. A **language model** finds the people, tools and
@@ -161,9 +162,13 @@ sibyl down            # stop it. Your data stays
 sibyl up              # start it again
 ```
 
-Two things need a backup. The database is the first: owners and admins can make and download one in
-the web app, under Settings, Backups. The second is `~/.sibyl/docker/.env`, which holds the database
-password and the key that protects your saved provider keys, and cannot be recreated.
+The server backs up its database every night and keeps the archives for 30 days, on the same disk.
+Two things need a copy somewhere else:
+
+- **An archive of the database.** Download one in the web app, under Settings, Backups.
+- **`~/.sibyl/docker/.env`.** It holds the database password and the key that protects your saved
+  provider keys, and cannot be recreated.
+
 [Back Up and Restore](../admin/backup-restore.md) explains how to bring them back.
 
 ## Update
@@ -196,8 +201,8 @@ along:
 
 ::: danger The first command deletes your memories
 
-`sibyl down --destroy` removes the database and its settings for good. It asks first. Make a backup
-before you confirm, or skip this command to keep the data.
+`sibyl down --destroy` removes the database, its backups and its settings for good. It asks first.
+Download a backup before you confirm, or skip this command to keep the data.
 
 :::
 

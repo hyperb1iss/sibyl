@@ -61,10 +61,19 @@ using it.
 sibyl down
 ```
 
-Stops the Docker server, or one started with `sibyl serve --background`. Your data stays.
+Stops the Docker server, or one started with `sibyl serve --background`. Your data and its nightly
+backups stay.
 
-`sibyl down --destroy` also deletes the Docker database and the folder with its settings and
-secrets. It asks first, unless you pass `--yes`.
+`sibyl down --destroy` also deletes the Docker database, the backups, and the folder with the
+settings and secrets. It asks first, unless you pass `--yes`.
+
+::: warning Update the CLI before you stop a server from 1.6 or earlier
+
+Those releases kept the nightly backups inside the API container, and their `sibyl down` deletes
+them with it. From 1.7 on, `sibyl up`, `sibyl down` and `sibyl docker upgrade` first move them to
+the Docker volume `sibyl_files`.
+
+:::
 
 ## docker
 

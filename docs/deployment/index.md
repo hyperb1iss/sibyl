@@ -11,16 +11,16 @@ helps you pick one. The data is the same everywhere, so you can start small and
 
 ## Choose a Setup
 
-|                          | [Your own machine](../cli/server.md) | [One host](./ansible.md)                            | [A cluster](./kubernetes.md)                        |
-| ------------------------ | ------------------------------------ | --------------------------------------------------- | --------------------------------------------------- |
-| **For**                  | Yourself, or trying Sibyl out        | Yourself on all your devices, or a small team       | A team or a company                                 |
-| **You run**              | `sibyl up`                           | An Ansible playbook                                 | Two Helm charts                                     |
-| **You need**             | Docker, or `sibyl serve` without it  | Ubuntu 24.04, Tailscale, and a domain at Cloudflare | Kubernetes 1.29 or later, and an ingress controller |
-| **Who can reach it**     | Only this machine                    | Devices on your Tailscale network                   | Whoever your ingress lets in                        |
-| **TLS**                  | Not needed                           | Included                                            | From your ingress                                   |
-| **More than one server** | No                                   | No                                                  | Yes, with Redis or Valkey                           |
-| **Single sign-on**       | No                                   | No                                                  | [Yes](./single-sign-on.md)                          |
-| **Database backups**     | [Yours to set up][backup]            | Archives every night, on the same disk              | [Yours to set up][backup]                           |
+|                          | [Your own machine](../cli/server.md) | [One host](./ansible.md)                            | [A cluster](./kubernetes.md)                                                          |
+| ------------------------ | ------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **For**                  | Yourself, or trying Sibyl out        | Yourself on all your devices, or a small team       | A team or a company                                                                   |
+| **You run**              | `sibyl up`                           | An Ansible playbook                                 | Two Helm charts                                                                       |
+| **You need**             | Docker, or `sibyl serve` without it  | Ubuntu 24.04, Tailscale, and a domain at Cloudflare | Kubernetes 1.29 or later, and an ingress controller                                   |
+| **Who can reach it**     | Only this machine                    | Devices on your Tailscale network                   | Whoever your ingress lets in                                                          |
+| **TLS**                  | Not needed                           | Included                                            | From your ingress                                                                     |
+| **More than one server** | No                                   | No                                                  | Yes, with Redis or Valkey                                                             |
+| **Single sign-on**       | No                                   | No                                                  | [Yes](./single-sign-on.md)                                                            |
+| **Nightly backups**      | On the same disk                     | On the same disk                                    | On the volume for Sibyl's files. [Exports and snapshots][backup] are yours to turn on |
 
 [backup]: ../admin/backup-restore.md
 
