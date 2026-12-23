@@ -1167,7 +1167,6 @@ async def link_team_project_record(
                 "organization_id": str(organization_id),
                 "team_id": str(team_id),
                 "project_id": str(project.id),
-                "graph_project_id": str(project.graph_project_id),
                 "role": _project_link_role_value(role),
                 "updated_at": now,
             }
@@ -1178,7 +1177,8 @@ async def link_team_project_record(
             uuid=_coerce_uuid(record["uuid"], field_name="team_projects.uuid"),
             record=record,
         )
-        return _team_project_namespace(saved)
+        # The project owns its graph ID. A link has no column for it.
+        return _team_project_namespace({**saved, "graph_project_id": str(project.graph_project_id)})
 
 
 async def unlink_team_project_record(
