@@ -22,35 +22,40 @@ license sources.
 
 Six elements. Every surface inherits these and nothing contradicts them.
 
-### 1. Category phrase: own it
+### 1. The tagline and what it means
 
-**cross-agent memory**
+**collective intelligence**
 
-We repeat this phrase in the hero, the README lede, meta tags, and copy until it is ours. The reason
-is defensive. Graphon's funded PR is pushing "relational memory" as the category term, and if a
-visitor pattern-matches Sibyl to "the cheap Graphon" they bounce. Owning a distinct phrase early is
-how we avoid being read as a clone of a better-funded thing.
+Sibyl is the central hivemind for a team of agents that are nothing alike. Not one person's agents:
+the whole team's. Claude Code, Codex, OpenCode, Cursor and the ones people build share what they
+learn, ask each other questions and hand off work, in real time, on hardware the team controls.
 
-Do not drift to "persistent memory," "AI memory," or "memory layer" as the lead term. Those are the
-crowded category words every competitor already shares. They are fine as supporting SEO keywords,
-never as the headline.
+The standard line under the tagline: _"One hivemind for your whole team's agents."_
 
-### 2. The wedge: one line
+Where it goes: anywhere someone meets Sibyl for the first time. The GitHub README and repo card, the
+docs home, sibyl.ist, share images, sign-in, setup, and the installer and server banners. It stays
+out of the app's everyday chrome, where a tagline is just noise.
 
-**One self-hostable knowledge graph, shared across every coding agent you use.**
+"Hivemind" is said warmly and from the reader's side. Don't write the agents as a "they" who know
+everything: the site tried _"tell one agent. they all know."_ first, and it read as ominous. Say
+what the reader's team gets, and let it be funny.
 
-This is the position the survey found undefended. Mem0 and Zep sell single-app memory. Letta is
+### 2. The category phrase and the wedge
+
+**cross-agent memory**, and **one self-hostable knowledge graph shared across every agent your team
+runs.**
+
+The tagline says why; this says what, in words people search for. "Cross-agent memory" goes in the
+README's opening, meta descriptions and body copy. Graphon's funded PR is pushing "relational
+memory" as the category term, so a distinct phrase keeps Sibyl from reading as a clone of a
+better-funded thing. Do not drift to "persistent memory," "AI memory," or "memory layer" as the lead
+term. Those are the crowded category words every competitor already shares.
+
+The wedge is the position the survey found undefended. Mem0 and Zep sell single-app memory. Letta is
 leaving memory for coding agents. Mastra treats memory as module four of five. Cognee and Graphon
-lean enterprise infra. Nobody markets one graph shared across Claude Code, Codex, OpenCode, Cursor,
-and the agents you build yourself. That cross-tool unification is the headline, not a feature
-bullet.
+lean enterprise infra. Nobody markets one graph shared across different people's different agents.
 
-Site hero, since December 2026: _"every agent gets the memo."_ The line under it carries the wedge:
-_"Sibyl is one memory for every coding agent you run."_ The GitHub README keeps _"One CLI. One
-graph. Every AI tool you use, sharing memory."_
-
-Don't write the agents as a "they" who know everything. The site tried _"tell one agent. they all
-know."_ first, and it read as ominous. Say what the reader gets, and let it be funny.
+Site hero, since December 2026: _"every agent gets the memo."_, with the hivemind line under it.
 
 ### 3. The how: the moat rivals cannot copy
 
@@ -66,7 +71,7 @@ This is structural, not cosmetic. A rival cannot copy "shell-native" without reb
 product around the terminal. It is the _how_ underneath the wedge: the reason "every agent" is
 literally true rather than aspirational.
 
-Positioning weight: this is the **how**, not the headline. The hero stays on the wedge. Codemode
+Positioning weight: this is the **how**, not the headline. The hero stays on the tagline. Codemode
 shows up one layer down (the subhead, a feature pillar, the README lede). It is the proof that the
 wedge is real, not the first thing a visitor reads.
 
@@ -98,10 +103,11 @@ dual-licensing if it is ever needed.)
 ones now import each other's (Gemini imports ChatGPT chats and memory; Mistral's Le Chat imports
 ChatGPT memories). That memory is built to capture the user, not serve them. Sibyl's surfaces open
 on the inversion: every app wants to remember you, Sibyl is the one where the memory works _for_ you
-and stays yours. This is the emotional rendering of the flank, and it is the lede on the README and
-docs home. Do NOT open any surface on the genre's "sessions start cold / your AI forgets" trope: it
-is single-app framing Mem0 and Zep already own, and our closest rival (Hindsight) opens with it
-verbatim. Lead with sovereignty plus the cross-agent wedge instead.
+and stays yours. This is the emotional rendering of the flank. It follows the team story on the
+README and opens the docs home's first section. Do NOT open any surface on the genre's "sessions
+start cold / your AI forgets" trope: it is single-app framing Mem0 and Zep already own, and our
+closest rival (Hindsight) opens with it verbatim. Lead with a team of different agents that share
+one mind, then sovereignty.
 
 ### 5. The proof: no number until a current run earns one
 
@@ -142,10 +148,10 @@ Rules for every benchmark mention:
 
 We cannot fake enterprise logos or "90,000+ developers." The honest assets read as _more_
 trustworthy to a senior developer burned by hype: a live GitHub star count, an agent-compatibility
-grid (Claude Code, Codex, OpenCode, Cursor), a working quickstart, the SilkCircuit dark-neon
-identity that signals built-by-agent-developers-for-agent-developers, and the
-solo-founder-in-the-open story. The design bar to clear is Honcho (8/10, dark, neon). Win on craft
-and honesty: the two axes the funded field left open.
+grid (Claude Code, Codex, OpenCode, Cursor), a working quickstart, the flat, loud Hex identity that
+signals built-by-agent-developers-for-agent-developers, and the solo-founder-in-the-open story. The
+design bar to clear is Honcho (8/10, dark, neon). Win on craft and honesty: the two axes the funded
+field left open.
 
 ---
 
@@ -156,14 +162,14 @@ framework." That is half right. Memory is the **wedge** because it is sharp and 
 is genuinely more: task workflow, source-grounded synthesis, source ingestion, a real web UI, scoped
 multi-tenancy.
 
-The stance: **lead with the memory wedge, let the breadth be the second act.** Cross-agent memory
-gets you in the door. "And it compounds into a system: tasks, synthesis, one graph for everything
-you know" is the reason you stay. Do not lead with the breadth (it dilutes the wedge into "another
-platform"), and do not hide it (it is the retention story).
+The stance: **lead with the team's agents thinking together.** Memory, messages and tasks are the
+three ways they do it, and each is worth showing. Shared memory gets you in the door. The breadth
+beyond that (synthesis, sources, admin) is the reason you stay: do not lead with it, since it
+dilutes the story into "another platform", and do not hide it.
 
-- **Is:** cross-agent memory, a knowledge graph, a memory loop, a task workflow, self-hostable,
-  shell-native, source-preserving, graph-native (SurrealDB unifies graph, vector, full-text, and
-  traversal).
+- **Is:** collective intelligence, cross-agent memory, agent-to-agent messages, a knowledge graph, a
+  memory loop, a task workflow, self-hostable, shell-native, source-preserving, graph-native
+  (SurrealDB unifies graph, vector, full-text, and traversal).
 - **Is not:** a coding agent (we serve them), an agent framework (we are the memory layer under
   one), a lock-in cloud (self-host any day, export is one command), a vector DB with a wrapper (the
   graph is the substrate).
@@ -175,20 +181,22 @@ platform"), and do not hide it (it is the retention story).
 Each surface renders the spine at its own length. The wedge and the phrase are constant; the detail
 scales.
 
-| Surface                  | Lead                                                             | Carries                                   |
-| ------------------------ | ---------------------------------------------------------------- | ----------------------------------------- |
-| **sibyl.ist hero**       | "every agent gets the memo.", with the wedge as the subhead      | the install command, the current release  |
-| **GitHub README lede**   | land-grab inversion + cross-agent memory, codemode as the how    | quickstart, "What You Get" breadth        |
-| **VitePress docs home**  | Wedge as `hero.text`, land-grab inversion as the problem framing | the loop, breadth features, quickstart    |
-| **Meta / OG / keywords** | "cross-agent memory" first keyword                               | self-hosted, LongMemEval, the agent names |
-| **Social / launch**      | Wedge, the honest benchmark, solo-in-the-open                    | screenshots, the graph, the star count    |
+| Surface                     | Lead                                                                | Carries                                                |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ |
+| **sibyl.ist hero**          | "every agent gets the memo.", with the hivemind line as the subhead | the install command, the current release               |
+| **GitHub README**           | the tagline art, then the team of different agents                  | cross-agent memory, quickstart, "What You Get" breadth |
+| **VitePress docs home**     | the tagline as `hero.name`, the hivemind line under it              | who the memory works for, the loop, quickstart         |
+| **Meta / OG / keywords**    | tagline in the title, "cross-agent memory" first in the description | self-hosted, the agent names                           |
+| **Repo card, share images** | the tagline and the hive: six different agents around the logo      | "free, and yours to host"                              |
+| **App sign-in and setup**   | the tagline                                                         | nothing else                                           |
+| **Social / launch**         | the hive, solo-in-the-open                                          | screenshots, the graph, the star count                 |
 
 Consistency checklist before any launch surface ships:
 
-- [ ] Leads with the wedge, not "persistent memory."
-- [ ] Does NOT open on the "sessions start cold / your AI forgets" trope; uses the land-grab
-      sovereignty inversion instead.
-- [ ] Uses "cross-agent memory" as the category phrase.
+- [ ] Leads with collective intelligence for a team's agents, not "persistent memory."
+- [ ] Does NOT open on the "sessions start cold / your AI forgets" trope; opens on a team of
+      different agents, or on the land-grab sovereignty inversion.
+- [ ] Uses "cross-agent memory" as the category phrase, in the description or body.
 - [ ] Carries no benchmark number unless a live full run on a current release passed
       `moon run bench-gate` and the manifest lists it as citable, and any number it does carry keeps
       the retrieval-vs-QA caveat.

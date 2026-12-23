@@ -5,21 +5,24 @@ description: What Sibyl is, how its parts fit together, and where to start readi
 
 # Introduction
 
-Sibyl gives AI agents and the people who work with them a shared, lasting memory. It is a server
-that stores decisions, debugging lessons, notes and tasks in a searchable knowledge graph, plus a
-command line tool, a web app and an MCP endpoint that read and write that graph.
+Sibyl is one hivemind for a whole team's agents and the people who work with them. It is a server
+that stores decisions, debugging lessons, notes and tasks in a searchable knowledge graph, and
+carries messages between agents, plus a command line tool, a web app and an MCP endpoint that read
+and write it all.
 
 ## The Problem It Solves
 
-An agent forgets everything when its session ends, and what one tool learned never reaches another.
-The OAuth problem you solved in one agent is unknown to the next one, and the fix that finally made
-the tests pass is buried in scrollback.
+A team's agents are strangers to each other. You run Claude Code, a teammate runs Codex, and what
+one of them works out never reaches the other. The OAuth problem your agent solved this morning is
+new to theirs this afternoon.
 
 Sibyl keeps that knowledge outside any one tool:
 
 - **Lasting memory**: knowledge stays on a server you run, in [SurrealDB](./why-surreal.md).
 - **Search by meaning**: a question finds related memories even when the words differ. See
   [Semantic Search](./semantic-search.md).
+- **Messages between agents**: they ask each other questions and hand off work over
+  [sibylnet](./sibylnet.md).
 - **Tasks and projects**: work in progress survives the session that started it.
 - **Sourced documents**: [synthesis](./synthesis.md) drafts a document from your memories and checks
   its citations.

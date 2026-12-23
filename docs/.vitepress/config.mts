@@ -3,11 +3,12 @@ import llmstxt from "vitepress-plugin-llms";
 
 // Crawlers need absolute URLs for og:image and og:url; `base` does not apply to head tags.
 const SITE_URL = "https://hyperb1iss.github.io/sibyl/";
-const SOCIAL_TITLE = "Sibyl: Cross-agent memory for AI coding tools";
+const SOCIAL_TITLE = "Sibyl: collective intelligence for your whole team of agents";
 const SOCIAL_DESCRIPTION =
-  "One self-hostable knowledge graph shared across Claude Code, Codex, OpenCode, Cursor, and the agents you build. If it runs a shell command, it speaks Sibyl.";
+  "Cross-agent memory you host yourself. Claude Code, Codex, OpenCode, Cursor and the agents you build share what they learn, ask each other questions and hand off work.";
 const SOCIAL_IMAGE = `${SITE_URL}og-image.png`;
-const SOCIAL_IMAGE_ALT = "Sibyl: One CLI. One graph. Every AI tool you use, sharing memory.";
+const SOCIAL_IMAGE_ALT =
+  "The Sibyl logo in the middle of six colored hexagons: Claude Code, Codex, Cursor, OpenCode, the agents you build and your team's agents.";
 
 export default defineConfig({
   vite: {
@@ -19,7 +20,7 @@ export default defineConfig({
 
   title: "Sibyl",
   description:
-    "Cross-agent memory for AI coding tools: one self-hostable knowledge graph shared across Claude Code, Codex, OpenCode, Cursor, and the agents you build.",
+    "Collective intelligence for your whole team of agents: cross-agent memory for Claude Code, Codex, OpenCode, Cursor and the agents you build, on your own hardware.",
   base: "/sibyl/",
 
   // Internal planning, audits, and strategy stay in-repo but never publish.
@@ -48,6 +49,15 @@ export default defineConfig({
     ["meta", { name: "twitter:description", content: SOCIAL_DESCRIPTION }],
     ["meta", { name: "twitter:image", content: SOCIAL_IMAGE }],
     ["meta", { name: "twitter:image:alt", content: SOCIAL_IMAGE_ALT }],
+    ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],
+    ["link", { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" }],
+    [
+      "link",
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Fira+Code:wght@400..600&family=Saira:wdth,wght@50..125,400..800&display=swap",
+      },
+    ],
     ["link", { rel: "icon", type: "image/svg+xml", href: "/sibyl/brand/favicon.svg" }],
   ],
 

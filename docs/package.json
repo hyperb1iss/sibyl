@@ -5,7 +5,7 @@
     "engines": {
         "node": "~24"
     },
-    "description": "Documentation for Sibyl, shared memory for AI coding tools",
+    "description": "Documentation for Sibyl, cross-agent memory for a whole team",
     "scripts": {
         "dev": "vitepress dev",
         "build": "vitepress build",
