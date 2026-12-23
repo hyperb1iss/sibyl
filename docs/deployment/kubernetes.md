@@ -313,8 +313,12 @@ Install it after creating the namespace and the secret, and before Sibyl:
 ```bash
 helm upgrade --install sibyl-surrealdb sibyl/sibyl-surrealdb \
   -n sibyl \
-  -f values-surrealdb.yaml
+  -f values-surrealdb.yaml \
+  --timeout 35m
 ```
+
+The install ends with a setup job that waits up to 30 minutes for the database to be ready. Helm
+gives up after 5 minutes unless you raise its timeout.
 
 Then set `backend.surreal.url` to `ws://sibyl-surrealdb:8000/rpc` in Sibyl's values.
 
