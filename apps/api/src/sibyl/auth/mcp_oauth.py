@@ -84,6 +84,14 @@ _INVALID_LOGIN_REQUEST_HTML = render_page(
         "that sign-in ran out.", "Go back to your agent and connect to Sibyl again.", good=False
     ),
 )
+_BOT_ACCOUNT_HTML = render_page(
+    "Sign in",
+    render_outcome(
+        "bots can't sign in.",
+        "This is a bot's account. Sign in as a person to connect an agent.",
+        good=False,
+    ),
+)
 _POSTED_FROM_ELSEWHERE_HTML = render_page(
     "Sign in",
     render_outcome("not from here.", "Submit this form from the Sibyl sign-in page.", good=False),
@@ -815,10 +823,7 @@ class SibylMcpOAuthProvider(
             return RedirectResponse(url=login_url, status_code=302)
         if getattr(user, "kind", None) == PrincipalKind.SERVICE:
             # Authorizing a client signs its holder in, and a bot never signs in.
-            return HTMLResponse(
-                "<h1>OAuth Login</h1><p>Bot accounts cannot authorize MCP clients.</p>",
-                status_code=403,
-            )
+            return HTMLResponse(_BOT_ACCOUNT_HTML, status_code=403)
 
         if action == "deny":
             # Close the flow so a stale org picker from an earlier approve cannot issue a code.

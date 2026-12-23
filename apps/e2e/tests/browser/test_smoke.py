@@ -45,9 +45,11 @@ class TestFrontendBrowserContracts:
         expect(authenticated_page.get_by_role("main")).to_be_visible()
         # The headline depends on what the org holds; a page has exactly one.
         expect(authenticated_page.get_by_role("link", name="Home", exact=True)).to_be_visible()
-        expect(
-            authenticated_page.get_by_role("main").get_by_role("heading", level=1)
-        ).to_be_visible(timeout=20_000)
+        headline = authenticated_page.get_by_role("main").get_by_role("heading", level=1)
+        expect(headline).to_be_visible(timeout=20_000)
+        # A page that crashed or never loaded has a headline too.
+        expect(headline.get_by_role("status")).to_have_count(0, timeout=20_000)
+        expect(headline).not_to_have_text("that broke.")
 
     def test_graph_renders_seeded_knowledge(
         self,
