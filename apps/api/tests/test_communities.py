@@ -782,6 +782,77 @@ class TestHierarchicalGraph:
         assert data.clusters[0]["type_distribution"] == {"topic": 2}
 
     @pytest.mark.asyncio
+    async def test_a_type_filter_keeps_nodes_that_only_link_to_other_types(
+        self,
+        mock_client: MagicMock,
+    ) -> None:
+        def in_project(entity_id: str, entity_type: EntityType, project_id: str) -> Entity:
+            return Entity(
+                id=entity_id,
+                name=entity_id,
+                entity_type=entity_type,
+                metadata={"project_id": project_id},
+            )
+
+        # Tasks link to their epic, never to each other. One links to nothing,
+        # and one only to an epic in a project outside the view.
+        entities = [
+            in_project("epic-a", EntityType.EPIC, "proj-a"),
+            in_project("task-1", EntityType.TASK, "proj-a"),
+            in_project("task-2", EntityType.TASK, "proj-a"),
+            in_project("task-3", EntityType.TASK, "proj-a"),
+            in_project("task-alone", EntityType.TASK, "proj-a"),
+            in_project("task-elsewhere", EntityType.TASK, "proj-a"),
+            in_project("epic-b", EntityType.EPIC, "proj-b"),
+        ]
+        relationships = [
+            _make_relationship("r1", "task-1", "epic-a"),
+            _make_relationship("r2", "task-2", "epic-a"),
+            _make_relationship("r3", "task-3", "epic-a"),
+            _make_relationship("r4", "task-elsewhere", "epic-b"),
+        ]
+
+        async def tasks_on_the_map(project_ids: list[str] | None):
+            communities.HIERARCHICAL_CACHE.clear()
+            communities.GRAPH_LOD_CACHE.clear()
+            communities.GRAPH_SNAPSHOT_CACHE.clear()
+            return await get_hierarchical_graph(
+                mock_client,
+                TEST_ORG_ID,
+                resolution="detail",
+                project_ids=project_ids,
+                entity_types=["task"],
+                principal_id="reader",
+                accessible_projects={"proj-a", "proj-b"},
+            )
+
+        with (
+            patch(
+                "sibyl_core.services.graph_community_snapshot._list_all_entities",
+                AsyncMock(return_value=entities),
+            ),
+            patch(
+                "sibyl_core.services.graph_community_snapshot._list_all_relationships",
+                AsyncMock(return_value=relationships),
+            ),
+        ):
+            everywhere = await tasks_on_the_map(None)
+            in_one_project = await tasks_on_the_map(["proj-a"])
+
+        assert {node["id"] for node in everywhere.nodes} == {
+            "task-1",
+            "task-2",
+            "task-3",
+            "task-elsewhere",
+        }
+        assert everywhere.total_nodes == 4
+        assert {node["id"] for node in in_one_project.nodes} == {"task-1", "task-2", "task-3"}
+        assert in_one_project.total_nodes == 3
+        assert in_one_project.overview is not None
+        assert in_one_project.overview.nodes
+        assert {node["type"] for node in in_one_project.overview.nodes} == {"task"}
+
+    @pytest.mark.asyncio
     async def test_sampling_preserves_secondary_entity_types(
         self,
         mock_client: MagicMock,

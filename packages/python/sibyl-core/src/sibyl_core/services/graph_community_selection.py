@@ -220,6 +220,29 @@ def _focused_entity_ids(
     return focused_ids
 
 
+def _connection_counts(
+    entities: list[Entity],
+    relationships: list[Relationship],
+    *,
+    project_ids: list[str] | None = None,
+) -> Counter[str]:
+    """How many connections each node has inside the projects in view.
+
+    A filter by type does not count here. Most tasks link to a project or an
+    epic and not to another task, so counting only links between nodes of the
+    chosen type would call them isolated and drop them from the map.
+    """
+    scope_ids = _focused_entity_ids(entities, relationships, project_ids=project_ids)
+    degrees: Counter[str] = Counter()
+    for relationship in relationships:
+        if relationship.source_id not in scope_ids or relationship.target_id not in scope_ids:
+            continue
+        degrees[relationship.source_id] += 1
+        if relationship.target_id != relationship.source_id:
+            degrees[relationship.target_id] += 1
+    return degrees
+
+
 def _graph_totals_from_snapshot(
     entities: list[Entity],
     relationships: list[Relationship],
@@ -257,13 +280,7 @@ def _build_graph_nodes_from_snapshot(
         entity_types=entity_types,
     )
     entity_by_id = _entity_index(entities)
-    degrees: Counter[str] = Counter()
-    for relationship in relationships:
-        if relationship.source_id not in focused_ids or relationship.target_id not in focused_ids:
-            continue
-        degrees[relationship.source_id] += 1
-        if relationship.target_id != relationship.source_id:
-            degrees[relationship.target_id] += 1
+    degrees = _connection_counts(entities, relationships, project_ids=project_ids)
 
     adjacency = _build_focused_adjacency(relationships, focused_ids)
     selected_ids = _pick_connected_node_ids(
@@ -397,13 +414,7 @@ def _build_overview_graph_from_snapshot(
             resolution=GRAPH_RESOLUTION_OVERVIEW,
         )
 
-    degrees: Counter[str] = Counter()
-    for relationship in relationships:
-        if relationship.source_id not in focused_ids or relationship.target_id not in focused_ids:
-            continue
-        degrees[relationship.source_id] += 1
-        if relationship.target_id != relationship.source_id:
-            degrees[relationship.target_id] += 1
+    degrees = _connection_counts(entities, relationships, project_ids=project_ids)
 
     # Sorted walks and id tie-breaks: replicas hash strings differently, so set
     # order must never pick which clusters a reader sees or what they are called.
@@ -422,8 +433,8 @@ def _build_overview_graph_from_snapshot(
     # Map the largest real communities only: exclude the unclustered remainder
     # and the long tail of tiny communities so the overview reads as a clean
     # domain map, not a field of dots. A community whose focused members are
-    # all isolated inside the focus (their edges lead out of it) is excluded
-    # too: the detail sample and the totals keep only connected nodes, so a
+    # all isolated in the projects in view (their edges lead out of them) is
+    # excluded too: the detail sample and the totals keep only connected nodes, so a
     # bubble for it would stand for nothing the detail can ever show. Member
     # counts still cover the whole focused membership, matching the legend.
     ranked_clusters = sorted(
@@ -604,13 +615,7 @@ def _build_cluster_detail_graph_from_snapshot(
             displayed_edges=0,
         )
 
-    degrees: Counter[str] = Counter()
-    for relationship in relationships:
-        if relationship.source_id not in focused_ids or relationship.target_id not in focused_ids:
-            continue
-        degrees[relationship.source_id] += 1
-        if relationship.target_id != relationship.source_id:
-            degrees[relationship.target_id] += 1
+    degrees = _connection_counts(entities, relationships, project_ids=project_ids)
 
     selected_cluster_ids = set(
         _pick_representative_node_ids(

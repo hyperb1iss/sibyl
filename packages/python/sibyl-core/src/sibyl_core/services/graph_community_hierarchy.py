@@ -23,6 +23,7 @@ from sibyl_core.services.graph_community_selection import (
     DETECTION_MAX_RELATIONSHIPS,
     _build_cluster_detail_graph_from_snapshot,
     _build_overview_graph_from_snapshot,
+    _connection_counts,
     _focused_entity_ids,
     _lod_cache_key,
     _snapshot_to_networkx,
@@ -273,14 +274,14 @@ def _structural_totals(
         project_ids=project_ids,
         entity_types=entity_types,
     )
-    structural_endpoints: set[str] = set()
-    total_edge_count = 0
-    for relationship in relationships:
-        if relationship.source_id in totals_focused and relationship.target_id in totals_focused:
-            total_edge_count += 1
-            structural_endpoints.add(relationship.source_id)
-            structural_endpoints.add(relationship.target_id)
-    return relationships, len(structural_endpoints), total_edge_count
+    degrees = _connection_counts(snapshot.entities, relationships, project_ids=project_ids)
+    total_node_count = sum(1 for entity_id in totals_focused if degrees[entity_id] > 0)
+    total_edge_count = sum(
+        1
+        for relationship in relationships
+        if relationship.source_id in totals_focused and relationship.target_id in totals_focused
+    )
+    return relationships, total_node_count, total_edge_count
 
 
 def _detect_clusters(entities: list[Entity], relationships: list[Relationship]):
