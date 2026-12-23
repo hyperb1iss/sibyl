@@ -672,12 +672,12 @@ async def _github_fetch_identity(access_token: str) -> GitHubUserIdentity:
 
 @router.get("/providers", response_model=AuthProvidersResponse)
 async def auth_providers() -> AuthProvidersResponse:
-    setup_mode = await is_setup_mode()
+    open_for_setup = await is_setup_mode() and not config_module.settings.sso_only_instance
     return AuthProvidersResponse(
         local_auth_enabled=(
             config_module.settings.local_auth_enabled
             or config_module.settings.break_glass_enabled
-            or setup_mode
+            or open_for_setup
         ),
         break_glass_enabled=config_module.settings.break_glass_enabled,
         providers=[

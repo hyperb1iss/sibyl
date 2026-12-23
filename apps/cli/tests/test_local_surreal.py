@@ -31,6 +31,8 @@ def test_local_compose_defaults_to_fully_surreal_runtime() -> None:
     assert api["environment"]["SIBYL_AUTH_STORE"] == "surreal"
     assert api["environment"]["SIBYL_SURREAL_URL"] == "ws://surrealdb:8000/rpc"
     assert api["environment"]["SIBYL_COORDINATION_BACKEND"] == "local"
+    # Production turns password sign-in off, and this stack has no other way in.
+    assert api["environment"]["SIBYL_LOCAL_AUTH_ENABLED"] == "true"
 
 
 def test_local_compose_uses_versioned_sibyl_images() -> None:

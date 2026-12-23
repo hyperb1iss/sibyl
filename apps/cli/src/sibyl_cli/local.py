@@ -161,6 +161,8 @@ COMPOSE_CONFIG = {
                 "SIBYL_SERVER_HOST": "0.0.0.0",
                 "SIBYL_SERVER_PORT": "3334",
                 "SIBYL_ENVIRONMENT": "production",
+                # Off by default in production, and this stack has no other way to sign in.
+                "SIBYL_LOCAL_AUTH_ENABLED": "true",
             },
             "healthcheck": {
                 "test": [

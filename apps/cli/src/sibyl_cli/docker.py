@@ -64,6 +64,9 @@ MANAGED_IMAGE_REPOSITORIES = (
 VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
 # The URL setting bundles before 1.5 wrote in its place, which Sibyl never read.
 LEGACY_VALKEY_URL = "redis://valkey:6379/0"
+# Password sign-in is off by default in production, and this bundle starts with
+# no other way to sign in.
+LOCAL_AUTH_ENV = {"SIBYL_LOCAL_AUTH_ENABLED": "true"}
 SETTINGS_KEY_ENV = {"SIBYL_SETTINGS_KEY": "${SIBYL_SETTINGS_KEY:-}"}
 WORKER_SECRETS_ENV = {
     "SIBYL_JWT_SECRET": "${SIBYL_JWT_SECRET}",
@@ -116,6 +119,7 @@ def compose_config(
                 "SIBYL_SERVER_HOST": "0.0.0.0",
                 "SIBYL_SERVER_PORT": "3334",
                 "SIBYL_ENVIRONMENT": "production",
+                **LOCAL_AUTH_ENV,
             },
             "restart": "unless-stopped",
         },
@@ -283,9 +287,9 @@ def _migrate_runtime_services(services: dict[str, Any]) -> None:
     """Bring an older bundle's API and worker up to what init writes now.
 
     Older bundles pointed both at Valkey through a URL setting Sibyl never
-    read, gave the worker no keys, and kept the settings key inside the API
-    container. Only what init itself wrote is rewritten; a value edited by
-    hand stays.
+    read, gave the worker no keys, kept the settings key inside the API
+    container, and refused password sign-in once setup was done. Only what
+    init itself wrote is rewritten; a value edited by hand stays.
     """
     for name in ("api", "worker"):
         service = services.get(name)
@@ -298,6 +302,13 @@ def _migrate_runtime_services(services: dict[str, Any]) -> None:
                 environment.setdefault(key, value)
         for key, value in (WORKER_SECRETS_ENV if name == "worker" else SETTINGS_KEY_ENV).items():
             environment.setdefault(key, value)
+        # With SSO added by hand, or settings kept in a file of their own, an
+        # unset value may be how the operator keeps passwords off.
+        if name == "api" and not (
+            "env_file" in service or any(key.startswith("SIBYL_OIDC") for key in environment)
+        ):
+            for key, value in LOCAL_AUTH_ENV.items():
+                environment.setdefault(key, value)
         if name == "worker":
             if service.get("command") == ["sibyld", "worker"]:
                 service["command"] = list(WORKER_COMMAND)

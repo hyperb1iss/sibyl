@@ -9,10 +9,11 @@ auth disabled, setup mode changes nothing about what is reachable.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from sibyl import config as config_module
 from sibyl.api.routes import auth as auth_routes
@@ -104,14 +105,54 @@ async def test_setup_gates_require_token_in_setup_mode_when_sso_only(
 ) -> None:
     monkeypatch.setattr(surreal_setup, "is_setup_mode", AsyncMock(return_value=True))
 
-    class _BareRequest:
-        headers: dict[str, str] = {}
-        cookies: dict[str, str] = {}
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
 
-    with pytest.raises(HTTPException) as exc:
-        await surreal_setup.require_setup_mode_or_auth(_BareRequest())
-    assert exc.value.status_code == 401
+    for gate in (
+        surreal_setup.require_setup_mode_or_auth,
+        surreal_setup.require_setup_mode_or_admin,
+        surreal_setup.require_settings_admin,
+        surreal_setup.require_settings_owner,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await gate(request)
+        assert exc.value.status_code == 401, gate.__name__
 
-    with pytest.raises(HTTPException) as exc:
-        await surreal_setup.require_setup_mode_or_admin(_BareRequest())
-    assert exc.value.status_code == 401
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "gate",
+    [
+        surreal_setup.require_setup_mode_or_auth,
+        surreal_setup.require_setup_mode_or_admin,
+        surreal_setup.require_settings_admin,
+        surreal_setup.require_settings_owner,
+    ],
+)
+async def test_setup_gates_open_during_setup_without_sso(
+    gate: Callable[[object], Awaitable[object]],
+    monkeypatch: pytest.MonkeyPatch,
+    local_identity: None,
+) -> None:
+    monkeypatch.setattr(surreal_setup, "is_setup_mode", AsyncMock(return_value=True))
+
+    assert await gate(object()) is None
+
+
+@pytest.mark.asyncio
+async def test_password_form_is_not_offered_in_setup_mode_when_sso_only(
+    monkeypatch: pytest.MonkeyPatch,
+    sso_only: None,
+) -> None:
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=True))
+
+    assert (await auth_routes.auth_providers()).local_auth_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_password_form_is_offered_in_setup_mode_without_sso(
+    monkeypatch: pytest.MonkeyPatch,
+    local_identity: None,
+) -> None:
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=True))
+
+    assert (await auth_routes.auth_providers()).local_auth_enabled is True
