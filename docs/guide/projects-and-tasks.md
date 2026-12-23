@@ -184,12 +184,12 @@ Waiting does not protect you from overwriting something you have not read. For t
 revision you last saw. Every change prints a new one:
 
 ```
-✓ Task started: task_6f1d2c3b8e04
+✓ Task started: 4b7e19d2-5c0a-4f63-8e1d-9a26c3f0b758
   Revision: 2 · Operation: 5d3f0c52 (applied)
 ```
 
 ```bash
-sibyl task complete task_6f1d2c3b8e04 --expected-revision 2 --learnings "..."
+sibyl task complete 4b7e19d2-5c0a-4f63-8e1d-9a26c3f0b758 --expected-revision 2 --learnings "..."
 ```
 
 If somebody changed the task since revision 2, nothing is written. The error starts with `Conflict:`

@@ -20,8 +20,9 @@ decision_c03e8f5a71d6  Payment worker retries for 60 seconds        decision  DE
 task_6f1d2c3b8e04      Retry the payment worker's queue connection  task      RELATED_TO    outgoing
 ```
 
-An ID starts with the type, so `decision_c03e8f5a71d6` is a decision. `sibyl show <id>` prints any
-of them in full.
+Most IDs start with the type, so `decision_c03e8f5a71d6` is a decision. A task that was created with
+the CLI, the REST API or the web app has a plain UUID instead. `sibyl show <id>` prints any of them
+in full.
 
 ## Entity Types
 
