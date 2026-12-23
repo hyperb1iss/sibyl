@@ -396,7 +396,7 @@ def test_longmemeval_v2_release_runbook_names_both_embedding_processes() -> None
     normalized = " ".join(runbook.split())
     assert "moon run api:serve-local-embeddings" in runbook
     assert "moon run api:worker-local-embeddings" in runbook
-    assert "Do not substitute the generic API or worker task" in normalized
+    assert "Do not use the ordinary API and worker tasks here" in normalized
     assert "up -d surrealdb-eval redis" in normalized
     assert "SIBYL_REDIS_PORT=6393" in runbook
 

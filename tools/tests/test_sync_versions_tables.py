@@ -19,7 +19,7 @@ def _stamp(text: str, version: str) -> str:
 
 
 def _version_row(text: str) -> str:
-    return next(line for line in text.splitlines() if "`sibyl_version`" in line)
+    return next(line for line in text.splitlines() if line.startswith("| `sibyl_version`"))
 
 
 @pytest.mark.parametrize("version", ["1.4.10", "1.5.0", "1.10.0-rc.12", "10.20.30"])
