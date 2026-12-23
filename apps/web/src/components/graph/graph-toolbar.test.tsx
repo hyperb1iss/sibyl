@@ -97,4 +97,12 @@ describe('GraphToolbar', () => {
     expect(onFocusProjectsChange).toHaveBeenCalledWith(false);
     expect(onIncludeSharedChange).toHaveBeenCalledWith(false);
   });
+
+  it('lays the totals out in the same row as the controls', () => {
+    render(<GraphToolbar {...toolbarProps()} stats={<div data-testid="totals" />} />);
+
+    const row = screen.getByTestId('totals').parentElement;
+    expect(row).toContainElement(screen.getByPlaceholderText('Search nodes...'));
+    expect(row).toHaveClass('flex-wrap');
+  });
 });

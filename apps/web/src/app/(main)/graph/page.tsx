@@ -75,7 +75,7 @@ function GraphPageContent() {
     >
       <div className="flex-1 flex gap-4 min-h-0 mt-0 md:mt-4">
         <div
-          className="flex-1 relative md:rounded-xl md:border border-sc-fg-subtle/20 overflow-hidden"
+          className="@container flex-1 relative md:rounded-xl md:border border-sc-fg-subtle/20 overflow-hidden"
           style={{ backgroundColor: colors.bg }}
           suppressHydrationWarning
         >
@@ -105,17 +105,18 @@ function GraphPageContent() {
             onFocusProjectsChange={graph.setFocusProjects}
             focusedProjectCount={graph.focusedProjectCount}
             focusAvailable={graph.canToggleFocus}
+            stats={
+              graph.data && (
+                <StatsOverlay
+                  totalNodes={graph.data.total_nodes}
+                  totalEdges={graph.data.total_edges}
+                  displayedNodes={nodeCount}
+                  displayedEdges={edgeCount}
+                  clusterCount={graph.data.clusters.length}
+                />
+              )
+            }
           />
-
-          {graph.data && (
-            <StatsOverlay
-              totalNodes={graph.data.total_nodes}
-              totalEdges={graph.data.total_edges}
-              displayedNodes={nodeCount}
-              displayedEdges={edgeCount}
-              clusterCount={graph.data.clusters.length}
-            />
-          )}
 
           <GraphCanvas
             ref={graphRef}
@@ -145,7 +146,7 @@ function GraphPageContent() {
             </div>
           )}
 
-          <div className="absolute bottom-4 right-4 z-10 text-xs text-sc-fg-subtle/50 hidden md:block">
+          <div className="absolute bottom-4 right-4 z-10 text-xs text-sc-fg-subtle/50 hidden md:@2xl:block">
             <kbd className="px-1.5 py-0.5 rounded bg-sc-bg-highlight/50 border border-sc-fg-subtle/20">
               scroll
             </kbd>{' '}

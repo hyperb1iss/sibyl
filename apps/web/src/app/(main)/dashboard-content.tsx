@@ -601,7 +601,7 @@ export function DashboardContent({ initialStats }: DashboardContentProps) {
         {/* Left Column - Main content */}
         <div className="flex-1 space-y-4 sm:space-y-6">
           {/* Task Overview */}
-          <div className="bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-4 sm:p-6 shadow-card">
+          <div className="@container bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl p-4 sm:p-6 shadow-card">
             <div className="flex items-center justify-between mb-4 sm:mb-6 gap-2">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-sc-coral/10 border border-sc-coral/20 flex items-center justify-center shrink-0">
@@ -626,8 +626,9 @@ export function DashboardContent({ initialStats }: DashboardContentProps) {
               </Link>
             </div>
 
-            {/* Task Status Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4">
+            {/* Task Status Grid. Columns follow the card, not the window: the sidebar
+                and right column can leave this card narrow on a wide screen. */}
+            <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-2 sm:gap-4">
               <Link
                 href="/tasks"
                 className="bg-sc-bg-highlight rounded-lg sm:rounded-xl p-3 sm:p-4 border border-sc-fg-subtle/10 hover:border-sc-cyan/30 transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"

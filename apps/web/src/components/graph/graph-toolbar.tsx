@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import {
   Check,
@@ -69,6 +69,7 @@ export function GraphToolbar({
   onFocusProjectsChange,
   focusedProjectCount,
   focusAvailable,
+  stats,
 }: {
   zoomLevel: ZoomLevelName;
   onJumpToLevel: (level: 'domains' | 'entities') => void;
@@ -95,6 +96,8 @@ export function GraphToolbar({
   onFocusProjectsChange?: (next: boolean) => void;
   focusedProjectCount?: number;
   focusAvailable?: boolean;
+  /** Graph totals, shown beside the desktop toolbar or under it when it fills the row. */
+  stats?: ReactNode;
 }) {
   const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -196,9 +199,11 @@ export function GraphToolbar({
         </button>
       </div>
 
-      {/* Desktop unified toolbar */}
-      <div className="absolute top-4 left-4 z-10 hidden md:block">
-        <Card className="!p-1.5 flex items-center gap-2">
+      {/* Desktop unified toolbar. One wrapping row, so the totals can never sit on
+          top of the controls. Only the toolbar takes pointer events; the gaps
+          still pan the canvas. */}
+      <div className="pointer-events-none absolute inset-x-4 top-4 z-10 hidden flex-wrap items-start justify-between gap-2 md:flex">
+        <Card className="!p-1.5 pointer-events-auto flex max-w-full flex-wrap items-center gap-2">
           {/* Resolution toggle: aggregate overview vs. node detail */}
           <div className="flex items-center gap-1 rounded-lg bg-sc-bg-highlight/40 p-0.5">
             <button
@@ -249,7 +254,7 @@ export function GraphToolbar({
             </button>
           )}
 
-          <div className="w-px h-5 bg-sc-fg-subtle/20" />
+          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
 
           {/* Zoom controls */}
           <div className="flex items-center gap-0.5">
@@ -300,7 +305,7 @@ export function GraphToolbar({
           </div>
 
           {/* Divider */}
-          <div className="w-px h-5 bg-sc-fg-subtle/20" />
+          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
 
           {/* Search input */}
           <div className="relative">
@@ -335,7 +340,7 @@ export function GraphToolbar({
           )}
 
           {/* Divider */}
-          <div className="w-px h-5 bg-sc-fg-subtle/20" />
+          <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
 
           {/* Entity type filter dropdown */}
           <div ref={dropdownRef} className="relative">
@@ -444,7 +449,7 @@ export function GraphToolbar({
 
           {canToggleFocus && (
             <>
-              <div className="w-px h-5 bg-sc-fg-subtle/20" />
+              <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
               <button
                 type="button"
                 onClick={() => onFocusProjectsChange?.(!focusActive)}
@@ -470,7 +475,7 @@ export function GraphToolbar({
 
           {canToggleShared && (
             <>
-              <div className="w-px h-5 bg-sc-fg-subtle/20" />
+              <div className="hidden @2xl:block w-px h-5 bg-sc-fg-subtle/20" />
               <button
                 type="button"
                 onClick={() => onIncludeSharedChange?.(!sharedActive)}
@@ -488,6 +493,7 @@ export function GraphToolbar({
             </>
           )}
         </Card>
+        {stats}
       </div>
 
       {/* Mobile zoom controls (bottom) */}
