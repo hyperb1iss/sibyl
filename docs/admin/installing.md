@@ -7,40 +7,51 @@ description:
 
 # Installing Sibyl
 
-Sibyl has two supported install shapes:
+This guide covers team and enterprise installations on Kubernetes.
 
-- **Default single-user install:** local username/password auth is enabled, the first setup signup
-  creates the owner/admin user, and later account creation is invite-only unless public signups are
-  explicitly enabled.
-- **Enterprise SSO install:** Kubernetes deployment behind a corporate identity provider, with OIDC
-  configured explicitly and local password login disabled only after an OIDC owner can sign in.
+::: tip Just want Sibyl for yourself?
 
-::: tip Just want Sibyl for yourself? This guide covers team and enterprise installs on Kubernetes.
-For a personal single-user instance, [Run Sibyl for Yourself](../guide/self-hosting.md) (one command
-with `sibyl up`) or the [single-host Ansible deploy](../deployment/ansible.md) for an always-on VM
-are the simpler paths. :::
+[Run Sibyl for Yourself](../guide/self-hosting.md) starts a personal instance with one command, and
+the [Ansible deployment](../deployment/ansible.md) sets up an always-on virtual machine. Both are
+simpler than this page.
 
-SurrealDB is the active data plane in both shapes. Valkey or Redis is only needed for coordination
-when running multiple backend or worker replicas. Enterprise installs add an ingress or Gateway API
-controller for TLS and routing.
+:::
+
+Users sign in to a Sibyl server in one of two ways:
+
+- **Email and password (the default):** the first person to sign up becomes the owner. After that,
+  accounts are created by invitation, unless you turn public signups on.
+- **Single sign-on (SSO):** people sign in through your company's identity provider over OIDC.
+  Password sign-in is turned off.
+
+Both keep all their data in SurrealDB. You also need Valkey or Redis when you run more than one
+backend or worker replica, and an ingress or Gateway API controller for TLS and routing.
 
 ## Prerequisites
 
-- Kubernetes cluster with a block-storage CSI driver.
-- A persistent claim shared by API and worker for completed validation receipts (ReadWriteMany
-  access for multi-node replicas).
+- A Kubernetes cluster with a block-storage CSI driver. The SurrealDB chart needs Kubernetes 1.29 or
+  later.
+- A persistent claim that the API and the worker both mount. It holds validation receipts (records
+  Sibyl keeps of finished validation runs) and, by default, backup archives. Replicas on more than
+  one node need ReadWriteMany access. Both can live in S3 instead; see
+  [Backup Archives](../deployment/helm-chart.md#backup-archives).
 - Helm 3.
 - A Gateway API-compatible controller or classic Ingress controller.
 - A secrets injector such as External Secrets Operator, Sealed Secrets, or your cloud KMS-backed
   secret manager.
 - SurrealDB 4.0.1, either through `charts/surrealdb` or a separately managed endpoint. A store a 3.x
   server wrote needs the one-way [SurrealDB 4.0 upgrade](../deployment/surrealdb-4-upgrade.md).
-- Valkey or Redis when backend or worker replicas are greater than one.
-- For enterprise SSO only: corporate OIDC app registration with MFA enforced at the provider.
+- Valkey or Redis when you run more than one backend or worker replica.
+- For SSO only: an OIDC app registration at your identity provider, with MFA enforced there.
 
 ## Install The Charts
 
-Render both charts before installing:
+These commands use the charts in a source checkout. To install the published charts instead, see
+[Kubernetes](../deployment/kubernetes.md#quick-start).
+
+Write the two values files first: `values-surrealdb.yaml` from [SurrealDB Values](#surrealdb-values)
+and `values-enterprise.yaml` from [Minimal Enterprise Values](#minimal-enterprise-values). Create
+the [secrets](#secrets) they name. Then render both charts and read the result:
 
 ```bash
 helm lint charts/sibyl charts/surrealdb
@@ -65,9 +76,50 @@ helm upgrade --install sibyl charts/sibyl \
   -f values-enterprise.yaml
 ```
 
+## SurrealDB Values
+
+The SurrealDB chart does not create a root password. Put one in a Secret, give it to the server as
+its first root user, and point the chart's own jobs at the same Secret:
+
+```bash
+kubectl create namespace sibyl
+kubectl create secret generic sibyl-surreal -n sibyl \
+  --from-literal=password="$(openssl rand -hex 32)"
+```
+
+```yaml
+connection:
+  existingSecret: sibyl-surreal
+
+surrealdb:
+  # Helm replaces lists, so the first three entries restate the chart's defaults.
+  podExtraEnv:
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: ""
+    - name: OTEL_SERVICE_NAME
+      value: sibyl-surrealdb
+    - name: SURREAL_SURREALKV_ENABLE_VLOG
+      value: "false"
+    - name: SURREAL_USER
+      value: root
+    - name: SURREAL_PASS
+      valueFrom:
+        secretKeyRef:
+          name: sibyl-surreal
+          key: password
+```
+
+SurrealDB creates the root user on its first start with an empty store. Changing the Secret later
+does not change the password of an existing store.
+
+Without `connection.existingSecret`, the chart's jobs read a Secret named `sibyl-surrealdb-root`
+(for this release name), which nothing creates. The bootstrap job that runs after every install then
+cannot start.
+
 ## Minimal Enterprise Values
 
 ```yaml
+publicUrl: "https://sibyl.example.com"
 coordinationBackend: redis
 
 auth:
@@ -87,6 +139,13 @@ oidc:
   silent_refresh_enabled: false
   extra_providers_enabled: false
 
+# Creates the organization that organization_slug names.
+bootstrap:
+  enabled: true
+  organization:
+    name: "Acme"
+    slug: "acme"
+
 backend:
   existingSecret: sibyl-secrets
   validationReceipts:
@@ -95,7 +154,6 @@ backend:
     # url: "s3://sibyl-receipts/prod?region=us-west-2"
   env:
     SIBYL_ENVIRONMENT: "production"
-    SIBYL_PUBLIC_URL: "https://sibyl.example.com"
   surreal:
     url: "ws://sibyl-surrealdb:8000/rpc"
     existingSecret: sibyl-surreal
@@ -118,28 +176,45 @@ ingress:
         - path: /mcp
           pathType: Prefix
           service: backend
+        # Sign-in for MCP clients that use OAuth.
+        - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
+          service: backend
         - path: /
           pathType: Prefix
           service: frontend
-
-networkPolicy:
-  enabled: true
-
-podSecurity:
-  enforceRestricted: true
 ```
 
-`organization_slug` is required for every OIDC provider and must exactly match a bootstrapped
-non-personal Sibyl organization. A verified role claim creates or updates membership only in that
-bound organization.
+`organization_slug` is required for every OIDC provider and must exactly match an existing
+organization that is not a personal one. `bootstrap.enabled: true` creates it with a job that runs
+after the install. Until it exists, OIDC sign-in answers `503` with the code
+`oidc_organization_unavailable`. A verified role claim creates or updates membership only in that
+organization.
+
+Add [network policies](../deployment/helm-chart.md#network-policy) and
+[Pod Security enforcement](../deployment/helm-chart.md#pod-security) once the install works. Both
+block Sibyl's own traffic or pods until you add the rules those sections list for your cluster.
 
 Keep cloud-specific annotations, certificate issuers, secret references, object storage mounts, and
-SIEM wiring in a deployment overlay.
+SIEM wiring in a separate values file for your deployment.
 
-The chart default keeps local username/password login enabled for simple self-hosted installs while
-leaving public signup, OIDC providers, silent refresh, extra OAuth providers, and break-glass access
-off. Enterprise SSO values should set `auth.localAuthEnabled=false` only after the corporate OIDC
-provider is configured and an owner has successfully signed in through it.
+By default the chart leaves password sign-in on, and public signup, OIDC providers, silent refresh,
+extra OAuth providers, and break-glass access off.
 
 ## OIDC Provider Setup
 
@@ -180,6 +255,10 @@ Add the API key for each model provider the server routes to, such as `SIBYL_ANT
 Claude and Cohere embeddings through the service account's IAM role and needs no provider key. An
 admin can also enter keys in the web app, which stores them encrypted with `SIBYL_SETTINGS_KEY`.
 
+That page needs an instance admin: the account created during setup, or the one the `bootstrap` job
+creates. People who sign in through single sign-on are never instance admins, not even owners. On an
+SSO-only server, put the provider keys in the Secret.
+
 Use a generated 32-byte or stronger `SIBYL_JWT_SECRET`. Keep `SIBYL_SETTINGS_KEY` stable so
 encrypted settings can be read after a restart. With Redis coordination, every API replica and
 worker must carry the same `SIBYL_SETTINGS_KEY` (or mount one shared key file), and sibyld refuses
@@ -191,25 +270,27 @@ and enter the encrypted settings again.
 
 ### Transactional Email
 
-Password reset and invitation emails need a delivery provider. Configure either Resend or SMTP, plus
-a from address:
+Sibyl sends one kind of email: password-reset links. It does not email invitations; the person who
+invites someone [copies the link](inviting-users.md#inviting-users-local--default-install) and sends
+it. For password resets, configure either SMTP or Resend, plus a from address:
 
 ```text
-# Option A: Resend
-SIBYL_RESEND_API_KEY
-SIBYL_EMAIL_FROM
-
-# Option B: SMTP
+# Option A: SMTP
 SIBYL_SMTP_HOST
 SIBYL_SMTP_PORT
 SIBYL_SMTP_USERNAME
 SIBYL_SMTP_PASSWORD
 SIBYL_EMAIL_FROM
+
+# Option B: Resend
+SIBYL_RESEND_API_KEY
+SIBYL_EMAIL_FROM
 ```
 
-Without one of these configured, Sibyl logs those emails to its JSONL outbox and skips live
-delivery, so invited users and password-reset requests never receive a link. When setting SMTP
-passwords in a Compose `.env` file, escape literal `$` characters as `$$`.
+SMTP is used when both are set. With neither, Sibyl drops the email and logs `email_skipped`, and
+the user never gets a link. For testing, set `SIBYL_EMAIL_OUTBOX_PATH` to a file and Sibyl appends
+each message to it as a line of JSON. When setting SMTP passwords in a Compose `.env` file, escape
+literal `$` characters as `$$`.
 
 ## Database Schema
 
@@ -229,17 +310,25 @@ already recorded, and verifies schema invariants after applying. If requests fai
 
 ## First Owner
 
-The default Sibyl install is local-first. The first setup signup creates the owner/admin user. After
-setup completes, account creation is invite-based unless `SIBYL_PUBLIC_SIGNUPS_ENABLED=true` or
-`auth.publicSignupsEnabled=true` is set.
+**Password sign-in.** The first person to sign up becomes the owner, so open the web app and sign up
+before you give anyone the address. After that, accounts need an invitation unless
+`SIBYL_PUBLIC_SIGNUPS_ENABLED=true` (`auth.publicSignupsEnabled: true` in the chart) is set.
 
-Enterprise SSO installs can opt into OIDC and then disable local password login after the corporate
-provider is working. Do not disable local auth on a fresh install before completing either local
-setup or a verified OIDC owner login, or the instance has no normal owner path.
+**Single sign-on.** Set `auth.localAuthEnabled: false` from the first install, as the values above
+do, and assign yourself the `Sibyl.Owner` role in the identity provider. Your first OIDC sign-in
+makes you the owner. While password sign-in is on and nobody has an account yet, anyone who reaches
+the server can sign up and become its owner, OIDC or not.
 
-Break-glass remains an explicit emergency path:
+If OIDC does not work and nobody can get in, use [break-glass access](break-glass.md). It creates a
+local owner account through the same bootstrap job:
 
 ```yaml
+bootstrap:
+  enabled: true
+  organization:
+    name: "Acme"
+    slug: "acme"
+
 breakGlass:
   enabled: true
   allowedIPs:
@@ -248,11 +337,8 @@ breakGlass:
   existingSecret: sibyl-break-glass
 ```
 
-After the OIDC owner signs in successfully, enterprise values may set `auth.localAuthEnabled=false`
-unless you are actively running the break-glass path. Set `expiresAt` no more than four hours out
-for an emergency window and keep `allowedIPs` scoped to the operator network. When break-glass is
-enabled, Sibyl denies login if either field is missing, if the expiry has passed, or if the expiry
-is more than four hours out.
+Keep `allowedIPs` to the operators' network. Sibyl denies the sign-in when either field is missing,
+when the expiry has passed, or when it is more than four hours out.
 
 ## Connect Machines
 

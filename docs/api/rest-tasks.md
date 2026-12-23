@@ -1,89 +1,94 @@
 # REST API: Tasks
 
-Task lifecycle management with workflow state machine and notes support.
-
-## Overview
-
-The tasks endpoint provides:
-
-- Task CRUD operations
-- Workflow state transitions (start, block, review, complete)
-- Task notes for collaboration
-- Proper state machine validation
+Create tasks, move them through their workflow, hand them to other agents, and add notes. Epics,
+which group tasks, are at [the end of this page](#epics).
 
 **Base URL:** `/api/tasks`
 
 ## Authentication
 
-All endpoints require authentication via:
+Send an access token or an [API key](./auth-api-keys.md) with `api:write`. Listing notes works with
+`api:read`.
 
-- JWT access token (cookie or Authorization header)
-- API key with `api:write` scope
+You need the organization role owner, admin, or member, and `project_contributor` on the task's
+project. [Authorization](./auth-authorization.md) explains both kinds of role.
 
-## Role Requirements
+## Reading and Deleting Tasks
 
-All task operations require: Owner, Admin, or Member role.
+A task is an entity, so the general endpoints read and delete it:
 
-## Task Model
+| To                   | Use                                                              |
+| -------------------- | ---------------------------------------------------------------- |
+| Read one task        | [`GET /api/entities/{id}`](./rest-entities.md#get-entity)        |
+| List or filter tasks | [`POST /api/search/explore`](./rest-search.md#graph-exploration) |
+| Delete a task        | [`DELETE /api/entities/{id}`](./rest-entities.md#delete-entity)  |
 
-```typescript
-interface Task {
-  id: string;
-  title: string;
-  description: string;
-  status: TaskStatus;
-  priority: TaskPriority;
-  complexity: TaskComplexity;
-  project_id: string;
-  epic_id?: string;
-  assignees: string[];
-  feature?: string;
-  tags: string[];
-  technologies: string[];
-  branch_name?: string;
-  pr_url?: string;
-  sprint?: string;
-  due_date?: string;
-  estimated_hours?: number;
-  actual_hours?: number;
-  domain?: string;
-  task_order?: number;
-  created_at: string;
-  updated_at: string;
-}
-```
+To take a task out of the way and keep its history, archive it.
+
+## Values
 
 ### Status Values
 
-| Status     | Description           |
-| ---------- | --------------------- |
-| `backlog`  | Not yet prioritized   |
-| `todo`     | Ready to work on      |
-| `doing`    | Currently in progress |
-| `blocked`  | Waiting on dependency |
-| `review`   | In code review        |
-| `done`     | Completed             |
-| `archived` | Archived (terminal)   |
+| Status     | Description                               |
+| ---------- | ----------------------------------------- |
+| `backlog`  | Not planned yet                           |
+| `todo`     | Ready to work on (default for a new task) |
+| `doing`    | In progress                               |
+| `blocked`  | Waiting on something                      |
+| `review`   | Waiting for review                        |
+| `done`     | Finished                                  |
+| `archived` | Put away. Final                           |
+
+A task can move from any status to any other, except out of `archived`. Trying that returns `400`:
+
+```json
+{
+  "error": "invalid_request",
+  "message": "Invalid transition: archived -> doing.",
+  "request_id": "req_a1b2c3d4e5f6",
+  "remediation": "Check the command arguments and try again."
+}
+```
+
+When a task moves to `doing`, `review`, or `blocked` and its epic is still in `planning`, the epic
+moves to `in_progress`.
 
 ### Priority Values
 
-| Priority   | Description               |
-| ---------- | ------------------------- |
-| `critical` | Immediate attention       |
-| `high`     | Important, do soon        |
-| `medium`   | Normal priority (default) |
-| `low`      | Nice to have              |
-| `someday`  | Backlog item              |
+`critical`, `high`, `medium` (default), `low`, `someday`
 
 ### Complexity Values
 
-| Complexity | Description         |
-| ---------- | ------------------- |
-| `trivial`  | Minutes of work     |
-| `simple`   | Less than an hour   |
-| `medium`   | Few hours (default) |
-| `complex`  | Multiple days       |
-| `epic`     | Needs breakdown     |
+| Complexity | Rough size            |
+| ---------- | --------------------- |
+| `trivial`  | Minutes               |
+| `simple`   | Less than an hour     |
+| `medium`   | A few hours (default) |
+| `complex`  | More than a day       |
+| `epic`     | Too big. Split it up  |
+
+## Revisions and Retries
+
+Every change to a task raises its `revision`. Send the revision you last read as
+`expected_revision`, and the change is refused with `409` if someone else has changed the task
+since. All the actions and the update endpoint accept it.
+
+Every endpoint here that changes a task accepts an
+[`Idempotency-Key`](./index.md#idempotent-requests) header, so a retry does not repeat the change.
+Responses carry a `mutation_receipt`:
+
+```json
+{
+  "operation_id": "9f1c...",
+  "applied": true,
+  "revision": 4,
+  "affected_records": ["entity:task_xyz789"],
+  "idempotency_key": null,
+  "replayed": false
+}
+```
+
+`applied: false` means the change is queued. The examples below leave the receipt out.
 
 ## Endpoints
 
@@ -98,36 +103,30 @@ POST /api/tasks
 ```json
 {
   "title": "Implement OAuth callback handler",
-  "description": "Handle OAuth callback from GitHub with PKCE validation",
-  "project_id": "proj_abc123",
+  "description": "Handle the OAuth callback from GitHub with PKCE validation",
+  "project_id": "project_abc123",
   "priority": "high",
-  "complexity": "medium",
-  "status": "todo",
   "assignees": ["alice"],
   "epic_id": "epic_oauth",
-  "feature": "authentication",
-  "tags": ["backend", "security"],
-  "technologies": ["python", "fastapi"],
   "depends_on": ["task_oauth_setup"]
 }
 ```
 
-**Request Schema:**
-
-| Field          | Type     | Required | Default  | Description       |
-| -------------- | -------- | -------- | -------- | ----------------- |
-| `title`        | string   | Yes      | -        | Task title        |
-| `description`  | string   | No       | ""       | Task description  |
-| `project_id`   | string   | Yes      | -        | Parent project ID |
-| `priority`     | string   | No       | `medium` | Task priority     |
-| `complexity`   | string   | No       | `medium` | Task complexity   |
-| `status`       | string   | No       | `todo`   | Initial status    |
-| `assignees`    | string[] | No       | []       | Assignee names    |
-| `epic_id`      | string   | No       | -        | Parent epic ID    |
-| `feature`      | string   | No       | -        | Feature area      |
-| `tags`         | string[] | No       | []       | Tags              |
-| `technologies` | string[] | No       | []       | Technologies      |
-| `depends_on`   | string[] | No       | []       | Task dependencies |
+| Field            | Type     | Default  | Description                       |
+| ---------------- | -------- | -------- | --------------------------------- |
+| `title`          | string   | Required |                                   |
+| `project_id`     | string   | Required |                                   |
+| `description`    | string   | -        |                                   |
+| `priority`       | string   | `medium` | See above                         |
+| `complexity`     | string   | `medium` | See above                         |
+| `status`         | string   | `todo`   | See above                         |
+| `assignees`      | string[] | `[]`     | Names, or channels such as `@ada` |
+| `epic_id`        | string   | -        | Epic to put it in                 |
+| `parent_task_id` | string   | -        | Task it is part of                |
+| `depends_on`     | string[] | `[]`     | Tasks that must be done first     |
+| `feature`        | string   | -        | Feature area                      |
+| `tags`           | string[] | `[]`     |                                   |
+| `technologies`   | string[] | `[]`     |                                   |
 
 **Response:**
 
@@ -138,28 +137,29 @@ POST /api/tasks
   "task_id": "task_xyz789",
   "message": "Task created successfully",
   "data": {
-    "project_id": "proj_abc123"
+    "project_id": "project_abc123",
+    "revision": 1
   }
 }
 ```
 
-### Start Task
+An epic or dependency that does not exist returns `404`, and an `epic_id` that is not an epic
+returns `400`.
 
-```http
-POST /api/tasks/{task_id}/start
-```
+### Workflow Actions
 
-Moves task from `todo` to `doing` status.
+These six endpoints change the status. The body is optional unless a field is marked required.
 
-**Request Body (optional):**
+| Endpoint                             | New status | Body fields                              |
+| ------------------------------------ | ---------- | ---------------------------------------- |
+| `POST /api/tasks/{task_id}/start`    | `doing`    | `assignee`                               |
+| `POST /api/tasks/{task_id}/block`    | `blocked`  | `reason` (required)                      |
+| `POST /api/tasks/{task_id}/unblock`  | `doing`    | -                                        |
+| `POST /api/tasks/{task_id}/review`   | `review`   | `pr_url`, `commit_shas`                  |
+| `POST /api/tasks/{task_id}/complete` | `done`     | `learnings`, `actual_hours`, `cited_ids` |
+| `POST /api/tasks/{task_id}/archive`  | `archived` | `reason`                                 |
 
-```json
-{
-  "assignee": "alice"
-}
-```
-
-**Response:**
+They all return the same shape:
 
 ```json
 {
@@ -169,160 +169,29 @@ Moves task from `todo` to `doing` status.
   "message": "Task started",
   "data": {
     "status": "doing",
-    "branch_name": "task/xyz789-implement-oauth"
+    "branch_name": "task/task_xyz-implement-oauth"
   }
 }
 ```
 
-### Block Task
+#### Start Task
 
-```http
-POST /api/tasks/{task_id}/block
-```
+Suggests a Git branch name in `branch_name`. Send an `assignee`. Without one, `system` is added to
+the task's assignees.
 
-Marks task as blocked with a reason.
-
-**Request Body:**
-
-```json
-{
-  "reason": "Waiting on API credentials from vendor"
-}
-```
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "action": "block_task",
-  "task_id": "task_xyz789",
-  "message": "Task blocked: Waiting on API credentials from vendor",
-  "data": {
-    "status": "blocked",
-    "reason": "Waiting on API credentials from vendor"
-  }
-}
-```
-
-### Unblock Task
-
-```http
-POST /api/tasks/{task_id}/unblock
-```
-
-Resumes a blocked task (moves to `doing`).
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "action": "unblock_task",
-  "task_id": "task_xyz789",
-  "message": "Task unblocked, resuming work",
-  "data": {
-    "status": "doing"
-  }
-}
-```
-
-### Submit for Review
-
-```http
-POST /api/tasks/{task_id}/review
-```
-
-Submits task for code review.
-
-**Request Body (optional):**
-
-```json
-{
-  "pr_url": "https://github.com/org/repo/pull/42",
-  "commit_shas": ["abc123", "def456"]
-}
-```
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "action": "submit_review",
-  "task_id": "task_xyz789",
-  "message": "Task submitted for review",
-  "data": {
-    "status": "review",
-    "pr_url": "https://github.com/org/repo/pull/42"
-  }
-}
-```
-
-### Complete Task
-
-```http
-POST /api/tasks/{task_id}/complete
-```
-
-Marks task as done with optional learnings.
-
-**Request Body (optional):**
+#### Complete Task
 
 ```json
 {
   "actual_hours": 4.5,
-  "learnings": "OAuth state parameter must be cryptographically random. Used secrets.token_urlsafe(32) for 256-bit entropy."
+  "learnings": "The OAuth state parameter must be cryptographically random.",
+  "cited_ids": ["pattern_oauth"]
 }
 ```
 
-**Response:**
-
-```json
-{
-  "success": true,
-  "action": "complete_task",
-  "task_id": "task_xyz789",
-  "message": "Task completed with learnings captured",
-  "data": {
-    "status": "done",
-    "learnings": "OAuth state parameter must be..."
-  }
-}
-```
-
-When learnings are provided, Sibyl automatically creates an episode entity and enqueues it for
-processing in the background.
-
-### Archive Task
-
-```http
-POST /api/tasks/{task_id}/archive
-```
-
-Archives task without completing.
-
-**Request Body (optional):**
-
-```json
-{
-  "reason": "Requirement changed, no longer needed"
-}
-```
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "action": "archive_task",
-  "task_id": "task_xyz789",
-  "message": "Task archived",
-  "data": {
-    "status": "archived"
-  }
-}
-```
+- `learnings`: what you found out. Sibyl saves it on the task and turns it into an `episode` and a
+  `procedure` in the background, so later work can find it.
+- `cited_ids`: memories that helped. Sibyl uses this when it ranks memories later.
 
 ### Update Task
 
@@ -330,54 +199,56 @@ Archives task without completing.
 PATCH /api/tasks/{task_id}
 ```
 
-Updates task fields directly. Bypasses workflow state machine.
+Changes the fields you send and leaves the rest.
 
 **Request Body:**
 
 ```json
 {
-  "status": "todo",
   "priority": "critical",
-  "complexity": "complex",
-  "title": "Updated task title",
-  "description": "Updated description",
   "assignees": ["alice", "bob"],
-  "epic_id": "epic_new",
-  "feature": "new-feature",
-  "tags": ["urgent"],
-  "technologies": ["python", "redis"]
+  "epic_id": "epic_new"
 }
 ```
 
-**Request Schema (all fields optional):**
+It accepts every field from [Create Task](#create-task) except `project_id` and `depends_on`, and
+these:
 
-| Field          | Type     | Description      |
-| -------------- | -------- | ---------------- |
-| `status`       | string   | New status       |
-| `priority`     | string   | New priority     |
-| `complexity`   | string   | New complexity   |
-| `title`        | string   | New title        |
-| `description`  | string   | New description  |
-| `assignees`    | string[] | New assignees    |
-| `epic_id`      | string   | New epic         |
-| `feature`      | string   | New feature area |
-| `tags`         | string[] | New tags         |
-| `technologies` | string[] | New technologies |
+| Field                   | Type     | Description                                                        |
+| ----------------------- | -------- | ------------------------------------------------------------------ |
+| `add_depends_on`        | string[] | Dependencies to add                                                |
+| `remove_depends_on`     | string[] | Dependencies to remove                                             |
+| `expected_revision`     | integer  | Refuse the update if the task has changed                          |
+| `mirrors_source_status` | boolean  | For tools that copy status from another tracker. Needs `sync=true` |
+
+`assignees`, `tags`, and `technologies` replace the whole list.
+
+**Query Parameters:**
+
+| Parameter | Default | Description                                          |
+| --------- | ------- | ---------------------------------------------------- |
+| `sync`    | false   | `true` waits for the change. By default it is queued |
 
 **Response:**
+
+By default the update is queued, and reading the task right away can return the old values:
 
 ```json
 {
   "success": true,
   "action": "update_task",
   "task_id": "task_xyz789",
-  "message": "Task updated: priority, assignees",
-  "data": {
-    "priority": "critical",
-    "assignees": ["alice", "bob"]
-  }
+  "message": "Update queued",
+  "data": { "job_id": "job_abc123" },
+  "mutation_receipt": { "applied": false }
 }
 ```
+
+With `?sync=true` the change is stored before the response, and `data.revision` has the new
+revision.
+
+This endpoint cannot set `due_date`, `sprint`, `estimated_hours`, `domain`, or `task_order`. The MCP
+tool can, with [`update_task`](./mcp-manage.md#task-workflow-actions).
 
 ### Assign Task
 
@@ -385,23 +256,25 @@ Updates task fields directly. Bypasses workflow state machine.
 POST /api/tasks/{task_id}/assign
 ```
 
-Hands a task to another person's agents. Adds the sibylnet channel in `to` to the task's assignees
-through the same locked update as `PATCH`, then posts the handoff to that channel on thread
-`task:<task_id>`, pinned to the task's project. Needs the access an update needs, within the API
-key's project grants. Assigning a channel that is already assigned leaves the task alone and posts
-the handoff again. Honors `Idempotency-Key`: a retry posts once. See the
-[sibylnet guide](/guide/sibylnet#handing-work-to-another-agent).
+Hands a task to another person's agents. It adds a channel to the task's assignees and posts a
+message there, in the thread `task:<task_id>`. Channels belong to sibylnet, the messaging between
+agents. See [the sibylnet guide](../guide/sibylnet.md#handing-work-to-another-agent).
 
 **Request Body:**
 
 ```json
 {
   "to": "@ada",
-  "note": "The fixture fix is on the branch; the migration needs a review.",
-  "agent": "claude-code",
-  "session": "session-1"
+  "note": "The fixture fix is on the branch; the migration needs a review."
 }
 ```
+
+| Field     | Type   | Description                                       |
+| --------- | ------ | ------------------------------------------------- |
+| `to`      | string | Required. The channel, such as a person's `@name` |
+| `note`    | string | What they need to know (up to 16,000 characters)  |
+| `agent`   | string | Which agent is sending (up to 64)                 |
+| `session` | string | Its session (up to 128)                           |
 
 **Response:**
 
@@ -413,15 +286,16 @@ the handoff again. Honors `Idempotency-Key`: a retry posts once. See the
     "id": "b1f0c2de-...",
     "channel": "@ada",
     "thread": "task:task_xyz789",
-    "project_id": "proj_abc123",
+    "project_id": "project_abc123",
     "body": "Assigned: Implement OAuth\nThe fixture fix is on the branch; the migration needs a review.\nTask: task_xyz789"
-  },
-  "mutation_receipt": { "applied": true, "revision": 4 }
+  }
 }
 ```
 
-`task` is the full task as `GET /api/entities/{id}` returns it, and `message` the full posted
-sibylnet message; both are trimmed here.
+`task` is the full entity and `message` the full message. Both are shortened here.
+
+Assigning a channel that already has the task leaves the task alone and posts the message again. To
+retry safely, send an `Idempotency-Key`.
 
 ### Unassign Task
 
@@ -429,17 +303,16 @@ sibylnet message; both are trimmed here.
 POST /api/tasks/{task_id}/unassign
 ```
 
-Takes the channel in `assignee` off the task and posts a one-line notice,
-`Unassigned: <title> (task <task_id>)`, on the same thread. A channel that was not assigned changes
-nothing, posts nothing, and comes back with `changed: false` and `message: null`.
-
-**Request Body:**
+Takes the channel in `assignee` off the task and posts a one-line notice in the same thread.
 
 ```json
 {
   "assignee": "@ada"
 }
 ```
+
+If the channel did not have the task, nothing happens, and the response has `changed: false` and
+`message: null`.
 
 ## Task Notes
 
@@ -449,25 +322,21 @@ nothing, posts nothing, and comes back with `changed: false` and `message: null`
 POST /api/tasks/{task_id}/notes
 ```
 
-Adds a note to a task.
-
 **Request Body:**
 
 ```json
 {
-  "content": "Discussed with team, will use PKCE flow instead of implicit",
-  "author_type": "user",
-  "author_name": "alice"
+  "content": "Discussed with the team. We will use PKCE.",
+  "author_type": "agent",
+  "author_name": "claude"
 }
 ```
 
-**Request Schema:**
-
-| Field         | Type   | Required | Default | Description       |
-| ------------- | ------ | -------- | ------- | ----------------- |
-| `content`     | string | Yes      | -       | Note content      |
-| `author_type` | string | No       | `user`  | `user` or `agent` |
-| `author_name` | string | No       | ""      | Author identifier |
+| Field         | Type   | Default  | Description       |
+| ------------- | ------ | -------- | ----------------- |
+| `content`     | string | Required |                   |
+| `author_type` | string | `user`   | `user` or `agent` |
+| `author_name` | string | `""`     |                   |
 
 **Response:**
 
@@ -475,26 +344,23 @@ Adds a note to a task.
 {
   "id": "note_abc123",
   "task_id": "task_xyz789",
-  "content": "Discussed with team, will use PKCE flow instead of implicit",
-  "author_type": "user",
-  "author_name": "alice",
-  "created_at": "2024-12-30T10:30:00Z"
+  "content": "Discussed with the team. We will use PKCE.",
+  "author_type": "agent",
+  "author_name": "claude",
+  "created_at": "2026-12-30T10:30:00Z",
+  "status": null
 }
 ```
+
+`status: "pending"` means the task was being changed at that moment, and the note is queued.
 
 ### List Notes
 
 ```http
-GET /api/tasks/{task_id}/notes
+GET /api/tasks/{task_id}/notes?limit=50
 ```
 
-**Query Parameters:**
-
-| Parameter | Type    | Default | Description             |
-| --------- | ------- | ------- | ----------------------- |
-| `limit`   | integer | 50      | Maximum notes to return |
-
-**Response:**
+Returns up to `limit` notes, 50 by default:
 
 ```json
 {
@@ -502,124 +368,81 @@ GET /api/tasks/{task_id}/notes
     {
       "id": "note_abc123",
       "task_id": "task_xyz789",
-      "content": "Discussed with team...",
-      "author_type": "user",
-      "author_name": "alice",
-      "created_at": "2024-12-30T10:30:00Z"
-    },
-    {
-      "id": "note_def456",
-      "task_id": "task_xyz789",
-      "content": "Found relevant pattern in knowledge base",
+      "content": "Discussed with the team. We will use PKCE.",
       "author_type": "agent",
       "author_name": "claude",
-      "created_at": "2024-12-30T11:00:00Z"
+      "created_at": "2026-12-30T10:30:00Z"
     }
   ],
-  "count": 2
+  "count": 1
 }
 ```
 
-## State Machine
+## Epics
 
-### Valid Transitions
+An epic groups tasks in a project. Its status is `planning`, `in_progress`, `completed`, or
+`archived`. Create one with [`POST /api/entities`](./rest-entities.md#create-entity) and
+`entity_type: "epic"`.
 
-```
-backlog --> todo --> doing --> blocked
-                 |         |
-                 v         v
-              review --> done --> archived
-```
+| Endpoint                             | Does                        | Body                                                              | Project role          |
+| ------------------------------------ | --------------------------- | ----------------------------------------------------------------- | --------------------- |
+| `POST /api/epics/{epic_id}/start`    | Sets `in_progress`          | -                                                                 | `project_contributor` |
+| `POST /api/epics/{epic_id}/complete` | Sets `completed`            | `learnings` (optional)                                            | `project_maintainer`  |
+| `POST /api/epics/{epic_id}/archive`  | Sets `archived`             | `reason` (optional)                                               | `project_maintainer`  |
+| `PATCH /api/epics/{epic_id}`         | Changes the fields you send | `status`, `priority`, `title`, `description`, `assignees`, `tags` | `project_contributor` |
 
-| From      | Allowed To                          |
-| --------- | ----------------------------------- |
-| `backlog` | `todo`                              |
-| `todo`    | `doing`, `archived`                 |
-| `doing`   | `blocked`, `review`, `done`, `todo` |
-| `blocked` | `doing`, `archived`                 |
-| `review`  | `doing`, `done`, `archived`         |
-| `done`    | `archived`                          |
-
-Invalid transitions return a `400` with the standard error envelope:
-
-```json
-{
-  "error": "invalid_request",
-  "message": "Cannot transition from 'todo' to 'done'. Use workflow actions.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Check the command arguments and try again."
-}
-```
-
-## Concurrency Control
-
-Update operations acquire a distributed lock. A lock conflict returns a `409` with error code
-`conflict`:
-
-```json
-{
-  "error": "conflict",
-  "message": "Task is being updated by another process. Please retry.",
-  "request_id": "req_a1b2c3d4e5f6",
-  "remediation": "Refresh the resource state and retry the operation."
-}
-```
+They return `success`, `action`, `epic_id`, `message`, and `data`. They do not support
+`Idempotency-Key` or `expected_revision`.
 
 ## WebSocket Events
 
-Task operations broadcast real-time events:
+Changes are announced on the [WebSocket](./index.md#websocket-events):
 
-| Event            | Data                                  |
-| ---------------- | ------------------------------------- |
-| `entity_created` | Task creation                         |
-| `entity_updated` | Task update (includes `action` field) |
-| `note_created`   | Note added                            |
+| Event            | When                                        |
+| ---------------- | ------------------------------------------- |
+| `entity_created` | A task was created                          |
+| `entity_updated` | A task changed. The `action` field says how |
+| `note_created`   | A note was added                            |
+| `note_pending`   | A note is queued                            |
 
 ## Error Responses
 
-| Status | Cause                               |
-| ------ | ----------------------------------- |
-| 400    | Invalid state transition or request |
-| 401    | Missing or invalid authentication   |
-| 403    | Insufficient permissions            |
-| 404    | Task not found                      |
-| 409    | Concurrent modification conflict    |
-| 422    | Request body validation failed      |
-| 500    | Internal server error               |
+| Status | Cause                                                                                 |
+| ------ | ------------------------------------------------------------------------------------- |
+| 400    | Leaving `archived`, or an update with no fields                                       |
+| 401    | No valid credential                                                                   |
+| 403    | You lack the organization or project role, or the API key is not bound to the project |
+| 404    | The task does not exist, or you cannot see it                                         |
+| 409    | `conflict`: the task has changed since `expected_revision`                            |
+| 409    | `entity_locked`: someone else is writing to the task. Retry shortly                   |
+| 422    | A field is missing or invalid                                                         |
 
-## Examples
-
-### Complete Workflow
+## Example: A Task From Start to Finish
 
 ```bash
-# 1. Create task
-curl -X POST "/api/tasks" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"title": "Implement feature", "project_id": "proj_123"}'
+API=https://sibyl.example.com/api
+AUTH="Authorization: Bearer $SIBYL_TOKEN"
+JSON="Content-Type: application/json"
 
-# 2. Start task
-curl -X POST "/api/tasks/task_xyz/start" \
-  -H "Authorization: Bearer $TOKEN" \
+# Create it, and keep the task_id from the response
+curl -X POST "$API/tasks" -H "$AUTH" -H "$JSON" \
+  -d '{"title": "Implement feature", "project_id": "project_abc123"}'
+
+# Start work
+curl -X POST "$API/tasks/task_xyz789/start" -H "$AUTH" -H "$JSON" \
   -d '{"assignee": "alice"}'
 
-# 3. Add note
-curl -X POST "/api/tasks/task_xyz/notes" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"content": "Working on this now"}'
-
-# 4. Submit for review
-curl -X POST "/api/tasks/task_xyz/review" \
-  -H "Authorization: Bearer $TOKEN" \
+# Ask for a review
+curl -X POST "$API/tasks/task_xyz789/review" -H "$AUTH" -H "$JSON" \
   -d '{"pr_url": "https://github.com/org/repo/pull/42"}'
 
-# 5. Complete with learnings
-curl -X POST "/api/tasks/task_xyz/complete" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"learnings": "Key insight from implementation..."}'
+# Finish, and record what you learned
+curl -X POST "$API/tasks/task_xyz789/complete" -H "$AUTH" -H "$JSON" \
+  -d '{"learnings": "What I would want to know next time"}'
 ```
 
 ## Related
 
-- [rest-entities.md](./rest-entities.md) - General entity operations
-- [mcp-manage.md](./mcp-manage.md) - MCP equivalent operations
-- [mcp-explore.md](./mcp-explore.md) - List and filter tasks
+- [mcp-manage.md](./mcp-manage.md) - The same actions over MCP
+- [rest-entities.md](./rest-entities.md) - Read and delete tasks, create epics
+- [rest-projects.md](./rest-projects.md) - Projects

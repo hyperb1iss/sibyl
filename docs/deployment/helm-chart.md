@@ -1,6 +1,8 @@
 # Helm Chart Reference
 
-Complete reference for the Sibyl Helm chart (`charts/sibyl`).
+Reference for the Sibyl Helm chart (`charts/sibyl`): each group of values with its defaults, and
+what to check before you change them. For a guided installation, start with
+[Installing Sibyl](../admin/installing.md).
 
 ## Chart Info
 
@@ -66,15 +68,14 @@ Sibyl bootstraps SurrealDB schemas at application startup. The chart runs no sep
 
 ## Authentication Defaults
 
-The chart defaults match the self-hosted single-user path. Local username/password login is enabled,
-the first setup signup creates the owner/admin user, post-setup account creation is invite-only, and
-OIDC is empty until an operator configures it.
+By default, people sign in with an email and password. The first person to sign up becomes the
+owner, later accounts need an invitation, and no OIDC provider is configured.
 
 ```yaml
 auth:
-  # Local username/password login is the default simple path.
+  # Email and password sign-in.
   localAuthEnabled: true
-  # Public account creation after setup stays invite-only by default.
+  # false: new accounts need an invitation.
   publicSignupsEnabled: false
 
 oidc:
@@ -86,9 +87,10 @@ breakGlass:
   enabled: false
 ```
 
-For enterprise SSO deployments, configure a corporate OIDC provider and set
-`auth.localAuthEnabled=false` only after an owner has successfully signed in through OIDC.
-Break-glass access remains a separate, bounded opt-in.
+For single sign-on, configure an OIDC provider and set `auth.localAuthEnabled: false` from the first
+install. While password sign-in is on and nobody has an account yet, anyone who reaches the server
+can sign up and become its owner. [Break-glass access](#break-glass) is a separate, time-limited
+opt-in for when OIDC is down.
 
 Each configured provider requires an exact organization binding:
 
@@ -102,8 +104,9 @@ oidc:
       organization_slug: "acme"
 ```
 
-The organization must already exist and must not be personal. Helm rejects providers without this
-binding, and Sibyl fails closed if the bound organization cannot be resolved.
+The organization must exist and must not be personal; [`bootstrap`](#bootstrap) can create it. Helm
+rejects providers without `organization_slug`. If the organization cannot be found, sign-in answers
+`503` with the code `oidc_organization_unavailable`.
 
 ## Backend Configuration
 
@@ -116,7 +119,8 @@ backend:
   # Number of replicas (ignored if autoscaling is enabled)
   replicaCount: 1
 
-  # Empty selects Recreate for a single fixed replica, RollingUpdate otherwise
+  # Empty: a single replica on a claim stops before its replacement starts;
+  # otherwise the Kubernetes RollingUpdate default. See Shared Volume.
   strategy: {}
 
   image:
@@ -127,8 +131,10 @@ backend:
 ```
 
 Set `publicUrl` to the external application origin. The chart passes the value to the backend for
-callbacks, password resets, and redirects. It also derives the browser API and WebSocket origin. Use
-`frontend.publicApiUrl` only when the browser reaches the API through a different origin.
+callbacks, password resets, and redirects, and uses it as the origin for the browser's WebSocket
+connection. Set `frontend.publicApiUrl` only when WebSockets reach the API through a different
+origin. All other browser requests go to `/api` on the web app's own origin, whatever these values
+say.
 
 ### Service
 
@@ -218,6 +224,13 @@ backend:
     initialDelaySeconds: 60
     periodSeconds: 30
 
+  startupProbe:
+    httpGet:
+      path: /api/health
+      port: http
+    periodSeconds: 10
+    failureThreshold: 60
+
   readinessProbe:
     httpGet:
       path: /api/health/ready
@@ -226,17 +239,18 @@ backend:
     periodSeconds: 10
 ```
 
-The readiness probe must hit `/api/health/ready`, the deep readiness endpoint that returns `503`
-when SurrealDB is unreachable. Liveness stays on `/api/health`, which only asserts the process is
-up.
+The readiness probe must use `/api/health/ready`. It checks SurrealDB, the coordination backend, and
+the database schemas, and answers `503` when one of them is not ready. The liveness probe uses
+`/api/health`, which shows only that the process is up. See
+[Monitoring](./monitoring.md#health-check-endpoints).
 
-`backend.startupProbe` (10 s period, `failureThreshold: 60`) holds liveness off while the API
-migrates before it serves. The first start after a store moves to SurrealDB 4 also rebuilds the auth
-and content indexes first, about 60 s per GB of those databases, so allow a `failureThreshold` of at
-least 6 per GB, and point `backend.surreal.url` at `ws://` or `wss://` for that start (a rebuild can
-outlast the HTTP transport's 30 s limit). A lease serializes the rebuild, so replicas are safe, and
-a probe kill is safe too: the next start skips databases already rebuilt. Each organization's graph
-rebuilds on its first access, which waits for it. See the
+The startup probe holds the liveness probe off for up to ten minutes while the API applies schema
+migrations. The first start after a store moves to SurrealDB 4 also rebuilds the auth and content
+indexes first, about 60 s per GB of those databases, so allow a `failureThreshold` of at least 6 per
+GB, and point `backend.surreal.url` at `ws://` or `wss://` for that start (a rebuild can outlast the
+HTTP transport's 30 s limit). A lease serializes the rebuild, so replicas are safe, and a probe kill
+is safe too: the next start skips databases already rebuilt. Each organization's graph rebuilds on
+its first access, which waits for it. See the
 [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#helm).
 
 ### Environment Variables
@@ -397,16 +411,20 @@ backend:
     # ws:// or http:// URL to an external SurrealDB instance
     url: "ws://surrealdb:8000/rpc"
     username: "root"
-    # Reference to a secret containing the password.
-    # When empty, a password is auto-generated and stored in `<release>-surreal`.
+    # Reference to a secret containing the password. Set this.
     existingSecret: ""
     # Secret key holding the password (only used when existingSecret is set)
     secretKey: "password"
-    # Inline password (ignored when existingSecret is set; auto-generated otherwise)
+    # Inline password (ignored when existingSecret is set)
     password: ""
     namespacePrefix: "org_"
     database: "graph"
 ```
+
+Set `backend.surreal.existingSecret` to the Secret that holds your SurrealDB root password. With
+neither it nor `password`, the chart puts a random password in `<release>-surreal`, and a different
+one on every upgrade, so it never matches your server. The chart always sets
+`SIBYL_SURREAL_PASSWORD` from these values; the same key in `backend.existingSecret` has no effect.
 
 The chart renders `backend.surreal.url` into `SIBYL_SURREAL_URL`. Point it at a SurrealDB server
 (`ws://`, `wss://`, `http://`, or `https://`). The backend refuses an unsupported scheme at startup:
@@ -415,8 +433,9 @@ The chart renders `backend.surreal.url` into `SIBYL_SURREAL_URL`. Point it at a 
 
 ### Redis or Valkey Coordination
 
-Used when `coordinationBackend: "redis"`. This is recommended when running more than one backend or
-worker pod because it backs arq jobs, distributed locks, WebSocket pub/sub, and shared rate limits.
+Used when `coordinationBackend: "redis"`. You need it to run more than one backend pod or a separate
+worker: it carries background jobs, distributed locks, live updates between replicas, and shared
+rate limits. Set `existingSecret` or `password`; the chart refuses to render with neither.
 
 ```yaml
 backend:
@@ -541,7 +560,7 @@ frontend:
 
   # Defaults to http://<release>-backend:<port>/api when empty
   apiUrl: ""
-  # Optional browser-visible API URL. When empty, publicUrl supplies <origin>/api.
+  # Origin for the browser's WebSocket connection. Empty uses publicUrl.
   publicApiUrl: ""
 
   podSecurityContext:
@@ -674,10 +693,50 @@ ingress:
     hostnames: []
 ```
 
+MCP clients that sign in with OAuth also call a few paths at the root of the site. The default route
+table sends those to the frontend, which does not serve them, so such clients cannot sign in. Helm
+replaces lists, so when you set your own `ingress.hosts`, include them with the defaults:
+
+```yaml
+ingress:
+  hosts:
+    - host: sibyl.example.com
+      paths:
+        - path: /api
+          pathType: Prefix
+          service: backend
+        - path: /mcp
+          pathType: Prefix
+          service: backend
+        - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
+          service: backend
+        - path: /
+          pathType: Prefix
+          service: frontend
+```
+
+MCP clients that send an [API key](../guide/mcp-configuration.md) need only `/mcp`.
+
 ## Network Policy
 
-Renders a default-deny NetworkPolicy plus explicit allows for frontend/backend ingress and SurrealDB
-(and optional Redis/Valkey) egress. Leave disabled unless your cluster enforces NetworkPolicies.
+Renders a NetworkPolicy that denies all traffic to and from Sibyl's pods, plus rules that allow what
+you list. Leave it off unless your cluster enforces NetworkPolicies.
 
 ```yaml
 networkPolicy:
@@ -709,10 +768,23 @@ networkPolicy:
       - 6379
 ```
 
+::: warning Turning this on without rules cuts Sibyl off
+
+With `enabled: true` and the empty lists above, the ingress controller cannot reach Sibyl, and Sibyl
+cannot reach SurrealDB, Redis, or any provider. Set all of these together:
+
+- `networkPolicy.ingress.from`: the ingress controller's pods or namespace.
+- `networkPolicy.surrealdb.to`: the SurrealDB pods.
+- `networkPolicy.redis.enabled: true` and `networkPolicy.redis.to`, with Redis coordination.
+- `networkPolicy.egress.extra`: HTTPS (443) to your model providers, your OIDC provider, S3 if you
+  use it, and any site Sibyl crawls; and your SMTP server if you send email.
+
+:::
+
 ## Pod Security
 
-Labels the release namespace with Pod Security Admission enforce/audit/warn at the `restricted`
-level. Enable for hardened multi-tenant clusters.
+`enforceRestricted: true` makes the chart create the release namespace with Pod Security Admission
+labels that enforce, audit, and warn at the `restricted` level.
 
 ```yaml
 podSecurity:
@@ -721,10 +793,59 @@ podSecurity:
   version: "latest"
 ```
 
+::: danger The namespace then belongs to the release
+
+`helm uninstall` deletes the namespace and everything in it, including a SurrealDB volume that lives
+there. Helm also refuses to install when the namespace already exists, for example from
+`kubectl create namespace` or `--create-namespace`. Labeling the namespace yourself gives the same
+enforcement without either problem:
+
+```bash
+kubectl label namespace sibyl \
+  pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted
+```
+
+:::
+
+The `restricted` level also requires a seccomp profile, which neither chart sets by default, so
+Kubernetes rejects the pods until you add one. Set it before you turn enforcement on:
+
+```yaml
+# sibyl chart
+backend:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+worker:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+frontend:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+```
+
+```yaml
+# sibyl-surrealdb chart, when it runs in the same namespace
+surrealdb:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+jobDefaults:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+```
+
 ## Bootstrap
 
-A post-install/post-upgrade Job that seeds the first organization and an optional default memory
-space, so a fresh install lands ready to use. Disabled by default.
+A Job that runs after each install and upgrade and creates an organization if it does not exist yet.
+With [break-glass](#break-glass) on, it also creates the break-glass owner account and, unless
+`memorySpace.enabled` is `false`, a default memory space for that owner. Disabled by default. Turn
+it on for single sign-on, which needs the organization that `organization_slug` names.
 
 ```yaml
 bootstrap:
@@ -746,11 +867,15 @@ bootstrap:
 
 ## Break-Glass
 
-Bounded emergency local-owner login for SSO outages. Keep disabled in normal operation; when
-enabled, both `expiresAt` (no more than four hours out) and `allowedIPs` are required. The allowlist
-is matched against the resolved client address, so behind an ingress set `backend.forwardedAllowIps`
-(see [Trusted Proxies](#trusted-proxies)); without it the backend only ever sees the controller
-pod's address.
+Emergency password sign-in for a local owner while single sign-on is down. Keep it off in normal
+operation. When it is on, both `expiresAt` (no more than four hours out) and `allowedIPs` are
+required. The bootstrap Job creates the owner account from `existingSecret`, so set
+`bootstrap.enabled: true` as well; it does not change the password of an account that exists. Follow
+the [break-glass runbook](../admin/break-glass.md).
+
+The allowlist is matched against the resolved client address, so behind an ingress set
+`backend.forwardedAllowIps` (see [Trusted Proxies](#trusted-proxies)); without it the backend only
+ever sees the controller pod's address.
 
 ```yaml
 breakGlass:
@@ -841,7 +966,8 @@ results.
 
 ## Production Example
 
-Complete production-ready values:
+A production deployment with autoscaling, spread across nodes. Replace the hosts, Secret names, and
+the trusted range with your own:
 
 ```yaml
 global:
@@ -934,6 +1060,25 @@ ingress:
         - path: /mcp
           pathType: Prefix
           service: backend
+        # Sign-in for MCP clients that use OAuth.
+        - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
+          service: backend
         - path: /
           pathType: Prefix
           service: frontend
@@ -951,7 +1096,7 @@ ingress:
 serviceAccount:
   create: true
   annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::123456789:role/sibyl
+    eks.amazonaws.com/role-arn: arn:aws:iam::<account-id>:role/sibyl
 ```
 
 ## Chart Templates
@@ -970,14 +1115,14 @@ The chart includes these templates:
 | worker-hpa.yaml          | Worker HorizontalPodAutoscaler              |
 | pdb.yaml                 | PodDisruptionBudgets                        |
 | configmap.yaml           | Non-secret environment config               |
-| surreal-secret.yaml      | Auto-generated Surreal secret (default)     |
-| redis-secret.yaml        | Auto-generated Redis/Valkey secret          |
+| surreal-secret.yaml      | SurrealDB password, without existingSecret  |
+| redis-secret.yaml        | Inline `backend.redis.password`             |
 | bootstrap-job.yaml       | Post-install tenant bootstrap Job           |
 | ingress.yaml             | Classic networking.k8s.io/v1 Ingress        |
 | httproute.yaml           | Gateway API HTTPRoute                       |
 | networkpolicy.yaml       | Default-deny plus app-allow NetworkPolicies |
-| podsecurity.yaml         | Namespace Pod Security enforcement labels   |
-| serviceaccount.yaml      | ServiceAccount                              |
+| podsecurity.yaml         | Namespace with Pod Security labels          |
+| serviceaccount.yaml      | Backend and frontend ServiceAccounts        |
 
 ## Debugging
 
@@ -985,8 +1130,8 @@ The chart includes these templates:
 # Render templates locally
 helm template sibyl ./charts/sibyl -f values.yaml
 
-# Debug with notes
-helm install sibyl ./charts/sibyl -f values.yaml --debug --dry-run
+# Render and check an install without applying it
+helm install sibyl ./charts/sibyl -n sibyl -f values.yaml --debug --dry-run
 
 # Get release values
 helm get values sibyl -n sibyl

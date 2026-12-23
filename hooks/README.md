@@ -1,40 +1,20 @@
-# Sibyl Claude Code Hooks
+# Sibyl Hook for Claude Code
 
-Automatic integration between Sibyl and Claude Code.
+One hook, which runs when a Claude Code session starts or resumes. It shows the agent new messages,
+the linked project's active tasks and a few related memories.
 
-## Install
-
-`sibyl setup <url>` registers the SessionStart hook when Claude Code is installed, so most machines
-need nothing else. From a Sibyl checkout, install the repo's hooks with:
+`sibyl setup` installs it, so most people never need this folder. To install the version in this
+checkout while you work on it, run this and restart Claude Code:
 
 ```bash
 moon run hooks:install
-```
-
-Then restart Claude Code.
-
-## What It Does
-
-| Hook             | Trigger        | Action                                                   |
-| ---------------- | -------------- | -------------------------------------------------------- |
-| **SessionStart** | Session begins | Prints the current session bundle and next-step reminder |
-
-The per-prompt context-injection hook (`UserPromptSubmit`) was removed because it substituted for
-the `sibyl` skill instead of nudging the agent to load it. Agents should invoke the skill on their
-own and call `sibyl context "<goal>"` when they need working memory. Re-running `sibyl local setup`
-cleans the legacy hook out of `~/.claude/settings.json` and removes the orphan script from
-`~/.claude/hooks/sibyl/`.
-
-## Uninstall
-
-```bash
 moon run hooks:uninstall
 ```
 
-Or manually: `rm -rf ~/.claude/hooks/sibyl`
+| File               | What it does                                                                     |
+| ------------------ | -------------------------------------------------------------------------------- |
+| `session-start.py` | The hook. The CLI ships the same file, and a test keeps the two equal            |
+| `configure.py`     | Adds the hook to `~/.claude/settings.json`, and leaves everybody else's in place |
 
-## Files
-
-- `session-start.py` - Prints the session bundle (active tasks, recent memory, next step)
-- `configure.py` - Registers the SessionStart hook in `~/.claude/settings.json`, preserving any
-  non-Sibyl hooks already present
+[Skills & Hooks](https://hyperb1iss.github.io/sibyl/guide/skills.html) describes what the agent
+sees.

@@ -1,5 +1,5 @@
 # Sibyl workspace configuration
-# Shared dependency and tooling config for the graph + task workflow monorepo
+# Dependencies and tooling shared by every package
 
 # =============================================================================
 # UV Workspace Configuration (virtual workspace - not a package)

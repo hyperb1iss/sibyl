@@ -1,29 +1,26 @@
 # REST API: Synthesis
 
-Source-grounded synthesis from authorized memory. The synthesis endpoints turn the knowledge graph
-into structured, citation-backed artifacts.
+Builds a document out of what Sibyl knows, with a source cited for every line.
 
 ## Overview
 
-Synthesis produces an artifact (documentation, report, briefing, roadmap, release notes, audit
-packet) where every section is grounded in cited sources from the knowledge graph. The REST surface
-mirrors the MCP synthesis tools.
+Synthesis finds sources for each section of an outline, lists them with excerpts and citations, and
+reports what is missing. No language model is involved. [The MCP page](./mcp-synthesis.md) describes
+how it works and defines the response types.
 
-**Base URL:** `/api/synthesis`
+| Method | Path                      | Returns                                 |
+| ------ | ------------------------- | --------------------------------------- |
+| POST   | `/api/synthesis/plan`     | An outline and its sources              |
+| POST   | `/api/synthesis/draft`    | The same, plus the finished document    |
+| GET    | `/api/synthesis/handbook` | A handbook for one project, as Markdown |
 
 ## Authentication
 
-All endpoints require authentication via:
+Send an access token or an [API key](./auth-api-keys.md). A key needs `api:write` for `plan` and
+`draft`, because they are `POST` requests, and `api:read` for `handbook`.
 
-- JWT access token (cookie or Authorization header)
-- API key with `api:write` scope (both `/plan` and `/draft` are mutating POST requests)
-
-## Role Requirements
-
-| Operation                   | Required Roles               |
-| --------------------------- | ---------------------------- |
-| Plan and draft              | Owner, Admin, Member, Viewer |
-| Draft with `remember: true` | Owner, Admin, Member         |
+Every organization member can use all three, viewers included. Saving a draft as a memory needs the
+owner, admin, or member role. Saving to a project also needs `project_contributor` there.
 
 ## Endpoints
 
@@ -33,125 +30,105 @@ All endpoints require authentication via:
 POST /api/synthesis/plan
 ```
 
-Creates a deterministic, source-aware synthesis outline and materializes the source pack for each
-section. No artifact text is generated.
-
 **Request Body:**
 
 ```json
 {
-  "goal": "Document the Sibyl memory loop for new contributors",
+  "goal": "Document the memory loop for new contributors",
   "output_type": "documentation",
   "audience": "engineers new to the codebase",
-  "depth": "standard",
-  "seed_query": null,
-  "project": "proj_abc123",
-  "domain": null,
-  "entity_ids": [],
-  "decision_ids": [],
-  "task_ids": [],
-  "artifact_ids": [],
-  "required_sections": [],
-  "constraints": [],
-  "max_sections": 6,
-  "include_neighborhoods": true
+  "project": "project_abc123",
+  "required_sections": [
+    {
+      "title": "Capture",
+      "prompt": "How memories are saved",
+      "required_source_ids": ["pattern_abc123"]
+    }
+  ]
 }
 ```
 
-**Request Schema:**
+| Field                   | Type     | Default         | Description                                                                              |
+| ----------------------- | -------- | --------------- | ---------------------------------------------------------------------------------------- |
+| `goal`                  | string   | Required        | What the document is about (1 to 1,000 characters)                                       |
+| `output_type`           | string   | `documentation` | Decides the outline when you give no sections. [Values](./mcp-synthesis.md#output-types) |
+| `audience`              | string   | -               | Printed at the top of the document (up to 500 characters)                                |
+| `required_sections`     | object[] | `[]`            | Your own outline, up to 12 sections                                                      |
+| `max_sections`          | integer  | 6               | 1 to 12                                                                                  |
+| `seed_query`            | string   | From the goal   | What to search for (up to 1,000 characters)                                              |
+| `project`               | string   | -               | Use only this project. Without it, every project you can access                          |
+| `domain`                | string   | -               | Subject area (up to 200 characters)                                                      |
+| `entity_ids`            | string[] | `[]`            | Sources to use whatever the search finds (up to 100)                                     |
+| `decision_ids`          | string[] | `[]`            | The same, for decisions (up to 100)                                                      |
+| `task_ids`              | string[] | `[]`            | The same, for tasks (up to 100)                                                          |
+| `artifact_ids`          | string[] | `[]`            | The same, for artifacts (up to 100)                                                      |
+| `include_neighborhoods` | boolean  | true            | Also use what those IDs link to                                                          |
+| `depth`                 | string   | `standard`      | `brief`, `standard`, or `deep`. Recorded; does not change the result                     |
+| `constraints`           | string[] | `[]`            | Up to 50. Recorded; does not change the result                                           |
 
-| Field                   | Type     | Required | Default         | Description                           |
-| ----------------------- | -------- | -------- | --------------- | ------------------------------------- |
-| `goal`                  | string   | Yes      | -               | Synthesis goal (1-1000 chars)         |
-| `output_type`           | string   | No       | `documentation` | Output type                           |
-| `audience`              | string   | No       | -               | Intended reader (max 500 chars)       |
-| `depth`                 | string   | No       | `standard`      | `brief`, `standard`, or `deep`        |
-| `seed_query`            | string   | No       | -               | Explicit retrieval query              |
-| `project`               | string   | No       | -               | Project ID to scope sources           |
-| `domain`                | string   | No       | -               | Domain to scope sources               |
-| `entity_ids`            | string[] | No       | `[]`            | Pinned entity sources (max 100)       |
-| `decision_ids`          | string[] | No       | `[]`            | Pinned decision sources (max 100)     |
-| `task_ids`              | string[] | No       | `[]`            | Pinned task sources (max 100)         |
-| `artifact_ids`          | string[] | No       | `[]`            | Pinned artifact sources (max 100)     |
-| `required_sections`     | object[] | No       | `[]`            | Forced outline sections (max 12)      |
-| `constraints`           | string[] | No       | `[]`            | Free-text output constraints (max 50) |
-| `max_sections`          | integer  | No       | 6               | Outline section cap (1-12)            |
-| `include_neighborhoods` | boolean  | No       | true            | Include one-hop related sources       |
-
-A `required_sections` entry has the shape:
-
-```json
-{
-  "title": "Background",
-  "prompt": "Summarize the prior approach",
-  "required_source_ids": ["pattern_abc123"]
-}
-```
-
-### Output Types
-
-```
-documentation, report, briefing, roadmap, release_notes, audit_packet, custom
-```
+Each section takes a `title` (up to 200 characters), and optionally a `prompt` (up to 2,000) and
+`required_source_ids` (up to 50).
 
 **Response:**
 
 ```json
 {
-  "run_id": "synth_abc123",
+  "run_id": "synthesis:3f1c9a7e2b4d5061",
   "status": "planned",
-  "request": { "goal": "Document the Sibyl memory loop for new contributors" },
+  "request": { "goal": "Document the memory loop for new contributors" },
   "outline": {
-    "title": "The Sibyl Memory Loop",
+    "title": "Document the memory loop for new contributors",
     "output_type": "documentation",
     "audience": "engineers new to the codebase",
     "sections": [
       {
-        "section_id": "sec_1",
+        "section_id": "section:01-capture",
         "title": "Capture",
-        "prompt": "How memory is captured",
-        "source_query": "memory capture remember reflect",
-        "source_ids": ["pattern_remember", "decision_raw_memory"],
+        "prompt": "How memories are saved",
+        "source_query": "memory loop capture",
+        "source_ids": ["graph_entity:pattern_abc123"],
         "gaps": []
       }
     ]
   },
   "source_packs": [
     {
-      "section_id": "sec_1",
+      "section_id": "section:01-capture",
       "title": "Capture",
-      "query": "memory capture remember reflect",
-      "source_ids": ["pattern_remember", "decision_raw_memory"],
+      "query": "memory loop capture",
+      "source_ids": ["graph_entity:pattern_abc123"],
       "sources": [
         {
-          "id": "pattern_remember",
+          "id": "graph_entity:pattern_abc123",
           "type": "pattern",
           "name": "Raw memory capture",
-          "content_preview": "Raw memory is stored verbatim before extraction...",
+          "content_preview": "Raw memory is stored word for word before anything is extracted...",
           "score": 0.91,
           "source": null,
-          "origin": "graph",
+          "origin": "context_pack",
           "relation": null,
           "metadata": {}
         }
       ],
       "hidden_count": 0,
       "redaction_count": 0,
-      "freshness": {},
+      "correction_count": 0,
+      "correction_reasons": {},
+      "freshness": { "graph_entity:pattern_abc123": "2026-12-01T09:00:00Z" },
       "unresolved_claims": []
     }
   ],
   "verification": {
     "status": "pending",
-    "source_count": 12,
+    "source_count": 1,
     "gap_count": 0,
     "gaps": []
   }
 }
 ```
 
-`hidden_count` on a source pack reports relevant sources withheld because the caller's memory policy
-does not grant access.
+`verification.status` is `gaps` when a section has no sources or one you named was not found.
+Otherwise a plan returns `pending`.
 
 ### Draft Synthesis
 
@@ -159,107 +136,89 @@ does not grant access.
 POST /api/synthesis/draft
 ```
 
-Plans, materializes, drafts the artifact text, and applies verification. Optionally remembers the
-artifact as a memory record.
+Takes everything the plan endpoint takes, and these:
 
-**Request Body:**
-
-`SynthesisDraftRequest` extends the plan request with these additional fields:
+| Field           | Type     | Default    | Description                                             |
+| --------------- | -------- | ---------- | ------------------------------------------------------- |
+| `output_format` | string   | `markdown` | `markdown` or `json`                                    |
+| `remember`      | boolean  | false      | Save the document as a memory                           |
+| `memory_scope`  | string   | `private`  | Who can read the saved document: `private` or `project` |
+| `scope_key`     | string   | `project`  | Project ID, when `memory_scope` is `project`            |
+| `tags`          | string[] | `[]`       | Tags for the saved document (up to 50)                  |
 
 ```json
 {
-  "goal": "Draft release notes for 1.0.0",
+  "goal": "Release notes for 2.4.0",
   "output_type": "release_notes",
-  "project": "proj_abc123",
-  "output_format": "markdown",
+  "project": "project_abc123",
   "remember": true,
   "memory_scope": "project",
-  "scope_key": "proj_abc123",
-  "tags": ["release", "1.0.0"]
+  "tags": ["release"]
 }
 ```
 
-**Additional Request Schema:**
-
-| Field           | Type     | Required | Default    | Description                                        |
-| --------------- | -------- | -------- | ---------- | -------------------------------------------------- |
-| `output_format` | string   | No       | `markdown` | `markdown` or `json`                               |
-| `remember`      | boolean  | No       | false      | Persist the generated artifact as memory           |
-| `memory_scope`  | string   | No       | `private`  | `private` or `project` for the remembered artifact |
-| `scope_key`     | string   | No       | -          | Project ID when `memory_scope` is `project`        |
-| `tags`          | string[] | No       | `[]`       | Tags for the remembered artifact (max 50)          |
-
-When `remember` is `true` with `memory_scope: "project"`, `scope_key` is required (it defaults to
-`project` when omitted) and the write requires Member-or-higher role plus project access.
-
-**Response:**
-
-The draft response is a plan response plus an `artifact` field:
+**Response:** the plan response, with `verification` filled in and an `artifact` added.
 
 ```json
 {
-  "run_id": "synth_def456",
+  "run_id": "synthesis:9b2e4c6a8d0f1357",
   "status": "verified",
-  "request": { "goal": "Draft release notes for 1.0.0" },
-  "outline": { "title": "Sibyl 1.0.0 Release Notes", "sections": [] },
-  "source_packs": [],
-  "verification": {
-    "status": "pass",
-    "source_count": 18,
-    "gap_count": 0,
-    "gaps": []
-  },
+  "outline": { "title": "Release notes for 2.4.0" },
+  "verification": { "status": "pass", "source_count": 18, "gap_count": 0, "gaps": [] },
   "artifact": {
-    "artifact_id": "art_789",
+    "artifact_id": "artifact:9b2e4c6a8d0f1357:0f1e2d3c4b5a",
     "format": "markdown",
-    "title": "Sibyl 1.0.0 Release Notes",
-    "markdown": "# Sibyl 1.0.0\n\n## Highlights\n...",
+    "title": "Release notes for 2.4.0",
+    "markdown": "# Release notes for 2.4.0\n\n...",
     "json_payload": {},
-    "source_ids": ["pattern_remember", "decision_raw_memory"],
-    "section_source_ids": {
-      "sec_1": ["pattern_remember"]
-    },
-    "generated_text_hash": "sha256:...",
-    "verification": {
-      "status": "pass",
-      "source_count": 18,
-      "gap_count": 0,
-      "gaps": []
-    },
-    "remembered_memory_id": "memory_abc",
-    "remembered_source_id": "src_abc"
+    "source_ids": ["graph_entity:task_abc123"],
+    "section_source_ids": { "section:01-highlights": ["graph_entity:task_abc123"] },
+    "generated_text_hash": "2c26b46b68ffc68f...",
+    "verification": { "status": "pass", "source_count": 18, "gap_count": 0, "gaps": [] },
+    "remembered_memory_id": "5fa59b2f-1c1e-4a53-9a0f-3f6b2f7f0a11",
+    "remembered_source_id": "artifact:9b2e4c6a8d0f1357:0f1e2d3c4b5a:generated"
   }
 }
 ```
 
-When `remember` is `false`, `remembered_memory_id` and `remembered_source_id` are `null`.
+The last two fields are `null` when `remember` is false. This example leaves out `request` and
+`source_packs`.
+
+### Project Handbook
+
+```http
+GET /api/synthesis/handbook?project=project_abc123
+```
+
+Builds an introduction to a project: what it is, the decisions in force, current work, known
+problems, and key documents. It is built from current memories on every request.
+
+```json
+{
+  "project": "project_abc123",
+  "run_id": "synthesis:5a7c9e1b3d5f7082",
+  "markdown": "## Orientation\n\n...",
+  "source_ids": ["graph_entity:decision_abc123"],
+  "verification": { "status": "pass", "source_count": 24, "gap_count": 0, "gaps": [] }
+}
+```
 
 ## Verification
 
-Both endpoints attach a `verification` summary. The `/draft` endpoint applies verification before
-returning; `/plan` returns `verification.status: "pending"`.
-
-| Status    | Meaning                                             |
-| --------- | --------------------------------------------------- |
-| `pending` | Verification not yet applied (raw `/plan` response) |
-| `gaps`    | One or more sections lack sufficient grounding      |
-| `pass`    | All sections are adequately source-grounded         |
-
-Each `gap` identifies the under-grounded section, the reason, the retrieval query that came up
-short, and any missing source IDs.
+[The MCP page](./mcp-synthesis.md#verification) explains each status and gap reason.
 
 ## Error Responses
 
-| Status | Cause                                                                |
-| ------ | -------------------------------------------------------------------- |
-| 400    | Invalid request, or `missing_scope_key` on a project-scoped draft    |
-| 401    | Missing or invalid authentication                                    |
-| 403    | Insufficient role, `insufficient_org_role`, or project access denied |
-| 422    | Request body validation failed                                       |
-| 500    | Synthesis planning or drafting failed                                |
+| Status | Cause                                                                                |
+| ------ | ------------------------------------------------------------------------------------ |
+| 400    | `missing_scope_key`: saving in project scope without a project                       |
+| 401    | No valid credential                                                                  |
+| 403    | No access to the project, or `insufficient_org_role`: a viewer tried to save a draft |
+| 422    | A field is missing or out of range                                                   |
+| 500    | Synthesis failed. Try again                                                          |
 
 ## Related
 
-- [mcp-synthesis.md](./mcp-synthesis.md) - MCP synthesis tools
-- [rest-memory.md](./rest-memory.md) - Memory and context endpoints
-- [rest-search.md](./rest-search.md) - Locate candidate sources
+- [mcp-synthesis.md](./mcp-synthesis.md) - How synthesis works, and the response types
+- [rest-memory.md](./rest-memory.md) - Memories and context packs
+- [rest-search.md](./rest-search.md) - Find sources to name

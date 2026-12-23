@@ -1,8 +1,15 @@
 # Monitoring and Observability
 
-Health checks, logging, and monitoring for Sibyl deployments.
+Health checks, logs, and metrics for Sibyl deployments.
 
 ## Health Check Endpoints
+
+| Endpoint            | Sign-in              | Answers                                       |
+| ------------------- | -------------------- | --------------------------------------------- |
+| `/api/health`       | None                 | Is the process up?                            |
+| `/api/health/ready` | None                 | Can it serve requests? `200` or `503`         |
+| `/api/admin/health` | Owner, admin, member | Is this organization's graph reachable?       |
+| `/api/admin/stats`  | Owner, admin, member | How many entities does the organization have? |
 
 ### Public Liveness Check
 
@@ -10,23 +17,17 @@ Health checks, logging, and monitoring for Sibyl deployments.
 GET /api/health
 ```
 
-Simple liveness check for load balancers and monitoring. Asserts only that the process is up. No
-authentication required.
-
-**Response:**
+Shows only that the process is up. Use it for liveness probes and simple uptime checks.
 
 ```json
 {
   "status": "healthy",
-  "version": "1.6.0"
+  "version": "1.6.0",
+  "runtime": { "commit": "..." }
 }
 ```
 
-Used by:
-
-- Kubernetes liveness probes
-- Load balancer health checks
-- Frontend connection checks
+`runtime` describes the build the server runs from, such as its Git commit.
 
 ### Public Readiness Check
 
@@ -34,10 +35,28 @@ Used by:
 GET /api/health/ready
 ```
 
-Deep readiness check for Kubernetes readiness probes. Returns `200` when the serving dependencies
-(SurrealDB reachability) are healthy and `503` with a structured body when they are not, so traffic
-is gated until the backend can actually serve. Runs pre-auth and never touches the per-org query
-path. No authentication required.
+Answers `200` when the server can handle requests and `503` when it cannot. Use it for readiness
+probes and load balancers. The body has a `status` of `ready` or `not_ready` and lists what was
+checked:
+
+| `name`               | Not ready means                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `surrealdb`          | The server cannot connect to SurrealDB or read from it                                                              |
+| `coordination`       | The job queue is unavailable. With `backend: "redis"`, Redis cannot be reached                                      |
+| `schemas`            | The database schemas have not finished migrating, or a migration failed; `detail` says which                        |
+| `cache_invalidation` | Redis coordination only: this replica does not hear when another one revokes a session, so it must not take traffic |
+
+```json
+{
+  "status": "not_ready",
+  "dependencies": [
+    { "name": "surrealdb", "ready": false, "detail": "SurrealDB auth storage unavailable" },
+    { "name": "coordination", "ready": true, "latency_ms": 0.4, "backend": "redis" },
+    { "name": "schemas", "ready": true },
+    { "name": "cache_invalidation", "ready": true, "backend": "redis" }
+  ]
+}
+```
 
 ### Detailed Health Check
 
@@ -45,10 +64,7 @@ path. No authentication required.
 GET /api/admin/health
 ```
 
-Detailed health information with database connectivity status. Requires authentication (org member
-role).
-
-**Response:**
+Checks the graph database of the organization you are signed in to. Viewers cannot use it.
 
 ```json
 {
@@ -56,15 +72,13 @@ role).
   "server_name": "sibyl",
   "uptime_seconds": 3600,
   "graph_connected": true,
-  "entity_counts": {
-    "task": 150,
-    "pattern": 42,
-    "episode": 89,
-    "project": 5
-  },
+  "entity_counts": {},
   "errors": []
 }
 ```
+
+An unhealthy answer is still HTTP `200`, so read `status` and `errors` rather than the status code.
+`entity_counts` is empty until something has requested the stats below.
 
 ### Stats Endpoint
 
@@ -72,155 +86,71 @@ role).
 GET /api/admin/stats
 ```
 
-Knowledge graph statistics. Requires authentication.
-
-**Response:**
+Counts the organization's entities by type.
 
 ```json
 {
   "entity_counts": {
     "task": 150,
     "pattern": 42,
-    "episode": 89,
-    "project": 5,
-    "epic": 3,
-    "rule": 12,
-    "source": 8,
-    "document": 45
+    "episode": 89
   },
-  "total_entities": 354
+  "total_entities": 281
 }
 ```
 
 ## Kubernetes Probes
 
-The Helm chart configures liveness and readiness probes:
+The Helm chart sets all three probes on the backend:
 
-```yaml
-backend:
-  livenessProbe:
-    httpGet:
-      path: /api/health
-      port: http
-    initialDelaySeconds: 10
-    periodSeconds: 30
+| Probe     | Endpoint            | When it fails                                                   |
+| --------- | ------------------- | --------------------------------------------------------------- |
+| Startup   | `/api/health`       | Kubernetes restarts the container after ten minutes of failures |
+| Liveness  | `/api/health`       | Kubernetes restarts the container                               |
+| Readiness | `/api/health/ready` | The pod stops receiving traffic until the check passes          |
 
-  readinessProbe:
-    httpGet:
-      path: /api/health/ready
-      port: http
-    initialDelaySeconds: 5
-    periodSeconds: 10
-```
-
-### Probe Behavior
-
-| Probe     | Purpose                     | Failure Action      |
-| --------- | --------------------------- | ------------------- |
-| Liveness  | Is the process alive?       | Restart container   |
-| Readiness | Can the pod accept traffic? | Remove from service |
+See [Health Probes](./helm-chart.md#health-probes) for the values.
 
 ## Logging
 
 ### Log Format
 
-Sibyl uses [structlog](https://www.structlog.org/) for structured logging with a custom
-SilkCircuit-themed renderer.
-
-Console output (development):
+Sibyl writes one line per event to standard output, as text:
 
 ```
-14:32:15 INFO  api     request path=/api/health status=200 duration_ms=1.23
-14:32:16 INFO  api     surreal_query_complete statement=select elapsed_ms=1.92
-14:32:17 WARN  api     rate_limit_exceeded client=192.168.1.100
+api     | 14:32:15 | info  | request request_id=req_a1b2c3d4 method=GET path=/api/health status=200 duration_ms=1.23 client=203.0.113.7
+api     | 14:32:17 | warning | rate_limit_exceeded request_id=req_e5f6a7b8 path=/api/auth/local/login method=POST client=203.0.113.7
+worker  | 14:32:20 | info  | ...
 ```
 
-JSON output (production):
+The fields are the process (`api` or `worker`), the time in UTC without a date, the level, the event
+name, and `key=value` pairs. Take the date from your container runtime or log collector. There is no
+setting for JSON output, so parse the text in your log pipeline.
 
-```json
-{
-  "timestamp": "2025-01-15T14:32:15Z",
-  "level": "info",
-  "service": "api",
-  "event": "request",
-  "path": "/api/health",
-  "status": 200,
-  "duration_ms": 1.23
-}
-```
-
-### Log Configuration
-
-```python
-from sibyl_core.logging import configure_logging
-
-configure_logging(
-    service_name="api",      # Service identifier
-    level="INFO",            # DEBUG, INFO, WARNING, ERROR
-    colors=True,             # Auto-detect TTY
-    json_output=False,       # JSON for production log aggregation
-    show_service=True,       # Show service prefix
-)
-```
+Lines are colored only on a terminal. `NO_COLOR` turns colors off, and `FORCE_COLOR=1` turns them
+on.
 
 ### Log Levels
 
-| Level   | When to Use                           |
-| ------- | ------------------------------------- |
-| DEBUG   | Detailed debugging information        |
-| INFO    | General operational events            |
-| WARNING | Unexpected but recoverable situations |
-| ERROR   | Errors that need attention            |
-
-Set via environment:
+Set the level with `SIBYL_LOG_LEVEL`: `DEBUG`, `INFO` (the default), `WARNING`, or `ERROR`. At
+`DEBUG`, Sibyl also logs every SurrealDB query, which is a lot of output on a busy server.
 
 ```bash
 SIBYL_LOG_LEVEL=DEBUG
 ```
 
-### Suppressed Loggers
-
-The following noisy loggers are suppressed to WARNING level:
-
-- `uvicorn.access`
-- `uvicorn.error`
-- `httpx`, `httpcore`
-- `arq.worker`, `arq.jobs`
-- `mcp`
+These libraries log only warnings and errors, whatever the level: `uvicorn`, `httpx`, `httpcore`,
+`arq`, and `mcp`.
 
 ### Access Logging
 
-Every HTTP request is logged with timing:
-
-```python
-log.info(
-    "request",
-    method=request.method,
-    path=request.url.path,
-    status=response.status_code,
-    duration_ms=round(duration_ms, 2),
-    client=request.client.host,
-)
-```
+Every HTTP request is logged as a `request` event with `request_id`, `method`, `path`, `status`,
+`duration_ms`, and `client`. If `client` shows a proxy's address instead of the user's, set
+[trusted proxies](./environment.md#trusted-proxies).
 
 ## Error Tracking
 
-### Unhandled Exceptions
-
-All unhandled exceptions are caught and logged with a reference ID:
-
-```python
-log.error(
-    "unhandled_exception",
-    error_id=error_id,
-    path=request.url.path,
-    method=request.method,
-    error_type=type(exc).__name__,
-    error_message=str(exc),
-)
-```
-
-Clients receive a safe error response:
+When a request fails unexpectedly, the client gets a safe message and a request ID:
 
 ```json
 {
@@ -231,47 +161,54 @@ Clients receive a safe error response:
 }
 ```
 
-The matching `error_id` is recorded in the server logs so an operator can correlate the
-client-facing `request_id` with the full traceback.
+Search the backend logs for that ID. The `unhandled_exception` event has the same `request_id`, with
+`path`, `method`, `error_type`, and `error_message`. The traceback is a separate entry from the web
+server (uvicorn) at the same moment, without the request ID.
 
-### Exception Context
-
-Exceptions include full stack traces in logs:
-
-```
-14:32:15 ERROR api     unhandled_exception error_id=a1b2c3d4 path=/api/tasks
-    Traceback (most recent call last):
-      File "...", line 123, in handler
-        result = await process()
-    ConnectionError: Database connection lost
+```bash
+kubectl logs -n sibyl deploy/sibyl-backend | grep req_a1b2c3d4
 ```
 
 ## Metrics Endpoints
 
 ### Runtime Telemetry
 
-```
-GET /api/telemetry/summary
-GET /api/telemetry/prometheus
-GET /metrics
-```
+| Endpoint                    | Who can read it                                                       | Format     |
+| --------------------------- | --------------------------------------------------------------------- | ---------- |
+| `/metrics`                  | Anyone with `SIBYL_METRICS_SCRAPE_TOKEN`                              | Prometheus |
+| `/api/telemetry/prometheus` | A server-wide admin (the account created at setup, or by break-glass) | Prometheus |
+| `/api/telemetry/summary`    | A server-wide admin                                                   | JSON       |
 
-Sibyl records its own runtime telemetry in-process and persists bounded minute rollups in SurrealDB.
-The JSON summary powers the web overview page, while `/metrics` exposes Prometheus-compatible
-counters, gauges, and latency summaries for scrapers. Set `SIBYL_METRICS_SCRAPE_TOKEN` for non-local
-scraping and pass it as a bearer token or `X-Sibyl-Metrics-Token` header.
+`/metrics` is at the root of the backend, on port 3334, not under `/api`. Set
+`SIBYL_METRICS_SCRAPE_TOKEN` and send it as a bearer token or in the `X-Sibyl-Metrics-Token` header.
+Without the token setting, `/metrics` answers `404`, except to requests from the same machine when
+`SIBYL_ENVIRONMENT=development`.
 
-Captured surfaces:
+Two limits to know when you read the numbers:
 
-- HTTP request counts, status families, and p50/p95/p99 latency
-- SurrealDB query counts, query hashes, slow-query counts, retries, and latency
-- Memory, context, recall, search, and explore operations
-- Background job enqueue and completion metrics
-- Crawler run duration, document counts, chunk counts, and errors
-- LLM call duration and token counts where providers report usage
-- Queue depth and worker health
-- WebSocket connection and broadcast activity
-- Process uptime, RSS, max RSS, and active thread count
+- **Counters are per process and reset on restart.** Scrape every backend pod, not one address that
+  balances between them.
+- **The separate worker has no metrics endpoint.** With Redis coordination, work that runs in the
+  worker (jobs, crawls, memory extraction, and the model calls they make) is not in the backend's
+  `/metrics`. Watch the queue from the backend with `sibyl_queue_depth` and `sibyl_worker_healthy`,
+  and the worker itself through its logs.
+
+The API also saves a summary once a minute to SurrealDB and keeps it for 24 hours. The web overview
+page reads it.
+
+The main metrics. Durations are in milliseconds, with `quantile` labels `0.5`, `0.95`, and `0.99`:
+
+| Area       | Metrics                                                                                                                                               |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Requests   | `sibyl_api_requests_total`, `sibyl_api_request_duration_ms` (labels `method`, `route`, `status`, `status_family`)                                     |
+| SurrealDB  | `sibyl_surreal_queries_total`, `sibyl_surreal_query_duration_ms`, `sibyl_surreal_pool_wait_ms`, `sibyl_surreal_query_retries_total`                   |
+| Memory     | `sibyl_memory_operations_total`, `sibyl_memory_operation_duration_ms`, `sibyl_memory_operation_results`                                               |
+| Search     | `sibyl_search_operations_total`, `sibyl_search_operation_duration_ms`, `sibyl_search_operation_results`                                               |
+| Jobs       | `sibyl_jobs_enqueued_total`, `sibyl_jobs_finished_total`, `sibyl_job_duration_ms`, `sibyl_queue_depth`, `sibyl_queue_healthy`, `sibyl_worker_healthy` |
+| Crawler    | `sibyl_crawler_runs_total`, `sibyl_crawler_run_duration_ms`, `sibyl_crawler_documents_total`, `sibyl_crawler_errors_total`                            |
+| Models     | `sibyl_llm_calls_total`, `sibyl_llm_call_duration_ms`, `sibyl_llm_input_tokens_total`, `sibyl_llm_output_tokens_total`                                |
+| WebSockets | `sibyl_websocket_active_connections`, `sibyl_websocket_broadcasts_total`                                                                              |
+| Process    | `sibyl_build_info`, and gauges that start with `sibyl_process_`                                                                                       |
 
 ### Project Metrics
 
@@ -279,13 +216,8 @@ Captured surfaces:
 GET /api/metrics/projects/{project_id}
 ```
 
-Returns metrics for a specific project:
-
-- Task counts by status (backlog, todo, doing, done, etc.)
-- Priority distribution
-- Assignee statistics
-- Velocity trend (last 14 days)
-- Tasks created/completed in last 7 days
+Task figures for one project, for people rather than for a scraper: counts by status and priority,
+assignees, tasks created and completed in the last 7 days, and completions over the last 14 days.
 
 ### Organization Metrics
 
@@ -293,25 +225,14 @@ Returns metrics for a specific project:
 GET /api/metrics
 ```
 
-Aggregated metrics across all projects:
+The same figures across the organization's projects, with the top assignees and a summary of each
+project.
 
-- Total projects and tasks
-- Status/priority distributions
-- Top assignees
-- Velocity trend
-- Project summaries
+## Prometheus
 
-## Monitoring Stack Recommendations
-
-### Prometheus + Grafana
-
-For Kubernetes deployments, consider adding:
-
-1. **Prometheus** for metrics collection
-2. **Grafana** for dashboards
-3. **Loki** for log aggregation
-
-Example ServiceMonitor (if using Prometheus Operator):
+With the Prometheus Operator, this ServiceMonitor scrapes every backend pod. Put the value of
+`SIBYL_METRICS_SCRAPE_TOKEN` in the `sibyl-metrics` Secret as `token`, and in the backend's own
+Secret under its variable name.
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -323,43 +244,24 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: sibyl
+      # Without this, the frontend Service matches too.
+      app.kubernetes.io/component: backend
   endpoints:
     - port: http
       path: /metrics
       interval: 30s
-      bearerTokenSecret:
-        name: sibyl-metrics
-        key: token
+      authorization:
+        type: Bearer
+        credentials:
+          name: sibyl-metrics
+          key: token
 ```
 
-### Datadog
-
-For Datadog integration:
-
-```yaml
-backend:
-  podAnnotations:
-    ad.datadoghq.com/backend.logs: '[{"source": "python", "service": "sibyl-api"}]'
-```
-
-### New Relic
-
-For New Relic APM:
-
-```yaml
-backend:
-  env:
-    NEW_RELIC_LICENSE_KEY: "<license-key>"
-    NEW_RELIC_APP_NAME: "sibyl-api"
-```
+If you enable `networkPolicy`, add the Prometheus pods to `networkPolicy.ingress.from`.
 
 ## Log Aggregation
 
-### Kubernetes Logging
-
-Logs are written to stdout/stderr and collected by the node's container runtime.
-
-View logs with kubectl:
+Logs go to standard output, where the container runtime collects them:
 
 ```bash
 # All backend logs
@@ -371,76 +273,64 @@ kubectl logs -n sibyl -l app.kubernetes.io/component=worker -f
 # All Sibyl logs
 kubectl logs -n sibyl -l app.kubernetes.io/name=sibyl -f
 
-# Previous container logs (after restart)
+# Logs from before the last restart
 kubectl logs -n sibyl deploy/sibyl-backend --previous
 ```
 
-### Structured Log Queries
+In Loki, filter on the level column of the text. The label names depend on your collector:
 
-With JSON output enabled, logs can be queried in aggregation systems:
+```
+{namespace="sibyl", container="backend"} |~ "\\| error +\\|"
+```
 
-```sql
--- Grafana Loki LogQL
-{namespace="sibyl", app="backend"} |= "error"
+For Datadog, tag the container's logs with an annotation:
 
--- Datadog
-service:sibyl-api status:error
-
--- Elasticsearch
-{
-  "query": {
-    "bool": {
-      "must": [
-        {"match": {"service": "api"}},
-        {"match": {"level": "error"}}
-      ]
-    }
-  }
-}
+```yaml
+backend:
+  podAnnotations:
+    ad.datadoghq.com/backend.logs: '[{"source": "python", "service": "sibyl-api"}]'
 ```
 
 ## Alerting Recommendations
 
-### Critical Alerts
+Sibyl ships no alert rules. These are starting points; adjust the numbers to your own traffic.
 
-| Condition                    | Threshold | Action       |
-| ---------------------------- | --------- | ------------ |
-| Pod not ready                | > 2 min   | Page on-call |
-| Error rate                   | > 5%      | Page on-call |
-| Response time P95            | > 5s      | Notify team  |
-| Database connection failures | > 3       | Page on-call |
+| Condition                       | Start with | Query or source                                                                                          |
+| ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------- |
+| Backend pod not ready           | 2 minutes  | Kubernetes pod status, or `/api/health/ready`                                                            |
+| Requests failing (5xx)          | Over 5%    | `sum(rate(sibyl_api_requests_total{status_family="5xx"}[5m])) / sum(rate(sibyl_api_requests_total[5m]))` |
+| Slow requests (95th percentile) | Over 5 s   | `max by (route) (sibyl_api_request_duration_ms{quantile="0.95"})`                                        |
+| No healthy worker               | 5 minutes  | `max(sibyl_worker_healthy) == 0`                                                                         |
+| Jobs piling up                  | Growing    | `max(sibyl_queue_depth)`                                                                                 |
+| Restore drill failed            | Any        | See [Restore Drill](../admin/backup-restore.md#restore-drill)                                            |
 
-### Warning Alerts
+## Startup Messages
 
-| Condition               | Threshold | Action      |
-| ----------------------- | --------- | ----------- |
-| High memory usage       | > 80%     | Notify team |
-| High CPU usage          | > 80%     | Notify team |
-| Rate limiting triggered | > 100/min | Investigate |
-
-## Startup Validation
-
-On startup, Sibyl logs connection status:
+A backend that starts normally logs, among others, these events:
 
 ```
-14:32:15 INFO  api     SurrealDB running on surrealdb:8000
-14:32:15 INFO  api     WebSocket pub/sub enabled for multi-pod broadcasts
-14:32:15 INFO  api     Distributed entity locks enabled
+Bootstrapping Surreal auth schema
+Bootstrapping Surreal content schema
+Coordination broker ready
 ```
 
-If connections fail, warnings are logged but startup continues:
+What happens when a dependency is missing at startup depends on which one:
 
-```
-14:32:15 WARN  api     SurrealDB unavailable at startup error="Connection refused"
-14:32:15 WARN  api     Redis pub/sub unavailable - WebSocket broadcasts will be local only
-```
+- **SurrealDB unreachable, or a schema migration fails:** the log says
+  `Surreal auth schema bootstrap failed` or `Surreal content schema bootstrap failed` with the
+  reason, and the server stops. In `development` it keeps running and reports `not_ready`, unless
+  the failure is an index rebuild, which stops it everywhere. See
+  [Schema Issues](./troubleshooting.md#schema-issues).
+- **Redis unreachable (with Redis coordination):** the server logs
+  `Coordination broker unavailable`, keeps running, and reports `not_ready`. Once Redis is back,
+  check `/api/health/ready` and restart the backend if it does not recover.
 
 ## Recovery on Startup
 
-Sibyl automatically recovers stuck crawl sources on startup:
+When the backend starts, it looks for crawls that a crash or restart cut off:
 
-```
-14:32:15 WARN  api     Found stuck IN_PROGRESS sources count=2 sources=["docs", "wiki"]
-14:32:15 INFO  api     Recovered stuck source source_name=docs old_status=IN_PROGRESS new_status=COMPLETED
-14:32:15 INFO  api     Startup recovery complete recovered=2 completed=1 reset_to_pending=1
-```
+- A crawl that no running job owns is logged as `Recovered orphaned IN_PROGRESS source`. The source
+  is marked completed if documents were stored, and otherwise set back to pending.
+- A crawl that a live job still owns is left alone.
+- `Startup recovery complete` reports the counts. `No stuck sources found during startup recovery`
+  means there was nothing to do.

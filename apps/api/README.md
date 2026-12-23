@@ -1,225 +1,214 @@
 # Sibyl API Server
 
-`sibyld` is the FastAPI + MCP SDK server behind Sibyl's knowledge graph, agent memory loop, task
-workflow, search, synthesis, and real-time updates.
+`sibyld` is the server behind [Sibyl](https://github.com/hyperb1iss/sibyl), shared memory for AI
+coding tools. It stores what people and agents learn (decisions, fixes, plans, tasks) in a knowledge
+graph, and gives it back when someone works on something related.
+
+AI tools talk to the server over MCP (Model Context Protocol). Applications, the web app, and the
+`sibyl` command line use its REST API.
+
+**Most people do not install this package by itself.** Start with
+[Installation](https://hyperb1iss.github.io/sibyl/guide/installation.html) to run Sibyl on your own
+machine, or [Deployment](https://hyperb1iss.github.io/sibyl/deployment/index.html) to run it for a
+team. To connect to a server that is already running, you only need the
+[`sibyl` CLI](https://hyperb1iss.github.io/sibyl/cli/setup.html).
+
+This page is for people who run or change the server from source.
 
 ## Quick Reference
 
 ```bash
-# Install the embedded daemon without the web UI
+# Install the server and the CLI on one machine, without the web app
 curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh -s -- --daemon
 
-# Start server from the monorepo
-moon run api:serve        # or: uv run sibyld serve
-
-# Start worker (Redis coordination only)
-moon run api:worker       # or: uv run sibyld worker
-
-# Quality checks
-moon run api:test         # Run tests
+# From a checkout of the repository
+moon run dev              # Database, API, and web app
+moon run api:serve        # Only the API
+moon run api:test         # Tests
 moon run api:lint         # Lint
 moon run api:typecheck    # Type check
 ```
 
-## What's Here
+[CONTRIBUTING](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md) explains how to set up
+a checkout.
 
-- **MCP Server:** thirteen tools for search, context packs, exploration, bounded traversal, capture,
-  memory, synthesis, and management
-- **REST API:** 31 routers covering entities, tasks, teams, projects, experience, memory, synthesis,
-  sources, auth, settings, and admin
-- **Auth System:** JWT sessions, GitHub OAuth, OIDC enterprise SSO (see `docs/admin/`), API keys
-  with scopes, MCP OAuth clients, RBAC, SMTP-backed password reset
-- **Background Jobs:** in-process local runtime or Redis-backed `arq` workers, including the nightly
-  reflection dream-cycle
-- **WebSocket:** Real-time updates for entities and tasks
-
-## Architecture
+## What It Serves
 
 ```
-Sibyl API (port 3334)
-├── /api/*              → FastAPI REST endpoints
-├── /api/openapi.json   → OpenAPI schema
-├── /mcp                → MCP server (streamable-http, 13 tools)
-├── /api/ws             → WebSocket for real-time updates
-└── Lifespan            → Background jobs + coordination broker
+Port 3334
+├── /mcp                 MCP server, for AI tools (streamable HTTP, 13 tools)
+├── /api/*               REST API
+├── /api/docs            Interactive REST documentation
+├── /api/openapi.json    OpenAPI document
+├── /api/ws              WebSocket, with changes as they happen
+├── /api/health          Health check
+└── /metrics             Prometheus metrics
 ```
 
-## Key Directories
+The same process runs the background jobs: crawling documentation, making backups, and the nightly
+review of new memories.
 
-| Directory       | Purpose                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `api/routes/`   | REST endpoints (31 routers: tasks, entities, teams, experience, memory, synthesis, crawler, ingestion, auth, admin) |
-| `ai/`           | DB-backed LLM settings, model validation routes, runtime invalidation                                               |
-| `auth/`         | JWT, sessions, API keys, RBAC, MCP OAuth clients                                                                    |
-| `persistence/`  | SurrealDB-native runtimes for auth, content, graph, and backups                                                     |
-| `crawler/`      | Documentation crawl and ingestion pipeline                                                                          |
-| `ingestion/`    | Source import pipeline (mailbox and other adapters)                                                                 |
-| `jobs/`         | Background jobs (reflection dream-cycle, crawl, backups)                                                            |
-| `coordination/` | Local and Redis brokers for jobs, locks, and pub/sub                                                                |
-| `email/`        | Transactional email delivery                                                                                        |
-| `generator/`    | Synthetic test-data generation                                                                                      |
-
-## Configuration
-
-**Required:**
-
-```bash
-SIBYL_JWT_SECRET=...              # Auth (required in production; dev auto-generates)
-SIBYL_ANTHROPIC_API_KEY=...       # Required when LLM provider=anthropic
-# SIBYL_OPENAI_API_KEY=sk-...     # Required when LLM provider=openai
-# SIBYL_GEMINI_API_KEY=...        # Required when LLM provider=gemini
-# LLM provider=bedrock needs no key: AWS credentials plus AWS_REGION
-
-# Embeddings: choose OpenAI, Gemini or Amazon Bedrock (Cohere Embed v4)
-SIBYL_EMBEDDING_PROVIDER=openai   # openai | gemini | bedrock
-SIBYL_OPENAI_API_KEY=sk-...       # Required when embedding provider=openai
-# SIBYL_GEMINI_API_KEY=...        # Required when embedding provider=gemini
-```
-
-**Optional:**
-
-```bash
-SIBYL_STORE=surreal                   # the only supported value
-SIBYL_COORDINATION_BACKEND=auto       # auto | local | redis
-SIBYL_SURREAL_URL=ws://127.0.0.1:8000/rpc
-SIBYL_SURREAL_USERNAME=root
-SIBYL_SURREAL_PASSWORD=root
-SIBYL_REDIS_HOST=127.0.0.1            # only needed for Redis coordination
-SIBYL_REDIS_PORT=6381
-SIBYL_LLM_PROVIDER=anthropic          # anthropic | bedrock | openai | gemini
-SIBYL_LLM_MODEL=claude-haiku-5-5
-SIBYL_LLM_CRAWLER_MODEL=claude-haiku-5-5
-SIBYL_LLM_SYNTHESIS_MODEL=claude-sonnet-5-5
-SIBYL_LLM_TEMPERATURE=0
-# A shared timeout wins over every surface default, so the memory surface needs
-# its own value; consolidation sends a whole cohort in one request.
-SIBYL_LLM_TIMEOUT_SECONDS=60
-SIBYL_LLM_MEMORY_TIMEOUT_SECONDS=600
-SIBYL_EMBEDDING_MODEL=text-embedding-3-small
-SIBYL_EMBEDDING_DIMENSIONS=1536
-SIBYL_GRAPH_EMBEDDING_PROVIDER=openai
-SIBYL_GRAPH_EMBEDDING_MODEL=text-embedding-3-small
-SIBYL_GRAPH_EMBEDDING_DIMENSIONS=1024
-# Amazon Bedrock (provider=bedrock) signs with the AWS credential chain
-SIBYL_BEDROCK_REGION=us-west-2        # falls back to AWS_REGION
-SIBYL_BEDROCK_INFERENCE_SCOPE=us      # us | global | regional
-```
-
-Gemini keys can also be supplied through `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Changing embedding
-provider, model, or dimensions changes vector spaces; re-crawl sources and rebuild graph indexes
-before mixing old and new search results.
-
-LLM settings are instance-wide. Environment variables win over database settings field by field;
-env-backed fields return `409 LOCKED_BY_ENV` on write. Database settings are managed under:
-
-```text
-GET  /api/settings/ai/llm
-PUT  /api/settings/ai/llm/{surface}
-POST /api/settings/ai/llm/{surface}/test
-POST /api/settings/ai/keys/{provider}/test
-POST /api/settings/ai/models/{model_alias}/test
-GET  /api/settings/ai/registry?kind=llm
-```
-
-Crawler extraction and synthesis generation call `sibyl_core.ai` rather than provider SDKs directly.
-Custom model IDs are accepted as database settings with an `unverified_model` warning; validate them
-with the model test endpoint before using them in production flows.
+The [API reference](https://hyperb1iss.github.io/sibyl/api/index.html) covers every tool, the REST
+endpoints, and how to authenticate.
 
 ## CLI Commands
 
 ```bash
-sibyld serve              # Start the HTTP server
-sibyld serve -t stdio     # Start a stdio server (MCP subprocess mode)
-sibyld worker             # Start the job worker (local mode exits cleanly)
-sibyld up                 # Start data services + API
-sibyld down               # Stop all services
-sibyld db backup          # Back up the graph database
-sibyld migrate import ... # Import a migration archive
-sibyld generate realistic # Generate sample data
+sibyld serve                # Start the server
+sibyld serve --embedded     # Start it with its own built-in database, in ~/.sibyl/data/surreal
+sibyld worker               # Start a separate job worker (needs Redis)
+sibyld up                   # Start the local database and the API
+sibyld down                 # Stop them
+sibyld setup                # Check this machine and guide you through setup
+sibyld db backup            # Back up the graph database
+sibyld migrate export ...   # Write a migration archive
+sibyld migrate import ...   # Read one into another server
+sibyld generate realistic   # Create sample data
 ```
+
+Run any of them with `--help` for the options.
+
+## Configuration
+
+Settings come from environment variables. These get a server going:
+
+```bash
+SIBYL_JWT_SECRET=...                       # Signs sessions. Required in production
+
+# Where data is stored. Without this or SIBYL_SURREAL_DATA_DIR,
+# data stays in memory and is lost when the server stops.
+SIBYL_SURREAL_URL=ws://127.0.0.1:8000/rpc
+SIBYL_SURREAL_USERNAME=root
+SIBYL_SURREAL_PASSWORD=...
+
+# The language model, used for crawling and for reviewing memories
+SIBYL_LLM_PROVIDER=anthropic               # anthropic, openai, gemini, or bedrock
+SIBYL_ANTHROPIC_API_KEY=...
+
+# Embeddings, used to search by meaning
+SIBYL_EMBEDDING_PROVIDER=openai            # openai, gemini, or bedrock
+SIBYL_OPENAI_API_KEY=...
+```
+
+Gemini keys go in `SIBYL_GEMINI_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_API_KEY`. Amazon Bedrock
+needs no key: it uses your AWS credentials and `AWS_REGION`.
+
+[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists all of
+them, with defaults.
+
+**Changing the embedding model.** Vectors from different models cannot be compared. After a change,
+a background job makes the stored vectors again with the new model. Until a text has its new vector,
+it is found only by its words. Read
+[Changing the Embedding Model](https://hyperb1iss.github.io/sibyl/deployment/environment.html#changing-the-embedding-model)
+first, because a change of dimensions can need an extra step.
+
+**Model settings in the web app.** An administrator can also choose models in the web app or through
+`/api/settings/ai/llm`. They apply to the whole server. An environment variable always wins, and
+trying to change a setting it controls returns `409` with `locked_by_env`.
 
 ## Runtime Modes
 
-For single-machine Surreal development, run `sibyld serve` or `sibyld up` with
-`SIBYL_STORE=surreal`. The default `coordination_backend=auto` resolves to `local`, so background
-jobs, pending state, locks, pub/sub, and schedules all stay in-process with no Redis requirement.
+By default everything runs in one process, and you need no Redis. That covers one machine and small
+teams.
 
-Redis remains available for distributed or multi-process dev. Set `SIBYL_COORDINATION_BACKEND=redis`
-when you want the `arq` worker model, then run `sibyld worker` or `moon run api:worker` separately.
+To run several API processes, or jobs on their own machine, set `SIBYL_COORDINATION_BACKEND=redis`
+with `SIBYL_REDIS_HOST` and `SIBYL_REDIS_PORT` (default 6381). Then start one or more workers with
+`sibyld worker`. With the default `auto`, the server chooses Redis when you set any Redis variable.
+
+## Key Directories
+
+Under `src/sibyl/`:
+
+| Directory       | Purpose                                                                 |
+| --------------- | ----------------------------------------------------------------------- |
+| `api/routes/`   | REST endpoints                                                          |
+| `mcp_tools/`    | MCP tools                                                               |
+| `auth/`         | Sessions, API keys, single sign-on, roles                               |
+| `persistence/`  | Everything that reads or writes SurrealDB                               |
+| `crawler/`      | Crawls documentation sites                                              |
+| `ingestion/`    | Imports mail and other sources                                          |
+| `jobs/`         | Background jobs                                                         |
+| `coordination/` | Job queue, locks, and messages between processes, in memory or in Redis |
+| `ai/`           | Model settings                                                          |
+| `cli/`          | The `sibyld` command                                                    |
+| `email/`        | Outgoing mail, such as password resets                                  |
+| `generator/`    | Sample data                                                             |
+
+Models, search, and the graph itself are in
+[`sibyl-core`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/README.md).
+
+## Key Patterns
+
+**Every graph operation names its organization.** Each organization has its own SurrealDB namespace.
+Without the ID, a query reads the wrong one.
+
+```python
+from sibyl_core.services.graph import EntityManager
+from sibyl_core.services.graph_client import get_surreal_graph_client
+
+client = await get_surreal_graph_client(str(org.id))
+manager = EntityManager(client, group_id=str(org.id))
+```
+
+`get_surreal_graph_client` returns a pool of connections for that organization, so queries can run
+at the same time. Do not share a client between organizations.
+
+**Routes check access themselves.** The server connects to SurrealDB as a system user, which table
+permissions do not limit. Every route must filter by organization, project, and user:
+
+```python
+from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
+from sibyl.auth.authorization import verify_entity_project_access
+```
+
+The database schema also defines table permissions for direct access by limited users. API keys,
+sessions, tokens, and system settings are closed to them.
 
 ## Archive Checks
 
-The authenticated archive API records an immutable check before migration applies data:
+Before memories move from one Sibyl server to another, the archive check says what would happen to
+each record. It saves a plan and changes no memories. The endpoint that applies a plan does not
+exist yet.
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /api/archive-imports/check` | Upload an archive and save its checked plan |
-| `GET /api/archive-imports/{run_id}` | Read the caller's saved counts and digests |
+| Endpoint                            | Purpose                                  |
+| ----------------------------------- | ---------------------------------------- |
+| `POST /api/archive-imports/check`   | Uploads an archive and saves the plan    |
+| `GET /api/archive-imports/{run_id}` | Returns the counts and digests of a plan |
 
-Send the check as `multipart/form-data` with exactly two parts: `archive` contains the exported
-archive bytes, and `options` contains a JSON object. The options use this shape (replace the owner
-and actor placeholders with the source owner and authenticated destination actor):
+Send the check as `multipart/form-data` with two parts: `archive`, the exported file, and `options`,
+a JSON object:
 
 ```json
 {
   "mappings": {
-    "source_private_owner_id": "<source-owner>",
+    "source_private_owner_id": "<user ID on the old server>",
     "projects": {},
     "teams": {},
     "quarantine": {
       "memory_scope": "private",
-      "scope_key": "<authenticated-actor>"
+      "scope_key": "<your user ID on this server>"
     }
   },
   "conflict_policy": "additive"
 }
 ```
 
-Project and team mappings bind source labels to current writable destinations. Eligible private
-rows belong to the authenticated actor. Protected or retired rows and their dependents are
-quarantined. Current membership and credential restrictions gate each destination.
+- `projects` and `teams` map names in the archive to projects and teams here that you can write to.
+- Private memories of the old owner become yours.
+- Protected or retired records, and records that depend on them, are quarantined: set aside in your
+  private scope.
 
-An optional `Idempotency-Key` header binds the request to the actor and organization. Retrying the
-same request preserves its original plan and credential ceiling. A changed request or originating
-API key returns `409`. Invalid archives return `422`; requests exceeding configured budgets return
-`413`. Successful responses contain the run identity, checked status, digests and per-kind counts.
-The status endpoint accepts any currently valid same-actor session or API key with read access,
-even after the originating key is revoked. Status reads do not grant permission to replay or apply.
+You need the owner, admin, or member role. Your API key's project and memory limits apply.
 
-The check stores an inert archive artifact and plan in one native transaction. Applying data and
-the client migration command are subsequent protocol layers. Resource settings use the
-`SIBYL_ARCHIVE_IMPORT_` prefix; the complete metadata request defaults to 4 MiB for HTTP and 64 MiB
-for WebSocket or embedded transport. Set `SIBYL_ARCHIVE_IMPORT_METADATA_TRANSACTION_BYTES` only to a
-budget supported by the configured native server.
+An `Idempotency-Key` header makes a retry return the original plan. The same key with a different
+request or API key returns `409`. An invalid archive returns `422`, and one that is too large
+returns `413`. Limits are the settings that start with `SIBYL_ARCHIVE_IMPORT_`. Raise
+`SIBYL_ARCHIVE_IMPORT_METADATA_TRANSACTION_BYTES` (4 MiB over HTTP, 64 MiB over WebSocket or with
+the built-in database) only as far as your SurrealDB server accepts.
 
-## Key Patterns
+You can read a plan with any valid session or API key of yours that has read access, even after the
+key that created it is revoked.
 
-**Multi-tenancy:** Every operation requires org context.
+## License
 
-```python
-manager = EntityManager(client, group_id=str(org.id))
-```
-
-Write concurrency: the SurrealDB driver serializes WebSocket operations per client. Clone graph
-drivers per organization rather than sharing one driver across org scopes.
-
-**SurrealDB access model:** The API server, worker, CLI, and schema bootstrap flows use configured
-SurrealDB system credentials (`SIBYL_SURREAL_USERNAME` / `SIBYL_SURREAL_PASSWORD`) so they can run
-migrations, background jobs, and admin workflows. Route code must keep explicit org, project, and
-principal predicates because system users sit above table-level permissions.
-
-Auth and content schema migrations also define table permissions for future scoped Surreal record
-users. Tenant-owned tables accept rows where `organization_id` (or `organizations.uuid`) matches
-either `$token.org` from an external JWT access method or `$auth.organization_id` from a Surreal
-record session. Secret-heavy and global tables, such as API keys, sessions, OAuth tokens, system
-settings, and telemetry rollups, remain `PERMISSIONS NONE` for direct scoped DB access.
-
-**Request context:** Auth middleware injects user and org.
-
-```python
-from sibyl.auth.dependencies import get_current_user, get_current_organization
-```
-
-## Dependencies
-
-Depends on `sibyl-core` for models, graph client, AI substrate, and tool implementations.
+[Apache 2.0](https://github.com/hyperb1iss/sibyl/blob/main/LICENSE)

@@ -5,9 +5,12 @@ description: How Sibyl runs LongMemEval-S on the live API path, and what a resul
 
 # LongMemEval-S
 
-Sibyl runs LongMemEval-S retrieval against the live API path, with no LLM extraction and no LLM
-reranking. This page records how the eval works, what its metrics mean, and the boundary on what a
-result is allowed to claim.
+LongMemEval-S is a public benchmark of 500 questions. Each question comes with a set of past chat
+sessions, called its haystack, and one or more of those sessions hold the answer. Sibyl runs the
+benchmark as a retrieval test against its live API: store the haystack, search with the question,
+and check whether the right sessions come back. No LLM extracts or reranks memories in this run.
+
+This page records how the eval works, what its metrics mean, and what a result is allowed to claim.
 
 ## Current Status
 
@@ -20,33 +23,31 @@ lists its artifact as citable.
 
 :::
 
-The same rule covers every surface: the README, these docs, release notes, and the project site cite
-a LongMemEval-S number only when the manifest does.
+The same rule covers the README, these docs, release notes, and the project site: they cite a
+LongMemEval-S number only when the manifest does.
 
 ## How The Eval Runs
 
-This is a live API run. The eval driver does what any real client does:
+The GitHub workflow starts a temporary stack (SurrealDB, the API server, and the worker). For each
+question, the eval driver then calls the same HTTP API a client would:
 
-1. Spins up an ephemeral CI stack: SurrealDB, the API daemon, and the worker.
-2. Signs up a throwaway user and organization per question, so every haystack lands in its own
-   SurrealDB namespace, physically isolated from every other question.
-3. Bulk-writes the question's haystack as `session` entities through the production
-   `POST /api/entities` write path, with sync embedding generation.
-4. Queues deterministic memory projection jobs in the background. Async; not waited.
-5. Probes `/api/search` for readiness on the throwaway namespace.
-6. Queries the production `/api/search` surface with the LongMemEval question.
-7. Maps returned `session` entities back to LongMemEval session IDs by metadata.
-8. Scores `hit@k`, strict `recall@k`, and `nDCG@k` against the answer key.
-9. Uploads the per-case results and stack diagnostics as the run artifact.
+1. Signs up a throwaway user and organization, so every haystack lands in its own SurrealDB
+   namespace, separate from every other question.
+2. Writes the haystack as `session` entities through `POST /api/entities/bulk`, in batches of 128.
+   Embeddings are generated during the request.
+3. Lets the server's follow-up jobs run in the background. These jobs derive smaller linked records
+   from each session without an LLM (Sibyl calls this memory projection). By default the run does
+   not wait for them.
+4. Polls `/api/search` until the new namespace is ready.
+5. Searches `/api/search` with the LongMemEval question.
+6. Maps the returned `session` entities back to LongMemEval session IDs by metadata.
+7. Scores `hit@k`, strict `recall@k`, and `nDCG@k` against the answer key.
 
-The full eval drives the same code path a production client hits. There is no benchmark-only
-shortcut, no offline notebook replay, and no special retrieval mode that bypasses production
-features.
+The workflow uploads the per-question results and the stack diagnostics when the run ends.
 
-The full eval intentionally runs with `SIBYL_AUTO_EXTRACT_ENTITIES=false`. The workflow refuses to
-let the full job run with extraction enabled; that flag is smoke-only. LLM extraction is an async
-enrichment feature, not a hidden retrieval dependency, so the full benchmark measures the production
-retrieval baseline without it.
+The full eval always runs with `SIBYL_AUTO_EXTRACT_ENTITIES=false`. LLM extraction is an optional
+background feature, so the full benchmark measures retrieval without it. Only the 25-question smoke
+job can turn extraction on.
 
 ## What The Metrics Mean
 
@@ -61,12 +62,11 @@ measure different things. Any published Sibyl result reports both.
 
 ## Claim Boundary
 
-We are careful with the claim language because the LongMemEval landscape has historically been
-overclaimed. A LongMemEval-S result from this harness is:
+LongMemEval scores are easy to overstate. A LongMemEval-S result from this harness is:
 
 - **Not "100% recall."** A perfect `hit@5` says nothing about strict `recall@5`.
-- **Not "zero API."** The retrieval path uses OpenAI's `text-embedding-3-small` (1024 dims). It uses
-  no LLM extraction or LLM reranking, but it does call the embedding API.
+- **Not "zero API."** The retrieval path uses OpenAI's `text-embedding-3-small` (1024 dimensions).
+  It uses no LLM extraction or LLM reranking, but it does call the embedding API.
 - **Not "we beat everyone."** See [AI Memory Landscape](./ai-memory-landscape.md) for how
   comparisons across the field go wrong.
 - **Not "downstream QA accuracy."** This is a retrieval metric (did we surface the right session),
@@ -76,13 +76,13 @@ overclaimed. A LongMemEval-S result from this harness is:
 
 ## Reproducibility
 
-Everything lives in `.github/workflows/eval.yml`. The full job uses `workflow_dispatch` inputs that
-are recorded in every artifact:
+The eval is defined in `.github/workflows/eval.yml`. A manual dispatch accepts these inputs, among
+others. The values shown are the defaults, except `run_longmemeval_full`, which you must set to
+`true`:
 
 ```yaml
 longmemeval_concurrency: 1
 longmemeval_corpus_text_policy: user-and-assistant-turns-v1
-longmemeval_auto_extract_entities: false
 longmemeval_wait_for_memory_extraction: false
 longmemeval_wait_for_memory_projection: false
 longmemeval_graph_hnsw_efc: 150
@@ -110,9 +110,9 @@ jq '{completion_status,total_questions,completed_questions,elapsed_seconds,
 ```
 
 To rerun the eval from a fork against your own ephemeral stack, fork the repo and dispatch the "Live
-Runtime Eval" workflow with `run_longmemeval_full=true`. The job provisions its own SurrealDB,
-backend, and worker, then tears them down at completion. Localhost mutation is refused unless the
-caller passes `--allow-localhost` to the harness directly.
+Runtime Eval" workflow with `run_longmemeval_full=true`. The job starts its own SurrealDB, API
+server, and worker, then removes them at the end. If you run the eval driver yourself, it refuses to
+write to localhost unless you pass `--allow-localhost`.
 
 Gate a downloaded artifact before treating it as evidence:
 
@@ -127,8 +127,9 @@ LongMemEval-S also has a separate end-to-end QA-accuracy lane. That lane answers
 question from retrieval recall: after Sibyl retrieves sessions, can a reader model produce a correct
 answer, and does the judge mark it correct?
 
-Sibyl now has the harness and gate for that lane, but no public QA-accuracy number is citable until
-a pinned model-backed artifact lands. The pinned run uses:
+Sibyl has the harness and gate for that lane, but no public QA-accuracy number is citable until a
+pinned model-backed artifact lands. A pinned artifact is a committed full run that later runs are
+compared against. That run uses:
 
 | Field         | Value                                      |
 | ------------- | ------------------------------------------ |
@@ -138,12 +139,16 @@ a pinned model-backed artifact lands. The pinned run uses:
 | Reader prompt | `sibyl-longmemeval-reader-v1`              |
 | Judge prompt  | `sibyl-longmemeval-judge-v1`               |
 | Rubric        | `longmemeval-s-answer-correctness-v1`      |
+| Context       | `query-passages-v1`, at most 6,000 tokens  |
 | Baseline file | `pinned-longmemeval-s-qa.json` once seeded |
 
-The GitHub workflow enables the paid model-backed QA pass only for the Sunday full run or a manual
-dispatch with `run_longmemeval_qa=true`. Manual sampled QA runs can set `longmemeval_qa_limit`; they
-still validate the QA artifact contract but intentionally skip comparison against the future
-full-dataset baseline.
+The GitHub workflow enables the paid QA pass only for the Sunday full run or a manual dispatch with
+`run_longmemeval_qa=true`. Before it spends anything, the workflow checks that the run can be
+compared with the pinned baseline, and it stops with an error when that file is missing. Until the
+file exists, the Sunday run stops there too, before any retrieval runs. To produce the first
+baseline, dispatch with `bootstrap_longmemeval_qa_baseline=true` as well. The result of a bootstrap
+run is a candidate for review, and it is not citable until it is pinned. `longmemeval_qa_limit`,
+which limits QA to a sample of questions, works only together with the bootstrap input.
 
 The gate is:
 
@@ -154,7 +159,10 @@ moon run bench-gate -- .moon/cache/evals/longmemeval_live_full.json \
   --require-qa \
   --require-runtime qa_mode=model \
   --require-runtime qa_reader_model=gpt-4o \
-  --require-runtime qa_judge_model=gpt-5.2
+  --require-runtime qa_judge_model=gpt-5.2 \
+  --require-runtime qa_context_arm=query-passages-v1 \
+  --require-runtime qa_context_tokenizer=o200k_base \
+  --require-runtime qa_max_context_tokens=6000
 ```
 
 Once `benchmarks/results/ai-memory/pinned-longmemeval-s-qa.json` exists, the same gate also compares
@@ -162,41 +170,47 @@ Once `benchmarks/results/ai-memory/pinned-longmemeval-s-qa.json` exists, the sam
 
 ## Replay Quality Gate
 
-Before dispatching another full live run, ranker changes can be replayed against a saved 500-case
-artifact. Replay is never a public score; it is a cheap guard that catches regressions before
-spending another CI run. Only a full live API run can produce a citable number.
+A ranking change can be tried against a saved 500-question artifact before you dispatch another full
+live run:
+
+```bash
+moon run bench-longmemeval-replay -- /path/to/longmemeval_live_full.json --strategy heuristic
+```
+
+The other strategies are `identity`, `coverage`, `learned`, and `oracle`. A replay catches
+regressions cheaply, but its result is never a public score. Only a full live API run can produce a
+citable number.
 
 ## Why The Eval Looks Like This
 
-We made four deliberate methodology choices that some other published numbers do not match:
+Four choices make these results hard to compare directly with some other published numbers:
 
-1. **Live API path, not offline replay.** The harness uses real signup, real org creation, real
-   entity API writes, real `/api/search` queries. An offline benchmark that skips these surfaces
-   measures a different system than the one users get.
+1. **Live API path.** The harness signs up, creates an organization, writes entities, and searches
+   through the HTTP API. An offline benchmark that skips these steps measures a different system
+   from the one users get.
 2. **Per-question physical tenant isolation.** Every question lives in its own SurrealDB namespace
-   so retrieval cannot leak across the artificial haystack boundary. Every artifact records
-   `cross_question_result_count`, and the gate requires it to be zero. This is stronger than
-   metadata-scoped systems where one forgotten `WHERE` clause can break the boundary.
-3. **No LLM extraction or LLM reranking.** Both are legitimate techniques and Sibyl supports async
-   LLM extraction in production, but the retrieval baseline must not depend on either. Adding a
-   reranker can lift scores; making it a retrieval prerequisite makes the system slow and expensive
-   on every query.
-4. **Strict recall, reported alongside hit.** The original LongMemEval offline runner labeled
-   `hit@k` as `recall@k`, which overstated quality. We keep both names and report both numbers.
+   so a search cannot return sessions from another question's haystack. Every artifact records
+   `cross_question_result_count`, and the gate requires it to be zero. In a system that separates
+   tenants by a metadata filter, one forgotten `WHERE` clause can break the boundary.
+3. **No LLM extraction or LLM reranking.** Both are legitimate techniques, and Sibyl supports LLM
+   extraction in the background, but the retrieval baseline must not depend on either. A reranker
+   can raise scores, and it adds time and cost to every query.
+4. **Strict recall, reported alongside hit.** Some published results label `hit@k` as `recall@k`,
+   which overstates quality. Sibyl's own first offline runner did the same. Reports carry both
+   metrics under their own names.
 
 ## Open Items
 
 - LongMemEval-S is 500 questions. LongMemEval-M is not covered, and
   [LongMemEval-V2](./longmemeval-v2.md) has its own harness and claim rules.
-- The QA-accuracy lane is wired and gated, but no QA-accuracy score is public until a pinned
-  model-backed artifact is published.
-- The live eval uses OpenAI embeddings. A local-embedding variant is on the roadmap for direct
-  comparison against systems that report local-embedding numbers.
+- No QA-accuracy score is public until a pinned model-backed artifact is published.
+- The full live eval uses OpenAI embeddings. CI also runs a small smoke test with the local
+  `all-MiniLM-L6-v2` model, but there is no published full run with local embeddings to compare with
+  systems that report local-embedding numbers.
 
 ## Related
 
-- [AI Memory Landscape](./ai-memory-landscape.md): honest competitive positioning
-- [Retrieval System Architecture](../architecture/retrieval-system.md): how the retrieval path
-  actually works
+- [AI Memory Landscape](./ai-memory-landscape.md): how Sibyl compares with other memory systems
+- [Retrieval System Architecture](../architecture/retrieval-system.md): how the retrieval path works
 - [Benchmark Methodology](./benchmark-methodology.md): the broader eval ladder, gates, and reporting
   rules

@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Sibyl',
     short_name: 'Sibyl',
-    description: 'Knowledge graph and task workflow for durable development memory',
+    description: 'Shared memory and tasks for AI coding tools and the people who use them',
     start_url: '/',
     display: 'standalone',
     background_color: '#0a0a0f',

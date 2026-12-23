@@ -5,7 +5,7 @@
     "engines": {
         "node": "~24"
     },
-    "description": "Sibyl Documentation - Knowledge graph and task workflow",
+    "description": "Documentation for Sibyl, shared memory for AI coding tools",
     "scripts": {
         "dev": "vitepress dev",
         "build": "vitepress build",

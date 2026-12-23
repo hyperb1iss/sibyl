@@ -5,11 +5,15 @@ Usage:
   scan.py --target NAME file1.jsonl file2.jsonl ...
 
 Outputs one JSON line per input file with:
-  path, client (claude|codex), session_date, total_events,
+  path, client (claude|codex), size, total_events,
   target_cli_count, target_mcp_count, target_skill_count,
-  target_total, tool_error_count, tool_error_samples,
+  target_total, target_tool_samples,
+  tool_error_count, tool_error_samples,
   user_corrections_count, user_correction_samples,
   first_ts, last_ts, cwd, branch
+
+A count is the number of tool calls that matched. One shell call counts once,
+however many times it runs the target.
 
 Handles Claude tool_use schema and Codex response_item.payload.function_call schema.
 """
@@ -61,7 +65,12 @@ def extract_text(content) -> str:
 def make_matchers(target: str) -> tuple[re.Pattern, re.Pattern, re.Pattern]:
     """Return (cli_regex, mcp_regex, skill_regex) for the given target name."""
     safe = re.escape(target)
-    cli = re.compile(rf"\b{safe}d?\b", re.IGNORECASE)
+    # Only where a command can start, so a path or a file that holds the name does not count.
+    cli = re.compile(
+        r"(?:^|[\n;|&(`])\s*(?:(?:\w+=\S*|time|env|command|exec|xargs|do|then|else|uv run)\s+)*"
+        rf"(?:[\w.~/-]*/)?{safe}d?(?=\s|$)",
+        re.IGNORECASE,
+    )
     mcp = re.compile(rf"^mcp__{safe}__|^{safe}_[a-z]+$", re.IGNORECASE)
     skill = re.compile(rf"^{safe}$|^/{safe}$|{safe}-", re.IGNORECASE)
     return cli, mcp, skill

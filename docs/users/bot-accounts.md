@@ -6,8 +6,9 @@ description: Giving an agent its own identity, capped by the person who sponsors
 # Bot Accounts
 
 A bot account is an identity for an agent, such as an on-call bot or a CI job, so it stops running
-on a person's API key. A bot is a member of your organization that you sponsor. It writes as itself,
-it lives and dies with its own keys, and it never reads your private memories.
+on a person's API key. You create the bot and become its **sponsor**: the person who answers for it
+and whose own access limits what it can do. The bot writes under its own name, has its own keys, and
+never reads your private memories.
 
 ## Why Not Use My Key
 
@@ -30,22 +31,21 @@ On every request, a bot's role on a project is the lowest of:
 2. Its sponsor's current role on that project.
 3. Contributor.
 
-An org-visible project's default role counts as a grant, so a bot reads org-visible projects like
-any member does, capped the same way. The cap is read on each request, not when the bot was granted,
-so if your role on a project drops, your bot's drops on its next call.
+When a project is visible to the whole organization, its default role counts as a grant, so a bot
+can read it as any member can. Because the limit is checked on each request, a bot loses access on
+its next call after your role on a project drops.
 
-The same holds in the organization. A bot is never more than a member, and never more than you are
-there right now: if you become an org viewer, your bot becomes one on its next request, writes
-nowhere, and you can neither grant it access nor issue it keys until your role comes back. If you
-leave the organization, every key your bot holds is refused until an org admin transfers the bot to
-someone else.
+The same holds in the organization. A bot is never more than a member, and never more than you are.
+If you become a viewer, the bot becomes one on its next request and can no longer write. You also
+cannot grant it access or issue it keys until your role comes back. If you leave the organization,
+every key your bot holds is refused until an organization admin transfers the bot to someone else.
 
 ## Who Can Do What
 
 | Action                                  | Who                                                                   |
 | --------------------------------------- | --------------------------------------------------------------------- |
 | Create a bot                            | Any owner, admin or member, sponsoring it themselves (not a viewer)   |
-| Grant a bot project access              | Its sponsor, up to min(their own role on the project, contributor)    |
+| Grant a bot project access              | Its sponsor, up to their own role and never above contributor         |
 | Issue a bot's keys                      | Its sponsor only                                                      |
 | Remove a bot's project access           | Its sponsor or an org admin                                           |
 | Revoke a bot's keys                     | Its sponsor or an org admin                                           |

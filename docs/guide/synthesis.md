@@ -1,114 +1,95 @@
 ---
 title: Source-Grounded Synthesis
-description: Draft verified documents from your own remembered memory
+description: Build cited documents from your own remembered memory
 ---
 
-# Source-Grounded Synthesis 🧪
+# Source-Grounded Synthesis
 
-Synthesis turns the memory you have already captured into a finished artifact: documentation, a
-decision record, a runbook, a summary. Unlike asking a model to write from nothing, every synthesis
-artifact is grounded in your authorized memory and carries citations, freshness checks, and gap
-coverage.
+Synthesis collects what Sibyl remembers about a subject into one document, with a source for every
+line. Use it as the starting point for release notes, a handover, an audit packet, or a guide.
 
-The point is trust. A synthesized document is only as good as the memory behind it, so Sibyl makes
-that link explicit and checkable.
+No language model writes the text. For each section, Sibyl recalls the memories that fit and lists
+them with a short preview and an ID. The result is a well-sourced collection of notes. To turn it
+into finished prose, hand it to your agent as source material.
 
-## The Three Stages
+## Start With the Outline
 
-Synthesis runs in three stages, each available as a CLI command and an MCP tool.
-
-| Stage      | CLI                      | MCP tool           | What it produces                           |
-| ---------- | ------------------------ | ------------------ | ------------------------------------------ |
-| **Plan**   | `sibyl synthesis plan`   | `synthesis_plan`   | A section outline grounded in memory       |
-| **Draft**  | `sibyl synthesis draft`  | `synthesis_draft`  | A drafted, verified artifact               |
-| **Verify** | `sibyl synthesis verify` | `synthesis_verify` | Citation, freshness, redaction, gap report |
-
-`sibyl synthesis remember` runs draft, verify, and remember in one step, persisting the verified
-artifact back into memory.
-
-## Plan
-
-Planning compiles the relevant memory and proposes a section outline before any prose is written. It
-is the cheap, fast way to see what the synthesis will be built from.
+See whether Sibyl knows enough about the subject before you build the document:
 
 ```bash
-sibyl synthesis plan "How our auth system handles token refresh"
+sibyl synthesis draft "How our auth system handles token refresh" --outline
+```
 
-# Aim it at a specific audience and depth
-sibyl synthesis plan "Onboarding guide for the payments service" \
+It lists the sections and how many sources each one has. If a section has few or none, save more
+memories about it, or change the goal.
+
+You can choose the kind of document, which sets its default sections, or name the sections yourself:
+
+```bash
+sibyl synthesis draft "Version 2.4" --type release_notes
+
+sibyl synthesis draft "Payments service handover" \
   --audience "new engineers" \
-  --depth deep
+  --section "How it works::Main components|Known problems::Bugs and workarounds"
 ```
 
-The plan shows which entities, decisions, tasks, and artifacts were pulled in. If the plan looks
-thin, capture more memory before drafting.
+The kinds are `documentation` (the default), `report`, `briefing`, `roadmap`, `release_notes`,
+`audit_packet`, `handbook`, and `custom`.
 
-## Draft
-
-Drafting writes the artifact and verifies it in the same pass.
+## Build the Document
 
 ```bash
-sibyl synthesis draft "How our auth system handles token refresh"
-
-# JSON output for tooling
-sibyl synthesis draft "Release runbook for sibyld" --format json
+sibyl synthesis draft "How our auth system handles token refresh" > token-refresh.md
 ```
 
-Useful flags across the synthesis commands:
+The document uses the linked project's memories, or those of `--project`. With `--all`, or with no
+linked project, it uses every project you can read. `--seed` searches with other words than the
+goal, and `--from` names memories or tasks to start from.
 
-| Flag             | Purpose                                                |
-| ---------------- | ------------------------------------------------------ |
-| `--type`         | Output type (default `documentation`)                  |
-| `--audience`     | Intended reader                                        |
-| `--depth`        | `brief`, `standard`, or `deep`                         |
-| `--seed`         | Search seed query to focus memory retrieval            |
-| `--project`      | Scope source memory to a project                       |
-| `--entity`       | Comma-separated entity IDs to ground on explicitly     |
-| `--decision`     | Comma-separated decision IDs to ground on              |
-| `--section`      | Pipe-separated `Title::Prompt::spec` section overrides |
-| `--max-sections` | Section cap (1-12, default 6)                          |
+Sibyl only uses memories you can read. It leaves out hidden and corrected ones, and lists a redacted
+one without its text.
 
-## Verify
+## Read the Gaps
 
-Verification is the trust gate. It checks the drafted artifact against the memory it claims to be
-built from.
+The command lists the gaps it finds at the end of the document and on stderr. A gap means:
+
+- a section has no source
+- a source you named was not found
+- a source has no date
+- a source contains a claim that is still unresolved
+
+Add `--strict` in a script, and the command exits with code 1 when there are any. No gaps means that
+every section has dated sources. It does not mean that the sources are right, up to date, or
+complete, so read the document before you rely on it.
+
+## Save It
+
+Save a document that is worth finding again:
 
 ```bash
-sibyl synthesis verify "How our auth system handles token refresh"
+sibyl synthesis draft "Auth token refresh design" --save --tags auth,design
 ```
 
-Verification covers four things:
+It is stored as an `artifact`, private unless you choose another
+[scope](../users/sharing-memory.md). A document with gaps is saved too, and records them. One that
+has no sources at all, or that lists a redacted memory, is not saved.
 
-- **Citation:** every claim traces to a real source memory.
-- **Freshness:** cited memory is recent enough to still be reliable.
-- **Redaction:** hidden-context and private material did not leak into the artifact.
-- **Gap coverage:** the artifact does not silently skip parts of the goal.
+Later synthesis does not use saved documents as sources, so a document never builds on its own
+summaries. To include one anyway, name it with `--from`.
 
-A failing verification means the draft is not safe to ship as-is. Capture missing memory or narrow
-the goal, then re-run.
+## From an Agent
 
-## Remember
-
-When a verified artifact is worth keeping, `synthesis remember` drafts, verifies, and persists it as
-a memory in one command.
-
-```bash
-sibyl synthesis remember "Auth token refresh design" \
-  --tags auth,design \
-  --scope team --scope-key 0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10
-```
-
-The artifact becomes a first-class memory. Later recall and further synthesis can cite it, so
-synthesis output compounds like any other captured knowledge.
+Over MCP the same steps are three tools: `synthesis_plan` for the outline, `synthesis_draft` for the
+document, with `remember=True` to save it, and `synthesis_verify` for the gaps. See the
+[tool reference](../api/mcp-synthesis.md).
 
 ## Synthesis in the Web UI
 
-The [memory workspace](./memory-workspace.md) includes a synthesize surface at `/memory/synthesize`
-for running the same plan, draft, and verify stages interactively, with the verification report
-rendered for review.
+Open **Memory** and click **Synthesize**. You plan the outline, edit its sections, and then draft.
+Turn on **Remember draft** to save the result.
 
 ## Next Steps
 
-- [The Memory Loop](./memory-loop.md) - Where synthesis fits in the cycle
-- [Capturing Knowledge](./capturing-knowledge.md) - Better memory means better synthesis
-- [Memory Workspace](./memory-workspace.md) - The web synthesize surface
+- [Capturing Knowledge](./capturing-knowledge.md): better memories make better documents
+- [Memory Workspace](./memory-workspace.md): the web pages for memory
+- [`sibyl synthesis draft`](../cli/documents.md#synthesis): choosing sections and sources

@@ -1,183 +1,119 @@
 ---
 title: Introduction
-description: Build a knowledge graph you and your team can actually reuse
+description: What Sibyl is, how its parts fit together, and where to start reading
 ---
 
 # Introduction
 
-Welcome to Sibyl, the knowledge graph and task workflow that turns scattered notes, tasks, and
-hard-won debugging lessons into reusable project memory.
+Sibyl gives AI agents and the people who work with them a shared, lasting memory. It is a server
+that stores decisions, debugging lessons, notes and tasks in a searchable knowledge graph, plus a
+command line tool, a web app and an MCP endpoint that read and write that graph.
 
-## What You'll Learn
+## The Problem It Solves
 
-This guide teaches you how to:
+An agent forgets everything when its session ends, and what one tool learned never reaches another.
+The OAuth problem you solved in one agent is unknown to the next one, and the fix that finally made
+the tests pass is buried in scrollback.
 
-1. **Run the memory loop**: Recall, act, remember, and reflect
-2. **Set up your prompts**: Configure CLAUDE.md for effective workflows
-3. **Use skills and hooks**: Automatic context injection
-4. **Build a knowledge repository**: Centralize team patterns
-5. **Manage knowledge**: Through the web UI and CLI
-6. **Track execution**: Projects, epics, and tasks across sessions
-7. **Synthesize artifacts**: Draft verified documents from your own memory
+Sibyl keeps that knowledge outside any one tool:
 
-## The Philosophy
-
-Sibyl is built on a simple insight: **good work compounds when context survives the session.**
-
-The knowledge you generate while working is worth keeping, but it usually stays locked in whichever
-tool produced it. The OAuth gotcha you figured out in one agent never reaches the next. The pattern
-that finally made your tests pass gets buried in scrollback. The context exists, but it stays
-trapped in one tool instead of portable, structured, and searchable memory that stays yours.
-
-Sibyl fixes this by providing:
-
-- **Persistent Memory**: Knowledge stored in a SurrealDB-native graph survives forever
-- **The Memory Loop**: Load context, act, remember what you learn, reflect on it
-- **Semantic Search**: Find relevant patterns by meaning, not keywords
-- **Automatic Context**: Hooks inject knowledge without manual prompting
-- **Source-Grounded Synthesis**: Draft verified documents from your own memory
-
-## The Architecture
-
-![Sibyl Dashboard](/screenshots/web-dashboard.png)
-
-Sibyl consists of four main components: the **sibyld** server daemon, the **sibyl** CLI, the
-**Next.js** web app, and the **sibyl-core** Python library underneath. The three you interact with
-directly:
-
-### 1. CLI + Skills
-
-Skills and CLI workflows teach your tools and teammates how to work with Sibyl. When you invoke
-`/sibyl` in Claude Code, the assistant receives:
-
-- Command reference for all CLI operations
-- Workflow patterns (when to search, when to capture)
-- Best practices for knowledge quality
-
-### 2. Hooks (Automatic Context)
-
-One hook fires automatically at session boundaries:
-
-- **SessionStart**: Loads your active tasks and a compact session bundle when you begin a session
-
-Per-prompt context injection lived here for a while as `UserPromptSubmit`, but it substituted for
-skill invocation rather than nudging it, so we removed it. The agent is expected to call the `sibyl`
-skill and `sibyl context` when it needs working memory.
-
-### 3. Web UI
-
-The web interface gives you visibility and control:
-
-![Knowledge Graph Visualization](/screenshots/web-graph.png)
-
-**Graph Explorer**: Visualize connections between entities, patterns, and learnings. See how
-knowledge clusters and relates.
-
-![Task Management](/screenshots/web-tasks.png)
-
-**Task Management**: Track work across projects with full lifecycle support. Filter by status,
-priority, assignee, and more.
-
-![Entity Browser](/screenshots/web-entities.png)
-
-**Entity Browser**: Browse all knowledge types (patterns, episodes, guidance, rules). Search and
-filter to find what you need.
-
-![Semantic Search](/screenshots/web-search.png)
-
-**Semantic Search**: Find knowledge by meaning across all entity types, documentation, and code.
+- **Lasting memory**: knowledge stays on a server you run, in [SurrealDB](./why-surreal.md).
+- **Search by meaning**: a question finds related memories even when the words differ. See
+  [Semantic Search](./semantic-search.md).
+- **Tasks and projects**: work in progress survives the session that started it.
+- **Sourced documents**: [synthesis](./synthesis.md) drafts a document from your memories and checks
+  its citations.
 
 ## The Memory Loop
 
-Every effective Sibyl workflow follows the same cycle: **recall, act, remember, reflect.** Learn it
-once and the rest of Sibyl falls into place.
+Every Sibyl workflow follows the same cycle: **context, act, remember, reflect.**
 
 ```mermaid
 flowchart LR
-    R(["CONTEXT<br/>Pull working context before you act"])
-    A(["ACT<br/>Do the work with context in hand"])
-    M(["REMEMBER + REFLECT<br/>Capture learnings, distill session notes"])
-    R --> A --> M
-    M -.->|the graph gets smarter| R
+    R(["CONTEXT<br/>Load what is already known"])
+    A(["ACT<br/>Do the work"])
+    M(["REMEMBER<br/>Save what you learned"])
+    RF(["REFLECT<br/>Turn session notes into memories"])
+    R --> A --> M --> RF
+    RF -.->|the next session starts here| R
 ```
 
-The loop runs on the CLI, through MCP tools, and from hooks. See [The Memory Loop](./memory-loop)
-for the full cycle.
+Agents run the loop with the CLI or with MCP tools. [The Memory Loop](./memory-loop.md) explains
+each step.
 
-## What to Capture
+## The Parts
 
-Not everything belongs in the knowledge graph. Focus on:
+![Sibyl Dashboard](/screenshots/web-dashboard.png)
 
-### Always Capture
+| Part          | What it is                                                                         |
+| ------------- | ---------------------------------------------------------------------------------- |
+| **`sibyld`**  | The server. It serves the REST API and the MCP endpoint and runs background jobs.  |
+| **SurrealDB** | The database behind the server. It holds the graph, documents, accounts and tasks. |
+| **Web app**   | The browser interface for setup, browsing, tasks and team settings.                |
+| **`sibyl`**   | The command line client that people and agents run.                                |
 
-- **Non-obvious solutions**: If it took time to figure out, save it
-- **Gotchas and quirks**: Configuration issues, platform differences
-- **Architectural decisions**: Why you chose approach A over B
-- **Error patterns**: Problems and their root causes
+A machine that only connects to a server someone else runs needs just the `sibyl` CLI.
 
-### Consider Capturing
+### CLI, MCP or Web App
 
-- **Useful patterns**: Reusable code structures
-- **Performance findings**: What made things faster
-- **Integration approaches**: How to connect systems
+| Interface   | Use it for                                                                     |
+| ----------- | ------------------------------------------------------------------------------ |
+| **CLI**     | Agents that can run shell commands, scripts, and your own terminal             |
+| **MCP**     | Agents that only connect through MCP (the Model Context Protocol)              |
+| **Web app** | People browsing the graph, managing tasks and projects, and running the server |
 
-### Skip
+Prefer the CLI for agents. It needs no per-client configuration, and its output takes less of the
+agent's context than MCP tool definitions do.
 
-- **Trivial info**: Things obvious from documentation
-- **Temporary hacks**: Quick fixes that should be replaced
-- **Well-documented basics**: Standard library usage
+### Skill and Hook
 
-## Quality Bar
+Two small additions teach an agent to use the CLI. [`sibyl setup`](../cli/setup.md) installs both:
 
-The knowledge graph gets smarter with every entry, but only if entries are high quality.
+- The **skill** is a short instruction file that an agent loads with `/sibyl`. It points the agent
+  at the guidance built into the installed CLI.
+- The **SessionStart hook** is for Claude Code only. When a session starts or resumes, it prints the
+  linked project, its active tasks and a few related memories.
 
-**Bad entry:**
+See [Skills & Hooks](./skills.md).
 
-> "Fixed the auth bug"
+### Web App
 
-**Good entry:**
+![Knowledge Graph Visualization](/screenshots/web-graph.png)
 
-> "JWT refresh tokens fail silently when Redis TTL expires. Root cause: token service doesn't handle
-> WRONGTYPE error. Fix: Add try/except with token regeneration fallback. Prevention: Always handle
-> Redis type mismatches in token renewal logic."
+**Graph Explorer**: see how entities connect and cluster.
 
-The good entry includes:
+![Task Management](/screenshots/web-tasks.png)
 
-- What happened
-- Root cause
-- How to fix it
-- How to prevent it
+**Task Management**: follow work across projects, filtered by status, priority or assignee.
 
-## CLI vs MCP vs Web UI
+![Entity Browser](/screenshots/web-entities.png)
 
-Sibyl offers three interfaces, each suited to different users:
+**Entity Browser**: browse every kind of stored knowledge, such as patterns, episodes and rules.
 
-| Interface  | Best For                      | Token Usage                |
-| ---------- | ----------------------------- | -------------------------- |
-| **CLI**    | Scripts, workflows, quick ops | Low (text output only)     |
-| **MCP**    | Direct tool invocation        | Higher (full JSON schemas) |
-| **Web UI** | Humans managing projects      | N/A (visual interface)     |
+![Semantic Search](/screenshots/web-search.png)
 
-For routine operations, **prefer the CLI**. It's expressive, scriptable, and lighter-weight than MCP
-tool calls.
+**Semantic Search**: search memories and imported documentation by meaning.
 
 ## Next Steps
 
 ### Getting Started
 
-1. **[Installation](./installation)**: Get Sibyl running locally
-2. **[Quick Start](./quick-start)**: Create your first knowledge entries
-3. **[Run Sibyl for Yourself](./self-hosting)**: The full solo self-host path, start to finish
+- **[Quick Start](./quick-start.md)**: connect to a server or start one, then run the loop once
+- **[Installation](./installation.md)**: every way to install the CLI and run a server
+- **[Run Sibyl for Yourself](./self-hosting.md)**: the full solo self-host path, start to finish
 
-### Working Effectively
+### Working With Agents
 
-3. **[Setting Up Prompts](./setting-up-prompts)**: Configure your CLAUDE.md
-4. **[Skills & Hooks](./skills)**: Automatic context injection
-5. **[Knowledge Repository](./knowledge-repository)**: Centralize team patterns
+- **[Working with AI Agents](./working-with-agents.md)**: what to say to an agent, and when
+- **[Setting Up Prompts](./setting-up-prompts.md)**: the instruction file your agent reads
+- **[Skills & Hooks](./skills.md)**: how agents learn the CLI
+- **[Agents & MCP](./claude-code.md)**: the MCP tools, for clients without a shell
 
 ### Core Concepts
 
-6. **[The Memory Loop](./memory-loop)**: Recall, act, remember, reflect
-7. **[Knowledge Graph](./knowledge-graph)**: Understand the data model
-8. **[Task Management](./task-management)**: Track work across sessions
-9. **[Synthesis](./synthesis)**: Draft verified documents from your memory
+- **[The Memory Loop](./memory-loop.md)**: context, act, remember, reflect
+- **[Capturing Knowledge](./capturing-knowledge.md)**: what is worth saving and how to write it
+- **[Knowledge Graph](./knowledge-graph.md)**: the data model
+- **[Task Management](./task-management.md)**: tracking work across sessions
+- **[Knowledge Repository](./knowledge-repository.md)**: collecting a team's patterns in one place
+- **[Synthesis](./synthesis.md)**: drafting verified documents from memory

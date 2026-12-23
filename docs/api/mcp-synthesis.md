@@ -1,109 +1,96 @@
 # MCP Tools: synthesis
 
-Source-grounded synthesis from authorized memory. Three tools cover the synthesis lifecycle:
-`synthesis_plan`, `synthesis_draft`, and `synthesis_verify`.
+Three tools that build a document out of what Sibyl knows, with a source cited for every line.
+
+| Tool               | What you get                                                              |
+| ------------------ | ------------------------------------------------------------------------- |
+| `synthesis_plan`   | An outline, and the sources found for each section                        |
+| `synthesis_draft`  | The same, plus the finished document, which you can also save as a memory |
+| `synthesis_verify` | The same as the plan, plus a check for sections that lack sources         |
 
 ## Overview
 
-Synthesis turns the knowledge graph into a structured artifact (documentation, report, briefing,
-roadmap, release notes, audit packet) where every section is grounded in cited sources. The three
-tools share the same request shape and differ only in what they produce:
+Synthesis collects and arranges. It does not write prose. Sibyl searches for sources that fit each
+section, lists them under the section's heading with a short excerpt and a citation, and reports
+what it could not find. No language model is involved, so the output says only what your memories
+say. To turn it into flowing text, give the draft to an agent.
 
-| Tool               | Produces                                                       |
-| ------------------ | -------------------------------------------------------------- |
-| `synthesis_plan`   | A deterministic outline with materialized source packs         |
-| `synthesis_draft`  | A drafted artifact plus verification, optionally remembered    |
-| `synthesis_verify` | The same run as `plan`, with verification applied, no artifact |
-
-A typical flow is `synthesis_plan` to inspect coverage, then `synthesis_draft` to produce the
-artifact. `synthesis_verify` is useful as a standalone coverage check.
+Start with `synthesis_plan` to see which sections have sources. Then call `synthesis_draft`.
 
 ## Shared Request Schema
 
-All three tools accept the same core parameters:
+All three tools take these:
 
 ```typescript
 interface SynthesisRequest {
-  // Required
-  goal: string; // What the synthesis should accomplish
+  goal: string; // What the document is about
 
-  // Output Shaping
-  output_type?: SynthesisOutputType; // default "documentation"
-  audience?: string; // Intended reader
-  depth?: "brief" | "standard" | "deep"; // default "standard"
+  // The document
+  output_type?: SynthesisOutputType; // Default "documentation"
+  audience?: string; // Printed at the top of the document
+  required_sections?: (string | SectionSpec)[]; // Your own outline
+  max_sections?: number; // 1 to 12, default 6
 
-  // Source Selection
-  seed_query?: string; // Explicit retrieval query (defaults from goal)
-  project?: string; // Project ID to scope sources
-  domain?: string; // Domain/category to scope sources
-  entity_ids?: string[]; // Pin specific entities as sources
-  decision_ids?: string[]; // Pin specific decisions
-  task_ids?: string[]; // Pin specific tasks
-  artifact_ids?: string[]; // Pin specific artifacts
+  // Where to find sources
+  seed_query?: string; // What to search for. Default is made from the goal
+  project?: string; // Only this project. Default is every project you can access
+  domain?: string; // Subject area
+  entity_ids?: string[]; // Sources to use whatever the search finds
+  decision_ids?: string[];
+  task_ids?: string[];
+  artifact_ids?: string[];
+  include_neighborhoods?: boolean; // Also use what those IDs link to (default true)
 
-  // Outline Control
-  required_sections?: (string | SectionSpec)[]; // Force specific sections
-  constraints?: string[]; // Free-text constraints on the output
-  max_sections?: number; // Outline section cap (default 6)
-  include_neighborhoods?: boolean; // Include one-hop related sources (default true)
+  // Saved with the request. They do not change the result
+  depth?: "brief" | "standard" | "deep";
+  constraints?: string[];
 }
 
 interface SectionSpec {
   title: string;
-  prompt?: string;
-  required_source_ids?: string[];
+  prompt?: string; // What the section should cover. Used to find sources
+  required_source_ids?: string[]; // Report a gap if these are not found
 }
 ```
 
-A `required_sections` entry can be a `SectionSpec` object or a string. A string is split on `::`
-into a title and an optional prompt, for example `"Background::Summarize the prior approach"`.
+A section can also be a string, with `::` between the title and the prompt:
+`"Background::Summarize the earlier approach"`.
 
 ### Output Types
 
 ```
-documentation, report, briefing, roadmap, release_notes, audit_packet, custom
+documentation, report, briefing, roadmap, release_notes, audit_packet, handbook, custom
 ```
 
-### Depth Values
-
-| Depth      | Behavior                                  |
-| ---------- | ----------------------------------------- |
-| `brief`    | Tight outline, fewer sources per section  |
-| `standard` | Balanced coverage (default)               |
-| `deep`     | Broad retrieval, more sources per section |
+Each type has a built-in outline, used when you give no `required_sections`. For example,
+`release_notes` has Highlights, Behavior Changes, Verification, and Known Gaps.
 
 ## Tool: synthesis_plan
-
-Plans a source-grounded outline and materializes the source pack for each section. No artifact text
-is generated. Use it to inspect which sources back each section and where coverage is thin.
 
 ```json
 {
   "name": "synthesis_plan",
   "arguments": {
-    "goal": "Document the Sibyl memory loop for new contributors",
+    "goal": "Document the memory loop for new contributors",
     "output_type": "documentation",
     "audience": "engineers new to the codebase",
-    "project": "proj_abc123",
-    "max_sections": 5
+    "project": "project_abc123",
+    "required_sections": ["Capture::How memories are saved", "Recall::How memories come back"]
   }
 }
 ```
 
 ## Tool: synthesis_draft
 
-Plans, materializes, drafts the artifact text, and applies verification. Optionally remembers the
-artifact as a memory record.
-
-In addition to the shared request schema, `synthesis_draft` accepts:
+Takes the shared request and these:
 
 ```typescript
 interface SynthesisDraftExtra {
-  output_format?: "markdown" | "json"; // Artifact format (default "markdown")
-  remember?: boolean; // Persist the artifact as memory (default false)
-  memory_scope?: string; // "private" or "project" (default "private")
-  scope_key?: string; // Project ID when memory_scope is "project"
-  tags?: string[]; // Tags for the remembered artifact
+  output_format?: "markdown" | "json"; // Default "markdown"
+  remember?: boolean; // Save the document as a memory (default false)
+  memory_scope?: "private" | "project"; // Who can read the saved document (default "private")
+  scope_key?: string; // Project ID for project scope. Default is `project`
+  tags?: string[]; // Tags for the saved document
 }
 ```
 
@@ -111,27 +98,23 @@ interface SynthesisDraftExtra {
 {
   "name": "synthesis_draft",
   "arguments": {
-    "goal": "Draft release notes for 1.0.0",
+    "goal": "Release notes for 2.4.0",
     "output_type": "release_notes",
-    "project": "proj_abc123",
-    "output_format": "markdown",
+    "project": "project_abc123",
     "remember": true,
     "memory_scope": "project",
-    "scope_key": "proj_abc123",
-    "tags": ["release", "1.0.0"]
+    "tags": ["release"]
   }
 }
 ```
 
-When `remember` is `true` and `memory_scope` is `project`, `scope_key` defaults to `project` and the
-write is authorized against the memory policy. The remembered artifact's IDs appear on the returned
-artifact (`remembered_memory_id`, `remembered_source_id`).
+A document with no sources cannot be saved. Searches for later documents skip documents saved this
+way, so Sibyl does not end up quoting itself. To build on one, name it in `artifact_ids`.
 
 ## Tool: synthesis_verify
 
-Runs the same plan-and-materialize step as `synthesis_plan`, then applies verification. It returns
-the run with verification results but no artifact. Use it to check citation, freshness,
-hidden-context, and gap coverage without drafting.
+Takes the shared request. Use it to check how well your memories cover a subject without producing a
+document.
 
 ```json
 {
@@ -139,33 +122,27 @@ hidden-context, and gap coverage without drafting.
   "arguments": {
     "goal": "Audit packet for the auth subsystem",
     "output_type": "audit_packet",
-    "project": "proj_abc123",
-    "depth": "deep"
+    "project": "project_abc123"
   }
 }
 ```
 
 ## Response Schema
 
-`synthesis_plan` and `synthesis_verify` return a synthesis run. `synthesis_draft` returns the same
-run with an additional `artifact` field.
-
 ```typescript
 interface SynthesisRunResponse {
   run_id: string;
-  status: "planned" | "drafting" | "verified" | "failed";
+  status: "planned" | "verified"; // "verified" only after every check passes
   request: SynthesisRequest;
-  outline: SynthesisOutline;
-  source_packs: SynthesisSourcePack[];
+  outline: {
+    title: string; // Your goal
+    output_type: string;
+    audience: string | null;
+    sections: SynthesisOutlineSection[];
+  };
+  source_packs: SynthesisSourcePack[]; // One for each section
   verification: SynthesisVerification;
   artifact?: SynthesisArtifact; // synthesis_draft only
-}
-
-interface SynthesisOutline {
-  title: string;
-  output_type: string;
-  audience: string | null;
-  sections: SynthesisOutlineSection[];
 }
 
 interface SynthesisOutlineSection {
@@ -183,24 +160,44 @@ interface SynthesisSourcePack {
   query: string;
   source_ids: string[];
   sources: SynthesisSourceReference[];
-  hidden_count: number; // Relevant sources withheld by policy
-  redaction_count: number;
-  freshness: Record<string, string | null>;
-  unresolved_claims: string[];
+  hidden_count: number; // Left out: hidden, or you may not read them
+  redaction_count: number; // Listed without their text, because it was redacted
+  correction_count: number; // Left out: corrected or replaced by something newer
+  correction_reasons: Record<string, number>;
+  freshness: Record<string, string | null>; // When each source was last current
+  unresolved_claims: string[]; // Statements nobody has confirmed
 }
 
 interface SynthesisSourceReference {
-  id: string;
+  id: string; // "graph_entity:<id>" or "raw_capture:<id>"
   type: string;
   name: string;
-  content_preview: string;
+  content_preview: string; // The excerpt
   score: number;
   source: string | null;
-  origin: string; // "graph" or "document"
+  origin: string;
   relation: string | null;
   metadata: Record<string, any>;
 }
 
+interface SynthesisArtifact {
+  artifact_id: string;
+  format: "markdown" | "json";
+  title: string;
+  markdown: string; // The document
+  json_payload: Record<string, any>; // The document as data
+  source_ids: string[];
+  section_source_ids: Record<string, string[]>;
+  generated_text_hash: string; // SHA-256
+  verification: SynthesisVerification;
+  remembered_memory_id: string | null; // Set when `remember` was true
+  remembered_source_id: string | null;
+}
+```
+
+### Verification
+
+```typescript
 interface SynthesisVerification {
   status: "pending" | "gaps" | "pass";
   source_count: number;
@@ -215,53 +212,34 @@ interface SynthesisGap {
   query: string;
   missing_source_ids: string[];
 }
-
-interface SynthesisArtifact {
-  artifact_id: string;
-  format: "markdown" | "json";
-  title: string;
-  markdown: string;
-  json_payload: Record<string, any>;
-  source_ids: string[];
-  section_source_ids: Record<string, string[]>;
-  generated_text_hash: string;
-  verification: SynthesisVerification;
-  remembered_memory_id: string | null;
-  remembered_source_id: string | null;
-}
 ```
 
-### Verification Status
+| Status    | Meaning                                                            |
+| --------- | ------------------------------------------------------------------ |
+| `pending` | Not checked yet. From `synthesis_plan`, when it found every source |
+| `gaps`    | At least one problem. Read `gaps`                                  |
+| `pass`    | Every section has dated sources and no unconfirmed statements      |
 
-| Status    | Meaning                                                      |
-| --------- | ------------------------------------------------------------ |
-| `pending` | Verification has not been applied (raw `synthesis_plan` run) |
-| `gaps`    | One or more sections lack sufficient grounding               |
-| `pass`    | All sections are adequately source-grounded                  |
+| Gap reason                                      | Meaning                                               |
+| ----------------------------------------------- | ----------------------------------------------------- |
+| `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                     |
+| `required_source_ids_not_found`                 | An ID you named was not found, or you may not read it |
+| `missing_freshness_metadata`                    | A source has no date                                  |
+| `unresolved_claim`                              | A source contains a statement nobody has confirmed    |
 
-`hidden_count` on a source pack reports sources that are relevant but withheld because the caller's
-memory policy does not grant access. A high `hidden_count` means the caller is synthesizing without
-full visibility.
+## Errors
 
-## Notes
+| Message                         | What to do                                                        |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `Project access denied: <id>`   | Use a project you can access                                      |
+| `missing_scope_key`             | You asked to save in project scope. Give `project` or `scope_key` |
+| `principal_id is required`      | Saving needs a credential that belongs to a user                  |
+| `Organization context required` | Sign in to an organization first                                  |
 
-- All three tools enforce project scope. A `project` is verified against the caller's accessible
-  projects; without one, sources are drawn from all accessible projects.
-- `synthesis_draft` with `remember=true` requires a write-capable role and a resolvable user.
-- `synthesis_plan` runs return `status: "planned"` and `verification.status: "pending"`;
-  `synthesis_verify` and `synthesis_draft` apply verification before returning.
-
-## Error Handling
-
-| Error                           | Cause                                   | Resolution                            |
-| ------------------------------- | --------------------------------------- | ------------------------------------- |
-| `Organization context required` | No org-scoped token                     | Authenticate with an org-scoped token |
-| `Project access denied: <id>`   | Caller cannot access the project        | Use an accessible project ID          |
-| `missing_scope_key`             | `remember` with project scope, no key   | Supply `scope_key` or `project`       |
-| `principal_id is required`      | `remember=true` with no resolvable user | Use a user-bound credential           |
+Saving also needs permission to write. Viewers can plan, draft, and verify, but not save.
 
 ## Related
 
-- [mcp-context.md](./mcp-context.md) - Compile a context pack before synthesis
-- [mcp-search.md](./mcp-search.md) - Locate candidate sources
-- [rest-synthesis.md](./rest-synthesis.md) - REST synthesis endpoints (`/api/synthesis/*`)
+- [mcp-context.md](./mcp-context.md) - Collect memories for a task
+- [mcp-search.md](./mcp-search.md) - Find sources to name
+- [rest-synthesis.md](./rest-synthesis.md) - The REST endpoints, including the project handbook

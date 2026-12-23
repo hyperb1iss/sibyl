@@ -1,27 +1,36 @@
 # Single-Host Deployment (Ansible)
 
-Deploy the full Sibyl stack to one Linux host with the bundled Ansible role. Suited to a personal
-instance on a small cloud VM: one box, no Kubernetes, modest cost.
+Deploy the full Sibyl stack, with TLS, to one Ubuntu server with the bundled Ansible role. It suits
+a personal instance or a small team on a small cloud VM, without Kubernetes.
+
+::: danger The role closes public SSH
+
+The role's firewall allows SSH, HTTP, and HTTPS only on one interface, by default `tailscale0`, and
+removes the `OpenSSH` rule for every other one. Before the first run, join the server to your
+[Tailscale](https://tailscale.com) network and check that you can sign in over SSH on its Tailscale
+address, on port 22. Otherwise you lock yourself out.
+
+:::
 
 ## Architecture
 
-Four long-running containers plus a one-shot volume initializer (`surreal-init`), managed by a
-`sibyl.service` systemd unit:
+The systemd unit `sibyl.service` runs four containers. A fifth, `surreal-init`, checks and prepares
+the database volume before each start and then exits.
 
 | Container   | Source                                              | Purpose                        |
 | ----------- | --------------------------------------------------- | ------------------------------ |
 | `surrealdb` | `surrealdb/surrealdb:v4.0.1`                        | Graph, content, and auth store |
-| `backend`   | `ghcr.io/hyperb1iss/sibyl-api`                      | FastAPI + MCP server           |
-| `frontend`  | `ghcr.io/hyperb1iss/sibyl-web`                      | Next.js web UI                 |
+| `backend`   | `ghcr.io/hyperb1iss/sibyl-api`                      | API and MCP server             |
+| `frontend`  | `ghcr.io/hyperb1iss/sibyl-web`                      | Web app                        |
 | `caddy`     | built from `caddy:2` with the Cloudflare DNS module | TLS + path routing             |
 
-Caddy obtains a Let's Encrypt certificate over the Cloudflare DNS-01 challenge, so the host needs no
-inbound HTTP or HTTPS from the public internet. Pair it with a private network (Tailscale,
-WireGuard) and the instance stays unreachable except to you, while still serving a browser-trusted
-certificate on a real domain.
+Caddy proves to Let's Encrypt that you own the domain through a DNS record at Cloudflare (the DNS-01
+challenge). The server therefore needs no inbound HTTP or HTTPS from the public internet. Only
+devices on your Tailscale network reach it, and they still see a certificate that browsers trust.
 
-The `backend` and `frontend` images are pulled pre-built from the registry, so nothing heavy
-compiles on the host.
+The `backend` and `frontend` images come from the registry. The Caddy image is built on the server,
+because the standard image has no Cloudflare module. The first start therefore takes longer and
+needs internet access.
 
 ## The `sibyl` role
 
@@ -29,60 +38,86 @@ compiles on the host.
 provisions a host end to end:
 
 - installs Docker Engine and the Compose plugin
-- installs `ufw`: default-deny inbound, SSH allowed, HTTP and HTTPS reachable only on the proxy
+- installs the `ufw` firewall: everything inbound is denied except SSH, HTTP, and HTTPS on the proxy
   interface
-- deploys the compose stack and a rendered `.env`
+- writes the Compose file and its `.env` to `sibyl_dir`
 - runs the stack through a `sibyl.service` systemd unit
 
 ### Variables
+
+The ones most installations look at:
 
 | Variable                        | Default                      | Purpose                                                |
 | ------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | `sibyl_domain`                  | `sibyl.example.com`          | Hostname Caddy serves                                  |
 | `sibyl_version`                 | `1.6.0`                      | ghcr.io image tag                                      |
 | `sibyl_dir`                     | `/opt/sibyl`                 | Deployment directory                                   |
-| `sibyl_proxy_interface`         | `tailscale0`                 | Interface HTTP/HTTPS is exposed on                     |
+| `sibyl_proxy_interface`         | `tailscale0`                 | The only interface that accepts SSH, HTTP, and HTTPS   |
+| `sibyl_bind_ip`                 | The Tailscale IPv4 address   | Address Caddy listens on                               |
+| `sibyl_local_auth_enabled`      | `true`                       | Email and password sign-in                             |
+| `sibyl_public_signups_enabled`  | `false`                      | Let anyone who reaches the site create an account      |
 | `sibyl_mcp_auth_mode`           | `auto`                       | MCP bearer-token enforcement                           |
 | `sibyl_network_prefix`          | `10.47.213`                  | First three octets of the compose network's /24        |
+| `sibyl_caddy_ipv4`              | `10.47.213.10`               | Caddy's fixed address on that network                  |
 | `sibyl_forwarded_allow_ips`     | `10.47.213.10/32` (Caddy)    | Proxies trusted to name the client                     |
+| `sibyl_surreal_username`        | `root`                       | SurrealDB root user                                    |
 | `sibyl_surreal_image`           | `surrealdb/surrealdb:v4.0.1` | SurrealDB server image                                 |
 | `sibyl_surreal_path`            | `surrealkv:///data/sibyl.db` | Store path; `rocksdb:///data/sibyl.db` for a 3.x image |
 | `sibyl_surreal_upgrade_from_3x` | `false`                      | Set `true` for the one run that converts a 3.x store   |
 
-Secrets have no defaults and must be supplied, ideally through ansible-vault: `sibyl_jwt_secret`,
-`sibyl_surreal_password`, `sibyl_openai_api_key`, `sibyl_anthropic_api_key`, `sibyl_cf_api_token`.
-The role asserts each one is set before doing any work. It wires Anthropic for language models and
-OpenAI for embeddings and has no switch for Gemini or Amazon Bedrock yet; the
-[environment reference](./environment.md#llm-configuration) lists every provider the server itself
-supports.
+**Secrets** have no defaults. The role stops before it changes anything if one is missing. Keep them
+in ansible-vault:
+
+| Variable                  | Value                                                                    |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `sibyl_jwt_secret`        | Signing secret, at least 32 characters. Generate: `openssl rand -hex 32` |
+| `sibyl_surreal_password`  | SurrealDB root password. Generate it the same way                        |
+| `sibyl_openai_api_key`    | OpenAI API key, for embeddings                                           |
+| `sibyl_anthropic_api_key` | Anthropic API key, for the language model                                |
+| `sibyl_cf_api_token`      | Cloudflare API token that may edit DNS records in your domain's zone     |
+
+The role always uses Anthropic for language models and OpenAI for embeddings. It has no switch for
+Gemini or Amazon Bedrock; the [environment reference](./environment.md#llm-configuration) lists what
+the server itself supports.
+
+**Mail** is off by default. Sibyl sends only password-reset mail. For SMTP, set `sibyl_smtp_host`,
+`sibyl_smtp_port` (`587`), `sibyl_smtp_username`, `sibyl_smtp_password`, `sibyl_smtp_starttls`
+(`true`), `sibyl_smtp_ssl` (`false`), `sibyl_smtp_timeout_seconds` (`20`), and `sibyl_email_from`.
+For Resend, set `sibyl_resend_api_key` and `sibyl_email_from`. To write a copy of each mail to a
+file, with or without a mail server, set `sibyl_email_outbox_path` to a path under
+`/home/sibyl/.sibyl`; that directory is `/opt/sibyl/state` on the server.
+
+**Leave `sibyl_break_glass_enabled` at `false`.** Break-glass sign-in needs a list of allowed
+addresses that this role cannot pass on, so turning it on refuses every password sign-in.
 
 ### Client addresses behind Caddy
 
-Every request reaches the backend from Caddy, so the backend has to trust Caddy to learn who is
-actually signing in. Without that trust, all users share one login rate-limit budget (five attempts
-per minute) and audit logs record Caddy's address for everyone.
+Every request reaches the backend through Caddy, so the backend has to trust Caddy to say who is
+signing in. Without that trust, all users share one sign-in rate limit (five attempts per minute),
+and the audit log records Caddy's address for everyone. The defaults handle this. Read on if you
+change the network or see one address for every user.
 
-The role pins the compose network's address plan so that Caddy's address is known ahead of time.
-`sibyl_network_prefix` names a private /24, `10.47.213.0/24` by default, laid out like this:
+The role fixes the addresses of the Compose network, so Caddy's is known in advance.
+`sibyl_network_prefix` names a private /24, `10.47.213.0/24` by default:
 
 - `.1` is the bridge gateway. Every connection from the host itself arrives from this address.
-- `.10` is Caddy, pinned.
+- `.10` is Caddy.
 - `.128` and up go to every other container, the frontend included, as Docker assigns them.
 
-`sibyl_forwarded_allow_ips` renders into `SIBYL_FORWARDED_ALLOW_IPS` and defaults to Caddy's address
-alone (`10.47.213.10/32`). Two properties of the stack make that safe:
+`sibyl_forwarded_allow_ips` sets `SIBYL_FORWARDED_ALLOW_IPS` and trusts only Caddy's address. That
+is safe for two reasons:
 
-- Caddy replaces any `X-Forwarded-For` a client sends with the address it saw, so a client cannot
-  spoof its way past it.
+- Caddy replaces any `X-Forwarded-For` header a client sends with the address it saw, so a client
+  cannot fake one.
 - Nothing else can hold Caddy's address. The backend publishes no host port, the other containers
   draw from `.128` up, and anything running on the host (a local user, a container with
   `network_mode: host`, an `ssh -L` tunnel over the tailnet) reaches the backend from the gateway,
   which stays untrusted.
 
-Do not widen the list to the network's subnet or to Docker's address pools. The gateway sits inside
-both, so every process on the host would be trusted and could name any client address it liked: a
-fresh rate-limit bucket for every login attempt, and a pass through the break-glass allowlist. Local
-login has no account lockout, so the per-address limit is the only brute-force control.
+**Do not widen the list to the network's subnet or to Docker's address pools.** The gateway is
+inside both, so every process on the host could claim any client address: a fresh rate limit for
+every sign-in attempt, and a pass through the break-glass address list. Password sign-in has no
+account lockout, so the per-address limit is the only protection against guessing.
 
 Choose another `sibyl_network_prefix` if `10.47.213.0/24` collides with a host route, a VPN, or
 another Docker network; Docker refuses to create the network when the subnet overlaps one it already
@@ -92,26 +127,30 @@ manages. The next restart recreates `sibyl-network` with the new plan. Set
 replacing it, so list that proxy's address as well. The
 [environment reference](./environment.md#trusted-proxies) explains how the address resolves.
 
-When Caddy listens on a Tailscale address, turn off Tailscale's subnet-router SNAT on that node
-(`tailscale set --snat-subnet-routes=false`). Docker publishes the port by rewriting the destination
-to Caddy's container address, so a tailnet request is forwarded through the kernel rather than
-delivered locally. Tailscale's netfilter rules mark every packet forwarded in from `tailscale0`, not
-only traffic for advertised routes, and masquerade it on the way out, so Caddy sees every client as
-the bridge gateway (`.1`) and the per-address limit collapses back into one shared bucket. Replies
-need no extra route, because they return through the host, which already routes `100.64.0.0/10` over
-Tailscale. A node that advertises no subnet routes loses nothing by turning it off.
+**On Tailscale, turn off source rewriting for forwarded traffic on the server:**
+
+```bash
+tailscale set --snat-subnet-routes=false
+```
+
+Docker forwards each request to Caddy's container, and Tailscale by default rewrites the source of
+everything it forwards. Caddy then sees every client as the bridge gateway (`.1`), and all users
+share one rate limit again. Replies still find their way back, because they return through the host.
+A server that advertises no subnet routes loses nothing by turning this off.
 
 ## Deploying
 
-The role is provider-agnostic: any Ubuntu host reachable over SSH works.
-
 ### Prerequisites
 
-Two things must be in place before the playbook runs end to end:
-
-- **The collection**: install `hyperb1iss.sibyl` straight from this repository, pinned to a release
-  tag. The tag fixes the role and the image versions it deploys together, so leave `sibyl_version`
-  at its default unless you mean to run images from a different release than the role.
+- **A server** with Ubuntu 24.04 (noble), reachable over SSH, with a user that may use `sudo`.
+- **Tailscale on the server,** connected before the role runs. The role runs `tailscale ip -4` and
+  stops if there is no answer after ten tries, even when you set `sibyl_bind_ip`.
+- **DNS:** your domain at Cloudflare, with a record for `sibyl_domain` that points to the server's
+  Tailscale address.
+- **Ansible 2.15 or later** on your own machine.
+- **The five secrets** from [Variables](#variables).
+- **The collection,** pinned to a release tag. The tag fixes the role and the image versions
+  together, so leave `sibyl_version` at its default.
 
   ```yaml
   # requirements.yml
@@ -125,69 +164,73 @@ Two things must be in place before the playbook runs end to end:
   ansible-galaxy collection install -r requirements.yml
   ```
 
-- **Secrets**: the five vault variables listed under [Variables](#variables) have no defaults. The
-  role asserts each one before it touches the host, so an unset secret aborts the run cleanly
-  instead of leaving a half-built stack.
-
 ### 1. Inventory
 
-Add the host to an inventory group:
+Add the server to your inventory with its Tailscale address or name, because SSH on the public
+address stops working after the first run:
 
 ```yaml
 cloud:
   hosts:
     my-host:
-      ansible_host: 203.0.113.10
+      ansible_host: 100.64.0.10
       ansible_user: deploy
+      sibyl_domain: sibyl.example.com
 ```
 
-### 2. Bootstrap (once)
+### 2. Prepare the server (once)
 
-A fresh cloud host usually permits only `root`. Run a one-time play that creates your admin user and
-authorizes its SSH key, so later runs connect as that user and host hardening can disable root SSH.
+A new cloud server often allows only `root`. Create your admin user, authorize its SSH key, and
+connect the server to Tailscale. The Sibyl role does none of this.
 
 ### 3. Provision
 
-Apply `hyperb1iss.sibyl.sibyl`, alongside a base-hardening role and optionally a Tailscale role,
-from your playbook:
+```yaml
+# site.yml
+- hosts: cloud
+  become: true
+  roles:
+    - hyperb1iss.sibyl.sibyl
+```
 
 ```bash
 ansible-playbook site.yml --limit my-host
 ```
 
-The role is idempotent; re-run it to roll out config or image changes.
+Then open `https://<sibyl_domain>` from a device on your Tailscale network and create the first
+account, which becomes the owner. Do this right away: until it exists, anyone who can reach the site
+can create it.
+
+Run the playbook again to roll out configuration or image changes. A run that changes nothing leaves
+the running stack alone.
 
 ## Verifying
 
 ```bash
 # on the host
 systemctl status sibyl
-docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml ps
+sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml ps
 curl -sf https://<sibyl_domain>/api/health
 ```
 
 ## Operations
 
-- **Logs:** `docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
-- **Update:** bump the collection's `version` in `requirements.yml` to the new release tag,
-  reinstall it with `ansible-galaxy collection install -r requirements.yml --force`, and re-run the
-  role
-- **SurrealDB 4.0:** a host whose store a 3.x server wrote stays refused by 4.0 until it is
-  converted once, and the conversion is one-way. Either follow the
-  [SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#ansible) runbook, or hold the host on 3.x by
-  setting both `sibyl_surreal_image` to the 3.x image and `sibyl_surreal_path` to
-  `rocksdb:///data/sibyl.db`. The role refuses a path that does not match the image's major, and an
-  image reference without a version tag, because a 3.x server opened with `surrealkv://` serves an
-  empty database beside the data; the stack's `surreal-init` checks the same pairing on every start.
-- **Backups:** the backend writes a nightly archive of auth, content and graph at 02:00 UTC and
-  keeps 30 days of them in `/opt/sibyl/state/backups` on the host. That is the same disk as the
-  store, so copy the directory off the host on a timer (`rclone copy` to any remote works); the
-  graph is your memory. [Backup and restore](../admin/backup-restore.md) covers restoring an
-  archive. Releases before 1.5.2 kept this state inside the backend container; the first run of the
-  1.5.2 role copies it to `/opt/sibyl/state` before recreating the container.
-
-## Reference
-
-This project is deployed from a separate homelab Ansible repository that supplies the inventory, the
-bootstrap play, ansible-vault secrets, and a Tailscale role. It is a worked example of the layout
-above.
+- **Logs:**
+  `sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
+- **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
+  it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
+  again. [Back up](../admin/backup-restore.md) first.
+- **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
+  conversion. Until then the new release refuses to start the database. Either follow the
+  [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both
+  `sibyl_surreal_image` to the 3.x image and `sibyl_surreal_path` to `rocksdb:///data/sibyl.db`.
+  Never set only one. The role refuses a path that does not match the image, and an image without a
+  version tag, because a 3.x server on the wrong path serves an empty database beside your data.
+- **Backups:** the backend writes an archive every night at 02:00 UTC and keeps 30 days of them in
+  `/opt/sibyl/state/backups` on the server. **That is the same disk as the database,** so copy the
+  directory somewhere else on a timer, for example with `rclone copy`.
+  [Backup and restore](../admin/backup-restore.md) covers restoring an archive.
+- **Upgrading from before 1.5.2:** those releases kept the backups and the settings key inside the
+  backend container. The first run of a newer role copies them to `/opt/sibyl/state` before it
+  replaces the container. If the copy fails, the role starts the old backend again and stops; fix
+  the cause, often disk space, and run it again.

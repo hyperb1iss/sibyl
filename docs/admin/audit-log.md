@@ -5,61 +5,105 @@ description: Reading and exporting Sibyl audit events
 
 # Audit Log
 
-The audit log is the admin view of security-relevant activity in Sibyl. It is restricted to
-`Sibyl.Admin` and `Sibyl.Owner`.
+The audit log records security-relevant activity in one organization: sign-ins, API keys, membership
+changes, and who read or changed which memories. Only owners and admins of the organization can open
+it. Everyone else gets HTTP 403.
 
 ## Open The Audit Log
 
-In the web UI, open Settings, Admin, Audit Log. The table supports filtering by:
+In the web UI, open Settings, Audit Log. The filters are:
 
-- User.
-- Action.
-- Resource type and resource ID.
-- Time range.
+- **Action:** the exact action name, such as `memory.recall`.
+- **User:** the user's ID (a UUID), not a name or email.
+- **Resource:** text to look for in the event details, such as a project or source ID.
+- **Time range:** start and end time, both inclusive.
 
-The API surface is `/api/admin/audit` and supports paginated JSON responses. Exports are available
-as JSON and CSV for incident review or SIEM ingestion.
+The resource filter searches only the most recent events that match the other filters, at least 200
+and at most 5,000 of them. To look for a resource further back, narrow the time range first.
+
+The API is `GET /api/admin/audit`. It takes `action`, `user_id`, `resource`, `start_time`,
+`end_time`, `limit` (at most 200), and `offset`, and returns `events`, `total`, and `has_more`.
+
+## Export Events
+
+The CSV and JSON buttons export the newest 50 events that match the filters.
+`GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when `limit`
+asks for more. A CSV file does not say that events are missing. A JSON file does: check `has_more`
+and `total` in it.
+
+::: warning Export a complete record through the paged API
+
+For an incident record or a SIEM, read `/api/admin/audit` page by page until `has_more` is `false`:
+
+```bash
+offset=0
+while :; do
+  page=$(curl -fsS -G https://sibyl.example.com/api/admin/audit \
+    -H "Authorization: Bearer $SIBYL_TOKEN" \
+    --data-urlencode "start_time=2026-01-01T00:00:00Z" \
+    --data-urlencode "end_time=2026-01-08T00:00:00Z" \
+    -d limit=200 -d "offset=$offset") || break
+  printf '%s' "$page" | jq -c '.events[]' >> audit.jsonl
+  [ "$(printf '%s' "$page" | jq .has_more)" = true ] || break
+  offset=$((offset + 200))
+done
+```
+
+Set an `end_time` in the past, so that new events do not shift the pages while you read them.
+
+:::
 
 ## Events To Expect
 
-The audit surface records security and data-governance events such as:
+| Event family   | Examples                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------- |
+| Authentication | `auth.oidc.login`, `auth.local.login`, `auth.break_glass.login`, `auth.token.refresh`, `auth.logout` |
+| API keys       | `auth.api_key.create`, `auth.api_key.revoke`                                                         |
+| Memory         | `memory.remember`, `memory.recall`, `memory.context_pack`, `memory.promote`, `memory.delete`         |
+| Denied reads   | `memory.policy_deny`                                                                                 |
+| Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.update_role` |
+| Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                      |
+| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                |
 
-| Event family   | Examples                                                                                      |
-| -------------- | --------------------------------------------------------------------------------------------- |
-| Authentication | `auth.oidc.login`, `auth.token.refresh`, `auth.local.login`, `auth.break_glass.login`, logout |
-| API keys       | `auth.api_key.create`, `auth.api_key.revoke`, and scoped access decisions                     |
-| Memory         | `memory.remember`, `memory.recall`, context receipts, reflection, promotion, deletion         |
-| Access control | `org.member.update_role`, `project.member.update_role`, invitations, session revocation       |
-| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`         |
-| Operations     | Backup actions, restore drills, settings updates                                              |
+These are not recorded:
+
+- Failed sign-in attempts. They show only as requests in the API or ingress access log.
+- Backups, restores, and changes to server settings.
+- Sessions a user revokes for themselves.
 
 Each event names its actor and marks whether that actor is a person (`user`) or a bot (`service`),
 in the `actor_kind` field of the JSON and a column of the CSV. Changes a person makes to a bot are
 recorded under that person, with the bot in `details.bot_user_id`; a key issued to a bot names the
 bot in `details.owner_user_id`. See [Bot Accounts](/users/bot-accounts).
 
-Event details should be useful for investigation without exposing secrets. Exported rows should be
-treated as sensitive operational data.
+Treat exported rows as sensitive operational data.
 
-Break-glass login details include the actor name, email, incident reason, break-glass start
-timestamp, and configured expiry so incident reviewers can tie emergency access back to an approved
-window.
+## Which Organization Holds A Sign-In
+
+Each event belongs to one organization, and the audit log shows only the organization you are
+working in.
+
+- Single sign-on (OIDC) sign-ins are recorded in the organization the provider is bound to.
+- Password, GitHub, and break-glass sign-ins are recorded in the user's own personal organization.
+  They do not appear in a shared organization's log. Only that user can read them there. In the
+  shared organization, `org.switch` shows when a user switched to it.
+
+For what a break-glass event contains and where to find it, see
+[Break-Glass Access](break-glass.md#audit-expectations).
 
 ## Retention
 
-Set retention in the deployment overlay to match your organization's policy. The default operational
-expectation is to keep enough history to investigate account compromise, data deletion, and backup
-events. Forward exports or logs to your SIEM or log warehouse if centralized retention is required.
+Sibyl keeps audit events until the database is deleted. There is no retention setting and nothing
+removes old events. If your policy needs a separate copy or a fixed retention period, forward the
+events to your SIEM or log warehouse with the paged API above.
 
 ## Incident Review
 
 For a suspected account issue:
 
-1. Filter by user and the suspected time window.
-2. Check login events and IP/user-agent metadata.
+1. Find the user's ID and filter by it and by the suspected time window.
+2. Check the sign-in events, with their IP address and user agent. Remember that password and GitHub
+   sign-ins are in the user's personal organization.
 3. Review API key creation and revoke events.
-4. Review memory and project actions after the suspicious login.
-5. Export JSON for a lossless record, then CSV for spreadsheet review if needed.
-
-For denied member access to the admin audit surface, expect a forbidden response. That denial is
-intentional and should be covered by admin-access tests.
+4. Review memory and project actions after the suspicious sign-in.
+5. Save the complete record through the paged API.
