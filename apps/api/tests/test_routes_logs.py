@@ -204,11 +204,15 @@ class TestMcpLogsTool:
     """The tool reads the same buffer as the routes, so it admits the same people."""
 
     @staticmethod
-    async def _call(*, is_admin: bool) -> tuple[Any, MagicMock]:
-        authority = AuthContext(
-            user=AuthUser(id=uuid4(), email="ada@example.com", is_admin=is_admin),
-            organization=AuthOrganization(id=uuid4(), name="Ada", slug="ada"),
-            org_role=OrganizationRole.OWNER,
+    async def _call(*, is_admin: bool | None) -> tuple[Any, MagicMock]:
+        authority = (
+            None
+            if is_admin is None
+            else AuthContext(
+                user=AuthUser(id=uuid4(), email="ada@example.com", is_admin=is_admin),
+                organization=AuthOrganization(id=uuid4(), name="Ada", slug="ada"),
+                org_role=OrganizationRole.OWNER,
+            )
         )
         context = McpContext(
             org_id=str(uuid4()),
@@ -229,8 +233,9 @@ class TestMcpLogsTool:
                 return error, buffer
 
     @pytest.mark.asyncio
-    async def test_refuses_an_organization_owner(self) -> None:
-        result, buffer = await self._call(is_admin=False)
+    @pytest.mark.parametrize("is_admin", [False, None], ids=["not-admin", "no-authority"])
+    async def test_refuses_an_organization_owner(self, is_admin: bool | None) -> None:
+        result, buffer = await self._call(is_admin=is_admin)
 
         assert str(result) == "Server administrator required for log access"
         buffer.tail.assert_not_called()

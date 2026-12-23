@@ -59,7 +59,7 @@ Sibyl exposes 13 MCP tools:
 | `synthesis_plan`   | Plan a document from your memories                                            |
 | `synthesis_draft`  | Draft and check that document, and optionally save it                         |
 | `synthesis_verify` | Check a document's citations, freshness, redactions and gaps                  |
-| `logs`             | Recent server logs (organization owners only)                                 |
+| `logs`             | Recent server logs (server administrators only)                               |
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the graph's
 size.
