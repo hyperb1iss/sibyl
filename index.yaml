@@ -2,6 +2,30 @@ apiVersion: v1
 entries:
   sibyl:
   - apiVersion: v2
+    appVersion: 1.7.0
+    created: "2026-12-23T19:53:33.696902193Z"
+    description: Self-hosted, cross-agent memory for a whole team
+    digest: b728e7310e919c556afbf59b8e8b018e99067e23168c5a695d11f3b911898002
+    home: https://github.com/hyperb1iss/sibyl
+    icon: https://hyperb1iss.github.io/sibyl/brand/favicon.svg
+    keywords:
+    - knowledge-graph
+    - mcp
+    - ai
+    - graphrag
+    - surrealdb
+    - valkey
+    maintainers:
+    - name: hyperb1iss
+      url: https://github.com/hyperb1iss
+    name: sibyl
+    sources:
+    - https://github.com/hyperb1iss/sibyl
+    type: application
+    urls:
+    - https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages/sibyl-1.7.0.tgz
+    version: 1.7.0
+  - apiVersion: v2
     appVersion: 1.6.0
     created: "2026-12-12T07:10:48.208590347Z"
     description: Knowledge graph and task workflow for durable development memory
@@ -715,6 +739,32 @@ entries:
     - https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages/sibyl-1.0.2.tgz
     version: 1.0.2
   sibyl-surrealdb:
+  - apiVersion: v2
+    appVersion: 4.0.1
+    created: "2026-12-23T19:53:33.700073023Z"
+    dependencies:
+    - name: surrealdb
+      repository: https://helm.surrealdb.com
+      version: 0.5.0
+    description: Sibyl-owned SurrealDB wrapper with backup and restore operations
+    digest: ed18accac7b185acaaae092230149ad8819c7124b399075e32d82fceb74672ce
+    home: https://github.com/hyperb1iss/sibyl
+    keywords:
+    - surrealdb
+    - backup
+    - restore
+    - sibyl
+    kubeVersion: '>=1.29.0-0'
+    maintainers:
+    - name: hyperb1iss
+      url: https://github.com/hyperb1iss
+    name: sibyl-surrealdb
+    sources:
+    - https://github.com/hyperb1iss/sibyl
+    type: application
+    urls:
+    - https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages/sibyl-surrealdb-1.7.0.tgz
+    version: 1.7.0
   - apiVersion: v2
     appVersion: 4.0.1
     created: "2026-12-12T07:10:48.210030439Z"
@@ -1504,4 +1554,4 @@ entries:
     urls:
     - https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages/sibyl-surrealdb-1.0.2.tgz
     version: 1.0.2
-generated: "2026-12-12T07:10:48.207203887Z"
+generated: "2026-12-23T19:53:33.695206092Z"
