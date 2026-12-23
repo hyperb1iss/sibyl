@@ -4,8 +4,25 @@ import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import type { Entity } from '@/lib/api/graph';
 import { useUpdateEntity } from '@/lib/hooks/graph';
-import { descriptionRepeatsContent } from '@/lib/memory-text';
+import { descriptionRepeatsContent, editedWords } from '@/lib/memory-text';
 import { HEAD_ACTION, HEAD_FIELD, WorkHeadForm } from './work-head';
+
+/** The words as the form opens, and whether they are one text saved in both fields. */
+function wordsOf(task: Entity) {
+  // A task with no text of its own comes back with its title in both fields.
+  const own = (text: string | null | undefined) => {
+    const words = text?.trim() ?? '';
+    return words === task.name ? '' : words;
+  };
+  const summary = own(task.description);
+  const content = own(task.content);
+  return {
+    name: task.name,
+    summary,
+    content: content || summary,
+    oneText: !summary || !content || descriptionRepeatsContent(summary, content),
+  };
+}
 
 /** A task's words, in place of its head. */
 export function TaskEdit({
@@ -19,32 +36,25 @@ export function TaskEdit({
 }) {
   const id = useId();
   const update = useUpdateEntity();
-  // A task with no text of its own comes back with its title in both fields.
-  const own = (text: string | null | undefined) => (text && text !== task.name ? text : '');
-  const description = own(task.description);
-  const content = own(task.content);
-  // One text saved in both fields is one thing to fix, and saving it must not
-  // leave the old words behind in the other.
-  const oneText = !description || !content || descriptionRepeatsContent(description, content);
-  const [name, setName] = useState(task.name);
-  const [summary, setSummary] = useState(description);
-  const [details, setDetails] = useState(content || description);
+  const [before] = useState(() => wordsOf(task));
+  const { oneText } = before;
+  const [name, setName] = useState(before.name);
+  const [summary, setSummary] = useState(before.summary);
+  const [details, setDetails] = useState(before.content);
 
   const save = async () => {
-    try {
-      await update.mutateAsync({
-        id: task.id,
-        updates: {
-          name: name.trim(),
-          description: (oneText ? details : summary).trim(),
-          content: details.trim(),
-        },
-      });
-      toast.success('Saved');
-      onDone();
-    } catch {
-      toast.error("That didn't save. Try again.");
+    const after = { name: name.trim(), summary: summary.trim(), content: details.trim() };
+    const updates = editedWords(before, after, oneText);
+    if (Object.keys(updates).length > 0) {
+      try {
+        await update.mutateAsync({ id: task.id, updates });
+        toast.success('Saved');
+      } catch {
+        toast.error("That didn't save. Try again.");
+        return;
+      }
     }
+    onDone();
   };
 
   return (

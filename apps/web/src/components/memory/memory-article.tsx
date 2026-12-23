@@ -10,7 +10,7 @@ import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks';
-import { descriptionRepeatsContent, memoryText } from '@/lib/memory-text';
+import { descriptionRepeatsContent, editedWords, memoryText } from '@/lib/memory-text';
 
 const ACTION =
   'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
@@ -32,28 +32,34 @@ function Edit({
   const nameRef = useRef<HTMLInputElement>(null);
   // The button that opened this form is gone, so the keyboard goes where the work is.
   useEffect(() => nameRef.current?.focus(), []);
-  // A memory often holds one text in both fields. Then there is one thing to
-  // fix, and saving it must not leave the old words behind in the other.
-  const oneText =
-    !memory.description?.trim() ||
-    !memory.content?.trim() ||
-    descriptionRepeatsContent(memory.description, memory.content);
-  const [name, setName] = useState(memory.name);
-  const [summary, setSummary] = useState(memory.description ?? '');
-  const [content, setContent] = useState(memory.content || memory.description || '');
+  const [before] = useState({
+    name: memory.name,
+    summary: memory.description ?? '',
+    content: memory.content || memory.description || '',
+    // A memory often holds one text in both fields, and then there is one thing to fix.
+    oneText:
+      !memory.description?.trim() ||
+      !memory.content?.trim() ||
+      descriptionRepeatsContent(memory.description, memory.content),
+  });
+  const { oneText } = before;
+  const [name, setName] = useState(before.name);
+  const [summary, setSummary] = useState(before.summary);
+  const [content, setContent] = useState(before.content);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    try {
-      await update.mutateAsync({
-        id: memory.id,
-        updates: { name: name.trim(), description: oneText ? content : summary, content },
-      });
-      toast.success('Fixed');
-      onDone();
-    } catch {
-      toast.error("That didn't save. Try again.");
+    const updates = editedWords(before, { name: name.trim(), summary, content }, oneText);
+    if (Object.keys(updates).length > 0) {
+      try {
+        await update.mutateAsync({ id: memory.id, updates });
+        toast.success('Fixed');
+      } catch {
+        toast.error("That didn't save. Try again.");
+        return;
+      }
     }
+    onDone();
   };
 
   return (

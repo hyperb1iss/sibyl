@@ -50,7 +50,7 @@ describe('MemoryReader', () => {
 
     expect(save).toHaveBeenCalledWith({
       id: 'm1',
-      updates: { name: 'Locks first', description: whole, content: whole },
+      updates: { name: 'Locks first' },
     });
   });
 

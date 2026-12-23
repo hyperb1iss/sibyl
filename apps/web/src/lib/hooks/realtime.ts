@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
+import type { SourceImportStatusResponse } from '../api/memory';
 import { type ConnectionStatus, wsClient } from '../websocket';
 import { createSettledInvalidationScheduler, netQueriesForPost } from './net';
 import { queryKeys } from './query-keys';
@@ -223,7 +224,10 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
     });
 
     const unsubSourceImportUpdated = wsClient.on('source_import_updated', data => {
-      queryClient.setQueryData(queryKeys.memory.sourceImport(data.import_id), data);
+      queryClient.setQueryData<SourceImportStatusResponse>(
+        queryKeys.memory.sourceImport(data.import_id),
+        known => known && { ...known, ...data }
+      );
       if (['paused', 'completed', 'failed', 'canceled'].includes(data.status)) {
         invalidate(queryKeys.memory.all);
         invalidate(queryKeys.rawCaptures.all);

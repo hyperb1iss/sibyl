@@ -69,6 +69,10 @@ export function invalidateByEntityType(
   }
   // Any entity change can move a teammate's counts or the team feed
   invalidate(queryKeys.activity.all);
+  // Whatever it is, a page can have it open as an entity.
+  if (entityId) {
+    invalidate(queryKeys.entities.detail(entityId));
+  }
 
   // An epic shows its tasks and how many are done.
   if (entityType === 'epic' || entityType === 'task') {
@@ -110,9 +114,6 @@ export function invalidateByEntityType(
       // For knowledge entities (pattern, episode, rule, etc.) - invalidate graph + entities
       invalidate(queryKeys.entities.all);
       invalidate(queryKeys.graph.all);
-      if (entityId) {
-        invalidate(queryKeys.entities.detail(entityId));
-      }
       break;
   }
 }
