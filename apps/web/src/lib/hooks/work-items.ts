@@ -126,6 +126,7 @@ export function useTaskUpdateStatus() {
     onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks.detail(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.epics.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.entities.detail(id) });
       queryClient.invalidateQueries({ queryKey: ['metrics'] });
     },

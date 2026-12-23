@@ -11,7 +11,7 @@ interface WindowSwitcherProps {
 /** How far back the page looks: 24 hours, 7 days or 30. */
 export function WindowSwitcher({ value, onChange }: WindowSwitcherProps) {
   return (
-    <div role="group" aria-label="Time window" className="flex gap-1">
+    <div role="group" aria-label="Time window" className="flex flex-wrap gap-1">
       {TEAM_ACTIVITY_WINDOWS.map(option => {
         const active = option === value;
         return (

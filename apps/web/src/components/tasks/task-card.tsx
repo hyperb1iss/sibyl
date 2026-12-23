@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { memo } from 'react';
+import { dayLabel, daysUntil } from '@/components/editable/day';
 import type { TaskSummary } from '@/lib/api/work-items';
 
 interface TaskCardProps {
@@ -10,20 +11,6 @@ interface TaskCardProps {
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent, taskId: string) => void;
   onProjectClick?: (projectId: string) => void;
-}
-
-function formatDueDate(dateStr: string): string {
-  const dueDay = new Date(dateStr);
-  dueDay.setHours(0, 0, 0, 0);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const diffDays = Math.round((dueDay.getTime() - today.getTime()) / 86_400_000);
-  if (diffDays === 0) return 'due today';
-  if (diffDays === 1) return 'due tomorrow';
-  if (diffDays < 0) return `${-diffDays}d late`;
-  if (diffDays <= 7) return `due in ${diffDays}d`;
-  return `due ${dueDay.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }
 
 /** A task on the board: its name, where it belongs, and anything pressing. */
@@ -38,7 +25,7 @@ export const TaskCard = memo(function TaskCard({
   const assignees = task.metadata.assignees ?? [];
   const dueDate = task.metadata.due_date as string | undefined;
   const open = status !== 'done';
-  const late = open && dueDate !== undefined && formatDueDate(dueDate).endsWith('late');
+  const late = dueDate !== undefined && daysUntil(dueDate) < 0;
 
   return (
     <article
@@ -67,7 +54,9 @@ export const TaskCard = memo(function TaskCard({
         )}
         {assignees.length > 0 && <span className="min-w-0 truncate">{assignees.join(', ')}</span>}
         {open && dueDate && (
-          <span className={late ? 'font-bold text-sc-red' : ''}>{formatDueDate(dueDate)}</span>
+          <span className={late ? 'font-bold text-sc-red' : ''}>
+            {late ? dayLabel(dueDate) : `due ${dayLabel(dueDate)}`}
+          </span>
         )}
         {open && priority === 'critical' && (
           <span className="ml-auto bg-fill-red px-1.5 font-bold text-fill-ink">critical</span>

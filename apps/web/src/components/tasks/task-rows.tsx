@@ -84,18 +84,16 @@ const GROUPS = [
 
 /**
  * Tasks in the order they want attention: what is in play with the stuck ones
- * first, then what comes next, then what is done. Long groups stop at `limit`
- * and point to the board.
+ * first, then what comes next, then what is done. With `cut`, long groups stop
+ * at its limit and point to its board.
  */
 export function TaskGroups({
   tasks,
-  board,
-  limit,
+  cut,
   withDone = false,
 }: {
   tasks: TaskSummary[];
-  board: string;
-  limit: number;
+  cut?: { limit: number; board: string };
   withDone?: boolean;
 }) {
   return GROUPS.slice(0, withDone ? 3 : 2).map(({ title, statuses }) => {
@@ -109,10 +107,10 @@ export function TaskGroups({
     return (
       <section key={title} className="pt-9">
         <h2 className="mb-4 text-title">{title}</h2>
-        <TaskRows tasks={group.slice(0, limit)} />
-        {group.length > limit && (
+        <TaskRows tasks={group.slice(0, cut?.limit)} />
+        {cut && group.length > cut.limit && (
           <Link
-            href={board}
+            href={cut.board}
             className="mt-1 flex min-h-13 items-center bg-sc-bg-elevated px-5 text-lg font-semibold transition-colors duration-100 hover:bg-sc-bg-surface"
           >
             all {countWord(group.length)} on the board

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import { render, screen } from '@/test/utils';
-import { PersonCard } from './person-card';
+import { PersonCard, QuietPerson } from './person-card';
 import { fixtureMessages } from './team-activity.fixtures';
 import type { RoomPerson } from './team-format';
 
@@ -79,5 +79,26 @@ describe('PersonCard', () => {
     const link = screen.getByRole('link', { name: /The race is fixed/ });
     expect(link).toHaveAttribute('href', '/net?channel=%23reviews&thread=gh%3Aacme%2Fapp%2342');
     expect(link.className).toContain('z-10');
+  });
+});
+
+describe('QuietPerson', () => {
+  it('links to their messages beside the filter button', async () => {
+    const onToggle = vi.fn();
+    const { user } = render(
+      <QuietPerson
+        entry={{ ...ENTRY, around: false }}
+        selected={false}
+        isYou={false}
+        onToggle={onToggle}
+        inbox="@grace"
+      />
+    );
+
+    const link = screen.getByRole('link', { name: '@grace' });
+    expect(link).toHaveAttribute('href', '/net?channel=%40grace');
+    expect(link.closest('button')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Grace Hopper' }));
+    expect(onToggle).toHaveBeenCalledWith('user_grace');
   });
 });

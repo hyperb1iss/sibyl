@@ -62,13 +62,25 @@ export function invalidateByEntityType(
   invalidate: Invalidator,
   entityType: string | undefined,
   entityId?: string,
-  options?: { includeStats?: boolean }
+  options?: { includeStats?: boolean; deleted?: boolean }
 ) {
   if (options?.includeStats) {
     invalidate(queryKeys.admin.stats);
   }
   // Any entity change can move a teammate's counts or the team feed
   invalidate(queryKeys.activity.all);
+
+  // An epic shows its tasks and how many are done.
+  if (entityType === 'epic' || entityType === 'task') {
+    invalidate(queryKeys.epics.all);
+  }
+  // The server deletes a project's tasks, epics and memories along with it.
+  if (entityType === 'project' && options?.deleted) {
+    invalidate(queryKeys.tasks.all);
+    invalidate(queryKeys.epics.all);
+    invalidate(queryKeys.entities.all);
+    invalidate(queryKeys.graph.all);
+  }
 
   switch (entityType) {
     case 'task':

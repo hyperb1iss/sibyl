@@ -224,6 +224,7 @@ export function TeamActivityView({
                       selected={entry.person.user_id === personId}
                       isYou={entry.person.user_id === currentUserId}
                       onToggle={togglePerson}
+                      inbox={inboxes?.get(entry.person.user_id)}
                       sponsorName={sponsorName(entry.person)}
                     />
                   ))}

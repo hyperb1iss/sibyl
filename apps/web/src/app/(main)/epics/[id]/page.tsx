@@ -15,12 +15,10 @@ import { withProjectsContext } from '@/lib/constants/navigation';
 import { useEpic, useEpicTasks, useProjects } from '@/lib/hooks';
 import { memoryText } from '@/lib/memory-text';
 
-const SHOWN = 12;
-
 export default function EpicDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { data: epic, isLoading, error } = useEpic(id);
-  const { data: tasksData, isLoading: tasksLoading } = useEpicTasks(id);
+  const { data: tasksData, isLoading: tasksLoading, error: tasksError } = useEpicTasks(id);
   const { data: projectsData } = useProjects();
 
   if (error) {
@@ -100,7 +98,10 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
             <Markdown content={body} className="max-w-[42em]" />
           </div>
         )}
-        {total === 0 && (
+        {tasksError && !tasksData && (
+          <ErrorState title="Couldn't load its tasks" message={tasksError.message} />
+        )}
+        {tasksData && total === 0 && (
           <div className="bg-sc-bg-elevated px-6.5 py-10">
             <h2 className="text-title">no tasks in it yet.</h2>
             <p className="mt-2 max-w-[34em] text-lg text-sc-fg-muted">
@@ -110,12 +111,7 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
           </div>
         )}
       </div>
-      <TaskGroups
-        tasks={tasks}
-        board={withProjectsContext('/tasks', projectId ?? null)}
-        limit={SHOWN}
-        withDone
-      />
+      <TaskGroups tasks={tasks} withDone />
       {related.length > 0 && (
         <div className="pt-9">
           <RelatedEntitiesSection

@@ -70,6 +70,7 @@ export function useDeleteEntity() {
     onSuccess: (_data, { id, entityType }) => {
       invalidateByEntityType(queryClientInvalidator(queryClient), entityType, id, {
         includeStats: true,
+        deleted: true,
       });
     },
   });

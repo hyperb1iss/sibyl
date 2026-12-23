@@ -1,7 +1,7 @@
 'use client';
 
 import * as Popover from '@radix-ui/react-popover';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { dayLabel, daysUntil, parseDay, toDayValue } from './day';
 import { useShownValue } from './use-shown-value';
 
@@ -35,6 +35,9 @@ export function EditableDate({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [day, setDay] = useShownValue(value ?? '');
+  const current = day ? toDayValue(parseDay(day)) : '';
+  const [typed, setTyped] = useState(current);
+  const byMouse = useRef(false);
   const shown = day ? dayLabel(day) : placeholder;
 
   const save = async (next: string | undefined) => {
@@ -50,8 +53,20 @@ export function EditableDate({
     }
   };
 
+  const saveTyped = () => {
+    // Typing a year passes through 0002, 0020 and 0202 on the way.
+    if (typed !== current && Number(typed.slice(0, 4)) >= 2000) void save(typed);
+  };
+
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={next => {
+        if (next) setTyped(current);
+        else saveTyped();
+        setOpen(next);
+      }}
+    >
       <Popover.Trigger
         disabled={disabled || saving}
         aria-label={`${label}: ${shown}`}
@@ -66,15 +81,29 @@ export function EditableDate({
           align="start"
           sideOffset={4}
           collisionPadding={8}
+          onEscapeKeyDown={event => {
+            // Leaving with Escape drops what was typed, so it must not close the usual way.
+            event.preventDefault();
+            setOpen(false);
+          }}
           className="z-50 flex w-88 max-w-[calc(100vw-1rem)] flex-col gap-1 bg-sc-bg-surface p-3"
         >
           <input
             type="date"
             aria-label={label}
-            defaultValue={day ? toDayValue(parseDay(day)) : ''}
+            value={typed}
+            // A click in the browser's calendar is a whole day. Every key and every turn of a
+            // phone's wheel is only part of one, so those wait for Enter or for closing.
+            onPointerDown={event => {
+              byMouse.current = event.pointerType === 'mouse';
+            }}
+            onKeyDown={event => {
+              byMouse.current = false;
+              if (event.key === 'Enter') saveTyped();
+            }}
             onChange={event => {
-              // Typing a year passes through 0002, 0020 and 0202 on the way.
-              if (Number(event.target.value.slice(0, 4)) >= 2000) void save(event.target.value);
+              setTyped(event.target.value);
+              if (byMouse.current && event.target.value) void save(event.target.value);
             }}
             className="min-h-11 w-full border-b-3 border-transparent bg-sc-bg-highlight px-3 focus:border-sc-cyan focus:outline-none"
           />

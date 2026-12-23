@@ -34,6 +34,19 @@ function whoWords(person: TeamActivityPerson, isYou: boolean, sponsorName?: stri
     .join(', ');
 }
 
+/** Sits above the card-wide name button, so it opens their messages instead. */
+function InboxLink({ name, inbox }: { name: string; inbox: string }) {
+  return (
+    <Link
+      href={netHref(inbox)}
+      title={`Agents reach ${name} at ${visibleText(inbox)}`}
+      className="relative z-10 hover:underline"
+    >
+      <SafeText text={inbox} />
+    </Link>
+  );
+}
+
 function AgentLine({ agent, selected }: { agent: RoomAgent; selected: boolean }) {
   return (
     <li>
@@ -156,13 +169,7 @@ export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorNam
               {inbox && (
                 <>
                   {who && ', '}
-                  <Link
-                    href={netHref(inbox)}
-                    title={`Agents reach ${person.name} at ${visibleText(inbox)}`}
-                    className="relative z-10 hover:underline"
-                  >
-                    <SafeText text={inbox} />
-                  </Link>
+                  <InboxLink name={person.name} inbox={inbox} />
                 </>
               )}
             </p>
@@ -181,43 +188,54 @@ export function QuietPerson({
   selected,
   isYou,
   onToggle,
+  inbox,
   sponsorName,
-}: Omit<CardProps, 'inbox'>) {
+}: CardProps) {
   const who = whoWords(person, isYou, sponsorName);
   return (
-    <li>
-      <button
-        type="button"
-        aria-pressed={selected}
-        onClick={() => onToggle(person.user_id)}
-        className={`flex min-h-16 max-w-full items-center gap-4 py-2 pr-6 pl-4 text-left transition-colors duration-100 ${
-          selected
-            ? `${personFill(person.user_id)} text-fill-ink outline-fill-ink`
-            : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
-        }`}
-      >
-        <PersonAvatar
-          name={person.name}
-          seed={person.user_id}
-          avatarUrl={person.avatar_url}
-          muted={!selected}
-          onFill={selected}
-          className="self-center"
-        />
-        <span className="min-w-0 leading-snug">
-          <span className="block font-semibold break-words">{person.name}</span>
-          <span className={`block text-sm ${selected ? '' : 'text-sc-fg-muted'}`}>
-            {who && `${who}, `}
-            {person.last_active_at ? (
-              <>
-                last here <RelativeTime iso={person.last_active_at} />
-              </>
-            ) : (
-              'nothing yet'
-            )}
-          </span>
-        </span>
-      </button>
+    <li
+      className={`relative flex min-h-16 max-w-full items-center gap-4 py-2 pr-6 pl-4 transition-colors duration-100 ${
+        selected
+          ? `${personFill(person.user_id)} text-fill-ink`
+          : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
+      }`}
+    >
+      <PersonAvatar
+        name={person.name}
+        seed={person.user_id}
+        avatarUrl={person.avatar_url}
+        muted={!selected}
+        onFill={selected}
+        className="self-center"
+      />
+      <div className="min-w-0 leading-snug">
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={() => onToggle(person.user_id)}
+          className={`block text-left font-semibold break-words after:absolute after:inset-0 after:content-[''] ${
+            selected ? 'outline-fill-ink' : ''
+          }`}
+        >
+          {person.name}
+        </button>
+        <p className={`text-sm ${selected ? '' : 'text-sc-fg-muted'}`}>
+          {who && `${who}, `}
+          {person.last_active_at ? (
+            <>
+              last here <RelativeTime iso={person.last_active_at} />
+            </>
+          ) : (
+            'nothing yet'
+          )}
+          {inbox && (
+            <>
+              {', '}
+              <InboxLink name={person.name} inbox={inbox} />
+            </>
+          )}
+        </p>
+      </div>
     </li>
   );
 }
