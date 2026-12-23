@@ -308,7 +308,9 @@ GET /api/entities/{entity_id}/deletable?expected_revision=1
 ## Captures
 
 A capture is the original text behind an entity, kept as it was when someone saved it. Each has a
-review state: `pending`, `deferred`, `archived`, or `promoted`.
+review state: `pending`, `deferred`, `archived`, or `promoted`. Once a capture is deleted or redacted
+it stays in the list with `content_redacted` set to `true`, and its `title` and `raw_content` come back
+empty.
 
 | Method | Path                          | Purpose                                                                                                            |
 | ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
