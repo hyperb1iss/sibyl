@@ -153,7 +153,7 @@ export function QuickTaskModal({
       {/* Backdrop */}
       <button
         type="button"
-        className="absolute inset-0 bg-sc-bg-dark/80 backdrop-blur-sm cursor-default"
+        className="absolute inset-0 bg-sc-bg-dark/80 cursor-default"
         onClick={onClose}
         aria-label="Close modal"
       />
@@ -163,16 +163,16 @@ export function QuickTaskModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-task-title"
-        className="relative w-full max-w-lg bg-sc-bg-elevated border border-sc-fg-subtle/30 rounded-xl shadow-card-elevated overflow-hidden"
+        className="relative w-full max-w-lg bg-sc-bg-elevated rounded-xl overflow-hidden"
         onKeyDown={handleKeyDown}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-sc-fg-subtle/20">
+        <div className="flex items-center justify-between px-4 py-3 border-b-4 border-sc-bg-dark">
           <h2
             id="quick-task-title"
             className="text-lg font-semibold text-sc-fg-primary flex items-center gap-2"
           >
-            <Menu width={18} height={18} className="text-sc-purple" />
+            <Menu width={18} height={18} className="text-sc-violet" />
             Quick Task
           </h2>
           <button
@@ -197,7 +197,7 @@ export function QuickTaskModal({
               onChange={e => setTitle(e.target.value)}
               placeholder="What needs to be done?"
               aria-label="Task title"
-              className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
             />
           </div>
 
@@ -209,7 +209,7 @@ export function QuickTaskModal({
               placeholder="Add description (optional)"
               rows={2}
               aria-label="Task description"
-              className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated resize-none"
+              className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 resize-none"
             />
           </div>
 
@@ -303,7 +303,7 @@ export function QuickTaskModal({
 
           {/* Advanced fields */}
           {showAdvanced && (
-            <div className="space-y-4 pt-2 border-t border-sc-fg-subtle/10">
+            <div className="space-y-4 pt-2 border-t-4 border-sc-bg-dark">
               {/* Feature & Due Date row */}
               <div className="flex gap-3">
                 <div className="flex-1">
@@ -319,7 +319,7 @@ export function QuickTaskModal({
                     value={feature}
                     onChange={e => setFeature(e.target.value)}
                     placeholder="e.g., auth, api, ui"
-                    className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
                   />
                 </div>
                 <div className="w-40">
@@ -331,7 +331,7 @@ export function QuickTaskModal({
                     type="date"
                     value={dueDate}
                     onChange={e => setDueDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary transition-colors duration-200"
                   />
                 </div>
               </div>
@@ -351,7 +351,7 @@ export function QuickTaskModal({
                     value={assigneesInput}
                     onChange={e => setAssigneesInput(e.target.value)}
                     placeholder="Comma-separated names"
-                    className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
                   />
                 </div>
                 <div className="w-24">
@@ -366,7 +366,7 @@ export function QuickTaskModal({
                     value={estimatedHours}
                     onChange={e => setEstimatedHours(e.target.value)}
                     placeholder="0"
-                    className="w-full px-3 py-2 bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
+                    className="w-full px-3 py-2 bg-sc-bg-highlight rounded-lg text-sc-fg-primary placeholder:text-sc-fg-muted transition-colors duration-200"
                   />
                 </div>
               </div>

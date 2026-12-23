@@ -35,18 +35,16 @@ export function TaskContentSections({
   return (
     <div className="lg:col-span-2 space-y-6">
       {/* Details */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-6">
+      <div className="bg-sc-bg-base rounded-xl p-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold text-sc-fg-subtle uppercase tracking-wide">
-            Details
-          </h2>
+          <h2 className="text-sm font-semibold text-sc-fg-subtle">Details</h2>
           <button
             type="button"
             onClick={() => setEditingContent(!editingContent)}
             className={`p-1.5 rounded-lg transition-all ${
               editingContent
-                ? 'bg-sc-purple/20 text-sc-purple'
-                : 'text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-highlight/50'
+                ? 'bg-fill-magenta text-fill-ink'
+                : 'text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-surface'
             }`}
             title={editingContent ? 'View markdown' : 'Edit'}
           >
@@ -78,29 +76,27 @@ export function TaskContentSections({
       </div>
 
       {/* Technologies */}
-      <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-6">
-        <h2 className="text-sm font-semibold text-sc-fg-subtle uppercase tracking-wide mb-4">
-          Technologies
-        </h2>
+      <div className="bg-sc-bg-base rounded-xl p-6">
+        <h2 className="text-sm font-semibold text-sc-fg-subtle mb-4">Technologies</h2>
         <EditableTags
           values={technologies}
           onSave={v => onUpdateField('technologies', v.length > 0 ? v : undefined)}
-          tagClassName="bg-sc-cyan/10 text-sc-cyan border-sc-cyan/20"
+          tagClassName="bg-fill-cyan text-fill-ink"
           placeholder="Add technology"
           suggestions={['React', 'TypeScript', 'Python', 'Next.js', 'GraphQL', 'Tailwind']}
         />
       </div>
 
       {/* Tags */}
-      <div className="bg-gradient-to-br from-sc-bg-base to-sc-purple/5 border border-sc-purple/20 rounded-xl p-6">
-        <h2 className="text-sm font-semibold text-sc-purple uppercase tracking-wide mb-4 flex items-center gap-2">
+      <div className="bg-sc-bg-elevated rounded-xl p-6">
+        <h2 className="text-sm font-semibold text-sc-violet mb-4 flex items-center gap-2">
           <Hash width={16} height={16} />
           Tags
         </h2>
         <EditableTags
           values={tags}
           onSave={v => onUpdateField('tags', v.length > 0 ? v : undefined)}
-          tagClassName="bg-sc-purple/10 text-sc-purple border-sc-purple/20"
+          tagClassName="bg-fill-magenta text-fill-ink"
           placeholder="Add tag"
           addPlaceholder="Type tag and press Enter"
           suggestions={[
@@ -131,9 +127,9 @@ export function TaskContentSections({
 
       {/* Learnings - show when done or has content */}
       {(status === 'done' || learnings) && (
-        <div className="bg-gradient-to-br from-sc-green/10 to-sc-cyan/5 border border-sc-green/20 rounded-xl p-6">
+        <div className="bg-sc-bg-elevated rounded-xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-sc-green uppercase tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-sc-green flex items-center gap-2">
               <CheckCircle2 width={16} height={16} />
               Learnings
             </h2>
@@ -142,8 +138,8 @@ export function TaskContentSections({
               onClick={() => setEditingLearnings(!editingLearnings)}
               className={`p-1.5 rounded-lg transition-all ${
                 editingLearnings
-                  ? 'bg-sc-green/20 text-sc-green'
-                  : 'text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-highlight/50'
+                  ? 'bg-fill-green text-fill-ink'
+                  : 'text-sc-fg-subtle hover:text-sc-fg-muted hover:bg-sc-bg-surface'
               }`}
               title={editingLearnings ? 'View markdown' : 'Edit'}
             >
@@ -177,7 +173,7 @@ export function TaskContentSections({
 
       {/* Related Entities */}
       {task.related && task.related.length > 0 && (
-        <div className="bg-sc-bg-base border border-sc-fg-subtle/20 rounded-xl p-6">
+        <div className="bg-sc-bg-base rounded-xl p-6">
           <RelatedEntitiesSection
             entityId={task.id}
             entityName={task.name}

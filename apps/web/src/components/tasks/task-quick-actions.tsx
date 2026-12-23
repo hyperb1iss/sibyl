@@ -18,7 +18,7 @@ export function TaskQuickActions({ status, blockerReason, onUpdateField }: TaskQ
   if (status !== 'blocked') return null;
 
   return (
-    <div className="mx-6 mb-4 p-4 bg-sc-red/10 border border-sc-red/30 rounded-xl">
+    <div className="mx-6 mb-4 p-4 bg-sc-bg-highlight rounded-xl">
       <div className="flex items-start gap-3">
         <AlertCircle width={20} height={20} className="text-sc-red shrink-0 mt-0.5" />
         <div className="flex-1">

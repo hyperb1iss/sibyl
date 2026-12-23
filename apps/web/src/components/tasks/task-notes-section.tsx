@@ -37,12 +37,12 @@ export function TaskNotesSection({ taskId }: TaskNotesSectionProps) {
   const notes = data?.notes ?? [];
 
   return (
-    <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-6">
-      <h2 className="text-sm font-semibold text-sc-fg-secondary uppercase tracking-wide mb-4 flex items-center gap-2">
+    <div className="bg-sc-bg-elevated rounded-xl p-6">
+      <h2 className="text-sm font-semibold text-sc-fg-secondary mb-4 flex items-center gap-2">
         <EditPencil width={16} height={16} />
         Notes
         {notes.length > 0 && (
-          <span className="text-xs font-normal text-sc-fg-muted bg-sc-bg-highlight px-2 py-0.5 rounded-full">
+          <span className="text-xs font-normal text-sc-fg-muted bg-sc-bg-highlight px-2 py-0.5">
             {notes.length}
           </span>
         )}
@@ -58,7 +58,7 @@ export function TaskNotesSection({ taskId }: TaskNotesSectionProps) {
             placeholder="Add a note..."
             aria-label="Add a note"
             title="Add a note"
-            className="flex-1 px-3 py-2 text-sm bg-sc-bg-highlight border border-sc-fg-subtle/20 rounded-lg
+            className="flex-1 px-3 py-2 text-sm bg-sc-bg-highlight border-sc-fg-subtle/20 rounded-lg
                        text-sc-fg-primary placeholder:text-sc-fg-subtle
                        transition-colors duration-200
                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-elevated"
@@ -85,17 +85,14 @@ export function TaskNotesSection({ taskId }: TaskNotesSectionProps) {
       ) : (
         <div className="space-y-3 max-h-80 overflow-y-auto">
           {notes.map(note => (
-            <div
-              key={note.id}
-              className="p-3 bg-sc-bg-highlight rounded-lg border border-sc-fg-subtle/10"
-            >
+            <div key={note.id} className="p-3 bg-sc-bg-highlight rounded-lg">
               <div className="flex items-start gap-2">
                 {/* Author icon */}
                 <div
                   className={`p-1.5 rounded-full ${
                     note.author_type === 'agent'
-                      ? 'bg-sc-cyan/10 text-sc-cyan'
-                      : 'bg-sc-purple/10 text-sc-purple'
+                      ? 'bg-fill-cyan text-fill-ink'
+                      : 'bg-fill-magenta text-fill-ink'
                   }`}
                 >
                   {note.author_type === 'agent' ? (
@@ -110,7 +107,7 @@ export function TaskNotesSection({ taskId }: TaskNotesSectionProps) {
                     {note.author_name && (
                       <span
                         className={`text-xs font-medium ${
-                          note.author_type === 'agent' ? 'text-sc-cyan' : 'text-sc-purple'
+                          note.author_type === 'agent' ? 'text-sc-cyan' : 'text-sc-violet'
                         }`}
                       >
                         {note.author_name}

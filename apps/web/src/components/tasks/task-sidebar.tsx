@@ -59,10 +59,8 @@ export function TaskSidebar({
   return (
     <div className="space-y-6">
       {/* Properties */}
-      <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-sc-fg-secondary uppercase tracking-wide mb-4">
-          Properties
-        </h2>
+      <div className="bg-sc-bg-elevated rounded-xl p-5">
+        <h2 className="text-sm font-semibold text-sc-fg-secondary mb-4">Properties</h2>
         <div className="space-y-4">
           {/* Project */}
           <div className="flex items-start gap-3">
@@ -90,7 +88,7 @@ export function TaskSidebar({
               <EditableTags
                 values={assignees}
                 onSave={v => onUpdateField('assignees', v.length > 0 ? v : undefined)}
-                tagClassName="bg-sc-purple/10 text-sc-purple border-sc-purple/20"
+                tagClassName="bg-fill-magenta text-fill-ink"
                 placeholder="Add assignee"
               />
             </div>
@@ -151,10 +149,8 @@ export function TaskSidebar({
       </div>
 
       {/* Development */}
-      <div className="bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-sc-fg-secondary uppercase tracking-wide mb-4">
-          Development
-        </h2>
+      <div className="bg-sc-bg-elevated rounded-xl p-5">
+        <h2 className="text-sm font-semibold text-sc-fg-secondary mb-4">Development</h2>
         <div className="space-y-4">
           {/* Branch */}
           <div className="flex items-start gap-3">
@@ -174,7 +170,7 @@ export function TaskSidebar({
 
           {/* PR */}
           <div className="flex items-start gap-3">
-            <GitPullRequest width={16} height={16} className="text-sc-purple mt-0.5 shrink-0" />
+            <GitPullRequest width={16} height={16} className="text-sc-violet mt-0.5 shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="text-xs text-sc-fg-muted mb-1">Pull Request</div>
               {prUrl ? (
@@ -182,7 +178,7 @@ export function TaskSidebar({
                   href={prUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm text-sc-purple hover:underline"
+                  className="inline-flex items-center gap-1.5 text-sm text-sc-violet hover:underline"
                 >
                   View PR
                   <ExternalLink width={12} height={12} />
@@ -204,10 +200,10 @@ export function TaskSidebar({
       {projectId && (
         <Link
           href={withProjectsContext('/tasks', projectId)}
-          className="flex items-center gap-3 p-4 bg-sc-bg-elevated border border-sc-fg-subtle/20 rounded-xl hover:border-sc-cyan/30 hover:bg-sc-bg-highlight transition-colors duration-200 group
+          className="flex items-center gap-3 p-4 bg-sc-bg-elevated border-sc-fg-subtle/20 rounded-xl hover:border-sc-cyan/30 hover:bg-sc-bg-highlight transition-colors duration-200 group
                      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sc-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-sc-bg-base"
         >
-          <div className="w-10 h-10 rounded-xl bg-sc-cyan/10 border border-sc-cyan/20 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-sc-bg-highlight flex items-center justify-center">
             <Target width={18} height={18} className="text-sc-cyan" />
           </div>
           <div className="flex-1 min-w-0">
@@ -225,10 +221,8 @@ export function TaskSidebar({
       )}
 
       {/* Danger Zone */}
-      <div className="bg-sc-bg-elevated border border-sc-red/20 rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-sc-red uppercase tracking-wide mb-3">
-          Danger Zone
-        </h2>
+      <div className="bg-sc-bg-elevated rounded-xl p-5">
+        <h2 className="text-sm font-semibold text-sc-red mb-3">Danger Zone</h2>
         {showDeleteConfirm ? (
           <div className="space-y-3">
             <p className="text-sm text-sc-fg-muted">Are you sure? This cannot be undone.</p>
