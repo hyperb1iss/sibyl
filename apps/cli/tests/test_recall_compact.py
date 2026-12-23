@@ -195,6 +195,20 @@ def test_compact_procedure_preserves_indentation_without_controls(request_pack: 
     assert "When ready:\n    Check[2J" in result.stdout
 
 
+def test_a_passage_preview_starts_after_its_title(request_pack: AsyncMock) -> None:
+    item = _sample()["sections"][1]["items"][0]
+    title = "Signing keys " * 7 + "· passage 2/3"
+    item |= {"type": "passage", "name": title, "content": f"{title}\n\nKeep both for a day."}
+    pack = _sample()
+    pack["sections"] = [{"title": "Notes", "facet": "decisions", "items": [item]}]
+    request_pack.return_value = pack
+
+    result = CliRunner().invoke(app, ["context", "rotate", "--project", "project_keys"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.rstrip().endswith("| Keep both for a day.")
+
+
 def test_budget_never_splits_provenance_or_procedures(request_pack: AsyncMock) -> None:
     pack = request_pack.return_value
     pack["sections"][0]["items"][0]["content"] = "issuer " * 500

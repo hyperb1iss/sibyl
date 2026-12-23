@@ -61,19 +61,38 @@ async def resolve_id_prefix(
     return resolved
 
 
+async def _graph_entity(client: Any, value: str) -> dict[str, Any] | None:
+    try:
+        return await client.get_entity(await resolve_id_prefix(client, value))
+    except SibylClientError as exc:
+        if exc.status_code != 404:
+            raise
+        return None
+
+
 async def resolve_raw_memory_id_prefix(client: Any, value: str) -> str:
     """The raw memory an ID stands for.
 
     `context` and `show` print graph IDs, so one of those is followed to the
-    memory it was saved from.
+    memory it was saved from. A graph ID is looked up as one first: the raw
+    lookup also matches the names writers give their sources, and one of those
+    can be another entity's ID.
     """
-    try:
-        return await resolve_id_prefix(client, value, entity_type="raw_memory")
-    except SibylClientError as exc:
-        if exc.status_code != 404:
-            raise
-    entity_id = await resolve_id_prefix(client, value)
-    metadata = (await client.get_entity(entity_id)).get("metadata") or {}
+    candidate = value.strip()
+    is_graph_id = "_" in candidate and not candidate.startswith("raw_memory_")
+    entity = await _graph_entity(client, candidate) if is_graph_id else None
+    if entity is None:
+        try:
+            return await resolve_id_prefix(client, candidate, entity_type="raw_memory")
+        except SibylClientError as exc:
+            if exc.status_code != 404:
+                raise
+            entity = None if is_graph_id else await _graph_entity(client, candidate)
+            if entity is None:
+                detail = f"No memory matches: {candidate}"
+                raise SibylClientError(detail, status_code=404, detail=detail) from exc
+    entity_id = str(entity.get("id") or candidate)
+    metadata = entity.get("metadata") or {}
     if raw_memory_id := metadata.get("raw_memory_id"):
         return str(raw_memory_id)
     sources = [str(source) for source in metadata.get("raw_source_ids") or []]

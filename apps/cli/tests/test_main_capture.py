@@ -1877,15 +1877,17 @@ def test_show_command_renders_explicit_raw_memory_reference(
     content = "alpha " * 80 + "TAIL_SENTINEL"
     mock_client = MagicMock()
     mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
-    mock_client.memory_inspect = AsyncMock(
+    mock_client.memory_blame = AsyncMock(
         return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "title": "Raw source",
-            "content_redacted": False,
-            "raw_content": content,
-            "derived_ids": [],
-            "audit_event_count": 0,
+            "source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "title": "Raw source",
+                "content_redacted": False,
+                "raw_content": content,
+                "derived_ids": [],
+                "audit_event_count": 0,
+            }
         }
     )
     mock_get_client.return_value = _FakeClientContext(mock_client)
@@ -1900,7 +1902,7 @@ def test_show_command_renders_explicit_raw_memory_reference(
         "memory-1",
         entity_type="raw_memory",
     )
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
+    mock_client.memory_blame.assert_awaited_once_with("memory-1")
 
 
 @patch("sibyl_cli.main.get_client")
@@ -1914,15 +1916,17 @@ def test_show_command_falls_back_to_raw_memory_for_bare_id(
             {"matches": [{"id": "memory-1"}]},
         ]
     )
-    mock_client.memory_inspect = AsyncMock(
+    mock_client.memory_blame = AsyncMock(
         return_value={
-            "id": "memory-1",
-            "source_id": "source-1",
-            "title": "Raw source",
-            "content_redacted": False,
-            "raw_content": "visible content",
-            "derived_ids": [],
-            "audit_event_count": 0,
+            "source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "title": "Raw source",
+                "content_redacted": False,
+                "raw_content": "visible content",
+                "derived_ids": [],
+                "audit_event_count": 0,
+            }
         }
     )
     mock_get_client.return_value = _FakeClientContext(mock_client)
@@ -1935,27 +1939,23 @@ def test_show_command_falls_back_to_raw_memory_for_bare_id(
     assert mock_client.resolve_id_prefix.await_args_list[0].kwargs == {"entity_type": None}
     assert mock_client.resolve_id_prefix.await_args_list[1].kwargs == {"entity_type": "raw_memory"}
     mock_client.get_entity.assert_not_called()
-    mock_client.memory_inspect.assert_awaited_once_with("memory-1")
+    mock_client.memory_blame.assert_awaited_once_with("memory-1")
 
 
 @patch("sibyl_cli.main.get_client")
-def test_show_gives_a_member_the_text_of_a_raw_memory(mock_get_client: MagicMock) -> None:
-    """Only an admin may read a memory's history, but anyone who can see it may read it."""
+def test_show_says_why_it_prints_no_text(mock_get_client: MagicMock) -> None:
     mock_client = MagicMock()
     mock_client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "memory-1"}]})
-    mock_client.memory_inspect = AsyncMock(
-        side_effect=SibylClientError("Forbidden", status_code=403)
-    )
-    mock_client.get_raw_capture = AsyncMock(
-        return_value={"id": "memory-1", "title": "Raw source", "raw_content": "visible content"}
-    )
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
-    result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
+    for readable, says in ((True, "Redacted or deleted."), (False, "Hidden from you")):
+        source = {"content_redacted": True, "visibility": {"content_visible": readable}}
+        mock_client.memory_blame = AsyncMock(return_value={"source": source})
 
-    assert result.exit_code == 0, result.output
-    assert "visible content" in result.stdout
-    mock_client.get_raw_capture.assert_awaited_once_with("memory-1")
+        result = CliRunner().invoke(app, ["show", "raw_memory:memory-1"])
+
+        assert result.exit_code == 0, result.output
+        assert says in result.stdout
 
 
 @patch("sibyl_cli.main.get_client")

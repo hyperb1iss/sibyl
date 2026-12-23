@@ -146,7 +146,9 @@ async def fleet(
     """List what still needs attention in a project, grouped by who is waiting."""
     project_id = project or get_effective_project()
     if not project_id:
-        raise typer.BadParameter("Pass --project or link this directory with sibyl project link.")
+        raise typer.BadParameter(
+            "Pass --project or link this directory: sibyl project link <project_id>"
+        )
     try:
         subjects = await _subjects(project_id, source)
     except SibylClientError as exc:

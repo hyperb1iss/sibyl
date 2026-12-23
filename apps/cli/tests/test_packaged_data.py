@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import typer
 import yaml
+from typer._click import exceptions as click_errors
 
 from sibyl_cli.main import app
 from sibyl_cli.skill import SKILL_PACKS
@@ -154,6 +155,7 @@ def _problem(taught: str) -> str | None:
     """What an agent that runs this exact text would hit first, if anything."""
     words = shlex.split(re.split(r"\s(?:#|\||[<>]\s)", taught.replace("<<", " # "))[0])
     command = _ROOT
+    arguments: list[str] = []
     options = {"--help"}
     skip_value = False
     for word in words[1:]:
@@ -164,10 +166,23 @@ def _problem(taught: str) -> str | None:
         children = getattr(command, "commands", None)
         if flag or skip_value or children is None:
             skip_value = word in {"-C", "--context"}
+            arguments += [word] if children is None else []
             continue
         if word not in children:
             return f"{taught}: no command {word}"
         command = children[word]
+    if not arguments:
+        # The command's name on its own, as prose mentions it.
+        return None
+    try:
+        command.make_context(command.name, arguments)
+    except (click_errors.MissingParameter, click_errors.NoSuchOption) as exc:
+        return f"{taught}: {exc.format_message()}"
+    except (click_errors.BadParameter, click_errors.BadOptionUsage):
+        # A placeholder such as <n> for a number, or an option named without its value.
+        return None
+    except click_errors.UsageError as exc:
+        return f"{taught}: {exc.format_message()}"
     return None
 
 
@@ -185,6 +200,9 @@ def test_a_command_that_does_not_exist_is_caught() -> None:
     assert _problem("sibyl -C team context '<topic>'") is None
     assert _problem("sibyl task finish <id>") == "sibyl task finish <id>: no command finish"
     assert _problem("sibyl task show <id> --nope") == "sibyl task show <id> --nope: no --nope"
+    assert _problem("sibyl publish") is None
+    assert "--title" in (_problem("sibyl publish report.md") or "")
+    assert "extra argument" in (_problem("sibyl health <id>") or "")
 
 
 def test_the_net_pack_teaches_every_net_command() -> None:

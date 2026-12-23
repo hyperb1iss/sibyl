@@ -40,12 +40,12 @@ def _flat(text: str) -> str:
 
 @pytest.fixture
 def interactive_stdin():
-    """Let the irreversible-action prompt run, as it would at a terminal."""
+    """Let the confirmation prompt run, as it would at a terminal."""
     with patch("sibyl_cli.memory_admin.stdin_is_interactive", return_value=True):
         yield
 
 
-def _planned(action: str, *, state: str, flags: list[str], reversible: bool) -> dict[str, Any]:
+def _planned(action: str, *, state: str, flags: list[str]) -> dict[str, Any]:
     return {
         "allowed": True,
         "applied": False,
@@ -54,7 +54,6 @@ def _planned(action: str, *, state: str, flags: list[str], reversible: bool) -> 
         "target_lifecycle_state": state,
         "target_lifecycle_flags": flags,
         "affected_derived_ids": ["decision-1", "decision-2"],
-        "reversible": reversible,
         "metadata": {"observed_revision": 3},
     }
 
@@ -132,14 +131,14 @@ def test_actions_and_aliases_resolve_to_one_cli_name(typed: str, expected: str |
     ],
 )
 @patch("sibyl_cli.memory_admin.get_client")
-def test_reversible_lifecycle_actions_preview_then_apply_without_asking(
+def test_lifecycle_actions_preview_then_apply_without_asking(
     mock_get_client: MagicMock,
     typed: str,
     api_action: str,
     state: str,
     flags: list[str],
 ) -> None:
-    client = _client(_planned(api_action, state=state, flags=flags, reversible=True))
+    client = _client(_planned(api_action, state=state, flags=flags))
     mock_get_client.return_value = _FakeClientContext(client)
 
     result = CliRunner().invoke(
@@ -150,10 +149,7 @@ def test_reversible_lifecycle_actions_preview_then_apply_without_asking(
     assert result.exit_code == 0, result.stdout
     name = normalize_correction_action(typed)
     flag_text = ", ".join(flags) if flags else "none"
-    assert (
-        f"{name}: state → {state}, flags → {flag_text}; 2 derived records affected; reversible"
-        in output
-    )
+    assert f"{name}: state → {state}, flags → {flag_text}; 2 derived records affected" in output
     assert f"Memory corrected: {name}" in output
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [
         True,
@@ -167,10 +163,10 @@ def test_reversible_lifecycle_actions_preview_then_apply_without_asking(
 @pytest.mark.usefixtures("interactive_stdin")
 @pytest.mark.parametrize("action", ["delete", "redact"])
 @patch("sibyl_cli.memory_admin.get_client")
-def test_irreversible_actions_ask_first_and_a_no_applies_nothing(
+def test_hiding_actions_ask_first_and_a_no_applies_nothing(
     mock_get_client: MagicMock, action: str
 ) -> None:
-    client = _client(_planned(action, state="deleted", flags=[], reversible=False))
+    client = _client(_planned(action, state="deleted", flags=[]))
     mock_get_client.return_value = _FakeClientContext(client)
 
     result = CliRunner().invoke(
@@ -181,8 +177,7 @@ def test_irreversible_actions_ask_first_and_a_no_applies_nothing(
 
     output = _flat(result.output)
     assert result.exit_code == 1
-    assert "irreversible" in output
-    assert "cannot be undone" in output
+    assert "Nobody can read the text until it is restored" in output
     assert "Correction not applied." in output
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
@@ -190,11 +185,11 @@ def test_irreversible_actions_ask_first_and_a_no_applies_nothing(
 @pytest.mark.usefixtures("interactive_stdin")
 @pytest.mark.parametrize("action", ["delete", "redact"])
 @patch("sibyl_cli.memory_admin.get_client")
-def test_irreversible_actions_apply_after_a_yes_or_with_yes_flag(
+def test_hiding_actions_apply_after_a_yes_or_with_yes_flag(
     mock_get_client: MagicMock, action: str
 ) -> None:
     for args, stdin in (([], "y\n"), (["--yes"], None), (["-y"], None)):
-        client = _client(_planned(action, state="deleted", flags=[], reversible=False))
+        client = _client(_planned(action, state="deleted", flags=[]))
         mock_get_client.return_value = _FakeClientContext(client)
 
         result = CliRunner().invoke(
@@ -212,7 +207,7 @@ def test_irreversible_actions_apply_after_a_yes_or_with_yes_flag(
 
 
 @patch("sibyl_cli.memory_admin.get_client")
-def test_irreversible_json_apply_requires_yes_and_sends_nothing(
+def test_hiding_json_apply_requires_yes_and_sends_nothing(
     mock_get_client: MagicMock,
 ) -> None:
     result = CliRunner().invoke(
@@ -227,7 +222,7 @@ def test_irreversible_json_apply_requires_yes_and_sends_nothing(
 
 @patch("sibyl_cli.memory_admin.get_client")
 def test_a_denied_preview_stops_before_the_apply(mock_get_client: MagicMock) -> None:
-    denied = {**_planned("restore", state="active", flags=[], reversible=True)}
+    denied = {**_planned("restore", state="active", flags=[])}
     denied.update(allowed=False, reason="not_restorable")
     client = _client(denied)
     mock_get_client.return_value = _FakeClientContext(client)
@@ -272,7 +267,7 @@ def test_correct_help_lists_every_action() -> None:
 @pytest.mark.parametrize("action", ["delete", "redact"])
 @patch("sibyl_cli.memory_admin.stdin_is_interactive", return_value=False)
 @patch("sibyl_cli.memory_admin.get_client")
-def test_irreversible_actions_refuse_up_front_when_nobody_can_confirm(
+def test_hiding_actions_refuse_up_front_when_nobody_can_confirm(
     mock_get_client: MagicMock, _interactive: MagicMock, action: str
 ) -> None:
     """A prompt with no terminal behind it aborts unhelpfully or waits on an idle pipe."""
@@ -289,10 +284,10 @@ def test_irreversible_actions_refuse_up_front_when_nobody_can_confirm(
 @pytest.mark.parametrize("action", ["delete", "redact"])
 @patch("sibyl_cli.memory_admin.stdin_is_interactive", return_value=False)
 @patch("sibyl_cli.memory_admin.get_client")
-def test_yes_applies_irreversible_actions_without_a_terminal(
+def test_yes_applies_hiding_actions_without_a_terminal(
     mock_get_client: MagicMock, _interactive: MagicMock, action: str
 ) -> None:
-    client = _client(_planned(action, state="deleted", flags=[], reversible=False))
+    client = _client(_planned(action, state="deleted", flags=[]))
     mock_get_client.return_value = _FakeClientContext(client)
 
     result = CliRunner().invoke(
@@ -307,7 +302,7 @@ def test_yes_applies_irreversible_actions_without_a_terminal(
 def test_the_apply_is_pinned_to_the_revision_the_preview_showed(
     mock_get_client: MagicMock,
 ) -> None:
-    planned = _planned("hide", state="active", flags=["hidden"], reversible=True)
+    planned = _planned("hide", state="active", flags=["hidden"])
     planned["metadata"] = {"observed_revision": 7}
     client = _client(planned)
     mock_get_client.return_value = _FakeClientContext(client)
@@ -324,7 +319,7 @@ def test_the_apply_is_pinned_to_the_revision_the_preview_showed(
 
 @patch("sibyl_cli.memory_admin.get_client")
 def test_an_explicit_expected_revision_wins_over_the_preview(mock_get_client: MagicMock) -> None:
-    planned = _planned("hide", state="active", flags=["hidden"], reversible=True)
+    planned = _planned("hide", state="active", flags=["hidden"])
     planned["metadata"] = {"observed_revision": 7}
     client = _client(planned)
     mock_get_client.return_value = _FakeClientContext(client)
@@ -365,7 +360,7 @@ def test_a_change_between_preview_and_apply_is_refused_and_leaves_the_rerun_free
             return httpx.Response(404, json={"detail": "Not Found"})
         body = json.loads(request.content or b"{}")
         if request.url.path.endswith("/corrections/preview"):
-            preview = _planned("hide", state="active", flags=["hidden"], reversible=True)
+            preview = _planned("hide", state="active", flags=["hidden"])
             preview["metadata"] = {"observed_revision": revision["current"]}
             # Someone else corrects the memory right after this preview.
             if revision["current"] == 3:
@@ -417,20 +412,20 @@ def test_a_change_between_preview_and_apply_is_refused_and_leaves_the_rerun_free
 
 @patch("sibyl_cli.memory_admin.get_client")
 def test_explicit_preview_displays_the_lifecycle_plan(mock_get_client: MagicMock) -> None:
-    client = _client(_planned("delete", state="deleted", flags=[], reversible=False))
+    client = _client(_planned("delete", state="deleted", flags=[]))
     mock_get_client.return_value = _FakeClientContext(client)
     result = CliRunner().invoke(
         app, ["correct", SOURCE_ID, "--action", "delete", "--reason", "Cleanup", "--preview"]
     )
     assert result.exit_code == 0, result.stdout
     assert "delete: state → deleted" in _flat(result.stdout)
-    assert "2 derived records affected; irreversible" in _flat(result.stdout)
+    assert "2 derived records affected" in _flat(result.stdout)
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
 
 @patch("sibyl_cli.memory_admin.get_client")
 def test_a_lifecycle_apply_requires_an_observed_revision(mock_get_client: MagicMock) -> None:
-    planned = _planned("delete", state="deleted", flags=[], reversible=False)
+    planned = _planned("delete", state="deleted", flags=[])
     planned.pop("metadata")
     client = _client(planned)
     mock_get_client.return_value = _FakeClientContext(client)
@@ -449,12 +444,10 @@ def test_partial_corrections_return_failure_and_preserve_the_receipt(
     mock_get_client: MagicMock, json_output: bool, impact: dict[str, object]
 ) -> None:
     data = {**_applied(), "recall_impact": impact}
-    client = _client(_planned("delete", state="deleted", flags=[], reversible=False))
+    client = _client(_planned("delete", state="deleted", flags=[]))
     client.correct_memory = AsyncMock(
         side_effect=lambda _id, **kw: (
-            _planned("delete", state="deleted", flags=[], reversible=False)
-            if kw["preview"]
-            else data
+            _planned("delete", state="deleted", flags=[]) if kw["preview"] else data
         )
     )
     mock_get_client.return_value = _FakeClientContext(client)
@@ -472,7 +465,7 @@ def test_partial_corrections_return_failure_and_preserve_the_receipt(
 def test_applied_response_requires_an_applied_receipt(
     mock_get_client: MagicMock, receipt: dict[str, object] | None
 ) -> None:
-    client = _client(_planned("mark_wrong", state="contested", flags=[], reversible=True))
+    client = _client(_planned("mark_wrong", state="contested", flags=[]))
     client.correct_memory = AsyncMock(return_value={**_applied(), "mutation_receipt": receipt})
     mock_get_client.return_value = _FakeClientContext(client)
     result = CliRunner().invoke(
@@ -487,7 +480,7 @@ def test_applied_response_requires_an_applied_receipt(
 def test_explicit_preview_reports_incomplete_derived_impact(
     mock_get_client: MagicMock, derived_ids: list[str]
 ) -> None:
-    planned = _planned("delete", state="deleted", flags=[], reversible=False)
+    planned = _planned("delete", state="deleted", flags=[])
     planned["affected_derived_ids"] = derived_ids
     planned["metadata"]["derived_lookup_complete"] = False
     client = _client(planned)

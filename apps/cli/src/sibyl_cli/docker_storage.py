@@ -15,9 +15,19 @@ from typing import Any, NoReturn
 import typer
 import yaml
 from packaging.version import InvalidVersion, Version
+from rich.console import Console
 from rich.markup import escape
 
-from sibyl_cli.common import console, error, info, notice, success, warn
+from sibyl_cli.common import (
+    ELECTRIC_YELLOW,
+    NEON_CYAN,
+    console,
+    err_console,
+    error,
+    info,
+    notice,
+    success,
+)
 from sibyl_core.backends.surreal.server_version import SURREAL_SERVER_IMAGE, SURREAL_STORE_GUARD
 from sibyl_core.backends.surreal.server_version import (
     SURREAL_STORAGE_ENV as SURREAL_STORAGE_ENV,  # both runtimes' surrealdb environment
@@ -564,10 +574,10 @@ def _bring_back(upgrade: SurrealMajorUpgrade, reason: str, *, copied: bool = Fal
         notice(f"The stack runs SurrealDB {upgrade.held} again, as before. Nothing changed.")
     else:
         error("Docker Compose could not start the stack again. Start it with:")
-        _print_commands(restart)
+        _print_commands(restart, out=err_console)
     if copied:
         notice(f"Remove the copy in {SURREAL_BACKUP_VOLUME} before you run this again:")
-        _print_commands(("docker", "volume", "rm", SURREAL_BACKUP_VOLUME))
+        _print_commands(("docker", "volume", "rm", SURREAL_BACKUP_VOLUME), out=err_console)
     raise typer.Exit(1)
 
 
@@ -581,15 +591,18 @@ def _stranded(
     error(escape(reason))
     if finish:
         notice(escape(finish[0]))
-        _print_commands(finish[1])
+        _print_commands(finish[1], out=err_console)
     logs = f"sibyl {upgrade.runtime} logs" + (f" {service}" if service else "")
     notice(f"Follow it with: {logs}. The runbook covers what comes next: {SURREAL_MAJOR_RUNBOOK}")
-    _print_rollback(upgrade, "To go back")
+    _print_rollback(upgrade, "To go back", out=err_console)
     raise typer.Exit(1)
 
 
-def _print_rollback(upgrade: SurrealMajorUpgrade, lead: str) -> None:
-    info(f"{lead} to SurrealDB {upgrade.held} from the cold copy (later writes are lost):")
+def _print_rollback(upgrade: SurrealMajorUpgrade, lead: str, *, out: Console = console) -> None:
+    out.print(
+        f"[{NEON_CYAN}]→[/{NEON_CYAN}] {lead} to SurrealDB {upgrade.held} from the cold copy "
+        "(later writes are lost):"
+    )
     _print_commands(
         (*upgrade.compose, "down"),
         _busybox(
@@ -599,10 +612,11 @@ def _print_rollback(upgrade: SurrealMajorUpgrade, lead: str) -> None:
         ),
         ("cp", str(upgrade.held_compose_file), str(upgrade.compose_file)),
         (*upgrade.compose, "up", "-d"),
+        out=out,
     )
-    warn(
-        f"Never start SurrealDB {upgrade.held} on the converted volume: it opens it as an "
-        "empty database."
+    out.print(
+        f"[{ELECTRIC_YELLOW}]![/{ELECTRIC_YELLOW}] Never start SurrealDB {upgrade.held} on the "
+        "converted volume: it opens it as an empty database."
     )
 
 
@@ -626,9 +640,9 @@ def _run(command: Sequence[str], *, capture: bool = False) -> subprocess.Complet
     return subprocess.run(list(command), check=False, text=True, capture_output=capture)
 
 
-def _print_commands(*commands: Sequence[str]) -> None:
+def _print_commands(*commands: Sequence[str], out: Console = console) -> None:
     for command in commands:
-        console.print(f"  {shlex.join(command)}", soft_wrap=True, markup=False, highlight=False)
+        out.print(f"  {shlex.join(command)}", soft_wrap=True, markup=False, highlight=False)
 
 
 def _duration(seconds: float) -> str:

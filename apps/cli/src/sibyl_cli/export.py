@@ -326,7 +326,7 @@ async def _resolve_project(reference: str | None) -> str:
 
     linked = resolve_project_from_cwd()
     if not linked:
-        msg = "No project linked to this directory. Pass --project or run: sibyl project link"
+        msg = "No project linked to this directory. Pass --project or run: sibyl project link <project_id>"
         raise ValueError(msg)
     return linked
 

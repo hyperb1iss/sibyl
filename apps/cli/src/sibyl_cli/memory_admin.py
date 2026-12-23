@@ -203,7 +203,7 @@ CORRECTION_ALIASES: dict[str, str] = {
 # Lifecycle moves are previewed on the server before they apply, so the
 # operator sees the state and flags that will change first.
 PREVIEWED_CORRECTIONS = frozenset({"restore", "hide", "mark_sensitive", "redact", "delete"})
-IRREVERSIBLE_CORRECTIONS = frozenset({"redact", "delete"})
+HIDING_CORRECTIONS = frozenset({"redact", "delete"})
 _CORRECTION_ACTION_HELP = (
     "Correction: wrong, stale, duplicate, superseded, revise, restore (or active, undo), "
     "hide, mark_sensitive (or sensitive), redact, or delete"
@@ -230,7 +230,6 @@ def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
     state = str(planned.get("target_lifecycle_state") or "unchanged")
     flags = [str(flag) for flag in planned.get("target_lifecycle_flags") or []]
     derived = len(planned.get("affected_derived_ids") or [])
-    reversible = "reversible" if planned.get("reversible") else "irreversible"
     impact = f"{derived} derived record{'s' if derived != 1 else ''} affected"
     if (planned.get("metadata") or {}).get("derived_lookup_complete") is False:
         impact = (
@@ -238,10 +237,7 @@ def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
             if derived
             else "derived impact unknown; lookup incomplete"
         )
-    return (
-        f"{action}: state → {state}, flags → {', '.join(flags) if flags else 'none'}; "
-        f"{impact}; {reversible}"
-    )
+    return f"{action}: state → {state}, flags → {', '.join(flags) if flags else 'none'}; {impact}"
 
 
 def correct_memory(
@@ -279,7 +275,7 @@ def correct_memory(
         False,
         "--yes",
         "-y",
-        help="Apply redact or delete without asking; both are irreversible",
+        help="Apply redact or delete without asking",
     ),
     json_output: bool = typer.Option(False, "--json", "-j", help="Print JSON"),
 ) -> None:
@@ -287,9 +283,9 @@ def correct_memory(
 
     Actions: wrong, stale, duplicate, superseded and revise correct what a
     memory says; restore (or active, undo) reverses a correction; hide,
-    mark_sensitive, redact and delete change who sees it. Lifecycle actions
-    print a server preview first, and redact and delete ask before applying
-    unless --yes is given.
+    mark_sensitive, redact and delete change who sees it. Redact and delete
+    withhold the text from everyone and ask first unless --yes is given. The
+    server keeps the stored text, so restore can bring it back.
     """
     if action is None:
         mutation_inputs = (
@@ -333,17 +329,18 @@ def correct_memory(
         raise typer.Exit(code=1)
     normalized_action = resolved_action
     api_action = CORRECTION_ACTIONS[normalized_action]
-    if normalized_action in IRREVERSIBLE_CORRECTIONS and not preview and not yes:
+    if normalized_action in HIDING_CORRECTIONS and not preview and not yes:
         if json_output:
             error(
-                f"--action {normalized_action} is irreversible; pass --yes to apply it with --json"
+                f"--action {normalized_action} withholds the text from everyone; "
+                "pass --yes to apply it with --json"
             )
             raise typer.Exit(code=1)
         if not stdin_is_interactive():
             # Nobody can answer the confirmation, and an idle open pipe would
             # wait on it forever, so refuse before sending anything.
             error(
-                f"--action {normalized_action} is irreversible and needs confirmation, but "
+                f"--action {normalized_action} needs confirmation, but "
                 "stdin is not a terminal; pass --yes to apply it"
             )
             raise typer.Exit(code=1)
@@ -432,9 +429,11 @@ def correct_memory(
                         correction["expected_revision"] = observed
                         pinned_to_preview = True
                     if (
-                        normalized_action in IRREVERSIBLE_CORRECTIONS
+                        normalized_action in HIDING_CORRECTIONS
                         and not yes
-                        and not typer.confirm(f"Apply {normalized_action}? This cannot be undone.")
+                        and not typer.confirm(
+                            f"Apply {normalized_action}? Nobody can read the text until it is restored."
+                        )
                     ):
                         error("Correction not applied.")
                         raise typer.Exit(code=1)
@@ -495,7 +494,7 @@ def correct_memory(
                 else:
                     error(
                         f"The memory is at revision {actual}, not the expected {expected}; "
-                        "rerun without --expected-revision to preview the current state."
+                        f"read it again with: sibyl correct {source_id}"
                     )
                 raise typer.Exit(code=1) from e
             handle_client_error(e)

@@ -395,8 +395,8 @@ def list_tasks(
     """
     fmt = "json" if json_out else ("csv" if csv_out else "table")
 
-    # Clamp limit to API maximum
-    effective_limit = min(limit, 200)
+    # Clamp to what one request returns, so that --page starts where the last one ended
+    effective_limit = min(limit, SEARCH_LIMIT_MAX if query else 200)
 
     # Calculate offset from page if provided
     effective_offset = offset
@@ -424,7 +424,7 @@ def list_tasks(
                     query=query,
                     types=["task"],
                     project=effective_project,
-                    limit=min(effective_limit, SEARCH_LIMIT_MAX),
+                    limit=effective_limit,
                     offset=effective_offset,
                 )
                 # Search returns results directly

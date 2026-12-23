@@ -80,7 +80,7 @@ def test_recall_command_can_render_raw_memories(
         scope_key=None,
         diary=False,
         agent_id=None,
-        project_id=None,
+        project_id="project_123",
         limit=5,
     )
     assert "Context packs" in result.stdout
@@ -128,7 +128,7 @@ def test_recall_command_forwards_raw_metadata_filters(
         scope_key=None,
         diary=False,
         agent_id=None,
-        project_id=None,
+        project_id="project_123",
         limit=12,
         participants=["nova@example.com"],
         labels=["email"],

@@ -17,7 +17,7 @@ sibyl task list -q "<words>"                   # find tasks by meaning
 ```
 
 - Intents: `build` (default), `plan`, `ideate`, `research`, `review`, `debug`, `decide`, `learn`,
-  `general`. Another word is read as the closest one.
+  `general`. Any other word counts as `general`, apart from a few synonyms.
 - Text output leaves out weak matches. `--json` keeps them.
 - `context` does not search crawled web pages. Read those with `sibyl crawl documents`, or through
   the web app and the MCP `search` tool.
@@ -31,34 +31,36 @@ Filing a memory under a project and sharing it are separate. The scope decides w
 
 | Scope                           | Who can read it                                                      |
 | ------------------------------- | -------------------------------------------------------------------- |
-| none given                      | The project's default: only you, unless its owner shared the project |
+| none given                      | Usually only you. See below                                          |
 | `--scope private`               | Only you                                                             |
 | `--scope project`               | Everyone who can read the project. Writing it needs contributor role |
 | `--scope team --scope-key <id>` | The team, in every project. `sibyl team list` prints the ID          |
 
-- The receipt names the scope it used and why. Read it instead of assuming.
+- Without `--scope`, a memory is shared with the project if its owner made that the default and you
+  may write there, or if you use an API key that only allows project memory. Pass `--scope private`
+  for anything that must stay yours. The receipt names the scope it used and why.
 - An owner shares a project with `sibyl project update <project> --default-scope project`.
 - `context` in a linked directory reads your private memories, that project's shared ones and your
   teams'. Other projects stay out until you pass `--project <id>` or `--all`.
-- `--propose-scope team --propose-scope-key <id>` suggests a private memory for the team. A reviewer
-  decides; nothing is shared until then.
+- `--scope private --propose-scope team --propose-scope-key <id>` saves a memory for you alone and
+  suggests it for the team. A reviewer decides.
 
 ## Writing well
 
 ```bash
 sibyl remember "<title>" --kind procedure --content-file notes.md
 sibyl remember "<title>" "<body>" --key "ECONNRESET 104" --key SIBYL_REDIS_HOST
-sibyl remember "<title>" "<body>" --related-to supersedes:decision_9a8b,task_1f2e
+sibyl remember "<title>" "<body>" --related-to supersedes:<decision-id>,<task-id>
 sibyl remember "<title>" "<body>" --kind rule --pin --basis observed
 ```
 
 - `--key` is an exact string that should bring this memory back: an error message, a setting, a
   symbol. Use it for anything someone will paste.
-- `--related-to` links by ID. Prefix one with `supersedes:`, `contradicts:`, `requires:`,
-  `supports:` or `decides:` to say what this memory does to it.
+- `--related-to` links by whole ID; a shortened one is refused. Prefix one with `supersedes:`,
+  `contradicts:`, `requires:`, `supports:` or `decides:` to say what this memory does to it.
 - `--basis` says how you know: `observed`, `inferred`, `told` or `assumed`.
 - `--pin` keeps a memory from fading with age. Use it for rules, not for news.
-- Titles are limited to 200 characters and bodies to 50,000.
+- Keep titles under 200 characters and bodies under 50,000.
 - With one task in `doing`, a new memory links to it. `--no-active-task` stops that.
 - `sibyl reflect` splits long notes into separate memories. It prints a preview; `--persist` saves
   them and keeps the notes, and `--no-source` leaves the notes out.
@@ -71,27 +73,31 @@ sibyl remember "Checkout outage" "Checkout returns 502; hold all deploys." \
 sibyl correct <id> --action stale --reason resolved     # over early
 ```
 
-`--expires` takes one minute to 30 days (`30m`, `2h`, `1d`). When it runs out the notice leaves
-every search. Write the lesson down separately, without `--expires`.
+`--expires` takes one minute to 30 days (`30m`, `2h`, `1d`). The notice leaves search within minutes
+of running out. Restoring it afterwards makes it permanent. Write the lesson down separately,
+without `--expires`.
 
 ## Correcting a memory
 
 Look first, then pick the smallest change that is true. Do not save a second memory that contradicts
 the first; both would keep coming back.
 
-| It is                         | Command                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| False                         | `sibyl correct <id> --action wrong --reason "<why>"`                         |
-| No longer true                | `sibyl correct <id> --action stale --reason "<why>"`                         |
-| Replaced by another memory    | `sibyl correct <id> --action superseded --replacement <id> --reason "<why>"` |
-| Saved twice                   | `sibyl correct <id> --action duplicate --duplicate-of <id> --reason "<why>"` |
-| Right, but badly worded       | `sibyl correct <id> --action revise --content-file new.md --reason "<why>"`  |
-| Marked by mistake             | `sibyl correct <id> --action restore --reason "<why>"`                       |
-| Something that must disappear | `--action redact` or `--action delete`. Neither can be undone                |
+| It is                      | Command                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| False                      | `sibyl correct <id> --action wrong --reason "<why>"`                         |
+| No longer true             | `sibyl correct <id> --action stale --reason "<why>"`                         |
+| Replaced by another memory | `sibyl correct <id> --action superseded --replacement <id> --reason "<why>"` |
+| Saved twice                | `sibyl correct <id> --action duplicate --duplicate-of <id> --reason "<why>"` |
+| Right, but badly worded    | `sibyl correct <id> --action revise --content-file new.md --reason "<why>"`  |
+| Marked by mistake          | `sibyl correct <id> --action restore --reason "<why>"`                       |
+| Not for anyone to read     | `sibyl correct <id> --action delete --reason "<why>" --yes`                  |
 
 - `--preview` shows what would change. Correcting a memory also retires the entries made from it.
-- When you revise text you read earlier, pass `--expected-revision <n>` (the `rev=` in `context`
-  output), so you cannot overwrite someone's newer correction.
+- `delete` and `redact` hide the text from everyone, but the server keeps it and `restore` brings it
+  back. If a password or key was saved, change it as well.
+- Before you revise, run `sibyl correct <id>` and pass the revision it prints as
+  `--expected-revision <n>`, so you cannot overwrite someone's newer correction. The `rev=` in
+  `context` output belongs to the graph entry and is a different number.
 
 ## Tasks
 
@@ -128,8 +134,8 @@ sibyl --context <name> task list                    # one command against anothe
 
 - A link covers the whole repository, including its worktrees. `--this-worktree` limits it to one.
 - Log in to a server with `sibyl auth login <url> --context <name>`. On a machine with no browser,
-  add `--no-browser`, open the printed link anywhere, and leave the command running until it is
-  approved.
+  add `--no-browser` and leave the command running until the printed link is approved. A link to
+  `/auth/device` can be opened anywhere; any other must be opened on the same machine.
 
 ## When something fails
 
@@ -137,7 +143,7 @@ sibyl --context <name> task list                    # one command against anothe
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cannot connect                                    | Run `sibyl health` once. If it fails, stop retrying and report it. In a sandbox, the network may be blocked rather than down                              |
 | `authentication_required`, `token_refresh_failed` | Check that the server is healthy, then `sibyl auth status`. An old `SIBYL_AUTH_TOKEN` overrides a saved login. If a person has to log in, stop and say so |
-| The write was buffered                            | Leave it. The next command that reaches the server sends it. `sibyl pending-writes list` shows the queue                                                  |
+| The write was buffered                            | Leave it. Later commands send it, a few minutes after the server is back at most. `sibyl pending-writes list` shows the queue                             |
 | "Buffered writes need a decision"                 | A person should look: `sibyl pending-writes list`, then `retry`, `adopt` or `discard`                                                                     |
 | `validation_error`                                | Fix the field it names. Change nothing else                                                                                                               |
 | `409`, revision conflict, or "locked"             | Someone else changed it. Look again, then retry once                                                                                                      |
@@ -149,15 +155,15 @@ Organization owners can read the server's log with `sibyl logs tail -l error`.
 
 ## The rest
 
-| Command                                      | What it does                                                                                                      |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `sibyl synthesis draft "<goal>"`             | Assembles a document from stored memories, with a source for each part                                            |
-| `sibyl export memory`                        | Writes a project's memories to files you can grep                                                                 |
-| `sibyl publish report.md`                    | Publishes a page with a link, private unless `--visibility org`                                                   |
-| `sibyl ingest memories`                      | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start |
-| `sibyl docs add <file or url>`               | Imports a document                                                                                                |
-| `sibyl crawl add <url>`, `crawl ingest <id>` | Registers a website, then crawls it                                                                               |
-| `sibyl explore related <id>`                 | Shows what an entity is linked to                                                                                 |
-| `sibyl entity history <id>`                  | Shows how an entity changed over time                                                                             |
-| `sibyl bot create <name>`                    | Gives a long-running agent its own account and keys                                                               |
-| `sibyl skill get migration`                  | How to move or merge Sibyl servers                                                                                |
+| Command                                      | What it does                                                                                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sibyl synthesis draft "<goal>"`             | Assembles a document from stored memories, with a source for each part                                                                                 |
+| `sibyl export memory`                        | Writes a project's memories to files you can grep                                                                                                      |
+| `sibyl publish report.md --title "<title>"`  | Publishes a page with a link, private unless `--visibility org`                                                                                        |
+| `sibyl ingest memories`                      | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start, if `sibyl setup` installed the hook |
+| `sibyl docs add <file-or-url>`               | Imports a document                                                                                                                                     |
+| `sibyl crawl add <url>`, `crawl ingest <id>` | Registers a website, then crawls it                                                                                                                    |
+| `sibyl explore related <id>`                 | Shows what an entity is linked to                                                                                                                      |
+| `sibyl entity history <id>`                  | Shows how an entity changed over time                                                                                                                  |
+| `sibyl bot create <name>`                    | Gives a long-running agent its own account. `sibyl bot key create` then makes its key                                                                  |
+| `sibyl skill get migration`                  | How to move or merge Sibyl servers                                                                                                                     |

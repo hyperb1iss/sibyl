@@ -84,6 +84,18 @@ async def test_a_graph_id_leads_to_the_memory_it_was_saved_from() -> None:
     client.get_entity.assert_awaited_once_with(GRAPH_ID)
 
 
+@pytest.mark.asyncio
+async def test_a_source_named_like_a_graph_id_is_not_mistaken_for_it() -> None:
+    """The raw lookup also matches source names, which their writers choose."""
+    client = _graph_memory({"raw_memory_id": "1f45df42-7bef-4898-80e2-ac9781b2ee8b"})
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": "unrelated-memory"}]})
+
+    assert await resolve_raw_memory_id_prefix(client, GRAPH_ID) != "unrelated-memory"
+
+    client.get_entity = AsyncMock(side_effect=SibylClientError("no such entity", status_code=404))
+    assert await resolve_raw_memory_id_prefix(client, "codex_rollout_7") == "unrelated-memory"
+
+
 @pytest.mark.parametrize(
     ("metadata", "says"),
     [

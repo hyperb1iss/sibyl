@@ -669,6 +669,7 @@ def _login_auto(
         return
 
     # 2) Device flow (preferred for browser-based login)
+    started = time.monotonic()
     try:
         tok = _login_via_device_flow(
             api_url=api_url,
@@ -712,7 +713,7 @@ def _login_auto(
         tok = _login_via_oauth(
             api_url=api_url,
             no_browser=no_browser,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=max(1, timeout_seconds - int(time.monotonic() - started)),
             insecure=insecure,
             credential_scope_name=credential_scope_name,
         )

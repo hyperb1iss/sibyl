@@ -60,7 +60,7 @@ def test_entity_delete_names_the_correct_command_when_a_bare_id_is_a_raw_memory(
     mock_client.delete_entity = AsyncMock(
         side_effect=SibylClientError("not found", status_code=404, error_code="not_found")
     )
-    mock_client.memory_inspect = AsyncMock(return_value={"id": raw_id})
+    mock_client.memory_blame = AsyncMock(return_value={"id": raw_id})
     mock_get_client.return_value = mock_client
 
     result = CliRunner().invoke(app, ["delete", raw_id, "-y"])
@@ -69,7 +69,7 @@ def test_entity_delete_names_the_correct_command_when_a_bare_id_is_a_raw_memory(
     assert result.exit_code == 1
     assert "is a raw memory, not a graph entity" in output
     assert f'sibyl correct {raw_id} --action delete --reason "<why>" --yes' in output
-    mock_client.memory_inspect.assert_awaited_once_with(raw_id)
+    mock_client.memory_blame.assert_awaited_once_with(raw_id)
 
 
 @patch("sibyl_cli.entity.get_client")
@@ -82,9 +82,7 @@ def test_entity_delete_reports_a_plain_miss_when_the_id_is_not_a_raw_memory(
     mock_client.delete_entity = AsyncMock(
         side_effect=SibylClientError("Entity not found", status_code=404, error_code="not_found")
     )
-    mock_client.memory_inspect = AsyncMock(
-        side_effect=SibylClientError("not found", status_code=404)
-    )
+    mock_client.memory_blame = AsyncMock(side_effect=SibylClientError("not found", status_code=404))
     mock_get_client.return_value = mock_client
 
     result = CliRunner().invoke(app, ["delete", "note_missing", "-y"])

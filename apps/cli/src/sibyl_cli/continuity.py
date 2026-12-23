@@ -131,7 +131,9 @@ async def _continuity(
         resolve_project_from_cwd() if method == "POST" else get_effective_project()
     )
     if not reference:
-        raise typer.BadParameter("Pass --project or link this directory with sibyl project link.")
+        raise typer.BadParameter(
+            "Pass --project or link this directory: sibyl project link <project_id>"
+        )
     try:
         async with get_client() as client:
             try:

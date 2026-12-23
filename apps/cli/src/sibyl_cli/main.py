@@ -269,14 +269,9 @@ def main_callback(
 
 
 async def _load_raw_memory(client: Any, reference: str) -> dict[str, object]:
-    """A raw memory with its history, or just its text for a reader who is no admin."""
+    """A raw memory, from the route that every reader of it may use."""
     raw_id = await resolve_raw_memory_id_prefix(client, raw_memory_lookup_value(reference))
-    try:
-        return cast("dict[str, object]", await client.memory_inspect(raw_id))
-    except SibylClientError as e:
-        if e.status_code != 403:
-            raise
-        return cast("dict[str, object]", await client.get_raw_capture(raw_id))
+    return cast("dict[str, object]", (await client.memory_blame(raw_id))["source"])
 
 
 async def _load_show_reference(client: Any, reference: str) -> tuple[str, dict[str, object]]:

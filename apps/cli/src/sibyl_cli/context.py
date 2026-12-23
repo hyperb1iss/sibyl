@@ -91,7 +91,7 @@ def callback(
     # If no named context and no path mapping, show helpful message
     if not active and not linked_project:
         error("No active context")
-        notice("Link this directory: sibyl project link")
+        notice("Link this directory: sibyl project link <project_id>")
         notice("Or create a context: sibyl config context create local --use")
         raise typer.Exit(1)
 

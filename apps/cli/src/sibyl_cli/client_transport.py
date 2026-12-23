@@ -689,10 +689,12 @@ class ClientTransportMixin:
         pending_write_created = _pending_write_created
         idempotency_key = _idempotency_key
         # A preview changes nothing, so there is nothing to queue or report.
+        body = json or {}
+        is_preview = bool(
+            body.get("dry_run") or not body.get("persist", True) or not body.get("remember", True)
+        )
         is_write = (
-            pending_write_id is None
-            and _should_buffer_request(method, path)
-            and not (json or {}).get("dry_run")
+            pending_write_id is None and not is_preview and _should_buffer_request(method, path)
         )
         if is_write:
             state.record_write()

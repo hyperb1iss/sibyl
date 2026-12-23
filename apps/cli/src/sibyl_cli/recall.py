@@ -94,17 +94,22 @@ def _compact_context(pack: dict[str, Any], budget: int) -> str:
     omitted = False
     for index, item in enumerate(selected):
         reference = _compact_reference(item, project)
-        name = shorten(_one_line(item["name"]), width=100, placeholder="...")
+        full_name = _one_line(item["name"])
+        name = shorten(full_name, width=100, placeholder="...")
         line = f"{reference} | {name}"
         content = item["content"]
+        body = _one_line(content).strip()
+        if item["type"] == "passage":
+            # It opens with its own title, which would use up the preview.
+            body = body.removeprefix(full_name).strip()
         if item["type"] == "procedure" and content.strip():
             # Preserve conditions and indentation together or omit the entire procedure.
             line += f"\n{_strip_controls(content)}"
-        elif content.strip() and content.strip() != name:
+        elif body and body != name:
             share = remaining // (len(selected) - index)
             width = min(240, max(60, share - len(line) - 4), remaining - len(line) - 4)
             if width >= 4:
-                line += " | " + shorten(_one_line(content), width=width, placeholder="...")
+                line += " | " + shorten(body, width=width, placeholder="...")
         if len(line) + 1 > remaining:
             omitted = True
             continue
@@ -281,7 +286,7 @@ def recall_context(
                         scope_key=scope_key,
                         diary=diary,
                         agent_id=agent if diary else None,
-                        project_id=effective_project if diary else None,
+                        project_id=effective_project,
                         limit=limit,
                         **recall_kwargs,
                     )

@@ -12,8 +12,9 @@ Always show the person the dry run before the real one. Do not start a server fo
 
 ## One project to a team server
 
-Anyone who can sign in to the team server can do this. Their copies are saved under their own
-account, and the local data is not changed.
+The person needs contributor rights in the team's project, and maintainer rights to use `--undo`.
+The local data is not changed. Every copy is saved under the account that runs this, whoever wrote
+the original, so if several people share the source server, each should move their own work.
 
 ```bash
 sibyl auth login https://sibyl.example.com --context team     # they approve this in a browser
@@ -24,16 +25,19 @@ sibyl migrate to-team --target-context team --project project_<id>
 
 - It moves memories shared with the project, then tasks, epics, decisions and other authored
   entities with their links. `--no-graph` moves only the memories.
-- Private entities move and stay private to their owner. `--share-private` shows them to the whole
-  project, so ask first.
+- Private entities move too, and only the person who runs this can read the copies.
+  `--share-private` shows them to the whole project, so ask first.
+- A notice saved with `--expires` loses its end date. Mark it stale before you start.
 - Run the same command again to finish an interrupted run. Its progress file is under
   `~/.sibyl/migrations`; never delete it to get past an error.
 - `--undo` removes what the migration created and nobody has changed since. Try it with `--dry-run`.
-- Creation dates become today. The originals are kept in each item's metadata.
-- Upgrade the team server first. It needs a working embedding key, or new items cannot be searched.
+- Creation dates become today. The originals are kept with each item.
+- Upgrade the team server first. It needs a working embedding key, or new items are found only by
+  their exact words.
 
-Afterwards, run `sibyl -C team context "<topic they know>"` a few times and let them judge the
-results.
+Afterwards, run `sibyl -C team context "<topic they know>" --project <new-project-id>` a few times
+and let them judge the results. The directory stays linked to the old project until they run
+`sibyl project link <new-project-id>` with the team context in use.
 
 ## Several servers into one
 
@@ -54,5 +58,6 @@ sibyld migrate consolidate \
   `--target-compose-dir`, `--target-service` and `--target-container` change that.
 - Exporting from a development server needs the same `SIBYL_SURREAL_URL`, username and password that
   server runs with. Without them the export reads an empty in-memory database.
-- Check the result on the target with `sibyld migrate verify <archive> --org-id <target-org-id>`.
+- Check the result on the target with `sibyld migrate verify <archive> --org-id <target-org-id>`. It
+  compares the graph only, so also look up a few raw memories with `sibyl context "<words>" --raw`.
 - Take a backup of the target first. Never pass a password on the command line.

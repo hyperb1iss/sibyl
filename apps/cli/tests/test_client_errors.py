@@ -1116,6 +1116,10 @@ async def test_a_supersede_waits_for_an_earlier_queued_write_to_its_replacement(
         (lambda client: client.post_net_message(channel="@ada", body="hi"), True),
         (lambda client: client.create_entity(name="n", content="c", entity_type="note"), True),
         (lambda client: client.link_graph(dry_run=True), False),
+        (lambda client: client.reflect(content="notes"), False),
+        (lambda client: client.reflect(content="notes", persist=True), True),
+        (lambda client: client.synthesis_draft(goal="keys"), False),
+        (lambda client: client.synthesis_draft(goal="keys", remember=True), True),
         (lambda client: client.context_pack(goal="keys"), False),
     ],
 )

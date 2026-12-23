@@ -50,6 +50,7 @@ _DETAIL_FIELDS = (
     ("Scope", "memory_scope"),
     ("Basis", "basis"),
     ("State", "lifecycle_state"),
+    ("Revision", "raw_revision"),
     ("Expires", "expires_at"),
     ("Superseded by", "superseded_by_raw_memory_id"),
     ("Distilled from", "raw_source_ids"),
@@ -119,13 +120,23 @@ def print_raw_memory(memory: dict[str, object], *, preview: bool = False) -> Non
     metadata = cast("dict[str, object]", memory.get("metadata") or {})
     content = str(memory.get("raw_content") or "")
     if memory.get("content_redacted"):
-        content = "Hidden from you by its scope."
+        visibility = cast("dict[str, object]", memory.get("visibility") or {})
+        content = (
+            "Redacted or deleted."
+            if visibility.get("content_visible")
+            else "Hidden from you by its scope."
+        )
     print_entity_details(
         {
             **memory,
             "name": memory.get("title"),
             "content": format_memory_preview(content) if preview else content,
-            "metadata": {**metadata, **memory, "lifecycle_state": lifecycle.get("state")},
+            "metadata": {
+                **metadata,
+                **memory,
+                "lifecycle_state": lifecycle.get("state"),
+                "raw_revision": memory.get("revision"),
+            },
         }
     )
 
@@ -216,11 +227,11 @@ def _raw_delete_hint(raw_id: str) -> str:
 
 
 async def _is_raw_memory(client: object, raw_id: str) -> bool:
-    inspect = getattr(client, "memory_inspect", None)
-    if inspect is None:
+    blame = getattr(client, "memory_blame", None)
+    if blame is None:
         return False
     try:
-        await inspect(raw_id)
+        await blame(raw_id)
     except SibylClientError:
         return False
     return True

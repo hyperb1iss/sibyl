@@ -489,10 +489,11 @@ def test_a_text_search_for_tasks_stays_inside_the_search_limit(
     client = mock_get_client.return_value
     client.search = AsyncMock(return_value={"results": []})
 
-    result = CliRunner().invoke(task.app, ["list", "-q", "pool", "--limit", "200"])
+    result = CliRunner().invoke(task.app, ["list", "-q", "pool", "--limit", "200", "--page", "2"])
 
     assert result.exit_code == 0, result.output
-    assert client.search.await_args.kwargs["limit"] == 50
+    asked = client.search.await_args.kwargs
+    assert (asked["limit"], asked["offset"]) == (50, 50), "the second page starts after the first"
 
 
 @patch("sibyl_cli.task.get_client")

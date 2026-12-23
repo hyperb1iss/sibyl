@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 import typer
 from typer.testing import CliRunner
@@ -839,3 +840,32 @@ def test_device_login_stops_waiting_at_the_timeout(
         )
 
     assert clock[0] == 100 + timeout
+
+
+def test_the_browser_login_only_gets_the_time_the_device_login_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
+
+    def drop_out(**_kwargs: object) -> dict[str, str]:
+        clock[0] += 40
+        raise httpx.ReadTimeout("the server went away")
+
+    browser = MagicMock(side_effect=auth._OAuthLoginError("denied"))
+    monkeypatch.setattr(auth, "_login_via_device_flow", drop_out)
+    monkeypatch.setattr(auth, "_login_via_oauth", browser)
+
+    with pytest.raises(typer.Exit):
+        auth._login_auto(
+            api_url="http://testserver/api",
+            email=None,
+            password=None,
+            break_glass_reason=None,
+            no_browser=True,
+            timeout_seconds=60,
+            insecure=False,
+            credential_scope_name=None,
+        )
+
+    assert browser.call_args.kwargs["timeout_seconds"] == 20
