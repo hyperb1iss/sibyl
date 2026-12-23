@@ -216,6 +216,12 @@ describe('presence', () => {
     expect(listeners(null)).toEqual(['Ada (Claude Code)', 'Grace (herald)', 'Grace (Codex)']);
   });
 
+  it('counts one agent once, whichever label its client sends', () => {
+    const [ada] = presence.watching.filter(watcher => watcher.agent === 'claude-code');
+    const both = { ...presence, watching: [ada, { ...ada, agent: 'claude', session: 's9' }] };
+    expect(presenceFor(both, null).listening.map(listenerLabel)).toEqual(['Ada (Claude Code)']);
+  });
+
   it('lists recent posters for the channel asked about', () => {
     expect(presenceFor(presence, '#reviews').recent.map(listenerLabel)).toEqual(['Grace (Codex)']);
     expect(presenceFor(presence, '#deploys').recent).toEqual([]);

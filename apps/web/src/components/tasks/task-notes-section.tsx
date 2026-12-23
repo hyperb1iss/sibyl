@@ -6,6 +6,7 @@ import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Markdown } from '@/components/ui/markdown';
+import { agentName } from '@/lib/agent-name';
 import { useMe } from '@/lib/hooks/auth';
 import { useAddTaskNote, useTaskNotes } from '@/lib/hooks/work-items';
 import { NamedAvatar } from './named-avatar';
@@ -82,7 +83,8 @@ export function TaskNotesSection({ taskId }: { taskId: string }) {
         <ul className="mt-1 flex flex-col gap-1">
           {notes.map(note => {
             const agent = note.author_type === 'agent';
-            const name = note.author_name || (agent ? 'An agent' : 'Someone');
+            const author = note.author_name;
+            const name = agent ? (author ? agentName(author) : 'An agent') : author || 'Someone';
             return (
               <li key={note.id} className="flex gap-4 bg-sc-bg-elevated px-5 py-4">
                 <NamedAvatar name={name} />

@@ -33,11 +33,13 @@ const GROUPS: NavGroup[] = [
   },
 ];
 
+const AI_MODELS = '/settings/admin/ai';
+
 const ADMIN_GROUP: NavGroup = {
   id: 'server',
   label: 'This server',
   items: [
-    { label: 'AI models', href: '/settings/admin/ai' },
+    { label: 'AI models', href: AI_MODELS },
     { label: 'audit log', href: '/settings/admin/audit' },
     { label: 'backups', href: '/settings/admin/backups' },
     { label: 'system', href: '/settings/admin/system' },
@@ -50,7 +52,11 @@ export function SettingsNav() {
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
   const isAdmin = me?.org_role === 'owner' || me?.org_role === 'admin';
-  const groups = isAdmin ? [...GROUPS, ADMIN_GROUP] : GROUPS;
+  // The keys and models are the whole server's, which an organization's owner may not run.
+  const serverItems = ADMIN_GROUP.items.filter(
+    item => item.href !== AI_MODELS || me?.user.is_admin === true
+  );
+  const groups = isAdmin ? [...GROUPS, { ...ADMIN_GROUP, items: serverItems }] : GROUPS;
 
   return (
     <nav aria-label="Settings">

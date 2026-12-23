@@ -369,7 +369,7 @@ export function presenceFor(
   channel: string | null
 ): ChannelPresence {
   const who = (row: { user_id: string; agent: string | null }) =>
-    `${row.user_id}\u0000${row.agent ?? ''}`;
+    `${row.user_id}\u0000${agentName(row.agent ?? '')}`;
   return {
     listening: latestPer(
       presence.watching.filter(

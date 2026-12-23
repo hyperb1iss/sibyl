@@ -50,7 +50,7 @@ machine.
 
 Drag a card to change its status. Agents move the same cards with `sibyl task start` and
 `sibyl task complete`, so the board shows their work as it happens. Open a card for its description,
-its history and what was learned.
+its notes and what was learned.
 
 ![The task board, with a column for each status](/screenshots/web-tasks.png)
 
@@ -144,7 +144,8 @@ The rest is for owners and admins:
 
 - **[API keys](../api/auth-api-keys.md)**, under **security**, to create one
 - **data** to download the organization's graph as a file, or restore one
-- **AI models** for model and embedding keys, and which model does what
+- **AI models** for model and embedding keys, and which model does what. They belong to the whole
+  server, so only a server administrator sees this one
 - **[audit log](../admin/audit-log.md)** for sign-ins and access
 - **[backups](../admin/backup-restore.md)** for scheduled backups
 - **system** for the health of the server
