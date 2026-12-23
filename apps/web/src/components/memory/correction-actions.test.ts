@@ -52,8 +52,12 @@ describe('previewSentences', () => {
 
   it('says what a restore gives back', () => {
     expect(
-      previewSentences({ ...preview, recall_impact: { excluded_from_recall: false } })
-    ).toEqual(['Agents can recall it again.']);
+      previewSentences({
+        ...preview,
+        recall_impact: { excluded_from_recall: false },
+        affected_derived_ids: ['raw-1', 'pattern_1'],
+      })
+    ).toEqual(['Agents can recall it again.', 'So can the one thing made from it.']);
   });
 
   it('explains a refusal, and never repeats a code it does not know', () => {

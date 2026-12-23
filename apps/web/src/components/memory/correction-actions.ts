@@ -77,7 +77,7 @@ export function previewSentences(preview: MemoryCorrectionResponse, copied = fal
       ? 'Agents can recall it again.'
       : 'Agents stop recalling it, and it stays out of anything written from memory.',
     alsoTouched > 0
-      ? `So ${alsoTouched === 1 ? 'does the one thing' : `do the ${alsoTouched.toLocaleString('en-US')} things`} made from it.`
+      ? `So ${comesBack ? 'can' : alsoTouched === 1 ? 'does' : 'do'} the ${alsoTouched === 1 ? 'one thing' : `${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
     copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
     comesBack ? '' : preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
