@@ -55,7 +55,7 @@ PIN_PATHSPECS = (
 )
 
 # The literal pins the scan finds today; fewer means a pin moved out of its reach.
-KNOWN_IMAGE_LITERALS = 20
+KNOWN_IMAGE_LITERALS = 19
 # The chart starts two SurrealDB servers: the deployment's and the restore drill's.
 CHART_SURREAL_SERVERS = 2
 # The role reads the major with three regex_replace steps.
