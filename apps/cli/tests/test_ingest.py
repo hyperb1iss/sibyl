@@ -231,3 +231,12 @@ def test_ingest_rejects_symlink_source(
     assert result.exit_code == 1
     assert "cannot be a symlink" in result.output
     mock_get_client.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["claude-code", "codex"])
+def test_a_transcript_import_has_no_scope_to_choose(command: str, tmp_path: Path) -> None:
+    """The server takes transcripts as private memories only."""
+    result = CliRunner().invoke(app, ["ingest", command, str(tmp_path), "--scope", "project"])
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output

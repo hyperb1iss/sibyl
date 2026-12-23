@@ -28,6 +28,7 @@ from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import error, info, notice, run_async, success, warn
 from sibyl_cli.memory_display import raw_memory_lookup_value
+from sibyl_cli.project_refs import list_accessible_projects
 from sibyl_core.backends.surreal.url_schemes import (
     redact_surreal_url,
     safe_error_detail,
@@ -1084,9 +1085,8 @@ async def _resolve_target_project(client: Any, wanted: str) -> dict[str, Any] | 
             entity = None
         if entity and str(entity.get("id", "")).lower() == wanted.lower():
             return entity
-    response = await client.explore(mode="list", types=["project"], limit=200)
     lowered = wanted.lower()
-    entities = response.get("entities", [])
+    entities = await list_accessible_projects(client)
     for project in entities:
         if str(project.get("id", "")).lower() == lowered:
             return project

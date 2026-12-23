@@ -53,7 +53,8 @@ from sibyl_core.version_contract import (
 )
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
-FIRST_TRY = 'sibyl context "what\'s in flight"'
+# Setup can run anywhere, so this must not need a linked directory.
+FIRST_TRY = 'sibyl context "what\'s in flight" --all'
 HOOK_PURPOSE = "a Claude Code SessionStart hook that loads your active tasks and recent memory"
 
 

@@ -481,6 +481,29 @@ def test_an_epic_prefix_is_resolved_before_a_write(mock_get_client: MagicMock) -
     assert client.update_task.await_args.kwargs["epic_id"] == epic_id
 
 
+@patch("sibyl_cli.task.get_client")
+def test_short_dependency_ids_are_resolved_before_a_write(mock_get_client: MagicMock) -> None:
+    """`task list` prints short IDs, and the server only knows whole ones."""
+    task_id, full = "13364346-8475-4664-8b52-eb963af2fda7", "task_123456789abc"
+    other = "6f1d2c3b-8475-4664-8b52-eb963af2fda7"
+    client = mock_get_client.return_value
+    client.resolve_id_prefix = AsyncMock(return_value={"matches": [{"id": full}]})
+    client.create_task = AsyncMock(return_value={"success": True, "id": task_id})
+    client.update_task = AsyncMock(return_value={"success": True, "data": {}})
+
+    created = CliRunner().invoke(
+        task.app, ["create", "--title", "T", "-p", "p", "--depends-on", f"task_1234, {other}"]
+    )
+    updated = CliRunner().invoke(
+        task.app, ["update", task_id, "--add-dep", "task_1234", "--remove-dep", other]
+    )
+
+    assert (created.exit_code, updated.exit_code) == (0, 0), created.output + updated.output
+    assert client.create_task.await_args.kwargs["depends_on"] == [full, other]
+    assert client.update_task.await_args.kwargs["add_depends_on"] == [full]
+    assert client.update_task.await_args.kwargs["remove_depends_on"] == [other]
+
+
 @patch("sibyl_cli.task.resolve_project_from_cwd", return_value=None)
 @patch("sibyl_cli.task.get_client")
 def test_a_text_search_for_tasks_stays_inside_the_search_limit(

@@ -903,3 +903,14 @@ def test_a_refused_undo_stops_before_moving_the_routes_keys(
     assert "maintainer" in result.output
     graph_undo.assert_not_awaited()
     assert not list(ledger_dir.glob("*.epoch.json"))
+
+
+async def test_a_target_project_is_found_by_name_on_any_page() -> None:
+    pages = [
+        {"entities": [{"id": "project_1", "name": "One"}], "next_offset": 100},
+        {"entities": [{"id": "project_2", "name": "Two"}]},
+    ]
+    client = AsyncMock()
+    client.explore = AsyncMock(side_effect=pages)
+
+    assert await migrate._resolve_target_project(client, "two") == pages[1]["entities"][0]

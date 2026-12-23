@@ -39,7 +39,6 @@ def test_custom_loopback_ports(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncMock:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SIBYL_QUIET", "1")
     client = SibylClient(base_url="https://example.test/api", auth_token="test")
     request = AsyncMock(return_value=BRIEF)
     monkeypatch.setattr(client, "_request", request)
@@ -288,7 +287,6 @@ def test_wait_advances_only_its_own_cursor(api: AsyncMock) -> None:
 
 def test_wait_cancels_stalled_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SIBYL_QUIET", "1")
     client = SibylClient(base_url="https://example.test/api", auth_token="test")
     monkeypatch.setattr(continuity, "get_client", lambda: client)
     refresh = AsyncMock(return_value=(True, None))

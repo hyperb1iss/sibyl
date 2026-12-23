@@ -41,7 +41,6 @@ SECOND = {**BRIEF, "subject": "org/app#11", "reasons": [REVIEW, STAGING]}
 @pytest.fixture
 def api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncMock:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SIBYL_QUIET", "1")
     client = SibylClient(base_url="https://example.test/api", auth_token="test")
     request = AsyncMock(
         side_effect=[

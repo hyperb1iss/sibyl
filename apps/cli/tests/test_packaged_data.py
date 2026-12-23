@@ -203,7 +203,8 @@ def _published_docs() -> list[Path]:
         *(REPO_ROOT / "docs").rglob("*.md"),
         *(REPO_ROOT / name for name in ("README.md", "apps/cli/README.md", "hooks/README.md")),
     ]
-    skipped = {"architecture", "research", "testing", "_archive", "node_modules"}
+    # .vitepress holds the built site's copies, which a build deletes and rewrites.
+    skipped = {"architecture", "research", "testing", "_archive", "node_modules", ".vitepress"}
     return [path for path in paths if not skipped & set(path.relative_to(REPO_ROOT).parts)]
 
 
