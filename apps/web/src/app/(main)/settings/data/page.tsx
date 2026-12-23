@@ -56,7 +56,9 @@ export default function DataSettingsPage() {
     reader.onload = () => {
       try {
         const data = JSON.parse(reader.result as string) as BackupData;
-        if (!data.version || !data.entities || !data.relationships) throw new Error();
+        const { version, entities, relationships, entity_count, relationship_count } = data;
+        if (!version || !entities || !relationships) throw new Error();
+        if (!Number.isInteger(entity_count + relationship_count)) throw new Error();
         restore.reset();
         setFile({ name: picked.name, data });
       } catch {

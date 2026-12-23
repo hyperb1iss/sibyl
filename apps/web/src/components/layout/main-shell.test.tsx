@@ -96,6 +96,28 @@ describe('MainShell', () => {
     expect(Boolean(landmark('Breadcrumb'))).toBe(trail);
   });
 
+  it('opens each page at its top, and stays put within one', () => {
+    navigation.pathname = '/tasks';
+    const shell = (content: string) => (
+      <MobileNavProvider>
+        <MainShell>
+          <div>{content}</div>
+        </MainShell>
+      </MobileNavProvider>
+    );
+    const { rerender } = render(shell('Tasks'));
+    const scroller = screen.getByRole('main').parentElement as HTMLElement;
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+
+    rerender(shell('Tasks, one more'));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    navigation.pathname = '/projects';
+    rerender(shell('Projects'));
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0 });
+  });
+
   it('shows a project-load failure without rendering the unscoped page', () => {
     hooks.useProjectContext.mockReturnValue({
       selectedProjects: [],

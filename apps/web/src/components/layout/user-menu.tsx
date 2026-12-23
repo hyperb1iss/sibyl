@@ -17,7 +17,14 @@ import { authApi } from '@/lib/api/auth';
 import { APP_CONFIG } from '@/lib/constants/app';
 import { useMe, useOrgs, useSwitchOrg } from '@/lib/hooks/auth';
 
-export function UserMenu({ collapsed = false }: { collapsed?: boolean }) {
+export function UserMenu({
+  collapsed = false,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  /** Called when a choice leads away, so a menu lying over the page can close. */
+  onNavigate?: () => void;
+}) {
   const router = useRouter();
   const { data: me, isLoading: meLoading } = useMe();
   const { data: orgsData } = useOrgs();
@@ -41,9 +48,10 @@ export function UserMenu({ collapsed = false }: { collapsed?: boolean }) {
   const handleSwitchOrg = useCallback(
     async (slug: string) => {
       await switchOrg.mutateAsync(slug);
+      onNavigate?.();
       router.refresh();
     },
-    [switchOrg, router]
+    [switchOrg, router, onNavigate]
   );
 
   const row = `flex min-h-14 w-full items-center gap-3 -outline-offset-3 ${collapsed ? 'justify-center' : 'px-5.5'}`;
@@ -87,7 +95,12 @@ export function UserMenu({ collapsed = false }: { collapsed?: boolean }) {
 
       <DropdownMenuContent side="top" align="start" className="w-64">
         {user.email && <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>}
-        <DropdownMenuItem onSelect={() => router.push('/settings/profile')}>
+        <DropdownMenuItem
+          onSelect={() => {
+            onNavigate?.();
+            router.push('/settings/profile');
+          }}
+        >
           Your profile
         </DropdownMenuItem>
 

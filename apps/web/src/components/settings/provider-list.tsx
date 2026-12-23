@@ -89,6 +89,7 @@ function ProviderRow({
           <h3 className="text-xl font-semibold font-wide">{PROVIDER_NAMES[provider]}</h3>
           <p className="text-sc-fg-muted wrap-anywhere">
             {describeUse(use)}
+            {setting?.masked && <> Its key is {setting.masked}.</>}
             {provider === 'bedrock' && ' Signs in with the AWS credentials on the server.'}
             {setting?.locked_by_env && setting.env_var && (
               <>

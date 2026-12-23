@@ -150,7 +150,11 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
   const liveEnabled = debouncedQuery.length >= LIVE_QUERY_MIN_CHARS;
   const projects = searchParams.get('projects');
 
-  const { data: liveData, isFetching: liveFetching } = useSearch(
+  const {
+    data: liveData,
+    isFetching: liveFetching,
+    isError: liveFailed,
+  } = useSearch(
     {
       query: debouncedQuery,
       limit: LIVE_FETCH_LIMIT,
@@ -209,6 +213,8 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       id: `nav-${item.href}`,
       group: 'navigation',
       label: `go to ${item.name.toLowerCase()}`,
+      // The names these pages have in the address, and had in older versions.
+      keywords: item.href === '/' ? 'dashboard' : item.href,
       run: () => navigate(withProjectsContext(item.href, projects)),
     }));
 
@@ -389,7 +395,9 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
         >
           {liveFetching
             ? 'Looking through everything saved.'
-            : `Nothing saved about "${debouncedQuery}" yet.`}
+            : liveFailed
+              ? "Search isn't working right now."
+              : `Nothing saved about "${debouncedQuery}" yet.`}
         </p>
       )}
     </>

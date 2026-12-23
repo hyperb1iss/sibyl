@@ -313,6 +313,17 @@ export function SearchFilters({
   );
 }
 
+// For when what is saved could not be counted.
+const USUAL_KINDS = [
+  'decision',
+  'error_pattern',
+  'pattern',
+  'rule',
+  'procedure',
+  'task',
+  'project',
+];
+
 function KindFilters({
   params,
   kindCounts,
@@ -321,14 +332,10 @@ function KindFilters({
   const picked = params.getAll('types');
   const status = params.get('status') ?? '';
   const since = params.get('since') ?? '';
-  const kinds = [
-    ...new Set([
-      ...Object.keys(kindCounts)
-        .filter(type => type !== 'document' && (kindCounts[type] ?? 0) > 0)
-        .sort((a, b) => (kindCounts[b] ?? 0) - (kindCounts[a] ?? 0)),
-      ...picked,
-    ]),
-  ];
+  const counted = Object.keys(kindCounts)
+    .filter(type => type !== 'document' && (kindCounts[type] ?? 0) > 0)
+    .sort((a, b) => (kindCounts[b] ?? 0) - (kindCounts[a] ?? 0));
+  const kinds = [...new Set([...(counted.length > 0 ? counted : USUAL_KINDS), ...picked])];
 
   const toggleKind = (type: string) => {
     const types = picked.includes(type) ? picked.filter(kind => kind !== type) : [...picked, type];

@@ -89,7 +89,7 @@ function SidebarContent({ collapsed = false, onNavClick, onToggleCollapse }: Sid
         >
           {SETTINGS_AREA.name}
         </NavLink>
-        <UserMenu collapsed={collapsed} />
+        <UserMenu collapsed={collapsed} onNavigate={onNavClick} />
       </div>
     </>
   );

@@ -127,6 +127,9 @@
 }
 
 @theme {
+  /* The bar that stays at the top of every page. What sticks or scrolls sits below it. */
+  --spacing-header: 5.75rem;
+
   /* Solid blocks. The same in both themes. */
   --color-fill-magenta: #e135ff;
   --color-fill-magenta-bright: #ee7bff; /* hover */

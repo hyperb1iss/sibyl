@@ -118,7 +118,7 @@ export function NetView({
       ) : (
         <div className="flex items-start gap-1">
           <div
-            className={`min-w-0 flex-[1_1_0] lg:sticky lg:top-23 lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto ${
+            className={`min-w-0 flex-[1_1_0] lg:sticky lg:top-header lg:block lg:max-h-[calc(100dvh-var(--spacing-header))] lg:overflow-y-auto ${
               picked ? 'hidden' : ''
             }`}
           >

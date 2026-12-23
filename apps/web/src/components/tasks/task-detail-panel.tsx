@@ -201,7 +201,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
             </div>
           )}
         </div>
-        <div className="min-w-0 lg:sticky lg:top-0 lg:flex-[1_1_0]">
+        <div className="min-w-0 lg:sticky lg:top-header lg:flex-[1_1_0]">
           <TaskFacts
             task={task}
             projects={projects}

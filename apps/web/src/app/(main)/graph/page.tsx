@@ -72,7 +72,7 @@ function GraphPageContent() {
 
   const total = graph.data?.total_nodes ?? 0;
   const isEmpty = !graph.isLoading && graph.graphData.nodes.length === 0;
-  const isFiltered = graph.focusProjects;
+  const isFiltered = graph.focusProjects || graph.selectedTypes.length > 0;
 
   return (
     <div ref={containerRef} className={`${GRAPH_PAGE} ${isFullscreen ? 'bg-sc-bg-dark p-6' : ''}`}>
@@ -92,7 +92,8 @@ function GraphPageContent() {
                   areas: graph.areas.length,
                   searchTerm: graph.searchTerm,
                   types: graph.selectedTypes,
-                  matches: graph.graphData.matchCount,
+                  matches: graph.matchCount,
+                  isSample: graph.isSample,
                 })}
         </h1>
       )}

@@ -13,6 +13,7 @@ import { LimitsDialog } from '@/components/sources/limits-dialog';
 import { deleteWarning } from '@/components/sources/source-row';
 import {
   isFolder,
+  pagePath,
   pagesIn,
   readAction,
   SOURCE_STATES,
@@ -21,6 +22,7 @@ import {
 } from '@/components/sources/source-words';
 import { SourceDetailSkeleton } from '@/components/sources/sources-skeleton';
 import { useSourceActions } from '@/components/sources/use-source-actions';
+import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/empty-state';
 import { ExternalLink } from '@/components/ui/icons';
@@ -37,7 +39,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   const router = useRouter();
   const [limit, setLimit] = useState(PAGES_AT_A_TIME);
   const { data: source, error } = useSource(id);
-  const { data: pageList, isFetching } = useSourcePages(id, { limit });
+  const { data: pageList, isFetching, error: pagesError, refetch } = useSourcePages(id, { limit });
   const progress = useAllCrawlProgress().get(id);
   const actions = useSourceActions();
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -46,7 +48,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   useSetBreadcrumb([
     { label: ROUTE_CONFIG[''].label, href: '/' },
     { label: ROUTE_CONFIG.sources.label, href: '/sources' },
-    { label: source?.name || 'Loading…' },
+    { label: source?.name || 'Loading…', isName: Boolean(source?.name) },
   ]);
 
   if (error) {
@@ -65,7 +67,8 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   if (!source) return <SourceDetailSkeleton label="Loading the source" />;
 
   const folder = isFolder(source.source_type);
-  const state = sourceState(source.crawl_status, actions.started.has(id));
+  const noun = folder ? 'files' : 'pages';
+  const state = sourceState(source.crawl_status, source.document_count, actions.started.has(id));
   const { label, fill } = SOURCE_STATES[state];
   const pages = pageList?.pages ?? [];
   const total = pageList?.total ?? source.document_count;
@@ -138,9 +141,16 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
 
       <section aria-labelledby="pages-heading" className="mt-9">
         <h2 id="pages-heading" className="mb-4 text-title">
-          {total > 0 ? pagesIn(total, folder) : `no ${folder ? 'files' : 'pages'} yet`}
+          {total > 0 ? pagesIn(total, folder) : pagesError ? noun : `no ${noun} yet`}
         </h2>
-        {!pageList ? (
+        {pagesError && !pageList ? (
+          <div className="flex flex-col items-start gap-4 bg-sc-bg-elevated px-5.5 py-8">
+            <p className="text-lg">The list didn't load. {failureReason(pagesError)}</p>
+            <Button variant="secondary" onClick={() => refetch()} loading={isFetching}>
+              try again
+            </Button>
+          </div>
+        ) : !pageList ? (
           <div
             role="status"
             aria-label="Loading pages"
@@ -169,7 +179,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
                         {page.title}
                       </Link>
                     </h3>
-                    <p className="truncate text-sc-fg-muted">{pathOf(page.url)}</p>
+                    <p className="truncate text-sc-fg-muted">{pagePath(page.url)}</p>
                   </div>
                   <p className="flex-[1_1_9rem] text-sc-fg-muted">
                     {page.word_count.toLocaleString('en-US')} words
@@ -251,10 +261,4 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
       />
     </div>
   );
-}
-
-function pathOf(url: string): string {
-  if (!URL.canParse(url)) return url;
-  const { pathname, search } = new URL(url);
-  return decodeURI(pathname) + search;
 }

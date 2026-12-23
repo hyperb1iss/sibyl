@@ -183,10 +183,10 @@ describe('AIModelsPage', () => {
     expect(screen.queryByRole('button', { name: /the OpenAI key/ })).not.toBeInTheDocument();
   });
 
-  it('never shows any part of a key', () => {
+  it('shows just enough of a key to tell which one it is', () => {
     render(<AIModelsPage />);
 
-    expect(screen.queryByText(/7890/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Its key is sk-\.\.\.7890\./)).toBeInTheDocument();
   });
 
   it('leads with the provider that still needs a key', () => {

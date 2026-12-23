@@ -98,8 +98,9 @@ export default function AIModelsPage() {
   const hasKeys = statuses.some(({ state }) => state === 'ready' || state === 'broken');
 
   const checkKeys = async () => {
-    const { data } = await validation.refetch();
-    if (!data) {
+    const { data, isError } = await validation.refetch();
+    // A failed check still hands back what the last good one found.
+    if (!data || isError) {
       toast.error("Couldn't check the keys");
       return;
     }

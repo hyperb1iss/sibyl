@@ -102,7 +102,7 @@ export default function DocumentPage({ params }: DocumentPageProps) {
         </div>
       </article>
 
-      <aside className="flex flex-col gap-10 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-9rem)] lg:self-start lg:overflow-y-auto">
+      <aside className="flex flex-col gap-10 lg:sticky lg:top-header lg:max-h-[calc(100dvh-9rem)] lg:self-start lg:overflow-y-auto">
         {connected.length > 0 && (
           <section aria-labelledby="memories-heading">
             <h2 id="memories-heading" className="mb-3 text-xl">

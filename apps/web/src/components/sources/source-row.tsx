@@ -49,8 +49,8 @@ export function SourceRow({
   const [confirming, setConfirming] = useState(false);
   const { metadata, name } = source;
   const folder = isFolder(metadata.source_type);
-  const state = sourceState(metadata.crawl_status, started);
   const pages = metadata.document_count ?? 0;
+  const state = sourceState(metadata.crawl_status, pages, started);
   const { label, fill } = SOURCE_STATES[state];
   const noun = folder ? 'files' : 'pages';
   const action = readAction(pages, folder, state);

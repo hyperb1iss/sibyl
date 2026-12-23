@@ -115,11 +115,29 @@ export function useGraphPageState() {
     return Array.from(ids);
   }, [focusProjects, selectedProjects, includeShared, sharedProjectId]);
 
+  const mapParams = {
+    max_nodes: GRAPH_DEFAULTS.SEMANTIC_MAX_NODES,
+    max_edges: GRAPH_DEFAULTS.MAX_EDGES,
+    projects: projectFilter,
+    resolution: 'detail',
+  } as const;
+  const wholeQuery = useHierarchicalGraph(mapParams);
+  const whole = wholeQuery.isPlaceholderData ? undefined : wholeQuery.data;
+  // A big graph arrives as a sample. The rest of a kind is not in it, so
+  // picking kinds asks for those, where a complete map only lights them up.
+  const isSample = whole ? whole.total_nodes > whole.nodes.length : false;
+  const asksForKinds = isSample && selectedTypes.length > 0;
+  const kindsQuery = useHierarchicalGraph(
+    { ...mapParams, types: selectedTypes },
+    { enabled: asksForKinds }
+  );
+  const query = asksForKinds ? kindsQuery : wholeQuery;
+
   const projectKey = projectFilter?.join(',') || 'all';
   // Expansion deliberately stays out of the render key: remounting the canvas
   // on every level change would throw away the layout that makes a bloom read
   // as one continuous move.
-  const graphRenderKey = projectKey;
+  const graphRenderKey = asksForKinds ? `${projectKey}:${selectedTypes.join(',')}` : projectKey;
 
   const select = useCallback((id: string | null) => {
     selectedRef.current = id;
@@ -147,12 +165,6 @@ export function useGraphPageState() {
   // cluster_id, and inside it the domain map built from the same community
   // run. Fetching the map separately let the two straddle a cache refresh
   // and describe different clusterings, which no client rule can reconcile.
-  const query = useHierarchicalGraph({
-    max_nodes: GRAPH_DEFAULTS.SEMANTIC_MAX_NODES,
-    max_edges: GRAPH_DEFAULTS.MAX_EDGES,
-    projects: projectFilter,
-    resolution: 'detail',
-  });
   // The query keeps the previous filter's payload as placeholder data while
   // the next one loads. Rendering it under the new key would lay out and pin
   // the old map, and the new one would then inherit its positions and its
@@ -394,7 +406,7 @@ export function useGraphPageState() {
 
   const kinds = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const cluster of detailData?.clusters ?? []) {
+    for (const cluster of whole?.clusters ?? []) {
       for (const [type, count] of Object.entries(cluster.type_distribution ?? {})) {
         counts.set(type, (counts.get(type) ?? 0) + count);
       }
@@ -402,7 +414,10 @@ export function useGraphPageState() {
     return [...counts]
       .map(([type, count]) => ({ type, count }))
       .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
-  }, [detailData]);
+  }, [whole]);
+  const matchCount = searchTerm.trim()
+    ? graphData.matchCount
+    : kinds.reduce((sum, { type, count }) => sum + (selectedTypes.includes(type) ? count : 0), 0);
 
   return {
     data,
@@ -424,6 +439,8 @@ export function useGraphPageState() {
     focus,
     areas,
     kinds,
+    isSample,
+    matchCount,
     searchTerm,
     selectedTypes,
     includeShared,

@@ -4,6 +4,7 @@ import type { CrawlProgressData } from '@/lib/hooks/sources';
 import {
   crawlProgress,
   currentPage,
+  pagePath,
   patternLines,
   siteAddress,
   sourcePlace,
@@ -43,9 +44,21 @@ describe('source words', () => {
 
   it('calls a source being read as soon as someone starts it', () => {
     expect(sourceState('completed')).toBe('read');
-    expect(sourceState('completed', true)).toBe('reading');
+    expect(sourceState('completed', 3, true)).toBe('reading');
     expect(sourceState('partial')).toBe('partial');
     expect(sourceState(undefined)).toBe('waiting');
+  });
+
+  it('does not call a source unread when stopping a second read left its pages', () => {
+    expect(sourceState('pending', 40)).toBe('partial');
+    expect(sourceState('pending', 0)).toBe('waiting');
+  });
+
+  it('reads page addresses, and survives ones that cannot be read', () => {
+    expect(pagePath('https://x.com/caf%C3%A9?tab=1')).toBe('/café?tab=1');
+    expect(pagePath('https://x.com/caf%E9')).toBe('/caf%E9');
+    expect(pagePath('file:///notes/50% off.md')).toBe('/notes/50% off.md'.replace(' ', '%20'));
+    expect(pagePath('notes/plan.md')).toBe('notes/plan.md');
   });
 
   it('says how a crawl is going', () => {

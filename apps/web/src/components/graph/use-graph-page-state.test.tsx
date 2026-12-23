@@ -290,4 +290,47 @@ describe('useGraphPageState', () => {
     act(() => result.current.revealNextMatch());
     expect(result.current.selectedNodeId).toBe('node-a');
   });
+
+  it('asks the server for a kind when the map holds only part of the graph', () => {
+    const sample = {
+      ...withOverview,
+      total_nodes: 3000,
+      clusters: [{ ...response.clusters[0], type_distribution: { task: 240, decision: 2760 } }],
+    };
+    const tasks = { ...sample, total_nodes: 240 };
+    mocks.useHierarchicalGraph.mockImplementation(params => ({
+      data: params.types?.length ? tasks : sample,
+      isLoading: false,
+      error: null,
+    }));
+    const { result } = renderHook(() => useGraphPageState());
+    const wholeKey = result.current.graphRenderKey;
+
+    act(() => result.current.setSelectedTypes(['task']));
+
+    expect(mocks.useHierarchicalGraph).toHaveBeenLastCalledWith(
+      expect.objectContaining({ types: ['task'] }),
+      { enabled: true }
+    );
+    expect(result.current.data).toBe(tasks);
+    expect(result.current.graphRenderKey).not.toBe(wholeKey);
+    expect(result.current.matchCount).toBe(240);
+    expect(result.current.kinds).toEqual([
+      { type: 'decision', count: 2760 },
+      { type: 'task', count: 240 },
+    ]);
+  });
+
+  it('lights a kind up in place when the whole graph is on the map', () => {
+    const { result } = renderHook(() => useGraphPageState());
+    const wholeKey = result.current.graphRenderKey;
+
+    act(() => result.current.setSelectedTypes(['task']));
+
+    expect(mocks.useHierarchicalGraph).toHaveBeenLastCalledWith(expect.anything(), {
+      enabled: false,
+    });
+    expect(result.current.graphRenderKey).toBe(wholeKey);
+    expect(result.current.matchCount).toBe(1);
+  });
 });

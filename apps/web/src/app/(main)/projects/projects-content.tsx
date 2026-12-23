@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { CreateProjectDialog } from '@/components/projects/create-project-dialog';
 import { ProjectArticle } from '@/components/projects/project-article';
 import { ProjectList } from '@/components/projects/project-list';
@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select';
 import type { ProjectSummariesResponse, TaskListResponse } from '@/lib/api';
 import { useProjectSummaries, useProjects } from '@/lib/hooks';
+import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useClientPrefs } from '@/lib/storage';
 
 interface ProjectsPrefs {
@@ -61,17 +62,7 @@ export function ProjectsContent({
   );
   const selected = pickedId ? items.find(item => item.project.id === pickedId) : listed[0];
 
-  const pageRef = useRef<HTMLDivElement>(null);
-  const lastPicked = useRef(pickedId);
-  // Opening a project starts at its top. Where the list and the project take
-  // turns on screen, going back returns to the row it was opened from.
-  useEffect(() => {
-    if (lastPicked.current === pickedId) return;
-    const from = lastPicked.current;
-    lastPicked.current = pickedId;
-    if (pickedId) pageRef.current?.scrollIntoView?.();
-    else document.getElementById(`project-${from}`)?.scrollIntoView?.({ block: 'center' });
-  }, [pickedId]);
+  const topRef = useFollowPick(pickedId, 'project-');
 
   const hrefFor = (id: string | null) => {
     const params = new URLSearchParams(searchParams);
@@ -141,10 +132,10 @@ export function ProjectsContent({
         </div>
       </header>
 
-      <div ref={pageRef} className="flex items-start gap-1">
+      <div className="flex items-start gap-1">
         <nav
           aria-label="Projects"
-          className={`min-w-0 flex-[1_1_0] flex-col gap-1 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto ${pickedId ? 'hidden lg:flex' : 'flex'}`}
+          className={`min-w-0 flex-[1_1_0] flex-col gap-1 lg:sticky lg:top-header lg:max-h-[calc(100dvh-var(--spacing-header))] lg:overflow-y-auto ${pickedId ? 'hidden lg:flex' : 'flex'}`}
         >
           <ProjectList
             items={listed}
@@ -164,6 +155,7 @@ export function ProjectsContent({
         </nav>
 
         <div className={`min-w-0 flex-[2.2_1_0] ${pickedId ? '' : 'hidden lg:block'}`}>
+          <div ref={topRef} />
           {pickedId && (
             <button
               type="button"

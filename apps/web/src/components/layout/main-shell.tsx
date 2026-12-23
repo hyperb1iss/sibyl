@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { CaptureMemoryDialog } from '@/components/dashboard';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
@@ -25,6 +26,16 @@ function MainShellContent({ children }: { children: ReactNode }) {
   // The trail is for pages that nothing else places: a top-level page names
   // itself, a tabbed one shows its siblings, and settings has its own list.
   const pathname = usePathname();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const shownPath = useRef(pathname);
+  // Next leaves the scroll alone while a new page's top is on screen, and
+  // behind the header counts as on screen. A page opens at its top, unless
+  // the link points further down it.
+  useLayoutEffect(() => {
+    if (shownPath.current === pathname) return;
+    shownPath.current = pathname;
+    if (!window.location.hash) scrollRef.current?.scrollTo?.({ top: 0 });
+  }, [pathname]);
   const segments = pathname.split('/').filter(Boolean);
   const isDetailPage = segments.length > 1 && segments[0] !== 'settings' && !tabsFor(pathname);
 
@@ -32,7 +43,8 @@ function MainShellContent({ children }: { children: ReactNode }) {
     <div className="flex h-dvh overflow-hidden">
       <Sidebar />
       <div
-        className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-sc-bg-dark px-[clamp(16px,3.4vw,48px)] pb-14"
+        ref={scrollRef}
+        className="min-w-0 flex-1 scroll-pt-header overflow-y-auto overflow-x-hidden bg-sc-bg-dark px-[clamp(16px,3.4vw,48px)] pb-14"
         style={{ scrollbarGutter: 'stable' }}
       >
         <Header />

@@ -243,6 +243,22 @@ describe('LLMSurfaceRow', () => {
     expect(screen.queryByText(/needs a key/)).not.toBeInTheDocument();
   });
 
+  it('saves the rest when the server sets one of the fields', async () => {
+    const locked = surface('crawler', 'anthropic', 'a-model-of-our-own', 'env');
+    const { user } = renderCrawler(locked);
+
+    await user.click(screen.getByRole('button', { name: 'fine tuning' }));
+    const limit = screen.getByLabelText('time limit');
+    await user.clear(limit);
+    await user.type(limit, '90');
+    await user.click(screen.getByRole('button', { name: 'save' }));
+
+    expect(updateMutateAsync).toHaveBeenCalledWith({
+      surface: 'crawler',
+      request: { provider: 'anthropic', temperature: 0, timeout_seconds: 90 },
+    });
+  });
+
   it('disables environment-locked fields', () => {
     renderCrawler(surface('crawler', 'anthropic', 'claude-haiku-4-5', 'env'));
 
@@ -257,11 +273,11 @@ describe('LLMSurfaceRow', () => {
     await user.click(await screen.findByRole('option', { name: 'Amazon Bedrock' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(updateMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        request: expect.objectContaining({ provider: 'bedrock', model: 'claude-haiku-4-5' }),
-      })
-    );
+    // The server refuses a request that names a field it owns, even unchanged.
+    expect(updateMutateAsync).toHaveBeenCalledWith({
+      surface: 'crawler',
+      request: { provider: 'bedrock', temperature: 0, timeout_seconds: 60 },
+    });
   });
 
   it("asks before saving a model Sibyl hasn't been tested with", async () => {

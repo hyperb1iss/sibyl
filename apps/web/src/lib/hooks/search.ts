@@ -46,6 +46,8 @@ export function useRAGHybridSearch(
     queryFn: () => ragApi.hybridSearch(params),
     enabled: (options?.enabled ?? true) && !!params.query,
     initialData: options?.initialData,
+    // What was found for the last words is not an answer to these.
+    placeholderData: undefined,
   });
 }
 
@@ -61,6 +63,8 @@ export function useCodeExamples(
     queryFn: () => ragApi.codeExamples(params),
     enabled: (options?.enabled ?? true) && !!params.query,
     initialData: options?.initialData,
+    // What was found for the last words is not an answer to these.
+    placeholderData: undefined,
   });
 }
 

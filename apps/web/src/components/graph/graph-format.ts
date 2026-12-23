@@ -8,6 +8,8 @@ interface GraphSummary {
   searchTerm: string;
   types: readonly string[];
   matches: number;
+  /** The map holds only part of the graph, so a search can miss what is not on it. */
+  isSample?: boolean;
 }
 
 /** What the map says first: how much is on it, or what the search came to. */
@@ -18,10 +20,11 @@ export function graphHeadline({
   searchTerm,
   types,
   matches,
+  isSample = false,
 }: GraphSummary): string {
   const term = searchTerm.trim();
   if (term) {
-    if (matches === 0) return `nothing called ${term}.`;
+    if (matches === 0) return `nothing called ${term}${isSample ? ' on this map' : ''}.`;
     return `${countOf(matches, 'thing')} called ${term}.`;
   }
   if (types.length > 0) {

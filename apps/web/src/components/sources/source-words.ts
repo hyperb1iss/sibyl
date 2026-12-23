@@ -20,8 +20,15 @@ const STATE_OF: Record<CrawlStatus, SourceState> = {
   partial: 'partial',
 };
 
-export function sourceState(status: CrawlStatus | undefined, started = false): SourceState {
-  return started ? 'reading' : STATE_OF[status ?? 'pending'];
+export function sourceState(
+  status: CrawlStatus | undefined,
+  pages = 0,
+  started = false
+): SourceState {
+  if (started) return 'reading';
+  const state = STATE_OF[status ?? 'pending'];
+  // Stopping a second read puts a source back to pending with its pages intact.
+  return state === 'waiting' && pages > 0 ? 'partial' : state;
 }
 
 export function isFolder(type: SourceType | undefined): boolean {
@@ -34,6 +41,18 @@ export function sourcePlace(url: string): string {
     .replace(/^file:\/\//, '')
     .replace(/^https?:\/\/(www\.)?/, '')
     .replace(/(.)\/$/, '$1');
+}
+
+/** Where a page is on its site, readable where the address allows it. */
+export function pagePath(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const { pathname, search } = new URL(url);
+  try {
+    return decodeURI(pathname) + search;
+  } catch {
+    // An address can hold a "%" that encodes nothing readable, such as /caf%E9.
+    return pathname + search;
+  }
 }
 
 /** "120 pages", or files when it is a folder. */

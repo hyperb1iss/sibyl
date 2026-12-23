@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import {
 } from '@/lib/constants/entities';
 import { useEntities, useEntity, useProjects } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
+import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useProjectFilters } from '@/lib/project-context';
 import { MemoryArticle } from './memory-article';
 import { MemoryReaderSkeleton } from './memory-reader-skeleton';
@@ -119,20 +120,7 @@ export function MemoryReader() {
   const { data: full, error: openError } = useEntity(selectedId);
   const memory = full?.id === selectedId ? full : listed;
 
-  const readerRef = useRef<HTMLDivElement>(null);
-  const articleRef = useRef<HTMLDivElement>(null);
-  const lastPicked = useRef(pickedId);
-  // Opening a memory starts at its top. Where the list and the memory take
-  // turns on screen, going back returns to the row it was opened from.
-  useEffect(() => {
-    if (lastPicked.current === pickedId) return;
-    const from = lastPicked.current;
-    lastPicked.current = pickedId;
-    articleRef.current?.scrollTo?.({ top: 0 });
-    if (window.matchMedia?.('(min-width: 1024px)').matches) return;
-    if (pickedId) readerRef.current?.scrollIntoView?.();
-    else document.getElementById(`memory-${from}`)?.scrollIntoView?.({ block: 'center' });
-  }, [pickedId]);
+  const topRef = useFollowPick(pickedId, 'memory-');
 
   const hrefFor = (id: string | null) => {
     const params = new URLSearchParams(searchParams);
@@ -167,7 +155,7 @@ export function MemoryReader() {
   }
 
   return (
-    <div ref={readerRef} className="flex items-start gap-1">
+    <div className="flex items-start gap-1">
       <nav
         aria-label="Memories"
         className={`min-w-0 flex-[1_1_0] flex-col gap-1 ${pickedId ? 'hidden lg:flex' : 'flex'}`}
@@ -203,11 +191,11 @@ export function MemoryReader() {
       </nav>
 
       <div
-        ref={articleRef}
-        className={`min-w-0 flex-[1.7_1_0] lg:sticky lg:top-0 lg:h-[calc(100dvh-13rem)] lg:min-h-120 lg:overflow-y-auto ${
+        className={`min-w-0 flex-[1.7_1_0] lg:sticky lg:top-header lg:h-[calc(100dvh-13rem)] lg:min-h-120 lg:overflow-y-auto ${
           pickedId ? '' : 'hidden lg:block'
         }`}
       >
+        <div ref={topRef} />
         {pickedId && (
           <button
             type="button"

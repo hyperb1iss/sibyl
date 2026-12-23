@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { ErrorState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import type { RawCaptureSummary } from '@/lib/api/memory';
 import { getEntityColorVar, getEntityFill } from '@/lib/constants/entities';
+import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useRawCapture, useRawCaptures } from '@/lib/hooks/memory';
 import { CaptureArticle } from './capture-article';
 import {
@@ -204,20 +205,7 @@ export function RawCaptureReview() {
     changeFilters({ link: 'all', state: 'all', surface: 'all', kind: 'all' });
   };
 
-  const pageRef = useRef<HTMLDivElement>(null);
-  const articleRef = useRef<HTMLDivElement>(null);
-  const lastPicked = useRef(pickedId);
-  // Opening a note starts at its top. Where the list and the note take turns
-  // on screen, going back returns to the row it was opened from.
-  useEffect(() => {
-    if (lastPicked.current === pickedId) return;
-    const from = lastPicked.current;
-    lastPicked.current = pickedId;
-    articleRef.current?.scrollTo?.({ top: 0 });
-    if (window.matchMedia?.('(min-width: 1024px)').matches) return;
-    if (pickedId) pageRef.current?.scrollIntoView?.();
-    else document.getElementById(`capture-${from}`)?.scrollIntoView?.({ block: 'center' });
-  }, [pickedId]);
+  const topRef = useFollowPick(pickedId, 'capture-');
 
   if (error) return <ErrorState title="Couldn't load the notes" message={error.message} />;
   if (isLoading && !captures) return <CapturesSkeleton />;
@@ -238,7 +226,7 @@ export function RawCaptureReview() {
   }
 
   return (
-    <div ref={pageRef}>
+    <div>
       <div className={pickedId ? 'hidden lg:block' : ''}>
         <div className="mb-8 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
           <div>
@@ -321,11 +309,11 @@ export function RawCaptureReview() {
         </nav>
 
         <div
-          ref={articleRef}
-          className={`min-w-0 flex-[1.7_1_0] lg:sticky lg:top-0 lg:max-h-dvh lg:min-h-120 lg:overflow-y-auto ${
+          className={`min-w-0 flex-[1.7_1_0] lg:sticky lg:top-header lg:max-h-[calc(100dvh-var(--spacing-header))] lg:min-h-120 lg:overflow-y-auto ${
             pickedId ? '' : 'hidden lg:block'
           }`}
         >
+          <div ref={topRef} />
           {pickedId && (
             <button
               type="button"

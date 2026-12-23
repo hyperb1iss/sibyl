@@ -64,23 +64,28 @@ function createDraft(surface: LLMSurfaceSettings, entries: AIModelEntry[]): Surf
   };
 }
 
-function buildRequest(draft: SurfaceDraft): UpdateLLMSurfaceRequest {
+/** What to save. A field the server's environment sets is refused, so it is left out. */
+function buildRequest(draft: SurfaceDraft, surface: LLMSurfaceSettings): UpdateLLMSurfaceRequest {
   const custom = draft.customModel.trim();
-  const request: UpdateLLMSurfaceRequest = {
-    provider: draft.provider,
-    model: draft.model === CUSTOM_MODEL || custom ? custom : draft.model.trim(),
-    temperature: Number(draft.temperature),
-    timeout_seconds: Number(draft.timeoutSeconds),
-  };
+  const request: UpdateLLMSurfaceRequest = {};
+  if (!surface.provider.locked_by_env) request.provider = draft.provider;
+  if (!surface.model.locked_by_env) {
+    request.model = draft.model === CUSTOM_MODEL || custom ? custom : draft.model.trim();
+  }
+  if (!surface.temperature.locked_by_env) request.temperature = Number(draft.temperature);
+  if (!surface.timeout_seconds.locked_by_env) {
+    request.timeout_seconds = Number(draft.timeoutSeconds);
+  }
   const maxTokens = draft.maxTokens.trim();
-  if (maxTokens) request.max_tokens = Number(maxTokens);
+  if (maxTokens && !surface.max_tokens.locked_by_env) request.max_tokens = Number(maxTokens);
   return request;
 }
 
-function validateDraft(draft: SurfaceDraft): string | null {
-  const isCustom = draft.model === CUSTOM_MODEL || draft.customModel.trim().length > 0;
+function validateDraft(draft: SurfaceDraft, modelIsLocked: boolean): string | null {
+  const isCustom =
+    !modelIsLocked && (draft.model === CUSTOM_MODEL || draft.customModel.trim().length > 0);
   if (isCustom && !draft.customModel.trim()) return 'Enter the model ID first.';
-  if (!isCustom && !draft.model.trim()) return 'Choose a model first.';
+  if (!modelIsLocked && !isCustom && !draft.model.trim()) return 'Choose a model first.';
   if (isCustom && !draft.customConfirmed) {
     return "Tick the box to say you know this model isn't one we've tested.";
   }
@@ -175,7 +180,7 @@ export function LLMSurfaceRow({
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    const problem = validateDraft(draft);
+    const problem = validateDraft(draft, surface.model.locked_by_env);
     if (problem) {
       setSaveError(problem);
       return;
@@ -183,7 +188,7 @@ export function LLMSurfaceRow({
     try {
       const response = await updateSurface.mutateAsync({
         surface: job.id,
-        request: buildRequest(draft),
+        request: buildRequest(draft, surface),
       });
       toast.success(`Saved the model for ${job.label}`);
       if (response.warning === 'unverified_model') {

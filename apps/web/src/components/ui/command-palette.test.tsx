@@ -171,6 +171,23 @@ describe('CommandPalette', () => {
     ).toBeInTheDocument();
   });
 
+  it('finds pages by the names they have in the address', async () => {
+    const { user } = render(<CommandPalette isOpen onClose={vi.fn()} />);
+
+    await user.keyboard('dashboard');
+    expect(screen.getByRole('option', { name: /go to home/i })).toBeInTheDocument();
+  });
+
+  it('does not claim nothing is saved when the search failed', async () => {
+    search.useSearch.mockReturnValue({ data: undefined, isFetching: false, isError: true });
+    const { user } = render(<CommandPalette isOpen onClose={vi.fn()} />);
+
+    await user.keyboard('zebra');
+
+    expect(await screen.findByText("Search isn't working right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/nothing saved/i)).not.toBeInTheDocument();
+  });
+
   it('moves selection with arrow keys and navigates on Enter with project context', async () => {
     const onClose = vi.fn();
     const { user } = render(<CommandPalette isOpen onClose={onClose} />);
