@@ -74,6 +74,9 @@ helm upgrade --install sibyl sibyl/sibyl \
   -f values-production.yaml
 ```
 
+No SurrealDB yet? [Install it with the chart](#install-surrealdb-with-the-chart) before this last
+command.
+
 Installing from a source checkout works the same way with the local chart path: replace
 `sibyl/sibyl` with `./charts/sibyl`.
 
@@ -275,6 +278,45 @@ SurrealDB 4 needs `ws://` or `wss://`, because rebuilding indexes can outlast th
 an embedded store inside the backend instead of reaching the server; the embedded forms have their
 own rules and are not meant for a cluster (see
 [SurrealDB URL forms](./environment.md#surrealdb-url-forms)).
+
+### Install SurrealDB With The Chart
+
+The published `sibyl-surrealdb` chart needs a root login. Its defaults start the server with
+authentication on and no root user, so give the server and the chart's setup job the same secret.
+This file uses the `sibyl-surreal` secret from the [Quick Start](#quick-start):
+
+```yaml
+# values-surrealdb.yaml
+connection:
+  existingSecret: sibyl-surreal
+
+surrealdb:
+  # Helm replaces lists, so the chart's own three entries are repeated here.
+  podExtraEnv:
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: ""
+    - name: OTEL_SERVICE_NAME
+      value: sibyl-surrealdb
+    - name: SURREAL_SURREALKV_ENABLE_VLOG
+      value: "false"
+    - name: SURREAL_USER
+      value: root
+    - name: SURREAL_PASS
+      valueFrom:
+        secretKeyRef:
+          name: sibyl-surreal
+          key: password
+```
+
+Install it after creating the namespace and the secret, and before Sibyl:
+
+```bash
+helm upgrade --install sibyl-surrealdb sibyl/sibyl-surrealdb \
+  -n sibyl \
+  -f values-surrealdb.yaml
+```
+
+Then set `backend.surreal.url` to `ws://sibyl-surrealdb:8000/rpc` in Sibyl's values.
 
 ### Coordination Requirements
 
