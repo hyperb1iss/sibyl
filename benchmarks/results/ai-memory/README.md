@@ -1,43 +1,37 @@
 # AI Memory Benchmark Results
 
-This directory is the citable result namespace for external AI memory benchmark artifacts. Local
-result files should be full records, not headline summaries. Oversized artifacts may use committed
-external archive manifests that record the archive location, digest, gate receipt, and exact summary
-fields.
+This directory holds the results that Sibyl may cite in public, and the receipts that release gates
+check. `manifest.json` is the ledger: a result can be cited only when it is listed there under
+`citable`. [Benchmark Methodology](../../../docs/testing/benchmark-methodology.md) has the rules and
+the commands.
 
-Current committed artifacts:
+| File                                                                                               | What it is                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manifest.json`                                                                                    | The ledger                                                                                                                                                                |
+| `longmemeval_sibyl_{raw,hybrid}_20260513.json`, `longmemeval_sibyl_{raw,hybrid}_rc1_20260610.json` | Offline LongMemEval-S runs. They are citable as offline baselines only, not as live results                                                                               |
+| `*-receipt.json`                                                                                   | Outcomes of the feature gates, such as forgetting and write-path integrity                                                                                                |
+| `history/`                                                                                         | [Summaries of past runs](history/README.md) for regression checks                                                                                                         |
+| `external/longmemeval_sibyl_live_full_26304777971.json`                                            | The withdrawn live run from before 1.0. It stays as the source of a `history/` summary. No public page or release note may cite it                                        |
+| `external/longmemeval_sibyl_qa_33300782053.json`                                                   | Every question of the September 2026 question-answering run, with 131 of 500 correct. The adapter cut long sessions short, so it is kept for diagnosis and is not citable |
 
-- `manifest.json`
-- `longmemeval_sibyl_raw_20260513.json`
-- `longmemeval_sibyl_hybrid_20260513.json`
-- `longmemeval_sibyl_raw_rc1_20260610.json`
-- `longmemeval_sibyl_hybrid_rc1_20260610.json`
+In the ledger, `citable` entries must pass the `ai-memory` gate. `no_regression` entries compare a
+result with a named baseline, and fail when a tracked metric drops. `planned` entries are suites
+without a result, and are no evidence for anything.
 
-Retained history, not citable:
+## Add a Result
 
-- `external/longmemeval_sibyl_live_full_26304777971.json`: the LongMemEval-S live run behind the
-  withdrawn pre-1.0 headline. It stays as the source of the `history/2026-07-03-live-hybrid.json`
-  baseline summary, but it is off the `citable` ledger and no public doc or release note may cite
-  it.
+1. Save the full record, not only the headline. It needs overall and per-slice metrics, every case,
+   the dataset, command, commit, runtime mode and caveats. The runtime metadata must name the
+   retrieval mode, embedding provider, model and dimensions, tokenizer method, repeat count, auth
+   manifest ID and corpus hash.
+2. If the file is too large for git, commit an archive manifest in its place. It needs the digest,
+   size, how to get the archive, its expiry, the verification and gate receipts, and the exact
+   summary fields.
+3. Gate it:
 
-`manifest.json` is the release ledger. Entries under `citable` must point to full artifacts in this
-directory or committed external archive manifests, and pass the `ai-memory` gate. Entries under
-`no_regression` compare local citable artifacts against named baselines and fail the default
-`bench-gate` when a tracked metric drops. Entries under `planned` are not release-note evidence yet.
+   ```bash
+   moon run bench-gate -- benchmarks/results/ai-memory/<artifact>.json --profile ai-memory
+   ```
 
-Each citable local artifact must include overall metrics, per-slice metrics, full per-case records,
-dataset provenance, command, commit, runtime mode, and caveats. External archive manifests must
-include the artifact digest, size, archive retrieval details, expiry, verification receipt, gate
-receipt, and exact summary fields. Runtime metadata must name retrieval mode, embedding provider,
-model, dimensions, tokenizer method, repeat count, auth manifest ID, and corpus hash. Gate new
-artifacts before citing them:
-
-```bash
-moon run bench-gate -- benchmarks/results/ai-memory/<artifact>.json --profile ai-memory
-```
-
-Run `moon run bench-gate` without arguments to validate the committed manifest and every citable
-artifact or external archive manifest it names, including no-regression baseline checks.
-
-Suites without full artifacts in this directory or in a named external archive manifest are planned
-coverage only.
+4. Add it to `manifest.json`, and run `moon run bench-gate` without arguments. That checks the whole
+   ledger.

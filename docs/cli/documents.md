@@ -21,25 +21,22 @@ sibyl synthesis draft "How Sibyl isolates organizations" --type report > isolati
 sibyl synthesis draft "How Sibyl isolates organizations" --save --scope project
 ```
 
-For each section, the command recalls the memories that fit it and lists each one with a short
-preview and its ID. No model writes the text. If you want prose, give the result to an agent as its
-source material.
+No model writes the text: each section lists the memories that fit it, with a short preview and an
+ID. [Synthesis](../guide/synthesis.md) shows how to go from a goal to a finished document, and what
+a gap means.
 
-It reads the project this directory is linked to, or `--project <id>`. `--all` reads every project
-you can access. `--outline` prints only the sections and how many sources each has. `--save` also
-stores the result as a memory; `--scope project` needs a linked project or `--project`.
-
-Gaps are listed at the end of the document and on stderr. A gap is a section without a source, a
-source without a date, or a source that carries an unresolved claim. With `--strict`, a gap makes
-the command exit with code 1.
-
-`--type` picks the default sections: `documentation`, `report`, `briefing`, `roadmap`,
-`release_notes`, `audit_packet`, `handbook` or `custom`. To choose your own, pass
-`--section "Title::Prompt::source-id,source-id"` and separate sections with `|`. `--from` names
-memories or tasks to start from, though a section can still leave one out. A source ID in
-`--section` is either used or listed as a gap.
-
-Earlier synthesis documents are never sources, unless you name one with `--from`.
+- **What it reads.** The project this directory is linked to, or `--project <id>`. `--all` reads
+  every project you can access. Without any of these, it refuses.
+- **`--outline`** prints only the sections and how many sources each has. It cannot be combined with
+  `--save` or `--strict`.
+- **`--type`** picks the default sections: `documentation`, `report`, `briefing`, `roadmap`,
+  `release_notes`, `audit_packet`, `handbook` or `custom`.
+- **`--section "Title::Prompt::source-id,source-id"`** sets your own sections. Separate them with
+  `|`. A source named here is either used or listed as a gap.
+- **`--from`** names memories or tasks to start from, though a section can still leave one out.
+- **`--save`** also stores the result, private unless you add `--scope`. `--scope project` needs a
+  linked project or `--project`.
+- **`--strict`** exits with code 1 when there is a gap.
 
 ## Files for agents: `sibyl export memory` {#export}
 
@@ -69,8 +66,27 @@ sibyl publish report.md --title "Release report"
 sibyl artifact view <artifact-id> <revision>
 ```
 
-`sibyl publish` takes Markdown or plain text from a file or stdin. The page is private to you,
-unless you add `--visibility org`. `sibyl artifact visibility` changes that later.
+`sibyl publish` takes Markdown or plain text from a file or stdin, and prints the link. The page is
+private to you, unless you add `--visibility org`. Then everyone in the organization who has the
+link can read it. `sibyl artifact visibility` changes that later.
 
 To add a new version, pass `--artifact-id` with the `--expected-revision` you last saw. Each version
 has its own address and its own visibility, so send out the new link.
+
+In the browser, a reader gets the formatted page and its plain text, and two more views when they
+apply:
+
+- **Data**, when the page has a table. Rows can be filtered and sorted, and a column of numbers is
+  drawn as a chart.
+- **Compare**, from the second version on. It shows what changed since the version before, if the
+  reader may open that one too.
+
+::: warning Making a page private does not recall copies
+
+It stops people from opening the page from then on. Whoever saved or copied the text still has it.
+
+:::
+
+Publishing, reading and changing a page need a login, or an API key without project or memory-space
+limits. A key that is limited to projects or memory spaces gets
+`Accessing artifacts needs a session or an unrestricted API key.`

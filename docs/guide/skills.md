@@ -1,180 +1,178 @@
 ---
-title: Skills & Hooks
-description:
-  The skill that teaches agents to use Sibyl, and the hook that loads context at session start
+title: Skill, Hook and Instructions
+description: What teaches your agents to use Sibyl, and how to check it, change it and remove it
 ---
 
-# Skills & Hooks
+# Skill, Hook and Instructions
 
-Sibyl adds two things to an AI agent. The **skill** teaches it how to use the `sibyl` CLI. The
-**hook** shows it the project's current work when a session starts. [`sibyl setup`](../cli/setup.md)
-installs both.
+Three small pieces of text make a coding agent use Sibyl without being asked each time. This page
+shows what each one does on your machine, how to check that it works, and how to change or remove
+it.
 
-|              | Skill                                                             | Hook                                              |
-| ------------ | ----------------------------------------------------------------- | ------------------------------------------------- |
-| **Runs**     | When you type `/sibyl`, or when the agent decides it is relevant  | When a session starts or resumes                  |
-| **Provides** | Instructions for using Sibyl                                      | The linked project, active tasks, recent memories |
-| **Works in** | Claude Code, Codex, and other agents that read `~/.agents/skills` | Claude Code                                       |
+| Piece                                       | What it does                                                | Works in                                                    | Who installs it       |
+| ------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- | --------------------- |
+| [Skill](#the-skill)                         | Teaches the agent the `sibyl` commands when it needs them   | Claude Code, Codex, and agents that read `~/.agents/skills` | `sibyl setup`         |
+| [SessionStart hook](#the-sessionstart-hook) | Shows the agent your current work when a session starts     | Claude Code                                                 | `sibyl setup`         |
+| [Instruction block](#the-instruction-block) | Tells the agent, in every session, that it should use Sibyl | Any agent that reads `CLAUDE.md` or `AGENTS.md`             | You, with one command |
 
-## The Sibyl Skill
-
-A skill is a Markdown file, `SKILL.md`, that an agent loads when it needs the instructions inside.
-In a client that supports skills, load Sibyl's with:
-
-```
-/sibyl
-```
-
-### Skill packs live in the CLI
-
-The installed `SKILL.md` is short. It tells the agent to ask the CLI for the full guidance, which is
-split into **packs** built into the `sibyl` command:
-
-| Pack        | What it covers                                                     |
-| ----------- | ------------------------------------------------------------------ |
-| `contract`  | The rules and commands an agent loads at the start of a session    |
-| `core`      | Every command an agent needs, with corrections and troubleshooting |
-| `net`       | Messages, reviews and tasks between people's agents                |
-| `migration` | Moving a project's memory to a team server, or merging two servers |
+To check all three:
 
 ```bash
-sibyl skill list           # the packs this CLI version has
-sibyl skill get contract   # print one of them
+sibyl doctor
 ```
 
-Because the packs ship inside the CLI, upgrading the CLI also upgrades the guidance.
+The rows `skill-stub`, `session-hook` and `agent-prompt` belong to them, and a row that does not
+pass says what to run. Then start a new agent session in a
+[linked directory](../cli/projects.md#link-a-directory) and ask "what do we know about this
+project?". The agent should run `sibyl context` before it answers.
 
-### Installing the skill
+## The skill
 
-`sibyl setup <url>` installs the skill while it connects a machine. To install only the skill:
+A skill is a file called `SKILL.md` that an agent loads when its description fits the work. In
+Claude Code you can also load it yourself, by typing `/sibyl`.
+
+Sibyl's skill is short. It sends the agent to guidance that is built into the `sibyl` command, so
+the guidance always matches the version you have. The guidance comes in four packs:
+
+| Pack        | What it covers                                                    |
+| ----------- | ----------------------------------------------------------------- |
+| `contract`  | Everything a normal session needs. The agent loads this one first |
+| `core`      | Who sees a memory, corrections, tasks, and what failures mean     |
+| `net`       | Messages, handoffs and waiting on other people's agents           |
+| `migration` | Moving memories between Sibyl servers                             |
+
+To read what your agent reads, print a pack:
 
 ```bash
-sibyl skill install
+sibyl skill get contract
 ```
 
-It writes the same file to each place an agent looks for skills:
+`sibyl setup` writes the same skill to three places: `~/.claude/skills/sibyl`,
+`~/.codex/skills/sibyl` and `~/.agents/skills/sibyl`. To install only the skill, without connecting
+to a server, run `sibyl skill install`.
 
+## The SessionStart hook
+
+A hook is a program that Claude Code runs at a fixed moment. Sibyl's runs when a session starts or
+resumes, and the agent sees what it prints:
+
+```console
+📬 3 new in @ada since yesterday · sibyl net read @me · https://sibyl.example.com/net?channel=%40ada
+Project: Storefront
+[doing] Fix token refresh (task_7b21e0c94d5a)
+→ Refresh fails when the Redis key expires (error_pattern_3f2a91c48d07)
+Remember: Continue Fix token refresh and capture anything non-obvious with `sibyl remember`.
+Cite material memory with 'sibyl cite <ids>' or --cited on reflect/complete.
 ```
-~/.claude/skills/sibyl/SKILL.md     # Claude Code
-~/.codex/skills/sibyl/SKILL.md      # Codex
-~/.agents/skills/sibyl/SKILL.md     # other agents
-```
 
-If one of those `sibyl` folders is a symlink, the command leaves it alone, unless you pass
-`--force`. An ordinary folder is replaced, with any files you added to it.
-
-## The SessionStart Hook
-
-A hook is a command that Claude Code runs at a fixed moment. Sibyl's runs when a session starts or
-resumes, and adds a few lines to what the agent sees:
+From top to bottom:
 
 - new messages in your [sibylnet](./sibylnet.md) inbox, if there are any
-- the project linked to the current directory
-- up to three of that project's tasks that are `doing` or `blocked`
-- up to two related memories, with their IDs
-- a reminder to save what the session learns
+- the project this directory is linked to
+- up to three of its tasks that are in progress or blocked
+- up to two memories related to those tasks
+- what to save next, and how to say which memories helped
 
-With no linked project, and no default project in your context, it lists no tasks or memories. Link
-one with `sibyl project link <project_id>`. To see what the hook reads, run `sibyl session bundle`.
+Tasks and memories need a linked project. To see where they come from, run `sibyl session bundle` in
+the directory.
 
-If the server cannot be reached, the hook prints one line that tells the agent to work without Sibyl
-for this session. If you chose to keep agent memories in sync during `sibyl setup`, the hook also
-starts that import in the background.
+The hook needs `python3` on your `PATH` and takes at most a few seconds. If it cannot reach the
+server, it tells the agent to work without Sibyl for that session. If you chose to keep your agents'
+own memories in sync, it also starts [that import](../cli/ingest.md) in the background.
 
-The hook runs only at session start. During the session, the agent asks for context itself with
-`sibyl context`.
+## The instruction block
 
-### Installing Hooks
+Most agents read an instruction file at the start of every session: `CLAUDE.md` for Claude Code,
+`AGENTS.md` for Codex, OpenCode and others. A skill is loaded only when it seems relevant, so a few
+lines here make the habit reliable. Sibyl writes them for you:
 
-`sibyl setup` registers the hook when Claude Code is on the machine; `--no-hooks` skips it. It
-replaces only Sibyl's own hooks and keeps every other one. If `~/.claude/settings.json` already has
-hooks, setup saves a timestamped backup of the file first.
+```bash
+sibyl doctor --append ~/.claude/CLAUDE.md    # Claude Code, in all your projects
+sibyl doctor --append ~/.codex/AGENTS.md     # Codex, in all your projects
+```
 
-From a Sibyl checkout, `moon run hooks:install` installs the repository's version instead.
+The block covers the [memory loop](./memory-loop.md), and which command fits when you say things
+like "remember this" or "where did I leave off". What it calls "recall" is the step these pages call
+context.
 
-### Uninstalling Hooks
+The block sits between two markers, `<!-- sibyl:agent-setup -->` and `<!-- /sibyl:agent-setup -->`.
+Run the command again after an update: it replaces only what is between them.
 
-1. Remove the `SessionStart` entries that run `~/.claude/hooks/sibyl/session-start.py` from
-   `~/.claude/settings.json`.
-2. Delete the `~/.claude/hooks/sibyl` directory.
+### Instructions for a project
 
-From a checkout, `moon run hooks:uninstall` does only the second step.
+The instruction file at the root of a repository reaches everyone who works there. Use it for what
+an agent cannot guess from the code: commands, conventions and traps. A few lines about Sibyl are
+enough:
 
-## Creating Custom Skills
+```markdown
+## Sibyl
 
-You can write a skill of your own for a workflow your team repeats. Create a directory named after
-the skill, with a `SKILL.md` inside. For Claude Code, put it in `~/.claude/skills/` for yourself or
-in a repository's `.claude/skills/` for everyone who works there.
+This project keeps its decisions and tasks in Sibyl, in the project "Storefront".
 
-### Skill File Format
+- Before you change code: `sibyl context "<goal>" --intent build`
+- When you take a task: `sibyl task start <id>`
+- When something took effort to find out: `sibyl remember "<title>" "<what, why, how>"`
+- When you finish: `sibyl task complete <id> --learnings "..."`
+```
 
-This example reviews code against what Sibyl already knows:
+Three habits keep such a file useful:
 
-````markdown
+- **Write exact commands.** `sibyl task list --status todo,doing` works better than "check the open
+  tasks".
+- **Give the reason for a rule.** An agent applies "include the organization ID, or the query reads
+  another customer's data" better than the rule alone.
+- **Keep it short.** The agent reads all of it, every session. Put rules that always apply in the
+  file, and details in Sibyl. When an agent gets the same thing wrong twice, add a line.
+
+## Change or remove them
+
+`sibyl update` keeps an installed skill and hook current, and replaces what you changed in them. Put
+your own guidance in the instruction file, outside the markers. `sibyl setup --no-hooks` connects a
+machine without the hook.
+
+To remove them:
+
+1. **Hook:** in `~/.claude/settings.json`, delete the two `SessionStart` entries that run
+   `~/.claude/hooks/sibyl/session-start.py`. Then delete the folder `~/.claude/hooks/sibyl`.
+2. **Skill:** delete the three `skills/sibyl` folders listed [above](#the-skill).
+3. **Instruction block:** delete the two markers and everything between them.
+
+A later `sibyl setup` installs the skill and the hook again.
+
+## Write your own skill
+
+Sibyl has no plugin system of its own. A skill you write for your agent can call the `sibyl`
+command, though, which is a good way to turn a routine of your team into one word. For Claude Code,
+save this as `.claude/skills/review-with-sibyl/SKILL.md` in a repository, or under
+`~/.claude/skills/` for yourself:
+
+```markdown
 ---
 name: review-with-sibyl
 description: Review a code change against past decisions and team rules stored in Sibyl
 allowed-tools: Bash(sibyl:*)
 ---
 
-# Review With Sibyl
-
-## Before reading the code
-
-```bash
-sibyl context "<what the change does>" --intent review
-sibyl entity list --type rule
+1. Before you read the code, run `sibyl context "<what the change does>" --intent review` and
+   `sibyl entity list --type rule`.
+2. Compare the change with what you found. Quote the ID of each memory you rely on.
+3. Save what the next reviewer should know: `sibyl remember "<finding>" "<what, why, how>"`.
 ```
 
-## While reviewing
+Run `/reload-skills`, then type `/review-with-sibyl`. `allowed-tools` lets the agent run those
+commands without asking you; it does not block others. The
+[Claude Code documentation](https://code.claude.com/docs/en/skills) describes every field.
 
-Compare the change with the rules and past decisions you found. Quote the ID of any memory you rely
-on.
+## If something is wrong
 
-## Afterwards
+| What `sibyl doctor` prints                                   | What to do                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| "Sibyl skill stub is not installed in any assistant root."   | `sibyl skill install`                                                        |
+| "Installed skill stub is out of date."                       | `sibyl skill install --force`. This also replaces a folder that is a symlink |
+| "SessionStart hook is not registered in Claude settings."    | `sibyl setup`                                                                |
+| "Legacy UserPromptSubmit hook still present."                | `sibyl setup`                                                                |
+| "Found ... but it does not include the recommended bridges." | `sibyl doctor --append` with that file                                       |
+| "No CLAUDE.md or AGENTS.md found in the standard locations." | The same, with the file your agent reads                                     |
 
-Save anything the next reviewer should know:
-
-```bash
-sibyl remember "<finding>" "<what, why, and how to avoid it>"
-```
-````
-
-| Field           | Description                                                                               |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `name`          | The name you type after `/`                                                               |
-| `description`   | What the skill does and when to use it. The agent reads this to decide whether to load it |
-| `allowed-tools` | Tools the agent may use without asking you while the skill is active                      |
-
-`allowed-tools` grants permission in advance. It does not block other tools. To block a tool, use a
-deny rule in Claude Code's permission settings. See the
-[Claude Code skills documentation](https://code.claude.com/docs/en/skills) for every field.
-
-### Skill Content Guidelines
-
-- **Give exact commands.** `sibyl task list --status todo,doing` works better than "list the tasks".
-- **Show a real example** of a command and what its output means.
-- **List common mistakes** next to the right version.
-- **Say what to do when a step fails.**
-
-## Debugging Skills
-
-### Skill Not Found
-
-1. Check that the file is at `<skills directory>/<skill name>/SKILL.md`
-2. Check that the front matter is valid YAML between two `---` lines
-3. In Claude Code, run `/reload-skills`; in other clients, start a new session
-
-For Sibyl's own skill, `sibyl doctor` reports whether it is installed and current.
-
-### Agent Ignoring Skill Guidance
-
-1. Load it yourself with `/skill-name` to rule out the agent never choosing it
-2. Rewrite the description so it names the situations where the skill applies
-3. Turn general advice into numbered steps with exact commands
-
-## Next Steps
-
-- [Setting Up Prompts](./setting-up-prompts.md): the instruction file agents read every session
-- [The Memory Loop](./memory-loop.md): the cycle the skill teaches
-- [Agents & MCP](./claude-code.md): for clients without a shell
+If all rows pass and the agent still works without Sibyl, see
+[When an Agent Ignores Sibyl](./working-with-agents.md#when-an-agent-ignores-sibyl).

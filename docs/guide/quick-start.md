@@ -1,24 +1,19 @@
 ---
 title: Quick Start
-description: Connect to a Sibyl server or start one, then run your first memory loop
+description: Go from nothing to a memory your coding agent finds again, in about ten minutes
 ---
 
 # Quick Start
 
-This guide takes you from nothing to your first saved memory. You need a Sibyl server and the
-`sibyl` command line tool. Step 1 is for people whose team already runs a server; step 2 starts one
-on your own machine.
+In about ten minutes, you connect your machine to Sibyl, save one memory, and see your coding agent
+find it again. There are two ways to begin, and both lead to the same three steps:
 
-::: tip Working on Sibyl itself?
+- **Your team already has a Sibyl server:** [connect to it](#connect-to-your-team-s-server).
+- **You have no server yet:** [start one on your machine](#start-a-server-on-your-machine).
 
-This guide is for using Sibyl. To set up the monorepo for development, see
-[Installation](./installation.md#monorepo-development).
+## Connect to your team's server
 
-:::
-
-## Step 1: Connect to a Sibyl server
-
-If your team already runs Sibyl, install the CLI and run `sibyl setup` with the server's URL:
+Ask a teammate for the server's address and use it in place of `https://sibyl.example.com`:
 
 ```bash
 # macOS
@@ -28,137 +23,139 @@ brew install hyperb1iss/tap/sibyl && sibyl setup https://sibyl.example.com
 uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
 ```
 
-On Windows, see [Installation](./installation.md#connect-to-a-sibyl-server).
+On Windows, or on Linux without [uv](https://docs.astral.sh/uv/), copy the line for your machine
+from [Installation](./installation.md#install-the-command-line-tool).
 
-[`sibyl setup`](../cli/setup.md) signs you in through the browser, installs the Sibyl skill for your
-agents, and adds the Claude Code SessionStart hook. If Claude Code or Codex already keeps memory
-files on this machine, it offers to import them as private memories.
+Your browser opens so you can sign in and approve this machine. You do not need any model provider
+keys, because the server has its own. If you have no account yet, see [Signing In](./signing-in.md).
 
-You can also give your agent one sentence and let it run the same steps:
+You can also hand the whole step to your agent. Paste this sentence, or the one on the web app's
+Connect card, which has your server's address filled in:
 
 ```text
 Set up Sibyl on this machine by following https://sibyl.example.com/agent
 ```
 
-Copy the exact sentence from **connect an agent** on the web app's home page, because the address
-differs when the web app and API have separate origins. See
-[Hand It To An Agent](../cli/setup.md#hand-it-to-an-agent).
+When [the setup is complete](#what-setup-prints), go on with
+[step 1](#step-1-link-your-code-to-a-project).
 
-Connected? Skip to [Step 3](#step-3-run-the-memory-loop).
+## Start a server on your machine
 
-## Step 2: No server yet? Run one locally
+You need two things first:
 
-The local server runs in Docker, so install Docker and start it first. Then run the shell installer
-on macOS or Linux. It installs the CLI, starts the server, and opens the web app:
+- **[Docker](https://docs.docker.com/get-docker/), running.** To do without it, see
+  [Without Docker](./installation.md#without-docker).
+- **Two provider keys:** one from Anthropic, for the language model, and one from OpenAI or Gemini,
+  for embeddings, which let Sibyl search by meaning. Sibyl sends them the text you save. The server
+  can also use [other models](../deployment/environment.md#llm-configuration), or
+  [Amazon Bedrock](../deployment/environment.md#amazon-bedrock) for both.
+
+On macOS or Linux, this installs the command line tool, starts the server and opens the web app:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hyperb1iss/sibyl/main/install.sh | sh
 ```
 
-Already use Homebrew? This does the same:
+On Windows, [install the command line tool](./installation.md#install-the-command-line-tool) and run
+`sibyl up`.
 
-```bash
-brew install hyperb1iss/tap/sibyl
-sibyl up
-```
-
-| Service   | URL                   |
-| --------- | --------------------- |
-| Web app   | http://localhost:3337 |
-| API + MCP | http://localhost:3334 |
-
-The first time you open the web app, a setup wizard runs:
-
-1. **Welcome:** lists the steps left on this server.
-2. **Model keys:** shown unless every model and embedding provider the server uses is ready, so a
-   server on the default providers with an Anthropic key but no OpenAI key still shows it. Sibyl
-   needs a language model (Anthropic, OpenAI, Gemini, or Claude through Amazon Bedrock) and an
-   embedding provider, which turns text into the vectors that search compares (OpenAI, Gemini, or
-   Cohere Embed v4 through Bedrock).
-3. **Your account:** the first account, which holds owner privileges.
-4. **Connect your tools:** the one line that connects a terminal, and the sentence to hand an agent.
-
-Then connect this machine, while the browser is still signed in:
+Finish the setup page in the browser. It asks for the keys, unless the server already has them, and
+creates your account, which owns this server. Then connect the command line tool and your agents:
 
 ```bash
 sibyl setup
 ```
 
-Without a URL, `sibyl setup` connects the server the CLI already talks to, which is
-`http://localhost:3334` on a fresh install.
+If you have used this tool with another server, name the new one:
+`sibyl setup http://localhost:3334`.
 
-## Step 3: Run the memory loop
+## What setup prints
 
-Sibyl's core is a loop: **context, act, remember, reflect**. This step tries the remember and
-context parts.
+Every line has a check mark when the machine is ready:
 
-Memories are easiest to find again when they belong to a project. Create one and link your
-repository to it. From then on, `sibyl` commands in that directory use the project:
+```console
+◈ Sibyl setup http://localhost:3334
+  ✓ Server     sibyl 1.6.0
+  ✓ Signed in  ada@example.com
+  ✓ Context    local (created, active)
+  ✓ Skill      installed for Claude Code, Codex, and other agents
+  ✓ Hook       Claude Code SessionStart
+
+  Try it: sibyl context "what's in flight" --all
+```
+
+If Claude Code or Codex already keeps memories on this machine, setup also offers to import them.
+They stay private to you. The last line of a failed setup says what to do, and running the command
+again does only what is missing. [Setup](../cli/setup.md) explains each step.
+
+## Step 1: Link your code to a project
+
+A project holds the memories and tasks of one body of work. Create one, and link your repository to
+it, so that every `sibyl` command there uses it:
 
 ```bash
 cd ~/code/my-app
 sibyl project create --name "My App"
-sibyl project link <project_id>       # the ID that create printed
+sibyl project link
 ```
 
-Save something worth keeping:
+`link` finds the project by the directory's name. If your team already has a project for this
+repository, skip `create`. If the names differ, pass the ID that `sibyl project list` shows.
+
+## Step 2: Save a memory and find it again
+
+Save something that took effort to learn, with its cause and its fix:
 
 ```bash
-sibyl remember "Async gotcha" \
-  "Use asyncio.gather for concurrent awaits, not a sequential loop" \
-  --wait-searchable
+sibyl remember "Refresh fails when the Redis key expires" \
+  "The token service does not handle WRONGTYPE. Regenerate the token instead." \
+  --kind error_pattern --wait-searchable
 ```
 
-`remember` normally returns as soon as the server accepts the memory and indexes it in the
-background. `--wait-searchable` holds the command until the memory can be found.
+Saving normally finishes in the background. `--wait-searchable` waits until the memory can be found.
+Then ask for it in other words, the way you would weeks later:
 
-Now load it back as working context for a goal:
-
-```bash
-sibyl context "async concurrency" --intent build
+```console
+$ sibyl context "login fails after the token refresh"
+project=project_a1b2c3d4e5f6
+error_pattern_3f2a91c48d07 error_pattern as_of=2026-11-02 | Refresh fails when the Redis key expires | The token service does not handle WRONGTYPE. Regenerate the token instead.
 ```
 
-The output lists matching memories with their IDs. Print a full record with `sibyl show <id>`.
+Each line has an ID, the kind of memory, its title and the start of its text. `sibyl show <id>`
+prints the whole memory. Only you can read it, unless you or the project
+[share it](./sharing-memory.md).
 
-`sibyl context` reads the linked project. In a directory with no linked project it stops and asks
-you to choose; `--all` reads every project you can access:
+## Step 3: Check that your agent finds it
 
-```bash
-sibyl context "review prior async concurrency lessons" --intent review --all
+Start a new session of your coding agent in the same directory, and ask:
+
+```text
+Check Sibyl before you answer: why might login fail after a token refresh?
 ```
 
-## Step 4: Use Sibyl from your agent
+The agent runs `sibyl context` and answers from the memory you saved. If it answers without looking,
+see [When an Agent Ignores Sibyl](./working-with-agents.md#when-an-agent-ignores-sibyl).
 
-After `sibyl setup`, an agent that supports skills (Claude Code, Codex and others) loads the
-workflow with `/sibyl`. Any agent that can run a shell command can use the `sibyl` CLI. Clients that
-only speak MCP connect to the `/mcp` endpoint instead; see [MCP Setup](../users/mcp-setup.md).
+An agent that cannot run shell commands connects [over MCP](./mcp.md) instead.
 
-You can also start from what your agents already know:
+## If something fails
 
-```bash
-sibyl ingest memories              # what Claude Code and Codex remember
-sibyl ingest claude-code <path>    # Claude Code transcripts (JSONL)
-sibyl ingest codex <path>          # Codex transcripts (JSONL)
-```
+| Message                             | What to do                                                                                            |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| "Docker daemon is not running"      | Start Docker, then run the installer again                                                            |
+| "Sibyl did not come up."            | Read `sibyl docker logs`, then run `sibyl up` again                                                   |
+| "unreachable:" after `Server`       | Open the server's address in a browser. For your own server, run `sibyl up`                           |
+| "sign-in did not complete"          | Run `sibyl setup` again and approve the code in the browser within 10 minutes                         |
+| "No project matches this directory" | Pass the project's ID: `sibyl project link <id>`                                                      |
+| "No project for this directory"     | Run `sibyl project link` there, or read every project with `sibyl context "..." --all`                |
+| "No matching memories."             | Check the linked project with `sibyl project links`; a memory saved a moment ago may not be ready yet |
+
+For anything else, `sibyl doctor` checks the server, your sign-in and the agent setup, and says how
+to fix what fails.
 
 ## Where to go next
 
-- [The Memory Loop](./memory-loop.md): context, act, remember, reflect
-- [Working with AI Agents](./working-with-agents.md): what to say to an agent, and when
+- [Working with Agents](./working-with-agents.md): what to say, and what to expect
 - [Capturing Knowledge](./capturing-knowledge.md): what is worth saving
-- [Task Management](./task-management.md): plan and track work
-
-## Common commands
-
-| Action                | Command                                      |
-| --------------------- | -------------------------------------------- |
-| Connect a server      | `sibyl setup <url>`                          |
-| Link a repo           | `sibyl project link <id>`                    |
-| Save a memory         | `sibyl remember "Title" "What matters"`      |
-| Load context          | `sibyl context "goal" --intent build`        |
-| Read every project    | `sibyl context "query" --all`                |
-| Show a record         | `sibyl show <id>`                            |
-| Create a task         | `sibyl task create --title "..."`            |
-| Complete a task       | `sibyl task complete <id> --learnings "..."` |
-| Check the server      | `sibyl health`                               |
-| Diagnose this machine | `sibyl doctor`                               |
+- [Projects and Tasks](./projects-and-tasks.md): share one task list between people and agents
+- [Installation](./installation.md): keep your server running, update it, or move to a team server

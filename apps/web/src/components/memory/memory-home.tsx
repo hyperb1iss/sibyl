@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { agentName } from '@/lib/agent-name';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { MemoryScope, MemorySpace, MemorySpaceMember } from '@/lib/api/memory';
 import { useMemoryAudit, useMemorySpaces, useRawCaptures } from '@/lib/hooks/memory';
@@ -11,13 +12,7 @@ import { ActivitySkeleton } from './activity-skeleton';
 import { MemoryActivityFeed } from './memory-activity-feed';
 import { type MemoryScopeFilter, MemoryScopeSwitcher } from './memory-scope-switcher';
 import { readersOf } from './memory-words';
-import {
-  activityHeadline,
-  agentName,
-  buildTimeline,
-  foldRepeats,
-  type TimelineEntry,
-} from './timeline';
+import { activityHeadline, buildTimeline, foldRepeats, type TimelineEntry } from './timeline';
 import { usePeople } from './use-people';
 
 const EVENTS = 100;

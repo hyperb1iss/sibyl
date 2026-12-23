@@ -1,5 +1,6 @@
 import { countWord } from '@/components/home/home-format';
 import { presenceFor } from '@/components/net/net-format';
+import { agentName } from '@/lib/agent-name';
 import type { TeamActivityCounts, TeamActivityItem, TeamActivityPerson } from '@/lib/api/activity';
 import type { NetFeedResponse, NetMessage, NetPresenceResponse } from '@/lib/api/net';
 import { activityDayKey, teamActivityTotal } from '@/lib/constants/activity';
@@ -123,8 +124,9 @@ export function roomFor(
       },
     ])
   );
-  const agentOf = (entry: RoomPerson, name: string | null): RoomAgent | null => {
-    if (!name) return null;
+  const agentOf = (entry: RoomPerson, label: string | null): RoomAgent | null => {
+    if (!label) return null;
+    const name = agentName(label);
     let agent = entry.agents.find(known => known.name === name);
     if (!agent) {
       agent = { name, listening: false, lastPostAt: null };
@@ -132,12 +134,12 @@ export function roomFor(
     }
     return agent;
   };
-  const posted = (userId: string, agentName: string | null, at: string) => {
+  const posted = (userId: string, label: string | null, at: string) => {
     const entry = byId.get(userId);
     if (!entry || Date.parse(at) < from) return;
     entry.around = true;
     if (!entry.lastPostAt || at > entry.lastPostAt) entry.lastPostAt = at;
-    const agent = agentOf(entry, agentName);
+    const agent = agentOf(entry, label);
     if (agent && (!agent.lastPostAt || at > agent.lastPostAt)) agent.lastPostAt = at;
   };
 

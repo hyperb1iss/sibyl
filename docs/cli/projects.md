@@ -13,8 +13,9 @@ cd ~/code/backend-api
 sibyl project link
 ```
 
-`sibyl project list` lists the projects you can read. `sibyl show <project-id>` prints one with its
-task counts.
+`sibyl project list` lists every project in the organization, because
+[everyone in it can read them](../guide/multi-tenancy.md#which-one-to-use).
+`sibyl show <project-id>` prints one with its task counts.
 
 ## Link a directory
 
@@ -51,7 +52,7 @@ instead:
 sibyl project update "Backend API" --default-scope project
 ```
 
-Everyone who can read the project then sees them. You need to be the project's owner or a
-maintainer, or an organization owner or admin. A writer without contributor access still saves
-privately. An explicit `--scope` always wins, and `sibyl show <project-id>` prints the current
-default.
+Everyone in the organization can then read them. You need to be the project's owner or a maintainer,
+or an organization owner or admin. `sibyl show <project-id>` prints the current default.
+[Sharing by Default in a Project](../guide/sharing-memory.md#project-default-scope) lists the
+exceptions.

@@ -1,0 +1,86 @@
+---
+title: How Sibyl Stores Data
+description: One SurrealDB database, three ways to connect to it, and why
+---
+
+# How Sibyl Stores Data
+
+A Sibyl server needs one database, SurrealDB, and keeps everything in it: memories, the knowledge
+graph, documents, tasks, and accounts. This page is for whoever runs the server and has to choose
+how it connects. `sibyl up`, the Helm chart, and the Ansible role each choose the right mode for
+you.
+
+## Choose a Mode
+
+| Mode         | Setting                                | Use it for                                         |
+| ------------ | -------------------------------------- | -------------------------------------------------- |
+| **Server**   | `SIBYL_SURREAL_URL=ws://host:8000/rpc` | Teams, production, and more than one Sibyl process |
+| **Embedded** | `SIBYL_SURREAL_DATA_DIR=<directory>`   | One Sibyl process on one machine, without Docker   |
+| **Memory**   | Neither one                            | Tests. Everything is lost when the process stops   |
+
+Set only one of the two: Sibyl does not start with both.
+[SurrealDB URL Forms](./environment.md#surrealdb-url-forms) lists every scheme it accepts.
+
+### Server
+
+SurrealDB runs as its own service, and Sibyl connects to it:
+
+```bash
+SIBYL_SURREAL_URL=ws://surrealdb:8000/rpc
+SIBYL_SURREAL_USERNAME=root
+SIBYL_SURREAL_PASSWORD=<password>
+```
+
+Run SurrealDB 4.0.1 and pin that version. A store that a 3.x server wrote needs the one-way
+[SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md) first.
+
+### Embedded
+
+The database runs inside the Sibyl process and keeps its files in the directory you name.
+[`sibyl serve`](../cli/server.md#serve) works this way, with its data in `~/.sibyl/data/surreal`.
+
+- **Only one Sibyl process may use the directory.** The embedded engine does not notice two writes
+  that conflict, so Sibyl also limits itself to one connection. To run several processes or serve
+  many people, run SurrealDB as a server.
+- **Give it a directory of its own.** Never point it at the files of a SurrealDB server. The
+  embedded engine is a different SurrealDB release.
+- **In production** it also needs `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`. Without it, startup fails.
+
+### Memory
+
+With neither setting, or with `memory://`, the database lives in memory. Sibyl refuses to start this
+way when `SIBYL_ENVIRONMENT=production`.
+
+## What Is Kept Where
+
+| Data                                     | Place                                                          |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| Each organization's knowledge graph      | A SurrealDB namespace of its own, `org_<id>`, database `graph` |
+| Raw memories and documents               | Namespace `sibyl_content`, database `content`, shared by all   |
+| Accounts, members, projects, API keys    | Namespace `sibyl_auth`, database `auth`, shared by all         |
+| Backup archives                          | A directory or S3 bucket, `SIBYL_BACKUP_DIR` or its S3 setting |
+| Model results waiting for the database   | A directory or S3 bucket, `SIBYL_VALIDATION_RECEIPT_DIR` or S3 |
+| Keys generated for a server without them | `~/.sibyl/jwt.key` and `~/.sibyl/settings.key` on the server   |
+
+[Multi-Tenancy](../guide/multi-tenancy.md) explains how organizations are kept apart, and
+[Back Up and Restore](../admin/backup-restore.md) what to save.
+
+Redis is not on this list. It carries jobs, locks, and live updates when you run more than one API
+process or a separate worker, and Sibyl's own Compose files run it without saving anything to disk.
+See [Redis or Valkey](./environment.md#redis-valkey-coordination).
+
+## Why SurrealDB
+
+A memory system needs a graph, a vector index, full-text search, account records, and a place for
+documents. A separate database for each would mean separate upgrades, backups, and health checks for
+everyone who runs Sibyl. SurrealDB does all of these jobs, so there is one database to run and one
+to back up, and on a single machine it can run inside Sibyl's own process.
+
+The price:
+
+- **Fewer operating options than Postgres.** Plan backups around Sibyl's own exports and storage
+  snapshots. Do not expect the point-in-time recovery, managed hosting, or read replicas you may
+  know from Postgres.
+- **Fewer tools.** Fewer dashboards and migration tools support it.
+- **One server pod.** Sibyl runs against a single SurrealDB server. The replicated TiKV build is not
+  tested with it.

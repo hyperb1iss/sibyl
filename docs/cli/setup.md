@@ -104,7 +104,7 @@ The CLI takes the first of these that is set:
 
 `sibyl auth login`, `status` and `logout` look at 4 and 5 before 3. A name that does not exist stops
 the command, so a typo cannot send a write to the wrong server. Only the commands that repair this,
-`setup`, `init`, `doctor` and `config`, warn and go on.
+`setup`, `doctor` and `config`, warn and go on.
 
 `sibyl config context update` changes one value, and `sibyl config context delete` removes a context
 without asking. Contexts live in `~/.sibyl/config.toml`, which you can also edit.
@@ -112,8 +112,9 @@ without asking. Contexts live in `~/.sibyl/config.toml`, which you can also edit
 ## Skill {#skill}
 
 The Sibyl skill teaches a coding agent to look things up before it works and to save what it learns.
-`sibyl setup` installs it. The installed file is short and sends the agent to `sibyl skill get`,
-which comes with the CLI, so upgrading the CLI also upgrades the guidance.
+[Skills and Hooks](../guide/skills.md) explains what it and the hook do. `sibyl setup` installs it.
+The installed file is short and sends the agent to `sibyl skill get`, which comes with the CLI, so
+upgrading the CLI also upgrades the guidance.
 
 ```bash
 sibyl skill install                       # ~/.claude, ~/.codex and ~/.agents
@@ -130,8 +131,8 @@ sibyl update --check
 sibyl update
 ```
 
-`sibyl update` brings the CLI, the server `sibyl up` started on this machine, and the skill and hook
-up to date. It shows the changes and asks first. With a Homebrew install, run
+`sibyl update` brings the CLI, the server that [`sibyl up`](./server.md#up) started on this machine,
+and the skill and hook up to date. It shows the changes and asks first. With a Homebrew install, run
 `brew upgrade hyperb1iss/tap/sibyl` for the CLI, then `sibyl update` for the rest.
 
 - Only a running server that is older than the CLI is upgraded. A stopped one is left alone, and so
@@ -139,5 +140,5 @@ up to date. It shows the changes and asks first. With a Homebrew install, run
 - The new images are downloaded before anything restarts. If they do not start, nothing is rolled
   back, so look at the server's logs.
 - A new major version of the SurrealDB database is never installed for you, because it cannot be
-  undone. `sibyl update` prints the command to run.
+  undone. `sibyl update` prints [the command to run](./server.md#move-from-surrealdb-3-to-4).
 - In a source checkout, run `git pull` and `moon run install-dev` instead.

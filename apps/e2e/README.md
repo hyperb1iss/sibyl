@@ -1,17 +1,33 @@
-# Sibyl E2E Tests
+# Sibyl End-to-End Tests
 
-End-to-end tests that drive a running Sibyl through its API, its CLI and its web app.
+These tests drive a running Sibyl through its API, its CLI, and its web app. CI runs them on every
+code change, so you need them here to debug a failure, or to add a test.
 
-## Prerequisites
+## Run Them
 
-The tests do not start Sibyl. Start it first:
+First [set up a checkout](../../CONTRIBUTING.md). The tests do not start Sibyl, so start it
+yourself, from the root of the repository:
 
 ```bash
-moon run dev          # SurrealDB, the API on :3334 and the web UI on :3337
+moon run dev                    # SurrealDB, the API on 3334, and the web app on 3337
 ```
 
+Then, in another terminal:
+
+```bash
+moon run e2e:test-api           # The API and the CLI
+moon run e2e:test-browser       # The web app. Installs the Chromium that Playwright needs
+moon run e2e:test               # Both. Run moon run e2e:playwright-install once before it
+moon run e2e:test-perf          # The performance suite, which the others leave out
+```
+
+The moon tasks set `SIBYL_E2E_CLI_COMMAND`, so the CLI tests use the CLI from this checkout, not the
+`sibyl` on your `PATH`.
+
+### Keep Them Out of Your Development Data
+
 The tests create users and memories. To keep those out of your development database, run the API
-against a separate SurrealDB container on port 8011 instead:
+against a separate SurrealDB container on port 8011:
 
 ```bash
 moon run e2e-up       # Start the E2E database
@@ -26,29 +42,25 @@ moon run e2e-down     # Afterwards: stop the E2E database and delete its data
 Background jobs run inside the API process unless you configure Redis. With Redis, also start
 `moon run api:worker`.
 
-## Running Tests
+## Where Tests Go
 
-```bash
-# All tests except the performance suite
-moon run e2e:test
-
-# API & CLI tests only
-moon run e2e:test-api
-
-# Browser tests only
-moon run e2e:test-browser
-
-# Live multi-user performance suite
-moon run e2e:test-perf
+```
+tests/
+├── conftest.py       # Shared fixtures (auth, clients, health checks)
+├── api/              # API endpoint tests
+├── cli/              # CLI command tests, run as separate processes
+├── browser/          # Browser tests, with Playwright
+└── perf/             # Multi-user performance suite
 ```
 
-The moon tasks run the CLI from this checkout, not the `sibyl` on your `PATH`, by setting
-`SIBYL_E2E_CLI_COMMAND="uv run --project ../cli sibyl"`.
+Give each test the marker of its folder: `api`, `cli`, `browser`, or `perf`. The moon tasks select
+tests by marker, so a test without one runs only with `moon run e2e:test`. `slow` and `stress` mark
+long-running and load tests.
 
-## Sign-In Budget
+## Sign In as Rarely as You Can
 
 The login route allows five attempts a minute per client address, and a CI job signs in from a
-single machine, so the tests sign in as rarely as they can:
+single machine. A test that signs in once more than it needs to can make an unrelated one fail:
 
 - Each pytest process signs in once through the API, with `SIBYL_E2E_EMAIL` and
   `SIBYL_E2E_PASSWORD`. If you set `SIBYL_E2E_ACCESS_TOKEN` to an access token for that account, it
@@ -81,36 +93,3 @@ moon run e2e:test-perf
 `SIBYL_PERF_MAX_P95_MS` fails the run when 95th-percentile latency is above the value. Leave it
 unset, or set it to `0`, to record latency without a limit. `SIBYL_PERF_MAX_ERROR_RATE` defaults to
 `0`, so any failed request fails the run.
-
-## Test Categories
-
-These are pytest markers, for use with `pytest -m`.
-
-| Marker    | Description                           |
-| --------- | ------------------------------------- |
-| `api`     | REST API endpoint tests               |
-| `cli`     | CLI command tests (via subprocess)    |
-| `browser` | Browser automation tests (Playwright) |
-| `perf`    | Live multi-user performance tests     |
-| `slow`    | Long-running tests                    |
-| `stress`  | Load tests                            |
-
-## Browser Tests Setup
-
-Browser tests use Playwright. `moon run e2e:test-browser` installs the Chromium build they need.
-Before `moon run e2e:test`, install it yourself:
-
-```bash
-moon run e2e:playwright-install
-```
-
-## Structure
-
-```
-tests/
-├── conftest.py       # Shared fixtures (auth, clients, health checks)
-├── api/              # API endpoint tests
-├── cli/              # CLI command tests
-├── browser/          # Browser automation tests
-└── perf/             # Multi-user performance suite
-```

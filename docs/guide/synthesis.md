@@ -1,96 +1,83 @@
 ---
-title: Source-Grounded Synthesis
-description: Build cited documents from your own remembered memory
+title: Synthesis
+description: Collect what Sibyl remembers about a subject into one document with sources
 ---
 
-# Source-Grounded Synthesis
+# Synthesis
 
-Synthesis collects what Sibyl remembers about a subject into one document, with a source for every
-line. Use it as the starting point for release notes, a handover, an audit packet, or a guide.
-
-No language model writes the text. For each section, Sibyl recalls the memories that fit and lists
-them with a short preview and an ID. The result is a well-sourced collection of notes. To turn it
-into finished prose, hand it to your agent as source material.
-
-## Start With the Outline
-
-See whether Sibyl knows enough about the subject before you build the document:
+Synthesis collects what Sibyl knows about a subject into one document, with a source for every
+entry. Use it as the raw material for release notes, a handover, an audit or a guide.
 
 ```bash
-sibyl synthesis draft "How our auth system handles token refresh" --outline
+sibyl synthesis draft "How checkout handles failed payments" --outline
 ```
 
-It lists the sections and how many sources each one has. If a section has few or none, save more
-memories about it, or change the goal.
+No language model writes the text. For each section, Sibyl looks up the memories that fit, and lists
+each one with a short preview and its ID. To turn that into finished prose, give the document to
+your agent as source material.
 
-You can choose the kind of document, which sets its default sections, or name the sections yourself:
+## 1. Look at the Outline
+
+`--outline` lists the sections, and how many sources Sibyl has for each. Where there are few or
+none, save more memories about it first, or change the goal.
+
+The kind of document sets the sections. You can also name them yourself:
 
 ```bash
-sibyl synthesis draft "Version 2.4" --type release_notes
+sibyl synthesis draft "Version 2.4" --type release_notes --outline
 
-sibyl synthesis draft "Payments service handover" \
+sibyl synthesis draft "Payments service handover" --outline \
   --audience "new engineers" \
   --section "How it works::Main components|Known problems::Bugs and workarounds"
 ```
 
-The kinds are `documentation` (the default), `report`, `briefing`, `roadmap`, `release_notes`,
-`audit_packet`, `handbook`, and `custom`.
+## 2. Build the Document
 
-## Build the Document
+Leave out `--outline`, and write the result to a file:
 
 ```bash
-sibyl synthesis draft "How our auth system handles token refresh" > token-refresh.md
+sibyl synthesis draft "How checkout handles failed payments" > failed-payments.md
 ```
 
-The document uses the memories of the project this directory is linked to, or of `--project`. With
-`--all` it uses every project you can read. `--seed` searches with other words than the goal, and
-`--from` names memories or tasks to start from.
+It uses the project this directory is linked to. Only memories that **you** can read go in, so look
+through the document before you send it to somebody else: it can contain your private ones. Hidden
+and corrected memories are left out, and a redacted one appears without its text.
 
-Sibyl only uses memories you can read. It leaves out hidden and corrected ones, and lists a redacted
-one without its text.
+## 3. Read the Gaps
 
-## Read the Gaps
-
-The command lists the gaps it finds at the end of the document and on stderr. A gap means:
+Gaps are listed at the end of the document, and in the terminal as well. A gap means one of these:
 
 - a section has no source
 - a source you named was not found
 - a source has no date
-- a source contains a claim that is still unresolved
+- a source contains a claim that nobody has confirmed or refuted
 
-Add `--strict` in a script, and the command exits with code 1 when there are any. No gaps means that
-every section has dated sources. It does not mean that the sources are right, up to date, or
-complete, so read the document before you rely on it.
+In a script, `--strict` makes the command exit with code 1 when there is a gap. A document without
+gaps has dated sources in every section. The sources can still be wrong, out of date or incomplete,
+so read it before you rely on it.
 
-## Save It
-
-Save a document that is worth finding again:
+## 4. Save or Share It
 
 ```bash
-sibyl synthesis draft "Auth token refresh design" --save --tags auth,design
+sibyl synthesis draft "How checkout handles failed payments" --save --tags checkout
 ```
 
-It is stored as an `artifact`, private unless you choose another
-[scope](../users/sharing-memory.md). A document with gaps is saved too, and records them. One that
-has no sources at all, or that lists a redacted memory, is not saved.
+`--save` stores it as an `artifact`, private unless you choose another [scope](./sharing-memory.md).
+A document with gaps is saved too, together with its gaps. One without any source, or with a
+redacted memory in it, is not saved.
 
-Later synthesis does not use saved documents as sources, so a document never builds on its own
-summaries. To include one anyway, name it with `--from`.
+A saved document is never a source for the next one, so summaries do not pile up on summaries. To
+use one anyway, name it with `--from`.
 
-## From an Agent
+To give somebody a page with a link instead, use [`sibyl publish`](../cli/documents.md#publish).
 
-Over MCP the same steps are three tools: `synthesis_plan` for the outline, `synthesis_draft` for the
-document, with `remember=True` to save it, and `synthesis_verify` for the gaps. See the
-[tool reference](../api/mcp-synthesis.md).
+## From the Web App or an Agent
 
-## Synthesis in the Web UI
+In the [web app](./web-app.md), open **memory**, then **activity**, and choose **write a document**.
+Say what you want and choose **plan it**, change the outline if you like, and then **write it**.
+**keep it in memory** saves the result.
 
-Open **memory**, then **activity**, and choose **write a document**. Say what you want written,
-click **plan it**, change the sections, and have it written. To save the result, use **keep it in
-memory** below it.
+Over MCP, use `synthesis_plan` for the outline, `synthesis_draft` for the document, and
+`synthesis_verify` for the gaps. See the [tool reference](../api/mcp-synthesis.md).
 
-## Next Steps
-
-- [Capturing Knowledge](./capturing-knowledge.md): better memories make better documents
-- [Memory Workspace](./memory-workspace.md): the web pages for memory
-- [`sibyl synthesis draft`](../cli/documents.md#synthesis): choosing sections and sources
+All options of the command are in [Documents](../cli/documents.md#synthesis).

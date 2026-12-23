@@ -1,69 +1,44 @@
 ---
 title: Benchmarks
-description:
-  How Sibyl evaluates retrieval quality, what we currently measure, and where we stand against the
-  AI memory systems field
+description: What Sibyl measures, which results you can cite, and how to check a published number
 ---
 
 # Benchmarks
 
-The pages in this section record what we measure, how we measure it, which results may be cited, and
-how Sibyl compares with other AI memory systems.
+These pages answer two questions: how well does Sibyl find the right memory, and which numbers about
+that can you trust? They are for people who are choosing a memory system, and for people who run the
+benchmarks.
 
-## At A Glance
+::: info No citable number today
 
-::: info No citable LongMemEval-S number right now
-
-LongMemEval-S is a public benchmark that tests whether a memory system can find the right past
-conversation for a question. An earlier Sibyl result predates 1.0 and has been withdrawn as a public
-claim. The benchmark still runs against the live API, with SurrealDB graph and vector retrieval and
-OpenAI embeddings. It uses no LLM to extract or rerank memories, and each question gets its own
-isolated organization. A new number is published only when a current run passes the benchmark gate
-and `benchmarks/results/ai-memory/manifest.json`, the list of citable results, marks it citable.
+Sibyl does not publish a benchmark score today. An earlier LongMemEval-S result predates 1.0 and has
+been withdrawn as a public claim. A new number is published only when a full run on a current
+release passes the benchmark gate, and
+[`manifest.json`](https://github.com/hyperb1iss/sibyl/blob/main/benchmarks/results/ai-memory/manifest.json),
+the list of citable results, marks it citable.
 
 :::
 
-## Pages In This Section
+## Which Page to Read
 
-- [LongMemEval-S](./longmemeval.md): how the live eval runs, what its metrics mean, reproduction
-  commands, and what a result may claim.
-- [LongMemEval-V2](./longmemeval-v2.md): how Sibyl runs the official test harness for this newer
-  benchmark of web-agent memory, and what must be true before a score is published.
-- [AI Memory Landscape](./ai-memory-landscape.md): how Sibyl compares with other memory systems, why
-  retrieval scores and question-answering scores cannot be compared, and where Sibyl trails current
-  research.
-- [Benchmark Methodology](./benchmark-methodology.md): every eval command, the pass thresholds, the
-  reporting rules, and the format of the citable-results list.
+- [AI Memory Landscape](./ai-memory-landscape.md) compares Sibyl with other memory systems. It
+  explains why most published scores cannot be compared, and says where Sibyl trails.
+- [LongMemEval-S](./longmemeval.md) is the main benchmark: 500 questions about past conversations,
+  asked through the live API. Read how it runs and what a result may claim.
+- [LongMemEval-V2](./longmemeval-v2.md) is a newer benchmark on the work of web agents, run inside
+  its official harness.
+- [Benchmark Methodology](./benchmark-methodology.md) is for people who run evals: every command,
+  the pass thresholds, and the rules for citing a result.
 
-## What We Measure
+## Why You Can Check a Number
 
-Each evaluation has a specific scope:
+Every full LongMemEval-S run uploads two artifacts:
 
-| Eval                          | What it measures                                                                                | When to use it               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------- |
-| `moon run bench-live-smoke`   | Response shape and filtered search on a running server; latency budgets only on request         | Local sanity check           |
-| `moon run core:bench-context` | Quality of the context Sibyl assembles for an agent, on eight fixed scenarios (needs `--cases`) | Retrieval and policy changes |
-| `moon run bench-live`         | Search quality and latency against the running API                                              | Runtime evidence             |
-| `LongMemEval Live Smoke` (CI) | A 25-question sample, on the daily schedule and every manual dispatch                           | Quick regression signal      |
-| `LongMemEval Live Full` (CI)  | All 500 questions against a temporary stack, on the Sunday schedule or on request               | Public claims                |
-| LongMemEval offline           | The same data replayed through a Chroma index, without the Sibyl API                            | Algorithm baseline           |
+- **The report**, `longmemeval_live_full.json`. It has the overall, per-type and per-question
+  results, with ranked result IDs, latencies, ingest statistics, and the number of results that
+  leaked in from another question. It also records the commit, the dataset hash, the embedding
+  provider, and the search index settings.
+- **The diagnostics**: the server, worker and database logs, and resource statistics.
 
-Only a full LongMemEval live run that the manifest marks citable can back a public claim about live
-retrieval. The other evaluations are checks or baselines.
-[Benchmark Methodology](./benchmark-methodology.md) has the exact commands, reporting rules, and
-thresholds.
-
-## Why The Numbers Are Reproducible
-
-Every full LongMemEval run uploads two artifacts:
-
-- **The report**, `longmemeval_live_full.json`: overall, per-type, and per-question results with
-  ranked result IDs, answer ranks, latencies, ingest statistics, readiness probes, and the number of
-  results that leaked in from another question. It also records the commit SHA, dataset hash,
-  embedding provider, HNSW (vector index) settings, how result lists were merged, which text was
-  indexed, projection and extraction settings, and repeat count.
-- **Diagnostics**: the raw server and worker logs, the SurrealDB container log, its inspection
-  output and resource statistics, and a copy of the report.
-
-To verify a published number, download the run's artifact, read it with `jq`, and compare it to the
-cited value. The [LongMemEval-S page](./longmemeval.md#reproducibility) has the exact commands.
+To check a published number, download the artifact of its run and compare the value with the cited
+one. [LongMemEval-S](./longmemeval.md#reproducibility) has the commands.

@@ -1,20 +1,31 @@
 # MCP Tool: explore
 
-Browses the knowledge graph without a search query. Use it to list what exists, see what one entity
-links to, and order a task's dependencies.
+Browses the knowledge graph without a search query: list what exists, see what one entry links to,
+and order a task's dependencies. To find something by what it says, use [`search`](./mcp-search.md).
 
-## Overview
+```json
+{
+  "name": "explore",
+  "arguments": {
+    "mode": "list",
+    "types": ["task"],
+    "project": "project_ff36e7926972",
+    "status": "todo,doing"
+  }
+}
+```
 
-| Mode           | Answers                                                                                                |
+| `mode`         | Answers                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------ |
-| `list`         | Which entities match these filters?                                                                    |
-| `related`      | What does this entity link to directly?                                                                |
+| `list`         | Which entries match these filters? Archived tasks are left out                                         |
+| `related`      | What does this entry link to directly?                                                                 |
 | `dependencies` | What must be done before this task?                                                                    |
 | `traverse`     | The same direct links as `related`. For links further out, use [`expand_neighbors`](./mcp-traverse.md) |
 
-To find something by what it says, use [`search`](./mcp-search.md).
+Everyone can call it, and it shows only what you may read. To find the ID of a project, which most
+other tools need, list them with `"types": ["project"]`.
 
-## Input Schema
+## Arguments
 
 ```typescript
 interface ExploreInput {
@@ -36,20 +47,14 @@ interface ExploreInput {
 }
 ```
 
-The REST endpoint can also filter by epic, priority, complexity, feature, and tags, and can page
-through long lists. See [rest-search.md](./rest-search.md#graph-exploration).
-
-### Entity Types
-
-Any [entity type](../guide/entity-types.md) works. Common ones:
-
-```
-project, epic, task, decision, episode, pattern, rule, procedure, template, topic, note, source
-```
+`types` takes any [entity type](../guide/knowledge-graph.md#entity-types).
+[The REST endpoint](./rest-search.md#graph-exploration) can also filter by epic, priority,
+complexity, feature, and tags, and can page through long lists.
 
 ### Relationship Types
 
-Each link in the graph has a type. These are the ones you are most likely to filter by:
+Each link in the graph has a type. These are the ones you are most likely to filter by. Unknown
+types are ignored.
 
 | Type                              | Links                                         |
 | --------------------------------- | --------------------------------------------- |
@@ -62,15 +67,7 @@ Each link in the graph has a type. These are the ones you are most likely to fil
 | `PART_OF`                         | A passage to the memory it was cut from       |
 | `DERIVED_FROM`, `DOCUMENTED_IN`   | Knowledge to its source                       |
 
-Unknown types are ignored.
-
-### Task Status Values
-
-```
-backlog, todo, doing, blocked, review, done, archived
-```
-
-## Response Schema
+## Result
 
 ```typescript
 interface ExploreResponse {
@@ -85,6 +82,7 @@ interface ExploreResponse {
   next_offset?: number; // Where the next page starts. Used by the REST endpoint
 }
 
+// From list and dependencies
 interface EntitySummary {
   id: string;
   type: string;
@@ -93,6 +91,7 @@ interface EntitySummary {
   metadata: Record<string, any>;
 }
 
+// From related and traverse
 interface RelatedEntity {
   id: string;
   type: string;
@@ -103,182 +102,49 @@ interface RelatedEntity {
 }
 ```
 
-## Mode: list
+- `outgoing` means that the link starts at the entry you asked about. `incoming` means that it
+  points there.
+- A page of `list` can hold fewer than `limit` entries while `has_more` is true, because entries you
+  may not read are removed after the page is fetched.
 
-### List All Projects
+### Dependencies
 
-```json
-{
-  "name": "explore",
-  "arguments": {
-    "mode": "list",
-    "types": ["project"]
-  }
-}
-```
-
-**Response:**
-
-```json
-{
-  "mode": "list",
-  "entities": [
-    {
-      "id": "project_abc123",
-      "type": "project",
-      "name": "Auth System",
-      "description": "Authentication and authorization services",
-      "metadata": {
-        "status": "active",
-        "repository_url": "github.com/org/auth"
-      }
-    }
-  ],
-  "total": 1,
-  "filters": { "types": ["project"] },
-  "limit": 50,
-  "offset": 0,
-  "has_more": false,
-  "actual_total": 1,
-  "next_offset": null
-}
-```
-
-A page can hold fewer than `limit` entities while `has_more` is true, because rows the caller cannot
-read are removed after the page is fetched.
-
-### List Tasks by Status
-
-```json
-{
-  "name": "explore",
-  "arguments": {
-    "mode": "list",
-    "types": ["task"],
-    "project": "project_abc123",
-    "status": "todo,doing"
-  }
-}
-```
-
-### List Patterns by Language
-
-```json
-{
-  "name": "explore",
-  "arguments": {
-    "mode": "list",
-    "types": ["pattern"],
-    "language": "typescript",
-    "limit": 20
-  }
-}
-```
-
-## Mode: related
-
-```json
-{
-  "name": "explore",
-  "arguments": {
-    "mode": "related",
-    "entity_id": "pattern_oauth",
-    "relationship_types": ["REQUIRES", "RELATED_TO"]
-  }
-}
-```
-
-**Response:**
-
-```json
-{
-  "mode": "related",
-  "entities": [
-    {
-      "id": "rule_jwt_validation",
-      "type": "rule",
-      "name": "JWT Validation Rules",
-      "relationship": "REQUIRES",
-      "direction": "outgoing",
-      "distance": 1
-    }
-  ],
-  "total": 1
-}
-```
-
-`outgoing` means the link starts at the entity you asked about. `incoming` means it points there.
-
-## Mode: dependencies
-
-Lists a task and everything it depends on, however long the chain. The task you asked about comes
-first and the tasks it rests on come later, so read the list from the end to get a working order.
-
-```json
-{
-  "name": "explore",
-  "arguments": {
-    "mode": "dependencies",
-    "entity_id": "task_123"
-  }
-}
-```
-
-**Response:**
+`dependencies` lists a task and everything it depends on, however long the chain. The task you asked
+about comes first, and the tasks it rests on come later, so read the list from the end to get a
+working order. `metadata` says how far away each one is:
 
 ```json
 {
   "mode": "dependencies",
   "entities": [
     {
-      "id": "task_123",
+      "id": "task_72ce6db8bb63",
       "type": "task",
-      "name": "Implement auth flow",
-      "description": "Add login and registration",
-      "metadata": { "status": "doing", "depth": 0, "is_root": true, "project_id": "project_abc123" }
+      "name": "Handle the OAuth callback",
+      "description": "Exchange the code for a token, with PKCE.",
+      "metadata": { "status": "doing", "depth": 0, "is_root": true, ... }
     },
     {
-      "id": "task_110",
+      "id": "task_653a9c5403fb",
       "type": "task",
-      "name": "Create user model",
-      "description": "Define user entity and migrations",
-      "metadata": { "status": "done", "depth": 1, "is_root": false, "project_id": "project_abc123" }
-    },
-    {
-      "id": "task_100",
-      "type": "task",
-      "name": "Set up database",
-      "description": "Initialize the schema",
-      "metadata": { "status": "done", "depth": 2, "is_root": false, "project_id": "project_abc123" }
+      "name": "Register the app with the provider",
+      "description": "Ask for a client ID and a redirect address.",
+      "metadata": { "status": "done", "depth": 1, "is_root": false, ... }
     }
   ],
-  "total": 3
+  "total": 2,
+  ...
 }
 ```
 
-If tasks depend on each other in a circle, `filters` names the links that close it:
-
-```json
-{
-  "filters": {
-    "circular_dependencies": [{ "from": "task_123", "to": "task_100" }],
-    "warning": "Circular dependencies detected"
-  }
-}
-```
+If tasks depend on each other in a circle, `filters.circular_dependencies` names the links that
+close it.
 
 ## When Nothing Comes Back
 
 `explore` answers with an empty list where you might expect an error:
 
-- The `entity_id` does not exist, or the caller cannot read it.
+- The `entity_id` does not exist, or you may not read it.
 - `related`, `traverse`, or `dependencies` was called without an `entity_id`. `filters.error` says
-  so.
-- The lookup failed. The server log has the reason.
-
-## Related
-
-- [mcp-search.md](./mcp-search.md) - Search by meaning
-- [mcp-traverse.md](./mcp-traverse.md) - Follow links further, and read one memory in full
-- [mcp-manage.md](./mcp-manage.md) - Change tasks and epics
-- [rest-search.md](./rest-search.md) - The REST endpoint, with more filters
+  `entity_id required for related/traverse mode`.
+- `list` was called without `types`. It then looks only for patterns, rules, templates, and topics.

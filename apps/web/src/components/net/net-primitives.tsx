@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { createContext, useContext, useState } from 'react';
+import { agentName } from '@/lib/agent-name';
 import { formatActivityTime } from '@/lib/constants/activity';
 import { formatDateTime } from '@/lib/constants/formatting';
 import { useNow } from '@/lib/hooks/now';
@@ -68,11 +69,11 @@ export function AgentLabel({ agent, session }: { agent: string; session?: string
     <span
       title={
         session
-          ? `Agent label from the client. Session ${visibleText(session)}`
-          : 'Agent label from the client'
+          ? `Its client calls it ${visibleText(agent)}. Session ${visibleText(session)}`
+          : `Its client calls it ${visibleText(agent)}`
       }
     >
-      <SafeText text={agent} />
+      <SafeText text={agentName(agent)} />
     </span>
   );
 }

@@ -1,43 +1,42 @@
-# Development coding tasks
+# Development Coding Tasks
 
-Eight small Python repositories exercise four pairs of related contracts.
-Each repository contains a failing implementation, a written behavior contract,
-and public tests that run with Python's standard library. The runner's separate
-checker also tests cases that a partial fix can miss.
+These eight small Python repositories are ready-made tasks for the
+[agent task runner](../README.md). Use them to try a model, a tool or a memory setup. Do not use
+them to report a score: they are exposed development material, not held-out tasks.
 
-| Family | First contract | Second contract |
-| --- | --- | --- |
-| Configuration presence | Preserve explicit falsey overrides | Treat a null patch value as deletion |
-| Pagination | Preserve zero and empty-string cursors | Advance offsets through filtered pages |
-| Time boundaries | Compare half-open windows as absolute instants | Include both entitlement dates |
-| Event ordering | Select the greatest version per key | Apply every delta in arrival order |
+Each repository has a broken implementation, a written contract, and public tests that need only the
+Python standard library. A separate checker also tests cases that a partial fix can miss. The tasks
+come in pairs whose contracts look alike but need different fixes:
 
-The paired contracts require different fixes. For example, choosing the newest
-state event is correct for versioned snapshots but drops required increments
-from an ordered delta stream.
+| Family                 | First contract                                 | Second contract                        |
+| ---------------------- | ---------------------------------------------- | -------------------------------------- |
+| Configuration presence | Preserve explicit falsey overrides             | Treat a null patch value as deletion   |
+| Pagination             | Preserve zero and empty-string cursors         | Advance offsets through filtered pages |
+| Time boundaries        | Compare half-open windows as absolute instants | Include both entitlement dates         |
+| Event ordering         | Select the greatest version per key            | Apply every delta in arrival order     |
 
-The task definitions in `tasks.json` use the existing runner's `Task` schema.
-Paths and SHA-256 digests are relative to this directory. Copy the declared
-artifacts into a frozen experiment root and include these task definitions in
-its manifest. Use the [coding controller](../README.md) with explicit model,
-tool, token and cost budgets. Only each task's `workspace` entries belong in the
-candidate repository; the checker and validation reference edits remain outside.
+For example, choosing the newest event is right for versioned snapshots, and loses required
+increments in an ordered stream of deltas.
 
-Run the corpus checks from the repository root:
+## Use a Task
+
+`tasks.json` holds the definitions in the runner's `Task` format, with paths and SHA-256 digests
+relative to this directory. Copy the files a task names into a frozen experiment directory, and
+include its definition in the manifest. Give the candidate only the task's `workspace` files. The
+checker stays outside.
+
+Do not edit or reformat the files in `tasks/`, the READMEs there included. `tasks.json` pins them by
+digest.
+
+## Check the Tasks
 
 ```sh
-moon run root:agent-task-test -- -k development_corpus
+moon run agent-task-test -- -k development_corpus
 ```
 
-The checks run each initial repository through the existing runner, validate a
-complete repair, then confirm that a plausible partial repair passes public
-tests but fails the separate checker. Reference edits live only in the test
-harness and are applied to disposable validation copies. The harness uses a
-synthetic controller and makes no model calls.
+For each task, this checks that the original repository fails, a complete repair passes, and a
+plausible partial repair passes the public tests but fails the checker. It calls no model. It shows
+that the tasks tell those repairs apart, and nothing about a model or about learning.
 
-These tasks are exposed development material. They are not held-out evaluation
-or learning experiences. The checker executes candidate Python under the same
-user and does not provide sealed isolation. Passing corpus validation establishes
-that the tasks and checks discriminate these repairs; it establishes no model
-score or learning benefit. Freeze separate learning and held-out task families
-before making a consolidation comparison.
+The checker runs candidate Python as your own user, so this is not isolation. Before you compare
+memory setups, freeze separate task families for learning and for the held-out test.

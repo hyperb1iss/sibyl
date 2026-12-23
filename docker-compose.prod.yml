@@ -39,6 +39,10 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     container_name: sibyl-backend
+    networks:
+      default:
+        # The web image forwards /api to this name.
+        aliases: [api]
     volumes:
       - validation_receipts:/home/sibyl/.sibyl
     depends_on:
@@ -115,8 +119,8 @@ services:
   # ==========================================================================
   frontend:
     build:
-      context: ./apps/web
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/web/Dockerfile
     container_name: sibyl-frontend
     depends_on:
       backend:

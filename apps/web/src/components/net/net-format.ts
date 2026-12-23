@@ -1,3 +1,4 @@
+import { agentName } from '@/lib/agent-name';
 import type {
   NetAuthor,
   NetMessage,
@@ -385,10 +386,10 @@ export function presenceFor(
   };
 }
 
-/** "Ada Lovelace (claude-code)", the way a listener reads in a tooltip. */
+/** "Ada Lovelace (Claude Code)", the way a listener reads in a tooltip. */
 export function listenerLabel(listener: Pick<NetWatcher, 'name' | 'user_id' | 'agent'>): string {
   const name = authorName({ name: listener.name, email: null, user_id: listener.user_id });
-  return listener.agent ? `${name} (${listener.agent})` : name;
+  return listener.agent ? `${name} (${agentName(listener.agent)})` : name;
 }
 
 export function continuityHref(projectId?: string | null, source = '', subject = '') {

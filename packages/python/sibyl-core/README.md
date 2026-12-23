@@ -115,50 +115,20 @@ draft = await generator.generate("Summarize these notes: ...", max_tokens=512)
 A **surface** is a kind of work: `crawler`, `memory`, `synthesis`, or `default`. Each can have its
 own model.
 
-## Entity Types
+## Entities and Relationships
 
-An entity is one record in the graph. There are 34 types, defined in
-[`models/entities.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/models/entities.py).
-[Entity Types](https://hyperb1iss.github.io/sibyl/guide/entity-types.html) explains when to use
-each.
+An entity is one record in the graph, and a relationship links two of them. The types are defined in
+[`models/entities.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/models/entities.py)
+as `EntityType` and `RelationshipType`, and
+[The Knowledge Graph](https://hyperb1iss.github.io/sibyl/guide/knowledge-graph.html) explains when
+to use each.
 
-- **Work:** `task`, `epic`, `project`, `milestone`, `team`
-- **Knowledge:** `pattern`, `episode`, `procedure`, `rule`, `guide`, `template`, `error_pattern`,
-  `tool`, `language`, `topic`
-- **Memory:** `decision`, `plan`, `idea`, `claim`, `artifact`, `session`, `note`, `preference`,
-  `domain`
-- **People and places:** `person`, `place`, `event`
-- **Sources:** `source`, `document`, `passage`, `knowledge_source`, `config_file`, `slash_command`
-- **Made by Sibyl:** `community`, a cluster of related entities
-
-## Relationship Types
-
-`RelationshipType` lists the links between entities, such as `BELONGS_TO`, `DEPENDS_ON`, and
-`DERIVED_FROM`. Sibyl makes most of them itself.
-
-### Predicates a writing agent can declare
-
-Whoever saves a memory can declare five kinds of link. Put the word before the ID, in `related_to`:
-
-```python
-related_to = ["supersedes:decision_0a1b"]
-```
-
-The new memory comes first in the sentence, so this reads "the new memory supersedes
-`decision_0a1b`".
-
-| Declaration    | Link          | Meaning                                         |
-| -------------- | ------------- | ----------------------------------------------- |
-| `supersedes:`  | `SUPERSEDES`  | Replaces the target, which is now out of date   |
-| `contradicts:` | `CONTRADICTS` | Says the opposite of the target                 |
-| `requires:`    | `REQUIRES`    | Depends on the target being true, or done first |
-| `supports:`    | `SUPPORTS`    | Is evidence for the target                      |
-| `decides:`     | `DECIDES`     | Settles the question the target raises          |
-
-An ID alone makes a plain `RELATED_TO` link. Any other word is read as part of the ID, without an
-error. The same declarations work in the MCP `add` and `remember` tools and in `POST /api/entities`.
+Sibyl makes most links itself. Whoever saves a memory can declare five kinds, with a word before the
+ID, as in `related_to = ["supersedes:decision_0a1b"]`: `supersedes`, `contradicts`, `requires`,
+`supports`, and `decides`. An ID alone makes a plain `RELATED_TO` link. **Any other word is read as
+part of the ID, without an error.**
 [`models/relations.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/models/relations.py)
-explains why these five.
+says how each one affects search, and why there are only five.
 
 ## Configuration
 
@@ -194,73 +164,60 @@ requests. `SIBYL_LLM_TIMEOUT_SECONDS` replaces both. If you set it, also set
 [Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists every
 setting, and says what to do before you change an embedding model.
 
-## Structure
+## How the Code Is Organized
 
 ```
 src/sibyl_core/
-├── models/            # Entities, tasks, projects, context packs, synthesis
+├── models/            # Entities, relationships, tasks, projects, context packs
 ├── services/          # Graph managers, memory, reflection, synthesis
-├── retrieval/         # Search, ranking, and context packs
-├── tools/             # What the MCP tools do
-├── tasks/             # Task workflow, estimates, dependencies, consolidation
+├── retrieval/         # Search and ranking
+├── tools/             # What the MCP tools and the REST API do, such as search and context
+├── memory_pipeline/   # Rules shared by saving and retrieving memories
+├── projection/        # Builds graph entities from raw memories
+├── tasks/             # Task workflow, estimates, dependencies
 ├── ai/                # Language models: registry, providers, Extractor, Generator
 ├── embeddings/        # Embedding providers
 ├── backends/surreal/  # SurrealDB connection and schema
-├── memory_pipeline/   # Rules shared by saving and retrieving memories
-├── projection/        # Builds graph entities from raw memories
+├── storage/           # Interfaces and models for graph storage
 ├── auth/              # Tokens, password hashing, and who may read a memory
+├── network/           # Safe fetching of outside URLs
+├── logging/           # Log format and colors
 ├── migrate/           # Migration archives
 ├── export/            # Writes memories to files
 ├── evals/             # Retrieval benchmarks
-└── audit/             # Audit events
+├── audit/             # Audit events
+└── utils/             # Small helpers
 ```
+
+[How Recall Works](https://hyperb1iss.github.io/sibyl/architecture/retrieval-system.html) follows a
+query through `retrieval/`.
 
 ## Development
 
-From a checkout of the repository, with [moon](https://moonrepo.dev):
+First [set up a checkout](https://github.com/hyperb1iss/sibyl/blob/main/CONTRIBUTING.md). Then, from
+the root of the repository:
 
 ```bash
-moon run core:test        # Tests
-moon run core:lint        # Lint
-moon run core:typecheck   # Type check
+moon run core:check             # Lint, type check, and tests
+moon run core:test              # Only the tests. No server needed
+moon run core:bench-retrieval   # Search quality, on fixed test data
+moon run core:bench-live        # Search quality, on your running server (read-only)
+moon run core:bench-context     # Context pack quality, on your running server (read-only)
 ```
 
 Set `SIBYL_MOCK_LLM=true` to replace the embedding provider with a fake one that needs no key.
-
-These measure search quality. The last two only read, and need a running server:
-
-```bash
-moon run core:bench-retrieval   # On fixed test data
-moon run core:bench-live        # Search on your server
-moon run core:bench-context     # Context packs on your server
-```
 
 **Adding a language model provider.** Add it to `sibyl_core.ai.providers`, `sibyl_core.ai.registry`,
 and `LLMProviderName`, then to the server's settings schemas, and add a live check to
 `scripts/llm/verify_registry.py`.
 
-### Completed Validation Receipt Recovery
-
-When a model finishes checking a memory, Sibyl writes the result to an encrypted file, called a
-validation receipt, before it saves it to the database. If the database is down at that moment, the
-result is recovered from the receipt, and the model is not called and paid for a second time.
-
-Receipts go to `~/.sibyl/validation-receipts`. Set `SIBYL_VALIDATION_RECEIPT_DIR` to another
-directory, or `SIBYL_VALIDATION_RECEIPT_URL` to an S3 location. For anyone running a server:
-
-- Every API and worker process must see the same receipts, also after a restart. A process that
-  cannot find a receipt refuses to repeat the work.
-- Back up receipts together with the database. The key for each receipt is in the database, so one
-  is useless without the other.
-- A receipt is deleted once the database has the result. If the source memory is purged, its key is
-  erased, and the receipt can no longer be read.
-- If the process stops after the model answers and before the receipt is written, or both stores are
-  lost, Sibyl records the outcome and cost as unknown. It does not call the model again by itself.
-
-[Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) has the
-settings, and the
-[Helm chart page](https://hyperb1iss.github.io/sibyl/deployment/helm-chart.html#durable-validation-receipts)
-has the Kubernetes and S3 setup.
+**Paid model answers are saved before the database write.** When a model finishes checking a memory,
+Sibyl first writes the result to an encrypted file, called a validation receipt. If the database is
+down at that moment, the result is recovered from the receipt, and the model is not called again. If
+the process stops before the receipt is written, Sibyl records the outcome and cost as unknown, and
+does not repeat the call by itself.
+[Validation Receipts](https://hyperb1iss.github.io/sibyl/deployment/environment.html#validation-receipts)
+says where they are kept and what an operator must share and back up.
 
 ## License
 

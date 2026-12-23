@@ -2,9 +2,9 @@
 
 - Status: living product and architecture spec
 - Last validated: 2026-07-01
-- Current release floor: v1.4.1
-- Active plan: [`SIBYL_1_5_PLAN.html`](SIBYL_1_5_PLAN.html); product strategy and claim boundaries
-  live in [`SIBYL_POST_1_0_ROADMAP.md`](SIBYL_POST_1_0_ROADMAP.md)
+- Current release: v1.6.0
+- Product strategy and claim boundaries live in
+  [`SIBYL_POST_1_0_ROADMAP.md`](SIBYL_POST_1_0_ROADMAP.md)
 
 This document defines Sibyl's northstar: the product shape, architecture principles, and quality
 gates for the next form of the system.
@@ -22,10 +22,6 @@ win a "better database" argument against the database vendor. Its moat is everyt
 substrate: the memory loop as legible verbs, the auth/multi-tenancy runtime, task coordination as a
 first-class memory citizen, self-hostability, and governed team memory with provenance that the
 frontier labs refuse to build. See [`SIBYL_POST_1_0_ROADMAP.md`](SIBYL_POST_1_0_ROADMAP.md) §1.
-
-Active executable plan: [`SIBYL_1_5_PLAN.html`](SIBYL_1_5_PLAN.html). The 1.4 plan and its execution
-record are [`SIBYL_1_4_PLAN.md`](SIBYL_1_4_PLAN.md) and
-[`SIBYL_1_4_EXECUTION.md`](SIBYL_1_4_EXECUTION.md).
 
 ## Northstar
 
@@ -751,13 +747,9 @@ First large-corpus gate:
 ### W5. SurrealDB SDK and Runtime Hardening
 
 Status: SDK 2.0 compatibility slice landed. The lockfile now resolves `surrealdb` 2.0.0, the default
-local/CI server image is pinned to `surrealdb/surrealdb:v4.0.0` (SurrealKV storage; SDK 2 reaches it
+local/CI server image is pinned to `surrealdb/surrealdb:v4.0.1` (SurrealKV storage; SDK 2 reaches it
 through the compact CBOR encoding for datetimes and durations), and the core/API/CLI Surreal
 contract tests pass against it.
-
-The official Python SDK's latest stable PyPI release is `surrealdb` 2.0.0, released 2026-04-23.
-Sibyl currently needs a compatibility spike before building new Cloud or live-query work on old SDK
-assumptions.
 
 Runtime gates:
 
@@ -978,9 +970,3 @@ Validated against current primary sources on 2026-04-26:
 - MemPalace memory stack docs: <https://mempalaceofficial.com/concepts/memory-stack>
 - MemPalace knowledge graph docs: <https://mempalaceofficial.com/concepts/knowledge-graph.html>
 - MemPalace agent diary docs: <https://mempalaceofficial.com/concepts/agents.html>
-
-Local planning source:
-
-- `/tmp/sibyl-surreal-research/00-synthesis.md`
-- `~/dev/mempalace`
-- `~/dev/haven`

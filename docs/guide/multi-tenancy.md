@@ -1,164 +1,108 @@
 ---
-title: Multi-Tenancy
-description: Organization scoping and graph isolation
+title: Organizations and Teams
+description: Decide what to separate, work in several organizations, and see how they are kept apart
 ---
 
-# Multi-Tenancy
+# Organizations and Teams
 
-One Sibyl server can hold several **organizations**. Each has its own members, projects, memories,
-and knowledge graph, and searches never cross from one to another. This page explains what an
-organization separates, how to work with more than one, and how the separation is built.
+One Sibyl server can hold several **organizations**. Each has its own people, projects and memories,
+and nothing crosses from one to another. This page helps you decide what to separate with an
+organization, a team or a project, and how to work in more than one.
 
-## Organizations, Teams, and Projects
+## Which One to Use
 
-| Level            | What it is for                                                          |
-| ---------------- | ----------------------------------------------------------------------- |
-| **Organization** | The outer boundary. People in different organizations share nothing     |
-| **Team**         | A group of people inside an organization, with its own shared memory    |
-| **Project**      | One body of work. A project's members decide who can read and change it |
+| Use             | When                                                         | Who can read what is inside                                |
+| --------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| An organization | People must not see each other's work, such as two customers | Only its members                                           |
+| A team          | A group shares lessons across several projects               | Its members, and the owners and admins of the organization |
+| A project       | One body of work, usually one repository                     | **Everyone in the organization**                           |
 
-Every user has a **personal organization**, created with their account. They can also belong to any
-number of others.
+::: warning A project does not hide anything
 
-Use a separate organization when people must not see each other's work, for example for two
-customers. Inside one organization, use [projects](./project-organization.md),
-[teams](../cli/organizations.md#teams), and [memory scopes](../users/sharing-memory.md) to control
-who sees what.
+Every member of an organization can read every project in it, with its tasks and its project
+memories. Access to a project decides who can **change** it. If some people must not read something,
+keep it private, save it for a team, or use a separate organization.
+[Who Can Read It](./sharing-memory.md) has the full rules.
 
-## Organization Management
+:::
 
-```bash
-# The organizations you belong to, and your role in each
-sibyl org list
+Every user also has a **personal organization**, created with the account.
 
-# Create one. This also switches you into it
-sibyl org create --name "Example Team"
-
-# Work in another organization
-sibyl org switch example-team
-```
-
-Every command you run after switching applies to that organization. In the web UI, use the
-organization switcher.
-
-### Members and Roles
+## Work in an Organization
 
 ```bash
-sibyl org members list example-team
-sibyl org members add example-team <user-id> --role member
-sibyl org members role example-team <user-id> admin
-sibyl org members remove example-team <user-id>
+sibyl org list                             # the organizations you are in, and your role in each
+sibyl org create --name "Storefront"       # create one, and switch to it
+sibyl org switch storefront                # work in another one
 ```
 
-| Role     | Can                                                                          |
-| -------- | ---------------------------------------------------------------------------- |
-| `owner`  | Do everything, including managing other owners and deleting the organization |
-| `admin`  | Manage members, settings, and projects                                       |
-| `member` | Read and write memories, tasks, and projects                                 |
-| `viewer` | Read only                                                                    |
+Everything you run after a switch belongs to that organization. The web app has a switcher for the
+same purpose.
 
-To bring in someone who has no account yet, see [Inviting Users](../admin/inviting-users.md).
-[Authorization](../api/auth-authorization.md) lists what each role can do in detail.
+To bring somebody in, see [Inviting Users](../admin/inviting-users.md). The commands for members,
+teams and API keys are in [the command reference](../cli/organizations.md).
 
-### Deleting an Organization
+| Role     | Can                                                                               |
+| -------- | --------------------------------------------------------------------------------- |
+| `owner`  | Do everything, including managing other owners and deleting the organization      |
+| `admin`  | Manage members, teams, settings and every project                                 |
+| `member` | Read everything shared with them, save memories, and create projects of their own |
+| `viewer` | Read                                                                              |
 
-An owner can delete an organization with `DELETE /api/orgs/{slug}`. That permanently removes its
-graph, memories, crawled sources, projects, teams, API keys, and backup records. Personal
-organizations cannot be deleted.
+A member needs [write access](../admin/inviting-users.md#give-people-write-access-to-a-project) to
+work on a project that somebody else created. [Authorization](../api/auth-authorization.md) lists
+what each role can do in detail, and the roles within a project.
 
-## How Sibyl Knows Which Organization
+## Several Organizations or Servers
 
-Every request carries a credential, and the credential names the organization:
-
-- **When you are signed in,** your access token contains the organization you last switched to.
-- **An API key** belongs to the one organization it was created in. To use another, create a key
-  there.
+A **context** is a saved combination of a server, an organization and a project. With contexts you
+can keep your own server and your team's server side by side:
 
 ```bash
-sibyl auth api-key create --name "CI" --scopes mcp,api:read
+sibyl config context create work --server https://sibyl.example.com --org storefront
+sibyl --context work task list             # use it for one command
 ```
 
-A key can also be limited to certain projects or memory spaces. See
-[API Keys](../api/auth-api-keys.md).
+[Contexts](../cli/setup.md#contexts) shows how to give a directory its own.
 
-### Several Servers or Organizations
-
-A CLI **context** is a saved combination of server, organization, and project. Use contexts to move
-between, for example, a server on your laptop and your team's server:
-
-```bash
-sibyl config context create staging --server https://sibyl.example.com --org example-team
-
-# Use it for one command
-sibyl --context staging task list
-SIBYL_CONTEXT=staging sibyl task list
-```
-
-See [`sibyl config context`](../cli/setup.md#contexts) for how to pin a directory to one.
+An API key belongs to the organization it was created in, and `sibyl org switch` does not change
+that. To use another organization, create a key there.
 
 ## How Data Is Separated
 
-```mermaid
-flowchart TD
-    DB[("SurrealDB")]
-    subgraph OrgA["Namespace org_550e8400… (organization A)"]
-        A1["Entities and relationships"]
-    end
-    subgraph OrgB["Namespace org_6fa459ea… (organization B)"]
-        B1["Entities and relationships"]
-    end
-    subgraph Content["Namespace sibyl_content (shared)"]
-        C1["Raw memories and crawled documents,<br/>each row marked with its organization"]
-    end
-    subgraph Auth["Namespace sibyl_auth (shared)"]
-        AU["Accounts, members, projects, API keys"]
-    end
-    DB --> OrgA
-    DB --> OrgB
-    DB --> Content
-    DB --> Auth
-```
+Sibyl keeps everything in one SurrealDB database, divided into namespaces:
 
-There are two kinds of separation:
+| Namespace       | Holds                                            | How organizations are kept apart                                |
+| --------------- | ------------------------------------------------ | --------------------------------------------------------------- |
+| `org_<id>`      | The knowledge graph of one organization          | Each organization has a namespace of its own                    |
+| `sibyl_content` | The original text of memories, and crawled pages | Every row names its organization, and every query filters on it |
+| `sibyl_auth`    | Accounts, members, projects, teams and API keys  | The same                                                        |
 
-- **The knowledge graph** of each organization has its own database namespace. A graph query runs
-  inside one namespace, so it cannot reach another organization's graph even if a filter is missing.
-- **Raw memories, crawled documents, and accounts** share namespaces. Every row carries an
-  organization ID, and Sibyl filters on it in every query.
+A graph query runs inside one namespace. It cannot reach another organization's graph, even if a
+filter were missing.
 
-If a customer or a regulation requires physically separate storage, run a separate Sibyl server with
-its own database.
+If a customer or a regulation asks for physically separate storage, run a second Sibyl server with a
+database of its own.
 
-## For Contributors
+## Delete an Organization
 
-Code that touches the graph must name the organization. There is no default:
+An owner can delete an organization through the REST API, with `DELETE /api/orgs/{slug}`. There is
+no command for it.
 
-```python
-from sibyl_core.services.graph import get_surreal_graph_runtime
+::: danger There is no undo
 
-runtime = await get_surreal_graph_runtime(str(org.id))
-entity = await runtime.entity_manager.get("task_abc123")
-```
+This removes the organization's graph, memories, crawled sources, projects, teams, API keys and
+backup records for good. Make a [backup](../admin/backup-restore.md) first if you may need anything.
 
-An empty organization ID raises `ValueError`. Graph queries do not need an organization filter,
-because the runtime already points at the right namespace. Queries against `sibyl_content` and
-`sibyl_auth` always need one.
+:::
 
-## Troubleshooting
+A personal organization cannot be deleted.
 
-### Data Is Missing
+## When Something Is Missing or Refused
 
-You are probably in a different organization than you expect. Check with `sibyl org list`, then
-switch. If you use an API key, remember that switching does not affect it.
+**Your data is gone.** You are probably in another organization. Check with `sibyl org list`, then
+switch. If you use an API key, the key decides instead.
 
-### Permission Denied
-
-1. Run `sibyl org list` to confirm that you are a member, and check your role.
-2. Check that you have access to the project.
-3. With an API key, check its scopes and whether it is limited to certain projects.
-
-## Next Steps
-
-- [Project Organization](./project-organization.md): structuring work inside an organization
-- [Sharing Memory](../users/sharing-memory.md): who can read a memory
-- [Storage Modes](./storage-modes.md): where the database runs
+**`Access denied`.** Check your role with `sibyl org list`. In a project, you need at least the
+contributor role to change something. With an API key, check its scopes, and whether it is limited
+to certain projects: `sibyl auth api-key list`.

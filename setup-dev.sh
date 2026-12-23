@@ -326,10 +326,9 @@ print_summary() {
     header "Setup Complete"
 
     echo -e "${NEON_CYAN}Quick Start:${RESET}"
-    echo -e "  ${DIM}Start infrastructure:${RESET}  moon run dev"
-    echo -e "  ${DIM}Stop infrastructure:${RESET}   moon run stop"
-    echo -e "  ${DIM}Run tests:${RESET}             moon run :test"
-    echo -e "  ${DIM}Run linting:${RESET}           moon run :lint"
+    echo -e "  ${DIM}Start Sibyl:${RESET}           moon run dev"
+    echo -e "  ${DIM}Stop it:${RESET}               moon run stop"
+    echo -e "  ${DIM}Check your changes:${RESET}    moon run :check"
     echo ""
     echo -e "${NEON_CYAN}Ports:${RESET}"
     echo -e "  ${DIM}API + MCP:${RESET}    ${CORAL}3334${RESET}"

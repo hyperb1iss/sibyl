@@ -1,29 +1,27 @@
 # screen48
 
-The Sibyl 1.4 learning diagnostic: six authored development tasks in two families
-(interval_capacity, utf8_framing), four memory arms (native, raw_retrieval,
-strong_summary, no_memory), two checkpoints (0 = before one complete ordinary
-consolidation cycle over the 233 admitted captures, 1 = after). 48 cells.
+screen48 is a diagnostic of whether Sibyl's consolidated memories help a model solve coding tasks.
+It runs 48 cells: six development tasks in two families (`interval_capacity` and `utf8_framing`),
+four memory arms (`native`, `raw_retrieval`, `strong_summary`, `no_memory`), and two checkpoints. At
+checkpoint 0, nothing has been consolidated. Checkpoint 1 follows one complete, ordinary
+consolidation cycle over the 233 admitted captures.
 
-Layout:
+It reports observations, not a score. The tasks come from
+[`transfer_material/`](../transfer_material), and attempts run through the
+[agent task runner](../README.md).
 
-- `contract.py`: fixed policy (tasks, arms, budgets, headers, material bindings).
-- `recall/episode_render.py`: renders a pinned episode view as quoted historical evidence
-  (`RENDERER_VERSION`, recorded in every pack). The `<source>` block stays hash-bound to the
-  material; the solver reads the rendering, never a transcript-shaped JSON view.
-- `recall/`: pack preparation over product recall and search owners.
-- `material/`: frozen policy inputs, the 233-source geometry, the summary library.
-- `schedule/`: the frozen 48-cell schedule and task bindings.
-- `cycle.py`: drives the product dream job until every original is terminal.
-- `checkpoints.py`: native inventory snapshots and pack preparation per checkpoint.
-- `materialize.py`: one-task-per-checkpoint manifests over `benchmarks.agent_tasks.manifest`.
-- `launcher.py`: 48-row executor with atomic claim and per-cell receipts.
-- `headroom.py`: no-memory screen over the rest of the catalogued material, banded from a Wilson
-  interval over at least `MINIMUM_REPETITIONS` (5) known outcomes per task; a default run asks for
-  `DEFAULT_REPETITIONS` (10), the first count at which headroom is reachable.
-- `probe.py`: floor probe, every arm of a catalogued task at one checkpoint, bound to a `headroom.json`
-  that measured that task at the minimum repetitions.
-- `observation.py`: the observation-only report over the 48-row schedule.
-- `devbox/`: staging, preflight and phase runners for the eval host.
-
-Task material for the transfer tasks lives in `benchmarks/agent_tasks/transfer_material/`.
+| Path              | What it does                                                                                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contract.py`     | The fixed policy: tasks, arms, budgets, headers, material bindings                                                                                                                                       |
+| `material/`       | Frozen policy inputs, the layout of the 233 sources, the summary library                                                                                                                                 |
+| `schedule/`       | The frozen schedule of 48 cells, and the task bindings                                                                                                                                                   |
+| `cycle.py`        | Runs Sibyl's own consolidation job until every original capture is finished                                                                                                                              |
+| `checkpoints.py`  | Takes the inventory of memories at a checkpoint and prepares its packs                                                                                                                                   |
+| `recall/`         | Prepares packs through Sibyl's own recall and search. `episode_render.py` shows a pinned episode as quoted historical evidence, never as JSON that looks like a transcript. Its version is in every pack |
+| `materialize.py`  | Writes manifests with one task and one checkpoint each                                                                                                                                                   |
+| `launcher.py`     | Claims the budget of the whole schedule, then runs each cell once and keeps a receipt                                                                                                                    |
+| `observation.py`  | Writes the report over the 48 cells                                                                                                                                                                      |
+| `headroom.py`     | Measures what the model solves without memory on the rest of the material. It needs at least 5 known outcomes for each task. The default is 10, the first count at which it can report headroom          |
+| `probe.py`        | Runs every arm on one task that the model does not solve reliably without memory. It needs a `headroom.json` that measured the task                                                                      |
+| `intervention.py` | Changes which learned item a pack contains, for one task, to show why an arm helped                                                                                                                      |
+| `devbox/`         | Staging, preflight and phase runners for a remote host                                                                                                                                                   |

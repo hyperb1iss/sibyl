@@ -1,38 +1,36 @@
 ---
 title: Audit Log
-description: Reading and exporting Sibyl audit events
+description: Find out who signed in, read, or changed something, and export the record
 ---
 
 # Audit Log
 
-The audit log records security-relevant activity in one organization: sign-ins, API keys, membership
-changes, and who read or changed which memories. Only owners and admins of the organization can open
-it. Everyone else gets HTTP 403.
+The audit log shows who did what in one organization: sign-ins, API keys, membership changes, and
+who read or changed which memories. Only owners and admins of the organization can open it. Everyone
+else gets HTTP 403.
 
-## Open The Audit Log
+## Open the Audit Log
 
-In the web UI, open **settings**, **audit log**. The filters are:
+In the web app, open **settings**, **audit log**. Pick a person or an action to see only their
+events. **more filters** has the rest:
 
-- **Person:** who did it. For someone who has left the organization, enter their user ID (a UUID)
-  under **more filters**, **person ID**.
-- **Action:** what they did. Each choice stands for one exact action name, such as `memory.recall`.
-  You can also enter that name under **more filters**, **action name**.
-- **from** and **until**, under **more filters:** start and end time, both inclusive.
-- **done to**, under **more filters:** text to look for in the event details, such as a project or
-  source ID.
+- **from** and **until:** start and end time, both inclusive.
+- **done to:** text to look for in the event details, such as a project or source ID.
+- **person ID** and **action name:** for someone or something missing from the lists. The ID is a
+  UUID, and an action name looks like `memory.recall`.
 
-The **done to** filter searches only the most recent events that match the other filters, at least
-200 and at most 5,000 of them. To look for a resource further back, narrow the time range first.
+**done to** searches only the most recent events that match the other filters, at least 200 and at
+most 5,000 of them. To look for a resource further back, narrow the time range first.
 
 The API is `GET /api/admin/audit`. It takes `action`, `user_id`, `resource`, `start_time`,
 `end_time`, `limit` (at most 200), and `offset`, and returns `events`, `total`, and `has_more`.
 
 ## Export Events
 
-The **download CSV** and **download JSON** buttons export the newest 50 events that match the
-filters. `GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when
-`limit` asks for more. A CSV file does not say that events are missing. A JSON file does: check
-`has_more` and `total` in it.
+**download CSV** and **download JSON** export the newest 50 events that match the filters.
+`GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when `limit`
+asks for more. A CSV file does not say that events are missing. A JSON file does: check `has_more`
+and `total` in it.
 
 ::: warning Export a complete record through the paged API
 
@@ -56,17 +54,17 @@ Set an `end_time` in the past, so that new events do not shift the pages while y
 
 :::
 
-## Events To Expect
+## Events to Expect
 
-| Event family   | Examples                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------- |
-| Authentication | `auth.oidc.login`, `auth.local.login`, `auth.break_glass.login`, `auth.token.refresh`, `auth.logout` |
-| API keys       | `auth.api_key.create`, `auth.api_key.revoke`                                                         |
-| Memory         | `memory.remember`, `memory.recall`, `memory.context_pack`, `memory.promote`, `memory.delete`         |
-| Denied reads   | `memory.policy_deny`                                                                                 |
-| Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.update_role` |
-| Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                      |
-| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                |
+| Event family   | Examples                                                                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authentication | `auth.oidc.login`, `auth.local.login`, `auth.break_glass.login`, `auth.token.refresh`, `auth.logout`                                                |
+| API keys       | `auth.api_key.create`, `auth.api_key.revoke`                                                                                                        |
+| Memory         | `memory.remember`, `memory.recall`, `memory.context_pack`, `memory.promote`, `memory.delete`                                                        |
+| Denied reads   | `memory.policy_deny`                                                                                                                                |
+| Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.add`, `project.member.update_role`, `project.member.remove` |
+| Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                                                                     |
+| Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                                                               |
 
 These are not recorded:
 
@@ -77,11 +75,12 @@ These are not recorded:
 Each event names its actor and marks whether that actor is a person (`user`) or a bot (`service`),
 in the `actor_kind` field of the JSON and a column of the CSV. Changes a person makes to a bot are
 recorded under that person, with the bot in `details.bot_user_id`; a key issued to a bot names the
-bot in `details.owner_user_id`. See [Bot Accounts](/users/bot-accounts).
+bot in `details.owner_user_id`. See [Bot Accounts](../guide/bot-accounts.md).
 
-Treat exported rows as sensitive operational data.
+**Treat an export as sensitive.** It holds IP addresses, user agents, and which records people
+opened.
 
-## Which Organization Holds A Sign-In
+## Which Organization Holds a Sign-In
 
 Each event belongs to one organization, and the audit log shows only the organization you are
 working in.
@@ -92,7 +91,7 @@ working in.
   shared organization, `org.switch` shows when a user switched to it.
 
 For what a break-glass event contains and where to find it, see
-[Break-Glass Access](break-glass.md#audit-expectations).
+[Break-Glass Access](./break-glass.md#audit-expectations).
 
 ## Retention
 

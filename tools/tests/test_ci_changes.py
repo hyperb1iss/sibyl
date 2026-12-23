@@ -179,6 +179,7 @@ TRUST_GATES = frozenset(
         "~:large-corpus-rehearsal-test",
         "~:okf-export-gate-test",
         "~:doc-claim-gate-test",
+        "~:docs-truth-test",
         "~:backup-restore-gate-test",
         "~:enterprise-readiness-evidence-test",
     }

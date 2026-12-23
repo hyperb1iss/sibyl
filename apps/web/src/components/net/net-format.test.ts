@@ -205,19 +205,19 @@ describe('presence', () => {
   }
 
   it('counts a reader of every channel under each channel, newest first', () => {
-    expect(listeners('@ada')).toEqual(['Ada (claude-code)', 'Grace (herald)']);
-    expect(listeners('#reviews')).toEqual(['Grace (herald)', 'Grace (codex)']);
+    expect(listeners('@ada')).toEqual(['Ada (Claude Code)', 'Grace (herald)']);
+    expect(listeners('#reviews')).toEqual(['Grace (herald)', 'Grace (Codex)']);
     expect(listeners('@nobody')).toEqual(['Grace (herald)']);
   });
 
   it("collapses an agent's sessions into one listener, keeping its latest read", () => {
     const ada = presenceFor(presence, '@ada').listening[0];
     expect(ada.last_seen).toBe('2026-11-05T10:01:00Z');
-    expect(listeners(null)).toEqual(['Ada (claude-code)', 'Grace (herald)', 'Grace (codex)']);
+    expect(listeners(null)).toEqual(['Ada (Claude Code)', 'Grace (herald)', 'Grace (Codex)']);
   });
 
   it('lists recent posters for the channel asked about', () => {
-    expect(presenceFor(presence, '#reviews').recent.map(listenerLabel)).toEqual(['Grace (codex)']);
+    expect(presenceFor(presence, '#reviews').recent.map(listenerLabel)).toEqual(['Grace (Codex)']);
     expect(presenceFor(presence, '#deploys').recent).toEqual([]);
   });
 });

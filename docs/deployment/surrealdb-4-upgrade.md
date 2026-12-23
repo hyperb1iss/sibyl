@@ -5,15 +5,20 @@ description: Convert a SurrealDB 3.x store to SurrealDB 4.0, one way, on every k
 
 # SurrealDB 4.0 Upgrade
 
-Sibyl runs on one SurrealDB server release, `surrealdb/surrealdb:v4.0.1`. A new installation starts
-on it and needs nothing from this page.
+This page moves the data of a server from SurrealDB 3.x to 4.0, the release Sibyl runs on
+(`surrealdb/surrealdb:v4.0.1`). A server that was first installed with 4.0 needs nothing from it.
 
-If your data was written by a SurrealDB 3.x server, it has to be converted once before 4.0 opens it.
-**The conversion is one-way:** 3.x cannot open the data afterwards, so you take a copy first. Go
-straight to the section for your deployment if you know the background: [Compose](#compose),
-[Ansible](#ansible), [Helm](#helm), or [a server the CLI runs](#cli-runtimes).
+**The conversion is one-way:** 3.x cannot open the data afterwards, so you take a copy first. Read
+[What Happens](#what-happens) and [The Steps](#the-steps), then follow the section for your server:
 
-## What happens
+| Your server                          | Follow                                                  |
+| ------------------------------------ | ------------------------------------------------------- |
+| Started with `sibyl up`              | [A Server From `sibyl up`](#cli-runtimes): two commands |
+| Kubernetes with the Helm chart       | [Helm](#helm)                                           |
+| One host, set up with Ansible        | [Ansible](#ansible)                                     |
+| A Compose file, or a source checkout | [Compose](#compose)                                     |
+
+## What Happens
 
 - **4.0 converts the store in place.** 3.x kept its data in RocksDB files, which 4.0 cannot use.
   Started once with `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true` on the same directory, 4.0 converts
@@ -55,9 +60,9 @@ straight to the section for your deployment if you know the background: [Compose
 - **The image runs as uid and gid 65532.** The compose files and the Ansible role hand the data
   directory to that user with a one-shot `surreal-init`, and the Helm chart sets `fsGroup: 65532`.
 
-## The steps
+## The Steps
 
-Every surface below follows the same sequence:
+Every section below follows the same sequence:
 
 1. **Upgrade Sibyl first, while SurrealDB is still on 3.x.** Sibyl 1.5.0 and later work with both.
    Earlier releases cannot sign in or write on 4.0 at all
@@ -167,8 +172,8 @@ untouched. `docker compose logs surreal-init` shows the reason, which is one of 
 ## Ansible
 
 1. Upgrade the role while SurrealDB stays on 3.x: set `sibyl_surreal_image` to the 3.x image you run
-   and `sibyl_surreal_path` to `rocksdb:///data/sibyl.db`, set `sibyl_version` to the new release,
-   and run the playbook.
+   and `sibyl_surreal_path` to `rocksdb:///data/sibyl.db`, install the new release of the collection
+   as in [Operations](./ansible.md#operations), and run the playbook.
 2. On the host, stop `sibyl.service`. Then take the cold copy of the `sibyl_surreal_data` volume and
    check free disk as in the [Compose](#compose) steps 3 and 4.
 3. For a store over 10 GB, raise the `start_period` values in the role's `files/docker-compose.yml`
@@ -184,7 +189,7 @@ does not match the image's major version.
 
 ## Helm
 
-The `charts/surrealdb` wrapper sets `SURREAL_SURREALKV_ENABLE_VLOG=false`, `fsGroup: 65532` with
+The `sibyl-surrealdb` chart sets `SURREAL_SURREALKV_ENABLE_VLOG=false`, `fsGroup: 65532` with
 `fsGroupChangePolicy: OnRootMismatch`, readiness on `/ready`, and a ten-minute liveness delay. The
 upstream chart it wraps has no startup probe, so the liveness delay is what keeps the kubelet from
 killing the pod while it converts.
@@ -266,9 +271,9 @@ name its version (such as `v3.2.4`, not `latest`), the path must be absolute, a 
 `rocksdb:`, and 4.x runs only on `surrealkv:`. To stay on 3.x, set
 `surrealdb.surrealdb.path: rocksdb:/data/db` with the 3.x tag.
 
-## CLI runtimes
+## A Server From `sibyl up` {#cli-runtimes}
 
-For a server that `sibyl up` started, the CLI does the move.
+The CLI does the whole move for you.
 
 `sibyl up`, `sibyl update` and an ordinary `sibyl docker upgrade` never move SurrealDB to a new
 major version. They leave it on 3.x and say so. When you are ready:
@@ -306,7 +311,7 @@ Cap SurrealDB's cache with `SURREAL_SURREALKV_BLOCK_CACHE_CAPACITY` (bytes); the
 `SURREAL_ROCKSDB_*` settings are ignored. If you also set `SURREAL_MEMORY_THRESHOLD`, it must exceed
 the block cache.
 
-## Roll back
+## Roll Back
 
 Anything written on 4.0 after the conversion is lost.
 

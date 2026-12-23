@@ -1,4 +1,5 @@
 import { countOf, countWord } from '@/components/home/home-format';
+import { agentName } from '@/lib/agent-name';
 import type {
   MemoryAuditEvent,
   MemoryScope,
@@ -236,18 +237,6 @@ function outcomeOf(event: MemoryAuditEvent): string {
   }
   if (action.endsWith('_review')) return HELD_BACK[event.policy_reason ?? ''] ?? '';
   return '';
-}
-
-const AGENTS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-};
-
-/** "claude-code" and "agent:codex" by the names their makers use. */
-export function agentName(agent: string): string {
-  const name = agent.replace(/^agent:/, '');
-  return AGENTS[name.toLowerCase()] ?? name;
 }
 
 export function captureHref(id: string): string {

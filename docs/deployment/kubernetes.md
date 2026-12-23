@@ -1,207 +1,230 @@
-# Production Kubernetes Deployment
+---
+title: Run Sibyl on Kubernetes
+description: From an empty namespace to a team signing in, with a check after every step
+---
 
-Deploy Sibyl to a production Kubernetes cluster using Helm.
-[Installing Sibyl](../admin/installing.md) adds single sign-on and first-owner setup, and the
-[Helm chart reference](helm-chart.md) covers every value.
+# Run Sibyl on Kubernetes
 
-## Prerequisites
+This page takes you from an empty namespace to a team that signs in to its own Sibyl server. The
+seven steps use the two published Helm charts, and each one ends with a check. The
+[options](#more-than-one-replica) after them add replicas, single sign-on, and your own secret
+store.
 
-- A Kubernetes cluster. The `sibyl-surrealdb` chart needs 1.29 or later.
-- `kubectl` configured for your cluster
-- Helm 3
-- A **SurrealDB** 4.0.1 server, from the `sibyl-surrealdb` chart or one you run elsewhere
-- Valkey or Redis, for the multi-replica setup on this page
+The result is three pods: the database, the API, and the web app. Background jobs run inside the
+API, so you need no Redis and no separate worker until you want
+[more than one replica](#more-than-one-replica).
 
-## Architecture Overview
+## What You Need
 
-```
-+---------------------------- Production Cluster -----------------------------+
-|                                                                              |
-|  +------------------+     +------------------+     +------------------+      |
-|  |  Ingress/Gateway |     |    Backend (n)   |     |   Frontend (n)   |      |
-|  |                  |---->|    HPA: 2-10     |     |   HPA: 2-10      |      |
-|  +------------------+     +--------+---------+     +------------------+      |
-|                                    |                                         |
-|                          +---------+--------+                                |
-|                          |    Worker (n)    |                                |
-|                          |    HPA: 1-5      |                                |
-|                          +------------------+                                |
-|                                                                              |
-+------------------------------------------------------------------------------+
-                                    |
-                         +----------+-----------+
-                         |      SurrealDB       |
-                         | graph + content +    |
-                         | auth (unified)       |
-                         +----------------------+
-```
+- **A cluster** with Kubernetes 1.29 or later and a default storage class that can create
+  ReadWriteOnce volumes.
+- **`kubectl` and Helm 3 or later,** pointed at that cluster.
+- **An ingress controller,** a host name that points to it, and a TLS certificate. The examples use
+  ingress-nginx, cert-manager, and `sibyl.example.com`. A [Gateway API](#route-with-the-gateway-api)
+  controller works too.
+- **API keys for the models:** by default Anthropic for language and OpenAI for embeddings. On AWS,
+  [Amazon Bedrock](./helm-chart.md#amazon-bedrock) replaces both keys with an IAM role.
 
-SurrealDB is the only data store. See [Storage Modes](../guide/storage-modes.md) for connection
-options.
-
-## Quick Start
-
-Before installing, create the `sibyl-validation-receipts` persistent claim. The API and the worker
-both mount it. It holds validation receipts (encrypted copies of finished model results, kept until
-the database has them) and, in its `backups` directory, the organization backup archives. Replicas
-on more than one node need ReadWriteMany storage. To keep receipts in S3 instead, see
-[Durable Validation Receipts](helm-chart.md#durable-validation-receipts), and give backup archives a
-bucket prefix or a claim of their own ([Backup Archives](helm-chart.md#backup-archives)).
+## 1. Create the Namespace and Secrets
 
 ```bash
-# Add namespace
 kubectl create namespace sibyl
 
-# Create secrets
-kubectl create secret generic sibyl-secrets -n sibyl \
-  --from-literal=SIBYL_JWT_SECRET=$(openssl rand -hex 32) \
-  --from-literal=SIBYL_SETTINGS_KEY=$(openssl rand -base64 32 | tr '+/' '-_') \
-  --from-literal=SIBYL_OPENAI_API_KEY=sk-... \
-  --from-literal=SIBYL_ANTHROPIC_API_KEY=sk-ant-...
-
+# The database's root password
 kubectl create secret generic sibyl-surreal -n sibyl \
-  --from-literal=password=<your-surreal-password>
+  --from-literal=password="$(openssl rand -hex 32)"
 
-kubectl create secret generic sibyl-redis -n sibyl \
-  --from-literal=password=<your-valkey-password>
+# Sibyl's signing key, its encryption key, and your model provider keys
+kubectl create secret generic sibyl-secrets -n sibyl \
+  --from-literal=SIBYL_JWT_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=SIBYL_SETTINGS_KEY="$(openssl rand -hex 32)" \
+  --from-literal=SIBYL_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+  --from-literal=SIBYL_OPENAI_API_KEY="$OPENAI_API_KEY"
+```
 
-# Install with Helm from the published repository
+`SIBYL_JWT_SECRET` and `SIBYL_SETTINGS_KEY` are required: without either one, the pods do not start.
+
+::: warning Keep a copy of `SIBYL_SETTINGS_KEY` outside the cluster
+
+Provider keys saved in the web app are encrypted with it, and nothing can read them without it.
+Print it with:
+
+```bash
+kubectl get secret sibyl-secrets -n sibyl -o jsonpath='{.data.SIBYL_SETTINGS_KEY}' | base64 -d
+```
+
+:::
+
+**Check:** `kubectl get secrets -n sibyl` lists `sibyl-surreal` with 1 entry and `sibyl-secrets`
+with 4.
+
+## 2. Install the Database
+
+The `sibyl-surrealdb` chart runs SurrealDB in one pod with its data on a persistent volume. It does
+not create a root login, so this file gives the server and the chart's setup job the password from
+step 1:
+
+```yaml
+# values-surrealdb.yaml
+connection:
+  existingSecret: sibyl-surreal
+
+# The database pod's account already has the release's name, so the chart's
+# jobs need another one.
+serviceAccount:
+  name: sibyl-surrealdb-jobs
+
+surrealdb:
+  persistence:
+    size: 100Gi
+    annotations:
+      # Keeps the data if someone uninstalls the release.
+      helm.sh/resource-policy: keep
+  # Helm replaces lists, so the chart's own three entries are repeated here.
+  podExtraEnv:
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: ""
+    - name: OTEL_SERVICE_NAME
+      value: sibyl-surrealdb
+    - name: SURREAL_SURREALKV_ENABLE_VLOG
+      value: "false"
+    - name: SURREAL_USER
+      value: root
+    - name: SURREAL_PASS
+      valueFrom:
+        secretKeyRef:
+          name: sibyl-surreal
+          key: password
+```
+
+```bash
 helm repo add sibyl https://raw.githubusercontent.com/hyperb1iss/sibyl/gh-pages
 helm repo update
 
-helm upgrade --install sibyl sibyl/sibyl \
+helm upgrade --install sibyl-surrealdb sibyl/sibyl-surrealdb \
   -n sibyl \
-  -f values-production.yaml
+  -f values-surrealdb.yaml \
+  --timeout 35m
 ```
 
-No SurrealDB yet? [Install it with the chart](#install-surrealdb-with-the-chart) before this last
-command.
+The install ends with a setup job that waits up to 30 minutes for the database to be ready. Helm
+gives up after 5 minutes unless you raise its timeout.
 
-Installing from a source checkout works the same way with the local chart path: replace
-`sibyl/sibyl` with `./charts/sibyl`.
+- **SurrealDB creates the root user on its first start with an empty store.** Changing the Secret
+  later does not change the password of an existing store.
+- **Without `connection.existingSecret`,** the chart's jobs read a Secret named
+  `sibyl-surrealdb-root` (for this release name), which nothing creates. The setup job then cannot
+  start.
 
-`SIBYL_JWT_SECRET` and `SIBYL_SETTINGS_KEY` are required: without either key in the Secret, the pods
-do not start. Keep a copy of `SIBYL_SETTINGS_KEY` somewhere safe. Provider keys saved in the web app
-are encrypted with it and cannot be read without it.
+**Check:** Helm prints `STATUS: deployed`, and the database is up:
 
-## Values Configuration
+```bash
+kubectl rollout status deployment/sibyl-surrealdb -n sibyl
+```
 
-Create a `values-production.yaml`:
+```text
+deployment "sibyl-surrealdb" successfully rolled out
+```
+
+## 3. Create a Volume for Sibyl's Files
+
+The API keeps two things outside the database: validation receipts (encrypted copies of finished
+model results, held until the database has them) and the organizations' backup archives. Both go on
+one volume:
 
 ```yaml
-publicUrl: "https://sibyl.example.com"
+# receipts-pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sibyl-validation-receipts
+  namespace: sibyl
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+```
 
-# Redis coordination: needed for more than one backend pod or a separate worker
-coordinationBackend: "redis"
+```bash
+kubectl apply -f receipts-pvc.yaml
+```
+
+A full volume stops validation, and the archives take most of the space, so
+[size it](./helm-chart.md#sizing-a-claim) for the backups you keep. You can also keep both in S3:
+see [Durable Validation Receipts](./helm-chart.md#durable-validation-receipts) and
+[Backup Archives](./helm-chart.md#backup-archives).
+
+**Check:** `kubectl get pvc -n sibyl` lists the claim. `Pending` is fine for now if your storage
+class waits for the first pod that uses the volume.
+
+## 4. Install Sibyl
+
+```yaml
+# values-sibyl.yaml
+publicUrl: https://sibyl.example.com
 
 backend:
-  replicaCount: 2
-
-  image:
-    repository: ghcr.io/hyperb1iss/sibyl-api
-    tag: "1.6.0"
-    pullPolicy: Always
-
-  # Reference pre-created secrets
   existingSecret: sibyl-secrets
   validationReceipts:
     existingClaim: sibyl-validation-receipts
-    # Or keep receipts in S3 and leave existingClaim empty:
-    # url: "s3://sibyl-receipts/prod?region=us-west-2"
-  # Archives default to the receipts claim; with receipts in S3:
-  # backupArchives:
-  #   url: "s3://sibyl-backups/prod?region=us-west-2"
-  # Only the ingress controller pods' own range, so logins key on each user's
-  # address. Never the pod CIDR; see "Client Addresses Behind the Ingress".
-  forwardedAllowIps: "10.250.0.0/28"
-
-  # SurrealDB connection
   surreal:
-    url: "ws://your-surrealdb.example.com:8000/rpc"
-    username: "root"
+    url: ws://sibyl-surrealdb:8000/rpc
     existingSecret: sibyl-surreal
-    namespacePrefix: "org_"
-    database: "graph"
+```
 
-  # Valkey/Redis coordination for multi-replica deployments
-  redis:
-    host: "valkey.example.svc.cluster.local"
-    port: "6379"
-    jobsDb: "1"
-    rateLimitDb: "4"
-    existingSecret: sibyl-redis
-    secretKey: password
+`publicUrl` is the address people will open. Sign-in callbacks, reset links, and the setup command
+for each machine are built from it.
 
-  env:
-    SIBYL_SERVER_HOST: "0.0.0.0"
-    SIBYL_SERVER_PORT: "3334"
-    SIBYL_ENVIRONMENT: "production"
-    SIBYL_LLM_PROVIDER: "anthropic"
-    SIBYL_LLM_MODEL: "claude-haiku-5-5"
+```bash
+helm upgrade --install sibyl sibyl/sibyl \
+  -n sibyl \
+  -f values-sibyl.yaml
+```
 
-  # Enable autoscaling
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
-    targetCPUUtilizationPercentage: 70
-    targetMemoryUtilizationPercentage: 80
+The API creates and migrates the database schemas when it starts. There is no migration job to run.
 
-  # Enable PodDisruptionBudget
-  pdb:
-    enabled: true
-    minAvailable: 1
+**Check:** both deployments roll out, and the API says it is ready:
 
-  # Spread pods across nodes
-  podAntiAffinity:
-    enabled: true
-    type: soft
-    topologyKey: kubernetes.io/hostname
+```bash
+kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
+kubectl rollout status deployment/sibyl-frontend -n sibyl
 
-  resources:
-    limits:
-      cpu: 2000m
-      memory: 2Gi
-    requests:
-      cpu: 500m
-      memory: 512Mi
+kubectl port-forward -n sibyl service/sibyl-backend 8334:3334 &
+sleep 2
+curl -s http://localhost:8334/api/health/ready
+kill %1
+```
 
-frontend:
-  enabled: true
-  replicaCount: 2
+The answer starts with `{"status":"ready"`. When it says `not_ready`, the entry with `"ready":false`
+names the part that is missing. If a pod does not start, see
+[Troubleshooting](./troubleshooting.md#kubernetes).
 
-  image:
-    repository: ghcr.io/hyperb1iss/sibyl-web
-    tag: "1.6.0"
+::: tip Will your team use single sign-on only?
 
-  apiUrl: "http://sibyl-backend:3334/api"
+Set it up now, before anyone can reach the server: follow [Single Sign-On](./single-sign-on.md),
+then continue with step 5 and skip step 6. The first person who signs in as an owner completes the
+setup.
 
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
+:::
 
-  pdb:
-    enabled: true
-    minAvailable: 1
+## 5. Open It to Your Network
 
-worker:
-  enabled: true
-  replicaCount: 2
+Add the routes to `values-sibyl.yaml`:
 
-  autoscaling:
-    enabled: true
-    minReplicas: 1
-    maxReplicas: 5
-
-  pdb:
-    enabled: true
-    minAvailable: 1
-
-# Ingress (adjust for your ingress controller)
-# ingress.hosts is the shared route table. Enable ingress.classic for a classic
-# networking.k8s.io/v1 Ingress, or ingress.gatewayApi for a Gateway API HTTPRoute.
+```yaml
 ingress:
+  classic:
+    enabled: true
+    className: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+      nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    tls:
+      - secretName: sibyl-tls
+        hosts:
+          - sibyl.example.com
   hosts:
     - host: sibyl.example.com
       paths:
@@ -230,125 +253,222 @@ ingress:
         - path: /.well-known/oauth-protected-resource
           pathType: Prefix
           service: backend
+        # Everything else is the web app.
         - path: /
           pathType: Prefix
           service: frontend
-  # Classic Ingress (NGINX and similar):
-  classic:
+```
+
+::: danger Do step 6 right after this one
+
+Until the first account exists, anyone who can reach the server can create it and become its owner.
+If the address is public, let only your own address through the ingress until step 6 is done.
+
+:::
+
+Run the same `helm upgrade --install` command as in step 4.
+
+**Check:** the API and the OAuth routes both answer with JSON, not with a web page:
+
+```bash
+curl -s https://sibyl.example.com/api/health
+curl -s https://sibyl.example.com/.well-known/oauth-authorization-server
+```
+
+The first answer starts with `{"status":"healthy"`.
+
+## 6. Create the Owner and the Team's Organization
+
+1. Open `https://sibyl.example.com`. A new server shows its setup wizard.
+2. Enter your name, email, and a password. The first account runs the server. The wizard asks for
+   model provider keys first only when the Secret does not cover them.
+3. Open **settings**, **organizations**, choose **new organization**, and name it after your team,
+   for example Storefront.
+
+Your account starts in a personal organization that belongs to you alone. The team works in the
+shared one, so create it before anyone connects a machine: a new login lands in the team's
+organization by itself when it is the only one.
+
+**Check:** the setup is closed to everyone else:
+
+```bash
+curl -s https://sibyl.example.com/api/setup/status
+```
+
+The answer contains `"needs_setup":false` and `"setup_complete":true`.
+
+## 7. Connect the First Machine
+
+On your own computer:
+
+```bash
+# macOS
+brew install hyperb1iss/tap/sibyl && sibyl setup https://sibyl.example.com
+
+# Linux, or anywhere with uv
+uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
+```
+
+[`sibyl setup`](../cli/setup.md) signs you in through the browser and installs the Sibyl skill for
+your coding agents.
+
+**Check:** a memory you save comes back:
+
+```bash
+sibyl doctor
+sibyl remember "Where our server runs" "Sibyl runs in the sibyl namespace of our cluster."
+sibyl context "where does our server run" --all
+```
+
+`sibyl doctor` exits with 0 when the config, the server, your sign-in, and a test write all work.
+
+Now [invite your team](../admin/inviting-users.md). Each person signs up with their invitation and
+runs the same line. The web app shows it, with your address filled in, on its Connect card. Then
+[give them write access](../admin/inviting-users.md#give-people-write-access-to-a-project) to the
+projects they work on, because a new project is read-only for everybody but its creator and the
+organization's owners and admins. People can also hand the setup to an agent with one sentence:
+
+```text
+Set up Sibyl on this machine by following https://sibyl.example.com/agent
+```
+
+That page, `/api/setup/connect`, and `/api/setup/agent.md` show only what anyone who reaches the
+server can already see: its address, the oldest CLI version it accepts, and how to sign in.
+
+## Before the Whole Team Relies on It
+
+- **[Back up the database](../admin/backup-restore.md)** and try a restore. Neither chart schedules
+  database exports until you turn them on.
+- **[Tell Sibyl about your ingress](#client-addresses-behind-the-ingress).** Until you do, all users
+  share one sign-in limit.
+- **[Set up mail](./environment.md#email)** if people sign in with passwords. Without it, nobody
+  gets a password-reset link.
+- **[Watch the health checks and logs](./monitoring.md).**
+
+### Client Addresses Behind the Ingress
+
+Every request reaches the API from an ingress controller pod, so on its own the API sees one address
+for all users. Sign-in allows five attempts per minute per address: the sixth attempt in a minute,
+from anyone, locks everyone out. Name the controller's own address range, and Sibyl reads the real
+client from `X-Forwarded-For`:
+
+```yaml
+backend:
+  # A range only the ingress controller pods draw their addresses from.
+  forwardedAllowIps: "10.250.0.0/28"
+```
+
+**Every trusted address must be a proxy, never something that could be a client.** A client inside a
+trusted range can claim any address, which defeats the rate limits and the break-glass address list.
+Never trust the cluster pod CIDR, node ranges, or the VPC CIDR.
+
+Read [Trusted Proxies](./helm-chart.md#trusted-proxies) before you set the value. It explains how to
+give the controller a range of its own, what to do with a load balancer in front of it, and how to
+check the result.
+
+## More Than One Replica
+
+One API pod serves a team, but an upgrade interrupts it for as long as the pod takes to restart.
+Running several needs two more things:
+
+- **Redis or Valkey with a password.** It carries background jobs, locks, live updates between
+  replicas, and shared rate limits. Neither chart installs it, and the `sibyl` chart does not render
+  without its password.
+- **Storage that pods on several nodes can use** for receipts and archives. The ReadWriteOnce claim
+  from [step 3](#_3-create-a-volume-for-sibyl-s-files) can be attached to one node only, so a second
+  pod elsewhere stays in `ContainerCreating`. Use a
+  [ReadWriteMany claim](./helm-chart.md#shared-volume) or [S3](./helm-chart.md#amazon-s3). Receipts
+  the old claim holds stay there; copy them over if you need them.
+
+```bash
+kubectl create secret generic sibyl-redis -n sibyl \
+  --from-literal=password="$VALKEY_PASSWORD"
+```
+
+Merge these into the `values-sibyl.yaml` you have:
+
+```yaml
+# values-sibyl.yaml
+coordinationBackend: redis
+
+backend:
+  replicaCount: 2
+  validationReceipts:
+    # The new ReadWriteMany claim
+    existingClaim: sibyl-shared-files
+  redis:
+    host: valkey.sibyl.svc.cluster.local
+    port: "6379"
+    existingSecret: sibyl-redis
+  pdb:
     enabled: true
-    className: "nginx"
-    annotations:
-      cert-manager.io/cluster-issuer: "letsencrypt-prod"
-    tls:
-      - secretName: sibyl-tls
-        hosts:
-          - sibyl.example.com
-  # Gateway API HTTPRoute: enable this instead of classic.
+  podAntiAffinity:
+    enabled: true
+
+frontend:
+  replicaCount: 2
+  pdb:
+    enabled: true
+  podAntiAffinity:
+    enabled: true
+
+# Runs the background jobs. The chart renders it only with Redis coordination.
+worker:
+  replicaCount: 2
+  pdb:
+    enabled: true
+```
+
+```bash
+helm upgrade --install sibyl sibyl/sibyl \
+  -n sibyl \
+  -f values-sibyl.yaml
+```
+
+Every API and worker pod must hold the same `SIBYL_SETTINGS_KEY`, which the shared Secret takes care
+of. A process with a different key refuses to start; to change the key on purpose, see
+[the settings key](./environment.md#settings-key).
+
+**Check:** `/api/health/ready` lists `coordination` with `"backend":"redis"`, and
+`kubectl get pods -n sibyl` shows `sibyl-worker` pods running.
+
+To scale with load, turn on [autoscaling](./helm-chart.md#autoscaling) for `backend`, `frontend`, or
+`worker`. `kubectl scale` lasts only until the next `helm upgrade`, or until the autoscaler next
+acts.
+
+## Route With the Gateway API
+
+Keep `ingress.hosts` from step 5 and replace `ingress.classic` with:
+
+```yaml
+ingress:
   gatewayApi:
-    enabled: false
+    enabled: true
     parentRefs:
       - name: shared-gateway
         namespace: gateway-system
 ```
 
-## Database Setup
+The chart then renders an HTTPRoute instead of an Ingress. TLS belongs to the Gateway.
 
-### SurrealDB Requirements
-
-- SurrealDB 4.0.1 (`surrealdb/surrealdb:v4.0.1`), the one server release Sibyl supports. Pin that
-  tag for production instead of floating on `latest`.
-- A single SurrealDB pod with its store on a persistent volume (`surrealkv:/data/db`)
-- A root user, set when the server first starts (`--user` / `--pass`, or `SURREAL_USER` /
-  `SURREAL_PASS`)
-- Backups you set up yourself: see [Backup and Restore](../admin/backup-restore.md)
-
-The `sibyl-surrealdb` chart (`charts/surrealdb` in a checkout) runs that setup: one pod, `Recreate`
-rollouts, a PVC the kubelet hands to the image's 65532 group (`fsGroup: 65532`), readiness on
-`/ready`, and a liveness delay that covers the one start that converts a 3.x store. It does not
-create a root password; see [SurrealDB Values](../admin/installing.md#surrealdb-values). Moving a
-store a 3.x server wrote is a one-way conversion; follow the
-[SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#helm) runbook.
-
-The standard 4.0 image has no TiKV engine and refuses `tikv://` ("not enabled in this build"), so a
-replicated SurrealDB needs the separate TiKV build of the server, which Sibyl does not test. Either
-way, the store path configures the SurrealDB server only. Point Sibyl's `backend.surreal.url` at
-that server with a `ws://`, `wss://`, `http://`, or `https://` URL; the first start after a move to
-SurrealDB 4 needs `ws://` or `wss://`, because rebuilding indexes can outlast the HTTP transport's
-30 s limit. The backend rejects `rocksdb://` and `tikv://` at startup, and `surrealkv://` would open
-an embedded store inside the backend instead of reaching the server; the embedded forms have their
-own rules and are not meant for a cluster (see
-[SurrealDB URL forms](./environment.md#surrealdb-url-forms)).
-
-### Install SurrealDB With The Chart
-
-The published `sibyl-surrealdb` chart needs a root login. Its defaults start the server with
-authentication on and no root user, so give the server and the chart's setup job the same secret.
-This file uses the `sibyl-surreal` secret from the [Quick Start](#quick-start):
-
-```yaml
-# values-surrealdb.yaml
-connection:
-  existingSecret: sibyl-surreal
-
-surrealdb:
-  # Helm replaces lists, so the chart's own three entries are repeated here.
-  podExtraEnv:
-    - name: OTEL_EXPORTER_OTLP_ENDPOINT
-      value: ""
-    - name: OTEL_SERVICE_NAME
-      value: sibyl-surrealdb
-    - name: SURREAL_SURREALKV_ENABLE_VLOG
-      value: "false"
-    - name: SURREAL_USER
-      value: root
-    - name: SURREAL_PASS
-      valueFrom:
-        secretKeyRef:
-          name: sibyl-surreal
-          key: password
-```
-
-Install it after creating the namespace and the secret, and before Sibyl:
+To manage the routes yourself, let the chart write the manifest once and keep it in your own
+repository:
 
 ```bash
-helm upgrade --install sibyl-surrealdb sibyl/sibyl-surrealdb \
-  -n sibyl \
-  -f values-surrealdb.yaml \
-  --timeout 35m
+helm template sibyl sibyl/sibyl -n sibyl -f values-sibyl.yaml \
+  --show-only templates/ingress.yaml        # or templates/httproute.yaml
 ```
 
-The install ends with a setup job that waits up to 30 minutes for the database to be ready. Helm
-gives up after 5 minutes unless you raise its timeout.
+Send `/api`, `/mcp`, and the six sign-in paths from step 5 straight to the `sibyl-backend` service
+on port 3334, never through the web app, and everything else to `sibyl-frontend` on port 3337.
 
-Then set `backend.surreal.url` to `ws://sibyl-surrealdb:8000/rpc` in Sibyl's values.
+## Secrets From a Secret Manager
 
-### Coordination Requirements
-
-Set `coordinationBackend: "redis"` when you run more than one backend pod or a separate worker.
-Valkey or Redis then carries background jobs, distributed locks, live updates between replicas, and
-shared rate limits.
-
-## Secrets Management
-
-### Option 1: Kubernetes Secrets
-
-```bash
-# Create from literal values
-kubectl create secret generic sibyl-secrets -n sibyl \
-  --from-literal=SIBYL_JWT_SECRET=$(openssl rand -hex 32) \
-  --from-literal=SIBYL_SETTINGS_KEY=$(openssl rand -base64 32 | tr '+/' '-_') \
-  --from-literal=SIBYL_OPENAI_API_KEY=sk-... \
-  --from-literal=SIBYL_ANTHROPIC_API_KEY=sk-ant-...
-```
-
-On AWS with the `bedrock` provider, leave the two provider keys out. Claude and Cohere embeddings
-then authenticate through the service account's IAM role; see
-[Amazon Bedrock](./helm-chart.md#amazon-bedrock) in the Helm chart guide.
-
-### Option 2: External Secrets Operator
+The charts only name Secrets, so anything that creates them works. With the
+[External Secrets Operator](https://external-secrets.io):
 
 ```yaml
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: sibyl-secrets
@@ -367,214 +487,55 @@ spec:
     - secretKey: SIBYL_SETTINGS_KEY
       remoteRef:
         key: sibyl/settings-key
+    - secretKey: SIBYL_ANTHROPIC_API_KEY
+      remoteRef:
+        key: sibyl/anthropic-key
     - secretKey: SIBYL_OPENAI_API_KEY
       remoteRef:
         key: sibyl/openai-key
 ```
 
-### Option 3: Sealed Secrets
+With Sealed Secrets, seal a manifest of the same Secret:
 
 ```bash
-# Create SealedSecret
 kubeseal --format=yaml < sibyl-secrets.yaml > sibyl-secrets-sealed.yaml
 kubectl apply -f sibyl-secrets-sealed.yaml
 ```
 
-## Schema Bootstrap
+Pods read these values when they start. After a change, restart them:
 
-The backend creates and migrates the SurrealDB schemas when it starts. The chart runs no separate
-migration job.
-
-## Ingress Configuration
-
-The chart renders from the shared `ingress.hosts` route table. Set `ingress.classic.enabled=true`
-for a classic `networking.k8s.io/v1` Ingress, or `ingress.gatewayApi.enabled=true` (with
-`parentRefs`) for a Gateway API HTTPRoute. The standalone manifests below are equivalent
-hand-written forms if you prefer to manage routing outside the chart.
-
-### Client Addresses Behind the Ingress
-
-Every request the backend receives comes from an ingress controller or Gateway pod, so on its own
-the backend sees one address for all users. The limit of five sign-ins per minute counts per
-address, so the sixth sign-in in a minute from anyone locks everyone out. Tell the backend which
-proxies to believe, and it reads the real client from `X-Forwarded-For` instead:
-
-```yaml
-backend:
-  # A range only the ingress controller pods draw their addresses from.
-  forwardedAllowIps: "10.250.0.0/28"
+```bash
+kubectl rollout restart deployment -n sibyl -l app.kubernetes.io/name=sibyl
 ```
 
-**Every trusted address must be a proxy, never something that could be a client.** A client inside a
-trusted range can claim any address, which defeats the rate limits and the break-glass allowlist. So
-do not trust the cluster pod CIDR, node ranges, or the VPC CIDR.
+## Use a SurrealDB You Already Run
 
-[Trusted Proxies](./helm-chart.md#trusted-proxies) in the Helm chart reference explains how to give
-the controller a range of its own, what to do with a load balancer in front of it, and how to check
-the result. Read it before you set the value.
+Skip step 2 and point `backend.surreal.url` at your server. It needs:
 
-### Gateway API (standalone HTTPRoute)
+- **SurrealDB 4.0.1** (`surrealdb/surrealdb:v4.0.1`), the one server release Sibyl supports. Pin
+  that tag instead of following `latest`.
+- **A `surrealkv:` store on a persistent volume,** and one server pod on it.
+- **A root user,** set when the server first starts with `--user` and `--pass`, or `SURREAL_USER`
+  and `SURREAL_PASS`.
+- **A `ws://`, `wss://`, `http://`, or `https://` URL.** Prefer `ws://` or `wss://`: the first start
+  after a move to SurrealDB 4 needs it, because rebuilding indexes can outlast the 30 second limit
+  of an HTTP request. [SurrealDB URL Forms](./environment.md#surrealdb-url-forms) lists what the
+  server refuses.
 
-```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: sibyl
-  namespace: sibyl
-spec:
-  parentRefs:
-    - name: shared-gateway
-      namespace: gateway-system
-  hostnames:
-    - sibyl.example.com
-  rules:
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /api
-        - path:
-            type: PathPrefix
-            value: /mcp
-        # Sign-in for MCP clients that use OAuth.
-        - path:
-            type: PathPrefix
-            value: /_oauth
-        - path:
-            type: PathPrefix
-            value: /authorize
-        - path:
-            type: PathPrefix
-            value: /token
-        - path:
-            type: PathPrefix
-            value: /register
-        - path:
-            type: PathPrefix
-            value: /.well-known/oauth-authorization-server
-        - path:
-            type: PathPrefix
-            value: /.well-known/oauth-protected-resource
-      backendRefs:
-        - name: sibyl-backend
-          port: 3334
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /
-      backendRefs:
-        - name: sibyl-frontend
-          port: 3337
-```
+The standard image has no TiKV engine and refuses `tikv://`, so a replicated SurrealDB needs the
+separate TiKV build, which Sibyl does not test.
 
-### NGINX Ingress (standalone manifest)
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: sibyl
-  namespace: sibyl
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-    cert-manager.io/cluster-issuer: "letsencrypt-prod"
-spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - sibyl.example.com
-      secretName: sibyl-tls
-  rules:
-    - host: sibyl.example.com
-      http:
-        paths:
-          - path: /api
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /mcp
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          # Sign-in for MCP clients that use OAuth.
-          - path: /_oauth
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /authorize
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /token
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /register
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /.well-known/oauth-authorization-server
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /.well-known/oauth-protected-resource
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-backend
-                port:
-                  number: 3334
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: sibyl-frontend
-                port:
-                  number: 3337
-```
-
-## Health Checks
-
-The chart sets three probes on the backend:
-
-- **Startup** (`/api/health`): allows ten minutes for schema migrations before the other probes
-  count.
-- **Readiness** (`/api/health/ready`): answers `503` when SurrealDB, the coordination backend, or
-  the schemas are not ready, so Kubernetes stops sending the pod traffic until they are.
-- **Liveness** (`/api/health`): shows only that the process is up.
-
-See [Health Probes](./helm-chart.md#health-probes) for the values and
-[Monitoring](./monitoring.md#health-check-endpoints) for what each endpoint returns.
+A store that a 3.x server wrote needs a one-way conversion first. Follow the
+[SurrealDB 4.0 upgrade](./surrealdb-4-upgrade.md#helm).
 
 ## IPv6-Only Clusters
 
 On a cluster whose pods have only an IPv6 address, the kubelet probes each pod and Services route to
-it over IPv6. The chart's defaults bind `0.0.0.0`, which is IPv4 only, so every probe is refused and
-no pod turns Ready. Set the three bind addresses:
+it over IPv6. The charts bind `0.0.0.0`, which is IPv4 only, so every probe is refused and no pod
+turns Ready. Set the three bind addresses:
 
 ```yaml
-# sibyl chart
+# values-sibyl.yaml
 backend:
   env:
     SIBYL_SERVER_HOST: "::"
@@ -584,7 +545,7 @@ frontend:
 ```
 
 ```yaml
-# sibyl-surrealdb chart
+# values-surrealdb.yaml
 surrealdb:
   args:
     - start
@@ -597,84 +558,43 @@ container environment, and the command-line flag outranks it. Pods reach each ot
 either way. Model providers and other IPv4-only endpoints need the cluster's own NAT64 and DNS64,
 and `backend.forwardedAllowIps` takes the ingress pods' IPv6 range in place of an IPv4 one.
 
-## Scaling
+## Upgrade
 
-### Manual Scaling
-
-```bash
-kubectl scale deployment sibyl-backend -n sibyl --replicas=5
-```
-
-This lasts until the next `helm upgrade` or, with autoscaling on, until the autoscaler next acts.
-Set `backend.replicaCount` or the autoscaling limits to keep a change.
-
-### HPA Configuration
-
-`backend`, `frontend`, and `worker` each take an `autoscaling` block:
-
-```yaml
-backend:
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
-    targetCPUUtilizationPercentage: 70
-    targetMemoryUtilizationPercentage: 80
-```
-
-The default behavior scales up at once and waits five minutes before scaling down. See
-[Autoscaling](./helm-chart.md#autoscaling) to change it.
-
-## Monitoring
-
-### Check Deployment Status
+[Back up](../admin/backup-restore.md) first: a new release can migrate the database schema when its
+API starts.
 
 ```bash
-# All resources
-kubectl get all -n sibyl
-
-# Pods status
-kubectl get pods -n sibyl -o wide
-
-# HPA status
-kubectl get hpa -n sibyl
-
-# Events
-kubectl get events -n sibyl --sort-by='.lastTimestamp'
-```
-
-### View Logs
-
-```bash
-# Backend logs
-kubectl logs -n sibyl -l app.kubernetes.io/component=backend -f
-
-# Worker logs
-kubectl logs -n sibyl -l app.kubernetes.io/component=worker -f
-
-# All Sibyl logs
-kubectl logs -n sibyl -l app.kubernetes.io/name=sibyl -f
-```
-
-## Upgrades
-
-Take a [backup](../admin/backup-restore.md) first. A new release can migrate the database schema
-when its backend starts.
-
-Keep image tags and security contexts in lockstep. Current Sibyl images run backend/worker as
-`10001:10001` and frontend as `10002:10002`; older pinned images need matching overrides in
-`backend.podSecurityContext`, `frontend.podSecurityContext`, and `worker.podSecurityContext`.
-
-```bash
-# Update values (use ./charts/sibyl instead when installing from source)
 helm repo update
-helm upgrade sibyl sibyl/sibyl \
-  -n sibyl \
-  -f values-production.yaml \
-  --set backend.image.tag=1.6.0 \
-  --set frontend.image.tag=1.6.0
+helm upgrade sibyl sibyl/sibyl -n sibyl -f values-sibyl.yaml
+kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
+```
 
-# Go back to the previous release
+- **Pass every values file you installed with.** Helm starts from the chart's defaults and applies
+  only the files you name, so one you leave out is undone.
+- **The chart version decides the image version.** To see or choose one, use
+  `helm search repo sibyl --versions` and `--version`.
+- **If you pin the images,** change both tags in the same step, in your values file or with
+  `--set backend.image.tag=1.6.0 --set frontend.image.tag=1.6.0`:
+
+  ```yaml
+  backend:
+    image:
+      tag: "1.6.0"
+  frontend:
+    image:
+      tag: "1.6.0"
+  ```
+
+  The chart's [security contexts](./helm-chart.md#security-contexts) match its own images; older
+  images run as other users.
+
+- **A large database** can need more than ten minutes for its migration. Raise the
+  [startup probe](./helm-chart.md#health-probes) first, or Kubernetes restarts the pod in the middle
+  of it.
+
+To go back to the release before:
+
+```bash
 helm rollback sibyl -n sibyl
 ```
 
@@ -685,17 +605,17 @@ newer one migrated; in that case, restore the backup you took before the upgrade
 ## Uninstall
 
 ```bash
-# Remove the Helm release. If podSecurity.enforceRestricted is on, this also
-# deletes the namespace and ALL DATA in it.
 helm uninstall sibyl -n sibyl
-
-# Remove the namespace (DELETES ALL DATA)
-kubectl delete namespace sibyl
 ```
 
-## Next Steps
+This removes the API and the web app and keeps the database, the Secrets, and the receipts volume.
+**The exception is `podSecurity.enforceRestricted: true`:** the namespace then belongs to the
+release, and uninstalling deletes it with everything in it.
 
-- [Helm Chart Reference](helm-chart.md): every value
-- [Environment Variables](environment.md): every setting
-- [Monitoring](monitoring.md): health checks, logs, and metrics
-- [Backup and Restore](../admin/backup-restore.md): exports, restore drills, and recovery
+::: danger These delete the data
+
+- `helm uninstall sibyl-surrealdb -n sibyl` also deletes the database's volume claim, unless you set
+  the `helm.sh/resource-policy: keep` annotation from step 2.
+- `kubectl delete namespace sibyl` deletes every Secret and volume claim in it.
+
+:::

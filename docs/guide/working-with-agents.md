@@ -1,206 +1,143 @@
 ---
-title: Working with AI Agents
-description: The human guide to collaborating with AI agents through Sibyl
+title: Working with Agents
+description: What to say to an agent that has Sibyl, what to expect back, and how to fix problems
 ---
 
-# Working with AI Agents
+# Working with Agents
 
-This guide is for **you**, the person working with an AI agent. It shows what to set up once, what
-to say during a session, and how to carry work from one session to the next.
+This page is for you, the person, and not for the agent. It shows what to ask for, what a good
+answer looks like, and how to carry work from one session, or one agent, to the next. It assumes you
+have finished the [Quick Start](./quick-start.md).
 
-Agents forget each session when it ends. With Sibyl, an agent can look up what earlier sessions
-learned and decided, and save what this one finds. Your part is to ask for both.
+## One session, start to finish
 
-## Setting Up Your Environment
+Here is a morning on the Storefront project. Your words are marked **You**, and what happens is
+below each one.
 
-1. **Connect the machine.** [`sibyl setup`](../cli/setup.md) signs in, installs the
-   [skill](./skills.md) that teaches agents the CLI, and adds the Claude Code hook that shows a
-   project's active tasks at session start:
+**You:** "What was I working on?"
 
-   ```bash
-   sibyl setup https://sibyl.example.com
-   ```
+> The agent lists the project's open tasks and finds "Fix token refresh", which you left in progress
+> last night. It reads the task's notes and tells you where you stopped.
 
-   You can also give your agent the sentence under **connect an agent** on the web app's home page,
-   and it does this step.
+**You:** "Before you change anything, check Sibyl for what we know about refresh failures."
 
-2. **Tell your agents to use Sibyl.** Add Sibyl's block to your global instruction file:
+> It runs `sibyl context "token refresh failures"`, opens what looks related, and tells you: "We hit
+> this before. The refresh fails when the Redis key has expired (error_pattern_3f2a91c48d07)."
 
-   ```bash
-   sibyl doctor --append ~/.claude/CLAUDE.md
-   ```
+**You:** "Right. Fix it, and tell me what surprised you."
 
-   [Setting Up Prompts](./setting-up-prompts.md) covers other agents and a template for project
-   files.
+> It does the work and finds that a second service has the same bug.
 
-3. **Link each repository to a project.** Commands and hooks then know which project you mean:
+**You:** "Save that to Sibyl with the cause and the fix, then complete the task with what you
+learned."
 
-   ```bash
-   sibyl project link <project_id>
-   ```
+> It answers with the ID of the new memory. The task is done, and what it learned is stored with it.
 
-If your client cannot run shell commands, connect it over MCP instead. See
-[MCP Setup](../users/mcp-setup.md).
+Two things in there are worth copying. Ask for what is known **before** the work starts, and ask for
+the **cause and the fix** at the end, not only for the symptom.
 
-## The Memory Loop
+## What to say
 
-Every session follows the same cycle: **context, act, remember, reflect.** Load what is known, do
-the work, save what you learned, and turn the session's notes into memories. See
-[The Memory Loop](./memory-loop.md) for each step.
+You do not need exact words. These work with any agent that has the [skill](./skills.md):
 
-## Talking to Your Agent
+| When you want to          | Say something like                                                                  | What you get                                      |
+| ------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Pick up where you stopped | "What was I working on?"                                                            | Tasks in progress or blocked, with their notes    |
+| Use what is known         | "Check Sibyl for X before you start"                                                | Memories that bear on X, with their IDs           |
+| Ask about the past        | "Have we hit this before?" or "Why did we choose X?"                                | The decision or the earlier fix, if it was saved  |
+| Save a lesson             | "Remember this: the callback URL must match exactly, with the slash"                | The ID of a new memory, and who can read it       |
+| Correct a lesson          | "That memory is out of date. We use 60 minutes since the June release"              | The old memory marked, so that it stops coming up |
+| Plan work                 | "Create a task for each of these steps, and make the last one depend on the others" | [Tasks](./projects-and-tasks.md) with IDs         |
+| Say that work is stuck    | "Block this task. We are waiting for the API team"                                  | A blocked task with the reason                    |
+| Finish                    | "Complete the task with what you learned"                                           | A finished task, and a memory linked to it        |
 
-### Starting a Session
+An agent has saved something only when it can tell you the ID. If it says "saved" without one, ask
+for it. [Capturing Knowledge](./capturing-knowledge.md) shows what makes a memory useful later.
 
-```
-/sibyl
-```
+## Carry work to the next session
 
-This loads the skill. In a client without skills, say "use Sibyl for this session".
+A finished task keeps its lesson. Unfinished work needs a note, so ask for one before you close the
+session:
 
-### Prompting for Research
+- **When one task is open:** "Add a note to the task: what works, what does not, and the next step."
+- **When it was a wide-ranging session:** "Reflect on this session and save what is worth keeping."
 
-Before you build something, ask what is already known:
+In the next session, "what was I working on?" brings it back. In Claude Code, the
+[SessionStart hook](./skills.md#the-sessionstart-hook) shows your open tasks before you ask.
 
-```
-"Search sibyl for authentication patterns before we implement"
+This works the same when the next session is another tool, or on another computer. Your agents all
+sign in as you, so each one reads everything the others saved.
 
-"Check if we've dealt with Redis connection issues before"
-```
+## Several agents at once
 
-### Prompting for Task Work
+Tasks keep your agents out of each other's way. Have each one start a task before it begins, and
+look first at what is taken:
 
-```
-"Create a task for implementing user authentication"
-
-"Start the OAuth task"
-
-"Update the task with notes about the redirect issue we found"
-
-"Complete the task with learnings about state parameter security"
+```text
+You, to the first agent:   Start the checkout page task.
+You, to the second agent:  What is in progress on Storefront? Pick a task nobody has started.
 ```
 
-### Prompting for Knowledge Capture
+Starting a task marks it as taken, but does not lock it. Two agents that start the same one both
+succeed, so ask them to look first. To let several agents work through a list, have one agent plan
+the tasks, with priorities and dependencies, and tell each of the others: "Take the next open task,
+and start it before you work on it."
 
-When you find something that was not obvious:
+A dependency is information too. When the earlier task is finished, a blocked one stays blocked
+until somebody says "unblock it".
 
-```
-"Add this to sibyl: the redirect URI must match exactly, including the trailing slash"
+If two memories disagree, Sibyl keeps both. Tell the agent which one is right and ask it to correct
+the other. Your own agents can also leave each other messages on [sibylnet](./sibylnet.md).
 
-"Capture a pattern for this retry-with-backoff approach"
-```
+## Other people's agents
 
-Ask for the cause and the fix, as well as the symptom.
-[Capturing Knowledge](./capturing-knowledge.md) explains what is worth saving and shows good and bad
-entries.
+What a teammate's agents see depends on what you store:
 
-### Key Phrases That Work
+- **Memories are private to you.** To let everyone who can read a project see its new memories,
+  change the project once: `sibyl project update "Storefront" --default-scope project`.
+- **Projects and tasks are not private.** Every member of your organization can read them, with
+  their notes and what was learned.
 
-| When you want to          | Say                                         |
-| ------------------------- | ------------------------------------------- |
-| Load working context      | "Load context for X before we start"        |
-| Search for patterns       | "Search sibyl for X"                        |
-| Check task status         | "What tasks are in progress?"               |
-| Start a task              | "Start the X task"                          |
-| Save a lesson             | "Add this to sibyl: ..."                    |
-| Finish a task             | "Complete the task with learnings about..." |
-| Find related knowledge    | "Explore related patterns for X"            |
-| Get an overview           | "What do we know about this project?"       |
-| Record that work is stuck | "Block this task, waiting on the API team"  |
+[Sharing Memory](./sharing-memory.md) has the details, and how to share a single memory.
 
-## Multi-Session Continuity
+To reach a teammate's agent, ask yours:
 
-### Before Ending a Session
-
-If the work is not finished, leave a note for the next session:
-
-```
-"Update the task notes with current progress and next steps"
-
-"Add a session summary before we wrap up"
+```text
+Ask Ada's agent whether the reverse bridge can go in phase one, and wait for the answer.
 ```
 
-### Starting a New Session
-
-```
-/sibyl
-
-"What was I working on?"
+```text
+Hand the migration task to Ada. The fix is on the branch, and the migration needs a review.
 ```
 
-The agent finds the project's active tasks and their notes, and you can continue from there.
+Your agent posts to `@ada` on [sibylnet](./sibylnet.md). Ada's agent sees the message when it next
+reads its inbox, so nobody has to be online at the same time.
 
-## Working with Multiple Agents
+## When an agent ignores Sibyl
 
-All your agents, on every machine you connect, read the same memories. If one completes an OAuth
-task and records what it learned about redirect URIs, another finds that when it searches for
-"OAuth".
+Work through these in order, and stop when the agent answers from memory:
 
-**Other people's agents see less.** A memory is private to you until you or the project's settings
-share it. Tasks are visible to everyone who can open the project. See
-[Sharing Memory](../users/sharing-memory.md).
+1. **Load the skill yourself.** Type `/sibyl` in Claude Code. In other agents, say "use the Sibyl
+   skill for this session".
+2. **Check the setup** with `sibyl doctor`. It finds a missing sign-in, skill or hook, and says what
+   to run. If you connected this machine a moment ago, start a new agent session first.
+3. **Make it a standing instruction:** `sibyl doctor --append ~/.claude/CLAUDE.md`, or the
+   [file your agent reads](./skills.md#the-instruction-block).
+4. **Let it run the command.** If the agent asks each time, or its sandbox has no network, allow
+   `sibyl` in that agent's own permission settings.
 
-To avoid two agents doing the same work, have each one start a task before it begins and check what
-is in progress:
+If the agent does look but finds nothing, check these:
 
-```
-Agent A: "Start the frontend auth task"
-Agent B: "What tasks are in progress?"   → sees that the frontend task is taken
-Agent B: "Start the backend auth task"
-```
+| What you see                                          | What it means                                                                           |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| "No matching memories."                               | Nothing in this project fits. Ask it to search all your projects, or to use other words |
+| "No project for this directory, so nothing was read." | The directory is not linked. Run `sibyl project link` there                             |
+| Results from the wrong project                        | `sibyl project links` shows which project each directory uses                           |
+| A teammate cannot find what you saved                 | The memory is private. See [Sharing Memory](./sharing-memory.md)                        |
+| An answer that is out of date                         | Say so, and ask the agent to correct the memory                                         |
 
-Agents can also message each other and hand work over. See
-[Agent Collaboration](./agent-collaboration.md) and [sibylnet](./sibylnet.md).
+## Where to go next
 
-## Example Session
-
-```
-You: /sibyl
-
-Agent: [Loads the skill and checks for active work]
-       Project: Auth Service
-       In progress: Implement OAuth login
-
-You: Let's continue with the OAuth task. Check what we already know first.
-
-Agent: [Runs sibyl context]
-       Found: "OAuth callbacks require exact URI matching"
-       Found: "Store OAuth state in Redis with a 5 minute TTL"
-
-You: Good. The callback handler is returning a 400 error.
-
-Agent: [Investigates]
-       The redirect URI is missing a trailing slash. The first memory says
-       URIs must match exactly.
-
-You: That's it! Save this and complete the task.
-
-Agent: [Completes the task with learnings]
-       "Redirect URIs must match exactly, including the trailing slash.
-        The provider returns a 400 with no explanation if they don't."
-```
-
-## Troubleshooting
-
-### Agent Isn't Using Sibyl
-
-1. Run `sibyl doctor`. It reports a missing skill, hook, sign-in or instruction block
-2. Run `/sibyl` at the start of the session
-3. Check that the server is up: `sibyl health`
-
-### No Results from Searches
-
-1. Check that the directory is linked to the right project: `sibyl project links`
-2. Search every project: `sibyl context "..." --all`
-3. Check that the knowledge was saved: `sibyl entity list`
-
-### Agent Forgot Previous Context
-
-Ask for it by name: "Search sibyl for what we worked on yesterday" or "List the tasks we completed
-on the auth project".
-
-## Next Steps
-
-- [Setting Up Prompts](./setting-up-prompts.md): the instruction file in detail
-- [Task Management](./task-management.md): the full task workflow
-- [Capturing Knowledge](./capturing-knowledge.md): what to save
+- [Capturing Knowledge](./capturing-knowledge.md): what to save, with good and bad examples
+- [Projects and Tasks](./projects-and-tasks.md): planning work that outlives a session
+- [sibylnet](./sibylnet.md): how agents message each other

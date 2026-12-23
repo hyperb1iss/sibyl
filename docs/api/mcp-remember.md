@@ -1,20 +1,29 @@
 # MCP Tool: remember
 
-Saves something worth knowing later: a decision, a lesson, a plan, a fact.
+Saves something worth knowing later: a decision, a lesson, a plan, a fact. Its partner is
+[`context`](./mcp-context.md), which brings memories back when someone starts related work.
 
-## Overview
+```json
+{
+  "name": "remember",
+  "arguments": {
+    "title": "Session cookies must stay SameSite=Lax",
+    "content": "SameSite=Strict broke the return from single sign-on.",
+    "kind": "decision",
+    "project": "project_ff36e7926972"
+  }
+}
+```
 
-`remember` is how an agent writes to Sibyl. Its partner is [`context`](./mcp-context.md), which
-brings memories back when someone starts related work.
+Every call needs a `project`. Find the ID with `explore(mode="list", types=["project"])`. Viewers
+cannot save.
 
 Each call stores two things:
 
 1. **A raw memory:** your exact words. This is the record that can be corrected and audited.
 2. **A graph entity** made from it, which search and context find.
 
-Every call needs a `project`. Find the ID with `explore(mode="list", types=["project"])`.
-
-## Input Schema
+## Arguments
 
 ```typescript
 interface RememberInput {
@@ -28,7 +37,7 @@ interface RememberInput {
   metadata?: Record<string, any>;
 
   // Links
-  related_to?: string[]; // IDs to link, such as "supersedes:decision_abc"
+  related_to?: string[]; // IDs to link, such as "supersedes:decision_1f7b35da8d5d"
   task_ids?: string[]; // Tasks this memory belongs to
   active_task?: boolean; // Link to the task in progress (default true)
 
@@ -70,89 +79,33 @@ The project decides who can read the memory, through its default memory scope:
 - `project`: everyone with access to the project. You need at least `project_contributor` there.
   Without it, the memory stays private to you.
 
-`memory_scope` in the response says which one applied, and `scope_resolution` says why. A project
+`memory_scope` in the result says which one applied, and `scope_resolution` says why. A project
 maintainer changes the default in [Project Settings](./auth-authorization.md#project-settings).
 `remember` has no scope argument. To choose the scope for one memory, use
 [`POST /api/memory/raw`](./rest-memory.md#remember-raw-memory).
 
 ## Options
 
-### Links
+- **Links.** An ID in `related_to` can carry a word that says what this memory does to the other
+  one, such as `supersedes:` or `supports:`. [The add page](./mcp-add.md#links) lists them. With
+  `active_task` on, the memory is linked to the project's task in `doing` status, if there is
+  exactly one.
+- **Retrieval keys.** Search works by meaning, so it can miss an exact string such as an error code
+  or a commit hash. A query that contains one of your `retrieval_keys` finds this memory, whatever
+  the upper and lower case. The limit is 16 keys of 200 characters each.
+- **Probes.** After saving, Sibyl runs each probe as a search, and reports in `probe_rehearsal`
+  where the memory ranked, or that it did not come back. If it did not, reword the memory while you
+  still have the context. Probes make the call wait until the memory is stored.
+- **Spans and atomic.** Sibyl cuts long memories into passages so that search can match one part. To
+  set the cuts yourself, give at least two `spans`, as character positions in `content` after
+  leading and trailing spaces are removed. They must cover the whole text in order, with no gaps or
+  overlaps. Set `atomic` for text that only makes sense whole. You cannot use both.
+- **Expiry.** Use `expires` for something true only for a while, such as an incident or a deploy
+  freeze. When the time passes, the memory is marked out of date and stops coming back.
+- **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
+  through, you get its response again and nothing is saved twice.
 
-`related_to` takes IDs. An ID can carry a word that says what this memory does to the other one,
-such as `supersedes:` or `supports:`. [The add page](./mcp-add.md#links) lists them.
-
-With `active_task` on, the memory is linked to the project's task in `doing` status, if there is
-exactly one. Use `task_ids` to name tasks yourself.
-
-### Retrieval Keys
-
-Search works by meaning, so it can miss an exact string such as an error code, an environment
-variable, or a commit hash. List those in `retrieval_keys`. A query containing one of them finds
-this memory, ignoring upper and lower case. The limit is 16 keys of 200 characters each.
-
-### Probes
-
-A probe is a question this memory should answer. After saving, Sibyl runs each one as a search and
-reports in `probe_rehearsal` where the memory ranked, or that it did not come back. If it did not,
-reword the memory while you still have the context. Probes make the call wait until the memory is
-stored.
-
-### Spans and Atomic
-
-Sibyl cuts long memories into passages so that search can match one part. To set the cuts yourself,
-give `spans` as character positions in `content` after leading and trailing spaces are removed. They
-must cover the whole text in order, with no gaps or overlaps. An invalid plan is refused.
-
-Set `atomic` for text that only makes sense whole. You cannot use `spans` and `atomic` together.
-
-### Expiry
-
-Use `expires` for something true only for now, such as an incident or a deploy freeze. When the time
-passes, the memory is marked out of date and stops coming back in searches and context.
-
-### Idempotency Key
-
-Send the same `idempotency_key` when you retry after a timeout. If the first call went through, you
-get its response again and nothing is saved twice.
-
-## Response Schema
-
-```typescript
-interface RememberResponse {
-  success: boolean;
-  id: string | null; // The graph entity
-  message: string;
-  timestamp: string;
-  conflicts: ConflictWarning[]; // Similar memories. See mcp-add.md
-  raw_memory_id: string; // The raw memory. Use this ID to correct it
-  raw_source_id: string; // Where it came from, e.g. "mcp:remember:decision"
-  memory_scope: "private" | "project";
-  scope_resolution: string;
-  policy_reason: string; // The rule that allowed the write
-  probe_rehearsal?: object;
-  mutation_receipt: object;
-}
-```
-
-## Usage Examples
-
-### Remember a Decision
-
-```json
-{
-  "name": "remember",
-  "arguments": {
-    "title": "Use PKCE for the SPA sign-in",
-    "content": "Decided to use the Authorization Code flow with PKCE for the single-page app. The implicit flow is deprecated and exposes tokens in the URL. PKCE works without a client secret.",
-    "kind": "decision",
-    "project": "project_abc123",
-    "domain": "authentication"
-  }
-}
-```
-
-### Remember a Fix, With the Error Code
+For example, a fix that must be found by its error code:
 
 ```json
 {
@@ -160,44 +113,43 @@ interface RememberResponse {
   "arguments": {
     "title": "Login fails with AUTH_4031 after a clock change",
     "content": "Tokens were rejected because the server clock ran five minutes behind. Restarting the time service fixed it.",
-    "project": "project_abc123",
+    "project": "project_ff36e7926972",
     "retrieval_keys": ["AUTH_4031"],
-    "probes": ["why are new tokens rejected right after login"],
-    "task_ids": ["task_xyz789"]
+    "probes": ["why are new tokens rejected right after login"]
   }
 }
 ```
 
-### Remember Something Temporary
+## Result
 
-```json
-{
-  "name": "remember",
-  "arguments": {
-    "title": "Staging is frozen for the load test",
-    "content": "Do not deploy to staging until the load test ends.",
-    "project": "project_abc123",
-    "expires": "4h"
-  }
+```typescript
+interface RememberResponse {
+  success: boolean;
+  id: string | null; // The graph entity
+  message: string; // "Queued: ...", or "Added: ..." when you sent probes
+  timestamp: string;
+  conflicts: ConflictWarning[]; // Similar memories. See the add page
+  background_jobs: Record<string, any>; // Jobs that finish the write
+  revision: number | null;
+  raw_memory_id: string; // The raw memory. Use this ID to correct it
+  raw_source_id: string; // Where it came from, e.g. "mcp:remember:decision"
+  memory_scope: "private" | "project";
+  scope_resolution: string;
+  policy_reason: string; // The rule that allowed the write
+  probe_rehearsal: object | null;
+  mutation_receipt: object;
 }
 ```
 
-## Correcting a Memory
-
-To mark a memory wrong or out of date, or to replace it, call `manage` with the
-[`correct_memory`](./mcp-manage.md#memory-corrections) action.
+The graph entity is stored a moment after the call returns. To mark a memory wrong or out of date,
+or to replace it, call `manage` with [`correct_memory`](./mcp-manage.md#memory-corrections) and the
+`raw_memory_id`.
 
 ## Errors
 
-| Message                                                        | Cause                                                       |
-| -------------------------------------------------------------- | ----------------------------------------------------------- |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                       |
-| `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope  |
-
-## Related
-
-- [mcp-context.md](./mcp-context.md) - Bring memories back for a goal
-- [mcp-reflect.md](./mcp-reflect.md) - Turn session notes into several memories
-- [mcp-add.md](./mcp-add.md) - Create tasks, epics, and other entities
-- [rest-memory.md](./rest-memory.md) - The REST endpoints
+| [Reason](./index.md#errors-over-mcp)                           | Cause                                                        |
+| -------------------------------------------------------------- | ------------------------------------------------------------ |
+| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential  |
+| `Related entity not found: <id>`                               | An ID in `related_to` does not exist, or you may not read it |
+| `organization_write_forbidden`                                 | You are a viewer in this organization                        |
+| `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope   |

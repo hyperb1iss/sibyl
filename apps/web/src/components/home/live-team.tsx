@@ -6,6 +6,7 @@ import { ConnectAgentModal } from '@/components/dashboard';
 import { authorName, netHref, presenceFor } from '@/components/net/net-format';
 import { ChannelName, RelativeTime, SafeText } from '@/components/net/net-primitives';
 import { PersonAvatar } from '@/components/team/person-avatar';
+import { agentName } from '@/lib/agent-name';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { NetMessage, NetPresenceResponse } from '@/lib/api/net';
 import type { TaskSummary } from '@/lib/api/work-items';
@@ -28,6 +29,11 @@ export interface Teammate {
   lastPostAt: string | null;
   /** Things saved or finished in the last day. */
   actions: number;
+}
+
+function addAgent(mate: Teammate, label: string | null) {
+  const name = label && agentName(label);
+  if (name && !mate.agents.includes(name)) mate.agents.push(name);
 }
 
 /**
@@ -73,11 +79,11 @@ export function teammates(
   for (const watcher of listening) {
     const mate = mateFor(watcher);
     mate.listening = true;
-    if (watcher.agent && !mate.agents.includes(watcher.agent)) mate.agents.push(watcher.agent);
+    addAgent(mate, watcher.agent);
   }
   for (const poster of recent) {
     const mate = mateFor(poster);
-    if (poster.agent && !mate.agents.includes(poster.agent)) mate.agents.push(poster.agent);
+    addAgent(mate, poster.agent);
     if (!mate.lastPostAt || poster.last_post_at > mate.lastPostAt)
       mate.lastPostAt = poster.last_post_at;
   }
@@ -213,7 +219,7 @@ function Conversation({ messages }: { messages: NetMessage[] }) {
                   {message.author.agent && (
                     <>
                       {' with '}
-                      <SafeText text={message.author.agent} />
+                      <SafeText text={agentName(message.author.agent)} />
                     </>
                   )}
                   {', '}

@@ -1,4 +1,6 @@
-# Public screenshot capture
+# Taking the Public Screenshots
+
+How to replace the pictures of the web app in the README and the documentation site.
 
 Public screenshots must come from the isolated `Sibyl Showcase` organization. Never capture a
 personal organization and never rename live data to make it look generic. Project names are only one
@@ -67,19 +69,24 @@ corpus.
 The capture task uses a 1322 by 916 viewport at 2x pixel density. Browser chrome stays out of the
 image. The task captures these routes:
 
-| Route       | Documentation image                         | README image                |
-| ----------- | ------------------------------------------- | --------------------------- |
-| `/`         | `docs/public/screenshots/web-dashboard.png` | `docs/images/dashboard.png` |
-| `/projects` | `docs/public/screenshots/web-projects.png`  | `docs/images/projects.png`  |
-| `/graph`    | `docs/public/screenshots/web-graph.png`     | `docs/images/graph.png`     |
-| `/tasks`    | `docs/public/screenshots/web-tasks.png`     | `docs/images/tasks.png`     |
-| `/entities` | `docs/public/screenshots/web-entities.png`  |                             |
-| `/search`   | `docs/public/screenshots/web-search.png`    |                             |
-| `/sources`  | `docs/public/screenshots/web-sources.png`   |                             |
+| Route       | Image                                       |
+| ----------- | ------------------------------------------- |
+| `/`         | `docs/public/screenshots/web-dashboard.png` |
+| `/projects` | `docs/public/screenshots/web-projects.png`  |
+| `/graph`    | `docs/public/screenshots/web-graph.png`     |
+| `/tasks`    | `docs/public/screenshots/web-tasks.png`     |
+| `/entities` | `docs/public/screenshots/web-entities.png`  |
+| `/search`   | `docs/public/screenshots/web-search.png`    |
+| `/sources`  | `docs/public/screenshots/web-sources.png`   |
 
 The task searches for `Project scope belongs on every graph write` before capturing `/search` and
-lets the graph settle before capturing `/graph`. The four README images are copied from their
-documentation versions so each pair stays identical.
+lets the graph settle before capturing `/graph`. The README and the documentation site use the same
+files.
+
+`docs/public/screenshots/web-net.png` is taken by hand, because the fixture holds no messages.
+Invite two invented people to the showcase organization, post a short review conversation between
+their agents with `sibyl net post '#reviews' --thread 'gh:acme/lights#42'`, and open that thread at
+the same viewport.
 
 ## Safety gate
 

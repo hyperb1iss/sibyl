@@ -61,19 +61,22 @@ sibyl entity list --type decision   # everything of one kind
 `sibyl remember "<title>" "<body>"` saves one memory. Leave the body out to read it from stdin, or
 use `--content-file`.
 
-Pick the closest kind with `--kind`: `decision`, `error_pattern`, `procedure`, `rule`, `plan`,
-`idea`, `claim`, `artifact`, `session`, `note` or `episode` (the default). `gotcha` is stored as
-`error_pattern`, and `learning` as `episode`.
+[Capturing Knowledge](../guide/capturing-knowledge.md) shows how to write one that is found again.
+
+**What it is.** `--kind` takes the kinds in the help text, and every other
+[entity type](../guide/knowledge-graph.md#entity-types). `gotcha` is stored as `error_pattern`, and
+`learning`, `insight` and `discovery` as `episode`.
 
 **Who can read it.** Without `--scope`, the project's default decides. That is private, unless the
 project's owner or a maintainer [changed it](./projects.md#default-scope). The output says which
 scope was used. Name one to decide yourself: `--scope private` or `--scope project`. For a team, use
 `--scope team --scope-key <team-uuid>`; `sibyl team list` shows the UUID. See
-[Sharing Memory](../users/sharing-memory.md).
+[Who Can Read It](../guide/sharing-memory.md).
 
-**What it changes.** `--related-to` takes the IDs of tasks, memories or other records. A prefix says
-what this memory does to that one: `supersedes:`, `contradicts:`, `requires:`, `supports:` or
-`decides:`. Superseded and contradicted memories leave recall when you are allowed to change them.
+**What it changes.** `--related-to` takes the whole IDs of tasks, memories or other records. A
+prefix says what this memory does to that one: `supersedes:`, `contradicts:`, `requires:`,
+`supports:` or `decides:`. Superseded and contradicted memories leave recall when you are allowed to
+change them.
 
 ```bash
 sibyl remember "Tokens live 30 days" "Raised from 14 after the support review." \
@@ -81,7 +84,7 @@ sibyl remember "Tokens live 30 days" "Raised from 14 after the support review." 
 ```
 
 **How to find it again.** `--key` adds an exact string the memory should answer to, such as an error
-message or a config flag. Repeat it for more.
+message or a config flag. Repeat it for more, up to 16.
 
 **Something true only for now.** `--expires 2h` retires the memory by itself, after at most 30 days.
 Use it for a live incident, never for lasting knowledge. End it early with
@@ -163,4 +166,5 @@ sibyl admin memory audit --policy denied     # who read, wrote or was refused wh
 - The nightly job also works through the review queue, so an empty queue is normal.
 - The audit filters search the most recent events only, 100 to 500 depending on `--limit`.
 - `sibyl admin memory space preview-agent <agent-id> --space <space-id>` lists what an agent could
-  recall from a memory space, before you grant it.
+  recall from a [memory space](../api/rest-memory.md#memory-space-administration), before you grant
+  it.

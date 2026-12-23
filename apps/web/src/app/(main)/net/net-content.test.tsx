@@ -517,7 +517,7 @@ describe('NetContent', () => {
     const reviews = within(nav).getByRole('link', { name: /reviews/ });
     expect(await within(reviews).findByText('2 listening')).toHaveAttribute(
       'title',
-      'Grace Hopper (codex)\nAda Lovelace (herald)'
+      'Grace Hopper (Codex)\nAda Lovelace (herald)'
     );
     expect(
       within(within(nav).getByRole('link', { name: /ada/ })).getByText('1 listening')
@@ -529,7 +529,7 @@ describe('NetContent', () => {
     expect(within(listening).getByText('Grace Hopper')).toBeInTheDocument();
     expect(within(listening).getByText('herald')).toBeInTheDocument();
     const talked = within(header).getByText('talked in the last hour').closest('div');
-    expect(within(talked as HTMLElement).getByText('claude-code')).toBeInTheDocument();
+    expect(within(talked as HTMLElement).getByText('Claude Code')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one agent talking.');
     // No status vocabulary and no plumbing.
     expect(document.body.textContent).not.toMatch(/online|away|session-/i);
