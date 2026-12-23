@@ -3,8 +3,8 @@
 Returns recent log entries from the Sibyl server, so an agent can debug the server without a shell
 on its host.
 
-Only an organization **owner** can call it. To read the same entries as a person, run
-`sibyl logs tail`.
+Only a **server administrator** can call it, because the entries are the whole server's. To read the
+same entries as a person, run `sibyl logs tail`.
 
 ## Input Schema
 
@@ -66,7 +66,7 @@ Recent errors:
 ## Over REST
 
 `GET /api/logs` takes the same three parameters and returns the same list. `GET /api/logs/stats`
-says how full the buffer is. Both need a **server administrator**, which is a different role from
+says how full the buffer is. Both need a server administrator too, which is a different role from
 organization owner. See [Authorization](./auth-authorization.md).
 
 The WebSocket at `/api/logs/stream` sends entries as they are written. It accepts an
@@ -74,10 +74,10 @@ The WebSocket at `/api/logs/stream` sends entries as they are written. It accept
 
 ## Errors
 
-| Message                              | What to do                                   |
-| ------------------------------------ | -------------------------------------------- |
-| `OWNER role required for log access` | Use the credentials of an organization owner |
-| `Organization context required`      | Sign in to an organization first             |
+| Message                                        | What to do                                    |
+| ---------------------------------------------- | --------------------------------------------- |
+| `Server administrator required for log access` | Use the credentials of a server administrator |
+| `Organization context required`                | Sign in to an organization first              |
 
 ## Related
 

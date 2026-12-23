@@ -1207,24 +1207,6 @@ async def unlink_team_project_record(
         return True
 
 
-async def has_owner_membership(*, org_id: str, user_id: str | None) -> bool:
-    if user_id is None:
-        return False
-    async with _auth_client_scope() as client:
-        records = _normalize_records(
-            await client.execute_query(
-                """
-                    SELECT role FROM organization_members
-                    WHERE organization_id = $organization_id AND user_id = $user_id
-                    LIMIT 1;
-                """,
-                organization_id=str(UUID(org_id)),
-                user_id=str(UUID(user_id)),
-            )
-        )
-        return bool(records) and _role_value(records[0].get("role")) == "owner"
-
-
 async def resolve_org_role(*, org_id: str, user_id: str | None) -> str | None:
     """Resolve a user's current org role from live membership.
 

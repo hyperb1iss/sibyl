@@ -1265,7 +1265,7 @@ async def dev_status(
     - Worker process status
     - Active graph runtime connectivity
     - Job queue health
-    - Recent error logs
+    - Recent error logs, for the server's administrator only
 
     Requires organization OWNER role.
     """
@@ -1295,13 +1295,16 @@ async def dev_status(
     queue_depth = coordination.get("queue_depth", 0)
     worker_healthy = coordination.get("worker_healthy", False)
 
-    # Get recent error logs
-    buffer = LogBuffer.get()
-    error_entries = buffer.tail(n=10, level="error")
-    recent_errors = [e.to_dict() for e in error_entries]
+    # The buffer holds every organization's entries, so an owner may not read it.
+    deployment_admin = user.is_admin is True
+    recent_errors = (
+        [entry.to_dict() for entry in LogBuffer.get().tail(n=10, level="error")]
+        if deployment_admin
+        else None
+    )
     surreal_observability = await get_surreal_observability_status()
     embedding_sweep = await get_embedding_sweep_status(
-        str(org.id), deployment_admin=user.is_admin is True
+        str(org.id), deployment_admin=deployment_admin
     )
 
     return DevStatusResponse(

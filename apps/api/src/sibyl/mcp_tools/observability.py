@@ -5,17 +5,20 @@ from typing import Any
 from mcp.server import MCPServer
 
 import sibyl.mcp_tools.context as mcp_context
-from sibyl.persistence.auth_runtime import has_owner_membership
 
 
-async def require_owner_context(ctx: mcp_context.McpContext) -> None:
-    """Require OWNER membership for the current MCP context."""
-    if not await has_owner_membership(org_id=ctx.org_id, user_id=ctx.user_id):
-        raise ValueError("OWNER role required for log access")
+def require_server_admin(ctx: mcp_context.McpContext) -> None:
+    """Require the server's administrator, as the REST log routes do.
+
+    The log buffer holds every organization's entries, and every user owns a
+    personal organization, so an organization role gates nothing here.
+    """
+    if ctx.authority is None or ctx.authority.user.is_admin is not True:
+        raise ValueError("Server administrator required for log access")
 
 
 def register_observability_tools(mcp: MCPServer) -> None:
-    """Register owner-only observability tools."""
+    """Register observability tools for the server's administrator."""
 
     @mcp.tool()
     async def logs(
@@ -28,7 +31,7 @@ def register_observability_tools(mcp: MCPServer) -> None:
         Returns log entries from the server's in-memory ring buffer.
         Useful for debugging issues without needing direct server access.
 
-        Requires OWNER role (super admin equivalent).
+        Only the server's administrator can call it.
 
         Args:
             limit: Maximum entries to return (default 50, max 500)
@@ -49,8 +52,7 @@ def register_observability_tools(mcp: MCPServer) -> None:
         # Require auth context
         ctx = await mcp_context.require_context()
 
-        # Check OWNER role (super admin)
-        await require_owner_context(ctx)
+        require_server_admin(ctx)
 
         # Clamp limit
         limit = min(max(1, limit), 500)

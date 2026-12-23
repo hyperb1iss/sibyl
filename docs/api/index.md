@@ -47,7 +47,7 @@ run them in separate worker processes.
 | `synthesis_plan`   | Outline a document from stored memories                          | [mcp-synthesis.md](./mcp-synthesis.md) |
 | `synthesis_draft`  | Write that document with a citation for each source              | [mcp-synthesis.md](./mcp-synthesis.md) |
 | `synthesis_verify` | Check a draft's citations and report gaps                        | [mcp-synthesis.md](./mcp-synthesis.md) |
-| `logs`             | Read recent server logs (organization owners only)               | [mcp-logs.md](./mcp-logs.md)           |
+| `logs`             | Read recent server logs (server administrators only)             | [mcp-logs.md](./mcp-logs.md)           |
 
 **MCP endpoint:** `POST /mcp`. The server keeps no session between requests, so `GET /mcp` returns
 405 and any server replica can answer any call. To connect an assistant, see

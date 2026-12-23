@@ -19,12 +19,12 @@ An [API key](./auth-api-keys.md) can narrow the answers further. It never widens
 
 ### Organization Roles
 
-| Role     | Can do                                                                                                          |
-| -------- | --------------------------------------------------------------------------------------------------------------- |
-| `owner`  | Everything an admin can. Only owners delete the organization, manage other owners, or read server logs over MCP |
-| `admin`  | Manage members, teams, invitations, and settings. Full access to every project                                  |
-| `member` | Read and write in the projects they have access to, and create projects                                         |
-| `viewer` | Read only                                                                                                       |
+| Role     | Can do                                                                              |
+| -------- | ----------------------------------------------------------------------------------- |
+| `owner`  | Everything an admin can. Only owners delete the organization or manage other owners |
+| `admin`  | Manage members, teams, invitations, and settings. Full access to every project      |
+| `member` | Read and write in the projects they have access to, and create projects             |
+| `viewer` | Read only                                                                           |
 
 ### Project Roles
 

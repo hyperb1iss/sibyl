@@ -769,7 +769,8 @@ async def test_project_record_backfill_marks_project_failures_without_aborting()
 
 
 @pytest.mark.asyncio
-async def test_dev_status_reports_coordination_backend() -> None:
+@pytest.mark.parametrize("is_admin", [False, True])
+async def test_dev_status_reports_coordination_backend(is_admin: bool) -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     mock_get_health = AsyncMock(
         return_value={
@@ -790,7 +791,8 @@ async def test_dev_status_reports_coordination_backend() -> None:
             "queue_depth": 0,
         }
     )
-    mock_buffer = SimpleNamespace(tail=lambda **_: [])
+    logged = {"event": "another organization's error"}
+    mock_buffer = SimpleNamespace(tail=lambda **_: [SimpleNamespace(to_dict=lambda: logged)])
 
     with (
         patch("sibyl_core.tools.core.get_health", mock_get_health),
@@ -816,10 +818,12 @@ async def test_dev_status_reports_coordination_backend() -> None:
             AsyncMock(return_value={"graph": {"state": "complete"}}),
         ) as sweep_status,
     ):
-        response = await dev_status(org=org, user=SimpleNamespace(is_admin=False))
+        response = await dev_status(org=org, user=SimpleNamespace(is_admin=is_admin))
 
-    # An organization owner is not a deployment admin.
-    assert sweep_status.await_args.kwargs == {"deployment_admin": False}
+    # An organization owner is not a deployment admin, and the log buffer
+    # holds every organization's entries.
+    assert sweep_status.await_args.kwargs == {"deployment_admin": is_admin}
+    assert response.recent_errors == ([logged] if is_admin else None)
     assert response.api_healthy is True
     assert response.graph_healthy is True
     assert response.embedding_sweep == {"graph": {"state": "complete"}}
