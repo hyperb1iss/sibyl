@@ -115,6 +115,33 @@ def _legacy_ledger(directory: Path, receipts: dict[str, str]) -> Path:
     return path
 
 
+@pytest.mark.parametrize("extra", [(), ("--undo",)])
+@pytest.mark.parametrize(
+    ("refusal", "said"),
+    [
+        (SibylClientError("Not authenticated", status_code=401), "Authentication required"),
+        (SibylClientError("Cannot connect to https://team.example.com"), "Cannot connect"),
+    ],
+)
+def test_a_target_that_cannot_answer_is_reported_without_a_traceback(
+    ledger_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: SibylClientError,
+    said: str,
+    extra: tuple[str, ...],
+) -> None:
+    client = _target(monkeypatch, TEAM)
+    client.get = AsyncMock(side_effect=refusal)
+
+    result = _run(*extra)
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert said in result.output
+    # Two servers take part, so the answer names the one that failed.
+    assert "in the context team" in result.output
+
+
 def test_a_personal_target_org_is_refused(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

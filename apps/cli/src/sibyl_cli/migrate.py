@@ -26,7 +26,7 @@ import typer
 
 from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
-from sibyl_cli.common import error, info, notice, run_async, success, warn
+from sibyl_cli.common import error, handle_client_error, info, notice, run_async, success, warn
 from sibyl_cli.memory_display import raw_memory_lookup_value
 from sibyl_cli.project_refs import list_accessible_projects
 from sibyl_core.backends.surreal.url_schemes import (
@@ -1494,6 +1494,9 @@ def to_team(
 
     try:
         _run()
+    except SibylClientError as exc:
+        notice(f"The target server, in the context {target_context}, stopped this:")
+        handle_client_error(exc)
     except RuntimeError as exc:
         error(str(exc))
         raise typer.Exit(1) from exc
