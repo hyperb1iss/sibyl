@@ -46,6 +46,13 @@ from sibyl.auth.api_key_common import ApiKeyAuth
 from sibyl.auth.jwt import JwtError, create_access_token, verify_access_token
 from sibyl.auth.mcp_auth import effective_api_key_scopes
 from sibyl.auth.oidc import enabled_oidc_providers
+from sibyl.auth.pages import (
+    page_response,
+    render_error,
+    render_heading,
+    render_outcome,
+    render_page,
+)
 from sibyl.persistence.auth_runtime import (
     OAuthAuthorizationRecord,
     OAuthAuthorizationStore,
@@ -71,9 +78,15 @@ OAUTH_SCOPE = "mcp"
 AUTHORIZATION_REQUEST_TTL = timedelta(minutes=10)
 AUTHENTICATED_LOGIN_TTL = timedelta(minutes=5)
 AUTHORIZATION_CODE_TTL = timedelta(minutes=10)
-_INVALID_LOGIN_REQUEST_HTML = "<h1>OAuth Login</h1><p>Invalid or expired login request.</p>"
-_POSTED_FROM_ELSEWHERE_HTML = (
-    "<h1>OAuth Login</h1><p>Submit this form from the Sibyl sign-in page.</p>"
+_INVALID_LOGIN_REQUEST_HTML = render_page(
+    "Sign-in expired",
+    render_outcome(
+        "that sign-in ran out.", "Go back to your agent and connect to Sibyl again.", good=False
+    ),
+)
+_POSTED_FROM_ELSEWHERE_HTML = render_page(
+    "Sign in",
+    render_outcome("not from here.", "Submit this form from the Sibyl sign-in page.", good=False),
 )
 _LOGIN_ERROR_MESSAGES = {
     "invalid_credentials": "Incorrect email or password.",
@@ -81,48 +94,6 @@ _LOGIN_ERROR_MESSAGES = {
     "break_glass_reason_required": "Break-glass sign-in requires an incident reason.",
     "invalid_action": "Invalid action.",
 }
-_LOGIN_PAGE_CSS = """
-    :root { color-scheme: dark; }
-    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #0b0b10; color: #e8e8f0; margin: 0; }
-    .wrap { max-width: 520px; margin: 8vh auto; padding: 24px; background: #12121a; border: 1px solid #2a2a3a; border-radius: 14px; }
-    h1 { margin: 0 0 8px; font-size: 22px; }
-    .sub { color: #a7a7c7; margin-bottom: 18px; }
-    .error { margin: 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #6a2a3a; background: #2a1018; color: #ffb3c1; }
-    .divider { margin: 18px 0; text-align: center; color: #a7a7c7; }
-    label { display: block; margin: 12px 0 6px; color: #cfcfe9; }
-    input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #2a2a3a; background: #0f0f16; color: #fff; box-sizing: border-box; }
-    button, .provider { display: block; box-sizing: border-box; margin-top: 16px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #3a2a6a; background: #5b2bff; color: #fff; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; font-size: 14px; }
-    .secondary { margin-top: 10px; background: transparent; border-color: #2a2a3a; color: #e8e8f0; }
-    code { color: #80ffea; }
-"""
-
-
-def _login_page(title: str, body: str) -> str:
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{escape(title)}</title>
-  <style>{_LOGIN_PAGE_CSS}</style>
-</head>
-<body>
-  <div class="wrap">{body}</div>
-</body>
-</html>
-"""
-
-
-def _page_response(html: str) -> HTMLResponse:
-    """A page whose buttons grant access, so no other site may frame it."""
-    return HTMLResponse(
-        html,
-        status_code=200,
-        headers={
-            "Content-Security-Policy": "frame-ancestors 'none'",
-            "X-Frame-Options": "DENY",
-        },
-    )
 
 
 def _posted_from_elsewhere(request: Request) -> bool:
@@ -140,7 +111,7 @@ def _login_error_html(code: str | None) -> str:
     if not code:
         return ""
     message = _LOGIN_ERROR_MESSAGES.get(code, f"Sign-in was refused ({code}).")
-    return f'<div class="error">{escape(message)}</div>'
+    return render_error(message)
 
 
 def _refusal_code(exc: HTTPException) -> str:
@@ -724,7 +695,7 @@ class SibylMcpOAuthProvider(
             return HTMLResponse(_INVALID_LOGIN_REQUEST_HTML, status_code=400)
 
         client = await self.get_client(pending.client_id)
-        client_name = escape((client.client_name if client else None) or "MCP Client", quote=True)
+        client_name = (client.client_name if client else None) or "an MCP client"
         req_attr = escape(request_id, quote=True)
         error_html = _login_error_html(request.query_params.get("error"))
 
@@ -734,24 +705,26 @@ class SibylMcpOAuthProvider(
                 str(getattr(user, "email", None) or getattr(user, "name", None) or user.id)
             )
             redirect_host = escape(_redirect_host(pending.redirect_uri))
+            heading = render_heading(
+                f"let {client_name} in?", f"You're signed in as <strong>{identity}</strong>."
+            )
             body = f"""
-    <h1>Authorize {client_name}</h1>
-    <div class="sub">Signed in as <strong>{identity}</strong>.</div>
+    {heading}
     {error_html}
-    <p><strong>{client_name}</strong> wants to sign in to Sibyl as you and use its MCP tools.
-    Approving sends an authorization code to <code>{redirect_host}</code>.</p>
+    <p>{escape(client_name)} will use Sibyl's tools as you, with your access to memories and
+    projects. Approving sends it a sign-in code at <code>{redirect_host}</code>.</p>
     <form method="post" action="/_oauth/login">
       <input type="hidden" name="req" value="{req_attr}" />
       <input type="hidden" name="action" value="approve" />
-      <button type="submit">Approve</button>
+      <button type="submit">approve</button>
     </form>
     <form method="post" action="/_oauth/login">
       <input type="hidden" name="req" value="{req_attr}" />
       <input type="hidden" name="action" value="deny" />
-      <button class="secondary" type="submit">Deny</button>
+      <button class="secondary" type="submit">deny</button>
     </form>
 """
-            return _page_response(_login_page("Authorize MCP Client", body))
+            return page_response(render_page(f"Authorize {client_name}", body))
 
         back_to_login = _add_query_params("/_oauth/login", {"req": request_id})
         sections: list[str] = []
@@ -762,13 +735,13 @@ class SibylMcpOAuthProvider(
                 quote=True,
             )
             label = escape(provider.label or provider.name)
-            sections.append(f'<a class="provider" href="{href}">Continue with {label}</a>')
+            sections.append(f'<a class="button secondary" href="{href}">Continue with {label}</a>')
 
         if await self._local_login_offered():
             reason_field = (
                 """
-      <label>Incident reason (break-glass)</label>
-      <input name="break_glass_reason" maxlength="512" required />"""
+      <label for="reason">incident reason, for this emergency sign-in</label>
+      <input id="reason" name="break_glass_reason" maxlength="512" required />"""
                 if config_module.settings.break_glass_enabled
                 else ""
             )
@@ -776,25 +749,25 @@ class SibylMcpOAuthProvider(
     <form method="post" action="/_oauth/login">
       <input type="hidden" name="req" value="{req_attr}" />
       <input type="hidden" name="action" value="login" />
-      <label>Email</label>
-      <input name="email" type="email" autocomplete="username" required />
-      <label>Password</label>
-      <input name="password" type="password" autocomplete="current-password" required />{reason_field}
-      <button type="submit">Continue</button>
+      <label for="email">email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required />
+      <label for="password">password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />{reason_field}
+      <button type="submit">sign in</button>
     </form>""")
 
         if not sections:
-            sections.append(
-                '<div class="error">This server has no sign-in method for MCP clients.</div>'
-            )
+            sections.append(render_error("This server has no sign-in method for MCP clients."))
 
+        heading = render_heading(
+            "sign in.", f"Then <strong>{escape(client_name)}</strong> can use your Sibyl."
+        )
         body = f"""
-    <h1>Login to Sibyl</h1>
-    <div class="sub">Authorize <strong>{client_name}</strong> to access your MCP tools.</div>
+    {heading}
     {error_html}
-    {'<div class="divider">or</div>'.join(sections)}
+    {'<p class="or">or</p>'.join(sections)}
 """
-        return _page_response(_login_page("Sibyl Login", body))
+        return page_response(render_page("Sign in", body))
 
     async def ui_login_post(self, request: Request) -> Response:
         if _posted_from_elsewhere(request):
@@ -922,52 +895,29 @@ class SibylMcpOAuthProvider(
             )
 
         options = "\n".join(
-            (
-                '<label style="display:block;margin:10px 0;padding:10px;border:1px solid #2a2a3a;border-radius:10px;">'
-                f'<input type="radio" name="org_id" value="{escape(str(org.id), quote=True)}" required style="margin-right:10px;" />'
-                f"<strong>{escape(org.name)}</strong>"
-                + (' <span style="color:#a7a7c7">(personal)</span>' if org.is_personal else "")
-                + "</label>"
-            )
+            '<label class="choice">'
+            f'<input type="radio" name="org_id" value="{escape(str(org.id), quote=True)}" required />'
+            f"<strong>{escape(org.name)}</strong>"
+            + ("<span>just you</span>" if org.is_personal else "")
+            + "</label>"
             for org in orgs
         )
-
-        html = f"""
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Select Organization</title>
-  <style>
-    :root {{ color-scheme: dark; }}
-    body {{ font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #0b0b10; color: #e8e8f0; margin: 0; }}
-    .wrap {{ max-width: 640px; margin: 8vh auto; padding: 24px; background: #12121a; border: 1px solid #2a2a3a; border-radius: 14px; }}
-    h1 {{ margin: 0 0 8px; font-size: 22px; }}
-    .sub {{ color: #a7a7c7; margin-bottom: 18px; }}
-    button {{ margin-top: 16px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #3a2a6a; background: #5b2bff; color: #fff; font-weight: 600; cursor: pointer; }}
-    .secondary {{ margin-top: 10px; background: transparent; border-color: #2a2a3a; color: #e8e8f0; }}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <h1>Select an organization</h1>
-    <div class="sub">Choose which org to use for this MCP session.</div>
+        req_attr = escape(request_id, quote=True)
+        heading = render_heading("which organization?", "Your agent works in this one.")
+        body = f"""
+    {heading}
     <form method="post" action="/_oauth/org">
-      <input type="hidden" name="req" value="{escape(request_id, quote=True)}" />
+      <input type="hidden" name="req" value="{req_attr}" />
       {options}
-      <button type="submit">Continue</button>
+      <button type="submit">continue</button>
     </form>
     <form method="post" action="/_oauth/org">
-      <input type="hidden" name="req" value="{escape(request_id, quote=True)}" />
+      <input type="hidden" name="req" value="{req_attr}" />
       <input type="hidden" name="create_personal" value="1" />
-      <button class="secondary" type="submit">Create / use personal org</button>
+      <button class="secondary" type="submit">use my personal one</button>
     </form>
-  </div>
-</body>
-</html>
 """
-        return _page_response(html)
+        return page_response(render_page("Choose an organization", body))
 
     async def ui_org_post(self, request: Request) -> Response:
         if _posted_from_elsewhere(request):
@@ -998,7 +948,12 @@ class SibylMcpOAuthProvider(
             org = next((o for o in orgs if str(o.id) == selected_org_id), None)
             if org is None:
                 return HTMLResponse(
-                    "<h1>OAuth Login</h1><p>Invalid organization selection.</p>",
+                    render_page(
+                        "Choose an organization",
+                        render_outcome(
+                            "that one isn't yours.", "Go back and pick another.", good=False
+                        ),
+                    ),
                     status_code=400,
                 )
 
