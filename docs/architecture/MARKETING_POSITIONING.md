@@ -45,7 +45,12 @@ lean enterprise infra. Nobody markets one graph shared across Claude Code, Codex
 and the agents you build yourself. That cross-tool unification is the headline, not a feature
 bullet.
 
-Site hero (validated, keep): _"One CLI. One graph. Every AI tool you use, sharing memory."_
+Site hero, since December 2026: _"every agent gets the memo."_ The line under it carries the wedge:
+_"Sibyl is one memory for every coding agent you run."_ The GitHub README keeps _"One CLI. One
+graph. Every AI tool you use, sharing memory."_
+
+Don't write the agents as a "they" who know everything. The site tried _"tell one agent. they all
+know."_ first, and it read as ominous. Say what the reader gets, and let it be funny.
 
 ### 3. The how: the moat rivals cannot copy
 
@@ -170,13 +175,13 @@ platform"), and do not hide it (it is the retention story).
 Each surface renders the spine at its own length. The wedge and the phrase are constant; the detail
 scales.
 
-| Surface                  | Lead                                                                  | Carries                                   |
-| ------------------------ | --------------------------------------------------------------------- | ----------------------------------------- |
-| **sibyl.ist hero**       | Wedge headline, cross-agent-memory subhead with the shell-native hook | install one-liner, two CTAs               |
-| **GitHub README lede**   | land-grab inversion + cross-agent memory, codemode as the how         | quickstart, "What You Get" breadth        |
-| **VitePress docs home**  | Wedge as `hero.text`, land-grab inversion as the problem framing      | the loop, breadth features, quickstart    |
-| **Meta / OG / keywords** | "cross-agent memory" first keyword                                    | self-hosted, LongMemEval, the agent names |
-| **Social / launch**      | Wedge, the honest benchmark, solo-in-the-open                         | screenshots, the graph, the star count    |
+| Surface                  | Lead                                                             | Carries                                   |
+| ------------------------ | ---------------------------------------------------------------- | ----------------------------------------- |
+| **sibyl.ist hero**       | "every agent gets the memo.", with the wedge as the subhead      | the install command, the current release  |
+| **GitHub README lede**   | land-grab inversion + cross-agent memory, codemode as the how    | quickstart, "What You Get" breadth        |
+| **VitePress docs home**  | Wedge as `hero.text`, land-grab inversion as the problem framing | the loop, breadth features, quickstart    |
+| **Meta / OG / keywords** | "cross-agent memory" first keyword                               | self-hosted, LongMemEval, the agent names |
+| **Social / launch**      | Wedge, the honest benchmark, solo-in-the-open                    | screenshots, the graph, the star count    |
 
 Consistency checklist before any launch surface ships:
 
