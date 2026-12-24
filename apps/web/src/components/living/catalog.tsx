@@ -186,7 +186,7 @@ function Tasks({ title, project: named, status, limit = 6 }: TasksProps) {
       ) : shown.length === 0 ? (
         <Quiet>Nothing here right now.</Quiet>
       ) : (
-        <ul className="flex flex-col gap-1 [&_.truncate]:line-clamp-2 [&_.truncate]:whitespace-normal">
+        <ul className="flex flex-col gap-1 [&_span[title]]:line-clamp-2">
           {shown.map(task => (
             <li key={task.id}>
               <TaskLine
