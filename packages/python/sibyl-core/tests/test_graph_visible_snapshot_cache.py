@@ -1,8 +1,9 @@
-"""The validated reader snapshot is cached per reader and retired by writes."""
+"""One proven graph per organization, and one cached view of it per reader."""
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from itertools import pairwise
 from types import SimpleNamespace
 from uuid import uuid4
@@ -11,17 +12,17 @@ import pytest
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import graph_cache_invalidation as invalidation
-from sibyl_core.services import graph_community_managers as managers
 from sibyl_core.services import graph_community_snapshot as snapshots
-from sibyl_core.services import graph_derivations, graph_view_availability
+from sibyl_core.services import graph_derivations
 from sibyl_core.services.graph_client import SurrealGraphClient
+from sibyl_core.services.graph_proof import GraphDigests, ProvenGraph
 from sibyl_core.services.usage import MemoryUsageItemKind, MemoryUsageStamp, _stamp_graph_entities
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
 ORG = "org-visible-cache"
 READER = {"principal_id": "user_a", "accessible_projects": {"project_a"}}
-OTHER_READER = {"principal_id": "user_b", "accessible_projects": {"project_b"}}
+OTHER_READER = {**READER, "principal_id": "user_b"}
 
 
 def _entities(count: int, organization_id: str = ORG, prefix: str = "node") -> list[Entity]:
@@ -31,6 +32,7 @@ def _entities(count: int, organization_id: str = ORG, prefix: str = "node") -> l
             name=f"{prefix} {index}",
             entity_type=EntityType.TOPIC,
             organization_id=organization_id,
+            metadata={"project_id": "project_a"},
         )
         for index in range(count)
     ]
@@ -49,122 +51,157 @@ def _chain(entities: list[Entity]) -> list[Relationship]:
 
 
 def _reset() -> None:
-    assert not snapshots.GRAPH_SNAPSHOT_LOADS
+    assert not snapshots.GRAPH_PROOF_LOADS
     assert not snapshots.GRAPH_VISIBLE_SNAPSHOT_LOADS
-    snapshots.GRAPH_SNAPSHOT_CACHE.clear()
+    snapshots.GRAPH_PROOF_CACHE.clear()
     snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE.clear()
 
 
 @pytest.fixture
 def fake_graph(monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Enumeration from fakes; the validation pass is counted at the view seam."""
+    """A store of six shared rows and one private to each reader.
+
+    The proof is counted at the refresh seam. A refresh returns the graph it
+    was handed while `moved` stays the same, as the real one does.
+    """
     _reset()
-    entities = _entities(6)
-    relationships = _chain(entities)
-    calls: dict = {"enumerations": 0, "validations": 0, "release": None}
+    shared = _entities(6)
+    private = [
+        Entity(
+            id=f"of-{principal}",
+            name=principal,
+            entity_type=EntityType.TOPIC,
+            organization_id=ORG,
+            metadata={"memory_scope": "private", "principal_id": principal},
+        )
+        for principal in ("user_a", "user_b")
+    ]
+    entities = {entity.id: entity for entity in (*shared, *private)}
+    relationships = {edge.id: edge for edge in _chain(shared)}
+    calls: dict = {"refreshes": 0, "release": None, "moved": 0}
 
-    async def list_entities(*args, **kwargs):
-        calls["enumerations"] += 1
-        return list(entities)
-
-    async def list_relationships(*args, **kwargs):
-        return list(relationships)
-
-    async def view(organization_id, ids, edges, *, runtime, source_visible=None):
-        calls["validations"] += 1
+    async def refresh(client, held: ProvenGraph) -> ProvenGraph:
+        calls["refreshes"] += 1
+        digests = GraphDigests(
+            entities=dict.fromkeys(entities, str(calls["moved"])),
+            relationships=dict.fromkeys(relationships, str(calls["moved"])),
+        )
         if calls["release"] is not None:
             await calls["release"].wait()
-        return {entity.id: entity for entity in entities if entity.id in ids}, dict(edges)
+        if held.digests == digests:
+            return held
+        return ProvenGraph(ORG, digests=digests, entities=entities, relationships=relationships)
 
-    monkeypatch.setattr(snapshots, "_list_all_entities", list_entities)
-    monkeypatch.setattr(snapshots, "_list_all_relationships", list_relationships)
-    monkeypatch.setattr(graph_view_availability, "available_graph_view", view)
-    monkeypatch.setattr(
-        managers, "_runtime_for_client", lambda client, _org: SimpleNamespace(client=client)
-    )
+    monkeypatch.setattr(snapshots, "refresh_proven_graph", refresh)
     return calls
 
 
-async def test_warm_reader_snapshot_runs_no_validation(fake_graph: dict) -> None:
+async def test_warm_reader_snapshot_runs_no_proof(fake_graph: dict) -> None:
     client = object()
     first = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    cold = fake_graph["refreshes"]
     second = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
 
     assert second is first
-    assert fake_graph["validations"] == 1
-    assert fake_graph["enumerations"] == 1
-    assert set(first.entity_by_id) == {f"node-{index}" for index in range(6)}
+    # A first load asks once more for what was written while it ran.
+    assert cold == 2
+    assert fake_graph["refreshes"] == cold
+    assert set(first.entity_by_id) == {*(f"node-{index}" for index in range(6)), "of-user_a"}
     assert len(first.relationships) == 5
 
 
-async def test_each_reader_proves_its_own_view(fake_graph: dict) -> None:
-    client = object()
-    await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
-    await snapshots._get_visible_graph_snapshot(client, ORG, **OTHER_READER)
-
-    assert fake_graph["validations"] == 2
-    assert fake_graph["enumerations"] == 1
-
-
-async def test_write_generation_retires_the_reader_snapshot(fake_graph: dict) -> None:
+async def test_readers_share_the_proof_and_draw_their_own_view(fake_graph: dict) -> None:
     client = object()
     first = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    other = await snapshots._get_visible_graph_snapshot(client, ORG, **OTHER_READER)
 
+    assert fake_graph["refreshes"] == 2
+    assert "of-user_a" in first.entity_by_id and "of-user_b" not in first.entity_by_id
+    assert "of-user_b" in other.entity_by_id and "of-user_a" not in other.entity_by_id
+
+
+async def test_write_generation_asks_the_store_again(fake_graph: dict) -> None:
+    client = object()
+    first = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    cold = fake_graph["refreshes"]
+
+    fake_graph["moved"] += 1
     invalidation.invalidate_graph_caches(ORG)
     second = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
 
     assert second is not first
-    assert fake_graph["validations"] == 2
-    assert fake_graph["enumerations"] == 2
+    assert second.fingerprint != first.fingerprint
+    assert fake_graph["refreshes"] == cold + 1
 
     invalidation.invalidate_graph_caches("org-elsewhere")
     assert await snapshots._get_visible_graph_snapshot(client, ORG, **READER) is second
-    assert fake_graph["validations"] == 2
+    assert fake_graph["refreshes"] == cold + 1
 
 
-async def test_clearing_the_enumeration_retires_the_reader_snapshot(fake_graph: dict) -> None:
+async def test_a_write_that_moved_no_row_keeps_the_view(fake_graph: dict) -> None:
     client = object()
     first = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    cold = fake_graph["refreshes"]
 
-    snapshots.GRAPH_SNAPSHOT_CACHE.clear()
-    second = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    invalidation.invalidate_graph_caches(ORG)
 
-    assert second is not first
-    assert fake_graph["validations"] == 2
+    assert await snapshots._get_visible_graph_snapshot(client, ORG, **READER) is first
+    assert fake_graph["refreshes"] == cold + 1
 
 
-async def test_concurrent_readers_share_one_validation(fake_graph: dict) -> None:
+async def test_an_old_proof_asks_the_store_again_without_a_write(fake_graph: dict) -> None:
+    """Writes no generation announces wait at most the freshness window."""
+    client = object()
+    await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    cold = fake_graph["refreshes"]
+    held = snapshots.GRAPH_PROOF_CACHE[ORG]
+    snapshots.GRAPH_PROOF_CACHE[ORG] = replace(
+        held, checked_at=held.checked_at - snapshots.GRAPH_SNAPSHOT_CACHE_TTL
+    )
+
+    await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+
+    assert fake_graph["refreshes"] == cold + 1
+
+
+async def test_concurrent_readers_share_one_proof(fake_graph: dict) -> None:
     fake_graph["release"] = asyncio.Event()
     client = object()
     first_task = asyncio.create_task(snapshots._get_visible_graph_snapshot(client, ORG, **READER))
     second_task = asyncio.create_task(snapshots._get_visible_graph_snapshot(client, ORG, **READER))
     for _ in range(10):
         await asyncio.sleep(0)
-    assert fake_graph["validations"] == 1
+    assert fake_graph["refreshes"] == 1
 
     fake_graph["release"].set()
     first, second = await asyncio.gather(first_task, second_task)
 
     assert first is second
-    assert fake_graph["validations"] == 1
+    assert fake_graph["refreshes"] == 2
+    assert snapshots.GRAPH_PROOF_LOADS == {}
     assert snapshots.GRAPH_VISIBLE_SNAPSHOT_LOADS == {}
 
 
 async def test_write_during_the_proof_does_not_cache_the_stale_view(fake_graph: dict) -> None:
-    fake_graph["release"] = asyncio.Event()
     client = object()
+    await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+    invalidation.invalidate_graph_caches(ORG)
+    cold = fake_graph["refreshes"]
+    fake_graph["release"] = asyncio.Event()
     task = asyncio.create_task(snapshots._get_visible_graph_snapshot(client, ORG, **READER))
     for _ in range(10):
         await asyncio.sleep(0)
-    assert fake_graph["validations"] == 1
+    assert fake_graph["refreshes"] == cold + 1
 
+    fake_graph["moved"] += 1
     invalidation.invalidate_graph_caches(ORG)
     fake_graph["release"].set()
     stale = await task
     fresh = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
 
     assert fresh is not stale
-    assert fake_graph["validations"] == 2
+    assert fresh.fingerprint != stale.fingerprint
+    assert fake_graph["refreshes"] == cold + 2
 
 
 async def test_graph_client_write_statements_bump_the_generation() -> None:

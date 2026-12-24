@@ -5,8 +5,8 @@ import pytest
 
 from sibyl.api.routes import graph
 from sibyl.persistence.graph_runtime import GraphQueryAdapter
-from sibyl_core.services import graph_view_availability
-from sibyl_core.services.graph_community_snapshot import GRAPH_SNAPSHOT_CACHE
+from sibyl_core.services import graph_proof, graph_view_availability
+from sibyl_core.services.graph_community_snapshot import GRAPH_PROOF_CACHE
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.memory_correction import apply_memory_correction
@@ -24,7 +24,7 @@ def discovery_boundary(surface):
         "nodes": (GraphQueryAdapter, "get_connection_counts"),
         "full": (GraphQueryAdapter, "list_relationships_for_entities"),
         "subgraph": (RelationshipManager, "get_related_entities_batch"),
-        "hierarchical": (graph_view_availability, "available_graph_view"),
+        "hierarchical": (graph_proof, "_publication_verdicts"),
         "debug": (RelationshipManager, "list_all"),
     }[surface]
 
@@ -53,8 +53,8 @@ async def test_graph_response_rechecks_source_after_discovery(
             if surface == "subgraph":
                 return await client.post(path, json=body)
             if surface == "hierarchical":
-                # A built map is kept for a while; only a new build discovers rows.
-                GRAPH_SNAPSHOT_CACHE.clear()
+                # The proven graph is kept; only a first build discovers every row.
+                GRAPH_PROOF_CACHE.clear()
             return await client.get(path)
 
         baseline = await read()
@@ -148,25 +148,29 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
                     path, json={"entity_id": runtime.anchor_id, "depth": 2, "max_nodes": 20}
                 )
             if surface == "hierarchical":
-                GRAPH_SNAPSHOT_CACHE.clear()
+                GRAPH_PROOF_CACHE.clear()
             return await client.get(path)
 
         baseline = await read()
         assert baseline.status_code == 200, baseline.text
-        load_nodes = graph_view_availability.available_graph_entities
+        # The whole graph is read before any of it is proven.
+        owner, method = (
+            (graph_proof, "_publication_verdicts")
+            if surface == "hierarchical"
+            else (graph_view_availability, "available_graph_entities")
+        )
+        load_nodes = getattr(owner, method)
         changed = False
 
         async def remove_during_node_loading(*args, **kwargs):
             nonlocal changed
             nodes = await load_nodes(*args, **kwargs)
-            if wanted <= set(nodes) and not changed:
+            if not changed and (surface == "hierarchical" or wanted <= set(nodes)):
                 assert await native.relationship_manager.delete(removed.id)
                 changed = True
             return nodes
 
-        monkeypatch.setattr(
-            graph_view_availability, "available_graph_entities", remove_during_node_loading
-        )
+        monkeypatch.setattr(owner, method, remove_during_node_loading)
         response = await read()
         assert changed
         assert response.status_code == 200, response.text

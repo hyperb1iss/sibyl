@@ -8,6 +8,7 @@ import json
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterator, MutableMapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -25,6 +26,7 @@ from sibyl_core.services.graph_community_managers import (
 )
 from sibyl_core.services.graph_community_models import GraphSnapshot
 from sibyl_core.services.graph_compute import compute_rows, graph_build, off_loop
+from sibyl_core.services.graph_proof import ProvenGraph, refresh_proven_graph
 from sibyl_core.services.graph_visibility import graph_row_read_allowed
 
 log = structlog.get_logger()
@@ -34,6 +36,7 @@ type _ReaderCacheKey = tuple[
 ]
 type _SnapshotKey = tuple[str, int | None, int | None]
 type _VisibleSnapshotKey = tuple[str, int | None, int | None, _ReaderCacheKey]
+type _VisibleLoadKey = tuple[ProvenGraph, _VisibleSnapshotKey]
 
 
 class BoundedTTLCache[K, V](MutableMapping[K, V]):
@@ -93,30 +96,43 @@ GRAPH_SNAPSHOT_CACHE: BoundedTTLCache[_SnapshotKey, tuple[datetime, GraphSnapsho
 GRAPH_SNAPSHOT_LOADS: dict[_SnapshotKey, asyncio.Task[GraphSnapshot]] = {}
 _GRAPH_SNAPSHOT_WAITERS: dict[asyncio.Task[GraphSnapshot], int] = {}
 
-# The validated, reader-visible snapshot: the enumeration above plus the
-# current-row, ancestry and scope proofs, which run under the reader's source
-# visibility and so are keyed by reader. An entry records the enumeration it
-# was proven against and stays valid only while that same enumeration is the
-# cached one: a write drops the enumeration through the generation listener,
-# the enumeration TTL ages it out, and either retires the proofs with it.
+
+@dataclass(frozen=True, slots=True)
+class HeldProof:
+    """A proven graph, and what was known when its digests were read."""
+
+    generation: int
+    checked_at: datetime
+    graph: ProvenGraph
+
+
+# One proven graph per organization, shared by its readers. A write does not
+# drop it: the write moves the organization's generation, and the next reader
+# brings the held graph up to date by what changed. GRAPH_SNAPSHOT_CACHE_TTL
+# bounds how long an entry answers without asking the store at all, which
+# covers writes no generation announces. The TTL here only frees the memory of
+# an organization nobody has looked at for a day.
+GRAPH_PROOF_CACHE_SIZE = 8
+GRAPH_PROOF_CACHE_TTL = timedelta(hours=24)
+GRAPH_PROOF_CACHE: BoundedTTLCache[str, HeldProof] = BoundedTTLCache(
+    maxsize=GRAPH_PROOF_CACHE_SIZE, ttl=GRAPH_PROOF_CACHE_TTL
+)
+GRAPH_PROOF_LOADS: dict[str, asyncio.Task[HeldProof]] = {}
+_GRAPH_PROOF_WAITERS: dict[asyncio.Task[HeldProof], int] = {}
+
+# What one reader may see of a proven graph. An entry names the graph it was
+# drawn from and answers only while that same graph is the current one.
 GRAPH_VISIBLE_SNAPSHOT_CACHE_SIZE = 64
 GRAPH_VISIBLE_SNAPSHOT_CACHE: BoundedTTLCache[
-    _VisibleSnapshotKey, tuple[GraphSnapshot, GraphSnapshot]
+    _VisibleSnapshotKey, tuple[ProvenGraph, GraphSnapshot]
 ] = BoundedTTLCache(maxsize=GRAPH_VISIBLE_SNAPSHOT_CACHE_SIZE, ttl=GRAPH_SNAPSHOT_CACHE_TTL)
-GRAPH_VISIBLE_SNAPSHOT_LOADS: dict[_VisibleSnapshotKey, asyncio.Task[GraphSnapshot]] = {}
+GRAPH_VISIBLE_SNAPSHOT_LOADS: dict[_VisibleLoadKey, asyncio.Task[GraphSnapshot]] = {}
 _GRAPH_VISIBLE_SNAPSHOT_WAITERS: dict[asyncio.Task[GraphSnapshot], int] = {}
 
 
-def _drop_organization[K: tuple[Any, ...], V](
-    cache: BoundedTTLCache[K, V], organization_id: str
-) -> None:
-    for key in [key for key in cache if key[0] == organization_id]:
-        cache.pop(key, None)
-
-
 def _drop_organization_entries(organization_id: str) -> None:
-    _drop_organization(GRAPH_SNAPSHOT_CACHE, organization_id)
-    _drop_organization(GRAPH_VISIBLE_SNAPSHOT_CACHE, organization_id)
+    for key in [key for key in GRAPH_SNAPSHOT_CACHE if key[0] == organization_id]:
+        GRAPH_SNAPSHOT_CACHE.pop(key, None)
 
 
 register_invalidation_listener(_drop_organization_entries)
@@ -133,7 +149,10 @@ async def _shared_load[K, T](
 ) -> T:
     """Join the in-flight load for a key, or start it, as one of its peer waiters."""
     task = loads.get(key)
-    if task is not None:
+    # A finished load stays listed until its last waiter has run. Joining it
+    # would hand back the same answer without yielding, so a caller that asks
+    # again because the answer is too old would never let that waiter run.
+    if task is not None and not task.done():
         log.debug(f"{event}_joined", org_id=organization_id)
     else:
         task = asyncio.create_task(start())
@@ -266,7 +285,6 @@ def _enumerated_snapshot(
         entities=entities,
         relationships=relationships,
         entity_by_id=_entity_index(entities),
-        relationship_by_id={edge.id: edge for edge in relationships if edge.id},
     )
 
 
@@ -298,50 +316,47 @@ def _reader_cache_key(
     )
 
 
-def _reader_visible_snapshot(
-    snapshot: GraphSnapshot,
-    *,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None = None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> GraphSnapshot:
-    """Reduce a snapshot to the rows this reader is authorized to see.
+async def _get_proven_graph(client: Any, organization_id: str) -> ProvenGraph:
+    """The organization's proven graph, no older than the moment of asking.
 
-    The scope predicate is expressible in SurrealQL against the flexible
-    attributes object, but pushing it down would restate a policy whose
-    branches (owner as principal_id or scope_key, unrecognized scopes denied,
-    team and delegated scopes require persisted reader grants) already
-    live in memory_metadata_read_allowed. Two implementations in two languages
-    is the drift this filter exists to prevent, so the snapshot loads whole and
-    is narrowed here, once, through the shared rule.
+    A refresh already in flight may have read its digests before a write this
+    caller has to see, so joining one is not enough: the answer is checked
+    against the generation the caller arrived at.
     """
-
-    def allowed(row):
-        return graph_row_read_allowed(
-            row,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
+    needed = graph_generation(organization_id)
+    held = GRAPH_PROOF_CACHE.get(organization_id)
+    if (
+        held is not None
+        and held.generation == needed
+        and datetime.now(UTC) - held.checked_at < GRAPH_SNAPSHOT_CACHE_TTL
+    ):
+        return held.graph
+    while True:
+        held = await _shared_load(
+            GRAPH_PROOF_LOADS,
+            _GRAPH_PROOF_WAITERS,
+            organization_id,
+            lambda: _refresh_held_proof(client, organization_id),
+            event="graph_proof_load",
+            organization_id=organization_id,
         )
+        if held.generation >= needed:
+            return held.graph
 
-    entities = [entity for entity in snapshot.entities if allowed(entity)]
-    entity_by_id = _entity_index(entities)
-    relationships = [
-        relationship
-        for relationship in snapshot.relationships
-        if relationship.source_id in entity_by_id
-        and relationship.target_id in entity_by_id
-        and allowed(relationship)
-    ]
-    return GraphSnapshot(
-        entities=entities,
-        relationships=relationships,
-        entity_by_id=entity_by_id,
-    )
+
+@graph_build
+async def _refresh_held_proof(client: Any, organization_id: str) -> HeldProof:
+    held = GRAPH_PROOF_CACHE.get(organization_id)
+    graph = held.graph if held is not None else ProvenGraph(organization_id)
+    # Reading a whole graph for the first time takes seconds, so a second pass
+    # picks up what was written, hidden or deleted meanwhile.
+    for _ in range(1 if held is not None else 2):
+        generation = graph_generation(organization_id)
+        checked_at = datetime.now(UTC)
+        graph = await refresh_proven_graph(client, graph)
+    held = HeldProof(generation, checked_at, graph)
+    GRAPH_PROOF_CACHE[organization_id] = held
+    return held
 
 
 async def _get_visible_graph_snapshot(
@@ -356,9 +371,21 @@ async def _get_visible_graph_snapshot(
     max_entities: int | None = None,
     max_relationships: int | None = None,
 ) -> GraphSnapshot:
-    snapshot_key: _SnapshotKey = (organization_id, max_entities, max_relationships)
+    """Reduce the proven graph to the rows this reader is authorized to see.
+
+    The scope predicate is expressible in SurrealQL against the flexible
+    attributes object, but pushing it down would restate a policy whose
+    branches (owner as principal_id or scope_key, unrecognized scopes denied,
+    team and delegated scopes require persisted reader grants) already
+    live in memory_metadata_read_allowed. Two implementations in two languages
+    is the drift this filter exists to prevent, so the graph loads whole and
+    is narrowed here, once, through the shared rule.
+    """
+    graph = await _get_proven_graph(client, organization_id)
     cache_key: _VisibleSnapshotKey = (
-        *snapshot_key,
+        organization_id,
+        max_entities,
+        max_relationships,
         _reader_cache_key(
             principal_id,
             accessible_projects,
@@ -368,168 +395,47 @@ async def _get_visible_graph_snapshot(
         ),
     )
     cached = GRAPH_VISIBLE_SNAPSHOT_CACHE.get(cache_key)
-    if cached is not None:
-        base, visible = cached
-        if _fresh_snapshot(GRAPH_SNAPSHOT_CACHE.get(snapshot_key)) is base:
-            log.debug("graph_visible_snapshot_cache_hit", org_id=organization_id)
-            return visible
-        GRAPH_VISIBLE_SNAPSHOT_CACHE.pop(cache_key, None)
+    if cached is not None and cached[0] is graph:
+        log.debug("graph_visible_snapshot_cache_hit", org_id=organization_id)
+        return cached[1]
+
+    visible = partial(
+        graph_row_read_allowed,
+        principal_id=principal_id,
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+    )
+
+    @graph_build
+    async def draw() -> GraphSnapshot:
+        snapshot = await off_loop(
+            graph.reader_view,
+            visible,
+            max_entities=max_entities,
+            max_relationships=max_relationships,
+        )
+        GRAPH_VISIBLE_SNAPSHOT_CACHE[cache_key] = (graph, snapshot)
+        log.info(
+            "graph_visible_snapshot_cache_updated",
+            org_id=organization_id,
+            entity_count=len(snapshot.entities),
+            relationship_count=len(snapshot.relationships),
+        )
+        return snapshot
 
     return await _shared_load(
         GRAPH_VISIBLE_SNAPSHOT_LOADS,
         _GRAPH_VISIBLE_SNAPSHOT_WAITERS,
-        cache_key,
-        lambda: _load_visible_graph_snapshot(
-            client,
-            organization_id,
-            cache_key=cache_key,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-            max_entities=max_entities,
-            max_relationships=max_relationships,
-        ),
+        (graph, cache_key),
+        draw,
         event="graph_visible_snapshot_load",
         organization_id=organization_id,
     )
 
 
-@graph_build
-async def _load_visible_graph_snapshot(
-    client: Any,
-    organization_id: str,
-    *,
-    cache_key: _VisibleSnapshotKey,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None,
-    accessible_delegations: set[str] | None,
-    max_entities: int | None,
-    max_relationships: int | None,
-) -> GraphSnapshot:
-    base = await _get_graph_snapshot(
-        client,
-        organization_id,
-        max_entities=max_entities,
-        max_relationships=max_relationships,
-    )
-    proven = await _current_graph_snapshot(
-        client,
-        organization_id,
-        base,
-        source_visible=partial(
-            graph_row_read_allowed,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        ),
-    )
-    # Narrowing to the reader and binding the fingerprint both run off the
-    # loop; the derived caches then never serialize the whole graph again
-    # on a warm request.
-    visible = await off_loop(
-        _fingerprinted_visible_snapshot,
-        base,
-        proven,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
-    GRAPH_VISIBLE_SNAPSHOT_CACHE[cache_key] = (base, visible)
-    log.info(
-        "graph_visible_snapshot_cache_updated",
-        org_id=organization_id,
-        entity_count=len(visible.entities),
-        relationship_count=len(visible.relationships),
-    )
-    return visible
-
-
-def _fingerprinted_visible_snapshot(
-    base: GraphSnapshot,
-    proven: GraphSnapshot,
-    *,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None,
-    accessible_delegations: set[str] | None,
-) -> GraphSnapshot:
-    visible = _reader_visible_snapshot(
-        _shared_rows(base, proven),
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
-    _snapshot_fingerprint(visible)
-    return visible
-
-
-async def _current_graph_snapshot(
-    client: Any,
-    organization_id: str,
-    snapshot: GraphSnapshot,
-    *,
-    source_visible: Callable[[Any], bool] | None = None,
-) -> GraphSnapshot:
-    """Refresh cached identities before their content enters a reader cache.
-
-    Enumeration stays cached. Current rows and protected ancestry determine
-    what can be rendered; a replacement using the same ID cannot revive an
-    older cached label or relationship fact. One view pass proves edges and
-    endpoints together: an edge whose stored body moved since enumeration is
-    dropped here rather than refreshed, and the write that moved it already
-    retired the enumeration it came from.
-    """
-    from sibyl_core.services.graph_community_managers import _runtime_for_client
-    from sibyl_core.services.graph_view_availability import available_graph_view
-
-    entities, current_relationships = await available_graph_view(
-        organization_id,
-        list(snapshot.entity_by_id),
-        {relationship.id: relationship for relationship in snapshot.relationships},
-        runtime=_runtime_for_client(client, organization_id),
-        source_visible=source_visible,
-    )
-    return await compute_rows(
-        len(snapshot.relationships),
-        _proven_snapshot,
-        snapshot.relationships,
-        entities,
-        current_relationships,
-    )
-
-
-def _proven_snapshot(
-    enumerated: list[Relationship],
-    entities: dict[str, Entity],
-    current_relationships: dict[str, Relationship],
-) -> GraphSnapshot:
-    relationships = [
-        current_relationships[r.id] for r in enumerated if r.id in current_relationships
-    ]
-    return GraphSnapshot(
-        entities=list(entities.values()),
-        relationships=[
-            relationship
-            for relationship in relationships
-            if relationship.source_id in entities and relationship.target_id in entities
-        ],
-        entity_by_id=entities,
-    )
-
-
-# Body text and vectors never reach a rendered node; the proofs above already
-# ran on the full rows.
+# Body text and vectors never reach a rendered node.
 _BODY_METADATA_KEYS = frozenset({"content", "embedding", "name_embedding", "fact_embedding"})
 
 
@@ -544,34 +450,6 @@ def _compact_entity(entity: Entity) -> Entity:
             key: value for key, value in entity.metadata.items() if key not in _BODY_METADATA_KEYS
         }
     return entity.model_copy(update=update) if update else entity
-
-
-def _shared_rows(base: GraphSnapshot, proven: GraphSnapshot) -> GraphSnapshot:
-    """The proven ids, carried by the enumeration's own row objects.
-
-    The proof reads fresh rows, with bodies, to decide what is current. What a
-    reader renders from those rows is name, type, description and semantic
-    metadata, which the enumeration already holds in the same generation; so
-    every reader snapshot of an organization points at the enumeration's
-    objects and costs its id lists, not a second copy of the graph.
-    """
-    if not base.relationship_by_id and base.relationships:
-        base.relationship_by_id = {edge.id: edge for edge in base.relationships if edge.id}
-    entities = [
-        base.entity_by_id[identifier]
-        for identifier in proven.entity_by_id
-        if identifier in base.entity_by_id
-    ]
-    relationships = [
-        base.relationship_by_id[edge.id]
-        for edge in proven.relationships
-        if edge.id in base.relationship_by_id
-    ]
-    return GraphSnapshot(
-        entities=entities,
-        relationships=relationships,
-        entity_by_id=_entity_index(entities),
-    )
 
 
 def _snapshot_fingerprint(snapshot: GraphSnapshot) -> str:
