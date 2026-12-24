@@ -123,6 +123,14 @@ _RELATIONSHIP_FENCE = (
 )
 
 
+# An edge saved without a fact stores its two ids and its type in the column,
+# which is nothing to search by meaning.
+_EDGE_HAS_A_FACT = (
+    "fact NOT IN [NONE, NULL, ''] "
+    "AND fact != string::concat(source_id, ' ', string::lowercase(name), ' ', target_id)"
+)
+
+
 def entity_sweep_table(dimensions: int) -> SweepTable:
     return SweepTable(
         name="entity",
@@ -147,6 +155,7 @@ def relationship_sweep_table(dimensions: int) -> SweepTable:
         fence=_RELATIONSHIP_FENCE,
         dimensions=dimensions,
         text_column="fact",
+        stranded=_EDGE_HAS_A_FACT,
     )
 
 

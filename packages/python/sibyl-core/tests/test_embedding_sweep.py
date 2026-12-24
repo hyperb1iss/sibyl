@@ -723,6 +723,31 @@ async def test_operator_reembed_replaces_every_vector_including_current_ones(run
     assert entities["current"]["stamp"] == provider.metadata.to_dict()
 
 
+async def _bare_edges(runtime: GraphRuntime) -> None:
+    """Edges between ``current`` and ``lost`` with neither a vector nor a stamp."""
+
+    def edge(rel_id: str, kind: RelationshipType, **metadata: object) -> Relationship:
+        return Relationship(
+            id=rel_id,
+            relationship_type=kind,
+            source_id="current",
+            target_id="lost",
+            metadata=metadata,
+        )
+
+    await runtime.relationship_manager.create_direct_bulk(
+        [
+            edge("edge-lost", RelationshipType.DEPENDS_ON, fact="current needs lost"),
+            edge("edge-without-fact", RelationshipType.RELATED_TO),
+            edge("edge-saved-again", RelationshipType.PART_OF),
+        ]
+    )
+    # Read back and saved again, an edge without a fact carries its ids as one.
+    stored = await runtime.relationship_manager.get("edge-saved-again")
+    assert stored.metadata["fact"] == "current part_of lost"
+    await runtime.relationship_manager.create_direct_bulk([stored])
+
+
 async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runtime) -> None:
     from sibyl_core.services.graph_embedding_sweep import (
         count_graph_embeddings_for_reembed,
@@ -730,19 +755,20 @@ async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runt
     )
 
     provider = CountingProvider("current")
-    await _entity(runtime, "stranded", vector=False)
+    await _entity(runtime, "current", vector=False)
+    await _entity(runtime, "lost", vector=False)
     await _entity(runtime, "document", vector=False, entity_type=EntityType.DOCUMENT)
+    await _bare_edges(runtime)
     settled = await sweep_graph_embeddings(runtime, embedding_provider=provider)
     assert (settled.status, settled.recovered) == (SWEEP_COMPLETED, 0)
 
-    assert await count_graph_embeddings_for_reembed(runtime.client) == 1
-    assert await mark_graph_embeddings_for_reembed(runtime.client) == 1
+    assert await count_graph_embeddings_for_reembed(runtime.client) == 3
+    assert await mark_graph_embeddings_for_reembed(runtime.client) == 3
     result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
 
-    assert (result.recovered, result.pending) == (1, 0)
-    entities = await _rows(runtime, "entity")
-    assert entities["stranded"]["vector"] is not None
-    assert entities["document"]["vector"] is None
+    assert (result.recovered, result.pending) == (3, 0)
+    rows = {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")}
+    assert {uuid for uuid in rows if rows[uuid]["vector"]} == {"current", "lost", "edge-lost"}
 
 
 @pytest.mark.parametrize("bulk", [True, False], ids=["bulk", "single"])
