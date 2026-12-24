@@ -99,6 +99,9 @@ async def test_bootstrap_surreal_runtime_schemas_raises_in_production(
 async def test_bootstrap_surreal_auth_schema_closes_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        surreal_runtime_startup.config_module.settings, "surreal_url", "ws://db.example.test/rpc"
+    )
     client = SimpleNamespace(close=AsyncMock())
     bootstrap_auth_schema = AsyncMock()
     heal = AsyncMock()
@@ -124,6 +127,9 @@ async def test_bootstrap_surreal_auth_schema_closes_client(
 async def test_bootstrap_surreal_content_schema_closes_client_after_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        surreal_runtime_startup.config_module.settings, "surreal_url", "ws://db.example.test/rpc"
+    )
     client = SimpleNamespace(close=AsyncMock())
     bootstrap_content_schema = AsyncMock(side_effect=RuntimeError("schema failed"))
 
@@ -141,6 +147,32 @@ async def test_bootstrap_surreal_content_schema_closes_client_after_failure(
 
     bootstrap_content_schema.assert_awaited_once_with(client)
     client.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["memory://", "mem://"])
+async def test_an_in_memory_server_serves_requests_from_the_store_it_bootstrapped(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """Every in-memory client is a store of its own, so the schema has to be in the shared one."""
+    from sibyl.persistence.surreal import auth, content
+    from sibyl.persistence.surreal.auth_runtime import get_server_instance_id
+
+    monkeypatch.setattr(surreal_runtime_startup.config_module.settings, "surreal_url", url)
+    await auth.close_shared_surreal_auth_client()
+    await content.close_shared_surreal_content_client()
+    try:
+        await surreal_runtime_startup.bootstrap_surreal_runtime_schemas()
+
+        assert await get_server_instance_id()
+        for client, table in (
+            (await auth.get_shared_surreal_auth_client(), "users"),
+            (await content.get_shared_surreal_content_client(), "raw_captures"),
+        ):
+            assert table in str(await client.execute_query("INFO FOR DB;"))
+    finally:
+        await auth.close_shared_surreal_auth_client()
+        await content.close_shared_surreal_content_client()
 
 
 @pytest.mark.asyncio
