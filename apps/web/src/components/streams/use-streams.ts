@@ -43,7 +43,7 @@ export function laneUp(
 
 /** Every message since then, on a day with more of them than one page holds too. */
 function useMessages(since: number) {
-  const { data, isLoading, isError, refetch } = useNetFeed(null, null);
+  const { data, isFetched, refetch } = useNetFeed(null, null);
   const newest = data?.messages;
   const goesOn =
     !!newest && newest.length >= NET_STREAM_LIMIT && Date.parse(newest[0].created_at) > since;
@@ -74,7 +74,7 @@ function useMessages(since: number) {
       ),
     [threads]
   );
-  return { messages, begun, isLoading, isError: isError && !data, retry: refetch };
+  return { messages, begun, isLoading: !isFetched, isError: isFetched && !data, retry: refetch };
 }
 
 /** What went on in the projects in view: the last day, or the last week when the day was empty. */

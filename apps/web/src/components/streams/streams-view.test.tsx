@@ -228,9 +228,27 @@ describe('StreamsView', () => {
 
   it('says so when the conversations did not load, and never calls that a quiet week', async () => {
     isFeedDown = true;
-    const { user, unmount } = render(<StreamsView />);
-    await lane('orders');
+    const { user, unmount, queryClient } = render(<StreamsView />);
+    const orders = await lane('orders');
     expect(screen.getByRole('alert')).toHaveTextContent("The conversations didn't load.");
+    // Asking again, which the feed does by itself, leaves the lanes where they are.
+    const { fetch } = globalThis;
+    let fail: () => void = () => undefined;
+    vi.stubGlobal('fetch', (input: string) =>
+      input.includes('/net/feed')
+        ? new Promise((_resolve, reject) => {
+            fail = () => reject(new Error('no'));
+          })
+        : fetch(input)
+    );
+    act(() => void queryClient.refetchQueries({ queryKey: ['net', 'feed'] }));
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['net', 'feed'] })).toBe(1));
+    expect(orders).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fail();
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['net', 'feed'] })).toBe(0));
+    vi.stubGlobal('fetch', fetch);
+
     isFeedDown = false;
     messages = [said('m1', HOUR, 'the launch')];
     await user.click(screen.getByRole('button', { name: 'try again' }));
