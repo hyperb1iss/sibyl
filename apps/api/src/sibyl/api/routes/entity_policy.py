@@ -440,12 +440,9 @@ async def authorized_graph_scope_key(
     declared = fields.get("memory_scope")
     declared_key = fields.get("scope_key")
     if declared is None or (isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES):
-        if (
-            declared == "project"
-            and verified_project_id is not None
-            and declared_key not in (None, "", verified_project_id)
-        ):
-            raise HTTPException(status_code=400, detail="project_scope_key_mismatch")
+        memory_auth.refuse_project_scope_key_mismatch(
+            memory_scope=declared, scope_key=declared_key, project_id=verified_project_id
+        )
         return verified_project_id
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,

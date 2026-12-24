@@ -4062,6 +4062,47 @@ async def test_remember_raw_refuses_a_scope_key_without_a_scope() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["project", "team"])
+@pytest.mark.parametrize("named_in", ["project_id", "metadata"])
+async def test_remember_raw_refuses_a_scope_key_for_another_project(scope, named_in) -> None:
+    """The graph row of this capture is refused, so the note must not land before it.
+
+    A team note names a team as its key, whichever project it was written in.
+    """
+    org = _org()
+    project = {"project_id": "project_checkout"}
+    request = RawMemoryRememberRequest(
+        raw_content="Rotate the key",
+        memory_scope=scope,
+        scope_key="project_chosen",
+        **(project if named_in == "project_id" else {"metadata": project}),
+    )
+    allowed = SimpleNamespace(allowed=True, reason="allowed", scope_key="project_chosen")
+    with (
+        patch("sibyl.api.routes.memory_auth.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.memory_auth.authorize_memory_policy", AsyncMock(return_value=allowed)
+        ),
+        patch(
+            "sibyl.api.routes.memory_raw.remember_raw_memory",
+            AsyncMock(return_value=_memory(organization_id=str(org.id))),
+        ) as remember,
+        patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()),
+        patch("sibyl.api.routes.memory_raw.publish_raw_capture_changed", AsyncMock()),
+    ):
+        write = remember_raw(request, http_request=_http_request(), org=org, ctx=_ctx())
+        if scope == "team":
+            await write
+            remember.assert_awaited_once()
+            return
+        with pytest.raises(HTTPException) as refused:
+            await write
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
+    remember.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_remember_raw_stamps_a_validated_expiry() -> None:
     org = _org()
     before = datetime.now(UTC)
