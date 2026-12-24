@@ -1846,6 +1846,43 @@ async def test_create_entity_drops_project_scope_key_without_a_verified_project(
     assert "scope_key" not in graph_metadata
 
 
+_OTHER_PROJECT_KEY = {
+    "memory_scope": "project",
+    "scope_key": "project_chosen",
+    "project_id": "project_checkout",
+}
+
+
+@pytest.mark.asyncio
+async def test_create_entity_refuses_a_scope_key_for_another_project() -> None:
+    """Keying the row to the verified project would show it to the wrong readers."""
+    entity = EntityCreate(
+        name="Rotation note",
+        content="Only the chosen project may read this.",
+        entity_type=EntityType.DECISION,
+        metadata={"capture_mode": "remember", **_OTHER_PROJECT_KEY},
+    )
+    add_mock = AsyncMock()
+
+    with (
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl_core.tools.core.add", add_mock),
+        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entity(
+            request=_request(),
+            entity=entity,
+            org=_org(),
+            ctx=_ctx(),
+            content_session=None,
+            sync=False,
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
+    add_mock.assert_not_awaited()
+
+
 _TEAM = "0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10"
 _OTHER_TEAM = "7d1e0c44-2b9a-4f63-8e15-3a6c9b2d4f80"
 
@@ -2007,6 +2044,25 @@ async def test_create_entity_refuses_a_team_the_api_key_was_not_granted() -> Non
     add_mock.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_create_entities_bulk_refuses_a_scope_key_for_another_project() -> None:
+    runtime = _bulk_runtime(["episode_1"])
+    batch = EntityBulkCreateRequest(entities=[_bulk_entry("Note", dict(_OTHER_PROJECT_KEY))])
+
+    with (
+        patch("sibyl.api.routes.entity_bulk.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entities_bulk(batch=batch, org=_org(), ctx=_ctx(), content_session=None)
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
+    runtime.entity_manager.create_direct_bulk.assert_not_awaited()
+
+
 def _bulk_runtime(created: list[str]) -> SimpleNamespace:
     return SimpleNamespace(
         entity_manager=SimpleNamespace(
@@ -2038,7 +2094,7 @@ async def test_create_entities_bulk_keys_each_row_to_its_authorized_audience() -
             ),
             _bulk_entry(
                 "Project note",
-                {"memory_scope": "project", "scope_key": _TEAM, "project_id": "project_cwd"},
+                {"memory_scope": "project", "project_id": "project_cwd"},
             ),
         ]
     )

@@ -429,16 +429,24 @@ async def authorized_graph_scope_key(
 
     Undeclared, private and project writes key to the project the request
     already verified, so a payload never addresses a row at a project its
-    writer has not proved access to. Every other declared scope names its own
-    audience: it is authorized exactly as ``POST /memory/raw`` authorizes it,
-    and the key it names is stamped only after that passes. A refused scope
-    raises before anything is written.
+    writer has not proved access to. A project write that names another project
+    as its key is refused, because keying it to the verified one would show the
+    row to readers its writer did not choose. Every other declared scope names
+    its own audience: it is authorized exactly as ``POST /memory/raw``
+    authorizes it, and the key it names is stamped only after that passes. A
+    refused scope raises before anything is written.
     """
     fields = metadata or {}
     declared = fields.get("memory_scope")
-    if declared is None or (isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES):
-        return verified_project_id
     declared_key = fields.get("scope_key")
+    if declared is None or (isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES):
+        if (
+            declared == "project"
+            and verified_project_id is not None
+            and declared_key not in (None, "", verified_project_id)
+        ):
+            raise HTTPException(status_code=400, detail="project_scope_key_mismatch")
+        return verified_project_id
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,
         action=MemoryPolicyAction.WRITE,
