@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Protocol
 
 import typer
 
@@ -26,6 +26,9 @@ from sibyl.cli.common import (
     success,
     warn,
 )
+
+if TYPE_CHECKING:
+    from sibyl_core.services.embedding_sweep import OwedVectors
 
 app = typer.Typer(
     name="db",
@@ -1483,54 +1486,75 @@ def _reembed_question(org_id: str, *, plane: str, missing: bool) -> str:
     return question if plane == "graph" else f"{question} {_BARE_CHUNKS_NOTE}."
 
 
-@run_async
-async def _repair_missing_vectors(org_id: str, *, plane: str, dry_run: bool) -> None:
-    """Queue, or with ``dry_run`` count, the rows that should have a vector and have none."""
-    from sibyl.persistence.organization_runtime import list_org_ids
+async def _rows_for_new_vectors(
+    organization: str, name: str, *, missing: bool, dry_run: bool
+) -> "OwedVectors":
+    """Queue, or with ``dry_run`` count, one plane's rows that are to get a new vector."""
     from sibyl.persistence.surreal.content import surreal_content_client
     from sibyl_core.services.document_embedding_sweep import (
+        count_document_chunk_embeddings_for_reembed,
+        mark_document_chunk_embeddings_for_reembed,
         repair_missing_document_chunk_embeddings,
     )
-    from sibyl_core.services.graph_embedding_sweep import repair_missing_graph_embeddings
+    from sibyl_core.services.graph_embedding_sweep import (
+        count_graph_embeddings_for_reembed,
+        mark_graph_embeddings_for_reembed,
+        repair_missing_graph_embeddings,
+    )
 
+    if name == "graph":
+        client = await _get_graph_client(organization)
+        if missing:
+            return await repair_missing_graph_embeddings(client, dry_run=dry_run)
+        if dry_run:
+            return await count_graph_embeddings_for_reembed(client)
+        return await mark_graph_embeddings_for_reembed(client)
+    async with surreal_content_client() as content:
+        if missing:
+            return await repair_missing_document_chunk_embeddings(
+                organization, client=content, dry_run=dry_run
+            )
+        if dry_run:
+            return await count_document_chunk_embeddings_for_reembed(organization, client=content)
+        return await mark_document_chunk_embeddings_for_reembed(organization, client=content)
+
+
+@run_async
+async def _reembed(org_id: str, *, plane: str, missing: bool, dry_run: bool) -> None:
+    from sibyl.core_runtime_ports import install_core_runtime_ports
+    from sibyl.persistence.organization_runtime import list_org_ids
+
+    # Whether readers are served a row can rest on who may still read its source.
+    install_core_runtime_ports()
+    totals = dict.fromkeys(("graph", "documents") if plane == "all" else (plane,), 0)
+    if missing:
+        outcome = "without a vector " + ("would get one" if dry_run else "will get one")
+    else:
+        outcome = "would be re-embedded" if dry_run else "will be re-embedded"
     try:
         organizations = [org_id] if org_id else [str(item) for item in await list_org_ids()]
-        totals = {"graph": 0, "documents": 0}
         for organization in organizations:
-            found = {}
-            if plane in {"graph", "all"}:
-                found["graph"] = await repair_missing_graph_embeddings(
-                    await _get_graph_client(organization), dry_run=dry_run
+            for name in totals:
+                rows = await _rows_for_new_vectors(
+                    organization, name, missing=missing, dry_run=dry_run
                 )
-            if plane in {"documents", "all"}:
-                async with surreal_content_client() as content:
-                    found["documents"] = await repair_missing_document_chunk_embeddings(
-                        organization, client=content, dry_run=dry_run
+                totals[name] += rows.owed
+                info(f"{organization}: {name} {rows.owed:,} rows {outcome}")
+                if rows.withheld:
+                    info(
+                        f"{organization}: {name} {rows.withheld:,} more are not shown to readers"
+                        " and get no new vector until they are"
                     )
-            for name, vectors in found.items():
-                totals[name] += vectors.owed
-            counts = ", ".join(f"{name} {vectors.owed:,}" for name, vectors in found.items())
-            info(
-                f"{organization}: {counts} rows without a vector"
-                f" {'would get' if dry_run else 'will get'} one"
-            )
-            if withheld := sum(vectors.withheld for vectors in found.values()):
-                info(
-                    f"{organization}: {withheld:,} more are not shown to readers"
-                    " and stay without one until they are"
-                )
-        if dry_run and totals["documents"]:
+        if missing and dry_run and totals.get("documents"):
             info(f"{_BARE_CHUNKS_NOTE}; use --plane graph to leave them alone")
-        summary = ", ".join(
-            f"{name} {count:,}" for name, count in totals.items() if plane in {"all", name}
-        )
+        summary = ", ".join(f"{name} {count:,}" for name, count in totals.items())
         success(
             f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
             if dry_run
             else f"Queued: {summary}. `sibyl debug status` shows progress"
         )
     except Exception as exc:
-        exit_on_db_error(f"Repair of missing vectors failed: {exc}", exc)
+        exit_on_db_error(f"Re-embed failed: {exc}", exc)
 
 
 @app.command("reembed")
@@ -1599,72 +1623,7 @@ def reembed_embeddings(
     ):
         raise typer.Exit(code=1)
 
-    @run_async
-    async def _count() -> None:
-        from sibyl.persistence.organization_runtime import list_org_ids
-        from sibyl.persistence.surreal.content import surreal_content_client
-        from sibyl_core.services.document_embedding_sweep import (
-            count_document_chunk_embeddings_for_reembed,
-        )
-        from sibyl_core.services.graph_embedding_sweep import count_graph_embeddings_for_reembed
-
-        try:
-            organizations = [org_id] if org_id else [str(item) for item in await list_org_ids()]
-            totals = {"graph": 0, "documents": 0}
-            for organization in organizations:
-                counts: list[str] = []
-                if plane in {"graph", "all"}:
-                    graph = await count_graph_embeddings_for_reembed(
-                        await _get_graph_client(organization)
-                    )
-                    totals["graph"] += graph
-                    counts.append(f"graph {graph:,}")
-                if plane in {"documents", "all"}:
-                    async with surreal_content_client() as content:
-                        chunks = await count_document_chunk_embeddings_for_reembed(
-                            organization, client=content
-                        )
-                    totals["documents"] += chunks
-                    counts.append(f"documents {chunks:,}")
-                info(f"{organization}: {', '.join(counts)} rows would be re-embedded")
-            summary = ", ".join(
-                f"{name} {count:,}" for name, count in totals.items() if plane in {"all", name}
-            )
-            success(
-                f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
-            )
-        except Exception as exc:
-            exit_on_db_error(f"Re-embed count failed: {exc}", exc)
-
-    @run_async
-    async def _reembed() -> None:
-        from sibyl_core.services.document_embedding_sweep import (
-            mark_document_chunk_embeddings_for_reembed,
-        )
-        from sibyl_core.services.graph_embedding_sweep import mark_graph_embeddings_for_reembed
-
-        try:
-            if plane in {"graph", "all"}:
-                client = await _get_graph_client(org_id)
-                marked = await mark_graph_embeddings_for_reembed(client)
-                success(f"Graph: {marked} vectors queued for re-embedding")
-            if plane in {"documents", "all"}:
-                from sibyl.persistence.surreal.content import surreal_content_client
-
-                async with surreal_content_client() as content:
-                    marked = await mark_document_chunk_embeddings_for_reembed(
-                        org_id, client=content
-                    )
-                success(f"Documents: {marked} chunk vectors queued for re-embedding")
-        except Exception as exc:
-            exit_on_db_error(f"Re-embed marking failed: {exc}", exc)
-
-    if missing:
-        _repair_missing_vectors(org_id, plane=plane, dry_run=dry_run)
-    elif dry_run:
-        _count()
-    else:
-        _reembed()
+    _reembed(org_id, plane=plane, missing=missing, dry_run=dry_run)
 
 
 @app.command("backfill-denormalized-fields")

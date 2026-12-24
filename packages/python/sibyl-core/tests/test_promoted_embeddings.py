@@ -8,9 +8,18 @@ from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
 from sibyl_core.ai.llm.extractor import Extractor
-from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
+from sibyl_core.embeddings.providers import (
+    DeterministicEmbeddingProvider,
+    EmbeddingMetadata,
+    entity_embedding_text,
+)
 from sibyl_core.services import memory_embedding, ordinary_cohort, procedure_validation
 from sibyl_core.services.content_raw_persistence import save_raw_memory
+from sibyl_core.services.embedding_sweep import OwedVectors
+from sibyl_core.services.graph_embedding_sweep import (
+    repair_missing_graph_embeddings,
+    sweep_graph_embeddings,
+)
 from sibyl_core.services.graph_read_availability import available_graph_entities
 from sibyl_core.services.memory_reflection import promote_reflection_candidate_review
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
@@ -156,6 +165,48 @@ async def test_promoted_embedding_provider_race_refuses_stale_vector(
     assert not (await runtime.entity_manager.get(entity.id)).embedding
     available = await available_graph_entities("org", [entity.id], runtime=runtime)
     assert (entity.id in available) == (mutation == "replacement")
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+async def test_no_sweep_sends_a_lesson_whose_source_changed(
+    publication, runtime, cohort_sources, content_store, change
+):
+    kwargs, provider, _ = publication
+    result = await promote_reflection_candidate_review(**kwargs)
+    assert result.success
+    lesson = await runtime.entity_manager.get(result.promoted_id)
+    assert not lesson.embedding
+    before = await repair_missing_graph_embeddings(runtime.client, dry_run=True)
+    assert before.withheld == 0
+    if change == "edited":
+        await save_raw_memory(
+            replace(cohort_sources[0], raw_content="revised source"),
+            expected_revision=cohort_sources[0].revision,
+            embedding_provider=None,
+        )
+    else:
+        await content_store.execute_query(
+            "UPDATE raw_captures SET deleted_at=time::now() WHERE uuid=$id;",
+            id=cohort_sources[0].id,
+        )
+    sent = []
+    embed_texts = provider.embed_texts
+
+    async def record(texts, **options):
+        sent.extend(texts)
+        return await embed_texts(texts, **options)
+
+    provider.embed_texts = record
+    expected = OwedVectors(owed=before.owed - 1, withheld=1)
+    for dry_run in (True, False):
+        assert await repair_missing_graph_embeddings(runtime.client, dry_run=dry_run) == expected
+
+    swept = await sweep_graph_embeddings(
+        runtime, embedding_provider=provider, verify_interval_seconds=0
+    )
+
+    assert (swept.status, swept.withheld) == ("completed", 1)
+    assert entity_embedding_text(lesson) not in sent
 
 
 async def test_promoted_embedding_disabled_keeps_lexical_publication(

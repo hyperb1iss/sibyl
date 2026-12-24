@@ -14,7 +14,7 @@ import pytest
 
 import sibyl_core.tools.add as add_module
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services.embedding_sweep import SWEEP_COMPLETED, SWEEP_CURRENT, MissingVectors
+from sibyl_core.services.embedding_sweep import SWEEP_COMPLETED, SWEEP_CURRENT, OwedVectors
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_embedding_sweep import (
     mark_graph_embeddings_for_reembed,
@@ -137,7 +137,7 @@ async def test_the_sweep_keeps_retired_text_here_until_a_restore(memory, how, ac
         # A dry run promises no vector for it, and the repair makes the same count.
         for dry_run in (True, False):
             found = await repair_missing_graph_embeddings(memory.runtime.client, dry_run=dry_run)
-            assert found == MissingVectors(owed=0, withheld=1)
+            assert found == OwedVectors(owed=0, withheld=1)
     assert SECRET in (await memory.entities.get("note")).content
 
     swept = await memory.sweep()
@@ -216,7 +216,7 @@ async def test_a_repair_does_not_count_a_fact_quoted_from_a_redacted_note(memory
     await memory.correct("redact")
 
     # The note and the edge that quotes it, against two topics and their edge.
-    expected = MissingVectors(owed=3, withheld=2)
+    expected = OwedVectors(owed=3, withheld=2)
     assert await repair_missing_graph_embeddings(client, dry_run=True) == expected
     assert await repair_missing_graph_embeddings(client) == expected
     swept = await memory.sweep()

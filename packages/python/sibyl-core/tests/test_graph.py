@@ -2537,7 +2537,7 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
             name="Session capture",
             content="",
             organization_id=client.group_id,
-            metadata={"projection_kind": "session", "content": "stashed body in metadata"},
+            metadata={"content": "stashed body in metadata"},
         )
         await manager.create_direct_bulk((raw,), generate_embeddings=False)
 
@@ -5600,6 +5600,7 @@ async def test_native_embedding_backfill_preserves_raw_fields_and_provider_fence
     manager = EntityManager(client, group_id="org-raw-backfill", embedding_provider=provider)
     update = AsyncMock(return_value={"raw-backfill"})
     monkeypatch.setattr(graph_entities_module, "_update_entity_embeddings_if_current", update)
+    monkeypatch.setattr(graph_entities_module, "withheld_entity_ids", AsyncMock(return_value=set()))
 
     assert await manager.backfill_embeddings_if_current([entity_from_surreal_row(row)]) == [
         "raw-backfill"

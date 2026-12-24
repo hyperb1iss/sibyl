@@ -14,11 +14,14 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
+from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.backends.surreal.records import normalize_records
@@ -27,7 +30,12 @@ from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.retrieval import _search_expansion
-from sibyl_core.services import graph_entity_store, graph_relationships, operational_relationships
+from sibyl_core.services import (
+    content_client,
+    graph_entity_store,
+    graph_relationships,
+    operational_relationships,
+)
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -116,6 +124,24 @@ def test_target_snapshot_looks_rows_up_in_index_served_clumps() -> None:
     ]
 
 
+@pytest_asyncio.fixture
+async def content_store(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SurrealContentClient]:
+    """The content store a backfill asks whether readers are served its rows."""
+    client = SurrealContentClient(url="memory://")
+    await bootstrap_content_schema(client)
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[SurrealContentClient]:
+        yield client
+
+    monkeypatch.setattr(content_client, "surreal_content_client", session)
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
+@pytest.mark.usefixtures("content_store")
 async def test_embedding_backfill_looks_its_batch_up_in_index_served_clumps(
     graph_client: SurrealGraphClient,
 ) -> None:

@@ -40,7 +40,7 @@ from sibyl_core.services.embedding_sweep import (
     EmbeddingStamp,
     EmbeddingSweepResult,
     LegacyEvidence,
-    MissingVectors,
+    OwedVectors,
     RetiredRows,
     SweepPlane,
     SweepRow,
@@ -356,26 +356,28 @@ async def _graph_tables(client: Any) -> tuple[SweepTable, SweepTable]:
     return entity_sweep_table(dimensions), relationship_sweep_table(dimensions)
 
 
-async def mark_graph_embeddings_for_reembed(client: Any) -> int:
+async def mark_graph_embeddings_for_reembed(client: Any) -> OwedVectors:
     """Queue every entity and relationship vector for the sweep to replace."""
     return await mark_plane_for_reembed(
         plane=GRAPH_EMBEDDING_PLANE,
         organization_id=str(client.group_id),
         execute=client.execute_query,
         tables=await _graph_tables(client),
+        retired=_retired_graph_rows(client),
     )
 
 
-async def count_graph_embeddings_for_reembed(client: Any) -> int:
+async def count_graph_embeddings_for_reembed(client: Any) -> OwedVectors:
     """How many entity and relationship rows a re-embed would replace."""
     return await count_plane_reembed(
         organization_id=str(client.group_id),
         execute=client.execute_query,
         tables=await _graph_tables(client),
+        retired=_retired_graph_rows(client),
     )
 
 
-async def repair_missing_graph_embeddings(client: Any, *, dry_run: bool = False) -> MissingVectors:
+async def repair_missing_graph_embeddings(client: Any, *, dry_run: bool = False) -> OwedVectors:
     """Queue the entities and relationships that lost their vector, and nothing else."""
     return await repair_missing_vectors(
         plane=GRAPH_EMBEDDING_PLANE,

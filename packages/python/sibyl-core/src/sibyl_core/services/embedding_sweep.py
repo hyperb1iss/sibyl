@@ -383,10 +383,11 @@ class SweepTable:
             + " GROUP ALL;"
         )
 
-    def reembed_count_query(self) -> str:
+    def reembed_page_query(self) -> str:
         """Rows an operator re-embed would hand the sweep."""
         return (
-            f"SELECT count() AS count FROM {self.name} WHERE {self._reembed_predicate()} GROUP ALL;"
+            f"SELECT uuid FROM {self.name} WHERE uuid >= $cursor "
+            f"AND {self._reembed_predicate()} ORDER BY uuid ASC LIMIT $limit;"
         )
 
     def _reembed_predicate(self) -> str:
@@ -468,7 +469,7 @@ class EmbedRows(Protocol):
 
 
 class RetiredRows(Protocol):
-    """The uuids of ``rows`` that a correction, or an unfinished write, keeps from readers.
+    """The uuids of ``rows`` that readers are not served, whatever the reason.
 
     Reads nothing of a row but its ``uuid``.
     """
@@ -487,8 +488,7 @@ class SweepPlane:
     provider_dimensions: int
     schema_dimensions: int
     evidence: Callable[[], Awaitable[LegacyEvidence]]
-    # None for a plane whose rows are removed rather than retired.
-    retired: RetiredRows | None = None
+    retired: RetiredRows
 
     @property
     def state_key(self) -> str:
@@ -1355,7 +1355,7 @@ async def _sendable(
         for row in await _rows(plane, f"RETURN {lookup};", **clumps)
     }
     unchanged = [row for row in rows if current.get(str(row["uuid"])) == _row_digest(row)]
-    if plane.retired is None or not unchanged:
+    if not unchanged:
         return unchanged
     retired = await plane.retired(table, unchanged)
     counts.withheld.update(f"{table.name}:{uuid}" for uuid in retired)
@@ -1940,14 +1940,55 @@ async def _uuid_pages(
         cursor = uuids[-1]
 
 
+@dataclass(frozen=True, slots=True)
+class OwedVectors:
+    """Rows an operator asks the sweep to make a vector for."""
+
+    # Readers are served these, so the next passes embed them.
+    owed: int = 0
+    # Readers are not served these, so they get none for as long as that holds.
+    withheld: int = 0
+
+
+async def _owed_vectors(
+    tables: Sequence[SweepTable],
+    *,
+    execute: SweepExecute,
+    page_query: Callable[[SweepTable], str],
+    claim_query: Callable[[SweepTable], str] | None,
+    retired: RetiredRows,
+    page_size: int,
+    **params: object,
+) -> OwedVectors:
+    """Count the rows a page query finds, or those of them the claim still takes.
+
+    A withheld row is claimed too: the sweep keeps its text here, and the
+    stamp is how a restored one is found again.
+    """
+    marker = unverified_embedding_metadata(UNVERIFIED_ORIGIN_OPERATOR)
+    owed = withheld = 0
+    for table in tables:
+        async for uuids in _uuid_pages(execute, page_query(table), page_size=page_size, **params):
+            found = set(uuids)
+            if claim_query is not None:
+                claimed = await execute(claim_query(table), marker=marker, uuids=uuids, **params)
+                found = {str(row["uuid"]) for row in normalize_records(claimed)}
+            if found:
+                hidden = await retired(table, [{"uuid": uuid} for uuid in found])
+                owed += len(found - hidden)
+                withheld += len(found & hidden)
+    return OwedVectors(owed=owed, withheld=withheld)
+
+
 async def mark_plane_for_reembed(
     *,
     plane: str,
     organization_id: str,
     execute: SweepExecute,
     tables: Sequence[SweepTable],
+    retired: RetiredRows,
     page_size: int = 1000,
-) -> int:
+) -> OwedVectors:
     """Stamp every vector in a plane as unverified so the sweep replaces it.
 
     The operator escape hatch for vectors the plane's verdict trusted but the
@@ -1955,26 +1996,16 @@ async def mark_plane_for_reembed(
     vector and stamp together. Metadata-only writes, paged, and
     idempotent: already-unverified rows are skipped. Returns rows marked.
     """
-    marker = unverified_embedding_metadata(UNVERIFIED_ORIGIN_OPERATOR)
-    marked = 0
-    for table in tables:
-        async for uuids in _uuid_pages(
-            execute,
-            table.unverify_page_query(),
-            page_size=page_size,
-            scope=organization_id,
-            unverified=UNVERIFIED_EMBEDDING_PROVIDER,
-        ):
-            rows = normalize_records(
-                await execute(
-                    table.unverify_query(),
-                    scope=organization_id,
-                    unverified=UNVERIFIED_EMBEDDING_PROVIDER,
-                    marker=marker,
-                    uuids=uuids,
-                )
-            )
-            marked += len(rows)
+    marked = await _owed_vectors(
+        tables,
+        execute=execute,
+        page_query=SweepTable.unverify_page_query,
+        claim_query=SweepTable.unverify_query,
+        retired=retired,
+        page_size=page_size,
+        scope=organization_id,
+        unverified=UNVERIFIED_EMBEDDING_PROVIDER,
+    )
     # The operator has now vouched for nothing in this plane being trusted
     # blindly, so an adoption warning no longer applies.
     await execute(
@@ -1997,24 +2028,19 @@ async def count_plane_reembed(
     organization_id: str,
     execute: SweepExecute,
     tables: Sequence[SweepTable],
-) -> int:
+    retired: RetiredRows,
+    page_size: int = 1000,
+) -> OwedVectors:
     """How many rows ``mark_plane_for_reembed`` would send through the sweep."""
-    total = 0
-    for table in tables:
-        rows = normalize_records(await execute(table.reembed_count_query(), scope=organization_id))
-        count = rows[0].get("count") if rows else None
-        total += count if isinstance(count, int) else 0
-    return total
-
-
-@dataclass(frozen=True, slots=True)
-class MissingVectors:
-    """Rows with neither a vector nor a stamp that should have had one."""
-
-    # Readers are served these, so the next passes embed them.
-    owed: int = 0
-    # Readers are not served these, so they stay as they are until a restore.
-    withheld: int = 0
+    return await _owed_vectors(
+        tables,
+        execute=execute,
+        page_query=SweepTable.reembed_page_query,
+        claim_query=None,
+        retired=retired,
+        page_size=page_size,
+        scope=organization_id,
+    )
 
 
 async def repair_missing_vectors(
@@ -2023,35 +2049,21 @@ async def repair_missing_vectors(
     organization_id: str,
     execute: SweepExecute,
     tables: Sequence[SweepTable],
-    retired: RetiredRows | None = None,
+    retired: RetiredRows,
     dry_run: bool = False,
     page_size: int = 1000,
-) -> MissingVectors:
-    """Hand the sweep the rows it cannot see, and touch no row that has a vector.
-
-    A withheld row gets its stamp too: the sweep keeps its text here, and the
-    stamp is how a restored one is found again.
-    """
-    marker = unverified_embedding_metadata(UNVERIFIED_ORIGIN_OPERATOR)
-    owed = withheld = 0
-    for table in tables:
-        async for uuids in _uuid_pages(
-            execute, table.missing_page_query(), page_size=page_size, scope=organization_id
-        ):
-            found = set(uuids)
-            if not dry_run:
-                claimed = await execute(
-                    table.claim_missing_query(), scope=organization_id, marker=marker, uuids=uuids
-                )
-                found = {str(row["uuid"]) for row in normalize_records(claimed)}
-            hidden = (
-                found & await retired(table, [{"uuid": uuid} for uuid in found])
-                if retired is not None and found
-                else set()
-            )
-            owed += len(found) - len(hidden)
-            withheld += len(hidden)
-    if not dry_run and owed + withheld:
+) -> OwedVectors:
+    """Hand the sweep the rows it cannot see, and touch no row that has a vector."""
+    found = await _owed_vectors(
+        tables,
+        execute=execute,
+        page_query=SweepTable.missing_page_query,
+        claim_query=None if dry_run else SweepTable.claim_missing_query,
+        retired=retired,
+        page_size=page_size,
+        scope=organization_id,
+    )
+    if not dry_run and found.owed + found.withheld:
         # The next pass has to walk a plane that finished a moment ago, and a
         # pass already running may not call it finished. ``complete_metadata``
         # stays: every stored vector is still the model's, and without it the
@@ -2062,7 +2074,7 @@ async def repair_missing_vectors(
             "generation = (generation ?? 0) + 1, updated_at = time::now() RETURN NONE;",
             key=embedding_state_key(organization_id, plane),
         )
-    return MissingVectors(owed=owed, withheld=withheld)
+    return found
 
 
 async def read_embedding_sweep_state(
@@ -2100,7 +2112,7 @@ __all__ = [
     "LegacyEvidence",
     "LegacyVectorBasis",
     "LegacyVectorDecision",
-    "MissingVectors",
+    "OwedVectors",
     "RetiredRows",
     "SweepPlane",
     "SweepTable",

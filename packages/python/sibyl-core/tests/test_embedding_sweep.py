@@ -29,7 +29,7 @@ from sibyl_core.services.embedding_sweep import (
     LegacyEvidence,
     LegacyVectorBasis,
     LegacyVectorDecision,
-    MissingVectors,
+    OwedVectors,
     decide_legacy_vectors,
     read_embedding_sweep_state,
 )
@@ -423,8 +423,8 @@ async def test_an_operator_reembed_clears_the_adoption_warning(runtime) -> None:
     adopted = await sweep_graph_embeddings(runtime, embedding_provider=current)
     assert adopted.warning == sweep_module.LEGACY_WARNING_ADOPTED_WITHOUT_EVIDENCE
 
-    assert await count_graph_embeddings_for_reembed(runtime.client) == 3
-    assert await mark_graph_embeddings_for_reembed(runtime.client) == 3
+    assert await count_graph_embeddings_for_reembed(runtime.client) == OwedVectors(owed=3)
+    assert await mark_graph_embeddings_for_reembed(runtime.client) == OwedVectors(owed=3)
     replaced = await sweep_graph_embeddings(runtime, embedding_provider=current)
 
     assert replaced.warning is None
@@ -718,7 +718,7 @@ async def test_operator_reembed_replaces_every_vector_including_current_ones(run
     again = await mark_graph_embeddings_for_reembed(runtime.client)
     result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
 
-    assert (marked, again) == (2, 0)
+    assert (marked, again) == (OwedVectors(owed=2), OwedVectors())
     assert result.status == SWEEP_COMPLETED
     assert result.recovered == 2
     entities = await _rows(runtime, "entity")
@@ -740,8 +740,8 @@ async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runt
     settled = await sweep_graph_embeddings(runtime, embedding_provider=provider)
     assert (settled.status, settled.recovered) == (SWEEP_COMPLETED, 0)
 
-    assert await count_graph_embeddings_for_reembed(runtime.client) == 3
-    assert await mark_graph_embeddings_for_reembed(runtime.client) == 3
+    assert await count_graph_embeddings_for_reembed(runtime.client) == OwedVectors(owed=3)
+    assert await mark_graph_embeddings_for_reembed(runtime.client) == OwedVectors(owed=3)
     result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
 
     assert (result.recovered, result.pending) == (3, 0)
@@ -792,13 +792,13 @@ async def test_a_repair_takes_up_only_the_rows_that_lost_their_vector(runtime) -
 
     counted = await repair_missing_graph_embeddings(runtime.client, dry_run=True)
 
-    assert counted == MissingVectors(owed=2)
+    assert counted == OwedVectors(owed=2)
     assert {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")} == before
     unmoved = await sweep_graph_embeddings(runtime, embedding_provider=provider)
     assert unmoved.status == SWEEP_CURRENT
 
     assert await repair_missing_graph_embeddings(runtime.client) == counted
-    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors()
+    assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors()
     # The very next pass takes them up, although the plane finished just now.
     repaired = await sweep_graph_embeddings(runtime, embedding_provider=provider)
 
@@ -812,12 +812,15 @@ async def test_a_repair_takes_up_only_the_rows_that_lost_their_vector(runtime) -
 
     # A vector without a stamp is the sweep's to judge, not a missing one.
     await _entity(runtime, "unstamped")
-    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors()
+    assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors()
 
 
 async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
     for index in range(5):
         await _entity(runtime, f"lost-{index}", vector=False)
+
+    async def everything_is_served(_table, _rows):
+        return set()
 
     for dry_run in (True, False):
         found = await sweep_module.repair_missing_vectors(
@@ -825,10 +828,11 @@ async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
             organization_id=runtime.client.group_id,
             execute=runtime.client.execute_query,
             tables=[entity_sweep_table(EMBEDDING_DIM)],
+            retired=everything_is_served,
             dry_run=dry_run,
             page_size=2,
         )
-        assert found == MissingVectors(owed=5)
+        assert found == OwedVectors(owed=5)
     assert all(row["stamp"] for row in (await _rows(runtime, "entity")).values())
 
 
@@ -866,7 +870,7 @@ async def test_a_repair_leaves_search_by_meaning_on(runtime) -> None:
     assert state["legacy_decision"] == LegacyVectorDecision.REEMBED.value
     assert lane == (True, LANE_READY_COMPLETE)
 
-    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors(owed=1)
+    assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors(owed=1)
     reopened, lane = await state_and_lane()
     assert lane == (True, LANE_READY_COMPLETE)
     moved = {key for key in state.keys() | reopened.keys() if state.get(key) != reopened.get(key)}

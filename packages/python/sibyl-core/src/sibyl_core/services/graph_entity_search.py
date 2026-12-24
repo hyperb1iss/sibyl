@@ -36,6 +36,7 @@ from sibyl_core.services.graph_embeddings import (
 )
 from sibyl_core.services.graph_records import (
     _ENTITY_SEARCH_FIELDS,
+    ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
     _entity_from_row,
     entities_from_rows,
     entity_type_literal,
@@ -125,11 +126,6 @@ def _rescue_explicit_anchor_candidate(
     return selected
 
 
-# The projection shared by every vector-free row read. The derivation verdict
-# snapshot reads the same shape, so rows from both compare equal.
-_ENTITY_ROW_FIELDS_WITHOUT_VECTORS = "* OMIT embedding, name_embedding"
-
-
 class _EntitySearchManager:
     def __init__(
         self,
@@ -175,7 +171,7 @@ class _EntitySearchManager:
         ordered_ids = list(dict.fromkeys(str(entity_id) for entity_id in entity_ids if entity_id))
         if not ordered_ids:
             return []
-        fields = "*" if include_embeddings else _ENTITY_ROW_FIELDS_WITHOUT_VECTORS
+        fields = "*" if include_embeddings else ENTITY_ROW_FIELDS_WITHOUT_VECTORS
         # Past 32 values `uuid IN $list` is no longer index-served: the scan
         # decodes every full row (contents plus embeddings) and tests it
         # against the whole list. Clumps of 32, each its own client param,

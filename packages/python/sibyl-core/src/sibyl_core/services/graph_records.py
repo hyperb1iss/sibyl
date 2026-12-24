@@ -72,6 +72,9 @@ def relationship_weight_predicate(client: SurrealGraphClient) -> str:
     return _relationship_read_sql(client, _RELATIONSHIP_WEIGHT_PREDICATE)
 
 
+# The projection shared by every vector-free row read. The derivation verdict
+# snapshot reads the same shape, so rows from both compare equal.
+ENTITY_ROW_FIELDS_WITHOUT_VECTORS = "* OMIT embedding, name_embedding"
 _ENTITY_LIST_FIELDS = "* OMIT content, embedding, name_embedding, attributes.content"
 _RELATED_ENTITY_PROJECTION_FIELDS = (
     ("id", "record_id"),

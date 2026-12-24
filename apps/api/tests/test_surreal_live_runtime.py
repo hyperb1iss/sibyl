@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import pytest_asyncio
 from structlog.testing import capture_logs
 
 from sibyl_core.backends.surreal import (
@@ -39,6 +40,10 @@ from sibyl_core.backends.surreal.schema_version import (
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.embeddings.providers import EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.content_client import (
+    close_shared_surreal_content_client,
+    get_shared_surreal_content_client,
+)
 from sibyl_core.services.graph import (
     CLEAR_MEMORY_SCOPE,
     EntityManager,
@@ -66,6 +71,15 @@ pytestmark = pytest.mark.skipif(
     os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1",
     reason="live SurrealDB runtime smoke tests are disabled",
 )
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _content_store() -> AsyncIterator[None]:
+    # Whoever embeds a graph row asks the content store whether readers are
+    # served it. The connection belongs to this test's event loop.
+    await bootstrap_content_schema(await get_shared_surreal_content_client())
+    yield
+    await close_shared_surreal_content_client()
 
 
 def _live_surreal_url() -> str:
@@ -2220,14 +2234,38 @@ async def _seed_previous_release_org(
                 },
             },
         )
+    source_id = f"{client.group_id}-source"
+    if chunks:
+        await content_client.select_many(
+            content,
+            "CREATE crawl_sources CONTENT $record RETURN NONE;",
+            record={
+                "uuid": source_id,
+                "organization_id": client.group_id,
+                "name": "Previous release guide",
+                "url": f"https://docs.example.test/{client.group_id}",
+            },
+        )
     for index in range(chunks):
+        await content_client.select_many(
+            content,
+            "CREATE crawled_documents CONTENT $record RETURN NONE;",
+            record={
+                "uuid": f"{client.group_id}-doc-{index}",
+                "organization_id": client.group_id,
+                "source_id": source_id,
+                "url": f"https://docs.example.test/{client.group_id}/{index}",
+                "title": f"Page {index}",
+                "content": "body",
+            },
+        )
         await content_client.select_many(
             content,
             "CREATE document_chunks CONTENT $record RETURN NONE;",
             record={
                 "uuid": f"{client.group_id}-chunk-{index}",
                 "organization_id": client.group_id,
-                "source_id": "source",
+                "source_id": source_id,
                 "document_id": f"{client.group_id}-doc-{index}",
                 "content": f"Chunk body {index}",
                 "embedding": list(_OLD_CHUNK_VECTOR),
@@ -2662,6 +2700,7 @@ async def test_live_no_evidence_anywhere_warns_until_the_operator_reembeds(
         count_document_chunk_embeddings_for_reembed,
         mark_document_chunk_embeddings_for_reembed,
     )
+    from sibyl_core.services.embedding_sweep import OwedVectors
     from sibyl_core.services.graph_embedding_sweep import (
         count_graph_embeddings_for_reembed,
         mark_graph_embeddings_for_reembed,
@@ -2692,10 +2731,10 @@ async def test_live_no_evidence_anywhere_warns_until_the_operator_reembeds(
             assert _embedding_plane_state(state) == "adopted_without_evidence"
         # 17 legacy rows plus the planted entity, which the sweep gave a
         # vector because its stamp had none beside it.
-        assert await count_graph_embeddings_for_reembed(client) == 18
-        assert (
-            await count_document_chunk_embeddings_for_reembed(client.group_id, client=content) == 4
-        )
+        assert await count_graph_embeddings_for_reembed(client) == OwedVectors(owed=18)
+        assert await count_document_chunk_embeddings_for_reembed(
+            client.group_id, client=content
+        ) == OwedVectors(owed=4)
         await mark_graph_embeddings_for_reembed(client)
         await mark_document_chunk_embeddings_for_reembed(client.group_id, client=content)
         repaired = await lifecycle_repair.repair_lifecycle_all_orgs({})

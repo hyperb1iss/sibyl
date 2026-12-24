@@ -20,7 +20,6 @@ from typing import Any
 import structlog
 
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.config import settings
 from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.embeddings.providers import (
@@ -29,13 +28,14 @@ from sibyl_core.embeddings.providers import (
     entity_embedding_text,
     relationship_embedding_text,
 )
-from sibyl_core.memory_pipeline.lifecycle import (
-    graph_metadata_recallable,
-    graph_metadata_retired,
-)
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import Entity, Relationship
+from sibyl_core.services.graph_common import normalize_graph_records
+from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_records import (
+    ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
     _metadata_float_list,
+    entity_from_surreal_row,
     entity_metadata_from_surreal_row,
 )
 
@@ -48,33 +48,65 @@ ENTITY_TYPES_WITHOUT_VECTOR = ("artifact", "document")
 async def withheld_entity_ids(
     client: Any, entity_ids: Sequence[str], *, group_id: str, projecting: bool = False
 ) -> set[str]:
-    """Which of these entities are gone, or stored in a state readers are not served.
+    """Which of these entities readers are not served: gone, retired, or without a source.
 
-    A correction leaves a retired row its text, so whoever sends stored text
-    to a provider asks this last, right before the call: the row may have been
+    A correction leaves a retired row its text, and so does a new recording
+    that drops the step a row was made from, so whoever sends stored text to a
+    provider asks this last, right before the call: the row may have been
     retired after it was read, or after the job holding it was queued.
     ``projecting`` is for a writer whose own unfinished work is what holds the
     rows (see ``graph_metadata_retired``).
     """
+    columns = "uuid, group_id, attributes" if projecting else ENTITY_ROW_FIELDS_WITHOUT_VECTORS
     lookup, clumps = clumped(
-        "SELECT uuid, group_id, attributes FROM entity WHERE uuid IN $uuids",
+        f"SELECT {columns} FROM entity WHERE uuid IN $uuids",
         "uuids",
         [entity_id for entity_id in entity_ids if entity_id],
     )
     if not clumps:
         return set()
-    served = set()
-    for row in normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps)):
-        if row.get("group_id") != group_id:
-            continue
-        metadata = entity_metadata_from_surreal_row(row)
-        if (
-            not graph_metadata_retired(metadata)
-            if projecting
-            else graph_metadata_recallable(metadata)
-        ):
-            served.add(str(row["uuid"]))
+    rows = [
+        row
+        for row in normalize_graph_records(
+            await client.execute_query(f"RETURN {lookup};", **clumps)
+        )
+        if row.get("group_id") == group_id
+    ]
+    if projecting:
+        served = {
+            str(row["uuid"])
+            for row in rows
+            if not graph_metadata_retired(entity_metadata_from_surreal_row(row))
+        }
+    else:
+        served = await _served_entity_ids(client, rows, group_id=group_id)
     return {entity_id for entity_id in entity_ids if entity_id not in served}
+
+
+async def _served_entity_ids(
+    client: Any, rows: Sequence[dict[str, Any]], *, group_id: str
+) -> set[str]:
+    from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
+    from sibyl_core.services.graph_read_validation import GraphReadValidation
+
+    entities = await compute_rows(len(rows), _loadable_entities, rows)
+    return set(
+        await available_graph_entity_rows(
+            group_id, entities, graph_client=client, read=GraphReadValidation(group_id)
+        )
+    )
+
+
+def _loadable_entities(rows: Sequence[dict[str, Any]]) -> dict[str, Entity]:
+    """The rows by id, less any whose own type refuses to load it."""
+    entities = {}
+    for row in rows:
+        try:
+            entity = entity_from_surreal_row(row)
+        except ValueError:
+            continue
+        entities[entity.id] = entity
+    return entities
 
 
 async def _entity_with_native_embedding(

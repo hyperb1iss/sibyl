@@ -16,7 +16,7 @@ from sibyl_core.backends.surreal import SurrealAuthClient, SurrealContentClient
 from sibyl_core.backends.surreal.auth_schema import bootstrap_auth_schema
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.runtime_ports import install_source_authority_resolver
+from sibyl_core.runtime_ports import install_source_authority_resolver, reset_runtime_ports
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -507,3 +507,78 @@ async def test_native_capture_is_immediately_retrievable(capture_service, monkey
     assert any(row["id"] in response.json()["entity_ids"] for row in found.json()["results"]), (
         found.json()
     )
+
+
+async def test_no_sweep_sends_a_step_that_a_new_recording_left_out(capture_service, capsys):
+    from sibyl.cli.db import _reembed
+    from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+    from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
+    from sibyl_core.services.embedding_sweep import OwedVectors
+    from sibyl_core.services.graph_embedding_sweep import (
+        count_graph_embeddings_for_reembed,
+        mark_graph_embeddings_for_reembed,
+        repair_missing_graph_embeddings,
+        sweep_graph_embeddings,
+    )
+
+    service = capture_service
+    sent = []
+
+    class Spy(DeterministicEmbeddingProvider):
+        async def embed_texts(self, texts, *, input_kind="document"):
+            sent.extend(texts)
+            return await super().embed_texts(texts, input_kind=input_kind)
+
+    async def sweep():
+        sent.clear()
+        return await sweep_graph_embeddings(
+            service.runtime,
+            embedding_provider=Spy(
+                EmbeddingMetadata("test", "one", EMBEDDING_DIM, "test", "bytes")
+            ),
+            verify_interval_seconds=0,
+        )
+
+    client = service.runtime.client
+    _, _, headers = await service.actor()
+    request = payload(service.project)
+    request["experience"]["observations"].append(
+        {
+            "id": "later",
+            "ordinal": 1,
+            "action": "Read the vault code",
+            "evidence": [{"id": "later-screen", "content": "The vault code is 9911"}],
+        }
+    )
+    first = await service.api.post("/api/memory/experience", json=request, headers=headers)
+    request["experience"]["observations"].pop()
+    second = await service.api.post("/api/memory/experience", json=request, headers=headers)
+    assert (first.status_code, second.status_code) == (201, 201)
+
+    # The project, the remaining step and its procedure; the step that was
+    # left out and its action are still stored and no reader is served them.
+    # `sibyld db reembed` is a process of its own, where nothing is set up yet.
+    reset_runtime_ports()
+    try:
+        await _reembed.__wrapped__(service.org, plane="graph", missing=True, dry_run=True)
+    finally:
+        reset_runtime_ports()
+        install_source_authority_resolver(resolve_source_authority)
+    printed = " ".join(capsys.readouterr().out.split())
+    assert f"{service.org}: graph 3 rows without a vector would get one" in printed
+    assert f"{service.org}: graph 2 more are not shown to readers" in printed
+
+    expected = OwedVectors(owed=3, withheld=2)
+    assert await repair_missing_graph_embeddings(client) == expected
+    repaired = await sweep()
+    assert (repaired.status, repaired.recovered, repaired.withheld) == ("completed", 3, 2)
+    assert sent
+    assert not [text for text in sent if "vault" in text]
+
+    assert await count_graph_embeddings_for_reembed(client) == expected
+    # The two that no reader is served kept the mark of the repair.
+    assert await mark_graph_embeddings_for_reembed(client) == OwedVectors(owed=3)
+    replaced = await sweep()
+    assert replaced.status == "completed"
+    assert sent
+    assert not [text for text in sent if "vault" in text]
