@@ -40,6 +40,7 @@ from uuid import uuid4
 
 import structlog
 
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema_embedding_states import (
     REOPEN_EMBEDDING_STATES,
@@ -203,6 +204,8 @@ class EmbeddingSweepResult(LifecycleRepairResult):
     adopted: int = 0
     skipped: int = 0
     rejected: int = 0
+    # Rows whose text was kept here because readers are not served them.
+    withheld: int = 0
     legacy_decision: str | None = None
     warning: str | None = None
     notice: str | None = None
@@ -310,7 +313,7 @@ class SweepTable:
     def pending_query(self, stamp: Mapping[str, Any]) -> str:
         return (
             f"SELECT count() AS count FROM {self.name} "
-            f"WHERE {self.scope_field} = $scope AND $remembered CONTAINSNOT uuid AND ("
+            f"WHERE {self.scope_field} = $scope AND $settled CONTAINSNOT uuid AND ("
             f"({self.vector_field} != NONE AND {self._unstamped()}) "
             f"OR ({self._candidate_predicate(stamp)})) GROUP ALL;"
         )
@@ -410,6 +413,13 @@ class SweepTable:
             f"WHERE {self._unverify_predicate()} RETURN uuid;"
         )
 
+    def current_query(self) -> str:
+        """The walked columns of ``$uuids`` as they are stored now."""
+        return (
+            f"SELECT uuid, {self.projection} FROM {self.name} "
+            f"WHERE uuid IN $uuids AND {self.scope_field} = $scope"
+        )
+
     def write_query(self) -> str:
         # Only the vector and its provenance move: no revision or updated_at
         # bump, because a sweep is not an edit and recency ranks on updated_at.
@@ -439,6 +449,12 @@ class EmbedRows(Protocol):
     ) -> tuple[list[list[float]], EmbeddingStamp]: ...
 
 
+class RetiredRows(Protocol):
+    """The uuids of ``rows`` that a correction, or an unfinished write, keeps from readers."""
+
+    async def __call__(self, table: SweepTable, rows: Sequence[SweepRow], /) -> set[str]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SweepPlane:
     name: str
@@ -450,6 +466,8 @@ class SweepPlane:
     provider_dimensions: int
     schema_dimensions: int
     evidence: Callable[[], Awaitable[LegacyEvidence]]
+    # None for a plane whose rows are removed rather than retired.
+    retired: RetiredRows | None = None
 
     @property
     def state_key(self) -> str:
@@ -471,6 +489,7 @@ class _Counts:
     transient_failures: int = 0
     backoff_exhausted: int = 0
     seen: set[str] = field(default_factory=set)
+    withheld: set[str] = field(default_factory=set)
     # The provider turned down a text it was never shown before, so it is the
     # provider that is failing and not the rows (see ``_provider_serves``).
     provider_failing: bool = False
@@ -505,6 +524,12 @@ class _Counts:
     def remembered_uuids(self, table: SweepTable) -> list[str]:
         prefix = f"{table.name}:"
         return [key.removeprefix(prefix) for key in self.rejections if key.startswith(prefix)]
+
+    def settled_uuids(self, table: SweepTable) -> list[str]:
+        """Candidates this pass is done with: refused by the provider, or withheld from it."""
+        prefix = f"{table.name}:"
+        withheld = (key.removeprefix(prefix) for key in self.withheld if key.startswith(prefix))
+        return list({*self.remembered_uuids(table), *withheld})
 
     def keep_rejections(self, table: SweepTable, uuids: set[str]) -> None:
         prefix = f"{table.name}:"
@@ -594,6 +619,10 @@ class _BudgetExhaustedError(Exception):
 
 class _DeadlineReachedError(Exception):
     """The pass budget is spent (or the lease lost); no further provider call may start."""
+
+
+class _StoreReadError(Exception):
+    """The rows could not be read again before a call, which says nothing about the provider."""
 
 
 class _SplitRequiredError(Exception):
@@ -999,6 +1028,7 @@ async def run_embedding_sweep(
         adopted=counts.adopted,
         skipped=counts.skipped,
         rejected=counts.rejected,
+        withheld=len(counts.withheld),
         elapsed_ms=round((time.monotonic() - started) * 1000, 2),
     )
     await _release(
@@ -1022,6 +1052,7 @@ async def run_embedding_sweep(
         pending=pending,
         skipped=counts.skipped,
         rejected=counts.rejected,
+        withheld=len(counts.withheld),
         failed=counts.failed,
         concurrency=limiter.limit,
         warning=warning,
@@ -1139,9 +1170,9 @@ async def _advance(
         walk.wrapped = True
         return None
     walk.cursor = ""
-    # Remembered rejections stay candidates; one more row than there are of
-    # them is enough to prove whether anything else is left.
-    settled = set(counts.remembered_uuids(walk.table))
+    # Refused and withheld rows stay candidates; one more row than there are
+    # of them is enough to prove whether anything else is left.
+    settled = set(counts.settled_uuids(walk.table))
     leftover = await _rows(
         plane, walk.table.probe_query(plane.stamp, scan=scan), limit=len(settled) + 1
     )
@@ -1180,7 +1211,7 @@ async def _process_page(
         if isinstance(outcome, asyncio.CancelledError):
             raise outcome
         if isinstance(outcome, BaseException):
-            # A store write failed: the vectors were computed but not kept.
+            # The store failed: the read before the call, or the write after it.
             counts.failed += len(chunk)
             log.warning(
                 "embedding_sweep_write_failed",
@@ -1229,8 +1260,9 @@ async def _embed_and_write(
     """
     if counts.provider_failing or counts.store_failing or counts.lease_lost:
         return _BatchOutcome(skipped=len(rows))
+    offered = rows
     try:
-        vectors, stamp = await _embed_with_backoff(
+        rows, vectors, stamp = await _embed_with_backoff(
             plane, table, rows, counts=counts, limiter=limiter, deadline=deadline
         )
     except _DeadlineReachedError:
@@ -1240,7 +1272,7 @@ async def _embed_and_write(
         return _BatchOutcome(skipped=len(rows))
     except _SplitRequiredError:
         return await _bisect(plane, table, rows, counts=counts, limiter=limiter, deadline=deadline)
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, _StoreReadError):
         raise
     except Exception as exc:
         # Until a call succeeds nothing says the provider is up, so the first
@@ -1264,6 +1296,15 @@ async def _embed_and_write(
         if counts.provider_failing:
             return _BatchOutcome(skipped=len(rows))
         return await _bisect(plane, table, rows, counts=counts, limiter=limiter, deadline=deadline)
+    sent = {row["uuid"] for row in rows}
+    unsent = _BatchOutcome(
+        skipped=sum(
+            row["uuid"] not in sent and _row_key(table, row) not in counts.withheld
+            for row in offered
+        )
+    )
+    if not rows:
+        return unsent
     counts.successes += 1
     rows_by_uuid = {
         str(row["uuid"]): {
@@ -1273,7 +1314,31 @@ async def _embed_and_write(
         }
         for row, vector in zip(rows, vectors, strict=True)
     }
-    return await _write_vectors(plane, table, rows_by_uuid, counts=counts)
+    return unsent + await _write_vectors(plane, table, rows_by_uuid, counts=counts)
+
+
+async def _sendable(
+    plane: SweepPlane, table: SweepTable, rows: list[SweepRow], *, counts: _Counts
+) -> list[SweepRow]:
+    """The rows whose text may still go to the provider, read again before every call.
+
+    A batch can wait out a pass's budget between its read and its call. A row
+    edited or removed meanwhile is left to the next read of the table, and a
+    row readers are not served is withheld: a correction hides a row without
+    clearing its text. A withheld row keeps its stamp, which is how a restored
+    one is found again, and counts as settled for this pass.
+    """
+    lookup, clumps = clumped(table.current_query(), "uuids", [str(row["uuid"]) for row in rows])
+    current = {
+        str(row["uuid"]): _row_digest(row)
+        for row in await _rows(plane, f"RETURN {lookup};", **clumps)
+    }
+    unchanged = [row for row in rows if current.get(str(row["uuid"])) == _row_digest(row)]
+    if plane.retired is None or not unchanged:
+        return unchanged
+    retired = await plane.retired(table, unchanged)
+    counts.withheld.update(f"{table.name}:{uuid}" for uuid in retired)
+    return [row for row in unchanged if str(row["uuid"]) not in retired]
 
 
 async def _provider_serves(
@@ -1414,8 +1479,11 @@ async def _embed_with_backoff(
     counts: _Counts,
     limiter: _AdaptiveLimiter,
     deadline: float,
-) -> tuple[list[list[float]], EmbeddingStamp]:
+) -> tuple[list[SweepRow], list[list[float]], EmbeddingStamp]:
     """One provider call, retried with backoff while the provider signals capacity.
+
+    Returns the rows that were sent, which are fewer than were given when some
+    may no longer be (see ``_sendable``), with their vectors.
 
     No call starts once the pass budget is spent, including a call that waited
     for a concurrency slot and the halves of a split batch, so a pass always
@@ -1428,6 +1496,12 @@ async def _embed_with_backoff(
         async with limiter:
             if time.monotonic() >= deadline or counts.lease_lost:
                 raise _DeadlineReachedError
+            try:
+                rows = await _sendable(plane, table, rows, counts=counts)
+            except Exception as exc:
+                raise _StoreReadError(type(exc).__name__) from exc
+            if not rows:
+                return [], [], plane.stamp
             try:
                 vectors, stamp = await _embed_once(plane, table, rows)
             except TimeoutError as exc:
@@ -1465,7 +1539,7 @@ async def _embed_with_backoff(
         if time.monotonic() + delay >= deadline:
             raise _BudgetExhaustedError
         await asyncio.sleep(delay)
-    return vectors, stamp
+    return rows, vectors, stamp
 
 
 async def _embed_once(
@@ -1595,11 +1669,11 @@ async def _renew_lease(plane: SweepPlane, *, owner: str, budget: float) -> bool:
 
 
 async def _pending(plane: SweepPlane, counts: _Counts) -> int:
-    """Rows still owed a vector, not counting rows the provider refused."""
+    """Rows still owed a vector, not counting rows refused by the provider or withheld from it."""
     total = 0
     for table in plane.tables:
         rows = await _rows(
-            plane, table.pending_query(plane.stamp), remembered=counts.remembered_uuids(table)
+            plane, table.pending_query(plane.stamp), settled=counts.settled_uuids(table)
         )
         total += int(rows[0].get("count") or 0) if rows else 0
     return total

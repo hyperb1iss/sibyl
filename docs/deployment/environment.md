@@ -544,6 +544,9 @@ If the provider refuses a text, Sibyl does not send it again until the text or t
 import touches it, or you run `sibyld db reembed`. The status counts these as refused by the
 provider.
 
+The text of a memory that was deleted, redacted or hidden is not sent either. If someone restores
+the memory, the job makes its vector then.
+
 These settings control the job. The defaults suit most installations:
 
 | Variable                                        | Default | Description                                                         |

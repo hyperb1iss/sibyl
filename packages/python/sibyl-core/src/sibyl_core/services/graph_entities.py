@@ -17,6 +17,8 @@ from sibyl_core.services.graph_common import (
 from sibyl_core.services.graph_embeddings import (
     _entities_with_native_embeddings,
     _entity_with_native_embedding,
+    entity_owed_a_vector,
+    withheld_entity_ids,
 )
 from sibyl_core.services.graph_entity_store import (
     _CONTENT_MIRRORS_DESCRIPTION_TYPES,
@@ -261,23 +263,40 @@ class EntityManager(_EntityWorkItemManager):
             for entity in current_entities
             if entity.id not in ready_ids
         ]
-        if operational_source is not None:
-            await operational_source.current()
-        prepared = await self.prepare_entities_for_write(
-            pending_entities,
-            generate_embeddings=True,
-            embedding_batch_size=embedding_batch_size,
-        )
+        prepared: list[Entity] = []
+        batch_size = max(int(embedding_batch_size), 1)
+        for index in range(0, len(pending_entities), batch_size):
+            batch = pending_entities[index : index + batch_size]
+            if operational_source is not None:
+                await operational_source.current()
+            elif self._embedding_provider is not None:
+                # The job may have been queued before a correction retired the
+                # row. It stays owed a vector, for the sweep to make if the
+                # row is restored.
+                withheld = await withheld_entity_ids(
+                    self._client, [entity.id for entity in batch], group_id=self._group_id
+                )
+                prepared.extend(
+                    entity_owed_a_vector(entity, self._embedding_provider)
+                    for entity in batch
+                    if entity.id in withheld
+                )
+                batch = [entity for entity in batch if entity.id not in withheld]
+            prepared.extend(
+                await self.prepare_entities_for_write(
+                    batch, generate_embeddings=True, embedding_batch_size=batch_size
+                )
+            )
         if operational_source is None:
-            # The provider refused these. A manifest tracks its own rows; any
-            # other row waits for the embedding sweep once it is stamped.
+            # The provider refused these, or they were withheld from it. A
+            # manifest tracks its own rows; any other row waits for the
+            # embedding sweep once it is stamped.
             await _stamp_entities_owed_a_vector(
                 self._client,
                 [entity for entity in prepared if not entity.embedding],
                 group_id=self._group_id,
             )
         written_ids: set[str] = set()
-        batch_size = max(int(embedding_batch_size), 1)
         for index in range(0, len(prepared), batch_size):
             if operational_source is not None:
                 await operational_source.current()

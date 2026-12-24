@@ -12,6 +12,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
     configured_embedding_provider,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import Entity
 from sibyl_core.projection.repair import LifecycleRepairResult
 from sibyl_core.runtime_ports import get_queue_port
@@ -33,7 +34,12 @@ async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
     An edit clears the vector of the old text and keeps its stamp, which is how
     the sweep finds the row. A job that is lost here costs time and nothing else.
     """
-    if not (entity.metadata or {}).get("embedding_metadata") or entity.embedding:
+    metadata = entity.metadata or {}
+    if (
+        not metadata.get("embedding_metadata")
+        or entity.embedding
+        or not graph_metadata_recallable(metadata)
+    ):
         return
     try:
         await get_queue_port().enqueue_entity_embedding_backfill(

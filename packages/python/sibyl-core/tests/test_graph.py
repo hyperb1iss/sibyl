@@ -87,6 +87,12 @@ class _EmbeddingWriteClient:
             return [{"uuid": row["uuid"]} for row in rows]
         if "RELATE $src->$rel->$tgt" in query:
             return [{"uuid": params["uuid"], "fact_embedding": params["fact_embedding"]}]
+        if query.startswith("RETURN ") and "entity_type, name, attributes FROM entity" in query:
+            return [
+                {"uuid": uuid, "group_id": self.group_id, "entity_type": "topic", "name": uuid}
+                for uuids in params.values()
+                for uuid in cast("list[str]", uuids)
+            ]
         return []
 
 
@@ -2797,7 +2803,7 @@ async def test_native_relationship_manager_generates_fact_embeddings() -> None:
     )
 
     assert created_id == "rel_embed"
-    write_params = client.calls[2][1]
+    write_params = client.calls[-1][1]
     assert len(cast(list[float], write_params["fact_embedding"])) == 4
     attributes = cast(dict[str, object], write_params["attributes"])
     assert attributes["embedding_metadata"] == provider.metadata.to_dict()

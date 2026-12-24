@@ -51,6 +51,20 @@ class FakeExtractor:
         ]
 
 
+class StoredRows:
+    """A graph client in which every row asked for is stored and in recall."""
+
+    def __init__(self, group_id: object) -> None:
+        self.group_id = group_id
+
+    async def execute_query(self, _query: str, **clumps: list[str]) -> list[dict[str, object]]:
+        return [
+            {"uuid": uuid, "group_id": self.group_id, "entity_type": "session", "attributes": {}}
+            for uuids in clumps.values()
+            for uuid in uuids
+        ]
+
+
 class FakeQueue:
     def __init__(self, *, queue_depth: int = 0) -> None:
         self.queue_depth = queue_depth
@@ -84,8 +98,9 @@ async def test_extract_memory_entities_runs_bounded_llm_extraction(
     )
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
-    async def fake_runtime(*_: object, **__: object) -> SimpleNamespace:
+    async def fake_runtime(group_id: object, **_: object) -> SimpleNamespace:
         return SimpleNamespace(
+            client=StoredRows(group_id),
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
         )
@@ -157,8 +172,9 @@ async def test_extract_memory_entities_links_document_chunks(
     )
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
-    async def fake_runtime(*_: object, **__: object) -> SimpleNamespace:
+    async def fake_runtime(group_id: object, **_: object) -> SimpleNamespace:
         return SimpleNamespace(
+            client=StoredRows(group_id),
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
         )
@@ -225,8 +241,9 @@ async def test_extract_memory_entities_rejects_cross_org_chunk_payload(
     )
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
-    async def fake_runtime(*_: object, **__: object) -> SimpleNamespace:
+    async def fake_runtime(group_id: object, **_: object) -> SimpleNamespace:
         return SimpleNamespace(
+            client=StoredRows(group_id),
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
         )
