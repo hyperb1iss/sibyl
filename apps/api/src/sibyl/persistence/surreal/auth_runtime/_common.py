@@ -34,6 +34,7 @@ from sibyl.auth.session_cache import access_session_cache
 from sibyl.cache_invalidation import announce_sessions_invalidated
 from sibyl.persistence.surreal.auth import (
     SurrealAuthContextResolver,
+    account_write,
     surreal_auth_client_scope,
 )
 from sibyl.persistence.surreal.member_handles import create_membership
@@ -631,6 +632,32 @@ class SessionGrantEndedError(Exception):
     """What a session was about to rest on was spent, changed or taken back."""
 
 
+@dataclass(frozen=True, slots=True)
+class AccountChange:
+    """An account as a change left it, and how much ended with the change."""
+
+    account: SurrealRecord
+    sessions_ended: int
+    rows_alongside: int
+
+
+# In one transaction, because either could turn into the other between two: an
+# approved sign-in into a session, a session into one more approval.
+_END_ALL_SESSIONS = """
+    UPDATE device_authorization_requests
+        SET status = 'denied', denied_at = $now, updated_at = $now
+        WHERE user_id = $user_id AND status = 'approved';
+    DELETE oauth_authorization_requests
+        WHERE user_id = $user_id AND status = 'code_issued';
+    LET $ended = (
+        UPDATE user_sessions
+        SET revoked_at = $now, updated_at = $now, revocation_announced_at = $now
+        WHERE user_id = $user_id AND revoked_at = NONE
+            AND uuid != $exclude_session_id
+    );
+"""
+
+
 class SurrealSessionRepository(_SurrealRepository):
     @classmethod
     def from_client(cls, client: QueryClient) -> Self:
@@ -930,38 +957,58 @@ class SurrealSessionRepository(_SurrealRepository):
     async def revoke_all_sessions(
         self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int:
-        """End a person's sessions, and the sign-ins that would still become one.
-
-        In one transaction, because either could turn into the other between two:
-        an approved sign-in into a session, a session into one more approval.
-        """
-        result = await self._client.execute_query(
-            """
-                RETURN {
-                    UPDATE device_authorization_requests
-                        SET status = 'denied', denied_at = $now, updated_at = $now
-                        WHERE user_id = $user_id AND status = 'approved';
-                    DELETE oauth_authorization_requests
-                        WHERE user_id = $user_id AND status = 'code_issued';
-                    RETURN (
-                        UPDATE user_sessions
-                        SET revoked_at = $now, updated_at = $now, revocation_announced_at = $now
-                        WHERE user_id = $user_id AND revoked_at = NONE
-                            AND uuid != $exclude_session_id
-                    );
-                };
-            """,
-            user_id=str(user_id),
+        """End a person's sessions, and the sign-ins that would still become one."""
+        ended = await self._end_all_sessions(
+            f"RETURN {{ {_END_ALL_SESSIONS} RETURN $ended; }};",
+            user_id,
             exclude_session_id=_uuid_str(exclude_session_id),
-            now=_utcnow(),
         )
-        error = _query_error(result)
-        if error is not None:
-            raise RuntimeError(error)
-        records = _normalize_records(result)
+        return len(ended)
+
+    async def change_account(
+        self,
+        user_id: UUID,
+        changes: SurrealRecord,
+        *,
+        only_if: str = "true",
+        alongside: str = "[]",
+        exclude_session_id: UUID | None = None,
+        **params: object,
+    ) -> AccountChange | None:
+        """Write ``changes`` to an account and end its sessions, both or neither.
+
+        ``only_if`` is what must still be true of the account, such as the password
+        a person just proved. ``alongside`` is one more statement of the same
+        transaction, such as spending the link that allowed the change. None means
+        the account is gone or ``only_if`` is no longer true, and nothing was written.
+        """
+        changed = await self._end_all_sessions(
+            only_while(
+                f"{account_write(changes)} AND ({only_if})",
+                f"{{ LET $alongside = ({alongside}); {_END_ALL_SESSIONS} RETURN [{{"
+                " account: $holds[0], sessions_ended: array::len($ended),"
+                " rows_alongside: array::len($alongside) }]; }",
+            ),
+            user_id,
+            changes=changes,
+            exclude_session_id=_uuid_str(exclude_session_id),
+            **params,
+        )
+        if not changed:
+            return None
+        return AccountChange(
+            account=_record_payload(changed[0].get("account")),
+            sessions_ended=_coerce_int(changed[0]["sessions_ended"], field_name="sessions_ended"),
+            rows_alongside=_coerce_int(changed[0]["rows_alongside"], field_name="rows_alongside"),
+        )
+
+    async def _end_all_sessions(
+        self, query: str, user_id: UUID, **params: object
+    ) -> list[SurrealRecord]:
+        records = await self.select_many(query, user_id=str(user_id), now=_utcnow(), **params)
         access_session_cache.invalidate_user(user_id)
         await announce_sessions_invalidated(user_ids=[user_id])
-        return len(records)
+        return records
 
     def _is_session_active(
         self,

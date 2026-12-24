@@ -68,19 +68,19 @@ async def surreal_auth_client() -> SurrealAuthClient:
 
 @pytest.mark.asyncio
 async def test_surreal_auth_repository_replace_uses_single_upsert_statement() -> None:
-    user_id = uuid4()
-    record = {"uuid": str(user_id), "name": "Nova"}
+    organization_id = uuid4()
+    record = {"uuid": str(organization_id), "name": "Nova"}
     client = _RecordingAuthClient([record])
     repo = surreal_auth._SurrealAuthRepository(client)
 
-    saved = await repo._replace("users", uuid=user_id, record=record)
+    saved = await repo._replace("organizations", uuid=organization_id, record=record)
 
-    assert saved["uuid"] == str(user_id)
+    assert saved["uuid"] == str(organization_id)
     assert len(client.calls) == 1
     query, params = client.calls[0]
-    assert "UPSERT users CONTENT $record WHERE uuid = $uuid" in query
-    assert "DELETE FROM users" not in query
-    assert params == {"uuid": str(user_id), "record": record}
+    assert "UPSERT organizations CONTENT $record WHERE uuid = $uuid" in query
+    assert "DELETE FROM organizations" not in query
+    assert params == {"uuid": str(organization_id), "record": record}
 
 
 @pytest.mark.asyncio

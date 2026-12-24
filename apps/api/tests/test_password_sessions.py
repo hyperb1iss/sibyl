@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from sibyl.auth.jwt import create_access_token
 from sibyl.auth.mcp_oauth import SibylMcpOAuthProvider
 from sibyl.auth.passwords import hash_password
 from sibyl.auth.primitives import DeviceTokenError
+from sibyl.persistence.auth_common import UserNotFoundError
 from sibyl.persistence.auth_runtime import request_user_deletion
 from sibyl.persistence.surreal import organization_runtime
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common, users as auth_users
@@ -33,7 +35,11 @@ from sibyl.persistence.surreal.auth_runtime.device_authorization import (
     exchange_device_code,
     start_device_authorization,
 )
-from sibyl.persistence.surreal.auth_runtime.login import login_local_user
+from sibyl.persistence.surreal.auth_runtime.login import (
+    login_github_identity,
+    login_local_user,
+    login_oidc_identity,
+)
 from sibyl.persistence.surreal.auth_runtime.password_reset import _hash_reset_token
 from sibyl.persistence.surreal.auth_runtime.sessions import (
     create_session_record,
@@ -41,9 +47,10 @@ from sibyl.persistence.surreal.auth_runtime.sessions import (
     revoke_all_user_sessions,
     validate_access_session,
 )
+from sibyl_core.auth import GitHubUserIdentity
 from sibyl_core.backends.surreal import SurrealAuthClient
 from sibyl_core.backends.surreal.auth_schema import bootstrap_auth_schema
-from sibyl_core.backends.surreal.records import utcnow
+from sibyl_core.backends.surreal.records import normalize_records, utcnow
 
 USER = UUID("00000000-0000-0000-0000-0000000000aa")
 SOMEONE_ELSE = UUID("00000000-0000-0000-0000-0000000000bb")
@@ -177,7 +184,7 @@ async def test_a_refused_password_change_signs_nobody_out(auth: SurrealAuthClien
     assert await _signed_in_devices(USER) == {"here", "phone", "thief"}
 
 
-async def _reset(client: httpx.AsyncClient) -> httpx.Response:
+async def _reset_link() -> str:
     token = secrets.token_urlsafe()
     async with auth_common.surreal_auth_client_scope() as auth:
         await auth.execute_query(
@@ -190,9 +197,13 @@ async def _reset(client: httpx.AsyncClient) -> httpx.Response:
                 "created_at": utcnow(),
             },
         )
+    return token
+
+
+async def _reset(client: httpx.AsyncClient) -> httpx.Response:
     return await client.post(
         "/users/password/reset/confirm",
-        json={"token": token, "new_password": "the new password"},
+        json={"token": await _reset_link(), "new_password": "the new password"},
     )
 
 
@@ -475,6 +486,195 @@ async def test_no_sign_in_outlives_the_end_of_all_sessions_it_overlaps(
         assert token is None or not await validate_access_session(token), query_number
         assert await _signed_in_devices(USER) == set(), query_number
     assert query_number, "the two never overlapped"
+
+
+async def _rename() -> None:
+    await auth_users.update_auth_user(
+        user_id=USER,
+        name="Ada",
+        avatar_url=None,
+        current_password=None,
+        new_password=None,
+        organization_id=None,
+        request=None,
+    )
+
+
+async def _edit_profile() -> None:
+    await auth_users.patch_auth_user(
+        user_id=USER, updates={"bio": "hello"}, organization_id=None, request=None
+    )
+
+
+async def _github_sign_in() -> None:
+    await login_github_identity(
+        identity=GitHubUserIdentity(id=7, login="ada", email="ada@example.test"), request=None
+    )
+
+
+async def _delete_ada() -> None:
+    await request_user_deletion(user_id=USER, organization_id=None, request=None)
+
+
+async def _lost(call: Callable[[], Awaitable[object]]) -> bool:
+    """Whether a call was refused because the account changed under it."""
+    try:
+        await call()
+    except (HTTPException, UserNotFoundError, ValueError):
+        return True
+    return False
+
+
+async def _ada(auth: SurrealAuthClient) -> dict[str, object]:
+    rows = await auth.execute_query("SELECT * FROM users WHERE uuid = $user;", user=str(USER))
+    return normalize_records(rows)[0]
+
+
+async def _ada_again(auth: SurrealAuthClient) -> None:
+    """Put the account back as each round starts, with one session."""
+    old = hash_password("the old password")
+    await auth.execute_query(
+        "UPDATE users SET password_salt = $salt, password_hash = $hash, github_id = 7, "
+        "deleted_at = NONE WHERE uuid = $user;",
+        salt=old.salt_hex,
+        hash=old.hash_hex,
+        user=str(USER),
+    )
+    await _browser(USER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lock_out", [_new_password, _delete_ada])
+@pytest.mark.parametrize("write", [_rename, _edit_profile, _github_sign_in, _new_password])
+async def test_no_other_write_undoes_a_new_password_or_a_deletion(
+    auth: SurrealAuthClient,
+    monkeypatch: pytest.MonkeyPatch,
+    write: Callable[[], Awaitable[object]],
+    lock_out: Callable[[], Awaitable[object]],
+) -> None:
+    """A stolen session can save the profile in a loop until one save overlaps the lockout."""
+    monkeypatch.setattr(
+        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(auth_users, "log_memory_audit_event", AsyncMock())
+
+    async def lock_out_and_look() -> dict[str, object] | None:
+        return None if await _lost(lock_out) else await _ada(auth)
+
+    for query_number in count():
+        await _ada_again(auth)
+        _, locked_out, overlapped = await _run_with(
+            auth,
+            partial(_lost, write),
+            lock_out_and_look,
+            query_number=query_number,
+            before=False,
+        )
+        if not overlapped:
+            break
+        # Only another new password, saved first, may refuse the lockout.
+        assert isinstance(locked_out, dict) or (write is lock_out and query_number)
+        if isinstance(locked_out, dict):
+            ada = await _ada(auth)
+            for column in ("password_salt", "password_hash", "deleted_at"):
+                assert ada.get(column) == locked_out.get(column), (query_number, column)
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+async def test_a_profile_edit_saves_what_it_names_and_nothing_else(
+    auth: SurrealAuthClient,
+) -> None:
+    async def edit(**updates: object) -> dict[str, object]:
+        await auth_users.patch_auth_user(
+            user_id=USER, updates=updates, organization_id=None, request=None
+        )
+        return await _ada(auth)
+
+    first = await edit(avatar_url="https://ada.test/a.png", bio="hello")
+    second = await edit(avatar_url=None, timezone="Europe/London")
+
+    assert first["avatar_url"] == "https://ada.test/a.png"
+    assert second.get("avatar_url") is None
+    assert second["timezone"] == "Europe/London"
+    assert second["bio"] == "hello"
+    named = {"avatar_url", "timezone", "updated_at"}
+    assert {k: v for k, v in second.items() if k not in named} == {
+        k: v for k, v in first.items() if k not in named
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_company_sign_in_keeps_the_admin_role_given_meanwhile(
+    auth: SurrealAuthClient,
+) -> None:
+    await auth.execute_query(
+        "CREATE organizations CONTENT $record;",
+        record={"uuid": str(uuid4()), "name": "Acme", "slug": "acme", "is_personal": False},
+    )
+
+    async def sign_in() -> UUID:
+        issued = await login_oidc_identity(
+            provider_name="okta",
+            issuer="https://example.okta.com",
+            organization_slug="acme",
+            subject="grace",
+            subject_key="oidc:grace",
+            email="grace@acme.test",
+            name="Grace",
+            avatar_url=None,
+            role="member",
+            claims={},
+            request=Request({"type": "http", "headers": []}),
+        )
+        return issued.user.id
+
+    grace = str(await sign_in())
+
+    async def set_admin(value: bool) -> None:
+        await auth.execute_query(
+            "UPDATE users SET is_admin = $value WHERE uuid = $user;", value=value, user=grace
+        )
+
+    for query_number in count():
+        await set_admin(False)
+        _, _, overlapped = await _run_with(
+            auth, sign_in, partial(set_admin, True), query_number=query_number, before=False
+        )
+        if not overlapped:
+            break
+        rows = await auth.execute_query("SELECT is_admin FROM users WHERE uuid = $u;", u=grace)
+        assert rows == [{"is_admin": True}], query_number
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [_change, _delete_account])
+async def test_a_lockout_that_cannot_end_the_sessions_changes_nothing(
+    auth: SurrealAuthClient,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+) -> None:
+    """A saved password beside sessions that live on looks like a lockout and is none."""
+    monkeypatch.setattr(
+        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+    )
+    execute = auth.execute_query
+
+    async def refuse_to_end_sessions(query: str, **params: object) -> object:
+        broken_query = re.sub(
+            r"(UPDATE user_sessions\s+SET revoked_at = )\$now", r"\1<datetime>'never'", query
+        )
+        return await execute(broken_query, **params)
+
+    before = await _ada(auth)
+    with monkeypatch.context() as broken:
+        broken.setattr(auth, "execute_query", refuse_to_end_sessions)
+        async with _signed_in(auth) as client:
+            with pytest.raises(Exception, match="never"):
+                await change(client)
+
+    assert await _ada(auth) == before
 
 
 @pytest.mark.asyncio
