@@ -354,13 +354,11 @@ def _warn_if_content_payload_skipped(*, archive: object, restore_content: bool) 
         return
 
 
-def _payload_decision(*, present: bool, enabled: bool, blocked: bool = False) -> str:
+def _payload_decision(*, present: bool, enabled: bool) -> str:
     if not present:
         return "missing"
     if not enabled:
         return "ignored"
-    if blocked:
-        return "skipped by target runtime"
     return "restore"
 
 
@@ -402,19 +400,11 @@ def _print_archive_restore_review(
     )
     info(
         "  auth.json: "
-        + _payload_decision(
-            present=AUTH_FILENAME in archive_files,
-            enabled=restore_auth,
-            blocked=False,
-        )
+        + _payload_decision(present=AUTH_FILENAME in archive_files, enabled=restore_auth)
     )
     info(
         "  content.json: "
-        + _payload_decision(
-            present=CONTENT_FILENAME in archive_files,
-            enabled=restore_content,
-            blocked=settings.store != "surreal",
-        )
+        + _payload_decision(present=CONTENT_FILENAME in archive_files, enabled=restore_content)
     )
     unsupported = _unsupported_payload_names(archive)
     if unsupported:
@@ -647,9 +637,8 @@ def _bootstrap_surreal_runtimes() -> None:
     async def _bootstrap() -> None:
         info("Bootstrapping Surreal auth schema...")
         await bootstrap_auth_schema(build_surreal_auth_client(), reset=False)
-        if settings.store == "surreal":
-            info("Bootstrapping Surreal content schema...")
-            await bootstrap_content_schema(build_surreal_content_client(), reset=False)
+        info("Bootstrapping Surreal content schema...")
+        await bootstrap_content_schema(build_surreal_content_client(), reset=False)
 
     _bootstrap()
 
@@ -1599,7 +1588,7 @@ def import_archive(
             error("Auth import failed")
             raise typer.Exit(code=1)
 
-    if restore_content and CONTENT_FILENAME in archive.files and settings.store == "surreal":
+    if restore_content and CONTENT_FILENAME in archive.files:
         info("Restoring content payload into Surreal content storage...")
         payload = content_payload_from_archive(archive)
         if payload is None or not _restore_content_payload(

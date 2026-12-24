@@ -740,7 +740,6 @@ def db_init(
     Safe to run repeatedly: it never drops tables or deletes rows, and migrations
     already recorded in schema_version are skipped.
     """
-    from sibyl.config import settings
     from sibyl.persistence.surreal.auth import build_surreal_auth_client
     from sibyl.persistence.surreal.content import build_surreal_content_client
     from sibyl_core.backends.surreal import bootstrap_auth_schema, bootstrap_content_schema
@@ -765,19 +764,16 @@ def db_init(
                 schema_name=AUTH_SCHEMA_NAME,
                 target_version=AUTH_SCHEMA_CURRENT_VERSION,
                 invariant_plan=auth_schema_invariant_plan(),
-            )
+            ),
+            await _init_plane(
+                plane="content",
+                build_client=build_surreal_content_client,
+                bootstrap=bootstrap_content_schema,
+                schema_name=CONTENT_SCHEMA_NAME,
+                target_version=CONTENT_SCHEMA_CURRENT_VERSION,
+                invariant_plan=content_schema_invariant_plan(),
+            ),
         ]
-        if settings.store == "surreal":
-            results.append(
-                await _init_plane(
-                    plane="content",
-                    build_client=build_surreal_content_client,
-                    bootstrap=bootstrap_content_schema,
-                    schema_name=CONTENT_SCHEMA_NAME,
-                    target_version=CONTENT_SCHEMA_CURRENT_VERSION,
-                    invariant_plan=content_schema_invariant_plan(),
-                )
-            )
 
         failed = [entry for entry in results if entry.get("error")]
         if json_output:
@@ -929,7 +925,6 @@ def db_duplicates(
     Without --collapse this only reads. Collapsing deletes rows, so it stays an
     explicit operator decision and is never run as part of a migration.
     """
-    from sibyl.config import settings
     from sibyl.persistence.surreal.auth import build_surreal_auth_client
     from sibyl.persistence.surreal.content import build_surreal_content_client
     from sibyl_core.backends.surreal.auth_schema import auth_schema_invariant_plan
@@ -939,12 +934,9 @@ def db_duplicates(
     @run_async
     async def _duplicates() -> None:
         planes: list[tuple[str, Any, Any]] = [
-            ("auth", build_surreal_auth_client, auth_schema_invariant_plan())
+            ("auth", build_surreal_auth_client, auth_schema_invariant_plan()),
+            ("content", build_surreal_content_client, content_schema_invariant_plan()),
         ]
-        if settings.store == "surreal":
-            planes.append(
-                ("content", build_surreal_content_client, content_schema_invariant_plan())
-            )
 
         found: list[tuple[str, _DuplicateGroup]] = []
         for plane, build_client, plan in planes:
