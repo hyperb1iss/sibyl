@@ -371,13 +371,12 @@ async def _manage_workflow_transition(
         and policy_decision is not None
         and policy_decision.policy_context is not None
     ):
-        from sibyl.jobs.entities import serialize_memory_policy_context
         from sibyl.jobs.queue import (
             enqueue_create_learning_episode,
             enqueue_create_learning_procedure,
         )
 
-        policy_payload = serialize_memory_policy_context(policy_decision.policy_context)
+        policy_payload = policy_decision.policy_context.to_payload()
         episode_job_id = await enqueue_create_learning_episode(
             result.task_data, ctx.org_id, policy_context=policy_payload
         )

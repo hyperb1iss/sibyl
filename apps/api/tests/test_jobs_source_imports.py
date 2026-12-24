@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import mailbox
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -1695,6 +1696,35 @@ async def test_drain_stops_when_importer_membership_ends_between_batches(
     assert resolve.await_count == 2
     resolve.assert_awaited_with(claims={"sub": principal_id, "org": _ORG})
     key.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_team_import_lands_until_the_importer_leaves_the_team(tmp_path: Path) -> None:
+    """A team target travels with the queue the way a project one does."""
+    member = replace(stub_auth_context(), accessible_teams=frozenset({"team-1"}))
+    admitted = json.loads(
+        json.dumps(
+            source_imports.admission_policy_payload(
+                member,
+                member.to_memory_policy_context(
+                    memory_space="team", scope_key="team-1", source_surface="source_import"
+                ),
+            )
+        )
+    )
+
+    with _live_authority(resolve=AsyncMock(return_value=member)):
+        writes, status = await _drain_two_records(tmp_path, admitted)
+    assert status["status"] == "completed", status["errors"]
+    assert [(write["memory_scope"], write["scope_key"]) for write in writes] == [
+        ("team", "team-1"),
+        ("team", "team-1"),
+    ]
+
+    source_imports.clear_source_import_runs()
+    with _live_authority(resolve=AsyncMock(side_effect=[member, stub_auth_context()])):
+        writes, status = await _drain_two_records(tmp_path, admitted)
+    _assert_refused_after_first_batch(writes, status, "unverified_membership")
 
 
 @pytest.mark.asyncio

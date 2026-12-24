@@ -94,22 +94,6 @@ async def _default_get_graph_client(group_id: str | None = None) -> Any:
 GraphIntegrationService: Any = None
 
 
-def _memory_policy_context_from_payload(payload: dict[str, Any]) -> MemoryPolicyContext:
-    return MemoryPolicyContext(
-        actor_user_id=payload.get("actor_user_id"),
-        organization_id=payload.get("organization_id"),
-        organization_role=payload.get("organization_role"),
-        accessible_projects=payload.get("accessible_projects"),
-        accessible_delegations=payload.get("accessible_delegations"),
-        delegated_authority=payload.get("delegated_authority"),
-        agent_id=payload.get("agent_id"),
-        project_id=payload.get("project_id"),
-        memory_space=payload.get("memory_space"),
-        scope_key=payload.get("scope_key"),
-        source_surface=payload.get("source_surface") or "manage",
-    )
-
-
 def _memory_policy_payload(data: dict[str, Any]) -> dict[str, Any] | None:
     payload = data.get(MEMORY_POLICY_CONTEXT_DATA_KEY)
     return payload if isinstance(payload, dict) else None
@@ -245,7 +229,7 @@ async def _authorize_task_learning_capture(
             data={"policy_reason": "missing_policy_context"},
         )
 
-    policy_context = _memory_policy_context_from_payload(policy_payload)
+    policy_context = MemoryPolicyContext.from_payload(policy_payload)
     if policy_context.organization_id != str(organization_id):
         await _log_task_learning_capture_denied(
             task_id=task_id,
@@ -336,7 +320,7 @@ async def _record_task_completion_citations(
         return None
 
     policy_context = (
-        _memory_policy_context_from_payload(policy_payload) if policy_payload is not None else None
+        MemoryPolicyContext.from_payload(policy_payload) if policy_payload is not None else None
     )
     policy_project_id = None
     if policy_context is not None:

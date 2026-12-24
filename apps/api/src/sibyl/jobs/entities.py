@@ -12,7 +12,7 @@ import structlog
 
 from sibyl.api.event_types import WSEvent
 from sibyl.persistence.auth_runtime import log_memory_audit_event
-from sibyl_core.auth import MemoryPolicyContext, OrganizationRole, authorize_memory_write
+from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
 from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
@@ -85,53 +85,6 @@ async def _complete_operational_manifest(
 
     async with entity_lock(group_id, expected.id, blocking=True):
         return await entity_manager.complete_embedding_manifest(expected)
-
-
-def serialize_memory_policy_context(
-    policy_context: MemoryPolicyContext | None,
-) -> dict[str, Any] | None:
-    if policy_context is None:
-        return None
-    organization_role = policy_context.organization_role
-    return {
-        "actor_user_id": policy_context.actor_user_id,
-        "organization_id": policy_context.organization_id,
-        "organization_role": organization_role.value
-        if isinstance(organization_role, OrganizationRole)
-        else organization_role,
-        "accessible_projects": sorted(policy_context.accessible_projects)
-        if policy_context.accessible_projects is not None
-        else None,
-        "accessible_delegations": sorted(policy_context.accessible_delegations)
-        if policy_context.accessible_delegations is not None
-        else None,
-        "delegated_authority": policy_context.delegated_authority,
-        "agent_id": policy_context.agent_id,
-        "project_id": policy_context.project_id,
-        "memory_space": policy_context.memory_space,
-        "scope_key": policy_context.scope_key,
-        "source_surface": policy_context.source_surface,
-    }
-
-
-def deserialize_memory_policy_context(
-    payload: dict[str, Any] | None,
-) -> MemoryPolicyContext | None:
-    if payload is None:
-        return None
-    return MemoryPolicyContext(
-        actor_user_id=payload.get("actor_user_id"),
-        organization_id=payload.get("organization_id"),
-        organization_role=payload.get("organization_role"),
-        accessible_projects=payload.get("accessible_projects"),
-        accessible_delegations=payload.get("accessible_delegations"),
-        delegated_authority=payload.get("delegated_authority"),
-        agent_id=payload.get("agent_id"),
-        project_id=payload.get("project_id"),
-        memory_space=payload.get("memory_space"),
-        scope_key=payload.get("scope_key"),
-        source_surface=payload.get("source_surface") or "job",
-    )
 
 
 def _policy_context_project_id(policy_context: MemoryPolicyContext) -> str | None:
@@ -309,7 +262,11 @@ async def _authorize_learning_job_write(
     group_id: str,
     policy_context_payload: dict[str, Any] | None,
 ) -> tuple[MemoryPolicyDecision, MemoryPolicyContext | None]:
-    policy_context = deserialize_memory_policy_context(policy_context_payload)
+    policy_context = (
+        None
+        if policy_context_payload is None
+        else MemoryPolicyContext.from_payload(policy_context_payload)
+    )
     memory_scope = MemoryScope.PROJECT if project_id else MemoryScope.PRIVATE
     if policy_context is not None and policy_context.organization_id != str(group_id):
         decision = MemoryPolicyDecision(

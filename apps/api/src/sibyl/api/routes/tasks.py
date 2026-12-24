@@ -46,7 +46,6 @@ from sibyl.auth.dependencies import (
     get_current_user,
     require_org_role,
 )
-from sibyl.jobs.entities import serialize_memory_policy_context
 from sibyl.locks import entity_lock
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.services.work_item_workflow import (
@@ -802,7 +801,7 @@ async def complete_task(
         accessible_projects=accessible_projects,
         source_surface="task_learning_job",
     )
-    policy_payload = serialize_memory_policy_context(memory_policy_context)
+    policy_payload = memory_policy_context.to_payload()
 
     group_id = str(org.id)
 

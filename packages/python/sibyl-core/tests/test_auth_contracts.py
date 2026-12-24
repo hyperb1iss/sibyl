@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -19,6 +21,7 @@ from sibyl_core.auth import (
     SessionRepository,
     UserRepository,
 )
+from sibyl_core.auth.context import MemoryPolicyContext
 from sibyl_core.auth.memory_policy import (
     authorize_memory_read,
     authorize_memory_share,
@@ -315,6 +318,30 @@ def test_auth_context_builds_memory_policy_context() -> None:
     assert policy_context.memory_space == "project"
     assert policy_context.scope_key == "project_123"
     assert policy_context.source_surface == "rest_recall"
+
+
+def test_a_queued_job_gets_back_the_whole_policy_context() -> None:
+    context = MemoryPolicyContext(
+        actor_user_id="user-1",
+        organization_id="org-1",
+        organization_role=OrganizationRole.MEMBER,
+        is_global_admin=True,
+        accessible_projects=frozenset({"project-2", "project-1"}),
+        accessible_teams=frozenset({"team-1"}),
+        accessible_delegations=frozenset({"delegation-1"}),
+        delegated_authority="sponsor-1",
+        agent_id="agent-1",
+        project_id="project-1",
+        memory_space="project",
+        scope_key="project-1",
+        source_surface="source_import",
+    )
+    empty = MemoryPolicyContext(actor_user_id=None)
+    assert all(getattr(context, f.name) != getattr(empty, f.name) for f in fields(context))
+
+    for carried in (context, empty):
+        payload = json.loads(json.dumps(carried.to_payload()))
+        assert MemoryPolicyContext.from_payload(payload) == carried
 
 
 def test_memory_policy_allows_verified_team_scope() -> None:

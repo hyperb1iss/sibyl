@@ -13,7 +13,6 @@ from sibyl.jobs.entities import (
     create_entity,
     create_learning_episode,
     create_learning_procedure,
-    serialize_memory_policy_context,
     update_entity,
 )
 from sibyl_core.auth import MemoryPolicyContext, OrganizationRole
@@ -57,20 +56,16 @@ def _embedding_manifest(
 
 
 def _policy_payload(project_id: str = "proj-1", org_id: str = "org-1") -> dict[str, object]:
-    payload = serialize_memory_policy_context(
-        MemoryPolicyContext(
-            actor_user_id="user-1",
-            organization_id=org_id,
-            organization_role=OrganizationRole.MEMBER,
-            accessible_projects={project_id},
-            project_id=project_id,
-            memory_space="project",
-            scope_key=project_id,
-            source_surface="task_complete",
-        )
-    )
-    assert payload is not None
-    return payload
+    return MemoryPolicyContext(
+        actor_user_id="user-1",
+        organization_id=org_id,
+        organization_role=OrganizationRole.MEMBER,
+        accessible_projects={project_id},
+        project_id=project_id,
+        memory_space="project",
+        scope_key=project_id,
+        source_surface="task_complete",
+    ).to_payload()
 
 
 class TestCreateEntityJob:
