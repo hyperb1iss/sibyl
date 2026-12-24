@@ -265,6 +265,21 @@ async def _targets(world: SimpleNamespace, entity_id: str) -> set[str]:
     return {edge.target_id for edge in await runtime.relationship_manager.get_for_entity(entity_id)}
 
 
+async def _task(world: SimpleNamespace, task_id: str) -> Entity:
+    """A task in the shared project, as a new task would be stored."""
+    runtime = await get_entity_graph_runtime(world.id)
+    await runtime.entity_manager.create_direct(
+        Entity(
+            id=task_id,
+            entity_type=EntityType.TASK,
+            name=task_id,
+            metadata={"project_id": world.shared, "status": "todo"},
+        ),
+        generate_embedding=False,
+    )
+    return await runtime.entity_manager.get(task_id)
+
+
 @pytest.mark.parametrize("broken_at", ["edges", "receipt"])
 async def test_a_task_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
@@ -307,16 +322,7 @@ async def test_a_retry_leaves_a_task_that_was_changed_in_the_meantime(
 async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
 ) -> None:
-    runtime = await get_entity_graph_runtime(world.id)
-    task_id = await runtime.entity_manager.create_direct(
-        Entity(
-            id="task_1",
-            entity_type=EntityType.TASK,
-            name="Retry the payment",
-            metadata={"project_id": world.shared, "status": "todo"},
-        ),
-        generate_embedding=False,
-    )
+    task_id = (await _task(world, "task_1")).id
     _, retried, replayed = await _broken_then_retried(
         world,
         monkeypatch,
@@ -331,3 +337,80 @@ async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
     assert note.id == retried.json()["id"] == replayed.json()["id"]
     assert note.created_at.isoformat() == retried.json()["created_at"]
     assert task_id in await _targets(world, note.id)
+
+
+@pytest.mark.parametrize("broken_at", ["edges", "receipt"])
+async def test_a_guarded_task_update_that_breaks_off_is_finished_by_its_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
+) -> None:
+    task = await _task(world, "task_1")
+    await _task(world, "task_2")
+    body = {
+        "priority": "high",
+        "add_depends_on": ["task_2"],
+        "expected_revision": task.revision,
+    }
+    _, retried, _ = await _broken_then_retried(
+        world, monkeypatch, broken_at, "PATCH", f"/api/tasks/{task.id}", body
+    )
+
+    assert retried.status_code == 200, retried.text
+    assert "task_2" in await _targets(world, task.id)
+    runtime = await get_entity_graph_runtime(world.id)
+    stored = await runtime.entity_manager.get(task.id)
+    assert stored.metadata["priority"] == "high"
+    assert stored.revision == task.revision + 1 == retried.json()["data"]["revision"]
+
+
+async def test_a_guarded_completion_that_breaks_off_still_captures_its_learnings(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = await _task(world, "task_1")
+    episode = AsyncMock(side_effect=[ConnectionError("queue is down"), "job_1"])
+    monkeypatch.setattr("sibyl.jobs.queue.enqueue_create_learning_episode", episode)
+    monkeypatch.setattr("sibyl.jobs.queue.enqueue_create_learning_procedure", AsyncMock())
+    body = {"learnings": "The queue was full.", "expected_revision": task.revision}
+    key = {"Idempotency-Key": uuid4().hex}
+
+    async with client_for(world, world.ada) as client:
+        url = f"/api/tasks/{task.id}/complete"
+        broken = await client.post(url, json=body, headers=key)
+        retried = await client.post(url, json=body, headers=key)
+
+    assert broken.status_code == 500, broken.text
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["data"]["status"] == "done"
+    first, second = [call.args[0] for call in episode.await_args_list]
+    # The claim's store drops nulls.
+    assert second == {name: value for name, value in first.items() if value is not None}
+    assert second["learnings"] == "The queue was full."
+
+
+async def test_a_retry_with_a_stale_revision_is_still_refused(world: SimpleNamespace) -> None:
+    task = await _task(world, "task_1")
+    key = {"Idempotency-Key": uuid4().hex}
+    body = {"priority": "high", "expected_revision": task.revision + 1}
+    async with client_for(world, world.ada) as client:
+        for _ in range(2):
+            refused = await client.patch(f"/api/tasks/{task.id}", json=body, headers=key)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"]["error"] == "revision_conflict"
+
+
+async def test_a_saved_update_goes_on_when_its_claim_cannot_be_noted(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = await _task(world, "task_1")
+    await _task(world, "task_2")
+    monkeypatch.setattr(
+        task_routes, "record_idempotent_progress", AsyncMock(side_effect=ConnectionError("down"))
+    )
+    async with client_for(world, world.ada) as client:
+        saved = await client.patch(
+            f"/api/tasks/{task.id}",
+            json={"add_depends_on": ["task_2"], "expected_revision": task.revision},
+            headers={"Idempotency-Key": uuid4().hex},
+        )
+
+    assert saved.status_code == 200, saved.text
+    assert "task_2" in await _targets(world, task.id)

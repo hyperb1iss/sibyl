@@ -818,8 +818,8 @@ class TestCompleteTaskRoute:
         assert response.mutation_receipt.revision == 2
         assert response.mutation_receipt.idempotency_key == "idem-complete"
         assert response.mutation_receipt.affected_records == ["entity:task-123"]
-        assert save_record.await_count == 1
-        saved = save_record.await_args.kwargs["record"]
+        noted, saved = [call.kwargs["record"] for call in save_record.await_args_list]
+        assert noted.response_body["transition"]["revision"] == 2
         assert saved.path == "/tasks/task-123/complete"
         assert saved.response_body["mutation_receipt"]["revision"] == 2
         assert saved.response_body["action"] == "complete_task"

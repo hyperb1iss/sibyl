@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.errors import entity_locked, revision_conflict
@@ -392,6 +392,18 @@ async def _planned_write(
     return plan, False
 
 
+async def _note_saved(http_request: Request, progress: dict[str, object]) -> None:
+    """Keep with the claim what this run has saved, so a retry goes on from there.
+
+    The write stands whether or not the note does, so a claim that cannot be
+    updated is logged and the run goes on.
+    """
+    try:
+        await record_idempotent_progress(http_request, progress)
+    except Exception as exc:
+        log.warning("task_progress_not_noted", noted=sorted(progress), error=str(exc))
+
+
 async def _create_or_resume(entity_manager: Any, entity: Any, *, interrupted: bool) -> Any:
     """Write a new row, unless the interrupted run before this one already did.
 
@@ -470,20 +482,18 @@ async def _create_task_under_epic(
     return stored
 
 
-async def _write_task_update(
+async def _write_task_row(
     runtime: Any,
     task_id: str,
     request: Any,
     update_data: dict[str, Any],
     *,
     project_id: str | None = None,
-) -> tuple[Any, dict[str, Any] | None]:
-    """Write a task update and its edges, under an epic that exists right now.
+) -> Any:
+    """Write a task's changed fields, under an epic that exists right now.
 
     ``project_id`` is the task's project, which a new epic has to share.
     """
-    from sibyl_core.models.entities import Relationship, RelationshipType
-
     if request.epic_id:
         await _verify_epic(runtime.entity_manager, request.epic_id, project_id)
     if "status" in update_data:
@@ -506,6 +516,17 @@ async def _write_task_update(
         )
     if not updated:
         raise HTTPException(status_code=500, detail="Update failed")
+    return updated
+
+
+async def _link_updated_task(
+    runtime: Any, task_id: str, request: Any, updated: Any
+) -> dict[str, Any] | None:
+    """Write the edges an update asked for, and start its epic if the work began.
+
+    Doing it twice changes nothing, so a retry can always run it again.
+    """
+    from sibyl_core.models.entities import Relationship, RelationshipType
 
     # Create relationship manager if any relationship changes needed
     needs_rel_mgr = (
@@ -547,7 +568,7 @@ async def _write_task_update(
             # The epic moved because of this write; a client that
             # tracks its own writes needs that revision too.
             epic_started = {"epic_id": epic_id, "revision": started.revision}
-    return updated, epic_started
+    return epic_started
 
 
 async def _verify_epic(entity_manager: Any, epic_id: str, project_id: str | None) -> None:
@@ -571,6 +592,24 @@ def _task_principal_id(auth: AuthContext) -> str:
     return str(
         getattr(auth, "user_id", None) or getattr(getattr(auth, "user", None), "id", "unknown")
     )
+
+
+_TRANSITION = TypeAdapter(WorkItemTransition)
+
+
+async def _transition_once(
+    http_request: Request, group_id: str, task_id: str, action: WorkItemAction, **kwargs: Any
+) -> WorkItemTransition:
+    """Run a transition, or return the one an interrupted run of this request made.
+
+    Running it again would meet the revision the first run made, and refuse
+    the caller's own write as somebody else's.
+    """
+    if made := idempotent_progress(http_request).get("transition"):
+        return _TRANSITION.validate_python(made)
+    result = await transition_work_item(group_id, task_id, action, **kwargs)
+    await _note_saved(http_request, {"transition": _TRANSITION.dump_python(result, mode="json")})
+    return result
 
 
 async def _task_transition_response(
@@ -603,7 +642,8 @@ async def _task_transition_response(
     if replayed is not None:
         return replayed
 
-    result = await transition_work_item(
+    result = await _transition_once(
+        http_request,
         str(org.id),
         task_id,
         workflow_action,
@@ -821,7 +861,8 @@ async def complete_task(
     }
     if request and request.expected_revision is not None:
         transition_kwargs["expected_revision"] = request.expected_revision
-    result = await transition_work_item(
+    result = await _transition_once(
+        http_request,
         group_id,
         task_id,
         WorkItemAction.COMPLETE_TASK,
@@ -978,7 +1019,7 @@ async def update_task(
 
     group_id = str(org.id)
     # A status change's completion record is decided under the entity lock,
-    # from the status read there: in _write_task_update for a sync write and in
+    # from the status read there: in _write_task_row for a sync write and in
     # the update_task job for a queued one.
     update_data = _build_update_data(request, str(user.id))
     idempotency_path = f"/tasks/{task_id}"
@@ -1059,13 +1100,21 @@ async def update_task(
 
     # --- Inline path (?sync=true, or a guarded update) ---
     async with _locked_task_write(group_id, task_id) as runtime:
-        updated, epic_started = await _write_task_update(
-            runtime, task_id, request, update_data, project_id=project_id
-        )
+        updated_revision = idempotent_progress(http_request).get("revision")
+        if updated_revision is None:
+            updated = await _write_task_row(
+                runtime, task_id, request, update_data, project_id=project_id
+            )
+            updated_revision = getattr(updated, "revision", 1)
+            await _note_saved(http_request, {"revision": updated_revision})
+        else:
+            # An interrupted run of this request saved the row. The revision it
+            # made would refuse the same write now.
+            updated = await runtime.entity_manager.get(task_id)
+        epic_started = await _link_updated_task(runtime, task_id, request, updated)
 
         await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
 
-        updated_revision = getattr(updated, "revision", 1)
         response = TaskActionResponse(
             success=True,
             action="update_task",
@@ -1258,7 +1307,7 @@ async def _change_assignees(
         await before_write()
         request = UpdateTaskRequest(assignees=wanted)
         update_data = _build_update_data(request, user_id)
-        updated, _ = await _write_task_update(runtime, task_id, request, update_data)
+        updated = await _write_task_row(runtime, task_id, request, update_data)
         await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
         return updated, True
 
