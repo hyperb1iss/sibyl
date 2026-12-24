@@ -14,7 +14,6 @@ from sibyl_core.services import (
     graph_community_detection,
     graph_community_hierarchy,
     graph_community_managers,
-    graph_community_membership,
     graph_community_models,
     graph_community_sampling,
     graph_community_selection,
@@ -50,12 +49,9 @@ PUBLIC_EXPORTS = [
     "export_to_networkx",
     "get_cluster_nodes",
     "get_clusters_for_visualization",
-    "get_community_members",
-    "get_entity_communities",
     "get_hierarchical_graph",
     "link_hierarchy",
     "partition_to_communities",
-    "store_communities",
 ]
 
 MODULES: dict[str, ModuleType] = {
@@ -63,7 +59,6 @@ MODULES: dict[str, ModuleType] = {
     "graph_community_detection": graph_community_detection,
     "graph_community_hierarchy": graph_community_hierarchy,
     "graph_community_managers": graph_community_managers,
-    "graph_community_membership": graph_community_membership,
     "graph_community_models": graph_community_models,
     "graph_community_sampling": graph_community_sampling,
     "graph_community_selection": graph_community_selection,
@@ -90,11 +85,7 @@ ALLOWED_IMPORTS = {
         "graph_community_selection",
         "graph_community_snapshot",
     },
-    "graph_community_managers": {"graph_community_models"},
-    "graph_community_membership": {
-        "graph_community_managers",
-        "graph_community_models",
-    },
+    "graph_community_managers": set(),
     "graph_community_models": set(),
     "graph_community_sampling": set(),
     "graph_community_selection": {
@@ -138,12 +129,9 @@ PUBLIC_OWNERS = {
     "export_to_networkx": graph_community_detection,
     "get_cluster_nodes": graph_community_clusters,
     "get_clusters_for_visualization": graph_community_clusters,
-    "get_community_members": graph_community_membership,
-    "get_entity_communities": graph_community_membership,
     "get_hierarchical_graph": graph_community_hierarchy,
     "link_hierarchy": graph_community_detection,
     "partition_to_communities": graph_community_detection,
-    "store_communities": graph_community_membership,
 }
 
 

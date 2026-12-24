@@ -24,11 +24,6 @@ from sibyl_core.services.graph_community_hierarchy import (
     HIERARCHICAL_CACHE_TTL,
     get_hierarchical_graph,
 )
-from sibyl_core.services.graph_community_membership import (
-    get_community_members,
-    get_entity_communities,
-    store_communities,
-)
 from sibyl_core.services.graph_community_models import (
     GRAPH_RESOLUTION_DETAIL,
     GRAPH_RESOLUTION_OVERVIEW,
@@ -82,10 +77,7 @@ __all__ = [
     "export_to_networkx",
     "get_cluster_nodes",
     "get_clusters_for_visualization",
-    "get_community_members",
-    "get_entity_communities",
     "get_hierarchical_graph",
     "link_hierarchy",
     "partition_to_communities",
-    "store_communities",
 ]
