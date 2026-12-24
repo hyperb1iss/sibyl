@@ -218,6 +218,7 @@ def test_an_interrupted_command_keeps_the_login_it_was_renewing(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGINT to send")
+@pytest.mark.usefixtures("ctrl_c_works")
 def test_ctrl_c_says_what_it_waits_for_and_pressing_it_again_stops(server: Server) -> None:
     server.answering.clear()
     auth_store.set_tokens(server.url, "access-1", refresh_token="refresh-1", expires_in=-1)

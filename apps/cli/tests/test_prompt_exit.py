@@ -144,6 +144,7 @@ def test_lookups_still_resolve_and_still_report_failure(monkeypatch: pytest.Monk
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows cannot signal one thread")
+@pytest.mark.usefixtures("ctrl_c_works")
 def test_ctrl_c_stops_a_command_whose_event_loop_is_asleep() -> None:
     """Python only marks a signal as received, so the loop has to be woken to see it.
 
