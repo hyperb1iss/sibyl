@@ -89,6 +89,7 @@ GITHUB_API_URL = "https://api.github.com"
 ACCESS_TOKEN_COOKIE = "sibyl_access_token"  # noqa: S105
 REFRESH_TOKEN_COOKIE = "sibyl_refresh_token"  # noqa: S105
 OAUTH_STATE_COOKIE = "sibyl_oauth_state"
+INVALID_CREDENTIALS_DETAIL = "Invalid credentials"
 INVALID_INVITATION_DETAIL = "Invitation is not valid for this account"
 SIGNUP_DISABLED_DETAIL = {
     "code": "signup_disabled",
@@ -450,8 +451,10 @@ def _auth_error_code(detail: object) -> str:
         code = detail.get("code")
         if code:
             return str(code)
-    if str(detail) == INVALID_INVITATION_DETAIL:
+    if detail == INVALID_INVITATION_DETAIL:
         return "invalid_invitation"
+    if detail == INVALID_CREDENTIALS_DETAIL:
+        return "invalid_credentials"
     return "authentication_failed"
 
 
@@ -890,12 +893,12 @@ async def _complete_github_sign_in(request: Request) -> Response:
 @limiter.limit("10/minute")
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
-    await require_local_auth_allowed(request)
     body = await _read_auth_body(request, LocalSignupRequest)
     invite_token = _auth_payload_invite_token(body.invite_token)
     has_redirect = _auth_payload_has_redirect(body.redirect, request)
 
     try:
+        await require_local_auth_allowed(request)
         invite_token = await _require_signup_allowed(body=body)
         issued = await signup_local_user(
             email=body.email,
@@ -967,40 +970,24 @@ async def local_signup(request: Request, response: Response):
 @limiter.limit("5/minute")  # Strict limit to prevent brute force
 async def local_login(request: Request, response: Response):
     _ = _require_jwt_secret()
-    await require_local_auth_allowed(request)
     body = await _read_auth_body(request, LocalLoginRequest)
-    break_glass_reason = require_break_glass_reason(body.break_glass_reason)
     invite_token = _auth_payload_invite_token(body.invite_token)
     has_redirect = _auth_payload_has_redirect(body.redirect, request)
 
     try:
+        await require_local_auth_allowed(request)
+        break_glass_reason = require_break_glass_reason(body.break_glass_reason)
         await _validate_invitation_for_email(token=invite_token, email=body.email)
-    except HTTPException as e:
-        if has_redirect:
-            return RedirectResponse(
-                url=_frontend_login_url(
-                    error=_auth_error_code(e.detail),
-                    invite_token=invite_token,
-                ),
-                status_code=status.HTTP_302_FOUND,
+        issued = await login_local_user(
+            email=body.email,
+            password=body.password,
+            request=request,
+            break_glass_reason=break_glass_reason,
+        )
+        if issued is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIALS_DETAIL
             )
-        raise
-
-    issued = await login_local_user(
-        email=body.email,
-        password=body.password,
-        request=request,
-        break_glass_reason=break_glass_reason,
-    )
-    if issued is None:
-        if has_redirect:
-            return RedirectResponse(
-                url=_frontend_login_url(error="invalid_credentials", invite_token=invite_token),
-                status_code=status.HTTP_302_FOUND,
-            )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-
-    try:
         (
             access_token,
             refresh_token,

@@ -618,6 +618,36 @@ async def test_local_login_rejects_break_glass_window_over_four_hours(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", [auth_routes.local_login, auth_routes.local_signup])
+async def test_a_password_form_refused_by_policy_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, route
+) -> None:
+    request = FakeRequest(
+        form_data={
+            "email": "nova@example.com",
+            "password": "super-secret",
+            "name": "Nova",
+            "redirect": "/",
+        }
+    )
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    monkeypatch.setattr(settings, "break_glass_enabled", True)
+    monkeypatch.setattr(
+        settings, "break_glass_expires_at", datetime.now(UTC) - timedelta(minutes=1)
+    )
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+
+    response = await _call_route(route, request=request)
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=break_glass_expired")
+
+
+@pytest.mark.asyncio
 async def test_local_login_rejects_expired_break_glass(monkeypatch: pytest.MonkeyPatch) -> None:
     request = FakeRequest(
         json_data={

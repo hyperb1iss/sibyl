@@ -25,6 +25,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_credentials: 'Invalid email or password.',
   invalid_invitation: 'Invitation is not valid for this account.',
   local_auth_disabled: 'Use your organization sign-in provider.',
+  break_glass_expired: 'Break-glass access has ended.',
+  break_glass_ip_denied: 'Break-glass access is not open to your address.',
   break_glass_reason_required: 'Enter an incident reason for break-glass access.',
   break_glass_reason_too_long: 'Break-glass access reason must be 512 characters or fewer.',
   signup_disabled: 'Account creation requires an invitation.',
