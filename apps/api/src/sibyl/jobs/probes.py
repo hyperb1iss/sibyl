@@ -20,9 +20,15 @@ from typing import Any
 
 import structlog
 
-from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
-from sibyl_core.memory_pipeline.rehearsal import rehearse_memory_probes
-from sibyl_core.memory_pipeline.structure import probes_from_metadata
+from sibyl_core.memory_pipeline.rehearsal import (
+    read_stored_memory,
+    rehearse_memory_probes,
+    store_probe_receipt,
+)
+from sibyl_core.memory_pipeline.structure import (
+    PROBE_LAST_REPLAY_METADATA_KEY,
+    probes_from_metadata,
+)
 
 log = structlog.get_logger()
 
@@ -39,7 +45,7 @@ _CANDIDATE_QUERY = """
 SELECT uuid, attributes, created_at,
     attributes.probe_last_replay.checked_at AS checked_at
 FROM entity
-WHERE attributes.memory_probes != NONE
+WHERE group_id = $group_id AND attributes.memory_probes != NONE
 ORDER BY checked_at ASC, created_at DESC
 LIMIT $limit;
 """
@@ -49,15 +55,6 @@ LIMIT $limit;
 _PASSAGE_QUERY = """
 SELECT uuid, attributes.parent_entity_id AS parent_entity_id FROM entity
 WHERE attributes.parent_entity_id IN $parents;
-"""
-
-# Only the receipt is written. A replay describes a memory and is not an edit of
-# it, so the revision, the timestamps and whatever changed since the row was
-# read all stay as they are.
-_RECEIPT_QUERY = """
-UPDATE (SELECT VALUE id FROM entity WHERE uuid = $uuid)
-SET attributes.probe_last_replay = $receipt
-RETURN uuid;
 """
 
 
@@ -99,16 +96,17 @@ async def replay_memory_probes(
     rows = normalize_records(
         await client.execute_query(
             _CANDIDATE_QUERY,
+            group_id=group_id,
             limit=max(int(max_memories), 1),
             _query_label="probes.replay.candidates",
         )
     )
     candidates = [
-        (entity_id, metadata, probes)
+        entity_id
         for row in rows
         if (entity_id := str(row.get("uuid") or ""))
-        and isinstance(metadata := row.get("attributes"), dict)
-        and (probes := probes_from_metadata(metadata))
+        and isinstance(attributes := row.get("attributes"), dict)
+        and probes_from_metadata(attributes)
     ]
     if not candidates:
         log.info(
@@ -124,90 +122,42 @@ async def replay_memory_probes(
             "memories": 0,
             "probes_total": 0,
             "probes_retrievable": 0,
+            "changed": 0,
             "failures": 0,
         }
 
-    passages = await _passages_by_parent(
-        client,
-        normalize_records,
-        [entity_id for entity_id, _metadata, _probes in candidates],
-    )
+    passages = await _passages_by_parent(client, normalize_records, candidates)
 
     memories = 0
     probes_total = 0
     probes_retrievable = 0
+    changed = 0
     failures = 0
-    for entity_id, metadata, probes in candidates:
-        if graph_metadata_recallable(metadata):
-            scope_key = _optional_str(metadata.get("scope_key"))
-            try:
-                receipt = await rehearse_memory_probes(
-                    probes=probes,
-                    organization_id=group_id,
-                    entity_id=entity_id,
-                    passage_ids=passages.get(entity_id, ()),
-                    principal_id=_optional_str(metadata.get("principal_id")),
-                    memory_scope=str(metadata.get("memory_scope") or "private"),
-                    scope_key=scope_key,
-                    project=_optional_str(metadata.get("project_id")),
-                    accessible_projects={scope_key} if scope_key else None,
-                    surface="replay",
-                )
-            except Exception as exc:
-                failures += 1
-                log.warning(
-                    "probe_replay_memory_failed",
-                    group_id=group_id,
-                    entity_id=entity_id,
-                    error_type=type(exc).__name__,
-                )
-                continue
-            memories += 1
-            probes_total += int(receipt.get("total") or 0)
-            probes_retrievable += int(receipt.get("retrievable") or 0)
-        else:
-            # Search hides a retired memory on purpose, so asking would count a
-            # correction as a failure. It still takes its turn: a row without a
-            # receipt goes first, and would hold its place in every run.
-            receipt = {
-                "checked_at": datetime.now(UTC).isoformat(),
-                "surface": "replay",
-                "skipped": "retired",
-            }
-
+    for entity_id in candidates:
         try:
-            written = normalize_records(
-                await client.execute_query(
-                    _RECEIPT_QUERY,
-                    uuid=entity_id,
-                    receipt=receipt,
-                    _query_label="probes.replay.receipt",
-                )
-            )
-            if not written:
-                # An update that matches nothing does not raise, so an
-                # addressing mistake here would otherwise look like a clean run
-                # forever.
-                failures += 1
-                log.warning(
-                    "probe_replay_receipt_matched_no_row",
-                    group_id=group_id,
-                    entity_id=entity_id,
-                )
+            receipt = await _replay_memory(client, group_id, entity_id, passages.get(entity_id, ()))
         except Exception as exc:
             failures += 1
             log.warning(
-                "probe_replay_receipt_not_stored",
+                "probe_replay_memory_failed",
                 group_id=group_id,
                 entity_id=entity_id,
                 error_type=type(exc).__name__,
             )
+            continue
+        if receipt is None:
+            changed += 1
+        elif "skipped" not in receipt:
+            memories += 1
+            probes_total += int(receipt.get("total") or 0)
+            probes_retrievable += int(receipt.get("retrievable") or 0)
 
     summary = {
         "group_id": group_id,
         "memories": memories,
         "probes_total": probes_total,
         "probes_retrievable": probes_retrievable,
+        "changed": changed,
         "failures": failures,
     }
     log.info(
@@ -216,6 +166,60 @@ async def replay_memory_probes(
         **summary,
     )
     return summary
+
+
+async def _replay_memory(
+    client: Any,
+    group_id: str,
+    entity_id: str,
+    passage_ids: tuple[str, ...],
+) -> dict[str, Any] | None:
+    """Ask one memory its own questions and leave the receipt on it.
+
+    A run takes minutes to reach the last memory it chose, so everything asked
+    about this one is read now. None means it changed or went away while it was
+    being asked: it gets no new receipt, so the next run asks it first.
+    """
+    stored = await read_stored_memory(client, entity_id, group_id=group_id)
+    if stored is None:
+        return None
+    metadata = stored.metadata
+    receipt: dict[str, Any] | None
+    if stored.questions:
+        scope_key = _optional_str(metadata.get("scope_key"))
+        receipt = await rehearse_memory_probes(
+            client,
+            probes=stored.questions,
+            organization_id=group_id,
+            entity_id=entity_id,
+            passage_ids=passage_ids,
+            principal_id=_optional_str(metadata.get("principal_id")),
+            memory_scope=str(metadata.get("memory_scope") or "private"),
+            scope_key=scope_key,
+            project=_optional_str(metadata.get("project_id")),
+            accessible_projects={scope_key} if scope_key else None,
+            surface="replay",
+        )
+        if receipt is None:
+            return None
+    else:
+        # Search hides a retired memory on purpose, so asking would count a
+        # correction as a failure. It still takes its turn: a row without a
+        # receipt goes first, and would hold its place in every run.
+        receipt = {
+            "checked_at": datetime.now(UTC).isoformat(),
+            "surface": "replay",
+            "skipped": "retired",
+        }
+    written = await store_probe_receipt(
+        client,
+        entity_id,
+        receipt,
+        key=PROBE_LAST_REPLAY_METADATA_KEY,
+        group_id=group_id,
+        revision=stored.revision,
+    )
+    return receipt if written else None
 
 
 async def replay_memory_probes_all_orgs(ctx: dict[str, Any]) -> dict[str, Any]:

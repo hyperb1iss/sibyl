@@ -10,11 +10,7 @@ from sibyl_core.tasks.dependencies import (
     get_task_dependencies,
     suggest_task_order,
 )
-from sibyl_core.tasks.estimation import (
-    batch_estimate,
-    calculate_project_estimate,
-    estimate_task_effort,
-)
+from sibyl_core.tasks.estimation import calculate_project_estimate
 from sibyl_core.tasks.manager import TaskManager
 from sibyl_core.tasks.workflow import (
     TaskWorkflowEngine,
@@ -31,11 +27,8 @@ __all__ = [
     "TaskManager",
     "TaskOrderResult",
     "TaskWorkflowEngine",
-    "batch_estimate",
     "calculate_project_estimate",
     "detect_dependency_cycles",
-    # Estimation
-    "estimate_task_effort",
     "get_allowed_transitions",
     "get_blocking_tasks",
     # Dependencies

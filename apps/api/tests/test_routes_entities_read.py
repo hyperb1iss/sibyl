@@ -5,9 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
+from sibyl.api.routes import entities, epics
 from sibyl.api.routes.entity_policy import entity_visible_to_reader
 from sibyl.api.routes.entity_reads import (
     get_entity,
@@ -16,6 +18,7 @@ from sibyl.api.routes.entity_reads import (
 )
 from sibyl.auth.context import AuthContext
 from sibyl.auth.errors import ProjectAccessDeniedError
+from sibyl.auth.jwt import create_access_token
 from sibyl.persistence.content_common import DocumentEntityRecord
 from sibyl.persistence.graph_runtime import GraphEntityStore
 from sibyl_core.auth import ProjectRole
@@ -27,8 +30,12 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
+from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.storage import EntityBundle
 from tests.harness.auth import stub_auth_context
+from tests.test_public_membership_adapters import (
+    public_membership_runtime as public_membership_runtime,  # noqa: PLC0414
+)
 
 
 class _AsyncContext:
@@ -862,3 +869,57 @@ def test_archived_task_stays_readable_when_memory_correction_is_restored() -> No
     assert entity_visible_to_reader(
         entity, reader_user_id="reader-1", accessible_projects=set(), allowed_memory_scope_keys=None
     )
+
+
+@pytest.mark.asyncio
+async def test_an_epic_reads_back_whatever_its_title_length(
+    public_membership_runtime, monkeypatch
+) -> None:
+    """One long title must not cost a reader the epic, or the list it is in."""
+    runtime = public_membership_runtime
+    runtime.app.include_router(entities.router, prefix="/api")
+    runtime.app.include_router(epics.router, prefix="/api")
+    monkeypatch.setattr(epics, "broadcast_event", AsyncMock())
+    graph = await get_surreal_graph_runtime(runtime.org)
+    await graph.entity_manager.create_direct(
+        Entity(
+            id="epic-long",
+            entity_type=EntityType.EPIC,
+            name="Kiln rebuild",
+            metadata={"project_id": runtime.project, "status": "planning"},
+        )
+    )
+    await runtime.auth.execute_query(
+        "UPDATE project_members SET role = 'project_contributor' WHERE user_id = $user;",
+        user=runtime.owner,
+    )
+    title = " ".join(["Rebuild the kiln"] * 30)
+    token = create_access_token(user_id=UUID(runtime.owner), organization_id=UUID(runtime.org))
+
+    async with httpx.AsyncClient(
+        base_url=runtime.base, headers={"Authorization": f"Bearer {token}"}
+    ) as client:
+        for _ in range(2):
+            saved = await client.patch("/api/epics/epic-long", json={"title": title})
+            assert saved.status_code == 200, saved.text
+        for include_summary, related_limit in ((False, 0), (True, 0), (True, 5)):
+            read = await client.get(
+                "/api/entities/epic-long",
+                params={"include_summary": include_summary, "related_limit": related_limit},
+            )
+            assert read.status_code == 200, read.text
+            assert read.json()["name"] == title
+        listed = await client.get("/api/entities", params={"entity_type": "epic"})
+        assert listed.status_code == 200, listed.text
+        assert [row["name"] for row in listed.json()["entities"]] == [title]
+        edited = await client.patch("/api/entities/epic-long", json={"description": "Cone six"})
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["name"] == title
+        created = await client.post(
+            "/api/entities", json={"entity_type": "epic", "name": title, "content": "Cone six"}
+        )
+        assert created.status_code == 422, "a new epic is loaded through the strict model"
+
+    runtime.active_token["value"] = token
+    explored = await runtime.mcp.call_tool("explore", {"mode": "list", "types": ["epic"]})
+    assert [row["name"] for row in explored.structured_content["entities"]] == [title]

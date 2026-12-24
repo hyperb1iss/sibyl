@@ -896,7 +896,7 @@ async def _task_for_status_edit(
 
 
 def _title_too_long(updates: Mapping[str, Any]) -> bool:
-    """Whether the stored row could not be loaded as a task or an epic again."""
+    """Whether the stored row could not be loaded as a task again."""
     return len(str(updates.get("title") or "")) > MAX_TITLE_LENGTH
 
 
@@ -1352,13 +1352,6 @@ async def _update_epic(
             action="update_epic",
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
-        )
-    if _title_too_long(updates):
-        return ManageResponse(
-            success=False,
-            action="update_epic",
-            entity_id=entity_id,
-            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
         )
 
     result = await entity_manager.update(entity_id, updates)
