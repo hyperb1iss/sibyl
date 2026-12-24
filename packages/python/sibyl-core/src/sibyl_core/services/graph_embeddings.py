@@ -6,7 +6,8 @@ looks for, so the row gets its vector once the provider answers again.
 
 A row that is already retired when it is written (its note was corrected while
 the write was queued) is stored the same way: the text stays here, and the row
-gets its vector if it is ever restored.
+gets its vector if it is ever restored. So is a write that leaves its vector to
+a job, which can be lost, or find that the text has changed.
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ from sibyl_core.models.entities import Entity, Relationship
 from sibyl_core.services.graph_records import _metadata_float_list, entity_from_surreal_row
 
 log = structlog.get_logger()
+
+# Manifests and crawled documents are stored without a vector on purpose.
+ENTITY_TYPES_WITHOUT_VECTOR = ("artifact", "document")
 
 
 async def withheld_entity_ids(
@@ -98,6 +102,19 @@ def entity_owed_a_vector(entity: Entity, provider: EmbeddingProvider) -> Entity:
         "embedding_metadata": provider.metadata.to_dict(),
     }
     return entity.model_copy(update={"metadata": metadata})
+
+
+def entity_left_without_a_vector(entity: Entity, provider: EmbeddingProvider | None) -> Entity:
+    """The entity as stored by a write that does not embed it."""
+    if (
+        provider is None
+        or entity.embedding
+        or entity.entity_type.value in ENTITY_TYPES_WITHOUT_VECTOR
+        # Its manifest counts the vectors that are still missing.
+        or (entity.metadata or {}).get("operational_source_id")
+    ):
+        return entity
+    return entity_owed_a_vector(entity, provider)
 
 
 async def _entities_with_native_embeddings(
@@ -200,6 +217,22 @@ async def _relationships_with_native_embeddings(
 
 def _has_fact_vector(relationship: Relationship) -> bool:
     return bool(_metadata_float_list((relationship.metadata or {}).get("fact_embedding")))
+
+
+def relationship_left_without_a_vector(
+    relationship: Relationship, provider: EmbeddingProvider | None
+) -> Relationship:
+    """The edge as stored by a write that does not embed it.
+
+    An edge without a fact has only its ids to embed, so it is owed nothing.
+    """
+    if (
+        provider is None
+        or _has_fact_vector(relationship)
+        or not (relationship.metadata or {}).get("fact")
+    ):
+        return relationship
+    return _relationship_owed_a_vector(relationship, provider)
 
 
 def _relationship_owed_a_vector(

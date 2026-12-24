@@ -35,6 +35,7 @@ from sibyl_core.services.graph_common import (
 )
 from sibyl_core.services.graph_embeddings import (
     _relationships_with_native_embeddings,
+    relationship_left_without_a_vector,
     withheld_entity_ids,
 )
 from sibyl_core.services.graph_records import (
@@ -177,6 +178,11 @@ class RelationshipManager:
                 relationship
                 for start in range(0, len(prepared), size)
                 for relationship in await self._embedded(prepared[start : start + size])
+            ]
+        else:
+            prepared = [
+                relationship_left_without_a_vector(relationship, self._embedding_provider)
+                for relationship in prepared
             ]
 
         created_ids: list[str] = []

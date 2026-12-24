@@ -146,7 +146,7 @@ async def test_the_sweep_keeps_retired_text_here_until_a_restore(memory, how, ac
 
 
 async def test_a_fact_quoted_on_an_edge_is_kept_with_the_note_it_quotes(memory) -> None:
-    await memory.entities.create_direct_bulk(
+    await memory.runtime.entity_manager.create_direct_bulk(
         [memory.note(SECRET), Entity(id="vault", name="Vault", entity_type=EntityType.TOPIC)]
     )
     edge = Relationship(
@@ -197,7 +197,7 @@ async def _while_the_note_waits(memory, change) -> None:
         entity_type=EntityType.TOPIC,
         metadata={"embedding_metadata": memory.provider.metadata.to_dict()},
     )
-    await memory.entities.create_direct(first)
+    await memory.entities.create_direct(first, generate_embedding=False)
     embed = memory.provider.embed_texts
 
     async def embed_then_change(texts, *, input_kind="document"):

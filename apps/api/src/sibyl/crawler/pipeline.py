@@ -314,7 +314,7 @@ class IngestionPipeline:
                 },
             )
 
-            entity_id = await self._entity_manager.create_direct(entity)
+            entity_id = await self._entity_manager.create_direct(entity, generate_embedding=False)
             log.debug("Created guidance entity", entity_id=entity_id, name=file_name)
             return entity_id
 

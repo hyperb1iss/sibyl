@@ -5617,13 +5617,15 @@ async def test_native_embedding_bulk_hydration_keeps_atomic_currency_fence(mutat
         if mutation == "delete":
             await manager.delete(original.id)
         else:
-            await manager.create_direct(original.model_copy(update={"content": "new capture"}))
+            await manager.create_direct(
+                original.model_copy(update={"content": "new capture"}), generate_embedding=False
+            )
         return await embed_texts(texts, input_kind=input_kind)
 
     provider.embed_texts = mutate_then_embed  # type: ignore[method-assign]
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         hydrated = await manager.get(original.id)
         assert await manager.backfill_embeddings_if_current([hydrated]) == []
         if mutation == "delete":
@@ -5672,7 +5674,7 @@ async def test_native_embedding_bulk_hydration_preserves_stored_cas_fields(
     )
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         if stored_shape == "null":
             await client.execute_query(
                 "UPDATE entity SET description = NONE, content = NONE WHERE uuid = $uuid;",

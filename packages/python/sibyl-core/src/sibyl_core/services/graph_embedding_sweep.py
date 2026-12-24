@@ -54,6 +54,7 @@ from sibyl_core.services.graph_client import (
     remember_graph_schema_fact,
 )
 from sibyl_core.services.graph_embeddings import (
+    ENTITY_TYPES_WITHOUT_VECTOR,
     _embed_texts_with_timeout,
     withheld_entity_ids,
 )
@@ -132,8 +133,7 @@ def entity_sweep_table(dimensions: int) -> SweepTable:
         fence=_ENTITY_FENCE,
         dimensions=dimensions,
         text_column="name",
-        # Manifests and crawled documents are written without a vector.
-        stranded="entity_type NOT IN ['artifact', 'document']",
+        stranded=f"entity_type NOT IN {list(ENTITY_TYPES_WITHOUT_VECTOR)}",
     )
 
 

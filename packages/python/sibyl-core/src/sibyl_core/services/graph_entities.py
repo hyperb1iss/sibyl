@@ -17,6 +17,7 @@ from sibyl_core.services.graph_common import (
 from sibyl_core.services.graph_embeddings import (
     _entities_with_native_embeddings,
     _entity_with_native_embedding,
+    entity_left_without_a_vector,
     entity_owed_a_vector,
     withheld_entity_ids,
 )
@@ -95,11 +96,15 @@ class EntityManager(_EntityWorkItemManager):
         )
         return _entity_from_row(row), created
 
-    async def create_direct(self, entity: Entity, *, generate_embedding: bool = False) -> str:
-        if generate_embedding:
-            entity = await _entity_with_native_embedding(entity, self._embedding_provider)
+    async def create_direct(self, entity: Entity, *, generate_embedding: bool = True) -> str:
+        entity = await self._prepared(entity, generate_embedding=generate_embedding)
         await _replace_entity(self._client, entity, group_id=self._group_id)
         return entity.id
+
+    async def _prepared(self, entity: Entity, *, generate_embedding: bool) -> Entity:
+        if generate_embedding:
+            return await _entity_with_native_embedding(entity, self._embedding_provider)
+        return entity_left_without_a_vector(entity, self._embedding_provider)
 
     async def create_direct_authorized(
         self,
@@ -112,8 +117,7 @@ class EntityManager(_EntityWorkItemManager):
         """Persist an authenticated write with a native owner and project fence."""
         from sibyl_core.services.graph_write_authority import replace_authorized_entity
 
-        if generate_embedding:
-            entity = await _entity_with_native_embedding(entity, self._embedding_provider)
+        entity = await self._prepared(entity, generate_embedding=generate_embedding)
         return await replace_authorized_entity(
             self._client,
             entity,
@@ -163,14 +167,15 @@ class EntityManager(_EntityWorkItemManager):
         generate_embeddings: bool = False,
         embedding_batch_size: int = 64,
     ) -> list[Entity]:
-        prepared_entities = list(entities)
         if generate_embeddings:
-            prepared_entities = await _entities_with_native_embeddings(
-                prepared_entities,
+            return await _entities_with_native_embeddings(
+                entities,
                 self._embedding_provider,
                 batch_size=embedding_batch_size,
             )
-        return prepared_entities
+        return [
+            entity_left_without_a_vector(entity, self._embedding_provider) for entity in entities
+        ]
 
     async def backfill_embeddings_if_current(
         self,
@@ -393,7 +398,7 @@ class EntityManager(_EntityWorkItemManager):
         )
 
     async def create(self, entity: Entity) -> str:
-        return await self.create_direct(entity, generate_embedding=True)
+        return await self.create_direct(entity)
 
     async def delete(self, entity_id: str) -> bool:
         rows = await _execute_graph_transaction(

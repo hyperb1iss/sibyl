@@ -70,7 +70,7 @@ async def test_a_queued_backfill_skips_a_retired_note_and_embeds_the_rest(graph,
 
 
 async def test_a_queued_projection_of_a_retired_note_sends_nothing(graph, sent) -> None:
-    await graph.manager.create_direct(_note())
+    await graph.manager.create_direct(_note(), generate_embedding=False)
     await _set_lifecycle(graph, RETIRED)
 
     result = await jobs.project_memory_batch({}, [_note().model_dump(mode="json")], graph.org)

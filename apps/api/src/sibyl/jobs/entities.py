@@ -1157,7 +1157,9 @@ async def create_learning_episode(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
@@ -1259,7 +1261,9 @@ async def create_learning_procedure(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 

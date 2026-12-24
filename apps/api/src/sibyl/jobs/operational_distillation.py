@@ -19,6 +19,7 @@ from sibyl_core.ai.operational_distillation import (
     operational_distilled_note_id,
     operational_note_distiller,
 )
+from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.models.experience import OperationalExperience
 from sibyl_core.observability import elapsed_ms
 from sibyl_core.projection import (
@@ -65,7 +66,9 @@ async def distill_operational_experience_notes(
         operational_note_distillation_profile,
         experience=experience,
     )
-    runtime = await get_surreal_graph_runtime(group_id)
+    runtime = await get_surreal_graph_runtime(
+        group_id, embedding_provider=configured_embedding_provider()
+    )
     manifest_id = operational_experience_manifest_id(experience.source_id)
     state = await _manifest_state(
         runtime.entity_manager,
