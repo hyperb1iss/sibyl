@@ -68,6 +68,24 @@ def mock_embed_text():
 
 
 @pytest.fixture
+def refused_query_embedding(monkeypatch):
+    """An embedding provider that refuses the deployment's key."""
+    from sibyl.api.routes import rag
+    from sibyl.crawler.embedder import EmbeddingService
+
+    async def refuse(_text: str) -> tuple[list[float], dict[str, object]]:
+        error = RuntimeError("Incorrect API key provided: secret-key-hint")
+        error.status_code = 401
+        raise error
+
+    async def stamp(_self) -> tuple[dict[str, object], bool]:
+        return dict(QUERY_CHUNK_SPACE), True
+
+    monkeypatch.setattr(rag, "embed_query_with_metadata", refuse)
+    monkeypatch.setattr(EmbeddingService, "chunk_embedding_metadata", stamp)
+
+
+@pytest.fixture
 def mock_session():
     """Mock database session."""
     session = AsyncMock()
@@ -586,25 +604,82 @@ class TestErrorHandling:
     """Tests for error handling in RAG endpoints."""
 
     @pytest.mark.asyncio
-    async def test_embedding_error(self, mock_session, mock_auth_context):
-        """Test handling of embedding generation errors."""
+    @pytest.mark.parametrize("endpoint", ["rag_search", "search_code_examples"])
+    async def test_search_by_meaning_says_the_provider_is_down(
+        self, mock_auth_context, refused_query_embedding, endpoint
+    ):
+        from fastapi import HTTPException
 
-        async def failing_embed(text: str) -> tuple[list[float], dict[str, object]]:
-            raise ValueError("Embedding service unavailable")
+        from sibyl.api.routes import rag
+        from sibyl.api.schemas import CodeExampleRequest, RAGSearchRequest
 
-        with patch("sibyl.api.routes.rag.embed_query_with_metadata", failing_embed):
-            from fastapi import HTTPException
+        request = (RAGSearchRequest if endpoint == "rag_search" else CodeExampleRequest)(
+            query="rotate the key"
+        )
+        with pytest.raises(HTTPException) as refused:
+            await getattr(rag, endpoint)(request, auth=mock_auth_context)
 
-            from sibyl.api.routes.rag import rag_search
-            from sibyl.api.schemas import RAGSearchRequest
+        assert refused.value.status_code == 503
+        assert "openai" in refused.value.detail
+        assert "secret-key-hint" not in refused.value.detail
 
-            request = RAGSearchRequest(query="test")
+    @pytest.mark.asyncio
+    async def test_hybrid_search_answers_from_the_words_when_the_provider_is_down(
+        self, mock_auth_context, refused_query_embedding, monkeypatch
+    ):
+        from sibyl.api.routes.rag import hybrid_search
+        from sibyl.api.schemas import RAGSearchRequest
+        from sibyl.persistence.surreal import content as content_store
+        from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
+        from sibyl_core.services import content_client
 
-            with pytest.raises(HTTPException) as exc_info:
-                await rag_search(request, auth=mock_auth_context)
+        client = SurrealContentClient(url="memory://", namespace="rag-provider-down")
 
-            assert exc_info.value.status_code == 500
-            assert "embedding" in str(exc_info.value.detail).lower()
+        @asynccontextmanager
+        async def session():
+            yield client
+
+        monkeypatch.setattr(content_store, "surreal_content_client", session)
+        organization_id = str(mock_auth_context.organization_id)
+        source_id, document_id = str(uuid4()), str(uuid4())
+        scope = {"organization_id": organization_id, "source_id": source_id}
+        records = {
+            "crawl_sources": {
+                "uuid": source_id,
+                "organization_id": organization_id,
+                "name": "Operations guide",
+                "url": "https://docs.example.test",
+            },
+            "crawled_documents": {
+                "uuid": document_id,
+                **scope,
+                "url": "https://docs.example.test/keys",
+                "title": "Keys",
+                "content": "body",
+            },
+            "document_chunks": {
+                "uuid": str(uuid4()),
+                **scope,
+                "document_id": document_id,
+                "content": "Rotate the signing key every quarter.",
+                "chunk_type": "text",
+            },
+        }
+        try:
+            await bootstrap_content_schema(client, reset=True)
+            for table, record in records.items():
+                await content_client.select_many(
+                    client, f"CREATE {table} CONTENT $record RETURN NONE;", record=record
+                )
+            response = await hybrid_search(
+                RAGSearchRequest(query="signing key"), auth=mock_auth_context
+            )
+        finally:
+            await client.close()
+
+        assert [result.content for result in response.results] == [
+            "Rotate the signing key every quarter."
+        ]
 
     @pytest.mark.asyncio
     async def test_source_not_found(self, mock_session, mock_auth_context):

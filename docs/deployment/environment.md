@@ -536,7 +536,9 @@ are converted. After that, search by meaning returns more with every pass and is
 job is.
 
 `/api/rag/search` and `/api/rag/code-examples` search only by meaning. They miss every chunk that
-has not been converted yet. `/api/rag/hybrid-search` still finds those by their words.
+has not been converted yet. `/api/rag/hybrid-search` still finds those by their words. When the
+embedding provider gives no answer, the first two return `503` and hybrid search uses the words
+alone.
 
 If the provider refuses a text, Sibyl does not send it again until the text or the model changes, an
 import touches it, or you run `sibyld db reembed`. The status counts these as refused by the
