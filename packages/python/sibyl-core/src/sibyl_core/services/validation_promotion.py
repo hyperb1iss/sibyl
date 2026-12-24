@@ -246,9 +246,10 @@ class ValidatedPromotion:
             + "LET $org=$organization_id;"
             + _SNAPSHOT
             + "IF $snapshot_digest!=$validation_snapshot { THROW 'publication_source_observation_changed'; };",
-            # Callers embed this guard in a block, where SurrealDB 4 refuses
-            # LET $parent, so the snapshot reads it as a query variable.
-            {"parent": self.candidate_id, "validation_snapshot": current.snapshot_sha256},
+            {
+                "validated_parent": self.candidate_id,
+                "validation_snapshot": current.snapshot_sha256,
+            },
         )
 
 

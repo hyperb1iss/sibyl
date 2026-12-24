@@ -60,8 +60,8 @@ if TYPE_CHECKING:
 # same selection closes the final write race without persisting source bodies.
 _SNAPSHOT = """
 LET $validation_ledger = (SELECT * FROM eval_consolidations WHERE organization_id = $org
-    AND candidate_id = $parent LIMIT 1)[0];
-LET $ids = array::distinct(array::concat([$parent], ($validation_ledger.admission_bindings ?? []).map(|$b| $b.capture_id)));
+    AND candidate_id = $validated_parent LIMIT 1)[0];
+LET $ids = array::distinct(array::concat([$validated_parent], ($validation_ledger.admission_bindings ?? []).map(|$b| $b.capture_id)));
 LET $captures = (SELECT * FROM raw_captures WHERE organization_id = $org AND uuid IN $ids ORDER BY uuid);
 LET $states = (SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id = $org AND source_kind = 'raw_capture'
     AND source_id IN $ids ORDER BY source_id);
@@ -94,7 +94,7 @@ async def prepare_stored_procedure_validation(
     rows = await execute_query(
         "RETURN {" + _SNAPSHOT + "RETURN {snapshot: $snapshot, token: $snapshot_digest}; };",
         org=org,
-        parent=parent,
+        validated_parent=parent,
     )
     if len(rows) != 1:
         raise ValidationExecutionUnavailable("Parent snapshot unavailable")
@@ -394,7 +394,7 @@ async def _validate_prepared_procedure(
         + "IF $snapshot_digest != $expected { THROW 'Validation sources changed before dispatch'; };"
         + "LET $source_states_to_fence=$states;"
         + SOURCE_STATE_WRITE_WITNESS,
-        guard_params={"parent": parent_id, "expected": original.snapshot_sha256},
+        guard_params={"validated_parent": parent_id, "expected": original.snapshot_sha256},
     )
     from sibyl_core.services.validation_stages import run_validation_stage
 
