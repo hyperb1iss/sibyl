@@ -12,9 +12,11 @@ from sibyl.jobs import entities as jobs
 from sibyl.mcp_tools.context import McpContext
 from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
+from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import memory_embedding
+from sibyl_core.services import content_client, memory_embedding
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from tests.test_routes_entities_unfinished import (
@@ -47,6 +49,11 @@ async def graph(monkeypatch):
     org = "edited-" + uuid4().hex
     provider = offline_provider()
     client = SurrealGraphClient(group_id=org, url="memory://")
+    # A row's text is embedded once the content store says that readers are served it.
+    content = SurrealContentClient(url="memory://")
+    monkeypatch.setattr(
+        content_client, "get_shared_surreal_content_client", AsyncMock(return_value=content)
+    )
     runtime = SimpleNamespace(
         client=client,
         entity_manager=EntityManager(client, group_id=org, embedding_provider=provider),
@@ -60,12 +67,14 @@ async def graph(monkeypatch):
     monkeypatch.setattr("sibyl.locks.entity_lock", unlocked)
     try:
         await prepare_graph_schema(client)
+        await bootstrap_content_schema(content)
         yield SimpleNamespace(
             org=org,
             manager=runtime.entity_manager,
             enqueue=queue.enqueue_entity_embedding_backfill,
         )
     finally:
+        await content.close()
         await client.close()
 
 

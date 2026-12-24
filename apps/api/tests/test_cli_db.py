@@ -159,7 +159,7 @@ def test_reembed_missing_dry_run_counts_only_missing_vectors(planes) -> None:
     assert "org-a: graph 5,000 rows without a vector would get one" in output
     assert "org-a: graph 198 more are not shown to readers" in output
     assert "org-b: documents 12 rows without a vector would get one" in output
-    assert "sibyl crawl --no-embed` stored without a vector are included" in output
+    assert "sibyl crawl ingest --no-embed` stored without a vector are included" in output
     assert "graph 10,000, documents 24; nothing changed" in output
     assert planes.calls == [
         (command, organization, True)
