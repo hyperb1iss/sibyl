@@ -14,7 +14,7 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import graph_write_authority as authority
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
-from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, project_activity
 
 
 @pytest_asyncio.fixture
@@ -207,3 +207,28 @@ async def test_authorized_rewrite_lands_beside_a_write_that_edits_nothing(
     [after] = await graph.execute_query("SELECT * FROM entity;")
     for kept in ("retrieval_count", "total_tasks", "probe_rehearsal"):
         assert (after["attributes"].get(kept) or 0) == (written[0]["attributes"].get(kept) or 0)
+
+
+@pytest.mark.asyncio
+async def test_authorized_rewrite_folds_a_legacy_snapshot_under_what_landed(
+    native_authority, monkeypatch
+):
+    graph, manager, org = native_authority
+    await manager.create_direct(entity(org), generate_embedding=False)
+    await graph.execute_query(
+        "UPDATE entity SET attributes.metadata=$snapshot;",
+        snapshot=json.dumps({"custom": "legacy", "total_tasks": 1}),
+    )
+    execute = authority.execute_graph_transaction
+
+    async def activity_after_read(client, query, **params):
+        result = await execute(client, query, **params)
+        if "RETURN {rows:" in query:
+            await project_activity(graph, "same-title")
+        return result
+
+    monkeypatch.setattr(authority, "execute_graph_transaction", activity_after_read)
+    await manager.create_direct_authorized(entity(org), principal_id="alice", project_id="project")
+    [row] = await graph.execute_query("SELECT * FROM entity;")
+    assert (row["attributes"]["custom"], row["attributes"]["total_tasks"]) == ("legacy", 3)
+    assert row["attributes"].get("metadata") is None

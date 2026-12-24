@@ -52,6 +52,7 @@ from sibyl_core.services.bookkeeping import (
 )
 from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
+from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.memory_pipeline.observations import SourceObservation
@@ -1103,6 +1104,25 @@ def _observed_source(source: RawMemory) -> dict[str, object]:
     }
 
 
+def _kept_by_a_save(
+    memory: RawMemory, existing: RawMemory | None, *, fenced: bool
+) -> frozenset[str]:
+    """What a save leaves as the row has it, since its own copy may be older.
+
+    Usage alone counts recalls. A vector stays while the text it describes
+    does, which only a save that names its revision can know.
+    """
+    if (
+        fenced
+        and existing is not None
+        and models.raw_memory_recallable(memory)
+        and models.raw_memory_recallable(existing)
+        and _raw_memory_embedding_surface(memory) == _raw_memory_embedding_surface(existing)
+    ):
+        return CAPTURE_BOOKKEEPING
+    return USAGE_STAMP_FIELDS
+
+
 async def save_raw_memory(
     memory: RawMemory,
     *,
@@ -1149,9 +1169,10 @@ async def save_raw_memory(
             existing_record is None or existing_record.get("memory_scope") != "shared"
         ):
             raise ValueError("shared memory scope is retired; use a verified team scope")
+        existing = models.raw_memory_from_record(existing_record) if existing_record else None
         memory = await _raw_memory_prepared_for_save(
             memory,
-            existing=models.raw_memory_from_record(existing_record) if existing_record else None,
+            existing=existing,
             embedding_provider=embedding_provider,
         )
         if existing_record is None:
@@ -1167,13 +1188,14 @@ async def save_raw_memory(
             )
         else:
             memory = _with_projection_stamp(memory, existing_record)
-            update_record = models.raw_memory_record(memory)
+            kept = _kept_by_a_save(memory, existing, fenced=expected_revision is not None)
+            update_record = without_bookkeeping(models.raw_memory_record(memory), kept)
             update_record.pop("revision", None)
             # The save merges into the stored metadata, so a key the caller only
             # left out would stay; an explicit none is what removes it.
             update_record["metadata"] = {
                 **dict.fromkeys(cleared_metadata_keys),
-                **models.coerce_dict(update_record["metadata"]),
+                **without_bookkeeping(models.coerce_dict(update_record["metadata"]), kept),
             }
             supersession = None
             if superseded_by_memory_id is not None:

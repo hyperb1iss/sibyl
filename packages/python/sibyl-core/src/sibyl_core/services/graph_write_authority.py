@@ -69,6 +69,7 @@ async def replace_authorized_entity(
     if not isinstance(fingerprint, str) or len(previous) > 1:
         raise EntityExistsError("Entity identity already exists with ambiguous ownership")
     record = _entity_record(entity, group_id=group_id)
+    preserved: dict[str, object] = {}
     if previous:
         row = previous[0]
         if not isinstance(row, dict) or row.get("group_id") != group_id:
@@ -84,15 +85,11 @@ async def replace_authorized_entity(
             raise EntityExistsError("Entity identity already exists with invalid metadata")
         snapshot = _parsed_metadata_snapshot(attributes.get("metadata"))
         if snapshot is not None:
-            preserved = {
-                key: value
-                for key, value in _snapshot_without_owned_keys(snapshot).items()
-                if key not in attributes
-            }
+            preserved = _snapshot_without_owned_keys(snapshot)
             incoming_attributes = record["attributes"]
             if not isinstance(incoming_attributes, dict):
                 raise RuntimeError("Protected entity write generated invalid metadata")
-            record["attributes"] = {**preserved, **incoming_attributes, "metadata": None}
+            record["attributes"] = {**incoming_attributes, "metadata": None}
     upsert = (
         render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
         .strip()
@@ -113,7 +110,13 @@ async def replace_authorized_entity(
             };
             """
             + guard
-            + "LET $written = ("
+            + """
+            -- Under the stored keys: activity may have written one since the read.
+            IF $preserved != {} {
+                UPDATE $existing.id SET attributes = object::from_entries(array::concat(
+                    object::entries($preserved), object::entries(attributes ?? {})));
+            };
+            LET $written = ("""
             + upsert
             + """);
             RETURN {row: $written[0]};
@@ -124,6 +127,7 @@ async def replace_authorized_entity(
             uuid=entity.id,
             fingerprint=fingerprint,
             rows=rows,
+            preserved=preserved,
             **params,
         )
 

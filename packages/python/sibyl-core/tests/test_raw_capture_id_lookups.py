@@ -22,6 +22,7 @@ import pytest
 
 from sibyl_core.backends.surreal.content_schema import (
     CONTENT_SCHEMA_CURRENT_VERSION,
+    EMBEDDING_DIM,
     RAW_CAPTURE_UUID_INDEX_REBUILD,
     _content_schema_migrations,
 )
@@ -39,7 +40,11 @@ from sibyl_core.services.content_raw_persistence import (
 )
 from sibyl_core.services.memory_derivations import unavailable_raw_derivation_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
-from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES
+from tests.bookkeeping_writes import (
+    CAPTURE_BOOKKEEPING_WRITES,
+    capture_vector,
+    recall_capture,
+)
 from tests.test_reflection_identity import content_store as content_store
 
 ORG = "org-a"
@@ -462,3 +467,60 @@ async def test_save_refuses_an_observed_source_that_was_edited(content_store) ->
             expected_revision=draft.revision,
             source_observations=[source],
         )
+
+
+@pytest.mark.parametrize("moment", ["before the save", "after its read"])
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_save_leaves_what_landed_on_its_own_row(
+    content_store, monkeypatch, write, moment
+) -> None:
+    before = await _remember(ORG, "draft")
+    read = content_client.select_one
+
+    async def land() -> None:
+        async with content_client.surreal_content_client() as client:
+            await write(client, ORG, before.id)
+
+    async def land_after_the_read(*args: Any, **kwargs: Any) -> Any:
+        row = await read(*args, **kwargs)
+        monkeypatch.setattr(content_client, "select_one", read)
+        await land()
+        return row
+
+    if moment == "before the save":
+        await land()
+    else:
+        monkeypatch.setattr(content_client, "select_one", land_after_the_read)
+    await save_raw_memory(
+        replace(
+            before,
+            retrieval_count=1,
+            embedding=[0.25] * EMBEDDING_DIM,
+            metadata={**before.metadata, "note": "kept", "embedding_metadata": {"model": "older"}},
+        ),
+        embedding_provider=None,
+        expected_revision=before.revision,
+        source_observations=[before],
+    )
+    async with content_client.surreal_content_client() as client:
+        [row] = await client.execute_query(
+            "SELECT * FROM raw_captures WHERE uuid=$id;", id=before.id
+        )
+    assert (row["revision"], row["metadata"]["note"]) == (before.revision + 1, "kept")
+    if write is recall_capture:
+        assert row["retrieval_count"] == row["metadata"]["retrieval_count"] == 3
+    else:
+        assert row["embedding"][0] == 0.5
+        assert row["metadata"]["embedding_metadata"] == {"model": "arrived"}
+
+
+async def test_a_save_with_new_text_drops_the_vector_of_the_old(content_store) -> None:
+    before = await _remember(ORG, "draft")
+    async with content_client.surreal_content_client() as client:
+        await capture_vector(client, ORG, before.id)
+    saved = await save_raw_memory(
+        replace(before, raw_content="other words"),
+        embedding_provider=None,
+        expected_revision=before.revision,
+    )
+    assert saved.embedding is None

@@ -1378,6 +1378,14 @@ async def _publish_operational_inventory(
                 ):
                     raise SourceUnavailableError()
                 desired_attributes[key] = sorted(set(retained).union(expected_ids))
+        same_vector = (
+            old is not None
+            and isinstance(old_attributes, dict)
+            and record.get("name_embedding") is not None
+            and old.get("name_embedding") == record.get("name_embedding")
+            and old_attributes.get("embedding_metadata")
+            == desired_attributes.get("embedding_metadata")
+        )
         replay = (
             association is not None
             and association.get("active") is True
@@ -1388,15 +1396,7 @@ async def _publish_operational_inventory(
             and previous is not None
             and previous.same_evidence(source.observation)
             and isinstance(old_attributes, dict)
-            and (
-                record.get("name_embedding") is None
-                or (
-                    old is not None
-                    and old.get("name_embedding") == record.get("name_embedding")
-                    and old_attributes.get("embedding_metadata")
-                    == desired_attributes.get("embedding_metadata")
-                )
-            )
+            and (record.get("name_embedding") is None or same_vector)
             and all(
                 old_attributes.get(key) == desired_attributes.get(key)
                 for key in ("operational_schema_version", "operational_content_hash")
@@ -1408,6 +1408,7 @@ async def _publish_operational_inventory(
                 "record": {**record, "derivation_required": True},
                 "association": desired,
                 "replay": replay,
+                "keeps_vector": same_vector,
                 "adopting": old is not None and association is None,
             }
         )
@@ -1447,6 +1448,12 @@ async def _publish_operational_inventory(
         + upsert
         + """);
                 UPDATE $written.id SET derivation_required=true WHERE group_id=$org;
+                -- The fingerprint lets a newer vector land, and it stays.
+                IF $entry.keeps_vector {
+                    LET $stored = $targets[WHERE uuid=$entry.uuid][0];
+                    UPDATE $written.id SET name_embedding=$stored.name_embedding,
+                        attributes.embedding_metadata=$stored.attributes.embedding_metadata;
+                };
                 LET $association = $associations[WHERE target_id=$entry.uuid][0];
                 IF $association = NONE {
                     CREATE memory_derivations CONTENT $entry.association;
