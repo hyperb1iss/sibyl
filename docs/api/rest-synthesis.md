@@ -72,20 +72,21 @@ Use it to see which sections have sources before you ask for the document.
 }
 ```
 
-| Field                                                    | Type     | Default         | Description                                                                              |
-| -------------------------------------------------------- | -------- | --------------- | ---------------------------------------------------------------------------------------- |
-| `goal`                                                   | string   | Required        | What the document is about (1 to 1,000 characters)                                       |
-| `output_type`                                            | string   | `documentation` | Decides the outline when you give no sections. [Values](./mcp-synthesis.md#output-types) |
-| `audience`                                               | string   | -               | Printed at the top of the document (up to 500 characters)                                |
-| `required_sections`                                      | object[] | `[]`            | Your own outline, up to 12 sections. See below                                           |
-| `max_sections`                                           | integer  | 6               | 1 to 12                                                                                  |
-| `seed_query`                                             | string   | From the goal   | What to search for (up to 1,000 characters)                                              |
-| `project`                                                | string   | -               | Use only this project. Without it, every project you can access                          |
-| `domain`                                                 | string   | -               | Subject area (up to 200 characters)                                                      |
-| `entity_ids`, `decision_ids`, `task_ids`, `artifact_ids` | string[] | `[]`            | Sources to use whatever the search finds (up to 100 each)                                |
-| `include_neighborhoods`                                  | boolean  | true            | Also use what those IDs link to                                                          |
-| `depth`                                                  | string   | `standard`      | `brief`, `standard`, or `deep`. Recorded; does not change the result                     |
-| `constraints`                                            | string[] | `[]`            | Up to 50. Recorded; does not change the result                                           |
+| Field                                    | Type     | Default         | Description                                                                              |
+| ---------------------------------------- | -------- | --------------- | ---------------------------------------------------------------------------------------- |
+| `goal`                                   | string   | Required        | What the document is about (1 to 1,000 characters)                                       |
+| `output_type`                            | string   | `documentation` | Decides the outline when you give no sections. [Values](./mcp-synthesis.md#output-types) |
+| `audience`                               | string   | -               | Printed at the top of the document (up to 500 characters)                                |
+| `required_sections`                      | object[] | `[]`            | Your own outline, up to 12 sections. See below                                           |
+| `max_sections`                           | integer  | 6               | 1 to 12                                                                                  |
+| `seed_query`                             | string   | From the goal   | What to search for (up to 1,000 characters)                                              |
+| `project`                                | string   | -               | Use only this project. Without it, every project you can access                          |
+| `domain`                                 | string   | -               | Subject area (up to 200 characters)                                                      |
+| `artifact_ids`                           | string[] | `[]`            | Saved documents that the search may use. It skips all others (up to 100)                 |
+| `entity_ids`, `decision_ids`, `task_ids` | string[] | `[]`            | Up to 100 each. Recorded; does not change the result                                     |
+| `include_neighborhoods`                  | boolean  | true            | Recorded; does not change the result                                                     |
+| `depth`                                  | string   | `standard`      | `brief`, `standard`, or `deep`. Recorded; does not change the result                     |
+| `constraints`                            | string[] | `[]`            | Up to 50. Recorded; does not change the result                                           |
 
 Each section takes a `title` (up to 200 characters), and optionally a `prompt` (up to 2,000), which
 helps to find sources, and `required_source_ids` (up to 50), which reports a gap when the section

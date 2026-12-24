@@ -60,13 +60,13 @@ interface SynthesisPlanInput {
   seed_query?: string; // What to search for. Default is made from the goal
   project?: string; // Only this project. Default is every project you can access
   domain?: string; // Subject area
-  entity_ids?: string[]; // Sources to use whatever the search finds
-  decision_ids?: string[];
-  task_ids?: string[];
-  artifact_ids?: string[];
-  include_neighborhoods?: boolean; // Also use what those IDs link to (default true)
+  artifact_ids?: string[]; // Saved documents that the search may use. It skips all others
 
   // Recorded with the request. They do not change the result
+  entity_ids?: string[];
+  decision_ids?: string[];
+  task_ids?: string[];
+  include_neighborhoods?: boolean;
   depth?: "brief" | "standard" | "deep";
   constraints?: string[];
 }
