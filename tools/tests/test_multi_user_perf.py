@@ -3,10 +3,14 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
+from tools.perf import multi_user
 from tools.perf.multi_user import (
     DEFAULT_API_BASE_URL,
+    OPERATION_NAMES,
     PerfConfig,
+    PerfUser,
     RequestSample,
     build_report,
     check_thresholds,
@@ -71,8 +75,10 @@ def test_build_report_groups_samples_by_operation_and_user(tmp_path: Path) -> No
         config=config,
         samples=_samples(),
         auth_samples=[],
+        warmup_samples=[],
         duration_seconds=2.0,
         setup_duration_seconds=0.5,
+        warmup_duration_seconds=0.0,
     )
 
     assert report["summary"]["total_requests"] == TOTAL_REQUESTS
@@ -91,8 +97,10 @@ def test_threshold_check_reports_error_rate_and_latency_failures(tmp_path: Path)
         config=config,
         samples=_samples(),
         auth_samples=[],
+        warmup_samples=[],
         duration_seconds=1.0,
         setup_duration_seconds=0.1,
+        warmup_duration_seconds=0.0,
     )
 
     failures = check_thresholds(report, config)
@@ -109,14 +117,50 @@ def test_threshold_check_reports_error_rate_and_latency_failures(tmp_path: Path)
     assert strict_failures == ["p95 latency 355.0 ms exceeded threshold 100.0 ms"]
 
 
+@pytest.mark.asyncio
+async def test_failed_warmup_requests_fail_a_run_whose_measured_requests_all_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = replace(_config(tmp_path), users=1, warmup_iterations=1)
+    served = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal served
+        served += 1
+        if served <= len(OPERATION_NAMES):
+            return httpx.Response(500, text="cold start")
+        return httpx.Response(200, json={})
+
+    async def create_users(**_: object) -> tuple[list[PerfUser], list[RequestSample]]:
+        return [PerfUser(0, "perf@example.test", "token", None, None)], []
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(multi_user, "_create_users", create_users)
+    monkeypatch.setattr(
+        multi_user.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+
+    report = await multi_user.run_multi_user_performance(config)
+
+    assert report["summary"]["total_requests"] == len(OPERATION_NAMES)
+    assert report["summary"]["failed_requests"] == 0
+    assert report["warmup"]["failed_requests"] == len(OPERATION_NAMES)
+    assert {failure["error"] for failure in report["warmup"]["failures"]} == {"cold start"}
+    assert check_thresholds(report, config) == ["warm-up error rate 1.000 exceeded threshold 0.000"]
+
+
 def test_format_and_write_report_include_receipt(tmp_path: Path) -> None:
     config = _config(tmp_path, max_error_rate=ERROR_RATE)
     report = build_report(
         config=config,
         samples=_samples(),
         auth_samples=[],
+        warmup_samples=[],
         duration_seconds=1.0,
         setup_duration_seconds=0.1,
+        warmup_duration_seconds=0.0,
     )
 
     write_report(report, config.output_path)

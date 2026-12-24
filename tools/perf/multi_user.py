@@ -156,8 +156,10 @@ def build_report(
     config: PerfConfig,
     samples: Sequence[RequestSample],
     auth_samples: Sequence[RequestSample],
+    warmup_samples: Sequence[RequestSample],
     duration_seconds: float,
     setup_duration_seconds: float,
+    warmup_duration_seconds: float,
 ) -> JsonObject:
     return {
         "schema_version": "sibyl-multi-user-perf-v1",
@@ -178,6 +180,10 @@ def build_report(
         "operations": _group_samples(samples, duration_seconds, "operation"),
         "users": _group_samples(samples, duration_seconds, "user_index"),
         "auth": summarize_samples(auth_samples, setup_duration_seconds),
+        "warmup": {
+            **summarize_samples(warmup_samples, warmup_duration_seconds),
+            "failures": [asdict(sample) for sample in warmup_samples if not sample.ok],
+        },
         "samples": [asdict(sample) for sample in samples],
     }
 
@@ -188,7 +194,13 @@ def check_thresholds(report: JsonObject, config: PerfConfig) -> list[str]:
     latency = summary["latency_ms"]
     error_rate = float(summary["error_rate"])
     p95_ms = latency["p95"]
+    warmup_error_rate = float(report["warmup"]["error_rate"])
 
+    if warmup_error_rate > config.max_error_rate:
+        failures.append(
+            f"warm-up error rate {warmup_error_rate:.3f} "
+            f"exceeded threshold {config.max_error_rate:.3f}"
+        )
     if error_rate > config.max_error_rate:
         failures.append(
             f"error rate {error_rate:.3f} exceeded threshold {config.max_error_rate:.3f}"
@@ -209,6 +221,7 @@ def format_summary(report: JsonObject, output_path: Path) -> str:
         f"  output: {output_path}",
         f"  requests: {summary['total_requests']}",
         f"  error_rate: {summary['error_rate']:.3f}",
+        f"  warmup_errors: {report['warmup']['failed_requests']}",
         f"  throughput_rps: {summary['throughput_rps']:.2f}",
         f"  p50_ms: {_format_latency(latency['p50'])}",
         f"  p95_ms: {_format_latency(latency['p95'])}",
@@ -243,8 +256,10 @@ async def run_multi_user_performance(config: PerfConfig) -> JsonObject:
             )
             clients.append((user, client))
 
+        warmup_started = time.perf_counter()
+        warmup_samples: list[RequestSample] = []
         if config.warmup_iterations > 0:
-            await asyncio.gather(
+            warmup_groups = await asyncio.gather(
                 *(
                     _run_user_operations(
                         client=client,
@@ -255,6 +270,8 @@ async def run_multi_user_performance(config: PerfConfig) -> JsonObject:
                     for user, client in clients
                 )
             )
+            warmup_samples = [sample for group in warmup_groups for sample in group]
+        warmup_duration_seconds = time.perf_counter() - warmup_started
 
         started = time.perf_counter()
         user_samples = await asyncio.gather(
@@ -275,8 +292,10 @@ async def run_multi_user_performance(config: PerfConfig) -> JsonObject:
         config=config,
         samples=samples,
         auth_samples=auth_samples,
+        warmup_samples=warmup_samples,
         duration_seconds=duration_seconds,
         setup_duration_seconds=setup_duration_seconds,
+        warmup_duration_seconds=warmup_duration_seconds,
     )
 
 
