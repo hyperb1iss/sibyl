@@ -26,6 +26,7 @@ from sibyl.crawler.embedder import EmbeddingService
 from sibyl.crawler.graph_integration import (
     GraphIntegrationService,
     create_graph_integration_service,
+    guide_entity_id,
 )
 from sibyl.crawler.local import LocalFileCrawler
 from sibyl.crawler.service import CrawlerService
@@ -301,7 +302,7 @@ class IngestionPipeline:
                 description = description[:497] + "..."
 
             entity = Entity(
-                id=f"guidance:{document.id!s}",
+                id=guide_entity_id(document.id),
                 name=file_name,
                 entity_type=EntityType.GUIDE,
                 description=description,

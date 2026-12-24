@@ -1713,6 +1713,16 @@ async def list_source_documents(
     return sorted(documents, key=lambda doc: _sort_key(doc.crawled_at), reverse=True)
 
 
+async def list_source_document_ids(_session: object, *, source_id: UUID) -> list[UUID]:
+    async with surreal_content_client() as client:
+        rows = await _select_many(
+            client,
+            "SELECT uuid FROM crawled_documents WHERE source_id = $source_id;",
+            source_id=str(source_id),
+        )
+    return [UUID(str(row["uuid"])) for row in rows]
+
+
 async def get_link_graph_status_payload(
     _session: object,
     *,

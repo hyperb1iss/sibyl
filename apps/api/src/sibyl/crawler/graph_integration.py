@@ -29,6 +29,8 @@ from sibyl.persistence.content_runtime import get_content_read_session, save_doc
 from sibyl_core.ai.errors import LLMError
 from sibyl_core.ai.llm import Extractor, LLMSurface, llm_budget_context
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.projection import retire_entity_passages, should_project_passages
+from sibyl_core.services.content_client import value_batches
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -885,6 +887,35 @@ class GraphIntegrationService:
                 )
 
         return created
+
+
+def guide_entity_id(document_id: UUID) -> str:
+    """The guide that a file from a local folder has in the graph."""
+    return f"guidance:{document_id}"
+
+
+async def remove_documents_from_graph(organization_id: str, document_ids: Sequence[UUID]) -> int:
+    """Delete what a crawl put in the graph for these documents, with edges and passages.
+
+    That is the guide of a local file and the node that knowledge links to with
+    DOCUMENTED_IN. The knowledge found in a document stays.
+    """
+    runtime = await get_graph_runtime(organization_id)
+    entity_manager = runtime.entity_manager
+    guides = [guide_entity_id(document_id) for document_id in document_ids]
+    removed = 0
+    for batch in value_batches([*guides, *map(str, document_ids)]):
+        found = await entity_manager.get_many(batch, include_embeddings=False)
+        # Only a long text is cut into passages, and looking for them is slow.
+        for entity in filter(should_project_passages, found):
+            retirement = await retire_entity_passages(
+                entity_manager=entity_manager, source_id=entity.id
+            )
+            if not retirement.complete:
+                msg = f"Passages of {entity.id} could not be deleted"
+                raise RuntimeError(msg)
+        removed += len(await entity_manager.delete_many([entity.id for entity in found]))
+    return removed
 
 
 # =============================================================================

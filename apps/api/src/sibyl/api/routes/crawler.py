@@ -55,6 +55,7 @@ from sibyl.persistence.content_runtime import (
     list_crawl_sources_for_org,
     list_crawled_documents_for_org,
     list_document_chunks,
+    list_source_document_ids,
     list_source_documents_page,
     list_sources_for_graph_linking,
     list_unlinked_source_chunks,
@@ -278,11 +279,22 @@ async def delete_document(
     document_id: str,
     org: AuthOrganization = Depends(get_current_organization),
 ) -> dict[str, object]:
-    """Delete a crawled document and its chunks (org-scoped)."""
+    """Delete a crawled document, its chunks and its place in the graph (org-scoped)."""
+    from sibyl.crawler.graph_integration import remove_documents_from_graph
+
+    document_uuid = _row_id(document_id, "Document")
     async with get_content_read_session() as session:
+        document = await get_crawled_document_for_org(
+            session, document_id=document_uuid, organization_id=org.id
+        )
+        if document is None:
+            raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
+
+        # The graph goes first, so a delete that stops halfway can be repeated.
+        await remove_documents_from_graph(str(org.id), [document_uuid])
         deleted = await delete_crawled_document_record(
             session,
-            document_id=_row_id(document_id, "Document"),
+            document_id=document_uuid,
             organization_id=org.id,
         )
         if deleted is None:
@@ -510,11 +522,18 @@ async def delete_source(
     source_id: str,
     org: AuthOrganization = Depends(get_current_organization),
 ) -> dict[str, object]:
-    """Delete a crawl source and all its documents (org-scoped)."""
+    """Delete a crawl source with its documents and their place in the graph (org-scoped)."""
+    from sibyl.crawler.graph_integration import remove_documents_from_graph
+
     async with get_content_read_session() as session:
+        source = await _get_org_source(session, source_id, org)
+
+        # The graph goes first, so a delete that stops halfway can be repeated.
+        document_ids = await list_source_document_ids(session, source_id=source.id)
+        await remove_documents_from_graph(str(org.id), document_ids)
         source = await delete_crawl_source_record(
             session,
-            source_id=_row_id(source_id, "Source"),
+            source_id=source.id,
             organization_id=org.id,
         )
         if source is None:

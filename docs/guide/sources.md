@@ -98,8 +98,7 @@ sibyl crawl ingest <new-source-id>
 ::: danger `sibyl crawl delete` does not ask first
 
 It removes the source with all its pages, and there is no undo. For a
-[local folder](#local-folders), it leaves the `guide` entities behind. Find them with
-`sibyl entity list --type guide`, and delete them one by one.
+[local folder](#local-folders), its `guide` entities go too.
 
 :::
 
