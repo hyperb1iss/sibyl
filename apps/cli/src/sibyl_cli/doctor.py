@@ -162,23 +162,24 @@ def _load_config_context() -> tuple[list[DoctorCheck], DoctorContext | None]:
             )
         ], None
 
-    active_name = str(config.get("active_context") or "").strip()
+    selection = config_store.resolve_context_selection()
     contexts = config.get("contexts", {})
     checks: list[DoctorCheck] = [DoctorCheck("config", "pass", f"Config file is readable: {path}")]
 
-    if active_name:
-        ctx = config_store.get_context(active_name)
+    if selection:
+        name, source = selection
+        ctx = config_store.get_context(name)
         if ctx is None:
             checks.append(
                 DoctorCheck(
                     "context",
                     "fail",
-                    f"Active context '{active_name}' is missing.",
+                    f"Context '{name}' ({source}) is missing.",
                     "Run 'sibyl config context list' and 'sibyl config context use <name>'.",
                 )
             )
             return checks, None
-        checks.append(DoctorCheck("context", "pass", f"Active context: {active_name}"))
+        checks.append(DoctorCheck("context", "pass", f"Using context '{name}' ({source})."))
         return checks, DoctorContext(
             name=ctx.name,
             server_url=ctx.server_url,

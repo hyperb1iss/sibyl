@@ -1148,6 +1148,9 @@ def delete_context(name: str) -> bool:
     return update_config(mutation)
 
 
+ACTIVE_CONTEXT_SOURCE = "active context"
+
+
 class UnknownContextError(Exception):
     """An explicitly selected context does not exist.
 
@@ -1199,8 +1202,8 @@ def _override_source() -> str:
     return "--context"
 
 
-def resolve_context_name() -> str | None:
-    """Resolve the effective context name across all selection inputs.
+def resolve_context_selection() -> tuple[str, str] | None:
+    """Return the context commands here use, and which input chose it.
 
     Priority:
     1. ``--context`` flag / ``SIBYL_CONTEXT`` env (explicit, per-invocation)
@@ -1209,20 +1212,18 @@ def resolve_context_name() -> str | None:
 
     Returns None in legacy mode (no context configured or selected).
     """
-    from sibyl_cli.state import context_selection_ignored, get_context_override
+    from sibyl_cli.state import context_selection_ignored
 
-    if context_selection_ignored():
-        return get_active_context_name()
+    if not context_selection_ignored() and (selection := explicit_context_selection()):
+        return selection
+    active = get_active_context_name()
+    return (active, ACTIVE_CONTEXT_SOURCE) if active else None
 
-    override = get_context_override()
-    if override:
-        return override
 
-    pinned = resolve_context_from_cwd()
-    if pinned:
-        return pinned
-
-    return get_active_context_name()
+def resolve_context_name() -> str | None:
+    """Resolve the effective context name (see :func:`resolve_context_selection`)."""
+    selection = resolve_context_selection()
+    return selection[0] if selection else None
 
 
 def resolve_effective_context() -> Context | None:
