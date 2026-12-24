@@ -379,6 +379,33 @@ async def test_a_row_is_held_under_the_digest_it_was_read_with(
     assert "task" not in drawn(view(held))[0]
 
 
+async def test_a_row_saved_again_before_its_read_moves_to_its_new_place(
+    runtime, content_store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first refresh lists it as the oldest row and reads it as the newest."""
+    graph = await store_graph(runtime)
+    held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    stamp = "UPDATE entity SET updated_at = $at WHERE uuid = 'task';"
+    await graph.graph_write(stamp, at=datetime(2001, 1, 1, tzinfo=UTC))
+    execute = graph.client.execute_query
+    saved = False
+
+    async def saved_before_the_read(query: str, **params: Any) -> Any:
+        nonlocal saved
+        if "AS row_digest" in query and not saved:
+            saved = True
+            await execute(stamp, at=datetime(2040, 1, 1, tzinfo=UTC))
+        return await execute(query, **params)
+
+    monkeypatch.setattr(graph.client, "execute_query", saved_before_the_read)
+    for _ in range(2):
+        held = await refresh_proven_graph(graph.client, held)
+
+    assert saved
+    assert next(iter(held.digests.entities)) == "task"
+    assert await refresh_proven_graph(graph.client, held) is held
+
+
 async def test_a_row_gone_before_it_was_read_counts_as_new_later(runtime, content_store) -> None:
     rows, digests = await graph_proof._current_rows(
         runtime.client,

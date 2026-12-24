@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import replace
 from itertools import pairwise
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -146,6 +147,32 @@ async def test_a_superseded_graph_leaves_memory_with_its_views(fake_graph: dict)
     invalidation.invalidate_graph_caches(ORG)
 
     await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+
+    current = snapshots.GRAPH_PROOF_CACHE[ORG].graph
+    assert [graph for graph, _ in snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE.values()] == [current]
+
+
+async def test_a_view_that_outlived_its_graph_is_not_kept(
+    fake_graph: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One reader's view is still being drawn when another reader's refresh lands."""
+    client, drawing, release = object(), asyncio.Event(), asyncio.Event()
+    off_loop = snapshots.off_loop
+
+    async def held_up(*args: Any, **kwargs: Any) -> Any:
+        if not drawing.is_set():
+            drawing.set()
+            await release.wait()
+        return await off_loop(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots, "off_loop", held_up)
+    late = asyncio.create_task(snapshots._get_visible_graph_snapshot(client, ORG, **READER))
+    await drawing.wait()
+    fake_graph["moved"] += 1
+    invalidation.invalidate_graph_caches(ORG)
+    await snapshots._get_visible_graph_snapshot(client, ORG, **OTHER_READER)
+    release.set()
+    await late
 
     current = snapshots.GRAPH_PROOF_CACHE[ORG].graph
     assert [graph for graph, _ in snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE.values()] == [current]

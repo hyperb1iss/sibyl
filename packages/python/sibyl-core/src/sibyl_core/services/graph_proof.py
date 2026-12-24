@@ -458,6 +458,10 @@ async def refresh_proven_graph(client: Any, held: ProvenGraph) -> ProvenGraph:
     )
     if (
         digests == held.digests
+        # A row saved again after it was listed is held under its newer digest
+        # in its older place, so the order can move while no digest does.
+        and list(entity_digests) == list(held.digests.entities)
+        and list(relationship_digests) == list(held.digests.relationships)
         and refreshed.backed_entities == held.backed_entities
         and refreshed.backed_relationships == held.backed_relationships
         and refreshed.authorities == held.authorities
