@@ -43,6 +43,8 @@ export function ProjectSelector() {
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        // This press closed the menu, and is not for the page behind it.
+        event.preventDefault();
         setIsOpen(false);
       }
     }

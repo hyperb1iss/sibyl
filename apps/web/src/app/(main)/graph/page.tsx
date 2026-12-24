@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { GraphEntityDetails } from '@/components/graph/graph-entity-details';
 import {
   GRAPH_INSET,
@@ -36,6 +37,8 @@ import { useTheme } from '@/lib/theme';
 
 /** From this many letters a headline is set smaller, to stay on its line. */
 const LONG_HEADLINE = 18;
+const HEADLINE_ACTION =
+  'pointer-events-auto flex min-h-11 items-center font-semibold underline underline-offset-4 hover:text-sc-cyan';
 /** How much of the window's height the memory sheet takes on a phone. */
 const SHEET_SHARE = 0.56;
 /** A map that takes longer than this says so, and offers somewhere to go meanwhile. */
@@ -65,7 +68,7 @@ function useSlow(waiting: boolean): boolean {
 function GraphPageContent() {
   const { theme } = useTheme();
   const { openCaptureMemory } = useCaptureMemory();
-  const { selectedProjects } = useProjectContext();
+  const { selectedProjects, scopeReady } = useProjectContext();
   const isPhone = useMediaQuery('(max-width: 767px)');
   const isWide = useMediaQuery('(min-width: 1024px)');
   const still = useMediaQuery('(prefers-reduced-motion: reduce)');
@@ -74,20 +77,22 @@ function GraphPageContent() {
   const headline = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const legend = useRef<HTMLElement>(null);
+  const kindsButton = useRef<HTMLButtonElement>(null);
   const kindsId = useId();
   const [kindsOpen, setKindsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const graph = useGraphPage();
+  const graph = useGraphPage(selectedProjects);
   const { data, selectedId, select, setGrouping } = graph;
   const slow = useSlow(graph.isLoading);
 
-  // The map keeps clear of whatever the page lays over it right now.
+  // The map keeps clear of what the page lays over it for good. The kinds on a
+  // small screen, and news, come and go on top of it.
   const margin = useCallback(
     (open: boolean) => {
       const covered = (part: RefObject<HTMLElement | null>, side: 'offsetHeight' | 'offsetWidth') =>
         part.current?.[side] ?? 0;
       const top = covered(headline, 'offsetHeight') + (open ? 36 : 8);
-      const bottom = covered(controls, 'offsetHeight') + 24;
+      const bottom = covered(controls, 'offsetHeight') + 48;
       if (isPhone) {
         return {
           top,
@@ -119,17 +124,17 @@ function GraphPageContent() {
   // Picking a project at the top of the page flies to it.
   const [project] = selectedProjects;
   const only = selectedProjects.length === 1 ? project : null;
-  const flownTo = useRef(only);
-  const flyTo = useEffectEvent((id: string | null) => {
+  const settledOn = useRef<string | null | undefined>(undefined);
+  const visit = useEffectEvent((id: string | null) => {
+    hive?.visit(id);
     setGrouping('project');
-    // The map regroups first, when it was showing something else.
-    requestAnimationFrame(() => hive?.focus(id));
   });
   useEffect(() => {
-    if (flownTo.current === only) return;
-    flownTo.current = only;
-    flyTo(only);
-  }, [only]);
+    // The first choice comes with the page. The ones after it are made here.
+    if (!scopeReady || settledOn.current === only) return;
+    if (settledOn.current !== undefined) visit(only);
+    settledOn.current = only;
+  }, [scopeReady, only]);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === page.current);
@@ -139,15 +144,18 @@ function GraphPageContent() {
 
   const stepBack = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (kindsOpen) setKindsOpen(false);
-    else if (selectedId) select(null);
+    if (kindsOpen) {
+      setKindsOpen(false);
+      kindsButton.current?.focus();
+    } else if (selectedId) select(null);
     else if (view.replay) hive?.stopReplay();
     else hive?.focus(null);
   });
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => stepBack(event);
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    // On the window, so that an open menu or dialog hears it first.
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const onMapKey = (event: KeyboardEvent) => {
@@ -166,10 +174,12 @@ function GraphPageContent() {
       hive?.stopReplay();
       return;
     }
-    graph.clearSearch();
-    select(null);
-    // The map lets go of the search first.
-    requestAnimationFrame(() => hive?.replay());
+    // The map lets go of the search first: a new one would stop the replay.
+    flushSync(() => {
+      graph.clearSearch();
+      select(null);
+    });
+    hive?.replay();
   };
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -194,7 +204,8 @@ function GraphPageContent() {
         view,
         grouping: graph.grouping,
         shown: graph.shown,
-        term: graph.term,
+        term: graph.searched,
+        projects: selectedProjects,
         kinds: graph.picked,
         matches: graph.matches?.length ?? 0,
       })
@@ -210,6 +221,7 @@ function GraphPageContent() {
               : "the graph didn't load.",
         line: '',
       };
+  const isNarrowed = graph.searched !== '' || graph.picked.size > 0;
   const kinds = (
     <MapKinds
       kinds={graph.kinds}
@@ -239,24 +251,35 @@ function GraphPageContent() {
           className="-ml-4 w-fit max-w-full bg-sc-bg-dark px-4 pt-4 pb-3 md:max-w-[calc(100%-18rem)] md:pt-6"
         >
           <h1
-            className={`text-display truncate pb-1 tabular-nums ${words.headline.length > LONG_HEADLINE ? 'text-[clamp(1.625rem,3.4vw,3rem)]!' : 'max-sm:text-[2.375rem]!'}`}
+            className={`text-display line-clamp-2 pb-1 tabular-nums sm:line-clamp-1 ${words.headline.length > LONG_HEADLINE ? 'text-[clamp(1.625rem,3.4vw,3rem)]!' : 'max-sm:text-[2.375rem]!'}`}
           >
             {words.headline}
           </h1>
-          {words.line && (
-            <p
-              aria-live={view.replay ? 'off' : 'polite'}
-              className="truncate text-lg text-sc-fg-muted"
+          {words.line && <p className="truncate text-lg text-sc-fg-muted">{words.line}</p>}
+          {/* The headline changes with every move on the map, so it is said as well. */}
+          <p role="status" className="sr-only">
+            {view.replay ? '' : `${words.headline} ${words.line}`}
+          </p>
+          {hasMap && isNarrowed && (
+            <button type="button" onClick={graph.clearSearch} className={HEADLINE_ACTION}>
+              show everything
+            </button>
+          )}
+          {hasMap && !isNarrowed && !view.isWhole && !view.replay && !selectedId && (
+            <button
+              type="button"
+              onClick={() => hive?.focus(null)}
+              className={`${HEADLINE_ACTION} md:hidden`}
             >
-              {words.line}
-            </p>
+              whole map
+            </button>
           )}
         </div>
         {!hasMap && (
           <div className="pointer-events-auto max-w-[34em] text-lg">
             {graph.isLoading || failed ? (
               (slow || failed) && (
-                <p role="status" className="text-sc-fg-muted">
+                <p className="text-sc-fg-muted">
                   {failed
                     ? 'It needs WebGL, which is off or missing here. '
                     : "There's a lot to lay out. "}
@@ -300,10 +323,9 @@ function GraphPageContent() {
             </section>
           )}
           <div
-            ref={controls}
             className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-start gap-2 pb-4 *:pointer-events-auto md:pb-6 ${GRAPH_INSET} ${selectedId ? 'md:right-[min(26rem,36vw)] md:pr-4' : ''}`}
           >
-            {!view.replay && <MapNews data={data} onOpen={select} />}
+            {!view.replay && <MapNews data={data} hidden={graph.hidden} onOpen={select} />}
             {kindsOpen && !isWide && (
               <div
                 id={kindsId}
@@ -312,13 +334,13 @@ function GraphPageContent() {
                 {kinds}
               </div>
             )}
-            <div className="w-full">
+            <div ref={controls} className="w-full">
               <MapBar
                 grouping={graph.grouping}
                 onGroup={setGrouping}
                 replay={still ? null : { running: view.replay !== null, onToggle: toggleReplay }}
                 term={graph.term}
-                found={graph.term ? (graph.matches?.length ?? null) : null}
+                found={graph.searched ? (graph.matches?.length ?? null) : null}
                 onTerm={graph.setTerm}
                 onNext={graph.nextMatch}
                 onZoom={factor => hive?.zoomBy(factor)}
@@ -331,6 +353,7 @@ function GraphPageContent() {
                   picked: graph.picked.size,
                   onToggle: () => setKindsOpen(open => !open),
                   id: kindsId,
+                  button: kindsButton,
                 }}
               />
             </div>

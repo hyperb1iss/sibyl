@@ -7,7 +7,7 @@ import type { Light } from './hive/hive-colors';
 import { type Grouping, hiveFrom } from './hive/hive-data';
 
 /** Kinds pulled out of other memories. There are thousands, and they drown out the rest. */
-const EXTRA_KINDS: readonly string[] = ['topic', 'concept'];
+const EXTRA: ReadonlySet<string> = new Set(['topic', 'concept']);
 const NONE: ReadonlySet<string> = new Set();
 
 /** Mirrors the open memory in the address, so the view can be linked and reloaded. */
@@ -19,15 +19,18 @@ function writeSelection(id: string | null) {
   window.history.replaceState(null, '', url);
 }
 
-/** What is on the map, what is picked, and how it is arranged. */
-export function useGraphPage() {
+/**
+ * What is on the map, what is picked, and how it is arranged. The map always
+ * holds every project; several of them picked together are lit up in it.
+ */
+export function useGraphPage(projects: string[]) {
   const requestedId = useSearchParams().get('selected');
   const query = useGraphMap();
   const [selectedId, setSelectedId] = useState(requestedId);
   const [grouping, setGrouping] = useState<Grouping>('project');
   const [light, setLight] = useState<Light>('newest');
   const [term, setTerm] = useState('');
-  const [picked, setPicked] = useState(NONE);
+  const [pickedKinds, setPicked] = useState(NONE);
   const [withExtra, setWithExtra] = useState(false);
 
   const data = useMemo(() => (query.data ? hiveFrom(query.data) : null), [query.data]);
@@ -38,12 +41,14 @@ export function useGraphPage() {
     });
     return byKind;
   }, [data]);
-  const extraKinds = useMemo(() => {
-    const extra = EXTRA_KINDS.filter(kind => counts.has(kind));
-    // Where there is nothing else, that is the map.
-    return extra.length < counts.size ? extra : [];
-  }, [counts]);
-  const hidden = useMemo(() => (withExtra ? NONE : new Set(extraKinds)), [withExtra, extraKinds]);
+  const extraKinds = [...EXTRA].filter(kind => counts.has(kind));
+  // Where there is nothing else, that is the map.
+  const isOnlyExtra = extraKinds.length > 0 && extraKinds.length === counts.size;
+  const hidden = withExtra || isOnlyExtra ? NONE : EXTRA;
+  const picked = useMemo(
+    () => new Set([...pickedKinds].filter(kind => !hidden.has(kind))),
+    [pickedKinds, hidden]
+  );
   const kinds = useMemo(
     () =>
       [...counts]
@@ -54,19 +59,26 @@ export function useGraphPage() {
   );
   const shown = kinds.reduce((sum, { count }) => sum + count, 0);
 
-  const wanted = useDeferredValue(term.trim().toLowerCase());
+  const typed = term.trim();
+  const settled = useDeferredValue(typed);
+  // Typing may run ahead of the map when there is a lot on it. Clearing never waits.
+  const searched = typed && settled;
+  const wanted = searched.toLowerCase();
   const names = useMemo(() => data?.names.map(name => name.toLowerCase()) ?? [], [data]);
   const matches = useMemo(() => {
-    if (!data || (!wanted && picked.size === 0)) return null;
+    const isSeveral = projects.length > 1;
+    if (!data || (!wanted && picked.size === 0 && !isSeveral)) return null;
     const isOn = data.kinds.map(
       kind => !hidden.has(kind) && (picked.size === 0 || picked.has(kind))
     );
+    const isIn = data.projects.map(({ id }) => !isSeveral || projects.includes(id));
     const found: number[] = [];
     names.forEach((name, index) => {
-      if (isOn[data.kind[index]] && name.includes(wanted)) found.push(index);
+      if (isOn[data.kind[index]] && isIn[data.project[index]] && name.includes(wanted))
+        found.push(index);
     });
     return found;
-  }, [data, names, wanted, picked, hidden]);
+  }, [data, names, wanted, picked, hidden, projects]);
 
   const select = useCallback((id: string | null) => {
     setSelectedId(id);
@@ -117,6 +129,7 @@ export function useGraphPage() {
     setLight,
     term,
     setTerm,
+    searched,
     picked,
     setPicked,
     clearSearch,
@@ -126,12 +139,22 @@ export function useGraphPage() {
     hidden,
     shown,
     extra:
-      extraKinds.length > 0
+      extraKinds.length > 0 && !isOnlyExtra
         ? {
             kinds: extraKinds,
             count: extraKinds.reduce((sum, kind) => sum + (counts.get(kind) ?? 0), 0),
             shown: withExtra,
-            onToggle: () => setWithExtra(on => !on),
+            onToggle: () => {
+              // An open topic would bring them all straight back.
+              if (
+                withExtra &&
+                data &&
+                selectedAt >= 0 &&
+                EXTRA.has(data.kinds[data.kind[selectedAt]])
+              )
+                select(null);
+              setWithExtra(!withExtra);
+            },
           }
         : null,
   };

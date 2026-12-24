@@ -15,6 +15,8 @@ const after = hiveFrom(
   ])
 );
 
+const hidden = new Set(['topic']);
+
 describe('MapNews', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -23,10 +25,10 @@ describe('MapNews', () => {
 
   it('says who saved the newest arrival, opens it, and steps aside', async () => {
     const onOpen = vi.fn();
-    const { rerender, user } = render(<MapNews data={before} onOpen={onOpen} />);
+    const { rerender, user } = render(<MapNews data={before} hidden={hidden} onOpen={onOpen} />);
     expect(screen.queryByRole('button')).toBeNull();
 
-    rerender(<MapNews data={after} onOpen={onOpen} />);
+    rerender(<MapNews data={after} hidden={hidden} onOpen={onOpen} />);
     const news = screen.getByRole('button', { name: /Lin saved an idea in Orders/ });
     await user.click(news);
     expect(onOpen).toHaveBeenCalledWith('id:choice');
@@ -35,9 +37,20 @@ describe('MapNews', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('speaks of the memory, not of a topic pulled out of it that is not on the map', () => {
+    const things = [
+      ...known,
+      { name: 'choice', kind: 'idea', project: 'Orders', person: 'Lin', day: 2 },
+      { name: 'refunds', kind: 'topic', project: 'Orders', day: 3 },
+    ];
+    const { rerender } = render(<MapNews data={before} hidden={hidden} onOpen={vi.fn()} />);
+    rerender(<MapNews data={hiveFrom(mapOf(things))} hidden={hidden} onOpen={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveTextContent('Lin saved an idea in Orders');
+  });
+
   it('has nothing to say when something only went away', () => {
-    const { rerender } = render(<MapNews data={after} onOpen={vi.fn()} />);
-    rerender(<MapNews data={before} onOpen={vi.fn()} />);
+    const { rerender } = render(<MapNews data={after} hidden={hidden} onOpen={vi.fn()} />);
+    rerender(<MapNews data={before} hidden={hidden} onOpen={vi.fn()} />);
     expect(screen.queryByRole('button')).toBeNull();
   });
 });

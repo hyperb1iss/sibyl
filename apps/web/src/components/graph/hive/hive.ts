@@ -3,7 +3,7 @@ import { cellColors, type KindPaint, type Light, withDelays } from './hive-color
 import { type Grouping, type HiveData, type Neighbors, neighborsOf } from './hive-data';
 import { listen } from './hive-input';
 import { type Arrangement, arrange, type Territory } from './hive-layout';
-import { HiveMarks, isLanding, type Landing, PICKABLE, type Tie } from './hive-marks';
+import { HiveMarks, hasRunners, isLanding, type Landing, PICKABLE, type Tie } from './hive-marks';
 import { type OverlayColors, type Point, projector } from './hive-overlay';
 import { HiveRenderer, ICON_TILE, type Rgb } from './hive-renderer';
 import { countUpTo, momentAt, type Timeline, timelineOf } from './hive-time';
@@ -22,6 +22,8 @@ export interface HiveView {
   focused: { territory: Territory; ties: Territory[] } | null;
   /** The date a replay has reached and how much is on the map by then. */
   replay: { date: number; count: number } | null;
+  /** Whether the camera shows all of it, and not somewhere the reader went. */
+  isWhole: boolean;
 }
 
 export const NOTHING_IN_VIEW: HiveView = {
@@ -30,6 +32,7 @@ export const NOTHING_IN_VIEW: HiveView = {
   selected: null,
   focused: null,
   replay: null,
+  isWhole: true,
 };
 
 export interface HiveOptions {
@@ -56,6 +59,8 @@ const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low,
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 type Change = 'intro' | 'morph' | 'shade' | 'lit' | 'marks' | 'links' | 'camera';
+
+type Aim = 'whole' | 'focused' | 'selected';
 
 interface Tween {
   start: number;
@@ -105,6 +110,8 @@ export class Hive {
   private frame = 0;
   /** Whether the cells themselves have to be drawn again, not only the marks. */
   private moved = true;
+  /** What the camera was sent to, until the reader moves it by hand. */
+  private aim: Aim | null = 'whole';
   private flightPath: ReturnType<typeof flight> | null = null;
   private drift: Point | null = null;
 
@@ -187,6 +194,8 @@ export class Hive {
     const focusedId = this.focused === null ? null : known.now?.territories[this.focused]?.id;
     const selectedId = this.selected && known.data?.ids[this.selected.cell];
     const matchedIds = this.matches?.map(index => known.data?.ids[index] ?? '');
+    const pointer = this.hovered?.at ?? null;
+    this.hovered = null;
     this.data = data;
     this.places = new Map(data.ids.map((id, index) => [id, index]));
     this.neighbors = neighborsOf(data);
@@ -200,7 +209,8 @@ export class Hive {
     this.matches = matchedIds?.flatMap(id => this.places.get(id) ?? []) ?? null;
     if (!known.data || !known.now) {
       this.uploadAll(data, now);
-      this.camera = this.whole();
+      this.aim = 'whole';
+      this.camera = this.aimed() ?? this.camera;
       this.tween('intro', 1500);
       this.report();
       return;
@@ -220,16 +230,29 @@ export class Hive {
       const start = performance.now() + 250;
       this.landings = fresh.map((index, order) => ({ index, start: start + order * 180 }));
     }
-    this.report();
+    this.follow();
+    // While the camera moves, nothing stays under the pointer.
+    this.hover(this.flightPath ? null : pointer);
+  }
+
+  /** Keeps what the camera was sent to in view while the map changes around it. */
+  private follow() {
+    if (this.aim === 'focused' && this.focused === null) this.aim = 'whole';
+    const to = this.aimed();
+    if (!to) return;
+    const { camera } = this;
+    const aside = Math.hypot(to.x - camera.x, to.y - camera.y) * to.zoom;
+    const closer = Math.abs(Math.log(to.zoom / camera.zoom));
+    if (this.flightPath || aside > 4 || closer > 0.02) this.flyTo(to, 700);
   }
 
   setPaint(paint: HivePaint) {
     this.paint = paint;
+    this.wake();
     if (!this.data) return;
     this.kinds = this.data.kinds.map(paint.kind);
     this.colors = cellColors(this.data, this.kinds, this.light);
     this.renderer.upload({ color0: this.colors });
-    this.wake();
   }
 
   group(grouping: Grouping) {
@@ -242,7 +265,7 @@ export class Hive {
     if (hidden.size === this.hidden.size && [...hidden].every(kind => this.hidden.has(kind)))
       return;
     this.hidden = new Set(hidden);
-    this.rearrange();
+    this.rearrange(this.selected && (this.data?.ids[this.selected.cell] ?? null));
   }
 
   setLight(light: Light) {
@@ -270,7 +293,7 @@ export class Hive {
   private goOut() {
     this.focused = null;
     this.relight(null);
-    this.flyTo(this.whole());
+    this.aimAt('whole');
     this.report();
   }
 
@@ -283,7 +306,7 @@ export class Hive {
     this.relight(selected?.cell ?? null);
     if (selected) {
       this.tween('links', 900);
-      this.flyTo(this.around(selected));
+      this.aimAt('selected');
     } else if (this.matches) this.goOut();
     this.report();
   }
@@ -300,6 +323,12 @@ export class Hive {
     this.options.onPick(null);
   }
 
+  /** Goes to a project, whatever the map is grouped by, or back out to all of them. */
+  visit(project: string | null) {
+    this.group('project');
+    this.focus(project);
+  }
+
   /** Goes to a territory by its id, or back out to all of them. */
   focus(id: string | null) {
     const slot = this.now?.territories.findIndex(territory => territory.id === id) ?? -1;
@@ -310,8 +339,7 @@ export class Hive {
     this.focused = slot;
     this.letGo();
     this.relight(null);
-    const target = slot === null ? null : this.now?.territories[slot];
-    this.flyTo(target ? this.closeUp(target) : this.whole());
+    this.aimAt(slot === null ? 'whole' : 'focused');
     this.report();
   }
 
@@ -351,13 +379,31 @@ export class Hive {
       x: camera.x + (at.x - this.width / 2) * (1 / camera.zoom - 1 / zoom),
       y: camera.y + (at.y - this.height / 2) * (1 / camera.zoom - 1 / zoom),
     };
-    if (ms > 0) {
-      this.flyTo(next, ms);
-      return;
+    // The middle of a territory is hollow, and going into it would show nothing.
+    if (factor > 1 && !this.shows(next)) return;
+    this.aim = null;
+    if (ms > 0) this.flyTo(next, ms);
+    else {
+      this.halt();
+      this.camera = next;
+      this.wake();
     }
-    this.halt();
-    this.camera = next;
-    this.wake();
+    this.report();
+  }
+
+  /** Whether any cell is in the open part of the map from there. */
+  private shows({ x, y, zoom }: Camera): boolean {
+    const { now, width, height } = this;
+    if (!now) return false;
+    const { top, right, bottom, left } = this.options.margin(this.selected !== null);
+    const minX = x + (left - width / 2) / zoom;
+    const maxX = x + (width / 2 - right) / zoom;
+    const minY = y + (top - height / 2) / zoom;
+    const maxY = y + (height / 2 - bottom) / zoom;
+    return now.shown.some((shown, index) => {
+      const [atX, atY] = [now.x[index], now.y[index]];
+      return shown === 1 && atX > minX && atX < maxX && atY > minY && atY < maxY;
+    });
   }
 
   /** Grows the map again from the first thing that was saved. */
@@ -365,11 +411,10 @@ export class Hive {
     if (!this.now || this.replaying || this.timeline.order.length === 0) return;
     this.letGo();
     this.focused = null;
-    this.matches = null;
     this.hovered = null;
-    this.relight(null);
     this.replaying = { start: performance.now() };
-    this.flyTo(this.whole());
+    this.relight(null);
+    this.aimAt('whole');
     this.report();
   }
 
@@ -379,6 +424,7 @@ export class Hive {
     const { waiting } = this;
     this.waiting = null;
     if (waiting) this.setData(waiting);
+    if (this.matches) this.relight(null);
     this.report();
     this.wake();
   }
@@ -434,19 +480,22 @@ export class Hive {
     this.renderer.upload({ from, to: target, color0: this.colors, color1, state, show }, count);
   }
 
-  private rearrange() {
+  /** Moves every cell to where it now belongs, and keeps a memory open if asked to. */
+  private rearrange(open: string | null = null) {
     this.stopReplay();
     const { data, now: before, state } = this;
     if (!data || !before) return;
-    this.letGo();
     this.focused = null;
     this.now = this.arrangement(data);
+    const kept = this.selectionOf(open);
+    if (kept) this.selected = kept;
+    else this.letGo();
     this.uploadAll(data, this.now, {
       ...before,
       lit: Uint8Array.from(before.shown, (_, index) => state[index * 4 + 2]),
     });
     this.tween('morph', 1500);
-    this.flyTo(this.whole(), 1300);
+    this.aimAt(kept ? 'selected' : 'whole', 1300);
     this.report();
   }
 
@@ -469,7 +518,9 @@ export class Hive {
   }
 
   private lighting(): (index: number) => boolean {
-    const { selected, matches, focused, now } = this;
+    const { selected, focused, now } = this;
+    // A replay grows all of it, whatever was looked for before.
+    const matches = this.replaying ? null : this.matches;
     if (selected) {
       const near = new Set([...selected.related, selected.cell]);
       return index => near.has(index);
@@ -544,6 +595,21 @@ export class Hive {
     return viewOf(box, this.width, this.height, this.options.margin(true), 34);
   }
 
+  private aimAt(aim: Aim, ms?: number) {
+    this.aim = aim;
+    const to = this.aimed();
+    if (to) this.flyTo(to, ms);
+  }
+
+  /** Where the camera has to be for what it is aimed at. */
+  private aimed(): Camera | null {
+    const { aim, now, selected, focused } = this;
+    if (!now || !aim) return null;
+    if (aim === 'whole') return this.whole();
+    if (aim === 'selected') return selected && this.around(selected);
+    return focused === null ? null : this.closeUp(now.territories[focused]);
+  }
+
   private flyTo(to: Camera, ms?: number) {
     this.drift = null;
     // Whatever was under the pointer is moving away from it.
@@ -567,6 +633,7 @@ export class Hive {
     this.overlay.style.cursor = 'grabbing';
     const { x, y, zoom } = this.camera;
     this.camera = { zoom, x: x - by.x / zoom, y: y - by.y / zoom };
+    this.aim = null;
     this.hovered = null;
     this.report();
     this.wake();
@@ -581,11 +648,15 @@ export class Hive {
       layer.width = Math.round(this.width * this.ratio);
       layer.height = Math.round(this.height * this.ratio);
     }
-    if (this.now && !this.selected && this.focused === null) {
+    const to = this.aimed();
+    if (to) {
       this.halt();
-      this.camera = this.whole();
+      this.camera = to;
     }
-    this.wake();
+    // A canvas that changes size is blank until it is drawn, so not a frame later.
+    cancelAnimationFrame(this.frame);
+    this.moved = true;
+    this.tick(performance.now());
   }
 
   // -------------------------------------------------------------------- time
@@ -638,8 +709,7 @@ export class Hive {
     this.landings = this.landings.filter(landing => isLanding(landing, time));
     if (this.tweens.size > 0 || this.replaying || this.drift || this.moved) this.wake();
     else if (this.landings.length > 0) this.wake(false);
-    else if (!this.options.still && (this.selected?.related.length || this.tied()))
-      this.wake(false);
+    else if (!this.options.still && (hasRunners(this.selected) || this.tied())) this.wake(false);
   }
 
   /** How far a replay is, from 0 to 1, or null when there is none. */
@@ -690,7 +760,7 @@ export class Hive {
         hovered: this.hovered,
         focused: this.focused,
         selected: this.selected,
-        matches: this.matches,
+        matches: reached === null ? this.matches : null,
         landings: this.landings,
         tied: this.tied(),
       },
@@ -791,11 +861,13 @@ export class Hive {
               ties: this.tiesOf(focused as number).map(tie => territories[tie.territory]),
             },
       replay: reached === null || !data ? null : momentAt(this.timeline, data.born, reached),
+      isWhole: this.aim === 'whole',
     };
     if (
       next.data === view.data &&
       next.selected === view.selected &&
       next.focused === view.focused &&
+      next.isWhole === view.isWhole &&
       next.hovered === null &&
       view.hovered === null &&
       next.replay === null &&

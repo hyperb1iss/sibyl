@@ -26,6 +26,7 @@ const say = (state: Partial<Parameters<typeof mapWords>[0]> = {}) => {
     grouping: 'project',
     shown: 15,
     term: '',
+    projects: [],
     kinds: new Set(),
     matches: 0,
     ...state,
@@ -47,6 +48,18 @@ describe('mapWords', () => {
     expect(say({ view: { ...NOTHING_IN_VIEW, data, focused } })).toEqual([
       'Orders.',
       'eight things, tied most to Billing and Search',
+    ]);
+  });
+
+  it('names the projects picked together, and says nothing of a single one', () => {
+    const projects = ['project:Orders', 'project:Billing'];
+    expect(say({ projects, matches: 11 })).toEqual(['eleven things.', 'in Orders and Billing']);
+    expect(say({ projects, matches: 11, kinds: new Set(['decision', 'task']) })[1]).toBe(
+      'decisions and tasks in Orders and Billing'
+    );
+    expect(say({ projects: ['project:Orders'] })).toEqual([
+      '15 things.',
+      'three projects, one hive',
     ]);
   });
 

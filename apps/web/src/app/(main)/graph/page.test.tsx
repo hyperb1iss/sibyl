@@ -10,6 +10,7 @@ const hooks = vi.hoisted(() => ({
   useHive: vi.fn(),
   openCaptureMemory: vi.fn(),
   selectedProjects: [] as string[],
+  scopeReady: true,
   selected: null as string | null,
 }));
 
@@ -20,7 +21,10 @@ vi.mock('@/lib/hooks', async original => ({
 }));
 vi.mock('@/lib/project-context', async original => ({
   ...(await original<typeof import('@/lib/project-context')>()),
-  useProjectContext: () => ({ selectedProjects: hooks.selectedProjects }),
+  useProjectContext: () => ({
+    selectedProjects: hooks.selectedProjects,
+    scopeReady: hooks.scopeReady,
+  }),
 }));
 vi.mock('next/navigation', async original => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -44,6 +48,7 @@ const map = mapOf([
 ]);
 const nothing = { data: undefined, isLoading: false, error: null, refetch: vi.fn() };
 const hive = {
+  visit: vi.fn(),
   focus: vi.fn(),
   replay: vi.fn(),
   stopReplay: vi.fn(),
@@ -65,13 +70,21 @@ describe('GraphPage', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
     hooks.selectedProjects = [];
+    hooks.scopeReady = true;
     hooks.selected = null;
     window.history.replaceState(null, '', '/graph');
     hooks.useGraphMap.mockReturnValue(nothing);
     hooks.useHive.mockReturnValue({
       hive,
       failed: false,
-      view: { data: hiveFrom(map), hovered: null, selected: null, focused: null, replay: null },
+      view: {
+        data: hiveFrom(map),
+        hovered: null,
+        selected: null,
+        focused: null,
+        replay: null,
+        isWhole: true,
+      },
     });
   });
   afterEach(() => vi.useRealTimers());
@@ -120,7 +133,14 @@ describe('GraphPage', () => {
     hooks.useHive.mockReturnValue({
       hive: null,
       failed: true,
-      view: { data: null, hovered: null, selected: null, focused: null, replay: null },
+      view: {
+        data: null,
+        hovered: null,
+        selected: null,
+        focused: null,
+        replay: null,
+        isWhole: true,
+      },
     });
     render(<GraphPage />);
     expect(headline()).toHaveTextContent("this browser can't draw the map.");
@@ -131,7 +151,7 @@ describe('GraphPage', () => {
     showMap();
     const { user } = render(<GraphPage />);
     expect(headline()).toHaveTextContent('three things.');
-    expect([...asked().hidden]).toEqual(['topic']);
+    expect(asked().hidden.has('topic')).toBe(true);
 
     await user.click(kinds().getByRole('button', { name: 'add 2 topics' }));
     expect(headline()).toHaveTextContent('five things.');
@@ -212,10 +232,97 @@ describe('GraphPage', () => {
     hooks.selectedProjects = ['project:Orders'];
     rerender(<GraphPage />);
     await act(() => vi.advanceTimersByTimeAsync(50));
-    expect(hive.focus).toHaveBeenLastCalledWith('project:Orders');
+    expect(hive.visit).toHaveBeenLastCalledWith('project:Orders');
     hooks.selectedProjects = [];
     rerender(<GraphPage />);
-    await act(() => vi.advanceTimersByTimeAsync(50));
-    expect(hive.focus).toHaveBeenLastCalledWith(null);
+    expect(hive.visit).toHaveBeenLastCalledWith(null);
+  });
+
+  it('stays where it is when the first project choice settles after the page', () => {
+    hooks.selected = 'id:Refund window';
+    hooks.scopeReady = false;
+    showMap();
+    const { rerender } = render(<GraphPage />);
+    hooks.scopeReady = true;
+    hooks.selectedProjects = ['project:Billing'];
+    rerender(<GraphPage />);
+    expect(hive.visit).not.toHaveBeenCalled();
+    expect(asked().selectedId).toBe('id:Refund window');
+  });
+
+  it('lights several projects picked together', () => {
+    showMap();
+    hooks.selectedProjects = ['project:Billing', 'project:Nowhere'];
+    render(<GraphPage />);
+    expect(lit()).toEqual(['Ship on friday']);
+    expect(headline()).toHaveTextContent('one thing.');
+  });
+
+  it('does not rearrange the map when the first topic turns up', () => {
+    showMap(mapOf([{ name: 'Refund window', kind: 'decision' }]));
+    const { rerender } = render(<GraphPage />);
+    const before = asked().hidden;
+    showMap();
+    rerender(<GraphPage />);
+    expect(asked().hidden).toBe(before);
+  });
+
+  it('lets go of a picked topic when topics leave the map', async () => {
+    showMap();
+    const { user } = render(<GraphPage />);
+    await user.click(kinds().getByRole('button', { name: 'add 2 topics' }));
+    await user.click(kinds().getByRole('button', { name: /^topic/ }));
+    expect(lit()).toEqual(['refunds', 'shipping']);
+    await user.click(kinds().getByRole('button', { name: 'leave topics out' }));
+    expect(lit()).toBeNull();
+    expect(headline()).toHaveTextContent('three things.');
+  });
+
+  it('shows everything again with one press', async () => {
+    showMap();
+    const { user } = render(<GraphPage />);
+    await user.click(kinds().getByRole('button', { name: /^task/ }));
+    await user.type(screen.getByLabelText('Find on the map'), 'ship');
+    await user.click(screen.getByRole('button', { name: 'show everything' }));
+    expect(lit()).toBeNull();
+    expect(screen.getByLabelText('Find on the map')).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'show everything' })).toBeNull();
+  });
+
+  it('says the headline too, and keeps quiet while a replay counts', () => {
+    showMap();
+    const { rerender } = render(<GraphPage />);
+    expect(screen.getByRole('status')).toHaveTextContent('three things. two projects, one hive');
+    const [{ value }] = hooks.useHive.mock.results;
+    hooks.useHive.mockReturnValue({
+      ...value,
+      view: { ...value.view, replay: { date: Date.UTC(2026, 2, 3), count: 2 } },
+    });
+    rerender(<GraphPage />);
+    expect(headline()).toHaveTextContent('two things.');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('leaves an Escape that closed something else alone', () => {
+    hooks.selected = 'id:Refund window';
+    showMap();
+    render(<GraphPage />);
+    const claim = (event: Event) => event.preventDefault();
+    document.addEventListener('keydown', claim);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    document.removeEventListener('keydown', claim);
+    expect(screen.getByRole('complementary')).toBeInTheDocument();
+  });
+
+  it('starts a replay only once the search is let go', async () => {
+    showMap();
+    const { user } = render(<GraphPage />);
+    await user.type(screen.getByLabelText('Find on the map'), 'ship');
+    let litThen: unknown = 'never started';
+    hive.replay.mockImplementationOnce(() => {
+      litThen = lit();
+    });
+    await user.click(screen.getByRole('button', { name: 'Replay from the first day' }));
+    expect(litThen).toBeNull();
   });
 });

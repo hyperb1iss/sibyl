@@ -16,9 +16,9 @@ import type { Rgb } from './hive-renderer';
 /** From this many pixels a cell is big enough to be picked on its own. */
 export const PICKABLE = 7;
 /** From this many pixels its title fits inside, at a size that can be read. */
-const TITLED = 76;
+const TITLED = 88;
 /** Nothing on the map is written smaller. */
-const SMALLEST = 13;
+const SMALLEST = 15;
 const LANDING_MS = 1800;
 const FALL_MS = 420;
 
@@ -75,6 +75,10 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 const pop = (t: number) => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
 const css = (color: Rgb) => `rgb(${color.map(part => Math.round(part * 255)).join(' ')})`;
+
+/** Sparks run along links while there are few enough to follow. */
+export const hasRunners = (selected: HiveScene['selected']) =>
+  selected !== null && selected.related.length > 0 && selected.related.length <= 60;
 
 export const isLanding = ({ start }: Landing, time: number) => time - start < LANDING_MS;
 
@@ -146,13 +150,13 @@ export class HiveMarks {
       const block = {
         left: x - wide / 2,
         right: x + wide / 2,
-        top: middle - 11,
-        bottom: middle + 11,
+        top: middle - 12,
+        bottom: middle + 12,
       };
       if (written.some(other => touches(block, other))) return;
       written.push(block);
       this.ctx.fillStyle = colors.page;
-      if (middle === y) this.ctx.fillRect(block.left, block.top, wide, 22);
+      if (middle === y) this.ctx.fillRect(block.left, block.top, wide, 24);
       this.letters.write(territory.name, x, middle, {
         size: SMALLEST,
         weight: 700,
@@ -271,7 +275,7 @@ export class HiveMarks {
       drawLink(ctx, from, at, reached, { color: colors.page, width: 7 });
       drawLink(ctx, from, at, reached, { color, width: 3 });
     }
-    if (!still && near.length <= 60) {
+    if (!still && hasRunners(scene.selected)) {
       near.forEach(({ at, reached }, order) => {
         if (reached === 1)
           this.fillCell(alongLink(from, at, (time / 1600 + order * 0.37) % 1), 5, colors.text);

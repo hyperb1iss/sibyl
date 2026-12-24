@@ -40,14 +40,16 @@ interface MapState {
   /** How many cells are on the map. */
   shown: number;
   term: string;
-  /** Kinds picked, and how many cells that and the search come to. */
+  /** The projects picked at the top of the page. */
+  projects: string[];
+  /** Kinds picked, and how many cells all of that comes to. */
   kinds: ReadonlySet<string>;
   matches: number;
 }
 
 /** What the page says first: always something true about what is on the map. */
 export function mapWords(state: MapState): MapWords {
-  const { data, view, grouping, shown, kinds, matches } = state;
+  const { data, view, grouping, shown, projects, kinds, matches } = state;
   if (view.replay) {
     return {
       headline: `${countOf(view.replay.count, 'thing')}.`,
@@ -65,11 +67,13 @@ export function mapWords(state: MapState): MapWords {
         }
       : { headline: `${found} called ${term}.`, line: '' };
   }
-  if (kinds.size > 0) {
-    return {
-      headline: `${found}.`,
-      line: kinds.size === 1 ? '' : listWords([...kinds].map(pluralKind)),
-    };
+  const places = data.projects.filter(({ id }) => projects.includes(id)).map(({ name }) => name);
+  if (kinds.size > 0 || projects.length > 1) {
+    const parts = [
+      kinds.size > 1 ? listWords([...kinds].map(pluralKind)) : '',
+      places.length > 1 ? `in ${listWords(places)}` : '',
+    ];
+    return { headline: `${found}.`, line: parts.filter(Boolean).join(' ') };
   }
   if (view.focused) {
     const { territory, ties } = view.focused;

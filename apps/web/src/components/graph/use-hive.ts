@@ -50,6 +50,7 @@ export function useHive(stage: RefObject<HTMLElement | null>, props: HiveProps) 
   useEffect(() => {
     let hive: Hive | null = null;
     let gone = false;
+    setFailed(false);
     document.fonts.ready
       .then(loadKindIcons)
       .then(icons => {

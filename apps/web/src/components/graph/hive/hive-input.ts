@@ -30,6 +30,8 @@ export function listen(surface: HTMLElement, gestures: HiveGestures): () => void
   surface.addEventListener(
     'pointerdown',
     event => {
+      // Other buttons, and control on a Mac, open the browser's own menu.
+      if (event.button !== 0 || event.ctrlKey) return;
       surface.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, local(event));
       if (pointers.size === 1) moved = 0;
@@ -42,6 +44,8 @@ export function listen(surface: HTMLElement, gestures: HiveGestures): () => void
     'pointermove',
     event => {
       const at = local(event);
+      // A release can go missing, for one when the browser opens a menu.
+      if (event.buttons === 0) pointers.delete(event.pointerId);
       const before = pointers.get(event.pointerId);
       if (!before) {
         gestures.hover(at);

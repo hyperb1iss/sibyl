@@ -249,14 +249,17 @@ export function pack(reaches: number[], aspect: number): Spot[] {
   return placed;
 }
 
-const WEEK = 7 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const WEEK = 7 * DAY;
+/** Counting days from 1970 starts on a Thursday, and weeks here start on Monday. */
+const FIRST_MONDAY = 4 * DAY;
 
 function groupsOf(data: HiveData, grouping: Grouping, shown: Uint8Array) {
   const keyOf = {
     project: (index: number) => data.project[index],
     kind: (index: number) => data.kind[index],
     person: (index: number) => data.person[index],
-    week: (index: number) => Math.floor(data.born[index] / WEEK),
+    week: (index: number) => Math.floor((data.born[index] - FIRST_MONDAY) / WEEK),
   }[grouping];
   const groups = new Map<number, number[]>();
   for (let index = 0; index < data.ids.length; index++) {
@@ -387,7 +390,7 @@ function placeWeeks(
       // Every other column sits half a cell lower, so rows stay level.
       place(index, q, -Math.floor(slot / width) - Math.floor(q / 2), territory);
     });
-    const day = new Date(key * WEEK).toISOString().slice(0, 10);
+    const day = new Date(key * WEEK + FIRST_MONDAY).toISOString().slice(0, 10);
     return {
       id: day,
       name: day,

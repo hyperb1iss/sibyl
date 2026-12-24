@@ -50,7 +50,7 @@ void main() {
   color = mix(color, u_flash, flash);
   v_color = mix(color, u_plateColor, u_plate);
   v_kind = floor(a_color0.a*255. + .5);
-  v_light = dot(v_color, vec3(.299, .587, .114));
+  v_light = dot(pow(v_color, vec3(2.2)), vec3(.2126, .7152, .0722));
   v_uv = a_corner;
 
   float size = u_size*show*grown;
@@ -75,7 +75,7 @@ void main() {
     if (at.x > 0. && at.x < 1. && at.y > 0. && at.y < 1.) {
       vec2 tile = vec2(mod(v_kind, 8.), floor(v_kind/8.));
       float mark = textureLod(u_icons, (tile + at)/8., u_iconDetail).a;
-      color = mix(color, v_light > .36 ? u_ink : u_paper, mark*u_icon);
+      color = mix(color, v_light > .17 ? u_ink : u_paper, mark*u_icon);
     }
   }
   outColor = vec4(color, 1.);
@@ -261,7 +261,7 @@ export class HiveRenderer {
     // Seams close far out, where they would only flicker.
     gl.uniform1f(at.u_plate, 0);
     gl.uniform1f(at.u_size, 1.16 - 0.26 * smooth(2.6, 7, zoom));
-    const titled = smooth(66, 82, zoom);
+    const titled = smooth(78, 94, zoom);
     gl.uniform1f(at.u_icon, smooth(11, 16, zoom));
     const iconSize = 0.55 - 0.29 * titled;
     gl.uniform1f(at.u_iconSize, iconSize);

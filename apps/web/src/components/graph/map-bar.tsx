@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import {
   Filter,
   Maximize2,
@@ -34,7 +34,13 @@ interface MapBarProps {
   /** A memory is open beside the map, and takes some of the room. */
   narrow: boolean;
   /** The kinds, where there is no room for them beside the map. */
-  kinds: { open: boolean; picked: number; onToggle: () => void; id: string };
+  kinds: {
+    open: boolean;
+    picked: number;
+    onToggle: () => void;
+    id: string;
+    button: Ref<HTMLButtonElement>;
+  };
 }
 
 function IconBlock({
@@ -113,7 +119,7 @@ export function MapBar(props: MapBarProps) {
           width={20}
           height={20}
           aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2"
+          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 sm:left-4"
         />
         <input
           type="text"
@@ -121,12 +127,12 @@ export function MapBar(props: MapBarProps) {
           placeholder="find"
           value={term}
           onChange={event => props.onTerm(event.target.value)}
-          className="min-h-12 w-full border-b-3 border-transparent bg-sc-bg-highlight pr-24 pl-12 text-lg focus:border-sc-cyan focus:outline-none"
+          className={`min-h-12 w-full border-b-3 border-transparent bg-sc-bg-highlight pl-10 text-lg focus:border-sc-cyan focus:outline-none sm:pl-12 ${term ? 'pr-12 sm:pr-24' : 'pr-3'}`}
         />
         {term && (
           <span className="absolute inset-y-0 right-0 flex items-center">
             {found !== null && (
-              <span aria-hidden="true" className="font-bold">
+              <span aria-hidden="true" className="font-bold max-sm:hidden">
                 {found.toLocaleString('en-US')}
               </span>
             )}
@@ -143,6 +149,7 @@ export function MapBar(props: MapBarProps) {
       </form>
 
       <button
+        ref={kinds.button}
         type="button"
         aria-expanded={kinds.open}
         aria-controls={kinds.id}
@@ -150,10 +157,10 @@ export function MapBar(props: MapBarProps) {
         className={`${BLOCK} px-4 lg:hidden`}
       >
         <Filter width={18} height={18} aria-hidden="true" />
-        kinds
+        <span className={kinds.picked > 0 ? 'max-sm:sr-only' : ''}>kinds</span>
         {kinds.picked > 0 && (
           <span className="min-w-7 bg-fill-magenta px-2 text-center font-extrabold text-fill-ink">
-            <span className="sr-only">picked: </span>
+            <span className="sr-only">, picked: </span>
             {kinds.picked}
           </span>
         )}

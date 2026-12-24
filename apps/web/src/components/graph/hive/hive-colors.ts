@@ -14,14 +14,17 @@ export interface KindPaint {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Flat steps, so that neighbors read as one block and not as noise. */
+/**
+ * Flat steps, so that neighbors read as one block and not as noise. Each is a
+ * brightness at which ink or paper clears 4.5:1 on every kind's color.
+ */
 function levelOf(data: HiveData, index: number, light: Light, latest: number): number {
   if (light === 'newest') {
     const days = (latest - data.born[index]) / DAY;
-    return days < 10 ? 1 : days < 35 ? 0.74 : days < 90 ? 0.46 : 0.2;
+    return days < 10 ? 1 : days < 35 ? 0.76 : days < 90 ? 0.56 : 0.2;
   }
   const times = data.recalled[index];
-  return times === 0 ? 0.08 : times < 3 ? 0.4 : times < 10 ? 0.72 : 1;
+  return times === 0 ? 0.1 : times < 3 ? 0.3 : times < 10 ? 0.76 : 1;
 }
 
 /** Four bytes per cell: its color, then its kind. */
@@ -53,6 +56,6 @@ export function withDelays(colors: Uint8Array, home: Int32Array): Uint8Array {
 
 /** Whether light text reads better on a cell than ink does. The shader draws the same line. */
 export function takesPaper(colors: Uint8Array, index: number): boolean {
-  const [red, green, blue] = colors.subarray(index * 4, index * 4 + 3);
-  return (0.299 * red + 0.587 * green + 0.114 * blue) / 255 <= 0.36;
+  const [red, green, blue] = [0, 1, 2].map(channel => (colors[index * 4 + channel] / 255) ** 2.2);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue <= 0.17;
 }

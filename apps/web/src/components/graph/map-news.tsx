@@ -7,26 +7,34 @@ import type { HiveData } from './hive/hive-data';
 
 const SHOWN_MS = 7000;
 
-/** The newest thing in `data` that `known` did not have. */
-export function arrivalIn(data: HiveData, known: HiveData): number | null {
+/** The newest thing on the map in `data` that `known` did not have. */
+function arrivalIn(data: HiveData, known: HiveData, hidden: ReadonlySet<string>): number | null {
   const ids = new Set(known.ids);
   let newest: number | null = null;
   data.ids.forEach((id, index) => {
-    if (!ids.has(id) && (newest === null || data.born[index] > data.born[newest])) newest = index;
+    if (ids.has(id) || hidden.has(data.kinds[data.kind[index]])) return;
+    if (newest === null || data.born[index] > data.born[newest]) newest = index;
   });
   return newest;
 }
 
+interface MapNewsProps {
+  data: HiveData;
+  /** Kinds the map leaves out, which land nowhere. */
+  hidden: ReadonlySet<string>;
+  onOpen: (id: string) => void;
+}
+
 /** Says who saved what, while it lands on the map. */
-export function MapNews({ data, onOpen }: { data: HiveData; onOpen: (id: string) => void }) {
+export function MapNews({ data, hidden, onOpen }: MapNewsProps) {
   const known = useRef(data);
   const [news, setNews] = useState<{ data: HiveData; index: number } | null>(null);
 
   useEffect(() => {
-    const index = known.current === data ? null : arrivalIn(data, known.current);
+    const index = known.current === data ? null : arrivalIn(data, known.current, hidden);
     known.current = data;
     if (index !== null) setNews({ data, index });
-  }, [data]);
+  }, [data, hidden]);
 
   useEffect(() => {
     if (!news) return;
