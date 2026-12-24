@@ -40,7 +40,8 @@ interface ManageInput {
 Two more things can go in `data`:
 
 - `idempotency_key`, up to 255 characters, for every action that changes something. Send the same
-  key when you retry, and the change happens once.
+  key when you retry, and the change happens once. A refused call is not kept, so after
+  `is locked by another writer`, retry with the same key.
 - `expected_revision`, for the actions that change a task (except `add_note`) and for
   `correct_memory`. If the record has changed since that revision, the call is refused. The epic
   actions ignore it.

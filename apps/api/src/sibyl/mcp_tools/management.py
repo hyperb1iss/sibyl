@@ -702,7 +702,9 @@ async def _manage_mcp_action(
         if policy_decision is not None:
             payload["policy_reason"] = policy_decision.reason
 
-    if idempotency_claim is not None:
+    # Only what was done is replayed. A refusal saved nothing, and the reason for
+    # it, such as another writer's lock, may be gone when the caller asks again.
+    if idempotency_claim is not None and payload["success"]:
         await complete_idempotency_record(
             idempotency_claim,
             response_status_code=200,

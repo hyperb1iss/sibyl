@@ -6,6 +6,7 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -24,9 +25,12 @@ from sibyl.api.routes import (
     tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
+from sibyl.locks import LockAcquisitionError
 from sibyl.mcp_tools.context import McpContext
+from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import _remember_mcp_memory
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
+from sibyl.services import work_item_workflow
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -414,3 +418,69 @@ async def test_a_saved_update_goes_on_when_its_claim_cannot_be_noted(
 
     assert saved.status_code == 200, saved.text
     assert "task_2" in await _targets(world, task.id)
+
+
+def _first_fails(
+    failure: Exception, then: Callable[..., Awaitable[object]]
+) -> Callable[..., Awaitable[object]]:
+    """``then``, except that the first call raises ``failure``."""
+    failures = [failure]
+
+    async def call(*args: object, **kwargs: object) -> object:
+        if failures:
+            raise failures.pop()
+        return await then(*args, **kwargs)
+
+    return call
+
+
+async def _managed(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, action: str, **data: object
+) -> list[dict[str, object]]:
+    """The answers to one keyed ``manage`` call on ``task_1``, sent three times."""
+    ctx = McpContext(org_id=world.id, user_id=world.ada, scopes=["mcp"])
+    monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=ctx))
+    keyed = {**data, "idempotency_key": uuid4().hex}
+    return [
+        await _manage_mcp_action(action=action, entity_id="task_1", data=keyed) for _ in range(3)
+    ]
+
+
+async def test_a_refusal_that_passes_is_not_what_a_retried_manage_call_gets(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _task(world, "task_1")
+    monkeypatch.setattr(
+        work_item_workflow,
+        "transition_work_item",
+        _first_fails(
+            LockAcquisitionError("task_1", world.id), work_item_workflow.transition_work_item
+        ),
+    )
+
+    locked, started, replayed = await _managed(world, monkeypatch, "start_task")
+
+    assert locked["success"] is False
+    assert "locked by another writer" in str(locked["message"])
+    assert (started["success"], started["message"]) == (True, "Task started")
+    assert replayed["data"]["mutation_receipt"]["replayed"] is True
+
+
+async def test_a_managed_note_that_breaks_off_is_finished_by_its_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _task(world, "task_1")
+    write_edge = RelationshipManager.create
+    monkeypatch.setattr(
+        RelationshipManager, "create", _first_fails(ConnectionClosedError(None, None), write_edge)
+    )
+
+    broken, added, replayed = await _managed(
+        world, monkeypatch, "add_note", content="The queue was full."
+    )
+
+    assert broken["success"] is False
+    assert added["success"] is True
+    [note] = await _stored(world, EntityType.NOTE)
+    assert note.id == added["entity_id"] == replayed["entity_id"]
+    assert "task_1" in await _targets(world, note.id)

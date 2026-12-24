@@ -18,11 +18,12 @@ Task and epic workflow actions are soft-deprecated in favor of the RESTful
 analysis actions have no REST equivalent and are not deprecated.
 """
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, cast, get_args
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import structlog
 
@@ -1064,6 +1065,15 @@ async def _update_task(
     )
 
 
+def _note_id(task_id: str, data: Mapping[str, Any]) -> str:
+    """A new note's ID; the same one each time a keyed request is sent again."""
+    key = data.get("idempotency_key")
+    if not key:
+        return f"note_{uuid4()}"
+    request = [data.get("user_id"), task_id, key, data.get("content")]
+    return f"note_{uuid5(NAMESPACE_OID, json.dumps(request, default=str))}"
+
+
 async def _add_note(
     entity_manager: Any,
     relationship_manager: Any,
@@ -1128,8 +1138,7 @@ async def _add_note(
     author_name = data.get("author_name", "")
 
     # Create note entity
-    note_id = f"note_{uuid4()}"
-    created_at = datetime.now(UTC)
+    note_id = _note_id(task_id, data)
 
     # A note carries free-text body and no memory scope, so without the
     # project its parent task is addressed by it would have neither audience
@@ -1145,12 +1154,12 @@ async def _add_note(
         content=content,
         author_type=author_type,
         author_name=author_name,
-        created_at=created_at,
+        created_at=datetime.now(UTC),
         metadata=note_metadata,
     )
 
-    # Create in graph
-    await entity_manager.create_direct(note)
+    # A retry keeps the note its first run saved, and writes only the edge again.
+    stored, _created = await entity_manager.create_direct_if_absent(note)
 
     # Create BELONGS_TO relationship with task
     belongs_to = Relationship(
@@ -1178,12 +1187,12 @@ async def _add_note(
             "task_id": task_id,
             "author_type": author_type.value,
             "author_name": author_name,
-            "created_at": created_at.isoformat(),
-            "revision": note.revision,
+            "created_at": stored.created_at.isoformat(),
+            "revision": stored.revision,
             "mutation_receipt": _manage_mutation_receipt(
                 data,
                 applied=True,
-                revision=note.revision,
+                revision=stored.revision,
                 affected_records=[f"entity:{note_id}"],
             ),
         },

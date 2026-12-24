@@ -956,7 +956,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -1044,7 +1046,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -1076,7 +1080,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -2122,9 +2128,9 @@ class TestAddNoteAudienceChannel:
             async def get(self, _entity_id: str):
                 return task
 
-            async def create_direct(self, entity: Any, **_kwargs: Any):
+            async def create_direct_if_absent(self, entity: Any, **_kwargs: Any):
                 written["note"] = entity
-                return entity.id
+                return entity, True
 
         class _Relationships:
             async def create(self, *_args: Any, **_kwargs: Any):
