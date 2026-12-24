@@ -1577,21 +1577,6 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cleanup_expired_sessions_uses_batch_delete() -> None:
-    deleted = [{"uuid": str(uuid4())}, {"uuid": str(uuid4())}]
-    client = _RecordingAuthClient(deleted)
-    repo = surreal_auth_runtime.SurrealSessionRepository(client)
-
-    count = await repo.cleanup_expired(older_than_days=30)
-
-    assert count == 2
-    assert len(client.calls) == 1
-    query, params = client.calls[0]
-    assert query == "DELETE FROM user_sessions WHERE expires_at < $cutoff;"
-    assert "cutoff" in params
-
-
-@pytest.mark.asyncio
 async def test_update_auth_user_changes_password_without_repository_reload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

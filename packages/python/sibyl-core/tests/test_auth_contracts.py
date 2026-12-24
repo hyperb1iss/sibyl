@@ -255,10 +255,6 @@ class FakeSessionRepository:
         del exclude_token_hash
         return 1 if self.session.user_id == user_id else 0
 
-    async def cleanup_expired(self, *, older_than_days: int = 30) -> int:
-        del older_than_days
-        return 0
-
 
 def test_auth_context_coerces_legacy_objects() -> None:
     user_id = uuid4()

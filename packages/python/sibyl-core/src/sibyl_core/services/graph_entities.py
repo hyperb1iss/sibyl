@@ -374,12 +374,10 @@ class EntityManager(_EntityWorkItemManager):
             BEGIN TRANSACTION;
             DELETE FROM relates_to
             WHERE group_id = $group_id
-              AND (source_id = $uuid OR target_id = $uuid)
-            RETURN BEFORE;
+              AND (source_id = $uuid OR target_id = $uuid);
             DELETE FROM mentions
             WHERE group_id = $group_id
-              AND (source_id = $uuid OR target_id = $uuid)
-            RETURN BEFORE;
+              AND (source_id = $uuid OR target_id = $uuid);
             DELETE FROM entity
             WHERE group_id = $group_id AND uuid = $uuid
             RETURN BEFORE;
@@ -410,11 +408,9 @@ class EntityManager(_EntityWorkItemManager):
             statements.append(
                 f"""
             DELETE FROM relates_to
-            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name})
-            RETURN BEFORE;
+            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name});
             DELETE FROM mentions
-            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name})
-            RETURN BEFORE;
+            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name});
             DELETE FROM entity WHERE group_id = $group_id AND uuid = ${name} RETURN BEFORE;"""
             )
         rows = await _execute_graph_transaction(

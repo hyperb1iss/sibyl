@@ -835,6 +835,54 @@ async def test_surreal_delete_document_batches_chunk_delete(
 
 
 @pytest.mark.asyncio
+async def test_replacing_a_documents_chunks_does_not_fetch_the_old_ones(
+    surreal_content_client: SurrealContentClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each chunk carries its text and its vector, and the caller needs neither."""
+    org_id = uuid4()
+    replaced, kept = uuid4(), uuid4()
+    for document_id in (replaced, kept):
+        await surreal_content_client.execute_query(
+            "INSERT INTO document_chunks $rows;",
+            rows=[
+                {
+                    "uuid": str(uuid4()),
+                    "document_id": str(document_id),
+                    "source_id": str(uuid4()),
+                    "organization_id": str(org_id),
+                    "chunk_index": index,
+                    "content": "text",
+                }
+                for index in range(2)
+            ],
+        )
+    fetched: list[object] = []
+    execute_query = surreal_content_client.execute_query
+
+    async def recording(query: str, **params: object) -> object:
+        result = await execute_query(query, **params)
+        fetched.extend(_normalize_records(result))
+        return result
+
+    @asynccontextmanager
+    async def client_scope():
+        yield surreal_content_client
+
+    monkeypatch.setattr(surreal_content, "surreal_content_client", client_scope)
+    with monkeypatch.context() as patched:
+        patched.setattr(surreal_content_client, "execute_query", recording)
+        await surreal_content.delete_document_chunks_for_document(
+            None, document_id=replaced, organization_id=org_id
+        )
+
+    assert fetched == []
+    left = _normalize_records(
+        await surreal_content_client.execute_query("SELECT document_id FROM document_chunks;")
+    )
+    assert [row["document_id"] for row in left] == [str(kept)] * 2
+
+
+@pytest.mark.asyncio
 async def test_surreal_content_schema_bootstrap_creates_tables(
     surreal_content_client: SurrealContentClient,
 ) -> None:

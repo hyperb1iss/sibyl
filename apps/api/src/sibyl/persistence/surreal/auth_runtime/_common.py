@@ -908,17 +908,6 @@ class SurrealSessionRepository(_SurrealRepository):
         await announce_sessions_invalidated(user_ids=[user_id])
         return len(records)
 
-    async def cleanup_expired(self, *, older_than_days: int = 30) -> int:
-        cutoff = _utcnow() - timedelta(days=older_than_days)
-        result = await self._client.execute_query(
-            "DELETE FROM user_sessions WHERE expires_at < $cutoff;",
-            cutoff=cutoff,
-        )
-        error = _query_error(result)
-        if error is not None:
-            raise RuntimeError(error)
-        return len(_normalize_records(result))
-
     def _is_session_active(
         self,
         record: SurrealRecord | None,
