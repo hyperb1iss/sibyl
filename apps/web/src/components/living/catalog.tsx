@@ -142,7 +142,7 @@ function Progress({ title, project: named }: { title: string; project: string })
 function Countdown({ title, date }: { title: string; date: string }) {
   const days = Math.ceil((Date.parse(`${date}T00:00:00`) - Date.now()) / 86_400_000);
   return (
-    <div className="flex items-center gap-5 bg-fill-magenta px-6 py-5 text-fill-ink">
+    <div className="flex items-center gap-5 bg-fill-lilac px-6 py-5 text-fill-ink">
       <span className="text-6xl leading-none font-extrabold font-widest">
         {Number.isNaN(days) ? '?' : Math.abs(days)}
       </span>
