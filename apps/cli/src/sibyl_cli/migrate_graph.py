@@ -108,6 +108,19 @@ class SourceEntity:
     summary: str | None = None
     content: str | None = None
     description: str | None = None
+    created_by: str | None = None
+
+    @property
+    def owner(self) -> str | None:
+        """The user a private row belongs to, by the rule the server reads it with."""
+        for value in (
+            self.attributes.get("principal_id"),
+            self.attributes.get("scope_key"),
+            self.created_by,
+        ):
+            if value not in (None, ""):
+                return str(value)
+        return None
 
     @property
     def category(self) -> str | None:
@@ -149,6 +162,8 @@ class GraphPlan:
     kept_private: int = 0
     # Rows left on the source because the target cannot take their scope, by scope.
     left_behind: dict[str, int] = field(default_factory=dict)
+    # Private rows left on the source because they are not the source user's.
+    others_private: int = 0
 
     @property
     def layers(self) -> list[list[PlannedEntity]]:
@@ -177,6 +192,7 @@ class GraphPlan:
             edge_counts=self.edge_counts,
             kept_private=self.kept_private,
             left_behind=self.left_behind,
+            others_private=self.others_private,
         )
 
 
@@ -192,6 +208,17 @@ def _skip_reason(entity: SourceEntity, project: str) -> str | None:
     ):
         return f"{entity.entity_type} excluded from recall on the source"
     return None
+
+
+def private_owners(entities: Iterable[SourceEntity], *, project: str) -> set[str]:
+    """Everyone who owns a private row this pass would otherwise carry."""
+    return {
+        entity.owner
+        for entity in entities
+        if entity.memory_scope == "private"
+        and entity.owner is not None
+        and _skip_reason(entity, project) is None
+    }
 
 
 def _target_scope(entity: SourceEntity, *, share_private: bool) -> str | None:
@@ -294,16 +321,28 @@ def build_plan(
     *,
     project: str,
     share_private: bool = False,
+    source_user: str | None = None,
 ) -> GraphPlan:
-    """Choose what to create, in what order, declaring which links."""
+    """Choose what to create, in what order, declaring which links.
+
+    Everything lands under the caller's account, so a private row is carried
+    only when `source_user` owns it. Any other would become readable by
+    somebody its author never shared it with.
+    """
     skipped: dict[str, int] = defaultdict(int)
     left_behind: dict[str, int] = defaultdict(int)
+    others_private = 0
     selected: dict[str, SourceEntity] = {}
     scopes: dict[str, str | None] = {}
     for entity in entities:
         reason = _skip_reason(entity, project)
         if reason:
             skipped[reason] += 1
+            continue
+        if entity.memory_scope == "private" and (
+            source_user is None or entity.owner != source_user
+        ):
+            others_private += 1
             continue
         scope = _target_scope(entity, share_private=share_private)
         if scope is not None and (not isinstance(scope, str) or scope not in TARGET_SCOPES):
@@ -401,6 +440,7 @@ def build_plan(
             1 for node in planned.values() if node.source.sensitive and node.scope == "private"
         ),
         left_behind=dict(left_behind),
+        others_private=others_private,
     )
 
 

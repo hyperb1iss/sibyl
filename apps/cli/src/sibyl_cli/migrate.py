@@ -295,6 +295,7 @@ async def _resolve_target_org(client: Any) -> dict[str, Any]:
         "slug": str(organization.get("slug") or listed.get("slug") or ""),
         "name": str(organization.get("name") or listed.get("name") or org_id),
         "is_personal": bool(listed.get("is_personal")),
+        "user_email": str((me.get("user") or {}).get("email") or ""),
     }
 
 
@@ -571,7 +572,8 @@ def _source_entity(row: dict[str, Any]) -> migrate_graph.SourceEntity:
         uuid=str(row.get("uuid")),
         entity_type=str(row.get("entity_type") or attributes.get("entity_type") or ""),
         name=str(row.get("name") or attributes.get("name") or ""),
-        memory_scope=row.get("memory_scope") or attributes.get("memory_scope"),
+        # The stamp wins over the column, as it does when the server reads a row.
+        memory_scope=attributes.get("memory_scope") or row.get("memory_scope"),
         attributes=attributes,
         created_at=str(row["created_at"]) if row.get("created_at") else None,
         updated_at=str(row["updated_at"]) if row.get("updated_at") else None,
@@ -581,6 +583,7 @@ def _source_entity(row: dict[str, Any]) -> migrate_graph.SourceEntity:
         summary=row.get("summary"),
         content=row.get("content"),
         description=row.get("description"),
+        created_by=row.get("created_by") or attributes.get("created_by"),
     )
 
 
@@ -609,7 +612,8 @@ def _read_source_graph(
             namespace=namespace,
             statement=(
                 "SELECT uuid, entity_type, name, summary, content, description, status, "
-                "priority, memory_scope, tags, created_at, updated_at, attributes FROM entity "
+                "priority, memory_scope, tags, created_by, created_at, updated_at, attributes "
+                "FROM entity "
                 f"WHERE project_id = '{project}' "
                 "AND entity_type NOT IN ['topic', 'passage'] "
                 f"ORDER BY uuid LIMIT {_GRAPH_PAGE} START {start};"
@@ -646,6 +650,56 @@ def _read_source_graph(
         )
         start += _GRAPH_PAGE
     return entities, edges
+
+
+def _source_users(
+    *, surreal_url: str, username: str | None, password: str | None
+) -> dict[str, str]:
+    """Every account on the source server, as user id to email."""
+    rows = _source_sql(
+        surreal_url=surreal_url,
+        username=username,
+        password=password,
+        statement="SELECT uuid, email, deleted_at FROM users;",
+        namespace="sibyl_auth",
+        database="auth",
+    )[0]
+    return {
+        str(row["uuid"]): str(row.get("email") or "")
+        for row in rows or []
+        if row.get("uuid") and not row.get("deleted_at")
+    }
+
+
+def _resolve_source_user(
+    owners: set[str], users: dict[str, str], *, wanted: str | None, target_email: str
+) -> str:
+    """Which account on the source is the person migrating.
+
+    The source is read straight from its database, so no login says who is
+    asking. The only person there is the answer; among several, the one whose
+    email is signed in on the target. Otherwise the command must be told, since
+    a guess would hand one person's private records to another.
+    """
+    people = {**dict.fromkeys(owners, ""), **users}
+    if wanted:
+        for user_id, email in people.items():
+            if wanted.lower() in {user_id.lower(), email.lower()}:
+                return user_id
+    elif len(people) == 1:
+        return next(iter(people))
+    elif target_email:
+        for user_id, email in users.items():
+            if email.lower() == target_email.lower():
+                return user_id
+    known = ", ".join(sorted(email or user_id for user_id, email in people.items()))
+    if wanted:
+        raise RuntimeError(f"no user '{wanted}' on the source server; it has: {known}")
+    raise RuntimeError(
+        "this project has private records, and the source server has several users: "
+        f"{known}. Pass --source-user with your own email or id there. Only your private "
+        "records move; everyone else's stay where they are"
+    )
 
 
 def _graph_ledger_path(route: dict[str, str]) -> Path:
@@ -802,6 +856,11 @@ def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_pri
             f"  {count} {scope}-scoped row(s) stay here: the team server has no matching "
             "audience and would refuse them; re-capture what the team needs there"
         )
+    if plan.others_private:
+        warn(
+            f"  {plan.others_private} private row(s) stay here: they belong to somebody else, "
+            "or name no owner"
+        )
     for line in plan.dropped_edges[:10]:
         warn(f"  dropped link {line}")
 
@@ -816,22 +875,19 @@ async def _migrate_graph(
     dry_run: bool,
     share_private: bool,
     limit: int | None,
-    surreal_url: str,
-    username: str | None,
-    password: str | None,
+    entities: list[migrate_graph.SourceEntity],
+    edges: list[migrate_graph.SourceEdge],
+    source_user: str | None,
 ) -> list[str]:
-    entities, edges = _read_source_graph(
-        surreal_url=surreal_url,
-        username=username,
-        password=password,
-        organization_id=organization_id,
-        project=project,
-    )
     ledger_file = _graph_ledger_path(route)
     ids, statuses, partial = _load_graph_ledger(ledger_file, route)
     revisions, structure, preexisting, undoing = _load_graph_extras(ledger_file, route)
     plan = migrate_graph.build_plan(
-        entities, edges, project=project, share_private=share_private
+        entities,
+        edges,
+        project=project,
+        share_private=share_private,
+        source_user=source_user,
     ).limited(limit, done=set(ids))
     planned = {node.source.uuid for node in plan.entities}
     _report_graph_plan(plan, resumed=len(planned & set(ids)), share_private=share_private)
@@ -1188,6 +1244,15 @@ def to_team(
             "on the target (by default they stay private to you)",
         ),
     ] = False,
+    source_user: Annotated[
+        str | None,
+        typer.Option(
+            "--source-user",
+            help="Your email or user id on the source server, when several people use it. "
+            "Only this person's private records move (defaults to the only user there, "
+            "else the one with the email you use on the target)",
+        ),
+    ] = None,
     undo: Annotated[
         bool,
         typer.Option(
@@ -1360,6 +1425,32 @@ def to_team(
                 raise typer.Exit(1)
             return
 
+        # Read before the first write, so a source user nobody can name stops
+        # the run while nothing has moved.
+        entities: list[migrate_graph.SourceEntity] = []
+        edges: list[migrate_graph.SourceEdge] = []
+        source_user_id: str | None = None
+        if graph:
+            entities, edges = _read_source_graph(
+                surreal_url=source_surreal_url,
+                username=source_surreal_user,
+                password=source_surreal_pass,
+                organization_id=org_id,
+                project=project,
+            )
+            owners = migrate_graph.private_owners(entities, project=project)
+            if owners or source_user:
+                source_user_id = _resolve_source_user(
+                    owners,
+                    _source_users(
+                        surreal_url=source_surreal_url,
+                        username=source_surreal_user,
+                        password=source_surreal_pass,
+                    ),
+                    wanted=source_user,
+                    target_email=target_org["user_email"],
+                )
+
         migrated = 0
         skipped = 0
         excluded = 0
@@ -1481,9 +1572,9 @@ def to_team(
                     dry_run=dry_run,
                     share_private=share_private,
                     limit=limit,
-                    surreal_url=source_surreal_url,
-                    username=source_surreal_user,
-                    password=source_surreal_pass,
+                    entities=entities,
+                    edges=edges,
+                    source_user=source_user_id,
                 )
             )
         if failed:

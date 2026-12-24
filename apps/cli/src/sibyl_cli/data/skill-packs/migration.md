@@ -14,7 +14,8 @@ Always show the person the dry run before the real one. Do not start a server fo
 
 The person needs contributor rights in the team's project, and maintainer rights to use `--undo`.
 The local data is not changed. Every copy is saved under the account that runs this, whoever wrote
-the original, so if several people share the source server, each should move their own work.
+the original, so if several people share the source server, each should move their own work. Other
+people's private records always stay on the source.
 
 ```bash
 sibyl auth login https://sibyl.example.com --context team     # they approve this in a browser
@@ -25,8 +26,10 @@ sibyl migrate to-team --target-context team --project project_<id>
 
 - It moves memories shared with the project, then tasks, epics, decisions and other authored
   entities with their links. `--no-graph` moves only the memories.
-- Private entities move too, and only the person who runs this can read the copies.
-  `--share-private` shows them to the whole project, so ask first.
+- The person's own private entities move too, and only they can read the copies. `--share-private`
+  shows them to the whole project, so ask first.
+- If it stops and asks for `--source-user`, pass the person's email on the source server. Ask them
+  which account is theirs; do not guess.
 - A notice saved with `--expires` loses its end date. Mark it stale before you start.
 - Run the same command again to finish an interrupted run. Its progress file is under
   `~/.sibyl/migrations`; never delete it to get past an error.

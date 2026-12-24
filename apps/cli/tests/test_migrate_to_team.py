@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 from sibyl_cli import migrate
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
+from sibyl_cli.migrate_graph import SourceEntity
 
 SOURCE_ORG = "5f0e0b8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b"
 PROJECT = "project_v2"
@@ -318,6 +319,69 @@ def test_a_dry_run_reports_adoption_without_touching_the_ledgers(
     assert "Would migrate 2 raw memories (1 already in ledger)" in result.stdout
     assert sorted(p.name for p in ledger_dir.iterdir()) == before
     assert legacy.exists()
+
+
+ALICE = "11111111-1111-4111-8111-111111111111"
+BOB = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture
+def shared_source(ledger_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A source server two people used, each with a private record in the project."""
+
+    def private(uuid: str, owner: str) -> SourceEntity:
+        return SourceEntity(
+            uuid=uuid,
+            entity_type="decision",
+            name=uuid,
+            memory_scope="private",
+            attributes={"principal_id": owner},
+        )
+
+    monkeypatch.setattr(
+        migrate,
+        "_read_source_graph",
+        lambda **_: ([private("mine", ALICE), private("bobs", BOB)], []),
+    )
+    monkeypatch.setattr(
+        migrate, "_source_users", lambda **_: {ALICE: "alice@example.com", BOB: "bob@example.com"}
+    )
+    return ledger_dir
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",), ("--share-private",)])
+def test_a_source_with_several_authors_moves_nothing_until_told_who_you_are(
+    shared_source: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...]
+) -> None:
+    client = _target(monkeypatch, TEAM)
+
+    result = _run(*extra)
+
+    assert result.exit_code == 1
+    assert "Pass --source-user" in result.output
+    assert "alice@example.com, bob@example.com" in result.output
+    client.remember_raw_memory.assert_not_awaited()
+    client._request.assert_not_called()
+
+
+def test_sharing_private_records_shares_only_your_own(
+    shared_source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _target(monkeypatch, TEAM)
+    client._request = AsyncMock(return_value={"id": "target-mine", "revision": 1})
+
+    result = _run("--share-private", "--source-user", "alice@example.com")
+
+    assert result.exit_code == 0, result.output
+    sent = [
+        call.kwargs["json"]
+        for call in client._request.await_args_list
+        if call.args[:2] == ("POST", "/entities")
+    ]
+    assert [(body["name"], body["metadata"]["memory_scope"]) for body in sent] == [
+        ("mine", "project")
+    ]
+    assert "1 private row(s) stay here" in " ".join(result.output.split())
 
 
 async def test_bound_routes_separate_actor_server_and_source() -> None:
