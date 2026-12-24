@@ -338,17 +338,20 @@
     state: started
     enabled: true
 
-# A unit that is waiting to try again counts as started, so ask Docker.
-- name: Wait until the API and the web app are healthy on this version
+# A unit that is waiting to try again counts as started, so ask Docker. The
+# API is healthy only while SurrealDB answers it. Caddy is never started when
+# its address or port is taken, and then Docker has no health to report.
+- name: Wait until the stack is healthy on this version
   ansible.builtin.command:
     argv:
       - docker
       - container
       - inspect
       - --format
-      - "{% raw %}{{.Config.Image}} {{.State.Health.Status}}{% endraw %}"
+      - "{% raw %}{{.Config.Image}} {{with .State.Health}}{{.Status}}{{else}}down{{end}}{% endraw %}"
       - sibyl-backend
       - sibyl-frontend
+      - sibyl-caddy
   register: sibyl_running
   changed_when: false
   until: sibyl_running.stdout_lines == sibyl_wanted
@@ -359,6 +362,7 @@
     sibyl_wanted:
       - ghcr.io/hyperb1iss/sibyl-api:{{ sibyl_version }} healthy
       - ghcr.io/hyperb1iss/sibyl-web:{{ sibyl_version }} healthy
+      - sibyl-caddy healthy
 
 # ─── Old images ────────────────────────────────────────────────────────────────
 # Every upgrade leaves the images of the version before it. Keep that one, to

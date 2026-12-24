@@ -116,8 +116,9 @@ network.
   address yet, systemd tries again every 15 seconds. `journalctl -u sibyl` shows why it failed.
 - **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
   it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
-  again. [Back up](../admin/backup-restore.md) first. Once the new version is healthy, the role
-  removes the API and web images of every version except the new one and the one before it.
+  again. [Back up](../admin/backup-restore.md) first. The run fails if the API, the web app, and
+  Caddy are not all healthy within about five minutes of the start. Once they are, the role removes
+  the API and web images of every version except the new one and the one before it.
 - **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
   conversion. Until then the new release refuses to start the database. Either follow the
   [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both

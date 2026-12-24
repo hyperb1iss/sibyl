@@ -160,6 +160,7 @@ def _images_removed(previous: str, version: str, on_server: list[str]) -> list[s
     return removed
 
 
+HEALTH_WAIT = "Wait until the stack is healthy on this version"
 API = "ghcr.io/hyperb1iss/sibyl-api"
 WEB = "ghcr.io/hyperb1iss/sibyl-web"
 ON_SERVER = [
@@ -211,7 +212,7 @@ def test_cleanup_runs_two_docker_commands_and_forces_neither() -> None:
     names = [task["name"] for task in _tasks()]
     block = _task("Remove the images of older Sibyl versions")
     listing, removal = (task["ansible.builtin.command"]["argv"] for task in block["block"])
-    healthy = _task("Wait until the API and the web app are healthy on this version")
+    healthy = _task(HEALTH_WAIT)
 
     assert listing[:3] == ["docker", "image", "ls"]
     assert [listing[i + 1] for i, option in enumerate(listing) if option == "--filter"] == [
@@ -225,7 +226,38 @@ def test_cleanup_runs_two_docker_commands_and_forces_neither() -> None:
     )
     assert names.index("Enable and start sibyl") < names.index(healthy["name"])
     assert names[-2:] == [healthy["name"], block["name"]]
-    assert healthy["vars"]["sibyl_wanted"] == [
-        f"{API}:{{{{ sibyl_version }}}} healthy",
-        f"{WEB}:{{{{ sibyl_version }}}} healthy",
-    ]
+
+
+def _wait_accepts(**changes: str) -> bool:
+    """Whether the health wait passes, given what Docker reports where it is not healthy."""
+    wait = _task(HEALTH_WAIT)
+    argv = wait["ansible.builtin.command"]["argv"]
+    reported = {
+        "backend": f"{API}:1.8.0 healthy",
+        "frontend": f"{WEB}:1.8.0 healthy",
+        "caddy": "sibyl-caddy healthy",
+        **changes,
+    }
+    asked = [name.removeprefix("sibyl-") for name in argv[argv.index("--format") + 2 :]]
+    environment = _role_environment()
+    values: dict[str, Any] = {
+        "sibyl_wanted": [
+            environment.from_string(line).render(sibyl_version="1.8.0")
+            for line in wait["vars"]["sibyl_wanted"]
+        ],
+        "sibyl_running": {"stdout_lines": [reported[name] for name in asked]},
+    }
+    return bool(environment.compile_expression(wait["until"])(values))
+
+
+def test_health_wait_covers_the_whole_stack() -> None:
+    compose = yaml.safe_load((ROLE / "files/docker-compose.yml").read_text(encoding="utf-8"))
+
+    assert _wait_accepts()
+    # Caddy cannot bind while the API and the web app are fine: the site is down.
+    assert not _wait_accepts(caddy="sibyl-caddy down")
+    assert not _wait_accepts(caddy="sibyl-caddy starting")
+    assert not _wait_accepts(backend=f"{API}:1.8.0 unhealthy")
+    assert not _wait_accepts(frontend=f"{WEB}:1.7.0 healthy")
+    for service in ("backend", "frontend", "caddy"):
+        assert compose["services"][service]["healthcheck"], service
