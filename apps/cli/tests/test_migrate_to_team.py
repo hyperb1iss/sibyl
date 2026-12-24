@@ -9,6 +9,7 @@ right org.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -20,6 +21,7 @@ from sibyl_cli import migrate
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
 from sibyl_cli.migrate_graph import SourceEntity
+from sibyl_core.services.memory_expiry import capture_expiry_stamp
 
 SOURCE_ORG = "5f0e0b8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b"
 PROJECT = "project_v2"
@@ -464,6 +466,45 @@ def test_raw_retry_reuses_operation_key_after_lost_acknowledgment(
     calls = client.remember_raw_memory.await_args_list
     assert calls[0].kwargs["_idempotency_key"] == calls[3].kwargs["_idempotency_key"]
     assert len({call.kwargs["_idempotency_key"] for call in calls}) == 3
+
+
+def test_a_time_boxed_memory_keeps_its_end_and_an_ended_one_stays_behind(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    ends = capture_expiry_stamp(now + timedelta(hours=2))
+    rows = [
+        {**ROWS[0], "metadata": {"expires_at": ends}},
+        {**ROWS[1], "metadata": {"expires_at": capture_expiry_stamp(now - timedelta(hours=2))}},
+        # The server refuses an end less than a minute away.
+        {**ROWS[2], "metadata": {"expires_at": capture_expiry_stamp(now + timedelta(seconds=5))}},
+        {**ROWS[2], "uuid": "src-lasting"},
+    ]
+    monkeypatch.setattr(migrate, "_fetch_source_page", lambda *, start, **_: rows[start:])
+    client = _target(monkeypatch, TEAM)
+
+    result = _run()
+
+    assert result.exit_code == 0, result.output
+    sent = {
+        call.kwargs["title"]: call.kwargs.get("expires_at")
+        for call in client.remember_raw_memory.await_args_list
+    }
+    assert sent == {"Memory 0": ends, "Memory 2": None}
+    assert "Migrated 2 raw memories" in result.output
+    assert "Left 2 raw memories" in result.output
+
+
+async def test_raw_client_sends_an_expiry_as_its_own_field() -> None:
+    from sibyl_cli.client_memory import ClientMemoryMixin
+
+    class Client(ClientMemoryMixin):
+        _request = AsyncMock(return_value={"id": "raw"})
+
+    await Client().remember_raw_memory(
+        title="title", raw_content="body", expires_at="2099-01-01T00:00:00Z"
+    )
+    assert Client._request.await_args.kwargs["json"]["expires_at"] == "2099-01-01T00:00:00Z"
 
 
 async def test_raw_client_forwards_migration_key_without_replacing_it() -> None:

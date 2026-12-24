@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
@@ -491,8 +492,24 @@ def _fetch_source_page(
     return rows or []
 
 
+def _raw_expiry(row: dict[str, Any]) -> str | None:
+    """When a time-boxed memory retires itself, as the server stamped it."""
+    return (row.get("metadata") or {}).get("expires_at") or None
+
+
+def _raw_expired(row: dict[str, Any]) -> bool:
+    """Whether a memory's end has come, or is too close for the server to accept."""
+    from sibyl_core.services.memory_expiry import MIN_CAPTURE_TTL, capture_expiry_stamp
+
+    expiry = _raw_expiry(row)
+    # Stamps are fixed-width UTC strings, so string order is time order.
+    return expiry is not None and expiry <= capture_expiry_stamp(
+        datetime.now(UTC) + MIN_CAPTURE_TTL
+    )
+
+
 def _raw_migratable(row: dict[str, Any]) -> bool:
-    if row.get("deleted_at"):
+    if row.get("deleted_at") or _raw_expired(row):
         return False
     memory = RawMemory(
         id=str(row.get("uuid") or ""),
@@ -1528,6 +1545,8 @@ def to_team(
                         "metadata": metadata,
                         "provenance": provenance,
                         "capture_surface": "migration",
+                        # The server drops an expiry that arrives as metadata.
+                        **({"expires_at": expiry} if (expiry := _raw_expiry(row)) else {}),
                     },
                 }
                 raw_intents[original_id] = intent

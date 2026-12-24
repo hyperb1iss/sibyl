@@ -34,6 +34,9 @@ The team server builds topics, passages and extracted facts again by itself. Mem
 of recall stay behind, and so does anything scoped to a team or an agent, because those exist only
 on your server. The dry run counts them.
 
+A memory saved with `--expires` ends on the team server at the same time. One that has already ended
+stays behind.
+
 **Your private records stay private** on the team server. `--share-private` shows them to everyone in
 the project. Records flagged as holding a credential always arrive private.
 

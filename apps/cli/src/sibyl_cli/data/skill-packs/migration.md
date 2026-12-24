@@ -30,7 +30,7 @@ sibyl migrate to-team --target-context team --project project_<id>
   shows them to the whole project, so ask first.
 - If it stops and asks for `--source-user`, pass the person's email on the source server. Ask them
   which account is theirs; do not guess.
-- A notice saved with `--expires` loses its end date. Mark it stale before you start.
+- A notice saved with `--expires` keeps its end date. One that has already ended stays behind.
 - Run the same command again to finish an interrupted run. Its progress file is under
   `~/.sibyl/migrations`; never delete it to get past an error.
 - `--undo` removes what the migration created and nobody has changed since. Try it with `--dry-run`.
