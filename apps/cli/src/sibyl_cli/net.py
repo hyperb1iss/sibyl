@@ -255,9 +255,9 @@ def _where(message: Mapping[str, Any]) -> list[str]:
     """`<@sender> → <channel>` and the thread.
 
     The sender's handle leads because it is the address to answer, and the
-    server gives it out. An author who has left has none, and nor has any on
-    an older server. ``?`` then holds the place, so that an arrow in a thread
-    or a display name further on cannot pass for a sender.
+    server gives it out. When it gives none, as for an author who has left,
+    ``?`` holds the place, so that an arrow in a thread or a display name
+    further on cannot pass for a sender.
     """
     author = message.get("author")
     handle = author.get("handle") if isinstance(author, Mapping) else None

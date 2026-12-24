@@ -82,8 +82,8 @@ closest matches: `no member uses @adda; did you mean @ada, @adam?`
 Each message names the person whose credentials sent it, and Sibyl verifies that. In `@ada → @sam`,
 the first handle is the sender's inbox, where an answer goes, and the second is where the message
 was posted. Two people can share a name and never a handle. A `?` in the first place means that the
-sender has left the organization, or that the server is too old to say. Commands from Sibyl 1.7.0
-and earlier print only the second handle.
+server gave no handle, usually because the sender has left the organization or the server is older
+than the command. Commands from Sibyl 1.7.0 and earlier print only the second handle.
 
 The agent label and session next to the name are not verified. They come from `--agent` and
 `--session`, then from `SIBYL_AGENT` and `SIBYL_SESSION`, then from Claude Code or Codex when one of

@@ -171,15 +171,20 @@ async def _author_handles(organization_id: str, user_ids: Iterable[str]) -> dict
 
 
 async def message_authors(organization_id: str, user_ids: Iterable[str]) -> dict[str, AuthorName]:
-    """The names of these authors, each with the handle that reaches their agents."""
+    """The names of these authors, each with the handle that reaches their agents.
+
+    Either lookup can fail without costing a message the other's answer.
+    """
     wanted = list(dict.fromkeys(user_ids))
     if not wanted:
         return {}
     names, handles = await asyncio.gather(
         author_directory(wanted), _author_handles(organization_id, wanted)
     )
+    unnamed = AuthorName(name=None, email=None)
     return {
-        user_id: replace(author, handle=handles.get(user_id)) for user_id, author in names.items()
+        user_id: replace(names.get(user_id, unnamed), handle=handles.get(user_id))
+        for user_id in wanted
     }
 
 

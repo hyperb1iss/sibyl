@@ -447,13 +447,21 @@ async def test_a_message_says_where_to_answer_its_author(
     assert sorted(await authors()) == [("Ada", None), ("Grace", "grace")]
 
 
-async def test_a_failed_handle_lookup_still_delivers_the_messages(
-    org: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("lookup", "name", "handle"),
+    [("get_member_handles", "Ada", None), ("get_users_by_ids", None, "ada")],
+)
+async def test_a_failed_author_lookup_costs_a_message_only_that_answer(
+    org: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    lookup: str,
+    name: str | None,
+    handle: str | None,
 ) -> None:
-    async def unavailable(**_: object) -> dict[str, str]:
+    async def unavailable(*_: object, **__: object) -> dict[str, str]:
         raise RuntimeError("auth storage is down")
 
-    monkeypatch.setattr(net_routes, "get_member_handles", unavailable)
+    monkeypatch.setattr(net_routes, lookup, unavailable)
 
     posted = await post(org, org.ada, channel="#reviews", body="still here")
     await settle(org)
@@ -461,7 +469,7 @@ async def test_a_failed_handle_lookup_still_delivers_the_messages(
 
     assert posted.status_code == 201, posted.text
     (message,) = read.json()["messages"]
-    assert (message["author"]["name"], message["author"]["handle"]) == ("Ada", None)
+    assert (message["author"]["name"], message["author"]["handle"]) == (name, handle)
 
 
 async def test_viewers_cannot_post(org: SimpleNamespace) -> None:
