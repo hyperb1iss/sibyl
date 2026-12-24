@@ -43,6 +43,7 @@ from sibyl_core.embeddings.providers import (
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Procedure, Relationship, RelationshipType
 from sibyl_core.models.tasks import EpicStatus, TaskPriority
+from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
 from sibyl_core.services.graph import (
     CLEAR_MEMORY_SCOPE,
     SurrealGraphClient,
@@ -2550,6 +2551,30 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
     assert original_ids == [raw.id]
     assert hydrated_ids == [raw.id]
     assert stored.embedding
+
+
+@pytest.mark.asyncio
+async def test_a_row_stored_without_a_change_time_is_served() -> None:
+    client = SurrealGraphClient(group_id="org-native-no-change-time", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        await client.execute_query(
+            "CREATE entity CONTENT $row RETURN NONE;",
+            row={
+                "uuid": "topic_undated",
+                "group_id": client.group_id,
+                "name": "Lantern",
+                "entity_type": "topic",
+            },
+        )
+        read = await EntityManager(client, group_id=client.group_id).get("topic_undated")
+        served = await available_graph_entity_rows(
+            client.group_id, {read.id: read}, graph_client=client
+        )
+    finally:
+        await client.close()
+
+    assert list(served) == ["topic_undated"]
 
 
 @pytest.mark.asyncio

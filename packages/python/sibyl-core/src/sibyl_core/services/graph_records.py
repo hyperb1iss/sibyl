@@ -230,6 +230,9 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
         # value so identity verification cannot confuse it with an ID fallback.
         name = stored_name.strip()
 
+    created_at = _row_datetime(
+        normalized_row.get("created_at") or metadata.get("created_at")
+    ) or datetime.now(UTC)
     entity = Entity(
         id=entity_id,
         entity_type=_entity_type_from_row(normalized_row, attributes=attributes),
@@ -257,10 +260,12 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
         or None,
         revision=max(_int_value(normalized_row.get("revision")), 1),
         metadata=metadata,
-        created_at=_row_datetime(normalized_row.get("created_at") or metadata.get("created_at"))
-        or datetime.now(UTC),
+        created_at=created_at,
+        # A row can be stored without a time of change. Loading it twice must
+        # give the same entity, because readers are served a row only when it
+        # still equals the one they read.
         updated_at=_row_datetime(normalized_row.get("updated_at") or metadata.get("updated_at"))
-        or datetime.now(UTC),
+        or created_at,
         source_file=_first_text(normalized_row.get("source_file"), metadata.get("source_file"))
         or None,
         embedding=_row_embedding(
