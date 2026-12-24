@@ -70,20 +70,31 @@ def planes(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """``reembed`` against two organizations whose stores are stubs."""
     from contextlib import asynccontextmanager
 
-    from sibyl_core.services.embedding_sweep import OwedVectors
+    from sibyl_core.services.embedding_sweep import EmbeddingSchemaPendingError, OwedVectors
 
     @asynccontextmanager
     async def content_session():
         yield "content"
 
+    # Stores whose upgrade has not run, and graphs that a real run upgraded.
+    stubs = SimpleNamespace(calls=[], pending=set(), upgraded=[])
+
     async def graph_client(org_id):
         return SimpleNamespace(group_id=org_id)
 
-    stubs = SimpleNamespace(calls=[])
+    async def upgrade_graph(client):
+        stubs.upgraded.append(client.group_id)
+        stubs.pending.discard(client.group_id)
+
+    async def require_graph_schema(client):
+        if client.group_id in stubs.pending:
+            raise EmbeddingSchemaPendingError(client.group_id)
 
     def stub(target: str, name: str, rows: OwedVectors) -> None:
         async def call(store, **options):
             organization = store if isinstance(store, str) else store.group_id
+            if options.get("client") in stubs.pending:
+                raise EmbeddingSchemaPendingError("content")
             stubs.calls.append((name, organization, options.get("dry_run")))
             return rows
 
@@ -102,7 +113,11 @@ def planes(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "repair chunks",
         OwedVectors(owed=12),
     )
-    monkeypatch.setattr(db_cli, "_get_graph_client", graph_client)
+    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_client", graph_client)
+    monkeypatch.setattr("sibyl_core.services.graph.prepare_graph_schema", upgrade_graph)
+    monkeypatch.setattr(
+        f"sibyl_core.services.{graph}.require_graph_sweep_schema", require_graph_schema
+    )
     monkeypatch.setattr("sibyl.core_runtime_ports.install_core_runtime_ports", lambda: None)
     monkeypatch.setattr(
         "sibyl.persistence.organization_runtime.list_org_ids",
@@ -151,6 +166,41 @@ def test_reembed_missing_dry_run_counts_only_missing_vectors(planes) -> None:
         for organization in ("org-a", "org-b")
         for command in ("repair graph", "repair chunks")
     ]
+
+
+@pytest.mark.parametrize("missing", [["--missing"], []], ids=["missing", "every vector"])
+def test_a_reembed_dry_run_goes_on_past_a_store_that_awaits_its_upgrade(planes, missing) -> None:
+    planes.pending = {"org-a"}
+    result = runner.invoke(db_cli.app, ["reembed", "--dry-run", *missing])
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "org-a: graph not counted, because its schema upgrade has not run yet" in output
+    assert "Dry run over 2 organization(s), 1 not counted in full: graph" in output
+    assert [organization for _, organization, _ in planes.calls] == ["org-a", "org-b", "org-b"]
+    assert planes.upgraded == []
+
+    # The organizations share the store of their chunks.
+    planes.pending, planes.calls = {"content"}, []
+    result = runner.invoke(db_cli.app, ["reembed", "--dry-run", *missing])
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "org-a: documents not counted" in output
+    assert "org-b: documents not counted" in output
+    assert [organization for _, organization, _ in planes.calls] == ["org-a", "org-b"]
+
+
+@pytest.mark.parametrize("missing", [["--missing"], []], ids=["missing", "every vector"])
+def test_a_real_reembed_upgrades_the_graph_and_stops_at_a_pending_store(planes, missing) -> None:
+    planes.pending = {"org-a", "content"}
+    result = runner.invoke(db_cli.app, ["reembed", "--yes", "--org-id", "org-a", *missing])
+
+    assert result.exit_code == 1
+    assert "Re-embed failed" in result.output
+    assert "Queued" not in result.output
+    assert planes.upgraded == ["org-a"]
+    assert len(planes.calls) == 1
 
 
 def test_reembed_missing_queues_one_plane_and_says_what_it_will_do(planes) -> None:

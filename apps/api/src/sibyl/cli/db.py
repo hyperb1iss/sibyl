@@ -1489,21 +1489,31 @@ def _reembed_question(org_id: str, *, plane: str, missing: bool) -> str:
 async def _rows_for_new_vectors(
     organization: str, name: str, *, missing: bool, dry_run: bool
 ) -> "OwedVectors":
-    """Queue, or with ``dry_run`` count, one plane's rows that are to get a new vector."""
+    """Queue, or with ``dry_run`` count, one plane's rows that are to get a new vector.
+
+    Raises ``EmbeddingSchemaPendingError`` when the store has yet to be
+    upgraded. A real run upgrades the graph itself; a dry run writes nothing.
+    """
     from sibyl.persistence.surreal.content import surreal_content_client
     from sibyl_core.services.document_embedding_sweep import (
         count_document_chunk_embeddings_for_reembed,
         mark_document_chunk_embeddings_for_reembed,
         repair_missing_document_chunk_embeddings,
     )
+    from sibyl_core.services.graph import get_surreal_graph_client
     from sibyl_core.services.graph_embedding_sweep import (
         count_graph_embeddings_for_reembed,
         mark_graph_embeddings_for_reembed,
         repair_missing_graph_embeddings,
+        require_graph_sweep_schema,
     )
 
     if name == "graph":
-        client = await _get_graph_client(organization)
+        if dry_run:
+            client = await get_surreal_graph_client(organization)
+            await require_graph_sweep_schema(client)
+        else:
+            client = await _get_graph_client(organization)
         if missing:
             return await repair_missing_graph_embeddings(client, dry_run=dry_run)
         if dry_run:
@@ -1523,10 +1533,12 @@ async def _rows_for_new_vectors(
 async def _reembed(org_id: str, *, plane: str, missing: bool, dry_run: bool) -> None:
     from sibyl.core_runtime_ports import install_core_runtime_ports
     from sibyl.persistence.organization_runtime import list_org_ids
+    from sibyl_core.services.embedding_sweep import EmbeddingSchemaPendingError
 
     # Whether readers are served a row can rest on who may still read its source.
     install_core_runtime_ports()
     totals = dict.fromkeys(("graph", "documents") if plane == "all" else (plane,), 0)
+    not_counted: set[str] = set()
     if missing:
         outcome = "without a vector " + ("would get one" if dry_run else "will get one")
     else:
@@ -1535,9 +1547,19 @@ async def _reembed(org_id: str, *, plane: str, missing: bool, dry_run: bool) -> 
         organizations = [org_id] if org_id else [str(item) for item in await list_org_ids()]
         for organization in organizations:
             for name in totals:
-                rows = await _rows_for_new_vectors(
-                    organization, name, missing=missing, dry_run=dry_run
-                )
+                try:
+                    rows = await _rows_for_new_vectors(
+                        organization, name, missing=missing, dry_run=dry_run
+                    )
+                except EmbeddingSchemaPendingError:
+                    if not dry_run:
+                        raise
+                    not_counted.add(organization)
+                    warn(
+                        f"{organization}: {name} not counted, because its schema upgrade has not"
+                        " run yet. A running server does that by itself"
+                    )
+                    continue
                 totals[name] += rows.owed
                 info(f"{organization}: {name} {rows.owed:,} rows {outcome}")
                 if rows.withheld:
@@ -1548,10 +1570,13 @@ async def _reembed(org_id: str, *, plane: str, missing: bool, dry_run: bool) -> 
         if missing and dry_run and totals.get("documents"):
             info(f"{_BARE_CHUNKS_NOTE}; use --plane graph to leave them alone")
         summary = ", ".join(f"{name} {count:,}" for name, count in totals.items())
+        if not dry_run:
+            success(f"Queued: {summary}. `sibyl debug status` shows progress")
+            return
+        incomplete = f", {len(not_counted)} not counted in full" if not_counted else ""
         success(
-            f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
-            if dry_run
-            else f"Queued: {summary}. `sibyl debug status` shows progress"
+            f"Dry run over {len(organizations)} organization(s){incomplete}: {summary};"
+            " nothing changed"
         )
     except Exception as exc:
         exit_on_db_error(f"Re-embed failed: {exc}", exc)
