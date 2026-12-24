@@ -60,6 +60,7 @@ from tests.embedding_upgrade import (
     upgrade_content_to_sweep,
     upgrade_graph_to_sweep,
 )
+from tests.live_namespaces import drop_namespace
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1",
@@ -114,17 +115,12 @@ class _StaticChunkEmbedder:
 
 
 async def _drop_surreal_namespace(namespace: str) -> None:
-    from surrealdb import AsyncSurreal
-
-    client = AsyncSurreal(_live_surreal_url())
-    try:
-        username = _surreal_username()
-        password = _surreal_password()
-        if username and password:
-            await client.signin({"username": username, "password": password})
-        await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-    finally:
-        await client.close()
+    await drop_namespace(
+        _live_surreal_url(),
+        namespace,
+        username=_surreal_username(),
+        password=_surreal_password(),
+    )
 
 
 def _graph_namespace_for_group(group_id: str) -> str:

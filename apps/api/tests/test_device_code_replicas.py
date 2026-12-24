@@ -35,6 +35,7 @@ from sibyl.persistence.surreal.auth_runtime._common import _SurrealRepository
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import normalize_records, utcnow
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from tests.live_namespaces import drop_namespace
 
 RACE_REPLICAS = 8
 RACE_ROUNDS = 12
@@ -53,19 +54,6 @@ def engine_url(engine: str) -> str:
     if not url or is_embedded_surreal_url(url):
         pytest.skip("live SurrealDB tests require SIBYL_SURREAL_URL to point at a server")
     return url
-
-
-async def _drop_namespace(url: str, namespace: str) -> None:
-    from surrealdb import AsyncSurreal
-
-    client = AsyncSurreal(url)
-    try:
-        await client.signin(
-            {"username": CREDENTIALS["username"], "password": CREDENTIALS["password"]}
-        )
-        await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-    finally:
-        await client.close()
 
 
 @pytest.fixture(params=["embedded", "live"])
@@ -89,7 +77,7 @@ async def store_clients(request: pytest.FixtureRequest) -> AsyncIterator[list[Su
             await client.close()
         if request.param == "live":
             with suppress(Exception):
-                await _drop_namespace(url, namespace)
+                await drop_namespace(url, namespace, **CREDENTIALS)
 
 
 @pytest.fixture(autouse=True)

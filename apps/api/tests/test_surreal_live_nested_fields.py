@@ -37,6 +37,7 @@ from sibyl_core.backends.surreal.schema_version import (
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.models.sources import SourceSkippedRecord
 from sibyl_core.observability import telemetry_registry
+from tests.live_namespaces import drop_namespace
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1",
@@ -64,19 +65,12 @@ def _client(namespace: str) -> SurrealContentClient:
 
 
 async def _drop_namespace(namespace: str) -> None:
-    from surrealdb import AsyncSurreal
-
-    client = AsyncSurreal(_live_surreal_url())
-    try:
-        await client.signin(
-            {
-                "username": os.environ.get("SIBYL_SURREAL_USERNAME", "root"),
-                "password": os.environ.get("SIBYL_SURREAL_PASSWORD", "root"),
-            }
-        )
-        await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-    finally:
-        await client.close()
+    await drop_namespace(
+        _live_surreal_url(),
+        namespace,
+        username=os.environ.get("SIBYL_SURREAL_USERNAME", "root"),
+        password=os.environ.get("SIBYL_SURREAL_PASSWORD", "root"),
+    )
 
 
 @asynccontextmanager
