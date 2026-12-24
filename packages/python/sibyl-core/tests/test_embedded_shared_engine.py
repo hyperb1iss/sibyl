@@ -16,7 +16,6 @@ import pytest
 
 from sibyl_core.backends.surreal import dedicated_client as dedicated_client_module
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
-from sibyl_core.errors import WriteRefusedError
 
 pytest.importorskip("surrealdb")
 
@@ -458,15 +457,19 @@ async def test_memory_urls_keep_one_store_per_connection(monkeypatch) -> None:
         await asyncio.gather(first.close(), second.close())
 
 
-@pytest.mark.parametrize("value", ["a\x00", {"text": ["a\x00"]}, {"a\x00": 1}])
 @pytest.mark.parametrize("url", ["memory://", "surrealkv://{dir}"])
-async def test_text_the_engine_could_not_read_back_is_never_saved(tmp_path, url, value) -> None:
+async def test_the_engine_keeps_a_nul_it_cannot_return(tmp_path, url) -> None:
+    # The API refuses such text because of this. When the last read here stops
+    # failing, the refusal in sibyl.api.stored_text can go.
     client = _client(url.format(dir=tmp_path / "store"), "one")
     try:
-        await client.execute_query("CREATE note:kept SET value = 'a';")
-        with pytest.raises(WriteRefusedError, match="NUL character"):
-            await client.execute_query("CREATE note SET value = $value RETURN NONE;", value=value)
-        assert await client.execute_query("SELECT VALUE value FROM note;") == ["a"]
+        await client.execute_query(
+            "CREATE note:one SET value = $value RETURN NONE;", value="a\x00b"
+        )
+        encoded = "RETURN encoding::base64::encode(<bytes>(SELECT VALUE value FROM ONLY note:one));"
+        assert await client.execute_query(encoded) == "YQBi"
+        with pytest.raises(RuntimeError, match="null byte"):
+            await client.execute_query("SELECT * FROM note;")
     finally:
         await client.close()
 

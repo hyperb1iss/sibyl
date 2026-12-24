@@ -20,9 +20,12 @@ import sibyl.mcp_tools.context as mcp_context
 from sibyl.api import idempotency
 from sibyl.api.app import create_api_app
 from sibyl.api.routes import (
+    context as context_routes,
     entities as entity_routes,
     epics as epic_routes,
+    experience as experience_routes,
     memory as memory_routes,
+    synthesis as synthesis_routes,
     tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
@@ -193,9 +196,11 @@ async def test_names_that_are_not_text_are_a_client_error(
 
 
 @pytest.mark.parametrize("org", ["embedded"], indirect=True)
-async def test_text_the_embedded_engine_cannot_hold_is_a_client_error(
+async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
     world: SimpleNamespace,
 ) -> None:
+    for routes in (context_routes, experience_routes, synthesis_routes):
+        world.app.include_router(routes.router, prefix="/api")
     await _task(world, "task_1")
     pattern = {"name": "Pool", "entity_type": "pattern", "skip_conflicts": True}
     writes = {
@@ -207,13 +212,24 @@ async def test_text_the_embedded_engine_cannot_hold_is_a_client_error(
         "/tasks/task_1/notes": {"content": "a\x00"},
         "/tasks/task_1/complete": {"learnings": "a\x00"},
         "/memory/raw": {"title": "Pool", "raw_content": "a\x00"},
+        "/memory/raw ": {"title": "Pool", "raw_content": "a", "metadata": {"a\x00": 1}},
+        "/memory/inspect/raw_1/corrections": {"action": "correct", "reason": "a\x00"},
+        "/memory/experience": {"content": "a\x00"},
+        "/context/reflect": {"content": "a\x00", "persist": True},
+        "/synthesis/draft": {"goal": "a\x00", "remember": True},
+        "PATCH /epics/epic_1": {"title": "a\x00"},
+        "/net/messages": {"channel": "general", "body": "a\x00"},
     }
 
     answers = {}
     async with client_for(world, world.ada) as client:
         for route, body in writes.items():
-            method, _, url = route.rpartition(" ")
+            method, _, url = route.strip().rpartition(" ")
             answers[route] = await client.request(method or "POST", f"/api{url}", json=body)
+        spelled_out = await client.post(
+            "/api/memory/raw", json={"title": "Pool", "raw_content": r"a \u0000 b"}
+        )
+        searched = await client.post("/api/memory/raw/recall", json={"query": "a\x00"})
 
     assert {route: answer.status_code for route, answer in answers.items()} == dict.fromkeys(
         writes, 400
@@ -222,6 +238,22 @@ async def test_text_the_embedded_engine_cannot_hold_is_a_client_error(
     # Nothing was saved that a later list could not read back.
     assert await _patterns(world) == []
     assert [task.name for task in await _stored(world, EntityType.TASK)] == ["task_1"]
+    # The escape written out as text is not the character, and a search saves nothing.
+    assert spelled_out.json()["raw_content"] == r"a \u0000 b"
+    assert searched.status_code == 200, searched.text
+
+
+@pytest.mark.parametrize("org", ["live"], indirect=True)
+async def test_a_server_keeps_the_text_the_embedded_engine_refuses(world: SimpleNamespace) -> None:
+    async with client_for(world, world.ada) as client:
+        saved = await client.post(
+            "/api/memory/raw", json={"title": "Pool", "raw_content": "a\x00b"}
+        )
+    created = await _create(world, world.ada, content="a\x00b")
+
+    assert saved.json()["raw_content"] == "a\x00b"
+    assert created.status_code == 201, created.text
+    assert [row.content for row in await _patterns(world)] == ["a\x00b"]
 
 
 async def test_a_lost_connection_is_not_a_missing_epic_or_a_taken_name(

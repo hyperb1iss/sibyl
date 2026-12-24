@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.event_types import WSEvent
+from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -52,7 +53,7 @@ async def touch_graph_entity_bookkeeping(
 router = APIRouter(
     prefix="/epics",
     tags=["epics"],
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 
 

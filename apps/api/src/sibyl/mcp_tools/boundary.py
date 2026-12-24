@@ -6,6 +6,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
+from sibyl.api.stored_text import refuse_unreadable_text
 from sibyl.auth.memory_targets import RelatedTargetNotFoundError
 from sibyl.locks import LockAcquisitionError
 from sibyl.mcp_tools.contracts import ToolRefusedError
@@ -32,6 +33,9 @@ _READABLE_REFUSALS = (
     WriteRefusedError,
 )
 
+# The tools that save what they are sent. The others may be asked anything.
+_STORES_TEXT = frozenset({"add", "manage", "reflect", "remember", "synthesis_draft"})
+
 
 def refusal_reason(error: BaseException | None) -> str | None:
     """What to tell the caller about `error`, or None when it is not theirs to read."""
@@ -57,6 +61,8 @@ class SibylMCPServer(MCPServer):
         started_at = time.perf_counter()
         outcome = "cancelled"
         try:
+            if name in _STORES_TEXT:
+                refuse_unreadable_text(arguments)
             result = await super().call_tool(name, arguments, context)
             outcome = _outcome(result)
             return result
@@ -67,6 +73,9 @@ class SibylMCPServer(MCPServer):
                 raise
             # `exc` names the tool, as the SDK does for a refusal of its own.
             raise ToolRefusedError(f"{exc}: {reason}") from exc.__cause__
+        except WriteRefusedError as exc:
+            outcome = "refused"
+            raise ToolRefusedError(str(exc)) from exc
         except ToolError:
             outcome = "refused"
             raise

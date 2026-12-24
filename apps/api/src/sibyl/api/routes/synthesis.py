@@ -16,6 +16,7 @@ from sibyl.api.schemas import (
     SynthesisPlanRequest,
     SynthesisPlanResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import ProjectAuthorizationError, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -224,7 +225,7 @@ async def handbook_synthesis_route(
         ) from exc
 
 
-@router.post("/draft", response_model=SynthesisDraftResponse)
+@router.post("/draft", response_model=SynthesisDraftResponse, dependencies=[Depends(readable_body)])
 @serialize_idempotent_request
 async def draft_synthesis_route(
     request: SynthesisDraftRequest,

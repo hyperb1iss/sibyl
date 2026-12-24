@@ -27,6 +27,7 @@ from sibyl.api.schemas import (
     RawMemoryRememberRequest,
     RawMemoryResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -87,7 +88,7 @@ def _capture_expiry(request: RawMemoryRememberRequest) -> dict[str, Any]:
 @router.post(
     "/raw",
     response_model=RawMemoryResponse,
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 @serialize_idempotent_request
 async def remember_raw(

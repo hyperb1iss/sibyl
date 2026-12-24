@@ -19,6 +19,7 @@ from sibyl.api.schemas import (
     EntityBulkCreateRequest,
     EntityBulkCreateResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -43,7 +44,10 @@ log = structlog.get_logger()
 router = APIRouter(
     prefix="/entities",
     tags=["entities"],
-    dependencies=[Depends(require_org_role(*contracts.READ_ROLES))],
+    dependencies=[
+        Depends(require_org_role(*contracts.READ_ROLES)),
+        Depends(readable_body),
+    ],
 )
 
 

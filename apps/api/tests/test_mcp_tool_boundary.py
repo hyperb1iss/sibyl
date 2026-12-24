@@ -17,7 +17,9 @@ from sibyl.config import settings
 from sibyl.locks import LockAcquisitionError
 from sibyl.main import create_combined_app
 from sibyl.mcp_tools import management
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.server import create_mcp_server
+from sibyl_core.config import settings as core_settings
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.observability import telemetry_registry
 from sibyl_core.services.surreal_content import MemoryScope
@@ -336,6 +338,39 @@ async def test_a_readable_row_is_changed_by_whoever_may_write_its_scope(
     assert set(refused) == {"view_only", "team_in_view_only_project"}
     for text in refused.values():
         assert "project writes require contributor access" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("add", {"title": "Note", "content": "a\x00"}),
+        ("manage", {"action": "add_note", "entity_id": "task_1", "data": {"content": "a\x00"}}),
+        ("reflect", {"content": "a\x00"}),
+        ("remember", {"title": "Note", "content": "a\x00"}),
+        ("synthesis_draft", {"goal": "a\x00"}),
+    ],
+)
+async def test_text_the_embedded_engine_cannot_return_is_refused(
+    caller: mcp_context.McpContext,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    monkeypatch.setattr(core_settings, "surreal_url", "memory://")
+    refused, embedded = await call(tool, **arguments)
+    _, searched = await call("search", query="a\x00")
+    monkeypatch.setattr(core_settings, "surreal_url", "ws://db.example.test/rpc")
+    monkeypatch.setattr(
+        mcp_context, "require_context", AsyncMock(side_effect=ToolRefusedError("reached the tool"))
+    )
+    _, server = await call(tool, **arguments)
+
+    assert refused
+    assert "cannot return a NUL character" in embedded
+    # A search saves nothing, and a server returns the character.
+    assert "Memory retrieval reads one project." in searched
+    assert "reached the tool" in server
 
 
 @pytest.mark.asyncio
