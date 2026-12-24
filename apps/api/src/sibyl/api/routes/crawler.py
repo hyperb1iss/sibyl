@@ -533,14 +533,15 @@ async def delete_source(
         # The graph goes first, so a delete that stops halfway can be repeated.
         document_ids = await list_source_document_ids(session, source_id=source.id)
         await remove_documents_from_graph(str(org.id), document_ids)
-        source = await delete_crawl_source_record(
+        deleted = await delete_crawl_source_record(
             session,
             source_id=source.id,
             organization_id=org.id,
         )
-        if source is None:
+        if deleted is None:
             raise HTTPException(status_code=404, detail=f"Source not found: {source_id}")
-        # A crawl still reading a document can have written to the graph in between.
+        # A crawl still reading can have added documents, or written to the graph, in between.
+        source, document_ids = deleted
         await remove_documents_from_graph(str(org.id), document_ids)
 
         log.info("Deleted crawl source", id=source_id, name=source.name)

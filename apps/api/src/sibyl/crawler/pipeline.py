@@ -38,6 +38,7 @@ from sibyl.persistence.content_common import (
     DocumentChunkRecord,
 )
 from sibyl.persistence.content_runtime import (
+    delete_crawled_document_record,
     delete_document_chunks_for_document,
     get_content_read_session,
     get_crawl_source_by_id,
@@ -440,6 +441,7 @@ class IngestionPipeline:
 
             if not chunks:
                 log.debug("No chunks created for document", url=document.url)
+                await self._cleared_after_delete(stored_document)
                 return
 
             # Generate embeddings if enabled
@@ -537,16 +539,20 @@ class IngestionPipeline:
         """Whether the document was deleted while it was read; then nothing of it stays.
 
         Embedding a file takes seconds, and its source can be deleted in that
-        time. Asked after the last write: a delete that comes later finds
-        everything itself.
+        time, even just before the document's row is saved. Asked after the
+        last write: a delete that comes later finds everything itself.
         """
         organization_id = UUID(self.organization_id)
         async with get_content_read_session() as session:
             stored = await get_crawled_document_for_org(
                 session, document_id=document.id, organization_id=organization_id
             )
-            if stored is not None:
+            source = await get_crawl_source_by_id(session, source_id=document.source_id)
+            if stored is not None and source is not None:
                 return False
+            await delete_crawled_document_record(
+                session, document_id=document.id, organization_id=organization_id
+            )
             await delete_document_chunks_for_document(
                 session, document_id=document.id, organization_id=organization_id
             )

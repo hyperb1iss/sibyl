@@ -6,6 +6,7 @@ server.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.api.routes import crawler as crawler_routes
+from sibyl.crawler import pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
@@ -86,11 +88,11 @@ async def add_folder(world: SimpleNamespace) -> CrawlSourceRecord:
     )
 
 
-def long_file(source: CrawlSourceRecord) -> CrawledDocumentRecord:
+def long_file(source: CrawlSourceRecord, name: str = "release-steps.md") -> CrawledDocumentRecord:
     return CrawledDocumentRecord(
         source_id=source.id,
         organization_id=source.organization_id,
-        url=f"{source.url}/release-steps.md",
+        url=f"{source.url}/{name}",
         title="Release steps",
         content="\n\n".join(
             f"## Step {step}\n\n" + f"Quasarwombat checks gate {step} before the tag. " * 12
@@ -151,6 +153,22 @@ async def rows_from_the_crawl(world: SimpleNamespace, crawled: SimpleNamespace) 
         *await crawled.graph.client.execute_query("SELECT uuid FROM relates_to;"),
     ]
     return {str(row["uuid"]) for row in rows} - {crawled.topic}
+
+
+async def stored_rows(world: SimpleNamespace, source: CrawlSourceRecord) -> list[str]:
+    """The source's rows outside the graph, by table."""
+    return [
+        table
+        for table, column in (
+            ("crawl_sources", "uuid"),
+            ("crawled_documents", "source_id"),
+            ("document_chunks", "source_id"),
+        )
+        for _ in await world.content.execute_query(
+            f"SELECT uuid FROM {table} WHERE {column} = $source_id;",  # noqa: S608
+            source_id=str(source.id),
+        )
+    ]
 
 
 @pytest.mark.parametrize("what", ["source", "document"])
@@ -238,8 +256,89 @@ async def test_a_source_deleted_while_a_file_is_read_leaves_nothing(
     assert stats.chunks_created > 1
     assert stats.entities_linked == 1
     assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic=topic)) == set()
-    assert await world.content.execute_query("SELECT uuid FROM document_chunks;") == []
+    assert await stored_rows(world, source) == []
     assert (await graph.entity_manager.get(topic)).name == "Release tag"
+
+
+@pytest.mark.parametrize("content", ["Quasarwombat checks the gate.", ""], ids=["text", "empty"])
+async def test_a_source_deleted_just_before_a_file_is_saved_leaves_nothing(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    """The file's row is saved after the delete, so the row alone looks alive."""
+    source = await add_folder(world)
+    graph = await get_surreal_graph_runtime(world.id)
+    save_row = crawler_pipeline.save_crawled_document_record
+
+    async def after_the_delete(*args: object, **kwargs: object) -> CrawledDocumentRecord:
+        async with client_for(world, world.ada) as client:
+            assert (await client.delete(f"/api/sources/{source.id}")).status_code == 200
+        return await save_row(*args, **kwargs)
+
+    monkeypatch.setattr(crawler_pipeline, "save_crawled_document_record", after_the_delete)
+    pipeline = IngestionPipeline(world.id, generate_embeddings=False)
+    pipeline._entity_manager = graph.entity_manager
+    stats = IngestionStats(source_id=source.id, source_name=source.name)
+
+    await pipeline._process_document(
+        replace(long_file(source), content=content), stats, SourceType.LOCAL
+    )
+
+    assert stats.chunks_created == (1 if content else 0)
+    assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic="")) == set()
+    assert await stored_rows(world, source) == []
+
+
+async def test_a_file_added_during_the_delete_leaves_nothing(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is read to its end after the delete listed the documents and before their rows go."""
+    crawled = await crawl_folder(world)
+    delete_rows = crawler_routes.delete_crawl_source_record
+    stats = IngestionStats(source_id=crawled.source.id, source_name=crawled.source.name)
+
+    async def after_another_file(*args: object, **kwargs: object) -> object:
+        await crawled.pipeline._process_document(
+            long_file(crawled.source, "rollback.md"), stats, SourceType.LOCAL
+        )
+        assert await rows_from_the_crawl(world, crawled)
+        return await delete_rows(*args, **kwargs)
+
+    monkeypatch.setattr(crawler_routes, "delete_crawl_source_record", after_another_file)
+
+    async with client_for(world, world.ada) as client:
+        assert (await client.delete(f"/api/sources/{crawled.source.id}")).status_code == 200
+
+    assert await rows_from_the_crawl(world, crawled) == set()
+    assert await stored_rows(world, crawled.source) == []
+
+
+async def test_a_file_saved_while_the_delete_commits_leaves_nothing(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The transaction can't see the file, and its reader still saw the source."""
+    crawled = await crawl_folder(world)
+    late_file = long_file(crawled.source, "rollback.md")
+    run = surreal_content._select_many_raw
+    commits = 0
+
+    async def as_a_file_is_saved(client: object, query: str, **params: object) -> object:
+        nonlocal commits
+        rows = await run(client, query, **params)
+        if "DELETE FROM crawl_sources" in query:
+            commits += 1
+            if commits == 1:
+                await surreal_content.save_crawled_document_record(None, document=late_file)
+                assert await crawled.pipeline._create_guidance_entity(late_file)
+        return rows
+
+    monkeypatch.setattr(surreal_content, "_select_many_raw", as_a_file_is_saved)
+
+    async with client_for(world, world.ada) as client:
+        assert (await client.delete(f"/api/sources/{crawled.source.id}")).status_code == 200
+
+    assert commits
+    assert await rows_from_the_crawl(world, crawled) == set()
+    assert await stored_rows(world, crawled.source) == []
 
 
 @pytest.mark.parametrize("what", ["source", "document"])
