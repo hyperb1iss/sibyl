@@ -7,6 +7,7 @@ server.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from fastapi import Request
 
 from sibyl.api.routes import (
     entities as entity_routes,
+    entity_mutations,
     search as search_routes,
     tasks as task_routes,
 )
@@ -21,7 +23,7 @@ from sibyl.auth.dependencies import get_current_user
 from sibyl_core.auth import AuthUser
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import AuthorType, Note
-from sibyl_core.projection import project_entity_passages
+from sibyl_core.projection import PassageRetirement, project_entity_passages
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from tests.test_routes_net import (
     client_for,
@@ -117,6 +119,29 @@ async def test_notes_go_with_the_task_they_are_on(
 
     assert await stored_ids(world) == before
     assert kept_note in before
+
+
+async def test_only_a_long_note_is_searched_for_passages(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The search costs a round trip per note, and most notes are a line or two."""
+    task_id = await create_work_item(world, EntityType.TASK)
+    short = [await add_note(world, task_id, f"Tried queue size {size}.") for size in (8, 16, 32)]
+    long = await add_note(world, task_id, LONG_NOTE)
+    searched: list[str] = []
+    retire = entity_mutations.retire_entity_passages
+
+    async def recording(*, source_id: str, **kwargs: Any) -> PassageRetirement:
+        searched.append(source_id)
+        return await retire(source_id=source_id, **kwargs)
+
+    monkeypatch.setattr(entity_mutations, "retire_entity_passages", recording)
+
+    async with client_for(world, world.grace) as client:
+        assert (await client.delete(f"/api/entities/{task_id}")).status_code == 204
+
+    assert searched == [long, task_id]
+    assert not {task_id, long, *short} & await stored_ids(world)
 
 
 async def test_a_note_the_caller_may_not_delete_stays(world: SimpleNamespace) -> None:

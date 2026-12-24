@@ -73,6 +73,7 @@ from sibyl_core.projection import (
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
+    should_project_passages,
 )
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
@@ -940,7 +941,7 @@ async def _require_delete_access(
 
 async def _deletable_notes(
     runtime: Any, existing: Any, *, ctx: AuthContext, content_session: Any
-) -> list[str]:
+) -> list[Any]:
     """The notes on a task that go with it: all but those the caller may not delete.
 
     A note that names no project of its own is held to the project of its task.
@@ -948,7 +949,7 @@ async def _deletable_notes(
     if existing.entity_type not in _TYPES_WITH_NOTES:
         return []
     task_project_id = policy.entity_read_project_id(existing)
-    note_ids: list[str] = []
+    notes: list[Any] = []
     for note in await runtime.entity_manager.get_notes_for_task(existing.id, limit=_ALL_NOTES):
         try:
             await _require_delete_access(
@@ -965,8 +966,8 @@ async def _deletable_notes(
                 status_code=exc.status_code,
             )
             continue
-        note_ids.append(note.id)
-    return note_ids
+        notes.append(note)
+    return notes
 
 
 async def _check_delete(
@@ -1089,10 +1090,11 @@ async def delete_entity(
                 if_unshared=if_unshared is True,
             )
 
-            note_ids = await _deletable_notes(
+            notes = await _deletable_notes(
                 runtime, existing, ctx=ctx, content_session=content_session
             )
-            doomed = [*note_ids, entity_id]
+            # A task can have hundreds of notes, and few are long enough for passages.
+            long_notes = [note.id for note in notes if should_project_passages(note)]
 
             # Spans first, parent second. Spans are derived, so retiring them
             # while the memory still exists costs nothing that a reprojection
@@ -1102,7 +1104,7 @@ async def delete_entity(
             # instead stranded the spans permanently, because the retry's own
             # existence check would 404 on the parent that was already gone
             # while the spans went on serving the deleted text.
-            for doomed_id in doomed:
+            for doomed_id in [*long_notes, entity_id]:
                 retirement = await retire_entity_passages(
                     entity_manager=runtime.entity_manager,
                     source_id=doomed_id,
@@ -1129,6 +1131,7 @@ async def delete_entity(
                     )
 
             # Delete from graph
+            doomed = [*(note.id for note in notes), entity_id]
             if entity_id not in await runtime.entity_manager.delete_many(doomed):
                 raise HTTPException(status_code=500, detail="Delete failed")
 
