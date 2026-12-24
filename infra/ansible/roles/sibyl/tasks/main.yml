@@ -69,6 +69,7 @@
     name: python3-debian
     state: present
     update_cache: true
+  register: sibyl_apt_library
 
 - name: Add the Docker apt repository
   ansible.builtin.deb822_repository:
@@ -80,6 +81,8 @@
     architectures: ["{{ sibyl_docker_arch }}"]
     signed_by: /etc/apt/keyrings/docker.asc
     state: present
+  # A dry run only pretends to install the library this module needs.
+  when: not (ansible_check_mode and sibyl_apt_library is changed)
 
 # Releases up to 1.7.0 wrote the same repository in the one-line format.
 - name: Remove the one-line Docker apt source

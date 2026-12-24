@@ -56,6 +56,23 @@ def test_docker_repository_replaces_the_one_line_source() -> None:
     assert [name for name in names if name in steps] == steps
 
 
+@pytest.mark.parametrize(
+    ("dry_run", "installs", "writes"),
+    [(True, True, False), (True, False, True), (False, True, True), (False, False, True)],
+)
+def test_dry_run_skips_the_source_only_without_its_library(
+    *, dry_run: bool, installs: bool, writes: bool
+) -> None:
+    library = _task("Install the library that writes apt source files")
+    source = _task("Add the Docker apt repository")
+    environment = _role_environment()
+
+    due = environment.compile_expression(source["when"])(
+        {"ansible_check_mode": dry_run, library["register"]: {"changed": installs}}
+    )
+    assert due is writes
+
+
 def _unit() -> dict[str, dict[str, str]]:
     """The unit's sections, with configparser's lowercase keys."""
     parser = configparser.ConfigParser(interpolation=None)
@@ -136,6 +153,7 @@ def _role_environment() -> NativeEnvironment:
     environment.filters["difference"] = lambda left, right: [
         item for item in dict.fromkeys(left) if item not in right
     ]
+    environment.tests["changed"] = lambda result: result["changed"]
     environment.tests["match"] = lambda value, pattern: re.match(pattern, value) is not None
     return environment
 
