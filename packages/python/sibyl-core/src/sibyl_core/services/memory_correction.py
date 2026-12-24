@@ -312,6 +312,8 @@ async def _preview_loaded_memory_correction(
     revised_content: str | None = None,
 ) -> MemoryCorrectionPreview:
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
+    writable_projects = None if writable_projects is None else tuple(writable_projects)
+    maintained_projects = None if maintained_projects is None else tuple(maintained_projects)
     accessible_teams = None if accessible_teams is None else tuple(accessible_teams)
     accessible_delegations = (
         None if accessible_delegations is None else tuple(accessible_delegations)
@@ -353,7 +355,7 @@ async def _preview_loaded_memory_correction(
         memory_scope=memory.memory_scope,
         scope_key=memory.scope_key,
         accessible_projects=(
-            accessible_projects if writable_projects is None else tuple(writable_projects)
+            accessible_projects if writable_projects is None else writable_projects
         ),
         maintained_projects=maintained_projects,
         accessible_teams=accessible_teams,
@@ -506,6 +508,7 @@ async def _preview_loaded_memory_correction(
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
             writable_projects=writable_projects,
+            maintained_projects=maintained_projects,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
         descendants = await discover_source_correction_descendants(
@@ -703,6 +706,7 @@ async def apply_memory_correction(
 ) -> MemoryCorrectionResult:
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
     writable_projects = None if writable_projects is None else tuple(writable_projects)
+    maintained_projects = None if maintained_projects is None else tuple(maintained_projects)
     accessible_teams = None if accessible_teams is None else tuple(accessible_teams)
     accessible_delegations = (
         None if accessible_delegations is None else tuple(accessible_delegations)
@@ -798,6 +802,7 @@ async def apply_memory_correction(
         principal_id=principal_id,
         accessible_projects=accessible_projects,
         writable_projects=writable_projects,
+        maintained_projects=maintained_projects,
         replacement_source_id=canonical_replacement_source_id,
         duplicate_of_source_id=canonical_duplicate_of_source_id,
         accessible_teams=accessible_teams,

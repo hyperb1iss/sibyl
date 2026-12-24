@@ -23,6 +23,7 @@ from sibyl_core.memory_pipeline.lifecycle import (
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
+    declared_source_ids,
 )
 from sibyl_core.models.entities import Relationship, RelationshipType
 from sibyl_core.models.reflection import (
@@ -41,7 +42,6 @@ from sibyl_core.services.memory_policy import (
     _metadata_str,
     _metadata_str_values,
     _promoted_entity_retirement_allowed,
-    _promoted_entity_write_allowed,
     _raw_memory_retirement_allowed,
     raw_memory_source_fingerprint,
     suppression_target_visible,
@@ -201,6 +201,7 @@ async def _correction_graph_entity_ids(
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
     writable_projects: Iterable[str] | None = None,
+    maintained_projects: Iterable[str] | None = None,
     allowed_memory_scope_keys: Iterable[str] | None = None,
 ) -> _CorrectionGraphTargets:
     """Find the graph rows projected from this capture.
@@ -251,11 +252,15 @@ async def _correction_graph_entity_ids(
     `promoted_entity_id` and friends are read straight off the capture's
     metadata bag, and capture metadata is pass-through rather than a
     whitelist, so without a check a caller could name somebody else's entity,
-    correct their own capture, and retire a row they cannot write. The
-    reflection path guards its supersession targets exactly this way
-    (`_authorized_superseded_entity_ids`).
+    correct their own capture, and retire a row that is not theirs to retire.
+    Project write access is not enough for that: the row's author may, and
+    anyone else needs maintainer on its project, the rule a correction of the
+    row's own capture would meet. The reflection path guards its supersession
+    targets exactly this way (`_authorized_superseded_entity_ids`).
     """
 
+    writable_projects = tuple(writable_projects or ())
+    maintained_projects = tuple(maintained_projects or ())
     rows: list[dict[str, Any]] = []
     cursor = ""
     while True:
@@ -313,10 +318,16 @@ async def _correction_graph_entity_ids(
         except Exception:
             target = None
         if target is not None:
-            allowed = _promoted_entity_write_allowed(
+            # A row that lists this capture as its source is one the lineage
+            # walk retires whoever promoted it. Any other row is only the
+            # caller's claim, and answers to the correction rule in its own right.
+            allowed = memory.id in declared_source_ids(
+                target.metadata
+            ) or _promoted_entity_retirement_allowed(
                 entity=target,
                 principal_id=principal_id,
-                writable_projects=tuple(writable_projects or ()),
+                writable_projects=writable_projects,
+                maintained_projects=maintained_projects,
             )
         if allowed and allowed_memory_scope_keys is not None:
             allowed = suppression_target_visible(
@@ -552,6 +563,7 @@ async def _project_correction_to_graph(
     replacement_source_id: str | None,
     duplicate_of_source_id: str | None,
     writable_projects: Iterable[str] | None = None,
+    maintained_projects: Iterable[str] | None = None,
     accessible_teams: Iterable[str] | None = None,
     accessible_delegations: Iterable[str] | None = None,
     allowed_memory_scope_keys: Iterable[str] | None = None,
@@ -580,6 +592,7 @@ async def _project_correction_to_graph(
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
             writable_projects=writable_projects,
+            maintained_projects=maintained_projects,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
     except Exception as exc:

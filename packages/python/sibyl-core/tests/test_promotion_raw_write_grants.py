@@ -6,10 +6,13 @@ correction rule: the author may, given project write access, and anyone else
 needs project maintainer on the capture's project.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.reflection import ReflectionCandidate
+from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_reflection import persist_reflection_candidate, promote_raw_memory
 from sibyl_core.services.memory_sharing import share_memory
 from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
@@ -28,6 +31,15 @@ _CORRECTION_CASES = [
     pytest.param(_PROMOTER, {_PROJECT}, set(), True, id="author"),
     pytest.param(_PROMOTER, set(), set(), False, id="author-without-write"),
 ]
+
+
+@pytest.fixture
+def correction_runtime(runtime, monkeypatch):
+    monkeypatch.setattr(
+        "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
+        AsyncMock(return_value=runtime),
+    )
+    return runtime
 
 
 async def _project_entity(runtime, *, owner: str, entity_id: str) -> Entity:
@@ -286,3 +298,70 @@ async def test_raw_promotion_holds_its_source_to_the_api_keys_memory_spaces(
     assert current is not None
     if reason != "promoted":
         assert "promoted_entity_id" not in current.metadata
+
+
+@pytest.mark.parametrize(
+    ("entity_author", "maintained", "retired"),
+    [
+        pytest.param("source-author", set(), True, id="its-author"),
+        pytest.param("someone-else", set(), False, id="contributor"),
+        pytest.param("someone-else", {_PROJECT}, True, id="maintainer"),
+    ],
+)
+async def test_a_correction_retires_a_named_entity_under_the_correction_rule(
+    correction_runtime, content_store, entity_author, maintained, retired
+):
+    """A capture's metadata is its writer's, so an entity it names is a claim, not a link."""
+    runtime = correction_runtime
+    named = await _project_entity(runtime, owner=entity_author, entity_id="decision_named")
+    source = await _project_capture(runtime, author="source-author", promoted_entity_id=named.id)
+
+    result = await apply_memory_correction(
+        organization_id=source.organization_id,
+        source_id=source.id,
+        principal_id="source-author",
+        action="mark_wrong",
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+        maintained_projects=maintained,
+    )
+
+    assert result.applied
+    stored = await runtime.entity_manager.get(named.id)
+    assert ("correction_blockers" in stored.metadata) is retired
+    assert result.refused_entity_ids == ([] if retired else [named.id])
+
+
+async def test_an_authors_correction_reaches_the_copy_someone_else_promoted(
+    correction_runtime, content_store
+):
+    """The promoted row is the promoter's, but it was made from the author's memory."""
+    runtime = correction_runtime
+    source = await _project_capture(runtime, author="source-author")
+    promoted = await promote_raw_memory(
+        raw_memory_id=source.id,
+        organization_id=source.organization_id,
+        principal_id=_PROMOTER,
+        promote_to_scope="project",
+        promote_to_scope_key=_PROJECT,
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+        maintained_projects={_PROJECT},
+    )
+    assert promoted.success, promoted.reason
+
+    result = await apply_memory_correction(
+        organization_id=source.organization_id,
+        source_id=source.id,
+        principal_id="source-author",
+        action="mark_wrong",
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+    )
+
+    assert result.applied
+    assert result.propagation_complete
+    assert result.refused_entity_ids == []
+    copy = await runtime.entity_manager.get(promoted.promoted_id)
+    assert copy.created_by == _PROMOTER
+    assert source.id in copy.metadata["correction_blockers"]

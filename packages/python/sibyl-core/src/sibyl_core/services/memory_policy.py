@@ -517,26 +517,6 @@ def _promoted_entity_scope(entity: Any) -> tuple[Mapping[str, object], MemorySco
     return metadata, target_scope, target_scope_key
 
 
-def _promoted_entity_write_allowed(
-    *,
-    entity: Any,
-    principal_id: str | None,
-    writable_projects: Iterable[str] | None,
-) -> bool:
-    metadata, target_scope, target_scope_key = _promoted_entity_scope(entity)
-    if target_scope is MemoryScope.PRIVATE:
-        owner_id = _promoted_entity_owner_id(entity, metadata)
-        if not owner_id or owner_id != principal_id:
-            return False
-    decision = authorize_memory_write(
-        principal_id=principal_id,
-        memory_scope=target_scope,
-        scope_key=target_scope_key,
-        accessible_projects=writable_projects,
-    )
-    return decision.allowed
-
-
 def _promoted_entity_retirement_allowed(
     *,
     entity: Any,
@@ -545,7 +525,7 @@ def _promoted_entity_retirement_allowed(
     maintained_projects: Iterable[str] | None,
     candidate_author_id: str | None = None,
 ) -> bool:
-    """Whether a promotion may supersede or invalidate this graph memory.
+    """Whether a promotion or a correction may retire this graph memory.
 
     The graph row answers to whoever promoted it, under the same correction
     rule as the capture it came from.
