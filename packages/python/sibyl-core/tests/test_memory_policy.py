@@ -696,6 +696,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "write id guard: finds the project an existing row lives in so a write "
         "never moves it; does not decide who may see the row"
     ),
+    "services/graph_task_notes.py::_in_project": (
+        "write stamp: puts a new note in the project its task is in by then, unless "
+        "the note names readers that are not a project's"
+    ),
     "projection/memory.py::_projected_entity": "write stamp: mirrors an inherited scope",
     "projection/memory.py::_projected_fact_entity": "write stamp: mirrors an inherited scope",
     "projection/memory.py::_projection_allowed": "derivation gate: refuses to project private and delegated sources at all",

@@ -1418,6 +1418,8 @@ async def add(
         raise
     except EntityExistsError as e:
         return _failed("name_taken", f"Failed: {e}")
+    except EntityNotFoundError as e:
+        return _failed("not_found", str(e))
     except (WriteRefusedError, ModelValidationError) as e:
         return _failed("refused", f"Failed: {e}")
     except Exception as e:

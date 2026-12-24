@@ -364,6 +364,9 @@ def _entity_from_candidate(
             principal_id=principal_id,
         )
     )
+    if entity_type is EntityType.NOTE:
+        # Nobody has checked that this note may go on the task its bag names.
+        metadata.pop("task_id", None)
     # The strip drops any lineage the bag names. These are the sources this
     # promotion resolved, and the review it accepted.
     metadata["raw_source_ids"] = source_ids

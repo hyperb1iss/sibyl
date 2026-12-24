@@ -146,6 +146,11 @@ def passage_entity_id(source_id: str, passage_index: int) -> str:
     return _generate_id("passage", "memory", source_id, str(passage_index))
 
 
+def possible_passage_ids(source_id: str) -> list[str]:
+    """The IDs of all the passages that a memory can have, stored or not."""
+    return [passage_entity_id(source_id, index) for index in range(MAX_PASSAGES_PER_SOURCE)]
+
+
 def spans_cover_parent(spans: Sequence[tuple[int | None, int | None, bool]]) -> bool:
     """Whether this exact set of spans accounts for a whole parent body.
 
@@ -899,6 +904,7 @@ __all__ = [
     "entity_scope_stamps",
     "passage_entity_id",
     "plan_entity_passages",
+    "possible_passage_ids",
     "project_entity_passages",
     "reproject_entity_passages",
     "restamp_entity_passages",

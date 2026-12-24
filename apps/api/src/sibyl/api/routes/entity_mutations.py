@@ -71,6 +71,7 @@ from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
     entity_scope_stamps,
+    possible_passage_ids,
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
@@ -215,6 +216,8 @@ def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
             },
         )
     message = str(result.message or "Entity creation failed")
+    if result.failure == "not_found":
+        raise HTTPException(status_code=404, detail=message)
     if result.failure == "refused":
         raise HTTPException(status_code=400, detail=sanitize_error_text(message))
     # Whether the row landed is not known. A 5xx keeps the caller's copy, and
@@ -1222,6 +1225,20 @@ async def delete_entity(
             doomed = [*(note.id for note in notes), entity_id]
             if entity_id not in await runtime.entity_manager.delete_many(doomed):
                 raise HTTPException(status_code=500, detail="Delete failed")
+
+            # A note can join its task until the task is gone, and a passage its note
+            # until the note is. Neither can from here on.
+            late = await _deletable_notes(
+                runtime, existing, ctx=ctx, content_session=content_session
+            )
+            leftovers = [note.id for note in late] + [
+                passage_id
+                for note in [*notes, *late]
+                if should_project_passages(note)
+                for passage_id in possible_passage_ids(note.id)
+            ]
+            if leftovers:
+                await runtime.entity_manager.delete_many(leftovers)
 
             if existing.entity_type == EntityType.PROJECT:
                 await delete_project_record(

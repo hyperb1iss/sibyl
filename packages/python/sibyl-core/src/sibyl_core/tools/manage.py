@@ -1134,24 +1134,6 @@ async def _add_note(
             message="data.content required for add_note",
         )
 
-    # Verify task exists
-    try:
-        task = await entity_manager.get(task_id)
-        if not task:
-            return ManageResponse(
-                success=False,
-                action="add_note",
-                entity_id=task_id,
-                message=f"Task not found: {task_id}",
-            )
-    except (KeyError, EntityNotFoundError):
-        return ManageResponse(
-            success=False,
-            action="add_note",
-            entity_id=task_id,
-            message=f"Task not found: {task_id}",
-        )
-
     # Parse author_type
     author_type_str = data.get("author_type", "user")
     try:
@@ -1162,16 +1144,25 @@ async def _add_note(
     author_name = data.get("author_name", "")
 
     note_id = _note_id(task_id, data)
-    stored = await write_task_note(
-        task,
-        entity_manager=entity_manager,
-        relationship_manager=relationship_manager,
-        note_id=note_id,
-        content=content,
-        author_type=author_type,
-        author_name=author_name,
-        created_at=datetime.now(UTC),
-    )
+    try:
+        # The task can also go between the read and the write.
+        stored = await write_task_note(
+            await entity_manager.get(task_id),
+            entity_manager=entity_manager,
+            relationship_manager=relationship_manager,
+            note_id=note_id,
+            content=content,
+            author_type=author_type,
+            author_name=author_name,
+            created_at=datetime.now(UTC),
+        )
+    except KeyError:
+        return ManageResponse(
+            success=False,
+            action="add_note",
+            entity_id=task_id,
+            message=f"Task not found: {task_id}",
+        )
 
     log.info(
         "add_note_success",

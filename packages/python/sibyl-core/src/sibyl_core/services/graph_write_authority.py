@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.errors import EntityExistsError, WriteRefusedError
 from sibyl_core.models.entities import Entity
 from sibyl_core.services.graph_client import SurrealGraphClient
-from sibyl_core.services.graph_common import execute_graph_transaction
+from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
 from sibyl_core.services.graph_entity_store import (
     _ENTITY_BULK_UPSERT_QUERY,
     _enforce_entity_content_limit,
@@ -14,6 +16,7 @@ from sibyl_core.services.graph_entity_store import (
     _parsed_metadata_snapshot,
 )
 from sibyl_core.services.graph_records import _snapshot_without_owned_keys, entity_from_surreal_row
+from sibyl_core.services.graph_task_notes import insert_where_they_belong
 
 
 def row_author(row: Entity) -> str | None:
@@ -92,27 +95,34 @@ async def replace_authorized_entity(
         .strip()
         .rstrip(";")
     )
-    results = await execute_graph_transaction(
-        client,
-        """
-        BEGIN TRANSACTION;
-        LET $result = {
-        LET $existing = SELECT * FROM entity WHERE uuid = $uuid;
-        IF crypto::sha256(type::string($existing)) != $fingerprint {
-            RETURN {error: 'changed write authority'};
-        };
-        LET $written = ("""
-        + upsert
-        + """);
-        RETURN {row: $written[0]};
-        };
-        RETURN $result;
-        COMMIT TRANSACTION;
-        """,
-        uuid=entity.id,
-        fingerprint=fingerprint,
-        rows=[record],
-    )
+
+    async def insert(rows: list[Any], guard: str, params: dict[str, Any]) -> object:
+        return await execute_graph_transaction(
+            client,
+            """
+            BEGIN TRANSACTION;
+            LET $result = {
+            LET $existing = SELECT * FROM entity WHERE uuid = $uuid;
+            IF crypto::sha256(type::string($existing)) != $fingerprint {
+                RETURN {error: 'changed write authority'};
+            };
+            """
+            + guard
+            + "LET $written = ("
+            + upsert
+            + """);
+            RETURN {row: $written[0]};
+            };
+            RETURN $result;
+            COMMIT TRANSACTION;
+            """,
+            uuid=entity.id,
+            fingerprint=fingerprint,
+            rows=rows,
+            **params,
+        )
+
+    results = normalize_graph_records(await insert_where_they_belong([record], insert))
     if len(results) == 1 and results[0].get("error") == "changed write authority":
         raise EntityExistsError("Entity identity already exists with changed write authority")
     if len(results) != 1:

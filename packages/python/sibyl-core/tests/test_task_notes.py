@@ -9,14 +9,26 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from sibyl_core.ai.operational_distillation import (
+    DistilledOperationalNotes,
+    build_operational_note_entities,
+)
 from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
 from sibyl_core.backends.surreal.in_clumps import IN_CLUMP
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.experience import (
+    OperationalEvidencePart,
+    OperationalExperience,
+    OperationalObservation,
+)
+from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.services import graph_entities
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
+from sibyl_core.services.memory_promotion import _entity_from_candidate
+from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.notes import shared_task_note_contents, write_task_note
 from tests.test_embedding_sweep import CountingProvider
 from tests.test_embedding_sweep import runtime as runtime
@@ -287,6 +299,130 @@ async def test_a_task_takes_every_note_however_many(store: SimpleNamespace) -> N
 
     [_, moved, passages] = await _everything(store)
     assert [*moved.values(), *passages.values()] == [{"project_id": "b"}] * len(notes) * 2
+
+
+_WRITES = {
+    "once": lambda manager, row: manager.create_direct_if_absent(row),
+    "over": lambda manager, row: manager.create_direct(row, generate_embedding=False),
+    "authorized": lambda manager, row: manager.create_direct_authorized(
+        row, principal_id="ada", project_id=row.metadata["project_id"]
+    ),
+    "bulk": lambda manager, row: manager.create_direct_bulk([row]),
+}
+
+
+@pytest.mark.parametrize("write", _WRITES)
+async def test_a_note_and_its_passages_are_stored_where_the_task_is_by_then(
+    store: SimpleNamespace, write: str
+) -> None:
+    await store.entity_manager.create_direct_if_absent(_task({"project_id": "a"}))
+    await _move(store, "b")
+    before = await store.entity_manager.get("task_1")
+    readers = {
+        "none": {"project_id": "a"},
+        "keyed": _for("a", principal_id="ada"),
+        "hers": {"project_id": "a", **_ADAS},
+    }
+    for note_id, audience in readers.items():
+        rows = [
+            Entity(
+                id=note_id,
+                name=note_id,
+                entity_type=EntityType.NOTE,
+                created_by="ada",
+                metadata={"task_id": "task_1", **audience},
+            ),
+            Entity(
+                id=f"{note_id}-passage",
+                name=note_id,
+                entity_type=EntityType.PASSAGE,
+                created_by="ada",
+                metadata={
+                    "parent_entity_id": note_id,
+                    "source_entity_type": "note",
+                    **audience,
+                },
+            ),
+        ]
+        for row in rows:
+            await _WRITES[write](store.entity_manager, row)
+
+    stored = {"none": {"project_id": "b"}, "keyed": _for("b", principal_id="ada")}
+    for kind, suffix in ((EntityType.NOTE, ""), (EntityType.PASSAGE, "-passage")):
+        rows = await _audiences(store, kind)
+        for note_id, audience in {**readers, **stored}.items():
+            assert rows[note_id + suffix] == audience
+    # Only a move or a delete of the task may get in the way of a note.
+    after = await store.entity_manager.get("task_1")
+    assert (after.revision, after.metadata) == (before.revision, before.metadata)
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@pytest.mark.parametrize(
+    ("row", "missing"),
+    [
+        ({"entity_type": EntityType.NOTE, "task_id": "gone"}, "Task not found: gone"),
+        (
+            {
+                "entity_type": EntityType.PASSAGE,
+                "parent_entity_id": "gone",
+                "source_entity_type": "note",
+            },
+            "Note not found: gone",
+        ),
+    ],
+)
+async def test_nothing_is_stored_beside_what_is_gone(
+    store: SimpleNamespace, write: str, row: dict[str, Any], missing: str
+) -> None:
+    kind, metadata = row["entity_type"], {k: v for k, v in row.items() if k != "entity_type"}
+    late = Entity(
+        id="late", name="late", entity_type=kind, metadata={**metadata, "project_id": "a"}
+    )
+    with pytest.raises(EntityNotFoundError, match=missing):
+        await _WRITES[write](store.entity_manager, late)
+    assert not await _audiences(store, kind)
+
+
+def test_a_note_made_from_a_capture_goes_on_no_task() -> None:
+    """The capture's metadata comes from its writer, who can name any task there."""
+    metadata = {"task_id": "task_1", "seen": "twice"}
+    promoted = _entity_from_candidate(
+        ReflectionCandidate(
+            kind="note",
+            title="Keys",
+            content="Rotate them.",
+            reason="useful",
+            confidence=0.9,
+            metadata=metadata,
+        ),
+        organization_id="org",
+        principal_id="ada",
+        domain=None,
+        project="b",
+        source_id=None,
+        memory_scope=MemoryScope.PROJECT,
+        scope_key="b",
+        policy_metadata={},
+    )
+    evidence = OperationalEvidencePart(id="e1", content_type="text", content="x")
+    [distilled] = build_operational_note_entities(
+        DistilledOperationalNotes(workflow="Rotate them."),
+        experience=OperationalExperience(
+            source_id="run",
+            goal="Rotate the keys",
+            observations=(OperationalObservation(id="o1", ordinal=1, evidence=(evidence,)),),
+            project_id="b",
+            metadata=metadata,
+        ),
+        organization_id="org",
+        created_by="ada",
+        content_hash="h",
+    )
+    for note in (promoted, distilled):
+        assert note.entity_type is EntityType.NOTE
+        assert (note.metadata["project_id"], note.metadata["seen"]) == ("b", "twice")
+        assert "task_id" not in note.metadata
 
 
 @pytest.mark.asyncio

@@ -54,7 +54,8 @@ async def write_task_note(
     A note says nothing of its own about who may read it, so one stored without
     its task's audience is open to everybody in the organization. Writing the
     same note again keeps the stored one as it stands, readers included, and
-    only finishes its link to the task.
+    only finishes its link to the task. A task that is gone by now raises
+    ``EntityNotFoundError``.
     """
     note = Note(
         id=note_id,
@@ -68,14 +69,18 @@ async def write_task_note(
         metadata=task_note_audience(task),
     )
     stored, _created = await entity_manager.create_direct_if_absent(note, generate_embedding=True)
-    await relationship_manager.create(
-        Relationship(
-            id=f"rel_{note.id}_belongs_to_{task.id}",
-            source_id=note.id,
-            target_id=task.id,
-            relationship_type=RelationshipType.BELONGS_TO,
-        )
+    link = Relationship(
+        id=f"rel_{note.id}_belongs_to_{task.id}",
+        source_id=note.id,
+        target_id=task.id,
+        relationship_type=RelationshipType.BELONGS_TO,
     )
+    try:
+        await relationship_manager.create(link)
+    except ValueError:
+        # A link needs both its ends, and the task can go right after the write.
+        await entity_manager.get(task.id)
+        raise
     return stored
 
 
