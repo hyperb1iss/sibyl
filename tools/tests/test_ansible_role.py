@@ -9,7 +9,8 @@ from typing import Any
 
 import yaml
 
-ROLE = Path(__file__).resolve().parents[2] / "infra/ansible/roles/sibyl"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ROLE = REPO_ROOT / "infra/ansible/roles/sibyl"
 # Variables Ansible itself provides that are not injected facts.
 MAGIC_VARIABLES = {"ansible_check_mode", "ansible_facts", "ansible_managed"}
 
@@ -68,3 +69,56 @@ def test_unit_waits_for_tailscale_and_keeps_trying() -> None:
     assert unit["Service"]["type"] == "oneshot"
     assert unit["Service"]["restart"] == "on-failure"
     assert int(unit["Service"]["restartsec"]) > 2  # noqa: PLR2004
+
+
+def test_reboot_starts_the_stack_without_a_build() -> None:
+    names = [task["name"] for task in _tasks()]
+    build = _task("Build the Caddy image")
+    compose = yaml.safe_load((ROLE / "files/docker-compose.yml").read_text(encoding="utf-8"))
+
+    assert _unit()["Service"]["execstart"].endswith(" up -d")
+    # Compose finds the image under this name only while the service sets none.
+    assert "image" not in compose["services"]["caddy"]
+    tag = build["ansible.builtin.command"]["argv"][3]
+    assert tag == f"{compose['name']}-caddy"
+    # A failed build stops the role before it stops, replaces or configures anything.
+    first_change = min(
+        names.index("Carry the old backend's state onto the host"),
+        names.index("Deploy the compose and Caddy config"),
+        names.index("Deploy the Caddy image build context"),
+    )
+    assert names.index("Ensure Docker is running") < names.index(build["name"]) < first_change
+
+
+def test_caddy_build_checks_what_the_role_deploys() -> None:
+    check = _task("Check whether the Caddy image needs a build")
+    deploy = _task("Deploy the Caddy image build context")
+    context = ROLE / "files/caddy"
+
+    assert check["check_mode"] is True
+    for option in ("src", "dest", "mode"):
+        assert check["ansible.builtin.copy"][option] == deploy["ansible.builtin.copy"][option]
+    # The build reads the Dockerfile from stdin, so it can use no other file.
+    assert [path.name for path in context.iterdir()] == ["Dockerfile"]
+
+
+def test_caddy_build_is_pinned_and_dependabot_moves_it() -> None:
+    dockerfile = (ROLE / "files/caddy/Dockerfile").read_text(encoding="utf-8")
+    bases = re.findall(r"^FROM (\S+)", dockerfile, re.MULTILINE)
+    versions = [
+        re.fullmatch(r"caddy:(\d+\.\d+\.\d+)(?:-builder)?@sha256:[0-9a-f]{64}", base)
+        for base in bases
+    ]
+    modules = re.findall(r"--with (\S+)", dockerfile)
+    dependabot = yaml.safe_load((REPO_ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    watched = {
+        update["directory"]
+        for update in dependabot["updates"]
+        if update["package-ecosystem"] == "docker"
+    }
+
+    assert all(versions), bases
+    assert len({version.group(1) for version in versions if version}) == 1, bases
+    assert modules
+    assert all(re.search(r"@v\d+\.\d+\.\d+$", module) for module in modules), modules
+    assert f"/{(ROLE / 'files/caddy').relative_to(REPO_ROOT)}" in watched

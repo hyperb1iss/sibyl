@@ -9,7 +9,7 @@ Wants=network-online.target tailscaled.service
 Type=oneshot
 RemainAfterExit=true
 WorkingDirectory={{ sibyl_dir }}
-ExecStart=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env up -d --build
+ExecStart=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env up -d
 ExecStop=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env down
 TimeoutStartSec=0
 # Caddy binds the Tailscale address, which can appear well after tailscaled

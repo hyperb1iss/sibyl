@@ -163,6 +163,26 @@
     group: "10001"
     mode: "0700"
 
+# The unit starts the stack without building, so a reboot needs no registry.
+# The build runs before the role touches the running stack or its files: when
+# it fails, nothing has changed yet, and a rerun finds the old Dockerfile on
+# the host and builds again.
+- name: Check whether the Caddy image needs a build
+  ansible.builtin.copy:
+    src: caddy
+    dest: "{{ sibyl_dir }}/"
+    mode: "0644"
+  check_mode: true
+  register: sibyl_caddy_context
+
+- name: Build the Caddy image
+  ansible.builtin.command:
+    # The name Compose looks for: the project, then the service.
+    argv: [docker, build, --tag, sibyl-caddy, "-"]
+    stdin: "{{ lookup('ansible.builtin.file', 'caddy/Dockerfile') }}"
+  when: sibyl_caddy_context is changed
+  changed_when: true
+
 # Before 1.5.2 the backend kept ~/.sibyl (backup archives, validation
 # receipts, a generated settings.key) in its writable layer, and the restart
 # below recreates the container. Copy that state onto the host first, from a
