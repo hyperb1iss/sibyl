@@ -1,15 +1,15 @@
-"""Index-served `IN` lists on SurrealDB 3.2 and 4.0.
+"""Index-served `IN` lists on SurrealDB 4.0.
 
-Both planners turn `field IN $list` into one index lookup per value only when
+The planner turns `field IN $list` into one index lookup per value only when
 the list holds at most 32 values (`MAX_IN_EXPANSION_SIZE`), and only when the
-list is known when the statement is planned. 4.0 plans a whole statement
+list is known when the statement is planned. It plans a whole statement
 before it runs, so a list bound by a block `LET`, a `FOR` variable or a
 closure argument is not known then, and the read scans the table. A client
 parameter is known. So lists are split here, in Python, into client
 parameters of at most 32 values, one statement copy per clump.
 
-An empty list names no lookup: 4.0 answers `field IN []` by reading the
-table (3.x read nothing), so it becomes the literal `[]` and binds nothing.
+An empty list names no lookup: `field IN []` reads the whole table, so it
+becomes the literal `[]` and binds nothing.
 """
 
 from __future__ import annotations

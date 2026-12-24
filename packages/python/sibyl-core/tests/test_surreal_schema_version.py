@@ -3,12 +3,10 @@ from __future__ import annotations
 import pytest
 
 from sibyl_core.backends.surreal.schema_version import (
-    ConcurrentIndexDefinition,
     SchemaMigration,
     apply_schema_migrations,
     get_index_build_status,
     get_schema_version,
-    rebuild_index_concurrently,
     record_schema_version,
     schema_version_record_id,
     wait_for_index_ready,
@@ -99,24 +97,6 @@ def test_schema_version_record_id_rejects_unsafe_names() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rebuild_index_concurrently_removes_and_defines_with_clause() -> None:
-    fake = _FakeSurreal()
-    definition = ConcurrentIndexDefinition(
-        name="idx_entity_embedding",
-        table="entity",
-        definition="DEFINE INDEX idx_entity_embedding ON entity FIELDS name_embedding",
-    )
-
-    await rebuild_index_concurrently(fake.execute_query, definition)
-
-    statements = [statement for statement, _ in fake.calls]
-    assert statements == [
-        "REMOVE INDEX IF EXISTS idx_entity_embedding ON TABLE entity;",
-        "DEFINE INDEX idx_entity_embedding ON entity FIELDS name_embedding CONCURRENTLY;",
-    ]
-
-
-@pytest.mark.asyncio
 async def test_index_status_parses_building_block() -> None:
     fake = _FakeSurreal(index_status="indexing")
 
@@ -145,16 +125,12 @@ async def test_wait_for_index_ready_returns_ready_status() -> None:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_index_helpers_reject_unsafe_identifiers() -> None:
+async def test_index_status_rejects_unsafe_identifiers() -> None:
     fake = _FakeSurreal()
-    definition = ConcurrentIndexDefinition(
-        name="idx;DROP",
-        table="entity",
-        definition="DEFINE INDEX idx ON entity FIELDS name",
-    )
 
     with pytest.raises(ValueError, match="invalid SurrealDB identifier"):
-        await rebuild_index_concurrently(fake.execute_query, definition)
+        await get_index_build_status(fake.execute_query, name="idx;DROP", table="entity")
+    assert fake.calls == []
 
 
 async def test_migration_action_failure_does_not_advance_version():

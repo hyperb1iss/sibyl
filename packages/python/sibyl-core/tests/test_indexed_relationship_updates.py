@@ -187,3 +187,25 @@ async def test_indexed_update_replaces_nested_metadata_and_clears_vector(runtime
     rows = await runtime.client.execute_query("SELECT * FROM relates_to WHERE uuid='indexed-edge';")
     assert rows[0]["attributes"] == {"fact": "after", "nested": {"current": True}}
     assert rows[0].get("fact_embedding") is None
+
+
+async def test_relationship_writes_leave_another_groups_rows_alone(runtime):
+    manager = runtime.relationship_manager
+    await manager.create_direct_bulk(
+        [edge(None), edge(None).model_copy(update={"id": "their-edge"})],
+        generate_embeddings=False,
+    )
+    await runtime.client.execute_query(
+        "UPDATE relates_to SET group_id='another-group' WHERE uuid='their-edge';"
+    )
+    assert await manager.delete_bulk(["indexed-edge", "their-edge", "missing-edge"]) == 1
+    remaining = await runtime.client.execute_query("SELECT uuid, group_id FROM relates_to;")
+    assert remaining == [{"uuid": "their-edge", "group_id": "another-group"}]
+
+    await runtime.client.execute_query(
+        "CREATE entity CONTENT {uuid:'their-entity', group_id:'another-group', name:'theirs',"
+        " entity_type:'note', created_at:time::now(), updated_at:time::now()};"
+    )
+    linked = edge(None, target="their-entity")
+    assert await manager.create_direct_bulk([linked], generate_embeddings=False) == []
+    assert remaining == await runtime.client.execute_query("SELECT uuid, group_id FROM relates_to;")

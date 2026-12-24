@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
+from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema_version import SchemaMigration, SurrealExecute
 
 _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -137,6 +138,17 @@ async def fetch_table_definitions(execute_query: SurrealExecute) -> dict[str, st
         return {}
     typed = cast(Mapping[str, object], tables)
     return {str(name): str(definition) for name, definition in typed.items()}
+
+
+async def any_table_has_rows(execute_query: SurrealExecute, tables: Sequence[str]) -> bool:
+    """Whether any of ``tables`` holds a row; a server fails a read of an undefined one."""
+    defined = await fetch_table_definitions(execute_query)
+    for table in tables:
+        if table in defined and normalize_records(
+            await execute_query(f"SELECT id FROM {table} LIMIT 1;")
+        ):
+            return True
+    return False
 
 
 async def fetch_table_indexes(execute_query: SurrealExecute, table: str) -> dict[str, str]:
@@ -384,6 +396,7 @@ __all__ = [
     "SchemaInvariantReport",
     "SchemaInvariantViolation",
     "UniqueIndexRequirement",
+    "any_table_has_rows",
     "check_schema_invariants",
     "convert_declared_fields",
     "drop_undeclared_fields",
