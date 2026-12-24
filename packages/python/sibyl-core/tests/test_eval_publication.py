@@ -9,6 +9,7 @@ import pytest
 from sibyl_core.services import content_client, eval_consolidation
 from sibyl_core.services import eval_publication as p
 from sibyl_core.tasks import consolidation as c
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES
 from tests.test_eval_consolidation import admitted_pair as admitted_pair
 from tests.test_eval_receipts import evidence as evidence
 from tests.test_reflection_identity import content_store as content_store
@@ -197,6 +198,24 @@ async def test_lifecycle_change_between_check_and_transaction_blocks(proposal, m
         with pytest.raises(p.ConsolidationConflict, match="source changed"):
             await p.store_consolidation(op, result)
     assert await rows("eval_consolidations") == []
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_write_that_edits_nothing_does_not_block_storage(proposal, monkeypatch, write):
+    op, result = proposal
+    source_id = result.group.episodes[0].stored_sources[0].source_id
+    async with content_client.surreal_content_client() as client:
+        original = client.execute_query
+
+        async def written_first(query, **params):
+            if query == p._STORE:
+                monkeypatch.setattr(client, "execute_query", original)
+                await write(client, "org", source_id)
+            return await original(query, **params)
+
+        monkeypatch.setattr(client, "execute_query", written_first)
+        stored = await p.store_consolidation(op, result)
+    assert stored.status == "candidate"
 
 
 async def test_review_candidate_stays_excluded_after_source_validation(proposal):

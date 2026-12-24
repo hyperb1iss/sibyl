@@ -13,6 +13,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.experience import OperationalExperience
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services import content_client, content_models
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 
 _NAMESPACE = UUID("0403e7da-5b40-40a8-90bf-7281d817ed77")
 SURFACE = "operational_experience"
@@ -79,12 +80,15 @@ class OperationalSourceWrite:
             raise ValueError("Operational source requires canonical validated JSON")
 
 
-_SNAPSHOT = """RETURN {
-    LET $row = (SELECT * FROM raw_captures WHERE uuid=$uuid LIMIT 1)[0];
+_FINGERPRINT = (
+    f"crypto::sha256(type::string([(SELECT {EDITED_CAPTURE_FIELDS} FROM $stored)[0], $state]))"
+)
+_SNAPSHOT = f"""RETURN {{
+    LET $stored = SELECT * FROM raw_captures WHERE uuid=$uuid LIMIT 1;
     LET $state = (SELECT * FROM source_states WHERE organization_id=$org
         AND source_kind='raw_capture' AND source_id=$uuid LIMIT 1)[0];
-    RETURN {row:$row, state:$state, fingerprint:crypto::sha256(type::string([$row,$state]))};
-};"""
+    RETURN {{row:$stored[0], state:$state, fingerprint:{_FINGERPRINT}}};
+}};"""
 
 
 async def write_operational_source(
@@ -135,10 +139,13 @@ async def write_operational_source(
     saved = content_client.normalize_records(
         await client.execute_query(
             """RETURN {
-            LET $old = (SELECT * FROM raw_captures WHERE uuid=$uuid LIMIT 1)[0];
+            LET $stored = SELECT * FROM raw_captures WHERE uuid=$uuid LIMIT 1;
+            LET $old = $stored[0];
             LET $state = (SELECT * FROM source_states WHERE organization_id=$org
                 AND source_kind='raw_capture' AND source_id=$uuid LIMIT 1)[0];
-            IF crypto::sha256(type::string([$old,$state])) != $fingerprint {
+            IF """
+            + _FINGERPRINT
+            + """ != $fingerprint {
                 THROW 'Operational source changed during capture';
             };
             IF $mode = 'replay' { RETURN $old; };

@@ -1,13 +1,18 @@
 """Distilled notes retain the current source and reject unbound collisions."""
 
+from dataclasses import replace
+
 import pytest
 
 from sibyl_core.ai.operational_distillation import (
     DistilledOperationalNotes,
     build_operational_note_entities_with_receipt,
 )
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider
 from sibyl_core.services.operational_notes import publish_operational_notes
 from sibyl_core.services.source_observations import SourceUnavailableError
+from tests.bookkeeping_writes import entity_vector
 from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
 from tests.test_operational_projection import content_store as content_store
@@ -278,3 +283,43 @@ async def test_omission_receipt_rejects_malformed_binding(runtime, content_store
     changed["operational_omission"][field] = True if field == "version" else "malformed"
     with pytest.raises(ValueError, match="omission"):
         validate_omission_receipt(changed)
+
+
+@pytest.mark.parametrize(
+    ("change", "keeps_it"),
+    [({"metadata": {"encoding_revision": 2}}, True), ({"outcome": "unknown"}, False)],
+    ids=["same text", "new text"],
+)
+async def test_a_republished_note_keeps_a_newer_vector_while_its_text_stands(
+    runtime, content_store, authority, monkeypatch, change, keeps_it
+):
+    manager = runtime.entity_manager
+    metadata = replace(DeterministicEmbeddingProvider().metadata, dimensions=EMBEDDING_DIM)
+    monkeypatch.setattr(manager, "_embedding_provider", DeterministicEmbeddingProvider(metadata))
+    notes = DistilledOperationalNotes(workflow="Read the project state before writing.")
+
+    async def publish(source):
+        published, _ = await publish_operational_notes(
+            manager, source, notes, provider=None, model=None, profile="baseline"
+        )
+        return published
+
+    first, source = await capture(runtime, authority)
+    [note] = await publish(source)
+    _, changed = await capture(runtime, authority, revision=first.revision, **change)
+    execute = runtime.client.execute_query
+
+    async def vector_after_the_snapshot(query, **params):
+        if "FOR $entry IN $entries" in query:
+            monkeypatch.setattr(runtime.client, "execute_query", execute)
+            await entity_vector(runtime.client, note.id)
+        return await execute(query, **params)
+
+    monkeypatch.setattr(runtime.client, "execute_query", vector_after_the_snapshot)
+    [again] = await publish(changed)
+    [row] = await execute("SELECT * FROM entity WHERE uuid=$id;", id=note.id)
+    assert (again.id, row["revision"]) == (note.id, note.revision + 1)
+    assert (again.content == note.content) is keeps_it
+    vector, model = (0.5, "arrived") if keeps_it else (again.embedding[0], metadata.model)
+    assert row["name_embedding"][0] == pytest.approx(vector)
+    assert row["attributes"]["embedding_metadata"]["model"] == model

@@ -376,7 +376,7 @@ def _settled_verdicts(
     from sibyl_core.services.graph_read_validation import (
         association_proof_inputs,
         entity_evidence_values,
-        entity_read_evidence,
+        entity_row_evidence,
     )
 
     settled: dict[str, bool | None] = {}
@@ -409,7 +409,7 @@ def _settled_verdicts(
                 if (
                     expected is None
                     or entity is None
-                    or entity_read_evidence(expected) != entity_read_evidence(entity)
+                    or entity_row_evidence(expected) != entity_row_evidence(entity)
                 ):
                     settled[target_id] = False
                     continue

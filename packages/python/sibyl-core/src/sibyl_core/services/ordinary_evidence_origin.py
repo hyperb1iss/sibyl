@@ -7,16 +7,57 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_read_validation import GraphReadValidation
+    from sibyl_core.services.ordinary_cohort import PreparedCohort
+    from sibyl_core.services.reflection_validation import AuthorizedReflection
 
 from pydantic import TypeAdapter
 
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.source_observations import SourceUnavailableError
 from sibyl_core.services.validation_dependencies import dependency_reference
+from sibyl_core.services.validation_execution import _read_query
 from sibyl_core.services.validation_origin import load_validation_origin
 from sibyl_core.tasks.ordinary_packets import QUALIFICATION, OrdinaryEvidencePacket
 from sibyl_core.tasks.ordinary_projection import VERSION as COMPLETE_PROJECTION
 from sibyl_core.tasks.ordinary_proposal_result import OrdinaryProposalResult
 from sibyl_core.tasks.reflection_correction import ReflectionCorrectionResult
+
+
+async def made_from(
+    stored: object,
+    prepared: PreparedCohort | AuthorizedReflection,
+    *,
+    read: GraphReadValidation | None = None,
+) -> bool:
+    """Whether a stored draft was made from these sources as they are now.
+
+    The second look is for drafts that 1.7.1 or earlier made and that still
+    wait for review: their digest covers recall counts too. Once none waits,
+    the first comparison is all this needs.
+    """
+    if stored == prepared.snapshot_sha256:
+        return True
+    from sibyl_core.services import ordinary_cohort, reflection_validation
+
+    if isinstance(prepared, ordinary_cohort.PreparedCohort):
+        memory, ids = prepared.sources[0].memory, prepared.ids
+        snapshot = ordinary_cohort.COHORT_SNAPSHOT
+        fields = (
+            "* OMIT embedding, retrieval_count, citation_count, misled_count, "
+            "last_recalled_at, last_used_at, metadata.embedding_metadata"
+        )
+    else:
+        memory, ids = prepared.memory, prepared.source_ids
+        snapshot, fields = reflection_validation.ORDINARY_SNAPSHOT, "*"
+    snapshot = snapshot.replace(EDITED_CAPTURE_FIELDS, fields)
+    rows = await _read_query(
+        "RETURN {" + snapshot + "RETURN {token:$snapshot_digest}; };",
+        execute_query=read.content_execute_query if read is not None else None,
+        org=memory.organization_id,
+        source_ids=ids,
+        validated_parent=memory.id,
+    )
+    return rows == [{"token": stored}]
 
 
 async def evidence_for_reflection(
@@ -67,7 +108,7 @@ async def evidence_for_reflection(
             result.validation_error is not None
             or result.input_sha256 != prepared.prepared.input_sha256
             or request.get("input") != prepared.prepared.input_sha256
-            or request.get("snapshot") != prepared.snapshot_sha256
+            or not await made_from(request.get("snapshot"), prepared, read=read)
             or request.get("source_bindings") != prepared.bindings
             or candidate is None
             or candidate.content != memory.raw_content
@@ -100,8 +141,8 @@ async def evidence_for_reflection(
             _ancestors=ancestors,
             read=read,
         )
-        if result.parent_candidate_sha256 != parent.snapshot_sha256 or (
-            observations != parent.observations
+        if observations != parent.observations or not await made_from(
+            result.parent_candidate_sha256, parent, read=read
         ):
             raise SourceUnavailableError()
         if parent.evidence is not None:

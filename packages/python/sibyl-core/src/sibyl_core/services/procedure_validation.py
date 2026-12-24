@@ -23,6 +23,7 @@ from sibyl_core.ai.providers import build_model
 from sibyl_core.ai.transport import transport_policy
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.config import settings
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.content_models import (
     raw_memory_currently_recallable,
     raw_memory_from_record,
@@ -58,16 +59,16 @@ if TYPE_CHECKING:
 
 # Hash the server's representation before SDK datetime/null normalization. The
 # same selection closes the final write race without persisting source bodies.
-_SNAPSHOT = """
+_SNAPSHOT = f"""
 LET $validation_ledger = (SELECT * FROM eval_consolidations WHERE organization_id = $org
     AND candidate_id = $validated_parent LIMIT 1)[0];
 LET $ids = array::distinct(array::concat([$validated_parent], ($validation_ledger.admission_bindings ?? []).map(|$b| $b.capture_id)));
-LET $captures = (SELECT * FROM raw_captures WHERE organization_id = $org AND uuid IN $ids ORDER BY uuid);
+LET $captures = (SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE organization_id = $org AND uuid IN $ids ORDER BY uuid);
 LET $states = (SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id = $org AND source_kind = 'raw_capture'
     AND source_id IN $ids ORDER BY source_id);
 LET $attempts = (SELECT * FROM eval_attempts WHERE organization_id = $org
     AND capture_id IN $ids ORDER BY uuid);
-LET $snapshot = {ledger: $validation_ledger, captures: $captures, states: $states, attempts: $attempts};
+LET $snapshot = {{ledger: $validation_ledger, captures: $captures, states: $states, attempts: $attempts}};
 LET $snapshot_digest = crypto::sha256(type::string($snapshot));
 """
 

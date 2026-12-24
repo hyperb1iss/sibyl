@@ -36,6 +36,7 @@ from sibyl_core.services import (
     graph_relationships,
     operational_relationships,
 )
+from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -43,9 +44,12 @@ from sibyl_core.services.graph_relationships import RelationshipManager
 _DIRECT_ORDERED_UUID_LIST = re.compile(r"uuid IN \$\w+ ORDER BY uuid")
 _CLUMP_LOOKUP = re.compile(r"\(SELECT (?:(?!\(SELECT).)*?IN \$snapshot_\w+\)", re.S)
 
+# A fingerprint covers what an edit writes, not the counts and the vector.
+_EDITED_TARGETS = f"(SELECT {EDITED_ENTITY_FIELDS} FROM $targets)"
+
 # The single-IN shape the clumped lookups replaced: the oracle for their rows,
 # row order and fingerprint.
-_SINGLE_IN_SNAPSHOT = """
+_SINGLE_IN_SNAPSHOT = f"""
 LET $targets = SELECT * FROM (SELECT * FROM entity WHERE group_id=$org AND uuid IN $ids) ORDER BY uuid;
 LET $associations = SELECT * OMIT validation_write_witness FROM memory_derivations WHERE organization_id=$org
     AND target_kind='graph_entity' AND target_id IN $ids ORDER BY target_id;
@@ -54,23 +58,24 @@ LET $states = SELECT * OMIT validation_write_witness FROM source_states
 LET $relationships = SELECT * FROM (SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid FROM relates_to
     WHERE group_id=$org AND uuid IN $relationship_ids) ORDER BY uuid;
 LET $relationship_evidence = SELECT * OMIT attributes.operational_write_witness FROM $relationships;
-LET $operational_snapshot_fingerprint = crypto::sha256(type::string([$targets,$associations,$states,$relationship_evidence]));
+LET $operational_snapshot_fingerprint = crypto::sha256(type::string([{_EDITED_TARGETS},$associations,$states,$relationship_evidence]));
 """
 
 # The same for the rows an entity publication replaces, whatever their group.
-_SINGLE_IN_TARGET_SNAPSHOT = """
+_SINGLE_IN_TARGET_SNAPSHOT = f"""
 LET $targets = SELECT * FROM (SELECT * FROM entity WHERE uuid IN $ids) ORDER BY uuid;
 LET $associations = SELECT * FROM memory_derivations WHERE organization_id=$org
     AND target_kind='graph_entity' AND target_id IN $ids ORDER BY target_id;
 LET $states = SELECT * FROM source_states WHERE organization_id=$org
     AND source_kind='graph_entity' AND source_id IN $ids ORDER BY source_id;
+LET $target_fingerprint = crypto::sha256(type::string([{_EDITED_TARGETS},$associations,$states]));
 """
 _TARGETS_RETURNED = (
     " RETURN {targets:$targets, associations:$associations, states:$states,"
-    " fingerprint:crypto::sha256(type::string([$targets,$associations,$states]))}; };"
+    " fingerprint:$target_fingerprint}; };"
 )
 
-# The clumps-in-SQL shape the client-param clumps replaced, verbatim: on 4.0
+# The clumps-in-SQL shape the client-param clumps replaced: on 4.0
 # its `$lookup` operands are unknown at plan time and every clump scanned.
 # A second oracle, for snapshots taken before and after the rewrite.
 _CLOSURE_CLUMPS = (
@@ -93,7 +98,7 @@ LET $relationships = SELECT * FROM array::flatten($relationship_lookups.map(|$lo
     (SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid FROM relates_to
         WHERE group_id=$lookup[0] AND uuid IN $lookup[1]))) ORDER BY uuid;
 LET $relationship_evidence = SELECT * OMIT attributes.operational_write_witness FROM $relationships;
-LET $operational_snapshot_fingerprint = crypto::sha256(type::string([$targets,$associations,$states,$relationship_evidence]));
+LET $operational_snapshot_fingerprint = crypto::sha256(type::string([{_EDITED_TARGETS},$associations,$states,$relationship_evidence]));
 """
 _RETURNED = (
     " RETURN {targets:$targets, associations:$associations, states:$states,"

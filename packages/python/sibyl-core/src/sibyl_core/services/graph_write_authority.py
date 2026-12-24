@@ -7,6 +7,7 @@ from typing import Any
 from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.errors import EntityExistsError, WriteRefusedError
 from sibyl_core.models.entities import Entity
+from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
 from sibyl_core.services.graph_entity_store import (
@@ -17,6 +18,8 @@ from sibyl_core.services.graph_entity_store import (
 )
 from sibyl_core.services.graph_records import _snapshot_without_owned_keys, entity_from_surreal_row
 from sibyl_core.services.graph_task_notes import insert_where_they_belong
+
+_FINGERPRINT = f"crypto::sha256(type::string((SELECT {EDITED_ENTITY_FIELDS} FROM $existing)))"
 
 
 def row_author(row: Entity) -> str | None:
@@ -51,9 +54,9 @@ async def replace_authorized_entity(
     _enforce_entity_content_limit([entity])
     snapshots = await execute_graph_transaction(
         client,
-        """
+        f"""
         LET $existing = SELECT * FROM entity WHERE uuid = $uuid;
-        RETURN {rows: $existing, sha256: crypto::sha256(type::string($existing))};
+        RETURN {{rows: $existing, sha256: {_FINGERPRINT}}};
         """,
         uuid=entity.id,
     )
@@ -103,7 +106,9 @@ async def replace_authorized_entity(
             BEGIN TRANSACTION;
             LET $result = {
             LET $existing = SELECT * FROM entity WHERE uuid = $uuid;
-            IF crypto::sha256(type::string($existing)) != $fingerprint {
+            IF """
+            + _FINGERPRINT
+            + """ != $fingerprint {
                 RETURN {error: 'changed write authority'};
             };
             """

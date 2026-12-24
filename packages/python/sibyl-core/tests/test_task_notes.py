@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +26,7 @@ from sibyl_core.models.experience import (
 )
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.models.tasks import AuthorType, Note, Task
-from sibyl_core.services import graph_entities
+from sibyl_core.services import graph_entities, graph_write_authority
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 from sibyl_core.services.memory_promotion import _entity_from_candidate
@@ -32,6 +34,7 @@ from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.notes import shared_task_note_contents, write_task_note
 from tests.test_embedding_sweep import CountingProvider
 from tests.test_embedding_sweep import runtime as runtime
+from tests.test_ordinary_cohort import content_store as content_store
 
 
 @pytest.mark.asyncio
@@ -119,6 +122,7 @@ async def test_a_note_written_again_keeps_its_readers(store: SimpleNamespace) ->
     assert link.target_id == "task_1"
 
 
+@pytest.mark.usefixtures("content_store")
 async def test_a_vector_queued_before_a_move_brings_no_reader_back(store: SimpleNamespace) -> None:
     await _written(store, _task({"project_id": "a"}))
     queued = await store.entity_manager.update("note_1", {"content": "legal has agreed"})
@@ -382,6 +386,75 @@ async def test_nothing_is_stored_beside_what_is_gone(
     with pytest.raises(EntityNotFoundError, match=missing):
         await _WRITES[write](store.entity_manager, late)
     assert not await _audiences(store, kind)
+
+
+async def _rewrite_while(
+    store: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, happens: Callable[[], Awaitable[Any]]
+) -> tuple[dict[str, Any], Callable[[], Awaitable[Entity]]]:
+    """Ada's note with its metadata in an old snapshot, and her next version of it.
+
+    What happens to the task does so between the read and the write. The note
+    is private, so a move of the task leaves it alone.
+    """
+    manager = store.entity_manager
+    note = Entity(
+        id="note_1",
+        name="Hers",
+        entity_type=EntityType.NOTE,
+        content="blocked on legal",
+        created_by="ada",
+        metadata={"task_id": "task_1", "project_id": "a", **_ADAS},
+    )
+    await manager.create_direct_if_absent(_task({"project_id": "a"}))
+    await manager.create_direct(note, generate_embedding=False)
+    await manager._client.execute_query(
+        "UPDATE entity SET attributes.metadata = $snapshot WHERE uuid = 'note_1';",
+        snapshot=json.dumps({"color": "red"}),
+    )
+    execute = graph_write_authority.execute_graph_transaction
+
+    async def then_it_happens(client: Any, query: str, **params: Any) -> Any:
+        result = await execute(client, query, **params)
+        if "RETURN {rows:" in query:
+            await happens()
+        return result
+
+    monkeypatch.setattr(graph_write_authority, "execute_graph_transaction", then_it_happens)
+    return await _stored_note(store), lambda: manager.create_direct_authorized(
+        note.model_copy(update={"content": "legal has agreed"}), principal_id="ada", project_id="a"
+    )
+
+
+async def _stored_note(store: SimpleNamespace) -> dict[str, Any]:
+    [row] = await store.entity_manager._client.execute_query(
+        "SELECT * FROM entity WHERE uuid = 'note_1';"
+    )
+    return row
+
+
+async def test_a_rewrite_refused_for_a_deleted_task_leaves_an_old_note_as_it_was(
+    store: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before, rewrite = await _rewrite_while(
+        store, monkeypatch, lambda: store.entity_manager.delete("task_1")
+    )
+    with pytest.raises(EntityNotFoundError, match="Task not found: task_1"):
+        await rewrite()
+    assert await _stored_note(store) == before
+
+
+async def test_a_rewrite_of_an_old_note_lands_though_its_task_moved(
+    store: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before, rewrite = await _rewrite_while(store, monkeypatch, lambda: _move(store, "b"))
+    await rewrite()
+    stored = await _stored_note(store)
+    assert (stored["content"], stored["revision"]) == ("legal has agreed", before["revision"] + 1)
+    assert stored["attributes"]["color"] == "red"
+    assert stored["attributes"].get("metadata") is None
+    audience = {"project_id": "a", **_ADAS}
+    assert (await _audiences(store, EntityType.NOTE))["note_1"] == audience
+    assert (await store.entity_manager.get("task_1")).metadata["project_id"] == "b"
 
 
 def test_a_note_made_from_a_capture_goes_on_no_task() -> None:

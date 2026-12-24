@@ -27,6 +27,11 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_VALIDATION_PENDING_KEY,
 )
 from sibyl_core.services import content_client, content_models
+from sibyl_core.services.bookkeeping import (
+    CAPTURE_BOOKKEEPING,
+    EDITED_CAPTURE_FIELDS,
+    without_bookkeeping,
+)
 from sibyl_core.services.content_raw_persistence import (
     _raw_memory_from_write,
     reflection_candidate_metadata,
@@ -173,8 +178,8 @@ IF $existing != NONE {
     FOR $source IN $sources {
         LET $attempt = (SELECT * FROM eval_attempts WHERE organization_id = $organization_id
             AND experiment_id = $experiment_id AND attempt_id = $source.attempt_id LIMIT 1)[0];
-        LET $memory = (SELECT * FROM raw_captures WHERE organization_id = $organization_id
-            AND uuid = $source.capture_id LIMIT 1)[0];
+        LET $memory = (SELECT __EDITED_FIELDS__ FROM raw_captures
+            WHERE organization_id = $organization_id AND uuid = $source.capture_id LIMIT 1)[0];
         IF $attempt = NONE OR $attempt.capture_id != $source.capture_id
             OR $attempt.receipt_sha256 != $source.receipt_sha256
             OR $attempt.episode_sha256 != $source.episode_sha256
@@ -211,7 +216,9 @@ LET $memory = (SELECT * FROM raw_captures WHERE organization_id = $organization_
     AND uuid = $stored.candidate_id LIMIT 1)[0];
 RETURN { ledger: $stored, memory: $memory };
 };
-""".replace("__SOURCE_STATE_WRITE_WITNESS__", SOURCE_STATE_WRITE_WITNESS)
+""".replace("__SOURCE_STATE_WRITE_WITNESS__", SOURCE_STATE_WRITE_WITNESS).replace(
+    "__EDITED_FIELDS__", EDITED_CAPTURE_FIELDS
+)
 
 
 def _decode_build_receipt(ledger: dict) -> dict[str, Any] | None:
@@ -480,7 +487,9 @@ async def store_consolidation(
         ):
             raise ConsolidationConflict("original admitted source changed")
         source.update(
-            metadata=record.get("metadata", {}),
+            metadata=without_bookkeeping(
+                content_models.coerce_dict(record.get("metadata")), CAPTURE_BOOKKEEPING
+            ),
             review_state=record.get("review_state"),
             source_id=record.get("source_id"),
         )

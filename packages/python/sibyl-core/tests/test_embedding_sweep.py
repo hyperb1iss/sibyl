@@ -42,6 +42,7 @@ from sibyl_core.services.graph_embedding_sweep import (
     sweep_graph_embeddings,
 )
 from sibyl_core.services.graph_runtime import GraphRuntime, prepare_graph_schema
+from tests.conftest import StoreConnection
 from tests.embedding_upgrade import previous_release_stamp, upgrade_graph_to_sweep
 
 
@@ -70,8 +71,8 @@ class ThrottleError(Exception):
 
 
 @pytest.fixture
-async def runtime() -> AsyncIterator[GraphRuntime]:
-    client = SurrealGraphClient(group_id=f"sweep-{uuid4().hex}", url="memory://")
+async def runtime(store_connection: StoreConnection) -> AsyncIterator[GraphRuntime]:
+    client = SurrealGraphClient(group_id=f"sweep-{uuid4().hex}", **store_connection.graph)
     try:
         await prepare_graph_schema(client)
         yield GraphRuntime(

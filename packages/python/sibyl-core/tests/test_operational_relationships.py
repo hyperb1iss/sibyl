@@ -4,6 +4,7 @@ import pytest
 
 from sibyl_core.retrieval._search_lifecycle import _apply_supersession_gate
 from sibyl_core.retrieval._search_plan import RetrievalSignal, build_context_retrieval_plan
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
 from tests.test_graph_edge_ancestry import candidate
 from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
@@ -722,6 +723,27 @@ async def test_operational_relationship_eager_embedding_is_source_fenced(
         assert before == await runtime.client.execute_query(
             "SELECT * FROM relates_to ORDER BY uuid;"
         )
+
+
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_operational_edges_are_published_beside_a_write_that_edits_nothing(
+    runtime, content_store, authority, monkeypatch, write
+):
+    from sibyl_core.services import operational_relationships as owner
+
+    _, source = await capture(runtime, authority)
+    projection = await runtime.entity_manager.publish_operational_entities(source)
+    endpoint = projection.relationships[0].source_id
+    original = owner._snapshot
+
+    async def written_after_snapshot(*args, **kwargs):
+        snapshot = await original(*args, **kwargs)
+        await write(runtime.client, endpoint)
+        return snapshot
+
+    monkeypatch.setattr(owner, "_snapshot", written_after_snapshot)
+    ids = await runtime.relationship_manager.publish_operational_relationships(source)
+    assert set(ids) == {edge.id for edge in projection.relationships}
 
 
 @pytest.mark.parametrize("field", ["operational_write_witness", "fact"])

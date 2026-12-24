@@ -510,6 +510,15 @@ def entity_read_evidence(entity, *, ancestry: bool = False):
     return body
 
 
+def entity_row_evidence(entity) -> tuple[Any, Any]:
+    """Read evidence, and the one mark that retiring an operational row leaves on it.
+
+    For readers that compare the row alone. A view that also compares the
+    row's association reads the retirement there.
+    """
+    return entity_read_evidence(entity), entity.metadata.get("operational_write_witness")
+
+
 def capture_read_evidence(memory):
     """Canonical stored policy and lifecycle, without fetching source prose."""
     body = asdict(memory)

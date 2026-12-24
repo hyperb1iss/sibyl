@@ -1933,7 +1933,10 @@ class TestSurrealContentHelpers:
         assert saved.embedding == new_embedding
 
     @pytest.mark.asyncio
-    async def test_save_raw_memory_clears_hidden_lifecycle_embeddings(self) -> None:
+    @pytest.mark.parametrize("revision", [None, 1])
+    async def test_save_raw_memory_clears_hidden_lifecycle_embeddings(
+        self, revision: int | None
+    ) -> None:
         existing_memory = {
             "uuid": "memory-1",
             "organization_id": "org-1",
@@ -1965,7 +1968,9 @@ class TestSurrealContentHelpers:
         memory.review_state = "superseded"
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setattr(content_client, "surreal_content_client", fake_session)
-            saved = await save_raw_memory(memory, embedding_provider=provider)
+            saved = await save_raw_memory(
+                memory, embedding_provider=provider, expected_revision=revision
+            )
 
         saved_record = fake_client.calls[1][1]["record"]
         assert provider.texts == []
@@ -1974,7 +1979,8 @@ class TestSurrealContentHelpers:
         assert saved.embedding is None
 
     @pytest.mark.asyncio
-    async def test_save_raw_memory_reembeds_restored_memory(self) -> None:
+    @pytest.mark.parametrize("revision", [None, 1])
+    async def test_save_raw_memory_reembeds_restored_memory(self, revision: int | None) -> None:
         embedding = [0.7, 0.8, 0.9]
         hidden_memory = {
             "uuid": "memory-1",
@@ -2002,7 +2008,9 @@ class TestSurrealContentHelpers:
         memory.review_state = "pending"
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setattr(content_client, "surreal_content_client", fake_session)
-            saved = await save_raw_memory(memory, embedding_provider=provider)
+            saved = await save_raw_memory(
+                memory, embedding_provider=provider, expected_revision=revision
+            )
 
         saved_record = fake_client.calls[1][1]["record"]
         assert provider.texts == ["Title: Architecture note\n\nSurreal write path."]

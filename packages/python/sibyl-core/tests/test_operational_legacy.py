@@ -8,6 +8,7 @@ from sibyl_core.projection.experience import persist_operational_experience
 from sibyl_core.services.operational_legacy import legacy_adoption_proof
 from sibyl_core.services.operational_projection import OperationalProjectionSource
 from sibyl_core.services.source_observations import SourceUnavailableError
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
 from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
 from tests.test_operational_projection import content_store as content_store
@@ -33,6 +34,28 @@ async def test_exact_complete_legacy_inventory_is_adoptable(runtime, content_sto
     assert {key for key, _ in proof.entity_rows} == set(result.projection.manifest.entity_ids)
     assert {key for key, _ in proof.relationship_rows} == set(
         result.projection.manifest.relationship_ids
+    )
+
+
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_legacy_adoption_lands_beside_a_write_that_edits_nothing(
+    runtime, content_store, authority, monkeypatch, write
+):
+    _, source = await capture(runtime, authority)
+    result = await legacy(runtime, source)
+    target = result.projection.entities[0].id
+    real = OperationalProjectionSource.legacy_adoption_proof
+
+    async def written_before_proof(self, client):
+        # The publisher has read its targets by the time it asks for the proof.
+        await write(client, target)
+        return await real(self, client)
+
+    monkeypatch.setattr(OperationalProjectionSource, "legacy_adoption_proof", written_before_proof)
+    projection = await runtime.entity_manager.publish_operational_entities(source)
+    rows = await runtime.client.execute_query("SELECT * FROM entity;")
+    assert {row["uuid"] for row in rows if row["derivation_required"]} == set(
+        projection.manifest.entity_ids
     )
 
 

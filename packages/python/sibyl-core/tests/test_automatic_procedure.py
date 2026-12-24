@@ -15,6 +15,7 @@ from sibyl_core.services import procedure_validation as validation
 from sibyl_core.tasks.memory_progress import ProgressCriticOutput
 from sibyl_core.tasks.memory_validation import CriticOutput
 from sibyl_core.tasks.procedure_review import ReviewSubmission, review_digest
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES
 from tests.test_eval_publication import admitted_pair as admitted_pair
 from tests.test_eval_publication import content_store as content_store
 from tests.test_eval_publication import evidence as evidence
@@ -121,6 +122,30 @@ async def test_signed_automatic_no_findings_preserves_pending(candidate):
     assert result.status == "validated" and result.candidate_id == candidate.id
     assert len(await rows("eval_consolidations")) == 1
     assert (await rows("raw_captures"))[-1]["review_state"] == "pending"
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_paid_correction_survives_a_write_that_edits_nothing(
+    candidate, correction_model, monkeypatch, write
+):
+    from sibyl_core.services.content_client import surreal_content_client
+
+    extract = Extractor.extract_with_usage
+    captures = [row["uuid"] for row in await rows("raw_captures")]
+
+    async def written_meanwhile(self, prompt):
+        result = await extract(self, prompt)
+        async with surreal_content_client() as client:
+            for identifier in captures:
+                await write(client, "org", identifier)
+        return result
+
+    monkeypatch.setattr(Extractor, "extract_with_usage", written_meanwhile)
+    result = await automatic.automatically_reconsider_procedure(
+        organization_id="org", principal_id="owner", parent_id=candidate.id, authorize=AsyncMock()
+    )
+    assert result.status == "corrected"
+    assert {row["state"] for row in await rows("memory_validation_executions")} == {"returned"}
 
 
 async def test_signed_automatic_correction_rechecks_and_replays(candidate, correction_model):

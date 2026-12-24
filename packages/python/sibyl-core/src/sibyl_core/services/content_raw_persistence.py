@@ -45,8 +45,14 @@ from sibyl_core.models.reflection import (
 from sibyl_core.services import content_client
 from sibyl_core.services import content_lineage as lineage
 from sibyl_core.services import content_models as models
+from sibyl_core.services.bookkeeping import (
+    CAPTURE_BOOKKEEPING,
+    EDITED_CAPTURE_FIELDS,
+    without_bookkeeping,
+)
 from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
+from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.memory_pipeline.observations import SourceObservation
@@ -392,21 +398,12 @@ def _raw_memory_without_embedding(memory: RawMemory) -> RawMemory:
 
 
 def _raw_memory_with_existing_embedding(memory: RawMemory, existing: RawMemory) -> RawMemory:
-    if memory.embedding is not None or existing.embedding is None:
-        return memory
-    metadata = dict(memory.metadata)
-    existing_metadata = existing.metadata.get("embedding_metadata")
-    if "embedding_metadata" not in metadata and existing_metadata is not None:
-        metadata["embedding_metadata"] = existing_metadata
-    return replace(memory, embedding=list(existing.embedding), metadata=metadata)
-
-
-def _raw_memory_has_replacement_embedding(memory: RawMemory, existing: RawMemory | None) -> bool:
-    if memory.embedding is None:
-        return False
-    if existing is None or existing.embedding is None:
-        return True
-    return memory.embedding != existing.embedding
+    """The stored vector with its stamp. The caller's comes from an earlier read."""
+    memory = _raw_memory_without_embedding(memory)
+    stamp = existing.metadata.get("embedding_metadata")
+    if stamp is not None:
+        memory.metadata["embedding_metadata"] = stamp
+    return replace(memory, embedding=existing.embedding)
 
 
 async def _raw_memory_with_save_embedding(
@@ -458,9 +455,9 @@ async def _raw_memory_prepared_for_save(
 ) -> RawMemory:
     if not models.raw_memory_recallable(memory):
         return _raw_memory_without_embedding(memory)
-    if _raw_memory_has_replacement_embedding(memory, existing):
-        return memory
     if existing is None:
+        if memory.embedding is not None:
+            return memory
         return await _raw_memory_with_save_embedding(memory, embedding_provider)
 
     text_changed = _raw_memory_embedding_surface(memory) != _raw_memory_embedding_surface(existing)
@@ -1085,6 +1082,38 @@ async def list_raw_memories_for_promotion(
     ][:limit]
 
 
+def _observed_source(source: RawMemory) -> dict[str, object]:
+    """What a publication compares a source with, in both stored metadata shapes."""
+    record = models.raw_memory_record(source)
+    legacy = expand_memory_quality_storage_metadata(source.metadata)
+    return {
+        **record,
+        "metadata": without_bookkeeping(
+            models.coerce_dict(record["metadata"]), CAPTURE_BOOKKEEPING
+        ),
+        "legacy_metadata": without_bookkeeping(legacy, CAPTURE_BOOKKEEPING),
+    }
+
+
+def _kept_by_a_save(
+    memory: RawMemory, existing: RawMemory | None, *, fenced: bool
+) -> frozenset[str]:
+    """What a save leaves as the row has it, since its own copy may be older.
+
+    Usage alone counts recalls. A vector stays while the text it describes
+    does, which only a save that names its revision can know.
+    """
+    if (
+        fenced
+        and existing is not None
+        and models.raw_memory_recallable(memory)
+        and models.raw_memory_recallable(existing)
+        and _raw_memory_embedding_surface(memory) == _raw_memory_embedding_surface(existing)
+    ):
+        return CAPTURE_BOOKKEEPING
+    return USAGE_STAMP_FIELDS
+
+
 async def save_raw_memory(
     memory: RawMemory,
     *,
@@ -1131,9 +1160,10 @@ async def save_raw_memory(
             existing_record is None or existing_record.get("memory_scope") != "shared"
         ):
             raise ValueError("shared memory scope is retired; use a verified team scope")
+        existing = models.raw_memory_from_record(existing_record) if existing_record else None
         memory = await _raw_memory_prepared_for_save(
             memory,
-            existing=models.raw_memory_from_record(existing_record) if existing_record else None,
+            existing=existing,
             embedding_provider=embedding_provider,
         )
         if existing_record is None:
@@ -1149,13 +1179,14 @@ async def save_raw_memory(
             )
         else:
             memory = _with_projection_stamp(memory, existing_record)
-            update_record = models.raw_memory_record(memory)
+            kept = _kept_by_a_save(memory, existing, fenced=expected_revision is not None)
+            update_record = without_bookkeeping(models.raw_memory_record(memory), kept)
             update_record.pop("revision", None)
             # The save merges into the stored metadata, so a key the caller only
             # left out would stay; an explicit none is what removes it.
             update_record["metadata"] = {
                 **dict.fromkeys(cleared_metadata_keys),
-                **models.coerce_dict(update_record["metadata"]),
+                **without_bookkeeping(models.coerce_dict(update_record["metadata"]), kept),
             }
             supersession = None
             if superseded_by_memory_id is not None:
@@ -1175,7 +1206,7 @@ async def save_raw_memory(
                 }
             observed_ids = list(dict.fromkeys(source.id for source in source_observations))
             observed_rows, observed_clumps = clumped(
-                "SELECT * FROM raw_captures WHERE uuid IN $observed_ids",
+                f"SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE uuid IN $observed_ids",
                 "observed_ids",
                 observed_ids,
             )
@@ -1324,13 +1355,7 @@ async def save_raw_memory(
                         for identity in observed_ids
                     ],
                     source_observations=[
-                        {
-                            **models.raw_memory_record(source),
-                            "legacy_metadata": expand_memory_quality_storage_metadata(
-                                source.metadata
-                            ),
-                        }
-                        for source in source_observations
+                        _observed_source(source) for source in source_observations
                     ],
                 )
             except Exception as exc:

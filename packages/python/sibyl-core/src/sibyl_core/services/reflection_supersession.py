@@ -8,13 +8,13 @@ the same chain, reports ``candidate_already_promoted`` and leaves the row
 exactly where it was.
 
 The terminal state cannot be a write to the draft row. A candidate's
-``snapshot_sha256`` is a hash over the complete ``raw_captures`` record
-(``ORDINARY_SNAPSHOT`` in ``reflection_validation``), and every descendant's
-lineage proof compares its stored ``parent_candidate_sha256`` against that
-digest recomputed live. Any write to the draft, lifecycle or otherwise, moves
-``revision`` and ``updated_at`` and so permanently breaks the promoted child's
-evidence chain. The draft is immutable evidence for as long as its descendant
-is published.
+``snapshot_sha256`` is a hash over everything an edit can change in the
+``raw_captures`` record (``ORDINARY_SNAPSHOT`` in ``reflection_validation``),
+and every descendant's lineage proof compares its stored
+``parent_candidate_sha256`` against that digest recomputed live. Any edit of
+the draft, lifecycle or otherwise, moves ``revision`` and so permanently breaks
+the promoted child's evidence chain. The draft is immutable evidence for as
+long as its descendant is published.
 
 So supersession is recorded beside the row instead of inside it, in
 ``reflection_supersessions``. The record is the draft's terminal state: the

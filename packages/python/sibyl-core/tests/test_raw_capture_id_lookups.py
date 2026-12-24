@@ -22,6 +22,7 @@ import pytest
 
 from sibyl_core.backends.surreal.content_schema import (
     CONTENT_SCHEMA_CURRENT_VERSION,
+    EMBEDDING_DIM,
     RAW_CAPTURE_UUID_INDEX_REBUILD,
     _content_schema_migrations,
 )
@@ -39,6 +40,11 @@ from sibyl_core.services.content_raw_persistence import (
 )
 from sibyl_core.services.memory_derivations import unavailable_raw_derivation_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
+from tests.bookkeeping_writes import (
+    CAPTURE_BOOKKEEPING_WRITES,
+    capture_vector,
+    recall_capture,
+)
 from tests.test_reflection_identity import content_store as content_store
 
 ORG = "org-a"
@@ -432,3 +438,119 @@ async def test_lineage_links_no_document_of_another_org(content_store) -> None:
             "SELECT in.uuid AS chunk, out.uuid AS doc FROM chunk_of;"
         )
     assert linked == [{"chunk": "chunk-of-our-document", "doc": "our-document"}]
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_save_lands_beside_a_write_that_edits_nothing(content_store, write) -> None:
+    draft, source = await _remember(ORG, "draft"), await _remember(ORG, "source")
+    async with content_client.surreal_content_client() as client:
+        await write(client, ORG, source.id)
+    saved = await save_raw_memory(
+        replace(draft, title="published"),
+        embedding_provider=None,
+        expected_revision=draft.revision,
+        source_observations=[source],
+    )
+    assert saved.title == "published"
+
+
+async def test_save_refuses_an_observed_source_that_was_edited(content_store) -> None:
+    draft, source = await _remember(ORG, "draft"), await _remember(ORG, "source")
+    async with content_client.surreal_content_client() as client:
+        await client.execute_query(
+            "UPDATE raw_captures SET metadata.note='edited' WHERE uuid=$id;", id=source.id
+        )
+    with pytest.raises(Exception, match="publication source changed before commit"):
+        await save_raw_memory(
+            replace(draft, title="published"),
+            embedding_provider=None,
+            expected_revision=draft.revision,
+            source_observations=[source],
+        )
+
+
+def _land_after_the_next_read(monkeypatch, land) -> None:
+    read = content_client.select_one
+
+    async def then_land(*args: Any, **kwargs: Any) -> Any:
+        row = await read(*args, **kwargs)
+        monkeypatch.setattr(content_client, "select_one", read)
+        await land()
+        return row
+
+    monkeypatch.setattr(content_client, "select_one", then_land)
+
+
+@pytest.mark.parametrize("moment", ["before the save", "after its read"])
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_save_leaves_what_landed_on_its_own_row(
+    content_store, monkeypatch, write, moment
+) -> None:
+    before = await _remember(ORG, "draft")
+
+    async def land() -> None:
+        async with content_client.surreal_content_client() as client:
+            await write(client, ORG, before.id)
+
+    if moment == "before the save":
+        await land()
+    else:
+        _land_after_the_next_read(monkeypatch, land)
+    await save_raw_memory(
+        replace(
+            before,
+            retrieval_count=1,
+            embedding=[0.25] * EMBEDDING_DIM,
+            metadata={**before.metadata, "note": "kept", "embedding_metadata": {"model": "older"}},
+        ),
+        embedding_provider=None,
+        expected_revision=before.revision,
+        source_observations=[before],
+    )
+    async with content_client.surreal_content_client() as client:
+        [row] = await client.execute_query(
+            "SELECT * FROM raw_captures WHERE uuid=$id;", id=before.id
+        )
+    assert (row["revision"], row["metadata"]["note"]) == (before.revision + 1, "kept")
+    if write is recall_capture:
+        assert row["retrieval_count"] == row["metadata"]["retrieval_count"] == 3
+    else:
+        assert row["embedding"][0] == 0.5
+        assert row["metadata"]["embedding_metadata"] == {"model": "arrived"}
+
+
+@pytest.mark.parametrize("names_its_revision", [True, False])
+async def test_a_save_with_new_text_drops_the_old_vector_and_keeps_the_counts(
+    content_store, names_its_revision
+) -> None:
+    before = await _remember(ORG, "draft")
+    async with content_client.surreal_content_client() as client:
+        await capture_vector(client, ORG, before.id)
+        await recall_capture(client, ORG, before.id)
+    carried = {"embedding": [0.25] * EMBEDDING_DIM, "retrieval_count": 1}
+    saved = await save_raw_memory(
+        replace(before, raw_content="other words", **carried),
+        embedding_provider=None,
+        expected_revision=before.revision if names_its_revision else None,
+    )
+    assert saved.embedding is None
+    assert saved.retrieval_count == saved.metadata["retrieval_count"] == 3
+
+
+async def test_a_save_without_a_revision_takes_no_vector_from_the_text_it_replaces(
+    content_store, monkeypatch
+) -> None:
+    before = await _remember(ORG, "draft")
+
+    async def someone_else_writes() -> None:
+        async with content_client.surreal_content_client() as client:
+            await client.execute_query(
+                "UPDATE raw_captures SET raw_content='theirs', revision+=1 WHERE uuid=$id;",
+                id=before.id,
+            )
+            await capture_vector(client, ORG, before.id)
+
+    _land_after_the_next_read(monkeypatch, someone_else_writes)
+    saved = await save_raw_memory(before, embedding_provider=None)
+    assert (saved.raw_content, saved.revision) == ("draft", before.revision + 2)
+    assert saved.embedding is None

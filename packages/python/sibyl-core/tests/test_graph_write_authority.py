@@ -14,6 +14,7 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import graph_write_authority as authority
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, project_activity
 
 
 @pytest_asyncio.fixture
@@ -162,15 +163,17 @@ async def test_two_first_authors_cannot_overwrite_each_other(native_authority, m
 
 
 @pytest.mark.asyncio
-async def test_authorized_snapshot_refuses_intervening_body_edit(native_authority, monkeypatch):
+@pytest.mark.parametrize("edit", [{"content": "later teammate edit"}, {"total_tasks": 5}])
+async def test_authorized_snapshot_refuses_an_intervening_edit(native_authority, monkeypatch, edit):
     _, manager, org = native_authority
     await manager.create_direct(entity(org), generate_embedding=False)
     execute = authority.execute_graph_transaction
+    edited = []
 
     async def edit_after_read(client, query, **params):
         result = await execute(client, query, **params)
         if "RETURN {rows:" in query:
-            await manager.update("same-title", {"content": "later teammate edit"})
+            edited.append(await manager.update("same-title", edit))
         return result
 
     monkeypatch.setattr(authority, "execute_graph_transaction", edit_after_read)
@@ -178,4 +181,56 @@ async def test_authorized_snapshot_refuses_intervening_body_edit(native_authorit
         await manager.create_direct_authorized(
             entity(org), principal_id="alice", project_id="project"
         )
-    assert (await manager.get("same-title")).content == "later teammate edit"
+    assert [await manager.get("same-title")] == edited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_authorized_rewrite_lands_beside_a_write_that_edits_nothing(
+    native_authority, monkeypatch, write
+):
+    graph, manager, org = native_authority
+    await manager.create_direct(entity(org), generate_embedding=False)
+    execute = authority.execute_graph_transaction
+    written = []
+
+    async def write_after_read(client, query, **params):
+        result = await execute(client, query, **params)
+        if "RETURN {rows:" in query:
+            await write(graph, "same-title")
+            written.extend(await graph.execute_query("SELECT * FROM entity;"))
+        return result
+
+    monkeypatch.setattr(authority, "execute_graph_transaction", write_after_read)
+    rewritten = await manager.create_direct_authorized(
+        entity(org, custom="kept"), principal_id="alice", project_id="project"
+    )
+    assert rewritten.revision == 2 and rewritten.metadata["custom"] == "kept"
+    [after] = await graph.execute_query("SELECT * FROM entity;")
+    for kept in ("retrieval_count", "total_tasks", "probe_rehearsal"):
+        assert (after["attributes"].get(kept) or 0) == (written[0]["attributes"].get(kept) or 0)
+
+
+@pytest.mark.asyncio
+async def test_authorized_rewrite_folds_a_legacy_snapshot_under_what_landed(
+    native_authority, monkeypatch
+):
+    graph, manager, org = native_authority
+    await manager.create_direct(entity(org), generate_embedding=False)
+    await graph.execute_query(
+        "UPDATE entity SET attributes.metadata=$snapshot;",
+        snapshot=json.dumps({"custom": "legacy", "total_tasks": 1}),
+    )
+    execute = authority.execute_graph_transaction
+
+    async def activity_after_read(client, query, **params):
+        result = await execute(client, query, **params)
+        if "RETURN {rows:" in query:
+            await project_activity(graph, "same-title")
+        return result
+
+    monkeypatch.setattr(authority, "execute_graph_transaction", activity_after_read)
+    await manager.create_direct_authorized(entity(org), principal_id="alice", project_id="project")
+    [row] = await graph.execute_query("SELECT * FROM entity;")
+    assert (row["attributes"]["custom"], row["attributes"]["total_tasks"]) == ("legacy", 3)
+    assert row["attributes"].get("metadata") is None
