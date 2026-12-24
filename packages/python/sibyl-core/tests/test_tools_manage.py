@@ -941,6 +941,32 @@ class TestUpdateTask:
             assert response.success is False
             assert "Failed to update" in response.message
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sync", [True, False])
+    async def test_a_title_no_reader_could_load_is_not_written(self, sync: bool) -> None:
+        entity_manager = AsyncMock()
+        entity_manager.get.return_value = make_entity(entity_type=EntityType.TASK)
+        queue = AsyncMock()
+
+        with (
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch(
+                "sibyl_core.tools.manage._entity_manager_factory",
+                return_value=entity_manager,
+            ),
+            patch("sibyl_core.tools.manage.get_queue_port", return_value=queue),
+        ):
+            response = await manage(
+                action="update_task",
+                entity_id="row",
+                data={"title": "t" * 201, "sync": sync},
+                organization_id="org_123",
+            )
+
+        assert (response.success, response.message) == (False, "Title exceeds 200 characters")
+        entity_manager.update.assert_not_awaited()
+        queue.enqueue_update_task.assert_not_awaited()
+
 
 # =============================================================================
 # Add Note Tests
@@ -1274,15 +1300,10 @@ class TestUpdateEpic:
             assert "title" in response.data["updated_fields"]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("action", ["update_epic", "update_task"])
-    @pytest.mark.parametrize("sync", [True, False])
-    async def test_a_title_no_reader_could_load_is_not_written(
-        self, action: str, sync: bool
-    ) -> None:
+    async def test_an_epic_keeps_a_long_title_an_update_sends_back(self) -> None:
+        """Only a task's row is loaded with a title limit."""
         entity_manager = AsyncMock()
-        stored_as = EntityType.EPIC if action == "update_epic" else EntityType.TASK
-        entity_manager.get.return_value = make_entity(entity_type=stored_as)
-        queue = AsyncMock()
+        entity_manager.get.return_value = make_entity(entity_type=EntityType.EPIC)
 
         with (
             patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
@@ -1290,18 +1311,16 @@ class TestUpdateEpic:
                 "sibyl_core.tools.manage._entity_manager_factory",
                 return_value=entity_manager,
             ),
-            patch("sibyl_core.tools.manage.get_queue_port", return_value=queue),
         ):
             response = await manage(
-                action=action,
+                action="update_epic",
                 entity_id="row",
-                data={"title": "t" * 201, "sync": sync},
+                data={"title": "t" * 201},
                 organization_id="org_123",
             )
 
-        assert (response.success, response.message) == (False, "Title exceeds 200 characters")
-        entity_manager.update.assert_not_awaited()
-        queue.enqueue_update_task.assert_not_awaited()
+        assert response.success is True
+        entity_manager.update.assert_awaited_once_with("row", {"title": "t" * 201})
 
     @pytest.mark.asyncio
     async def test_update_epic_no_valid_fields(self) -> None:

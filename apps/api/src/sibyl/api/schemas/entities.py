@@ -55,7 +55,7 @@ class MemoryStructureFields(BaseModel):
 class EntityBase(BaseModel):
     """Base fields for all entities."""
 
-    name: str = Field(..., max_length=200, description="Entity name/title")
+    name: str = Field(..., description="Entity name/title")
     description: str = Field(default="", description="Short description")
     content: str = Field(default="", max_length=50000, description="Full content")
     category: str | None = Field(default=None, description="Category for organization")
@@ -70,6 +70,7 @@ class EntityBase(BaseModel):
 class EntityCreate(EntityBase, MemoryStructureFields):
     """Schema for creating a new entity."""
 
+    name: str = Field(..., max_length=200, description="Entity name/title")
     entity_type: EntityType = Field(default=EntityType.EPISODE, description="Type of entity")
     probes: list[Annotated[str, StringConstraints(max_length=MAX_PROBE_CHARS)]] | None = Field(
         default=None,

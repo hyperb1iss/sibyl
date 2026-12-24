@@ -3,22 +3,16 @@
 import pytest
 from pydantic import ValidationError
 
-from sibyl.api.routes.epics import UpdateEpicRequest
 from sibyl.api.routes.tasks import CreateTaskRequest, UpdateTaskRequest
-from sibyl_core.models.tasks import Epic, Task, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
 
 
-@pytest.mark.parametrize(
-    ("request_type", "stored_as"),
-    [(CreateTaskRequest, Task), (UpdateTaskRequest, Task), (UpdateEpicRequest, Epic)],
-)
-def test_a_title_the_stored_row_could_not_be_loaded_with_is_refused(
-    request_type, stored_as
-) -> None:
+@pytest.mark.parametrize("request_type", [CreateTaskRequest, UpdateTaskRequest])
+def test_a_title_the_stored_row_could_not_be_loaded_with_is_refused(request_type) -> None:
     """A longer title is saved and then nothing can read the row, so no request may carry one."""
     limit = next(
         rule.max_length
-        for rule in stored_as.model_fields["title"].metadata
+        for rule in Task.model_fields["title"].metadata
         if hasattr(rule, "max_length")
     )
     fields = {"project_id": "project-a"} if request_type is CreateTaskRequest else {}

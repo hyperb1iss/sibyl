@@ -8,7 +8,7 @@ from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.event_types import WSEvent
@@ -20,7 +20,6 @@ from sibyl.services.work_item_workflow import WorkItemAction, transition_work_it
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import KnowledgeReadService
-from sibyl_core.tools.helpers import MAX_TITLE_LENGTH
 
 log = structlog.get_logger()
 _WRITE_ROLES = (
@@ -89,7 +88,7 @@ class UpdateEpicRequest(BaseModel):
 
     status: str | None = None
     priority: str | None = None
-    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
+    title: str | None = None
     description: str | None = None
     assignees: list[str] | None = None
     tags: list[str] | None = None
