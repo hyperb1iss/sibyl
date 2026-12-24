@@ -154,7 +154,7 @@ export function StreamPanel({
           <li
             key={happening.id}
             aria-current={happening.id === pickedId || undefined}
-            className="flex gap-4 px-3 py-2 aria-[current=true]:bg-sc-bg-surface"
+            className="flex items-start gap-4 px-3 py-2 aria-[current=true]:bg-sc-bg-surface"
           >
             <HappeningHex happening={happening} />
             <div className="min-w-0 flex-1">
