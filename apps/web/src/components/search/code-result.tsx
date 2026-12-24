@@ -1,3 +1,4 @@
+import { Code } from '@/components/ui/icons';
 import type { CodeExampleResult } from '@/lib/api/search';
 import { ResultRow } from './result-row';
 
@@ -11,6 +12,7 @@ export function CodeResult({ result }: { result: CodeExampleResult }) {
   return (
     <ResultRow
       label={result.language || 'code'}
+      icon={Code}
       fill="bg-fill-green text-fill-ink"
       title={result.title}
       href={`/sources/${result.source_id}/documents/${result.document_id}`}

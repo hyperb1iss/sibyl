@@ -1,3 +1,4 @@
+import type { TeamActivityCounts } from '@/lib/api/activity';
 import type { TaskStatusDistribution } from '@/lib/api/work-items';
 
 const WORDS = [
@@ -26,42 +27,37 @@ export function countOf(count: number, noun: string): string {
   return `${countWord(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
+/** "all six done", for a group of tasks with none left. */
+export function allDone(total: number): string {
+  return total === 1 ? 'its one task is done' : `all ${countWord(total)} done`;
+}
+
 export type OpenWork = Pick<TaskStatusDistribution, 'todo' | 'doing' | 'blocked' | 'review'>;
 
-/** The one thing the page says first: whatever most needs a person. */
-export function headlineFor(work: OpenWork): string {
-  if (work.blocked > 0) return `${countOf(work.blocked, 'thing')} ${be(work.blocked)} stuck.`;
-  if (work.review > 0) return `${countOf(work.review, 'thing')} to review.`;
+/**
+ * The one thing the page says first: what the team got done, else what is
+ * under way. What needs a person has its own place below, so a few blocked
+ * tasks never speak for a week of finished ones.
+ */
+export function headlineFor(work: OpenWork, finished: number | null): string {
+  if (finished) return `${countWord(finished)} done this week.`;
   if (work.doing > 0) return `${countOf(work.doing, 'thing')} moving.`;
+  if (work.review > 0) return `${countOf(work.review, 'thing')} to look at.`;
   if (work.todo > 0) return `${countOf(work.todo, 'thing')} up next.`;
+  if (work.blocked > 0) return `${countOf(work.blocked, 'thing')} waiting.`;
   return 'all clear.';
 }
 
-/** What else is going on, leaving out whatever the headline already said. */
-export function summaryFor(work: OpenWork, saved: { count: number; more: boolean } | null): string {
-  const tasks: string[] = [];
-  const moving = work.blocked > 0 || work.review > 0;
-  if (moving && work.doing > 0)
-    tasks.push(`${countOf(work.doing, 'task')} ${be(work.doing)} moving`);
-  if (work.blocked > 0 && work.review > 0) {
-    tasks.push(`${countWord(work.review)} ${be(work.review)} waiting for review`);
-  }
-
-  const sentences: string[] = [];
-  if (tasks.length > 0) sentences.push(`${tasks.join(' and ')}.`);
-  if (saved && saved.count > 0) {
-    const amount = `${saved.more ? 'more than ' : ''}${
-      saved.count === 1 ? 'one memory' : `${countWord(saved.count)} memories`
-    }`;
-    sentences.push(`your team saved ${amount} in the last day.`);
-  }
-  return sentences.map(capitalize).join(' ');
-}
-
-function be(count: number): string {
-  return count === 1 ? 'is' : 'are';
-}
-
-function capitalize(sentence: string): string {
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+/**
+ * "39 saved today", or null when there is nothing to say. `other` holds new
+ * projects and epics too, so the line does not call them all memories. A
+ * capture is raw material; what it becomes is counted on its own.
+ */
+export function savedToday(people: { counts: TeamActivityCounts }[]): string | null {
+  const count = people.reduce(
+    (total, { counts }) =>
+      total + counts.decisions + counts.notes + counts.procedures + counts.other,
+    0
+  );
+  return count === 0 ? null : `${countWord(count)} saved today`;
 }

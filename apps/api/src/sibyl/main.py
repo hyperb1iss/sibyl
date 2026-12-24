@@ -301,6 +301,9 @@ def uvicorn_config(app: Starlette, host: str, port: int) -> "uvicorn.Config":
         log_level="warning",  # Suppress verbose uvicorn logs
         access_log=False,  # Use our own access logging
         forwarded_allow_ips=forwarded_allow_ips(),
+        # Longer than a proxy keeps an idle connection (Caddy: 2 minutes), or a
+        # request can arrive on one this server is closing and turn into a 502.
+        timeout_keep_alive=130,
     )
 
 

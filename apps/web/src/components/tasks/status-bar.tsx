@@ -1,3 +1,4 @@
+import { STATUS_ICONS } from '@/components/ui/icons';
 import { TASK_STATUS_CONFIG, TASK_STATUSES } from '@/lib/constants/tasks';
 import type { StatusCounts } from './task-state';
 
@@ -36,6 +37,7 @@ export function StatusTiles({ counts }: { counts: StatusCounts }) {
       {TASK_STATUSES.map(status => {
         if (counts[status] === 0) return null;
         const { label, bgClass } = TASK_STATUS_CONFIG[status];
+        const Icon = STATUS_ICONS[status];
         return (
           <li
             key={status}
@@ -45,7 +47,10 @@ export function StatusTiles({ counts }: { counts: StatusCounts }) {
             <span className="block text-4xl leading-none font-extrabold font-widest">
               {counts[status].toLocaleString('en-US')}
             </span>
-            {label}
+            <span className="mt-1 flex items-center gap-1.5">
+              <Icon width={18} height={18} strokeWidth={2.3} aria-hidden="true" />
+              {label}
+            </span>
           </li>
         );
       })}

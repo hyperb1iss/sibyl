@@ -91,6 +91,20 @@ def test_serve_without_the_server_program_says_how_to_get_it(
     assert "uv tool install sibyld" in result.output
 
 
+@pytest.mark.parametrize("options", [(), ("--background",), ("--install",)])
+def test_serve_on_windows_names_the_command_that_works(
+    started: list[list[str]], monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(host.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(host.subprocess, "run", lambda *_a, **_k: pytest.fail("started a server"))
+
+    result = CliRunner().invoke(app, ["serve", *options])
+
+    assert result.exit_code == 1
+    assert "On Windows, use: sibyl up" in result.output
+    assert started == []
+
+
 def test_background_and_install_are_one_or_the_other(started: list[list[str]]) -> None:
     result = CliRunner().invoke(app, ["serve", "--background", "--install"])
 

@@ -6,6 +6,8 @@ All commands communicate with the REST API.
 Server commands (serve, dev, db, generate, etc.) are in sibyl-server.
 """
 
+import io
+import sys
 from importlib.metadata import version as pkg_version
 from typing import Annotated, Any, cast
 
@@ -423,6 +425,7 @@ def health(
                         "status": "unhealthy",
                         "error": e.error_code or "health_check_failed",
                         "message": e.detail or str(e),
+                        "dependencies": e.details.get("dependencies", []),
                         "pending_writes": pending_write_status(),
                     },
                     succeeded=False,
@@ -432,8 +435,24 @@ def health(
     check_health()
 
 
+def _use_utf8_streams() -> None:
+    """Read and write UTF-8 whatever the locale says.
+
+    Windows gives a redirected stream the ANSI code page, which has no arrow
+    or check mark, and turns piped UTF-8 text into other letters.
+    """
+    for stream, errors in (
+        (sys.stdin, "strict"),
+        (sys.stdout, "replace"),
+        (sys.stderr, "replace"),
+    ):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors=errors)
+
+
 def main() -> None:
     """CLI entry point."""
+    _use_utf8_streams()
     try:
         app()
     except config_store.ConfigStoreError as exc:

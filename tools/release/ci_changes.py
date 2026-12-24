@@ -158,6 +158,10 @@ _RELEASE_WORKFLOWS = {
 }
 
 
+# The Helm job runs the commands this page tells an operator to run.
+_HELM_DOCS = {"docs/admin/backup-restore.md"}
+
+
 def _under(path: str, root: str) -> bool:
     return path.startswith(f"{root}/")
 
@@ -166,6 +170,7 @@ def _classify_static_area(plan: ChangePlan, path: str) -> bool:
     matched = False
     if _under(path, "docs") or path in _DOCUMENTATION_ROOTS:
         plan.docs_changed = True
+        plan.helm_changed = plan.helm_changed or path in _HELM_DOCS
         matched = True
     if _under(path, "hooks"):
         plan.hooks_changed = True
@@ -181,6 +186,11 @@ def _classify_static_area(plan: ChangePlan, path: str) -> bool:
         plan.api_image_changed = True
         plan.web_image_changed = True
         plan.docs_changed = plan.docs_changed or path == ".github/workflows/docs.yml"
+        matched = True
+    # These decide what a check runs, and the tests that read them are in the
+    # trust gates, which the areas above skip.
+    if path.endswith("/moon.yml") or _under(path, ".devcontainer"):
+        plan.runtime_changed = True
         matched = True
     return matched
 

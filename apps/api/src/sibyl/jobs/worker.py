@@ -15,16 +15,17 @@ This is the worker entrypoint. Job implementations are in:
 
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 from arq.connections import RedisSettings
-from arq.cron import cron
+from arq.cron import CronJob, cron
 from arq.jobs import Job
 
 from sibyl.backup_archives import SHARED_ARCHIVE_STORE_REMEDIATION, backup_archives_shared
 from sibyl.config import settings
+from sibyl.cron_schedule import parse_cron
 
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
@@ -60,7 +61,10 @@ log = structlog.get_logger()
 
 @dataclass(frozen=True)
 class ScheduleSpec:
-    """Shared schedule intent for Redis cron and local scheduling."""
+    """Shared schedule intent for Redis cron and local scheduling.
+
+    Two specs may share a name: a minute both match still runs the job once.
+    """
 
     name: str
     function: Any
@@ -70,6 +74,20 @@ class ScheduleSpec:
     day: int | set[int] | None = None
     month: int | set[int] | None = None
     weekday: int | set[int] | None = None
+    # How long after each matching time the job runs.
+    delay: timedelta = timedelta(0)
+
+
+@dataclass
+class _DelayedCronJob(CronJob):
+    """An arq cron job that runs ``delay`` after each time its fields match."""
+
+    delay: timedelta = timedelta(0)
+
+    def calculate_next(self, prev_run: datetime) -> None:
+        super().calculate_next(prev_run - self.delay)
+        assert self.next_run is not None
+        self.next_run += self.delay
 
 
 def get_redis_settings() -> RedisSettings:
@@ -87,14 +105,19 @@ def get_redis_settings() -> RedisSettings:
 def build_cron_jobs() -> list:
     """Build cron job list based on settings."""
     return [
-        cron(
-            spec.function,
-            minute=spec.minute,
-            hour=spec.hour,
-            day=spec.day,
-            month=spec.month,
-            weekday=spec.weekday,
-            unique=True,
+        _DelayedCronJob(
+            **vars(
+                cron(
+                    spec.function,
+                    minute=spec.minute,
+                    hour=spec.hour,
+                    day=spec.day,
+                    month=spec.month,
+                    weekday=spec.weekday,
+                    unique=True,
+                )
+            ),
+            delay=spec.delay,
         )
         for spec in get_schedule_specs()
     ]
@@ -237,37 +260,6 @@ def _job_function_name(ctx: dict[str, Any], result: Any | None) -> str:
     return "unknown"
 
 
-def _parse_cron_schedule(schedule: str) -> dict[str, int | set[int] | None]:
-    """Parse a cron schedule string into arq cron kwargs.
-
-    Args:
-        schedule: Cron expression (e.g., "0 2 * * *")
-
-    Returns:
-        Dict suitable for arq cron() kwargs
-    """
-    parts = schedule.split()
-    if len(parts) != 5:
-        raise ValueError(f"Invalid cron schedule: {schedule}")
-
-    minute, hour, day, month, weekday = parts
-
-    def parse_field(field: str) -> int | set[int] | None:
-        if field == "*":
-            return None
-        if "," in field:
-            return {int(x) for x in field.split(",")}
-        return int(field)
-
-    return {
-        "minute": parse_field(minute),
-        "hour": parse_field(hour),
-        "day": parse_field(day),
-        "month": parse_field(month),
-        "weekday": parse_field(weekday),
-    }
-
-
 def get_schedule_specs() -> list[ScheduleSpec]:
     """Build the schedule definitions shared by Redis and local runtimes."""
     schedule_specs: list[ScheduleSpec] = []
@@ -282,34 +274,23 @@ def get_schedule_specs() -> list[ScheduleSpec]:
             ),
         )
     elif settings.backup_enabled:
-        try:
-            schedule_kwargs = _parse_cron_schedule(settings.backup_schedule)
+        for times in parse_cron(settings.backup_schedule):
             schedule_specs.append(
                 ScheduleSpec(
                     name="run_scheduled_backups",
                     function=run_scheduled_backups,
                     schedule_label=settings.backup_schedule,
-                    **schedule_kwargs,
+                    **vars(times),
                 )
             )
-
-            cleanup_hour = schedule_kwargs.get("hour")
-            if cleanup_hour is not None and isinstance(cleanup_hour, int):
-                cleanup_schedule = {**schedule_kwargs, "hour": (cleanup_hour + 1) % 24}
-            else:
-                cleanup_schedule = schedule_kwargs
-
             schedule_specs.append(
                 ScheduleSpec(
                     name="cleanup_old_backups",
                     function=cleanup_old_backups,
                     schedule_label="1 hour after backup schedule",
-                    **cleanup_schedule,
+                    delay=timedelta(hours=1),
+                    **vars(times),
                 )
-            )
-        except Exception as e:
-            log.warning(
-                "cron_schedule_parse_failed", schedule=settings.backup_schedule, error=str(e)
             )
 
     schedule_specs.append(

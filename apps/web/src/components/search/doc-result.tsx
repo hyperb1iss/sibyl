@@ -1,3 +1,4 @@
+import { Book } from '@/components/ui/icons';
 import type { RAGChunkResult, RAGPageResult } from '@/lib/api/search';
 import { Highlighted, ResultRow } from './result-row';
 
@@ -11,6 +12,7 @@ function DocPassage({ result }: { result: RAGChunkResult }) {
   return (
     <ResultRow
       label="docs"
+      icon={Book}
       fill={FILL}
       title={result.title}
       href={`/sources/${result.source_id}/documents/${result.document_id}`}
@@ -18,7 +20,7 @@ function DocPassage({ result }: { result: RAGChunkResult }) {
       aside={<p className="font-semibold text-sc-fg-primary">{result.source_name}</p>}
     >
       {path.length > 0 && <p className="mt-0.5 font-semibold">{path.join(' / ')}</p>}
-      <p className="mt-0.5 line-clamp-3 text-sc-fg-muted">
+      <p className="mt-0.5 line-clamp-1 text-sc-fg-muted">
         <Highlighted value={result.snippet || result.content} />
       </p>
     </ResultRow>
@@ -30,6 +32,7 @@ function DocPage({ result }: { result: RAGPageResult }) {
   return (
     <ResultRow
       label="docs"
+      icon={Book}
       fill={FILL}
       title={result.title}
       href={`/sources/${result.source_id}/documents/${result.document_id}`}

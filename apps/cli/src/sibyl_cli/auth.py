@@ -36,6 +36,7 @@ from sibyl_cli.client import (
 )
 from sibyl_cli.client_transport import _environment_auth_token
 from sibyl_cli.common import (
+    AlwaysJsonOption,
     console,
     create_table,
     error,
@@ -1107,6 +1108,7 @@ def local_signup_cmd(
     email: str = typer.Option(..., "--email", "-e", help="Email address"),
     password: str = typer.Option(..., "--password", "-p", help="Password (min 8 chars)"),
     name: str = typer.Option(..., "--name", "-n", help="Display name"),
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Create a local user and save the returned access token."""
     client = get_client()
@@ -1126,7 +1128,7 @@ def local_signup_cmd(
                 expires_in=result.get("expires_in"),
                 credential_scope_name=_current_credential_scope(),
             )
-            success("Auth tokens saved to ~/.sibyl/auth.json")
+            notice("Auth tokens saved to ~/.sibyl/auth.json")
         print_json(result)
     except SibylClientError as e:
         error(escape(str(e)))
@@ -1292,6 +1294,7 @@ def api_key_create(
         min=1,
         max=365,
     ),
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Create an API key. The secret prints once."""
     client = get_client()
@@ -1327,7 +1330,7 @@ def api_key_create(
 
 
 @api_key_app.command("revoke")
-def api_key_revoke(api_key_id: str) -> None:
+def api_key_revoke(api_key_id: str, json_output: AlwaysJsonOption = False) -> None:
     """Revoke an API key. It stops working at once."""
     client = get_client()
 

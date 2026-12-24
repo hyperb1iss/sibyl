@@ -101,13 +101,13 @@ describe('ContinuityContent', () => {
     const reasons = within(card).getByRole('list', { name: 'Reasons' });
     const [release, review] = within(reasons).getAllByRole('listitem');
     expect(within(release).getByRole('heading', { name: 'Check the rollout' })).toBeInTheDocument();
-    expect(within(release).getByText('open')).toBeInTheDocument();
+    expect(within(release).getByRole('img', { name: 'open' })).toBeInTheDocument();
     expect(release).toHaveTextContent('for Operations');
     expect(release).toHaveTextContent('until Deployed to staging');
     expect(within(release).queryByRole('link')).toBeNull();
     expect(within(review).getByRole('heading', { name: 'Duplicate delivery' })).toBeInTheDocument();
     // Settled at headB, and the subject has moved on to headC since.
-    expect(within(review).getByText('settled')).toBeInTheDocument();
+    expect(within(review).getByRole('img', { name: 'settled' })).toBeInTheDocument();
     expect(review).toHaveTextContent('settled on an earlier version, so check it again');
     expect(within(review).getByText('headB')).toBeInTheDocument();
     expect(within(review).getByRole('link', { name: 'see the proof' })).toHaveAttribute(

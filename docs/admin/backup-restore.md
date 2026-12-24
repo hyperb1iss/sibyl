@@ -303,6 +303,22 @@ What an export leaves out, in detail:
   that touches two of them during the run can be in one file and not in the other. Use a snapshot
   when you need every database at the same moment. An API backup has the same limit.
 
+### Deleted Memories in Backups {#deleted-memories}
+
+When an account is deleted, its private memories stay on the server for 30 days and are then
+removed. Until then every backup still includes them, and a backup is never edited afterwards:
+
+- **API backups** keep them until the archive expires, after `SIBYL_BACKUP_RETENTION_DAYS`. With the
+  default of 30 days, the last archive that holds them goes about 60 days after the account was
+  deleted.
+- **Exports, volume snapshots, and copies you keep elsewhere** hold them for as long as you keep the
+  files.
+
+Restoring a backup from before the deletion brings the memories back. If you must erase someone's
+data by a certain date, shorten the retention of every kind to match.
+
+### What to Keep
+
 Keep, at least:
 
 - Daily exports, each a complete directory with its `manifest.json`.
@@ -315,10 +331,11 @@ Keep, at least:
 ## Schedule API Backups
 
 The server backs up every organization each night at 02:00 UTC and keeps the archives for 30 days,
-without any setup. Three settings change that for the whole server: `SIBYL_BACKUP_SCHEDULE` (a cron
-expression), `SIBYL_BACKUP_RETENTION_DAYS`, and `SIBYL_BACKUP_ENABLED`. An organization's owner or
-admin can opt out under **Settings**, **Backups**, with **Auto Backup**. The schedule and retention
-chosen on that page do not change what the server does.
+without any setup. Three settings change that for the whole server: `SIBYL_BACKUP_SCHEDULE` (a
+[cron expression](../deployment/environment.md#backup-schedule)), `SIBYL_BACKUP_RETENTION_DAYS`, and
+`SIBYL_BACKUP_ENABLED`. An organization's owner or admin can opt out under **Settings**,
+**Backups**, with **back up automatically**. The page shows the server's schedule and retention, and
+only the server's settings change them.
 
 The archives go to one place that every API and worker process shares: an S3 prefix or a directory.
 In the Helm chart they share the validation receipts volume until you give them

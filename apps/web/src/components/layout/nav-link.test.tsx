@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LayoutDashboard } from '@/components/ui/icons';
+import { Dashboard } from '@/components/ui/icons';
 import { render, screen } from '@/test/utils';
 import { NavLink } from './nav-link';
 
@@ -21,7 +21,7 @@ describe('NavLink', () => {
 
   it('shows a count without putting it in the accessible name', () => {
     render(
-      <NavLink href="/tasks" icon={LayoutDashboard} count={1204}>
+      <NavLink href="/tasks" icon={Dashboard} count={1204}>
         Tasks
       </NavLink>
     );
@@ -34,7 +34,7 @@ describe('NavLink', () => {
     navigationState.searchParams = new URLSearchParams('projects=proj-a');
 
     render(
-      <NavLink href="/tasks" icon={LayoutDashboard}>
+      <NavLink href="/tasks" icon={Dashboard}>
         Tasks
       </NavLink>
     );
@@ -49,7 +49,7 @@ describe('NavLink', () => {
     navigationState.searchParams = new URLSearchParams('projects=proj-a');
 
     render(
-      <NavLink href="/settings/profile" icon={LayoutDashboard} preserveProjectsContext={false}>
+      <NavLink href="/settings/profile" icon={Dashboard} preserveProjectsContext={false}>
         Profile
       </NavLink>
     );
@@ -69,7 +69,7 @@ describe('NavLink rail mode', () => {
 
   it('keeps an accessible name and marks the active page when collapsed', () => {
     render(
-      <NavLink href="/tasks" icon={LayoutDashboard} collapsed>
+      <NavLink href="/tasks" icon={Dashboard} collapsed>
         Tasks
       </NavLink>
     );

@@ -14,6 +14,7 @@ import structlog
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from sibyl.cron_schedule import parse_cron
 from sibyl_core.backends.s3_archive_store import parse_s3_archive_url
 from sibyl_core.backends.s3_receipt_store import parse_s3_receipt_url
 from sibyl_core.backends.surreal.url_schemes import (
@@ -365,8 +366,6 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
         """Prevent insecure settings in production."""
-        if "auth_store" not in self.model_fields_set:
-            object.__setattr__(self, "auth_store", "surreal")
         if "local_auth_enabled" not in self.model_fields_set and self.environment == "development":
             object.__setattr__(self, "local_auth_enabled", True)
         if self.environment == "production":
@@ -375,11 +374,9 @@ class Settings(BaseSettings):
                     "CRITICAL: disable_auth=True is forbidden in production environment. "
                     "Set SIBYL_ENVIRONMENT=development to use disable_auth for testing."
                 )
-            if self.auth_store == "surreal" and (
-                problem := production_surreal_url_problem(
-                    self.resolved_surreal_url,
-                    allow_embedded_single_writer=self.allow_embedded_single_writer,
-                )
+            if problem := production_surreal_url_problem(
+                self.resolved_surreal_url,
+                allow_embedded_single_writer=self.allow_embedded_single_writer,
             ):
                 raise ValueError(f"CRITICAL: {problem}")
             if self.cookie_secure is False:
@@ -387,20 +384,19 @@ class Settings(BaseSettings):
                     "CRITICAL: cookie_secure=False is forbidden in production. "
                     "Use Secure cookies for production auth sessions."
                 )
-            if self.auth_store == "surreal":
-                insecure_pairs = {
-                    ("root", "sibyl_dev"),
-                    ("root", "root"),
-                    ("change-me", "change-me-strong-password"),
-                }
-                if (
-                    self.surreal_username,
-                    self.surreal_password.get_secret_value(),
-                ) in insecure_pairs:
-                    raise ValueError(
-                        "CRITICAL: Default SurrealDB credentials are forbidden in production. "
-                        "Set SIBYL_SURREAL_USERNAME and SIBYL_SURREAL_PASSWORD to secure values."
-                    )
+            insecure_pairs = {
+                ("root", "sibyl_dev"),
+                ("root", "root"),
+                ("change-me", "change-me-strong-password"),
+            }
+            if (
+                self.surreal_username,
+                self.surreal_password.get_secret_value(),
+            ) in insecure_pairs:
+                raise ValueError(
+                    "CRITICAL: Default SurrealDB credentials are forbidden in production. "
+                    "Set SIBYL_SURREAL_USERNAME and SIBYL_SURREAL_PASSWORD to secure values."
+                )
         return self
 
     @model_validator(mode="after")
@@ -701,8 +697,6 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def check_api_key_fallbacks(self) -> "Settings":
         """Fall back to non-prefixed env vars for API keys."""
-        if "auth_store" not in self.model_fields_set:
-            object.__setattr__(self, "auth_store", "surreal")
         if "local_auth_enabled" not in self.model_fields_set and self.environment == "development":
             object.__setattr__(self, "local_auth_enabled", True)
 
@@ -1024,6 +1018,16 @@ class Settings(BaseSettings):
         description="Enable scheduled automatic backups",
     )
 
+    @model_validator(mode="after")
+    def check_backup_schedule(self) -> "Settings":
+        """Refuse a schedule no backup would run on, before the server starts."""
+        if self.backup_enabled:
+            try:
+                parse_cron(self.backup_schedule)
+            except ValueError as exc:
+                raise ValueError(f"SIBYL_BACKUP_SCHEDULE {self.backup_schedule!r}: {exc}") from exc
+        return self
+
     @property
     def redis_password_value(self) -> str:
         """Resolve the active Redis password."""
@@ -1068,11 +1072,6 @@ class Settings(BaseSettings):
         cpu_scaled = max(1, (os.cpu_count() or 1) * 2)
         content_pool_size = self.effective_surreal_client_pool_size("content")
         return min(max(3, cpu_scaled), content_pool_size)
-
-    @property
-    def fully_surreal(self) -> bool:
-        """Whether both the main store and auth runtime are fully Surreal-backed."""
-        return True
 
     @property
     def resolved_coordination_backend(self) -> Literal["local", "redis"]:

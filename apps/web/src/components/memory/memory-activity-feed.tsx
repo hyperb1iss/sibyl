@@ -4,8 +4,15 @@ import Link from 'next/link';
 import { useId, useState } from 'react';
 import { countWord } from '@/components/home/home-format';
 import { RelativeTime, SafeText } from '@/components/net/net-primitives';
-import { PersonAvatar } from '@/components/team/person-avatar';
-import { NavArrowDown } from '@/components/ui/icons';
+import {
+  Check,
+  EditPencil,
+  Glasses,
+  type IconComponent,
+  Lock,
+  NavArrowDown,
+} from '@/components/ui/icons';
+import { HexIcon } from '@/components/ui/kind-hex';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import { activityDayKey, formatActivityDay } from '@/lib/constants/activity';
 import { getEntityLabel } from '@/lib/constants/entities';
@@ -18,11 +25,11 @@ import type { TimelineEntry, TimelineLink, TimelineTone } from './timeline';
 const PAGE = 30;
 const LINKS = 6;
 
-const TONES: Record<TimelineTone, { label: string; fill: string }> = {
-  saved: { label: 'saved', fill: 'bg-fill-green text-fill-ink' },
-  read: { label: 'read', fill: 'bg-fill-slate text-fill-paper' },
-  changed: { label: 'changed', fill: 'bg-fill-yellow text-fill-ink' },
-  refused: { label: 'refused', fill: 'bg-fill-red text-fill-ink' },
+const TONES: Record<TimelineTone, { label: string; icon: IconComponent; fill: string }> = {
+  saved: { label: 'saved', icon: Check, fill: 'bg-fill-green text-fill-ink' },
+  read: { label: 'read', icon: Glasses, fill: 'bg-fill-slate text-fill-paper' },
+  changed: { label: 'changed', icon: EditPencil, fill: 'bg-fill-yellow text-fill-ink' },
+  refused: { label: 'refused', icon: Lock, fill: 'bg-fill-red text-fill-ink' },
 };
 
 function IdLinks({ links, hidden }: { links: TimelineLink[]; hidden: number | null | undefined }) {
@@ -56,102 +63,89 @@ function Row({ entry, person }: { entry: TimelineEntry; person: TeamActivityPers
       : '';
 
   return (
-    <li className="flex flex-col bg-sc-bg-elevated sm:flex-row">
-      <span
-        className={`shrink-0 px-5.5 py-1.5 text-lg font-bold font-wide sm:w-30 sm:px-4.5 sm:py-5 ${tone.fill}`}
-      >
-        {tone.label}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-4 py-4 pr-2 pl-5.5">
-          <PersonAvatar
-            name={name}
-            seed={entry.userId ?? name}
-            avatarUrl={entry.automatic ? null : person?.avatar_url}
-            muted={entry.automatic}
-            className="mt-0.5"
-          />
-          <p className="min-w-0 flex-1 pt-1 text-lg leading-snug text-sc-fg-muted [overflow-wrap:anywhere]">
-            <span className="font-semibold text-sc-fg-primary">
-              {name}
-              {entry.agent && !entry.automatic && (
-                <>
-                  {"'s "}
-                  <SafeText text={entry.agent} />
-                </>
+    <li className="bg-sc-bg-elevated">
+      <div className="flex min-h-16 items-center gap-4.5 py-2.5 pr-2 pl-4.5">
+        <HexIcon icon={tone.icon} fill={tone.fill} label={tone.label} />
+        <p className="min-w-0 flex-1 text-lg leading-snug text-sc-fg-muted [overflow-wrap:anywhere]">
+          <span className="font-semibold text-sc-fg-primary">
+            {name}
+            {entry.agent && !entry.automatic && (
+              <>
+                {"'s "}
+                <SafeText text={entry.agent} />
+              </>
+            )}
+          </span>{' '}
+          {entry.before}
+          {subject && (
+            <>
+              {' '}
+              {kind}
+              {subject.href ? (
+                <Link
+                  href={subject.href}
+                  className="font-semibold text-sc-fg-primary underline decoration-sc-fg-subtle underline-offset-4 hover:decoration-current"
+                >
+                  {subject.words}
+                </Link>
+              ) : (
+                subject.words
               )}
-            </span>{' '}
-            {entry.before}
-            {subject && (
-              <>
-                {' '}
-                {kind}
-                {subject.href ? (
-                  <Link
-                    href={subject.href}
-                    className="font-semibold text-sc-fg-primary underline decoration-sc-fg-subtle underline-offset-4 hover:decoration-current"
-                  >
-                    {subject.words}
-                  </Link>
-                ) : (
-                  subject.words
-                )}
-              </>
-            )}
-            {entry.after && ` ${entry.after}`}
-            {entry.times > 1 &&
-              `, ${entry.times === 2 ? 'twice' : `${countWord(entry.times)} times`}`}
-            {entry.at && (
-              <>
-                , <RelativeTime iso={entry.at} />
-              </>
-            )}
-          </p>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            aria-label={`Details: ${name} ${entry.before} ${subject?.words ?? ''}`.trim()}
-            onClick={() => setOpen(value => !value)}
-            className="flex size-11 shrink-0 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
-          >
-            <NavArrowDown aria-hidden="true" className={`size-5 ${open ? 'rotate-180' : ''}`} />
-          </button>
-        </div>
-        {open && (
-          <div id={detailsId} className="px-5.5 pt-1 pb-6">
-            <Facts
-              rows={[
-                { label: 'when', value: entry.at && formatDateTime(entry.at) },
-                { label: 'who can read it', value: readersOf(entry.scope) },
-                { label: 'scope key', value: event?.scope_key, mono: true },
-                { label: 'recorded as', value: event?.action, mono: true },
-                {
-                  label: event?.policy_allowed === false ? 'refused because' : 'allowed because',
-                  value: event?.policy_reason?.replace(/_/g, ' ').replace(/,\s*/g, ', '),
-                },
-                {
-                  label: 'came through',
-                  value: event?.source_surface && cameFrom(event.source_surface),
-                },
-                { label: 'user ID', value: entry.userId, mono: true },
-                {
-                  label: 'from',
-                  value: entry.from.length > 0 && (
-                    <IdLinks links={entry.from} hidden={event?.source_ids_truncated} />
-                  ),
-                },
-                {
-                  label: 'made',
-                  value: entry.made.length > 0 && (
-                    <IdLinks links={entry.made} hidden={event?.derived_ids_truncated} />
-                  ),
-                },
-              ]}
-            />
-          </div>
-        )}
+            </>
+          )}
+          {entry.after && ` ${entry.after}`}
+          {entry.times > 1 &&
+            `, ${entry.times === 2 ? 'twice' : `${countWord(entry.times)} times`}`}
+          {entry.at && (
+            <>
+              , <RelativeTime iso={entry.at} />
+            </>
+          )}
+        </p>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={detailsId}
+          aria-label={`Details: ${name} ${entry.before} ${subject?.words ?? ''}`.trim()}
+          onClick={() => setOpen(value => !value)}
+          className="flex size-11 shrink-0 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
+        >
+          <NavArrowDown aria-hidden="true" className={`size-5 ${open ? 'rotate-180' : ''}`} />
+        </button>
       </div>
+      {open && (
+        <div id={detailsId} className="pt-1 pr-5.5 pb-6 pl-19 max-sm:pl-4.5">
+          <Facts
+            rows={[
+              { label: 'when', value: entry.at && formatDateTime(entry.at) },
+              { label: 'who can read it', value: readersOf(entry.scope) },
+              { label: 'scope key', value: event?.scope_key, mono: true },
+              { label: 'recorded as', value: event?.action, mono: true },
+              {
+                label: event?.policy_allowed === false ? 'refused because' : 'allowed because',
+                value: event?.policy_reason?.replace(/_/g, ' ').replace(/,\s*/g, ', '),
+              },
+              {
+                label: 'came through',
+                value: event?.source_surface && cameFrom(event.source_surface),
+              },
+              { label: 'user ID', value: entry.userId, mono: true },
+              {
+                label: 'from',
+                value: entry.from.length > 0 && (
+                  <IdLinks links={entry.from} hidden={event?.source_ids_truncated} />
+                ),
+              },
+              {
+                label: 'made',
+                value: entry.made.length > 0 && (
+                  <IdLinks links={entry.made} hidden={event?.derived_ids_truncated} />
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
     </li>
   );
 }

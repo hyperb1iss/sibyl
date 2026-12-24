@@ -9,6 +9,7 @@ import subprocess
 
 import pytest
 import yaml
+from starlette.applications import Starlette
 from tools.inventory import runtime_surface
 from tools.inventory.runtime_surface import (
     PYPROJECT_PATHS,
@@ -29,6 +30,7 @@ from tools.inventory.runtime_surface import (
 from tools.trust.enterprise_readiness_evidence import SIBYL_HELM_RENDER_ARGS
 
 from sibyl.config import parse_forwarded_allow_ips
+from sibyl.main import uvicorn_config
 
 EXPECTED_ROUTER_COUNT = 38
 EXPECTED_HTTP_ROUTE_COUNT = 3
@@ -170,6 +172,25 @@ def test_ansible_stack_trusts_only_caddys_pinned_address() -> None:
     # network Docker assigned on its own, and of the tailnet's CGNAT range.
     for reserved in ("172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"):
         assert not subnet.overlaps(ipaddress.IPv4Network(reserved)), reserved
+
+
+def test_both_servers_keep_idle_connections_longer_than_caddy_does() -> None:
+    caddyfile = (REPO_ROOT / "infra/ansible/roles/sibyl/files/Caddyfile").read_text(
+        encoding="utf-8"
+    )
+    assert "keepalive" not in caddyfile
+    caddy_default_seconds = 120
+
+    api = uvicorn_config(Starlette(), "127.0.0.1", 0)
+    web = re.search(
+        r"^ENV (?:.*\\\n)*\s+KEEP_ALIVE_TIMEOUT=(\d+)",
+        (REPO_ROOT / "apps/web/Dockerfile").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+
+    assert api.timeout_keep_alive > caddy_default_seconds
+    assert web is not None
+    assert int(web.group(1)) > caddy_default_seconds * 1000
 
 
 def test_helm_runtime_secret_requires_stable_settings_key() -> None:

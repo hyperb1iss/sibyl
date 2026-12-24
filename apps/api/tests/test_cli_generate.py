@@ -19,6 +19,36 @@ def test_clean_requires_org_id() -> None:
     assert "--org-id is required for graph operations" in result.output
 
 
+def test_an_unknown_scenario_exits_nonzero() -> None:
+    result = runner.invoke(generate_cli.app, ["scenario", "no-such-scenario"])
+
+    assert result.exit_code == 1
+    assert "Unknown scenario" in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["realistic", "--no-llm", "--projects", "1", "--tasks", "1"],
+        ["stress", "--entities", "10", "--relationships", "10"],
+        ["clean", "--yes"],
+    ],
+    ids=["realistic", "stress", "clean"],
+)
+def test_a_generator_that_cannot_reach_the_database_exits_nonzero(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    refused = AsyncMock(side_effect=RuntimeError("connection closed"))
+    for name in ("get_surreal_graph_runtime", "get_surreal_graph_client"):
+        monkeypatch.setattr(f"sibyl_core.services.graph.{name}", refused)
+
+    # Both generators ask before they store what they made.
+    result = runner.invoke(generate_cli.app, [*args, "--org-id", "org-123"], input="y\n")
+
+    assert "connection closed" in result.output
+    assert result.exit_code == 1
+
+
 def test_count_result_rows_prefers_count_fields() -> None:
     rows = [{"count": 2}, {"count": 3}, {"uuid": "entity-1"}]
 

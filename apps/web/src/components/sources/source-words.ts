@@ -1,15 +1,19 @@
 import { countOf, countWord } from '@/components/home/home-format';
+import { Book, BookOpen, Check, type IconComponent, Pause, X } from '@/components/ui/icons';
 import type { CrawlStatus, SourceSummary, SourceType } from '@/lib/api/sources';
 import type { CrawlProgressData } from '@/lib/hooks/sources';
 
 export type SourceState = 'read' | 'reading' | 'waiting' | 'failed' | 'partial';
 
-export const SOURCE_STATES: Record<SourceState, { label: string; fill: string }> = {
-  read: { label: 'read', fill: 'bg-fill-green text-fill-ink' },
-  reading: { label: 'reading', fill: 'bg-fill-cyan text-fill-ink' },
-  waiting: { label: 'not read yet', fill: 'bg-fill-slate text-fill-paper' },
-  failed: { label: 'failed', fill: 'bg-fill-red text-fill-ink' },
-  partial: { label: 'partly read', fill: 'bg-fill-yellow text-fill-ink' },
+export const SOURCE_STATES: Record<
+  SourceState,
+  { label: string; icon: IconComponent; fill: string }
+> = {
+  read: { label: 'read', icon: Check, fill: 'bg-fill-green text-fill-ink' },
+  reading: { label: 'reading', icon: BookOpen, fill: 'bg-fill-cyan text-fill-ink' },
+  waiting: { label: 'not read yet', icon: Book, fill: 'bg-fill-slate text-fill-paper' },
+  failed: { label: 'failed', icon: X, fill: 'bg-fill-red text-fill-ink' },
+  partial: { label: 'partly read', icon: Pause, fill: 'bg-fill-yellow text-fill-ink' },
 };
 
 const STATE_OF: Record<CrawlStatus, SourceState> = {

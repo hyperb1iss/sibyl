@@ -91,7 +91,9 @@ def resolve_unlink_target(path: str | None, field: LinkField) -> str:
     """The stored link whose ``field`` governs ``path``.
 
     That is the path's own entry when it sets the field, else, inside a
-    worktree, the equivalent path in its repository.
+    worktree, the equivalent path in its repository. A pin higher up in the
+    worktree outranks that one, so removing the repository's link would change
+    every other worktree and nothing here.
     """
     requested = path or os.getcwd()
     project, context = get_path_link(requested)
@@ -99,6 +101,14 @@ def resolve_unlink_target(path: str | None, field: LinkField) -> str:
         return requested
     target, worktree_root = canonical_link_path(requested)
     if worktree_root is None:
+        return requested
+    own_path = Path(requested).expanduser().resolve()
+    if outranking := _worktree_pin_above(own_path, Path(worktree_root), (field,)):
+        group = "project" if field == "project" else "config context"
+        info(
+            f"The pin on {escape(outranking)} sets the {field} here. "
+            f"Remove it with: sibyl {group} unlink --path {escape(outranking)}"
+        )
         return requested
     info(
         f"{escape(worktree_root)} is a git worktree; this removes the link on "

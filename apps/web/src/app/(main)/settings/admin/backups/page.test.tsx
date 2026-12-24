@@ -90,10 +90,6 @@ describe('BackupsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'backing up now.' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'back up automatically' })).toBeChecked();
-    expect(screen.getByRole('combobox', { name: 'Backup schedule' })).toHaveTextContent(
-      'every day at 2 AM'
-    );
-    expect(screen.getByRole('combobox', { name: 'Backup retention' })).toHaveTextContent('30 days');
     expect(screen.getByText('still running')).toBeInTheDocument();
     expect(screen.getByText(/42 memories and tasks, 1 KB, made by hand/)).toBeInTheDocument();
     // One that is still running has nothing to download or delete.
@@ -101,17 +97,50 @@ describe('BackupsPage', () => {
     expect(screen.getAllByRole('button', { name: /^delete the backup/ })).toHaveLength(1);
   });
 
-  it('shows a schedule set outside the page', () => {
+  it.each([
+    ['5 2 * * *', 'Every day at 02:05, server time. The server keeps each one for 45 days.'],
+    [
+      '15 4 * * 3',
+      'On the schedule 15 4 * * 3, server time. The server keeps each one for 45 days.',
+    ],
+    [
+      '0 */6 * * *',
+      'On the schedule 0 */6 * * *, server time. The server keeps each one for 45 days.',
+    ],
+  ])('states the server schedule %s and offers no way to change it', (schedule, words) => {
     hooks.useBackupSettings.mockReturnValue({
-      data: { enabled: true, schedule: '15 4 * * 3', retention_days: 45, last_backup_at: null },
+      data: { enabled: true, schedule, retention_days: 45, last_backup_at: null },
       isLoading: false,
     });
     render(<BackupsPage />);
 
-    expect(screen.getByRole('combobox', { name: 'Backup schedule' })).toHaveTextContent(
-      '15 4 * * 3'
-    );
-    expect(screen.getByRole('combobox', { name: 'Backup retention' })).toHaveTextContent('45 days');
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('never claims automatic backups on a server that schedules none', () => {
+    hooks.useBackupSettings.mockReturnValue({
+      data: { enabled: true, schedule: null, retention_days: 30, last_backup_at: null },
+      isLoading: false,
+    });
+    hooks.useBackups.mockReturnValue({ data: { total: 0, backups: [] }, isLoading: false });
+    render(<BackupsPage />);
+
+    const automatic = screen.getByRole('switch', { name: 'back up automatically' });
+    expect(automatic).not.toBeChecked();
+    expect(automatic).toBeDisabled();
+    expect(screen.getByText('This server runs no scheduled backups.')).toBeInTheDocument();
+    expect(screen.queryByText(/when the schedule comes round/)).not.toBeInTheDocument();
+  });
+
+  it('turns automatic backups off without touching the server schedule', async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({});
+    hooks.useUpdateBackupSettings.mockReturnValue({ mutateAsync, isPending: false });
+    const { user } = render(<BackupsPage />);
+
+    await user.click(screen.getByRole('switch', { name: 'back up automatically' }));
+
+    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false });
   });
 
   it('deletes a backup only after asking', async () => {

@@ -35,7 +35,7 @@ def test_health_rejects_live_server_without_readiness(
             json={
                 "status": "not_ready",
                 "dependencies": [
-                    {"name": "surrealdb", "ready": False, "detail": "runtime unreachable"}
+                    {"name": "surrealdb", "ready": False, "detail": "runtime unreachable"},
                 ],
             },
         )
@@ -51,10 +51,14 @@ def test_health_rejects_live_server_without_readiness(
     assert result.exit_code == 1, result.output
     assert "is healthy" not in result.output
     assert requests == ["/api/health/ready"]
-    if failure == "storage":
-        assert "surrealdb" in result.output
     if json_flag:
-        assert json.loads(result.stdout)["status"] == "unhealthy"
+        payload = json.loads(result.stdout)
+        assert payload["status"] == "unhealthy"
+        failing = [row["name"] for row in payload["dependencies"]]
+        assert failing == (["surrealdb"] if failure == "storage" else [])
+    elif failure == "storage":
+        assert "not_ready: surrealdb: runtime unreachable" in result.output
+        assert "{" not in result.output
 
 
 @pytest.mark.parametrize("readiness_status", ["ready", "not_ready", "unknown"])

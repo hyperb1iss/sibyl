@@ -160,6 +160,9 @@ def serve(
     ] = False,
 ) -> None:
     """Run a server on this machine without Docker. It has no web app."""
+    if platform.system() == "Windows":
+        error("sibyl serve needs macOS or Linux. On Windows, use: sibyl up")
+        raise typer.Exit(1)
     if background and install:
         error("--background starts it now and --install starts it at login. Choose one.")
         raise typer.Exit(2)

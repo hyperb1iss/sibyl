@@ -12,9 +12,10 @@ import type { NetFeedResponse, NetPresenceResponse } from '@/lib/api/net';
 import { isTeamActivityWindow, TEAM_ACTIVITY_WINDOW_CONFIG } from '@/lib/constants/activity';
 import type { TeamActivityResult } from '@/lib/hooks/activity';
 import { ActivityFeed } from './activity-feed';
+import { DidMarks } from './did-marks';
 import { PeopleGrid } from './people-grid';
 import { PersonCard, QuietPerson } from './person-card';
-import { roomFor, roomHeadline, roomSummary } from './team-format';
+import { roomFor, roomHeadline, teamDid } from './team-format';
 import { TeamBodySkeleton, TeamFeedSkeleton } from './team-skeleton';
 import { WindowSwitcher } from './window-switcher';
 
@@ -109,6 +110,7 @@ export function TeamActivityView({
     (shownWindow !== activityWindow ||
       [...shownProjects].sort().join(',') !== [...selectedProjectIds].sort().join(','));
 
+  const did = teamDid(people);
   const togglePerson = (userId: string) => onPersonChange(personId === userId ? null : userId);
   const sponsorName = (member: TeamActivityPerson) =>
     member.sponsor_user_id ? peopleById.get(member.sponsor_user_id)?.name : undefined;
@@ -119,9 +121,16 @@ export function TeamActivityView({
         <div className="min-w-0 flex-[1_1_30rem]">
           <h1 className="text-display">{room ? roomHeadline(room) : 'your team.'}</h1>
           {room && (
-            <p className="mt-5 max-w-2xl text-xl text-sc-fg-muted">
-              {roomSummary(room, people, windowPhrase)}
-            </p>
+            <div className="mt-5 flex flex-wrap gap-x-6 gap-y-1.5 text-lg text-sc-fg-muted">
+              {room.listeningCount > 0 && (
+                <p className="font-semibold text-sc-green">{room.listeningCount} listening now</p>
+              )}
+              {did.length > 0 ? (
+                <DidMarks parts={did} label={`Done in ${windowPhrase}`} />
+              ) : (
+                <p>Nothing saved or finished in {windowPhrase}.</p>
+              )}
+            </div>
           )}
         </div>
         <WindowSwitcher value={activityWindow} onChange={onWindowChange} />

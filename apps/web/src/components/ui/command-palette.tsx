@@ -4,11 +4,11 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DialogOverlay } from '@/components/ui/dialog';
-import { Search, X } from '@/components/ui/icons';
+import { type IconComponent, Plus, Search, X } from '@/components/ui/icons';
+import { KindHex } from '@/components/ui/kind-hex';
 import { Spinner } from '@/components/ui/spinner';
 import { THEME_OPTIONS } from '@/components/ui/theme-toggle';
 import type { SearchResult } from '@/lib/api/search';
-import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { NAVIGATION, withProjectsContext } from '@/lib/constants/navigation';
 import { useSearch } from '@/lib/hooks/search';
 import { useDebouncedValue } from '@/lib/hooks/shared';
@@ -31,8 +31,10 @@ interface PaletteItem {
   group: PaletteGroupId;
   label: string;
   description?: string;
-  /** What a live result is, on its own color. */
-  kind?: { label: string; fill: string };
+  /** What a live result is. */
+  kind?: string;
+  /** What a command or a page looks like elsewhere in the app. */
+  icon?: IconComponent;
   /** Extra lowercase text that should match the query. */
   keywords?: string;
   run: () => void;
@@ -186,6 +188,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
         id: 'cmd-new-task',
         group: 'commands',
         label: 'new task',
+        icon: Plus,
         keywords: 'create add todo board',
         run: () => {
           if (onCreateTask) {
@@ -200,6 +203,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
         id: 'cmd-toggle-theme',
         group: 'commands',
         label: 'toggle theme',
+        icon: THEME_OPTIONS.find(option => option.value === nextTheme)?.icon,
         description: `Switch to ${nextThemeLabel}`,
         keywords: 'dark light neon dawn appearance',
         run: () => {
@@ -213,6 +217,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       id: `nav-${item.href}`,
       group: 'navigation',
       label: `go to ${item.name.toLowerCase()}`,
+      icon: item.icon,
       // The names these pages have in the address, and had in older versions.
       keywords: item.href === '/' ? 'dashboard' : item.href,
       run: () => navigate(withProjectsContext(item.href, projects)),
@@ -233,10 +238,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
           label: result.name,
           // Many work items carry their title as content; skip the echo.
           description: snippet === result.name ? undefined : snippet,
-          kind: {
-            label: group === 'docs' ? 'docs' : getEntityLabel(result.type),
-            fill: getEntityFill(result.type),
-          },
+          kind: group === 'docs' ? 'document' : result.type,
           run: () => navigate(getSearchResultHref(result)),
         });
       }
@@ -247,6 +249,7 @@ function PaletteBody({ onClose, onCreateTask }: Omit<CommandPaletteProps, 'isOpe
       id: 'search-everything',
       group: 'search',
       label: trimmedQuery ? `search everything for "${trimmedQuery}"` : 'open search',
+      icon: Search,
       run: () => navigate(withProjectsContext(searchHref, projects)),
     };
 
@@ -426,17 +429,19 @@ function PaletteRow({ item, index, optionId, selected, onHover }: PaletteRowProp
         selected ? 'bg-fill-magenta text-fill-ink' : 'bg-sc-bg-elevated text-sc-fg-primary'
       }`}
     >
-      {item.kind && (
-        <span
-          className={`flex w-24 shrink-0 items-center px-3.5 font-bold font-wide sm:w-30 sm:px-4.5 ${
-            selected ? '' : item.kind.fill
-          }`}
-        >
-          {item.kind.label}
-        </span>
-      )}
+      <span className="flex w-14 shrink-0 items-center justify-end">
+        {item.kind ? (
+          <KindHex type={item.kind} size="sm" onFill={selected} />
+        ) : (
+          item.icon && (
+            <span className="flex w-8 justify-center">
+              <item.icon width={20} height={20} strokeWidth={2} aria-hidden="true" />
+            </span>
+          )
+        )}
+      </span>
       <span
-        className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 px-5 ${item.kind ? 'py-2.5' : 'py-1.5'}`}
+        className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 pr-5 pl-4 ${item.kind ? 'py-2.5' : 'py-1.5'}`}
       >
         <span className="max-w-full text-lg leading-snug font-semibold font-wide max-sm:line-clamp-2 sm:truncate">
           {item.label}

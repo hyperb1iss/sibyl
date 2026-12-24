@@ -1,4 +1,5 @@
-import { getEntityColorVar, getEntityFill } from '@/lib/constants/entities';
+import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
+import { EntityIcon } from './entity-icon';
 
 interface ToggleProps {
   checked: boolean;
@@ -118,12 +119,8 @@ export function EntityTypeChip({
       aria-pressed={active}
       className={`${CHIP} lowercase ${active ? getEntityFill(entityType) : CHIP_OFF}`}
     >
-      <span
-        aria-hidden="true"
-        className="hex w-3.5"
-        style={{ backgroundColor: active ? 'currentColor' : getEntityColorVar(entityType) }}
-      />
-      {entityType.replace(/_/g, ' ')}
+      <EntityIcon type={entityType} size={18} />
+      {getEntityLabel(entityType)}
       {count !== undefined && count > 0 && <span className="font-medium">{count}</span>}
     </button>
   );

@@ -337,6 +337,7 @@ def correct_memory(
             revised_content = resolve_content_input(
                 content,
                 content_file=content_file,
+                required=True,
             )
         except ValueError as e:
             error(escape(str(e)))

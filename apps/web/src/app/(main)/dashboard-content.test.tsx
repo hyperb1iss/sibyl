@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrgMetricsResponse, StatsResponse } from '@/lib/api';
-import { render, screen } from '@/test/utils';
+import { render, screen, within } from '@/test/utils';
 
 const hooks = vi.hoisted(() => ({
   useEntities: vi.fn(),
@@ -100,10 +100,10 @@ describe('DashboardContent', () => {
     }));
   });
 
-  it('leads with what is stuck and links straight to it', () => {
+  it('leads with what got done, and links what could use a person', () => {
     render(<DashboardContent initialStats={stats} />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one thing is stuck.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('four done this week.');
     expect(screen.getByRole('link', { name: /add the constraint/i })).toHaveAttribute(
       'href',
       '/tasks/task_1'
@@ -114,7 +114,13 @@ describe('DashboardContent', () => {
     hooks.useProjectFilters.mockReturnValue(['mobile']);
     render(<DashboardContent initialStats={stats} />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one thing to review.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('two things moving.');
+    const open = within(screen.getByRole('list', { name: 'Open work' }));
+    expect(open.getAllByRole('link').map(link => link.textContent)).toEqual([
+      '2moving',
+      '1to review',
+      '2up next',
+    ]);
   });
 
   it('shows what was learned, not the work items around it', () => {

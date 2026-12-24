@@ -52,9 +52,15 @@ to find a memory, then open its file in `notes/`.
 
 The files are a copy, and the next export overwrites them. Change the memory in Sibyl instead.
 Exporting an unchanged project writes the same bytes, so you can keep the folder in git and a diff
-shows only what changed. It includes your own private memories of the project, so look through it
-before you commit it. Files you add under other names stay. The command refuses to write into a
-folder that has files but no `manifest.json`, unless you pass `--force`.
+shows only what changed.
+
+**Your own private memories of the project are included**, so look through the folder before you
+commit or share it. The command says how many there are, and each one's file in `notes/` has
+`sibyl_memory_scope: "private"` in its front matter. `index.md`, `recent.md` and `handbook.md` can
+quote them as well.
+
+Files you add under other names stay. The command refuses to write into a folder that has files but
+no `manifest.json`, unless you pass `--force`.
 
 Every file starts with front matter that follows version 0.1 of the Open Knowledge Format. The files
 cannot be imported back. To move or back up a whole graph, use `sibyld migrate export` on the

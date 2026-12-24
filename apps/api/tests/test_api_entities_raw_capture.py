@@ -62,9 +62,6 @@ async def test_quick_capture_creates_raw_archive_record(
     monkeypatch: pytest.MonkeyPatch,
     source_capture_id: str | None,
 ) -> None:
-    from sibyl.config import settings
-
-    monkeypatch.setattr(settings, "store", "legacy")
     org = MagicMock()
     org.id = uuid4()
 
@@ -537,9 +534,6 @@ async def test_regular_entity_create_does_not_archive_raw_capture() -> None:
 
 @pytest.mark.asyncio
 async def test_remember_capture_creates_raw_archive_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    from sibyl.config import settings
-
-    monkeypatch.setattr(settings, "store", "legacy")
     org = MagicMock()
     org.id = uuid4()
 
@@ -611,9 +605,6 @@ async def test_remember_sidecar_is_filed_under_the_verified_project(
     It has no lifecycle of its own, so whatever audience the memory declares,
     widening the sidecar would serve it past corrections to the memory.
     """
-    from sibyl.config import settings
-
-    monkeypatch.setattr(settings, "store", "legacy")
     org = MagicMock()
     org.id = uuid4()
 
