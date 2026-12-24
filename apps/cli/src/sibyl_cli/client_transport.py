@@ -944,6 +944,12 @@ class ClientTransportMixin:
                     _resolve_pending_write(pending_write_id, "dropped")
                     raise exc
                 self._record_pending_failure(pending_write_id, exc)
+                if pending_write_id and exc.error_code == "idempotency_reconciliation_required":
+                    exc.remediation = (
+                        "If the first copy is there, run "
+                        f"'sibyl pending-writes discard {pending_write_id}'. If it is not, run "
+                        f"'sibyl pending-writes retry {pending_write_id}'."
+                    )
                 raise exc
 
             applied_outcome = "completed" if pending_write_created else None

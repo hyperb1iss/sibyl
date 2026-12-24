@@ -17,8 +17,10 @@ sibyl pending-writes discard <write-id>
 ```
 
 Sending a write twice is safe. Each one carries a unique key, and the server recognizes a request it
-has already handled. `sibyl reflect --persist` is the exception: if the first try did arrive, its
-memories are saved twice.
+has already handled. A memory, a reflection or a synthesis is the exception: it can be saved twice
+when the first try arrived but its receipt was lost. If the server notices, the command stops with
+`idempotency_reconciliation_required` and names the write. Look for the first copy, then `discard`
+the write if you find it, or `retry` it if you do not.
 
 ## What needs you
 

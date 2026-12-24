@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from sibyl_cli import pending, pending_writes
 from sibyl_cli.client import SibylClient, SibylClientError
+from sibyl_cli.main import app as cli_app
 
 TEST_REPLAY_SCOPE = "token-sha256:test"
 TEST_IDENTITY = {
@@ -480,6 +481,46 @@ def test_pending_writes_retry_replays_and_deletes(
     assert calls[0]["_idempotency_key"] == item["idempotency_key"]
     assert pending_writes.list_pending_writes() == []
     assert pending_writes.read_pending_metrics()["replayed"] == 1
+
+
+def test_a_write_saved_without_its_receipt_names_the_command_that_clears_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+
+    def saves_without_receipt(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/replay-identity":
+            return httpx.Response(200, json=TEST_IDENTITY)
+        return httpx.Response(
+            409,
+            json={
+                "error": "idempotency_reconciliation_required",
+                "message": "This was saved, but its receipt was not.",
+            },
+        )
+
+    def connect(**_options: object) -> SibylClient:
+        client = SibylClient(base_url="http://testserver/api", auth_token="synthetic")
+        client._client = httpx.AsyncClient(
+            base_url=client.base_url,
+            transport=httpx.MockTransport(saves_without_receipt),
+            headers=client._default_headers(),
+        )
+        return client
+
+    monkeypatch.setattr("sibyl_cli.memory.get_client", connect)
+    monkeypatch.setattr(pending, "SibylClient", connect)
+
+    first = CliRunner().invoke(cli_app, ["reflect", "notes", "--persist", "--project", "project_1"])
+    (parked,) = pending_writes.list_pending_writes()
+    again = CliRunner().invoke(pending.app, ["retry", parked["id"]])
+
+    for result in (first, again):
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "This was saved, but its receipt was not." in output
+        assert output.count(f"sibyl pending-writes discard {parked['id']}") == 1
 
 
 def test_pending_writes_retry_replays_writes_and_drops_queued_reads(
