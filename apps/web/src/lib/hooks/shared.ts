@@ -64,8 +64,10 @@ export function invalidateByEntityType(
   entityId?: string,
   options?: { includeStats?: boolean; deleted?: boolean }
 ) {
+  // Something came or went, and everything saved has a place on the map.
   if (options?.includeStats) {
     invalidate(queryKeys.admin.stats);
+    invalidate(queryKeys.graph.all);
   }
   // Any entity change can move a teammate's counts or the team feed
   invalidate(queryKeys.activity.all);

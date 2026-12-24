@@ -412,44 +412,6 @@ class TestInaccessibleProjectWire:
         assert SECRET_NAME not in response.text
         assert "task_mine" in response.text
 
-    def test_hierarchical_refuses_a_project_the_caller_named(self) -> None:
-        from sibyl.api.routes import graph as graph_routes
-
-        captured: dict[str, Any] = {}
-
-        async def _hierarchical(_client, _group_id, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(
-                nodes=[],
-                edges=[],
-                clusters=[],
-                cluster_edges=[],
-                total_nodes=0,
-                total_edges=0,
-                displayed_nodes=0,
-                displayed_edges=0,
-                resolution="detail",
-                recommended_resolution="detail",
-                overview=None,
-            )
-
-        with (
-            patch(
-                "sibyl.api.routes.graph.get_entity_graph_runtime",
-                AsyncMock(return_value=SimpleNamespace(client=object())),
-            ),
-            patch("sibyl.api.routes.graph.get_hierarchical_graph", _hierarchical),
-            patch(
-                "sibyl.api.routes.graph.list_accessible_project_graph_ids",
-                AsyncMock(return_value={"proj-mine"}),
-            ),
-            _wire(graph_routes.router, OUTSIDER_ID) as client,
-        ):
-            response = client.get("/graph/hierarchical?projects=proj-victim")
-
-        assert response.status_code == 200
-        assert "proj-victim" not in (captured.get("project_ids") or [])
-
 
 class TestSynthesisOverMcpGrant:
     """MCP synthesis rendered private rows for a key that never granted them.

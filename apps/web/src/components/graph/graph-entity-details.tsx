@@ -1,7 +1,6 @@
 'use client';
 
-import type { RelatedEntitySummary } from '@/lib/api';
-import { EntityDetailPanel } from './entity-detail-panel';
+import { type Connected, EntityDetailPanel } from './entity-detail-panel';
 
 interface GraphEntityDetailsProps {
   entityId: string;
@@ -10,7 +9,7 @@ interface GraphEntityDetailsProps {
   isMobile: boolean;
   onClose: () => void;
   onSelect: (entityId: string) => void;
-  relatedEntities: RelatedEntitySummary[];
+  relatedEntities: Connected[];
 }
 
 export function GraphEntityDetails({
@@ -32,7 +31,12 @@ export function GraphEntityDetails({
     />
   );
 
-  if (!isMobile) return <div className="hidden min-h-0 shrink-0 md:block">{panel}</div>;
+  if (!isMobile)
+    return (
+      <div className="absolute top-0 right-0 bottom-0 z-20 hidden bg-sc-bg-dark pl-1 md:block">
+        {panel}
+      </div>
+    );
 
   return (
     <div className="fixed inset-0 z-50 md:hidden">

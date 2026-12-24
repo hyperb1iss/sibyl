@@ -33,42 +33,42 @@ what a type filter returns, and which commands apply. In daily use you meet abou
 "You" means you or your agent, with `sibyl remember --kind <type>` or another command as shown.
 `--kind` accepts every type in this table, even the ones that its help does not list.
 
-| Type               | What it is for                                             | Who creates it                                                                                   |
-| ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `artifact`         | A finished piece of work, such as a report                 | You; `sibyl synthesis draft --save`                                                              |
-| `claim`            | A statement of fact that can be checked                    | You; the server, from what you save                                                              |
-| `community`        | A cluster of connected entities                            | Nobody. The web app works clusters out when you open the **graph** page, and does not store them |
-| `config_file`      | A configuration file worth remembering                     | Only you                                                                                         |
-| `decision`         | A choice and its reasons                                   | You                                                                                              |
-| `document`         | A page or file of documentation                            | The server, from imported documents and from [linked pages](./sources.md#graph-linking)          |
-| `domain`           | A broad subject, such as billing                           | You                                                                                              |
-| `epic`             | A group of tasks in one project                            | You, with `sibyl epic create`                                                                    |
-| `episode`          | Something that happened or that you learned. The default   | You; the server, from the learnings of a finished task                                           |
-| `error_pattern`    | An error that can come back, and its fix                   | You; graph linking with `--create-new`                                                           |
-| `event`            | Something that happened on a date                          | You; the server, from what you save                                                              |
-| `guide`            | Longer guidance                                            | You; the server, one for each file in a [server folder](./sources.md#local-folders)              |
-| `idea`             | A possibility nobody has acted on                          | You                                                                                              |
-| `knowledge_source` | The place a memory came from                               | Only you                                                                                         |
-| `language`         | A programming language                                     | You; graph linking with `--create-new`                                                           |
-| `milestone`        | A release or a deadline                                    | You                                                                                              |
-| `note`             | A short remark, on a task or on its own                    | You, also with `sibyl task note` and `sibyl ingest memories`                                     |
-| `passage`          | One part of a long text, so that search can find that part | The server, for texts over 2,000 characters                                                      |
-| `pattern`          | An approach you reuse                                      | You; graph linking with `--create-new`                                                           |
-| `person`           | A person                                                   | You; graph linking with `--create-new`                                                           |
-| `place`            | A location                                                 | You                                                                                              |
-| `plan`             | An intended course of work                                 | You                                                                                              |
-| `preference`       | What somebody likes or avoids                              | You; the server, from what you save                                                              |
-| `procedure`        | Steps to repeat, in order                                  | You; the server, from task learnings that describe steps                                         |
-| `project`          | The container for tasks and memories                       | You, with `sibyl project create`; graph linking with `--create-new`                              |
-| `rule`             | Something that must always, or never, happen               | You, also with `sibyl ingest memories`                                                           |
-| `session`          | The notes of one working session                           | You, also with `sibyl reflect --persist` and `sibyl ingest memories`                             |
-| `slash_command`    | A command definition for an agent                          | Only you                                                                                         |
-| `source`           | A note about a place that documentation comes from         | Only you. It does not crawl anything; use [`sibyl crawl`](./sources.md)                          |
-| `task`             | A piece of work with a status                              | You, with `sibyl task create`                                                                    |
-| `team`             | A group of people. It grants no access                     | You. Teams that share memory are made with [`sibyl team`](../cli/organizations.md#teams)         |
-| `template`         | Code or configuration to start from                        | You                                                                                              |
-| `tool`             | A program, library or service                              | You; graph linking with `--create-new`                                                           |
-| `topic`            | A subject that other memories are about                    | You; the server, from what you save and from linked pages                                        |
+| Type               | What it is for                                             | Who creates it                                                                           |
+| ------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `artifact`         | A finished piece of work, such as a report                 | You; `sibyl synthesis draft --save`                                                      |
+| `claim`            | A statement of fact that can be checked                    | You; the server, from what you save                                                      |
+| `community`        | A cluster of connected entities                            | Only you                                                                                 |
+| `config_file`      | A configuration file worth remembering                     | Only you                                                                                 |
+| `decision`         | A choice and its reasons                                   | You                                                                                      |
+| `document`         | A page or file of documentation                            | The server, from imported documents and from [linked pages](./sources.md#graph-linking)  |
+| `domain`           | A broad subject, such as billing                           | You                                                                                      |
+| `epic`             | A group of tasks in one project                            | You, with `sibyl epic create`                                                            |
+| `episode`          | Something that happened or that you learned. The default   | You; the server, from the learnings of a finished task                                   |
+| `error_pattern`    | An error that can come back, and its fix                   | You; graph linking with `--create-new`                                                   |
+| `event`            | Something that happened on a date                          | You; the server, from what you save                                                      |
+| `guide`            | Longer guidance                                            | You; the server, one for each file in a [server folder](./sources.md#local-folders)      |
+| `idea`             | A possibility nobody has acted on                          | You                                                                                      |
+| `knowledge_source` | The place a memory came from                               | Only you                                                                                 |
+| `language`         | A programming language                                     | You; graph linking with `--create-new`                                                   |
+| `milestone`        | A release or a deadline                                    | You                                                                                      |
+| `note`             | A short remark, on a task or on its own                    | You, also with `sibyl task note` and `sibyl ingest memories`                             |
+| `passage`          | One part of a long text, so that search can find that part | The server, for texts over 2,000 characters                                              |
+| `pattern`          | An approach you reuse                                      | You; graph linking with `--create-new`                                                   |
+| `person`           | A person                                                   | You; graph linking with `--create-new`                                                   |
+| `place`            | A location                                                 | You                                                                                      |
+| `plan`             | An intended course of work                                 | You                                                                                      |
+| `preference`       | What somebody likes or avoids                              | You; the server, from what you save                                                      |
+| `procedure`        | Steps to repeat, in order                                  | You; the server, from task learnings that describe steps                                 |
+| `project`          | The container for tasks and memories                       | You, with `sibyl project create`; graph linking with `--create-new`                      |
+| `rule`             | Something that must always, or never, happen               | You, also with `sibyl ingest memories`                                                   |
+| `session`          | The notes of one working session                           | You, also with `sibyl reflect --persist` and `sibyl ingest memories`                     |
+| `slash_command`    | A command definition for an agent                          | Only you                                                                                 |
+| `source`           | A note about a place that documentation comes from         | Only you. It does not crawl anything; use [`sibyl crawl`](./sources.md)                  |
+| `task`             | A piece of work with a status                              | You, with `sibyl task create`                                                            |
+| `team`             | A group of people. It grants no access                     | You. Teams that share memory are made with [`sibyl team`](../cli/organizations.md#teams) |
+| `template`         | Code or configuration to start from                        | You                                                                                      |
+| `tool`             | A program, library or service                              | You; graph linking with `--create-new`                                                   |
+| `topic`            | A subject that other memories are about                    | You; the server, from what you save and from linked pages                                |
 
 "From what you save" means this: when you store an episode, a document or a session, the server
 looks for short statements of fact in it, and stores each one as an entity linked to the original.

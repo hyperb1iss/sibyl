@@ -363,6 +363,18 @@ html[data-sidebar="collapsed"]:not([data-sidebar-hydrated]) [data-sidebar-conten
    Motion
    ============================================================================= */
 
+/* Who just saved what, sliding in beside the map while it lands. */
+@keyframes map-news {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+.map-news {
+  animation: map-news 300ms ease-out;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;

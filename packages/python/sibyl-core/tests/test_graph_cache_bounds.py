@@ -7,7 +7,6 @@ from datetime import timedelta
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import graph_community_hierarchy as hierarchy
 from sibyl_core.services import graph_community_snapshot as snapshots
 from sibyl_core.services.graph_community_snapshot import BoundedTTLCache
 from tests.test_reflection_identity import content_store as content_store
@@ -45,11 +44,8 @@ def test_cache_sweeps_expired_entries_on_write_and_refuses_them_on_read(monkeypa
 @pytest.mark.parametrize(
     ("cache", "size"),
     [
-        (snapshots.GRAPH_SNAPSHOT_CACHE, snapshots.GRAPH_SNAPSHOT_CACHE_SIZE),
         (snapshots.GRAPH_PROOF_CACHE, snapshots.GRAPH_PROOF_CACHE_SIZE),
         (snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE, snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE_SIZE),
-        (hierarchy.HIERARCHICAL_CACHE, hierarchy.HIERARCHICAL_CACHE_SIZE),
-        (hierarchy.GRAPH_LOD_CACHE, hierarchy.GRAPH_LOD_CACHE_SIZE),
     ],
 )
 def test_module_caches_are_bounded(cache, size) -> None:

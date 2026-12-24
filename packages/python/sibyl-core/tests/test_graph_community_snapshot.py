@@ -1,131 +1,98 @@
-"""Concurrency contracts for shared community graph snapshot loads."""
+"""Concurrency contracts for the graph refresh that an organization's readers share."""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from sibyl_core.services import graph_community_snapshot as snapshots
-from sibyl_core.services.graph_community_models import GraphSnapshot
+from sibyl_core.services.graph_cache_invalidation import graph_generation
+from sibyl_core.services.graph_proof import ProvenGraph
 
-type _SnapshotKey = tuple[str, int | None, int | None]
-
-
-def _empty_snapshot() -> GraphSnapshot:
-    return GraphSnapshot(entities=[], relationships=[], entity_by_id={})
+ORG = "org-shared-refresh"
 
 
-def _reset_snapshot_state() -> None:
-    assert not snapshots.GRAPH_SNAPSHOT_LOADS
-    assert not snapshots._GRAPH_SNAPSHOT_WAITERS
-    snapshots.GRAPH_SNAPSHOT_CACHE.clear()
+def _held() -> snapshots.HeldProof:
+    return snapshots.HeldProof(graph_generation(ORG), datetime.now(UTC), ProvenGraph(ORG))
 
 
-async def _wait_for_waiters(cache_key: _SnapshotKey, expected: int) -> None:
+@pytest.fixture(autouse=True)
+def nothing_held() -> Iterator[None]:
+    snapshots.GRAPH_PROOF_CACHE.clear()
+    yield
+    assert snapshots.GRAPH_PROOF_LOADS == {}
+    assert snapshots._GRAPH_PROOF_WAITERS == {}
+
+
+def _reader() -> asyncio.Task[ProvenGraph]:
+    return asyncio.create_task(snapshots._get_proven_graph(object(), ORG))
+
+
+async def _wait_for_waiters(expected: int) -> None:
     for _ in range(10):
-        loader = snapshots.GRAPH_SNAPSHOT_LOADS.get(cache_key)
-        if loader is not None and snapshots._GRAPH_SNAPSHOT_WAITERS.get(loader) == expected:
+        loader = snapshots.GRAPH_PROOF_LOADS.get(ORG)
+        if loader is not None and snapshots._GRAPH_PROOF_WAITERS.get(loader) == expected:
             return
         await asyncio.sleep(0)
-    loader = snapshots.GRAPH_SNAPSHOT_LOADS.get(cache_key)
-    pytest.fail(
-        f"snapshot waiter count never reached {expected}: "
-        f"{snapshots._GRAPH_SNAPSHOT_WAITERS.get(loader) if loader else None}"
-    )
+    pytest.fail(f"refresh waiter count never reached {expected}")
 
 
-@pytest.mark.asyncio
-async def test_first_snapshot_caller_can_cancel_while_joiner_survives(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("leaver", [0, 1], ids=["first", "joiner"])
+async def test_one_caller_can_leave_while_the_other_is_answered(
+    monkeypatch: pytest.MonkeyPatch, leaver: int
 ) -> None:
-    _reset_snapshot_state()
-    cache_key = ("org-owner-cancel", 100, 200)
-    started = asyncio.Event()
-    release = asyncio.Event()
-    loader_cancelled = asyncio.Event()
+    started, release, loader_cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    held = _held()
 
-    async def load(*args: Any, **kwargs: Any) -> GraphSnapshot:
+    async def refresh(*args: Any) -> snapshots.HeldProof:
         started.set()
         try:
             await release.wait()
         except asyncio.CancelledError:
             loader_cancelled.set()
             raise
-        return _empty_snapshot()
+        return held
 
-    monkeypatch.setattr(snapshots, "_load_graph_snapshot", load)
-    first = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
+    monkeypatch.setattr(snapshots, "_refresh_held_proof", refresh)
+    readers = [_reader()]
     await started.wait()
-    joiner = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
-    await _wait_for_waiters(cache_key, 2)
+    readers.append(_reader())
+    await _wait_for_waiters(2)
 
-    first.cancel()
+    readers[leaver].cancel()
     with pytest.raises(asyncio.CancelledError):
-        await first
+        await readers[leaver]
 
     assert not loader_cancelled.is_set()
-    loader = snapshots.GRAPH_SNAPSHOT_LOADS[cache_key]
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS[loader] == 1
+    await _wait_for_waiters(1)
 
     release.set()
-    assert await joiner == _empty_snapshot()
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
+    assert await readers[1 - leaver] is held.graph
 
 
-@pytest.mark.asyncio
-async def test_final_snapshot_waiter_cancellation_stops_and_cleans_loader(
+async def test_the_last_caller_to_leave_stops_the_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _reset_snapshot_state()
-    cache_key = ("org-all-cancel", 100, 200)
-    started = asyncio.Event()
-    loader_cancelled = asyncio.Event()
+    started, loader_cancelled = asyncio.Event(), asyncio.Event()
 
-    async def load(*args: Any, **kwargs: Any) -> GraphSnapshot:
+    async def refresh(*args: Any) -> snapshots.HeldProof:
         started.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             loader_cancelled.set()
             raise
+        raise AssertionError("an abandoned refresh ran to its end")
 
-    monkeypatch.setattr(snapshots, "_load_graph_snapshot", load)
-    first = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
+    monkeypatch.setattr(snapshots, "_refresh_held_proof", refresh)
+    first = _reader()
     await started.wait()
-    second = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
-    await _wait_for_waiters(cache_key, 2)
+    second = _reader()
+    await _wait_for_waiters(2)
 
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -137,137 +104,41 @@ async def test_final_snapshot_waiter_cancellation_stops_and_cleans_loader(
         await second
 
     assert loader_cancelled.is_set()
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
-    assert cache_key not in snapshots.GRAPH_SNAPSHOT_CACHE
+    assert ORG not in snapshots.GRAPH_PROOF_CACHE
 
 
-@pytest.mark.asyncio
-async def test_snapshot_loader_exception_cleans_every_waiter(
+async def test_a_failed_refresh_reaches_every_caller_and_the_next_one_tries_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _reset_snapshot_state()
-    cache_key = ("org-load-error", 100, 200)
-    started = asyncio.Event()
-    release = asyncio.Event()
-    load_count = 0
+    started, release = asyncio.Event(), asyncio.Event()
+    held = _held()
+    refreshes = 0
 
-    class SnapshotFailure(RuntimeError):
+    class RefreshFailure(RuntimeError):
         pass
 
-    async def load(*args: Any, **kwargs: Any) -> GraphSnapshot:
-        nonlocal load_count
-        load_count += 1
+    async def refresh(*args: Any) -> snapshots.HeldProof:
+        nonlocal refreshes
+        refreshes += 1
+        if refreshes > 1:
+            return held
         started.set()
         await release.wait()
-        raise SnapshotFailure("load failed")
+        raise RefreshFailure("refresh failed")
 
-    monkeypatch.setattr(snapshots, "_load_graph_snapshot", load)
-    first = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
+    monkeypatch.setattr(snapshots, "_refresh_held_proof", refresh)
+    first = _reader()
     await started.wait()
-    second = asyncio.create_task(
-        snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-    )
-    await _wait_for_waiters(cache_key, 2)
+    second = _reader()
+    await _wait_for_waiters(2)
 
     release.set()
     failures = await asyncio.gather(first, second, return_exceptions=True)
 
-    assert load_count == 1
-    assert all(isinstance(failure, SnapshotFailure) for failure in failures)
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
-    assert cache_key not in snapshots.GRAPH_SNAPSHOT_CACHE
+    assert refreshes == 1
+    assert all(isinstance(failure, RefreshFailure) for failure in failures)
+    assert snapshots.GRAPH_PROOF_LOADS == {}
+    assert ORG not in snapshots.GRAPH_PROOF_CACHE
 
-
-@pytest.mark.asyncio
-async def test_snapshot_load_retries_successfully_after_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _reset_snapshot_state()
-    cache_key = ("org-load-retry", 100, 200)
-    load_count = 0
-    expected = _empty_snapshot()
-
-    async def load(*args: Any, **kwargs: Any) -> GraphSnapshot:
-        nonlocal load_count
-        load_count += 1
-        if load_count == 1:
-            raise RuntimeError("transient load failure")
-        snapshots.GRAPH_SNAPSHOT_CACHE[cache_key] = (
-            datetime.now(UTC),
-            expected,
-        )
-        return expected
-
-    monkeypatch.setattr(snapshots, "_load_graph_snapshot", load)
-
-    with pytest.raises(RuntimeError, match="transient load failure"):
-        await snapshots._get_graph_snapshot(
-            object(),
-            cache_key[0],
-            max_entities=cache_key[1],
-            max_relationships=cache_key[2],
-        )
-
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
-
-    retried = await snapshots._get_graph_snapshot(
-        object(),
-        cache_key[0],
-        max_entities=cache_key[1],
-        max_relationships=cache_key[2],
-    )
-
-    assert retried is expected
-    assert load_count == 2
-    assert snapshots.GRAPH_SNAPSHOT_CACHE[cache_key][1] is expected
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
-
-
-@pytest.mark.asyncio
-async def test_expired_snapshot_cache_refreshes_in_place(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _reset_snapshot_state()
-    cache_key = ("org-cache-refresh", 100, 200)
-    cache = snapshots.GRAPH_SNAPSHOT_CACHE
-    stale = _empty_snapshot()
-    fresh = _empty_snapshot()
-    cache[cache_key] = (
-        datetime.now(UTC) - snapshots.GRAPH_SNAPSHOT_CACHE_TTL - timedelta(seconds=1),
-        stale,
-    )
-
-    async def load(*args: Any, **kwargs: Any) -> GraphSnapshot:
-        cache[cache_key] = (datetime.now(UTC), fresh)
-        return fresh
-
-    monkeypatch.setattr(snapshots, "_load_graph_snapshot", load)
-
-    refreshed = await snapshots._get_graph_snapshot(
-        object(),
-        cache_key[0],
-        max_entities=cache_key[1],
-        max_relationships=cache_key[2],
-    )
-
-    assert refreshed is fresh
-    assert snapshots.GRAPH_SNAPSHOT_CACHE is cache
-    assert cache[cache_key][1] is fresh
-    assert snapshots.GRAPH_SNAPSHOT_LOADS == {}
-    assert snapshots._GRAPH_SNAPSHOT_WAITERS == {}
+    assert await _reader() is held.graph
+    assert refreshes == 2

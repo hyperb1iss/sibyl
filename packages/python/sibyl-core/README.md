@@ -27,7 +27,6 @@ The models need no extras. Other parts do:
 | `embeddings` | Gemini embeddings                                                |
 | `bedrock`    | Claude and Cohere embeddings on Amazon Bedrock                   |
 | `reranking`  | Models that run on your machine, for reranking and embeddings    |
-| `graphrag`   | Finding clusters of related entities                             |
 | `s3`         | Keeping backups and validation receipts in Amazon S3             |
 
 ## Usage
