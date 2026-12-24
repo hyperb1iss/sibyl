@@ -18,7 +18,7 @@ class GraphConnectionError(GraphError):
     """Raised when unable to connect to the graph database."""
 
 
-class EntityNotFoundError(SibylError):
+class EntityNotFoundError(SibylError, KeyError):
     """Raised when a requested entity is not found in the graph."""
 
     def __init__(self, entity_type: str, identifier: str) -> None:
@@ -26,6 +26,10 @@ class EntityNotFoundError(SibylError):
             f"{entity_type} not found: {identifier}",
             details={"entity_type": entity_type, "identifier": identifier},
         )
+
+    def __str__(self) -> str:
+        # A KeyError prints its message in quotes.
+        return self.message
 
 
 class EntityCreationError(SibylError):

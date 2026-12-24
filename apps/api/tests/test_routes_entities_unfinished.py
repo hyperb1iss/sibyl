@@ -315,8 +315,9 @@ async def test_a_remember_that_breaks_off_runs_again_under_its_key(
     assert len(saved) == 1
 
 
-# The two places a write can break off once its row is saved.
+# Where a write can break off: at its row, or at what follows once it is saved.
 BREAKS = {
+    "row": (EntityManager, "create_direct", ConnectionClosedError(None, None)),
     "edges": (RelationshipManager, "create_direct_bulk", ConnectionClosedError(None, None)),
     "edge": (RelationshipManager, "create", ConnectionClosedError(None, None)),
     "receipt": (idempotency, "complete_idempotency_record", HTTPException(status_code=503)),
@@ -369,7 +370,7 @@ async def _task(world: SimpleNamespace, task_id: str) -> Entity:
     return await runtime.entity_manager.get(task_id)
 
 
-@pytest.mark.parametrize("broken_at", ["edges", "receipt"])
+@pytest.mark.parametrize("broken_at", ["row", "edges", "receipt"])
 async def test_a_task_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
 ) -> None:
@@ -384,6 +385,48 @@ async def test_a_task_that_breaks_off_is_finished_by_its_retry(
     ]
     assert replayed.json()["task_id"] == retried.json()["task_id"]
     assert world.shared in await _targets(world, retried.json()["task_id"])
+
+
+async def test_a_task_refused_for_its_epic_is_saved_once_the_epic_exists(
+    world: SimpleNamespace,
+) -> None:
+    body = {"title": "Retry the payment", "project_id": world.shared, "epic_id": "epic_later"}
+    key = {"Idempotency-Key": uuid4().hex}
+    async with client_for(world, world.ada) as client:
+        refused = await client.post("/api/tasks", json=body, headers=key)
+        runtime = await get_entity_graph_runtime(world.id)
+        await runtime.entity_manager.create_direct(
+            Entity(
+                id="epic_later",
+                entity_type=EntityType.EPIC,
+                name="Payments",
+                metadata={"project_id": world.shared},
+            ),
+            generate_embedding=False,
+        )
+        saved = await client.post("/api/tasks", json=body, headers=key)
+
+    assert refused.status_code == 404, refused.text
+    assert saved.status_code == 200, saved.text
+    assert "epic_later" in await _targets(world, saved.json()["task_id"])
+
+
+async def test_a_task_deleted_before_its_retry_is_saved_again(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {"title": "Retry the payment", "project_id": world.shared}
+    key = {"Idempotency-Key": uuid4().hex}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as broken:
+            owner, name, failure = BREAKS["edges"]
+            broken.setattr(owner, name, AsyncMock(side_effect=failure))
+            await client.post("/api/tasks", json=body, headers=key)
+        [task] = await _stored(world, EntityType.TASK)
+        await (await get_entity_graph_runtime(world.id)).entity_manager.delete(task.id)
+        saved = await client.post("/api/tasks", json=body, headers=key)
+
+    assert saved.status_code == 200, saved.text
+    assert [row.id for row in await _stored(world, EntityType.TASK)] == [task.id]
 
 
 async def test_a_retry_leaves_a_task_that_was_changed_in_the_meantime(
@@ -407,7 +450,7 @@ async def test_a_retry_leaves_a_task_that_was_changed_in_the_meantime(
     assert (task.name, task.revision) == ("Refund the payment", retried.json()["data"]["revision"])
 
 
-@pytest.mark.parametrize("broken_at", ["edge", "receipt"])
+@pytest.mark.parametrize("broken_at", ["row", "edge", "receipt"])
 async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
 ) -> None:
@@ -551,13 +594,17 @@ async def test_a_refusal_that_passes_is_not_what_a_retried_manage_call_gets(
     assert replayed["data"]["mutation_receipt"]["replayed"] is True
 
 
+@pytest.mark.parametrize(
+    ("owner", "write"),
+    [(EntityManager, "create_direct_if_absent"), (RelationshipManager, "create")],
+    ids=["row", "edge"],
+)
 async def test_a_managed_note_that_breaks_off_is_finished_by_its_retry(
-    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, owner: type, write: str
 ) -> None:
     await _task(world, "task_1")
-    write_edge = RelationshipManager.create
     monkeypatch.setattr(
-        RelationshipManager, "create", _first_fails(ConnectionClosedError(None, None), write_edge)
+        owner, write, _first_fails(ConnectionClosedError(None, None), getattr(owner, write))
     )
 
     broken, added, replayed = await _managed(
