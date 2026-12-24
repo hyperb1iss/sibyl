@@ -389,13 +389,23 @@ def _refresh_failure_status_code(message: str | None) -> int | None:
     return None
 
 
+def _advise_on_queued_write(exc: SibylClientError) -> None:
+    """Point at the login only when the login is what kept a write in the queue.
+
+    Everything else keeps its own words: a server that is down needs no new
+    login, and the write goes out by itself once the server answers.
+    """
+    if _failure_category(exc) == "authentication" and exc.status_code != 503:
+        exc.remediation = PENDING_WRITE_REMEDIATION
+
+
 def _refresh_failure_remediation(
     message: str | None, *, pending_write_id: str | None
 ) -> str | None:
-    if pending_write_id:
-        return PENDING_WRITE_REMEDIATION
     if message and RENEW_OUTSIDE_SANDBOX in message:
         return None
+    if pending_write_id and _refresh_failure_status_code(message) != 503:
+        return PENDING_WRITE_REMEDIATION
     return (
         "Retry once Sibyl is healthy, or run 'sibyl auth login' if the refresh token was revoked."
     )
@@ -744,7 +754,7 @@ class ClientTransportMixin:
             idempotency_key = str(pending["idempotency_key"])
             if identity_failure is not None:
                 self._record_pending_failure(pending_write_id, identity_failure)
-                identity_failure.remediation = PENDING_WRITE_REMEDIATION
+                _advise_on_queued_write(identity_failure)
                 raise identity_failure
 
         if pending_write_id is not None:
@@ -791,7 +801,7 @@ class ClientTransportMixin:
                         )
             except SibylClientError as exc:
                 self._record_pending_failure(pending_write_id, exc)
-                exc.remediation = PENDING_WRITE_REMEDIATION
+                _advise_on_queued_write(exc)
                 raise
 
         refresh_failure: str | None = None
