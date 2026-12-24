@@ -767,6 +767,8 @@ tasks:
       - benchmarks/longmemeval_v2_official.py
       - benchmarks/longmemeval_v2_reader_replay.py
       - apps/api/src/sibyl/api/app.py
+      - apps/api/src/sibyl/main.py
+      - apps/web/Dockerfile
       - docs/**/*.md
       - benchmarks/longmemeval_v2_reader_replay_replication.py
       - README.md

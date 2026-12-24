@@ -62,9 +62,12 @@ WORKDIR /app/apps/web
 RUN addgroup --system --gid 10002 nodejs && \
     adduser --system --uid 10002 --ingroup nodejs nextjs
 
-# Set production env
+# Set production env. KEEP_ALIVE_TIMEOUT is in milliseconds and has to outlast
+# the time a proxy keeps an idle connection (Caddy: 2 minutes), or a request can
+# arrive on one the server is closing and turn into a 502.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
+    KEEP_ALIVE_TIMEOUT=130000 \
     PORT=3337 \
     HOSTNAME=0.0.0.0
 
