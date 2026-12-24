@@ -63,6 +63,7 @@ def document_chunk_sweep_table(dimensions: int = EMBEDDING_DIM) -> SweepTable:
         projection="content, context, heading_path",
         fence=_CHUNK_FENCE,
         dimensions=dimensions,
+        text_column="content",
     )
 
 

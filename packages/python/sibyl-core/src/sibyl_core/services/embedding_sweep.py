@@ -53,6 +53,7 @@ from sibyl_core.embeddings.provenance import (
     VECTOR_IDENTITY_FIELDS,
     VECTOR_SPACE_FIELDS,
     is_transient_provider_error,
+    provider_error_fields,
     same_vector_identity,
     unverified_embedding_metadata,
     vector_identity_differs_from,
@@ -90,15 +91,6 @@ _LEASE_HELD = (
 )
 _BACKOFF_BASE_SECONDS = 1.0
 _BACKOFF_CAP_SECONDS = 20.0
-# How a pass decides the provider itself is down rather than rejecting some
-# rows. Bisecting a batch that holds bad rows fails at every level above the
-# clean halves, so failures alone prove nothing about the provider. Before any
-# call succeeds, a pass tolerates this many failures (a healthy provider with
-# a tenth of its rows rejected succeeds long before); after a success, it is
-# single-row calls failing in a row that mark an outage, because bad rows
-# never make good single rows fail.
-_FAILURES_BEFORE_ANY_SUCCESS_LIMIT = 128
-_SINGLE_ROW_FAILURES_IN_ROW_LIMIT = 8
 # When the store, not the data, is refusing writes. A refused batch write is
 # halved like a refused provider batch, so failures above a bad row prove
 # nothing: before any write lands a pass tolerates this many, and after one
@@ -115,6 +107,7 @@ _REJECTION_MEMORY_LIMIT = 2000
 # a single row that times out backs off like throttling, and both stay well
 # inside the lease margin.
 _EMBED_CALL_TIMEOUT_SECONDS = 60.0
+_PROBE_TEXT = "Sibyl embedding probe"
 
 type SweepExecute = Callable[..., Awaitable[object]]
 type SweepRow = dict[str, Any]
@@ -248,6 +241,8 @@ class SweepTable:
     projection: str
     fence: str
     dimensions: int
+    # The projected column that alone makes an embed text, for the probe.
+    text_column: str
     # Which rows that carry neither a vector nor a stamp should have had one.
     # No pass looks for them; an operator re-embed takes them up.
     stranded: str = "false"
@@ -470,23 +465,18 @@ class _Counts:
     adopted: int = 0
     rejected: int = 0
     successes: int = 0
-    failures_before_success: int = 0
-    single_row_failures_in_row: int = 0
     write_successes: int = 0
     write_failures_before_success: int = 0
     single_row_write_failures_in_row: int = 0
     transient_failures: int = 0
     backoff_exhausted: int = 0
     seen: set[str] = field(default_factory=set)
+    # The provider turned down a text it was never shown before, so it is the
+    # provider that is failing and not the rows (see ``_provider_serves``).
+    provider_failing: bool = False
     rejections: dict[str, str] = field(default_factory=dict)
     owner: str = ""
     lease_lost: bool = False
-
-    @property
-    def provider_failing(self) -> bool:
-        if self.successes == 0:
-            return self.failures_before_success >= _FAILURES_BEFORE_ANY_SUCCESS_LIMIT
-        return self.single_row_failures_in_row >= _SINGLE_ROW_FAILURES_IN_ROW_LIMIT
 
     @property
     def store_failing(self) -> bool:
@@ -524,32 +514,12 @@ class _Counts:
             if not key.startswith(prefix) or key.removeprefix(prefix) in uuids
         }
 
-    def call_failed(self, *, rows: int) -> None:
-        if self.successes == 0:
-            self.failures_before_success += 1
-        if rows == 1:
-            self.single_row_failures_in_row += 1
-
-    def call_succeeded(self) -> None:
-        self.successes += 1
-        self.single_row_failures_in_row = 0
-
     def remember_rejection(self, table: SweepTable, row: SweepRow) -> None:
-        # Only a provider that has accepted other rows this pass is trusted to
-        # be judging the text; a refusal before any success may be the
-        # provider's own fault (credentials, model id) and is retried later.
-        if self.successes and len(self.rejections) < _REJECTION_MEMORY_LIMIT:
+        if len(self.rejections) < _REJECTION_MEMORY_LIMIT:
             self.rejections[_row_key(table, row)] = _row_digest(row)
-
-    def remembered(self, table: SweepTable, uuid: object) -> bool:
-        return f"{table.name}:{uuid}" in self.rejections
 
     def known_rejection(self, table: SweepTable, row: SweepRow) -> bool:
         return self.rejections.get(_row_key(table, row)) == _row_digest(row)
-
-    def rejections_for(self, table: SweepTable) -> int:
-        prefix = f"{table.name}:"
-        return sum(1 for key in self.rejections if key.startswith(prefix))
 
 
 def _row_key(table: SweepTable, row: SweepRow) -> str:
@@ -1171,11 +1141,11 @@ async def _advance(
     walk.cursor = ""
     # Remembered rejections stay candidates; one more row than there are of
     # them is enough to prove whether anything else is left.
-    remembered = counts.rejections_for(walk.table)
+    settled = set(counts.remembered_uuids(walk.table))
     leftover = await _rows(
-        plane, walk.table.probe_query(plane.stamp, scan=scan), limit=remembered + 1
+        plane, walk.table.probe_query(plane.stamp, scan=scan), limit=len(settled) + 1
     )
-    return all(counts.remembered(walk.table, row.get("uuid")) for row in leftover)
+    return all(row.get("uuid") in settled for row in leftover)
 
 
 async def _process_page(
@@ -1273,22 +1243,28 @@ async def _embed_and_write(
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        counts.call_failed(rows=len(rows))
+        # Until a call succeeds nothing says the provider is up, so the first
+        # refusals ask before halving a page of rows to find out.
+        serves = (len(rows) > 1 and counts.successes > 0) or await _provider_serves(
+            plane, table, counts=counts, limiter=limiter, deadline=deadline
+        )
         if len(rows) == 1:
-            counts.remember_rejection(table, rows[0])
+            if serves:
+                counts.remember_rejection(table, rows[0])
             log.warning(
                 "embedding_sweep_row_rejected",
                 organization_id=plane.organization_id,
                 plane=plane.name,
                 table=table.name,
                 row=str(rows[0].get("uuid")),
-                error_type=type(exc).__name__,
+                remembered=serves,
+                **provider_error_fields(exc),
             )
             return _BatchOutcome(failed=1)
         if counts.provider_failing:
             return _BatchOutcome(skipped=len(rows))
         return await _bisect(plane, table, rows, counts=counts, limiter=limiter, deadline=deadline)
-    counts.call_succeeded()
+    counts.successes += 1
     rows_by_uuid = {
         str(row["uuid"]): {
             **row,
@@ -1298,6 +1274,45 @@ async def _embed_and_write(
         for row, vector in zip(rows, vectors, strict=True)
     }
     return await _write_vectors(plane, table, rows_by_uuid, counts=counts)
+
+
+async def _provider_serves(
+    plane: SweepPlane,
+    table: SweepTable,
+    *,
+    counts: _Counts,
+    limiter: _AdaptiveLimiter,
+    deadline: float,
+) -> bool:
+    """Whether the provider embeds a fresh text right now.
+
+    Asked after it turned down a lone row, and after it turned down a batch
+    before serving anything. If it serves this text, the refusal was about the
+    text it was sent. If it turns this one down too, nothing was learned about
+    the rows and the pass stops. The text is new every time, so a caching
+    provider cannot answer it from memory during an outage.
+    """
+    async with limiter:
+        if time.monotonic() >= deadline or counts.lease_lost or counts.provider_failing:
+            return False
+        probe = {"uuid": "embedding-probe", table.text_column: f"{_PROBE_TEXT} {uuid4().hex}"}
+        try:
+            await _embed_once(plane, table, [probe])
+        except Exception as exc:
+            if is_transient_provider_error(exc):
+                counts.transient_failures += 1
+            else:
+                counts.provider_failing = True
+            log.warning(
+                "embedding_sweep_probe_failed",
+                organization_id=plane.organization_id,
+                plane=plane.name,
+                table=table.name,
+                **provider_error_fields(exc),
+            )
+            return False
+    counts.successes += 1
+    return True
 
 
 async def _write_vectors(
@@ -1414,9 +1429,7 @@ async def _embed_with_backoff(
             if time.monotonic() >= deadline or counts.lease_lost:
                 raise _DeadlineReachedError
             try:
-                vectors, stamp = await asyncio.wait_for(
-                    plane.embed(table, rows), timeout=_EMBED_CALL_TIMEOUT_SECONDS
-                )
+                vectors, stamp = await _embed_once(plane, table, rows)
             except TimeoutError as exc:
                 limiter.throttled()
                 counts.transient_failures += 1
@@ -1452,6 +1465,16 @@ async def _embed_with_backoff(
         if time.monotonic() + delay >= deadline:
             raise _BudgetExhaustedError
         await asyncio.sleep(delay)
+    return vectors, stamp
+
+
+async def _embed_once(
+    plane: SweepPlane, table: SweepTable, rows: Sequence[SweepRow]
+) -> tuple[list[list[float]], EmbeddingStamp]:
+    """One provider call, refused here when its vectors cannot be stored."""
+    vectors, stamp = await asyncio.wait_for(
+        plane.embed(table, rows), timeout=_EMBED_CALL_TIMEOUT_SECONDS
+    )
     if len(vectors) != len(rows):
         raise ValueError(f"embedding provider returned {len(vectors)} vectors for {len(rows)} rows")
     if stamp.get("dimensions") != table.dimensions or any(

@@ -87,10 +87,13 @@ async def enqueue_promoted_embedding(
 
 
 async def repair_promoted_embeddings(runtime: GraphRuntime) -> LifecycleRepairResult:
-    """Rediscover missing vectors after enqueue loss through the existing queue.
+    """Queue the candidates whose first embedding job was lost.
 
-    The graph row itself is durable pending work. Source validation is repeated
-    before enqueue and by the worker; operational projections retain their owner.
+    Such a row holds neither a vector nor a stamp, and the embedding sweep
+    looks for neither kind of absence. Every other row without a current vector
+    is the sweep's, which knows the texts the provider refused. Source
+    validation is repeated before enqueue and by the worker; operational
+    projections retain their owner.
     """
     provider = configured_embedding_provider()
     if provider is None:
@@ -119,11 +122,7 @@ async def repair_promoted_embeddings(runtime: GraphRuntime) -> LifecycleRepairRe
         ids = [
             str(row["uuid"])
             for row in rows
-            if not _embedding_current(
-                row.get("embedding_present") is True,
-                row.get("embedding_metadata"),
-                provider.metadata,
-            )
+            if row.get("embedding_present") is not True and not row.get("embedding_metadata")
         ]
         counts["checked"] += len(ids)
         current = (

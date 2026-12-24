@@ -874,6 +874,94 @@ async def test_rejected_rows_at_any_density_do_not_stall_a_healthy_provider(runt
     )
 
 
+async def test_a_lone_refused_text_is_sent_once(runtime) -> None:
+    """With nothing else owed, no other row can show that the provider is up."""
+    previous = CountingProvider("previous")
+    current = CountingProvider("current")
+    await _entity(runtime, "row-5", stamp=previous.metadata.to_dict())
+    embed = current.embed_texts
+    offered: list[str] = []
+
+    async def refuse_the_row(texts, *, input_kind="document"):
+        offered.extend(texts)
+        if any("Entity row-5" in text for text in texts):
+            raise ValueError("input rejected by provider")
+        return await embed(texts, input_kind=input_kind)
+
+    current.embed_texts = refuse_the_row  # type: ignore[method-assign]
+    first = await sweep_graph_embeddings(runtime, embedding_provider=current)
+
+    assert (first.status, first.rejected, first.pending) == (SWEEP_COMPLETED, 0, 0)
+    assert sum("Entity row-5" in text for text in offered) == 1
+    offered.clear()
+    # The plane is finished, so the next minute's pass reads no table either.
+    idle = await sweep_graph_embeddings(runtime, embedding_provider=current)
+    assert idle.status == SWEEP_CURRENT
+    verified = await sweep_graph_embeddings(
+        runtime, embedding_provider=current, verify_interval_seconds=0
+    )
+    assert (verified.status, verified.rejected) == (SWEEP_COMPLETED, 1)
+    assert offered == []
+
+
+@pytest.mark.parametrize("fault", ["key", "throttle", "size"])
+async def test_an_outage_is_not_remembered_as_a_refusal(runtime, monkeypatch, fault) -> None:
+    from sibyl_core.services import embedding_sweep as sweep_module
+
+    monkeypatch.setattr(sweep_module, "_BACKOFF_BASE_SECONDS", 0.001)
+    previous = CountingProvider("previous")
+    current = CountingProvider("current")
+    await _entity(runtime, "row-5", stamp=previous.metadata.to_dict())
+    embed = current.embed_texts
+    calls = 0
+
+    async def down(texts, *, input_kind="document"):
+        nonlocal calls
+        calls += 1
+        if fault == "size":
+            return [[0.5] * 8 for _ in texts]
+        raise PermissionError("bad key") if fault == "key" else ThrottleError("try later")
+
+    current.embed_texts = down  # type: ignore[method-assign]
+    failing = await sweep_graph_embeddings(runtime, embedding_provider=current)
+    assert (failing.recovered, failing.rejected, failing.pending) == (0, 0, 1)
+    assert failing.status != SWEEP_COMPLETED
+    assert calls < 20
+
+    current.embed_texts = embed  # type: ignore[method-assign]
+    healthy = await sweep_graph_embeddings(runtime, embedding_provider=current)
+    assert (healthy.recovered, healthy.pending) == (1, 0)
+
+
+async def test_a_provider_that_fails_midway_is_not_blamed_on_the_rows(runtime) -> None:
+    """Rows sent before the outage prove nothing about the ones sent during it."""
+    from sibyl_core.services.embedding_sweep import SWEEP_PROVIDER_FAILING
+
+    previous = CountingProvider("previous")
+    current = CountingProvider("current")
+    await _seed_many(runtime, 12, stamp=previous.metadata.to_dict())
+    embed = current.embed_texts
+    served = 0
+
+    async def fail_after_the_first(texts, *, input_kind="document"):
+        nonlocal served
+        served += 1
+        if served > 1:
+            raise PermissionError("key revoked")
+        return await embed(texts, input_kind=input_kind)
+
+    current.embed_texts = fail_after_the_first  # type: ignore[method-assign]
+    failing = await sweep_graph_embeddings(
+        runtime, embedding_provider=current, page_size=12, batch_size=4, concurrency=1
+    )
+    assert failing.status == SWEEP_PROVIDER_FAILING
+    assert (failing.recovered, failing.pending) == (4, 8)
+
+    current.embed_texts = embed  # type: ignore[method-assign]
+    healthy = await sweep_graph_embeddings(runtime, embedding_provider=current)
+    assert (healthy.recovered, healthy.pending) == (8, 0)
+
+
 async def test_a_provider_that_is_down_stops_the_pass_quickly(runtime) -> None:
     from sibyl_core.services.embedding_sweep import SWEEP_PROVIDER_FAILING
 
@@ -894,10 +982,10 @@ async def test_a_provider_that_is_down_stops_the_pass_quickly(runtime) -> None:
 
     assert result.status == SWEEP_PROVIDER_FAILING
     assert result.recovered == 0
-    # A bounded number of calls, not one per row, and rows never tried alone
-    # are pending rather than failed.
-    assert calls <= 128 + 4
-    assert result.failed < 128
+    # Every batch in flight asks once with a text that is nobody's row, and no
+    # row is tried alone. Rows never tried are pending rather than failed.
+    assert calls <= 4 * 2
+    assert result.failed == 0
     assert result.pending == 160
 
 

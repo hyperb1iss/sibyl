@@ -48,7 +48,7 @@ async def test_graph_probe_is_one_indexed_round_trip_on_the_organization_namespa
     client = FakeClient("org-a", [[_current(STAMP)], [], []])
 
     work = await probe_graph_work(
-        client, graph_stamp=STAMP, embedding_stamp=STAMP, verify_interval=3600.0
+        client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
     )
 
     assert work.idle
@@ -61,7 +61,6 @@ async def test_graph_probe_is_one_indexed_round_trip_on_the_organization_namespa
     assert params["limit"] == 1
     assert params["cursor"] == ""
     assert params["group_id"] == "org-a"
-    assert params["stamp"] == STAMP
     assert params["state_key"] == embedding_state_key("org-a", "graph")
 
 
@@ -85,7 +84,7 @@ async def test_graph_probe_sends_an_organization_with_work_through_the_full_pass
     client = FakeClient("org-b", results)
 
     work = await probe_graph_work(
-        client, graph_stamp=STAMP, embedding_stamp=STAMP, verify_interval=3600.0
+        client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
     )
 
     assert not work.idle, reason
@@ -101,7 +100,7 @@ async def test_graph_probe_reports_the_verdict_a_current_plane_holds() -> None:
     client = FakeClient("org-w", [[state], [], []])
 
     work = await probe_graph_work(
-        client, graph_stamp=STAMP, embedding_stamp=STAMP, verify_interval=3600.0
+        client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
     )
 
     assert work.idle
@@ -114,18 +113,18 @@ async def test_graph_probe_without_a_provider_asks_only_for_lifecycle_rows() -> 
     client = FakeClient("org-c", [[]])
 
     work = await probe_graph_work(
-        client, graph_stamp=None, embedding_stamp=None, verify_interval=3600.0
+        client, graph_stamp=None, queues_embeddings=False, verify_interval=3600.0
     )
 
     assert work.idle and work.sweep is None
     query, params = client.calls[0]
     assert query.count(";") == 1
-    assert "state_key" not in params and "stamp" not in params
+    assert "state_key" not in params
 
     client = FakeClient("org-c", [[{"uuid": "row"}]])
     assert not (
         await probe_graph_work(
-            client, graph_stamp=None, embedding_stamp=None, verify_interval=3600.0
+            client, graph_stamp=None, queues_embeddings=False, verify_interval=3600.0
         )
     ).idle
 
@@ -241,16 +240,16 @@ async def test_probes_refuse_a_response_with_the_wrong_statement_count() -> None
     client = FakeClient("org-e", [[]])
     with pytest.raises(RuntimeError):
         await probe_graph_work(
-            client, graph_stamp=STAMP, embedding_stamp=STAMP, verify_interval=3600.0
+            client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
         )
 
 
 async def test_a_candidate_owed_a_vector_is_work_even_with_no_graph_sweep_provider() -> None:
-    """The promoted-embedding repair resolves its own provider; the probe asks with that stamp."""
+    """The promoted-embedding repair resolves its own provider; the probe asks about it apart."""
     client = FakeClient("org-p", [[], [{"uuid": "candidate"}]])
 
     work = await probe_graph_work(
-        client, graph_stamp=None, embedding_stamp=STAMP, verify_interval=3600.0
+        client, graph_stamp=None, queues_embeddings=True, verify_interval=3600.0
     )
 
     assert not work.idle
@@ -258,9 +257,9 @@ async def test_a_candidate_owed_a_vector_is_work_even_with_no_graph_sweep_provid
     query, params = client.calls[0]
     assert query.count(";") == 2
     assert "idx_entity_reflection_candidate_uuid" in query
-    assert params["stamp"] == STAMP and "state_key" not in params
+    assert "state_key" not in params
 
     quiet = FakeClient("org-q", [[], []])
     assert (
-        await probe_graph_work(quiet, graph_stamp=None, embedding_stamp=STAMP, verify_interval=1.0)
+        await probe_graph_work(quiet, graph_stamp=None, queues_embeddings=True, verify_interval=1.0)
     ).idle

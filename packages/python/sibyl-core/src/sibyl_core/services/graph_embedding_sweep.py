@@ -124,6 +124,7 @@ def entity_sweep_table(dimensions: int) -> SweepTable:
         projection="entity_type, name, description, content, attributes.summary AS summary",
         fence=_ENTITY_FENCE,
         dimensions=dimensions,
+        text_column="name",
         # Manifests and crawled documents are written without a vector.
         stranded="entity_type NOT IN ['artifact', 'document']",
     )
@@ -138,6 +139,7 @@ def relationship_sweep_table(dimensions: int) -> SweepTable:
         projection="name, fact, source_id, target_id, attributes.fact AS attribute_fact",
         fence=_RELATIONSHIP_FENCE,
         dimensions=dimensions,
+        text_column="fact",
     )
 
 

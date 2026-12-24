@@ -29,7 +29,6 @@ from sibyl_core.backends.surreal.schema_embedding_states import (
     GRAPH_EMBEDDING_STATE_PLANE,
     embedding_state_key,
 )
-from sibyl_core.embeddings.provenance import vector_identity_differs_predicate
 from sibyl_core.projection.repair import PENDING_REPAIR_QUERY
 from sibyl_core.services.content_raw_embedding_repair import (
     RAW_CAPTURE_EMBEDDING_PLANE,
@@ -43,16 +42,15 @@ GRAPH_STATE_STATEMENT = f"SELECT {STATE_PROJECTION} FROM type::record($state_key
 # One pending lifecycle row sends the organization through the full pass.
 LIFECYCLE_PENDING_STATEMENT = PENDING_REPAIR_QUERY + ";"
 # The rows ``repair_promoted_embeddings`` would hand to the queue: reflection
-# candidates whose vector is missing or from another model, decided on the
-# server rather than after reading every candidate page by page.
+# candidates with neither a vector nor a stamp, decided on the server rather
+# than after reading every candidate page by page. The graph sweep's own state
+# says whether it owes the stamped ones anything.
 EMBEDDING_PENDING_STATEMENT = (
     "SELECT uuid FROM entity WITH INDEX idx_entity_reflection_candidate_uuid "
     "WHERE group_id = $group_id AND uuid > '' AND derivation_required = true "
     "AND attributes.reflection_identity.purpose = 'candidate' "
     "AND attributes.operational_source_id IS NONE "
-    "AND (name_embedding = NONE OR "
-    + vector_identity_differs_predicate("attributes.embedding_metadata", "stamp")
-    + ") LIMIT 1;"
+    "AND name_embedding = NONE AND attributes.embedding_metadata IN [NONE, NULL] LIMIT 1;"
 )
 # Spelled CONTAINS rather than IN: the embedded test engine drops IN matches
 # that an index answers (see ``REOPEN_EMBEDDING_STATES``).
@@ -124,16 +122,16 @@ async def probe_graph_work(
     client: Any,
     *,
     graph_stamp: EmbeddingStamp | None,
-    embedding_stamp: EmbeddingStamp | None,
+    queues_embeddings: bool,
     verify_interval: float,
 ) -> GraphWork:
     """One round trip: the sweep state, one pending lifecycle row, one candidate owed a vector.
 
     ``graph_stamp`` is what the graph sweep's provider writes today; with
-    none there is no sweep to owe. ``embedding_stamp`` is what the
-    promoted-embedding repair's provider writes, asked for on its own
-    because that repair resolves its provider itself; with none it would
-    enqueue nothing. The lifecycle row is always asked for.
+    none there is no sweep to owe. ``queues_embeddings`` says whether the
+    promoted-embedding repair has a provider, asked for on its own because
+    that repair resolves its provider itself; without one it would enqueue
+    nothing. The lifecycle row is always asked for.
     """
     group_id = str(client.group_id)
     params: dict[str, Any] = {"group_id": group_id, "cursor": "", "limit": 1}
@@ -142,9 +140,8 @@ async def probe_graph_work(
         statements.append(GRAPH_STATE_STATEMENT)
         params["state_key"] = embedding_state_key(group_id, GRAPH_EMBEDDING_STATE_PLANE)
     statements.append(LIFECYCLE_PENDING_STATEMENT)
-    if embedding_stamp is not None:
+    if queues_embeddings:
         statements.append(EMBEDDING_PENDING_STATEMENT)
-        params["stamp"] = dict(embedding_stamp)
     results = _statement_results(
         await client.execute_query_batch(" ".join(statements), **params), len(statements)
     )
@@ -162,7 +159,7 @@ async def probe_graph_work(
             else PlaneFacts(current=False)
         )
     lifecycle_pending = bool(normalize_records(results.pop(0)))
-    embeddings_pending = embedding_stamp is not None and bool(normalize_records(results.pop(0)))
+    embeddings_pending = queues_embeddings and bool(normalize_records(results.pop(0)))
     return GraphWork(
         sweep=sweep, lifecycle_pending=lifecycle_pending, embeddings_pending=embeddings_pending
     )
