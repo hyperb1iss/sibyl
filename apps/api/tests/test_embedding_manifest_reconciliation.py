@@ -59,7 +59,7 @@ async def projection(monkeypatch):
     complete = manifest.model_copy(
         update={"metadata": {**manifest.metadata, "operational_projection_state": "complete"}}
     )
-    runtime = SimpleNamespace(entity_manager=manager, relationship_manager=None)
+    runtime = SimpleNamespace(client=client, entity_manager=manager, relationship_manager=None)
 
     async def get_runtime(*args, **kwargs):
         return runtime

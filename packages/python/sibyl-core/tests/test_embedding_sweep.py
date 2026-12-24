@@ -1401,6 +1401,7 @@ async def test_a_provider_stuck_unavailable_backs_off_instead_of_bisecting(
     runtime, monkeypatch
 ) -> None:
     from sibyl_core.services.embedding_sweep import SWEEP_PROVIDER_FAILING
+    from sibyl_core.services.graph_embeddings import withheld_entity_ids
 
     monkeypatch.setattr(sweep_module, "_BACKOFF_BASE_SECONDS", 0.05)
 
@@ -1411,6 +1412,9 @@ async def test_a_provider_stuck_unavailable_backs_off_instead_of_bisecting(
     current = CountingProvider("current")
     for index in range(16):
         await _entity(runtime, f"row-{index:02d}", stamp=previous.metadata.to_dict())
+    # A process loads the check's modules on its first use, which alone would
+    # spend this budget.
+    await withheld_entity_ids(runtime.client, ["row-00"], group_id=runtime.client.group_id)
     sizes: list[int] = []
 
     async def unavailable(texts, *, input_kind="document"):

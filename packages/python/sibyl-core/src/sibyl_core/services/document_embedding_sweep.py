@@ -101,7 +101,6 @@ def _unserved_chunks(organization_id: str, client: SurrealContentClient) -> Reti
             for document in await load_search_documents_by_ids(
                 client, sorted({str(chunk["document_id"]) for chunk in chunks})
             )
-            if document.source_id in sources
         }
         served = {
             str(chunk["uuid"])

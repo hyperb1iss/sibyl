@@ -72,6 +72,30 @@ async def test_a_queued_backfill_skips_a_retired_note_and_embeds_the_rest(graph,
     assert (await graph.manager.get("note")).embedding
 
 
+async def test_a_queued_backfill_skips_a_note_whose_capture_is_gone(graph, sent) -> None:
+    """Nothing on the note says so; only the check that readers go through knows."""
+    note = _note().model_copy(update={"metadata": {"raw_memory_id": "gone"}})
+    other = Entity(id="other", entity_type=EntityType.TOPIC, name="Other")
+    await graph.manager.create_direct_bulk([note, other])
+    edge = Relationship(
+        id="edge",
+        relationship_type=RelationshipType.RELATED_TO,
+        source_id="note",
+        target_id="other",
+    )
+
+    result = await jobs.backfill_entity_embeddings(
+        {},
+        [note.model_dump(mode="json"), other.model_dump(mode="json")],
+        graph.org,
+        relationships=[edge.model_dump(mode="json")],
+    )
+
+    assert result["entity_ids"] == ["other"]
+    assert result["relationship_ids"] == ["edge"]
+    assert not any(SECRET in text for text in sent)
+
+
 async def test_a_queued_projection_of_a_retired_note_sends_nothing(graph, sent) -> None:
     await graph.manager.create_direct(_note(), generate_embedding=False)
     await _set_lifecycle(graph, RETIRED)

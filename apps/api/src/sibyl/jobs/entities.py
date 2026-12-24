@@ -18,10 +18,7 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
-from sibyl_core.memory_pipeline.lifecycle import (
-    graph_metadata_recallable,
-    graph_metadata_retired,
-)
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.projection import (
     project_entity_passages,
     project_memory_entities,
@@ -32,6 +29,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph_embeddings import withheld_entity_ids
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
@@ -1036,11 +1034,11 @@ async def _backfill_unbound_embeddings(
                 "partial entity embedding backfill; "
                 f"missing current entities: {', '.join(absent_ids)}"
             )
-        # A row retired since the job was queued keeps its text here; the sweep
-        # embeds it if it is restored.
-        withheld_ids = {
-            entity.id for entity in present if not graph_metadata_recallable(entity.metadata)
-        }
+        # A row that readers are not served keeps its text here, by the same
+        # check the writer made; the sweep embeds it if that changes.
+        withheld_ids = await withheld_entity_ids(
+            runtime.client, sorted(present_ids), group_id=group_id
+        )
         log.warning(
             "entity_embedding_backfill_stale_expectations",
             entity_ids=stale_entity_ids,

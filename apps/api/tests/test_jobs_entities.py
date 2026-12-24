@@ -428,13 +428,17 @@ class TestBackfillEntityEmbeddingsJob:
         )
         entity_manager.get_many = AsyncMock(return_value=[current_row])
         runtime = SimpleNamespace(
+            client=MagicMock(),
             entity_manager=entity_manager,
             relationship_manager=MagicMock(),
         )
 
-        with patch(
-            "sibyl.jobs.entities.get_surreal_graph_runtime",
-            AsyncMock(return_value=runtime),
+        with (
+            patch(
+                "sibyl.jobs.entities.get_surreal_graph_runtime",
+                AsyncMock(return_value=runtime),
+            ),
+            patch("sibyl.jobs.entities.withheld_entity_ids", AsyncMock(return_value=set())),
         ):
             result = await backfill_entity_embeddings(
                 {},
@@ -469,6 +473,7 @@ class TestBackfillEntityEmbeddingsJob:
         entity_manager.get_many = AsyncMock(return_value=[current_row])
         entity_manager.complete_embedding_manifest = AsyncMock(return_value="completed")
         runtime = SimpleNamespace(
+            client=MagicMock(),
             entity_manager=entity_manager,
             relationship_manager=MagicMock(),
         )
@@ -478,6 +483,7 @@ class TestBackfillEntityEmbeddingsJob:
                 "sibyl.jobs.entities.get_surreal_graph_runtime",
                 AsyncMock(return_value=runtime),
             ),
+            patch("sibyl.jobs.entities.withheld_entity_ids", AsyncMock(return_value=set())),
             patch("sibyl.locks.entity_lock", _acquired_lock),
             patch("sibyl.jobs.entities.log") as log_mock,
         ):
