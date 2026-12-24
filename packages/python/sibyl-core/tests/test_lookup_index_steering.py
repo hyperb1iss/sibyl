@@ -53,6 +53,12 @@ async def test_notes_for_task_hint_the_task_index() -> None:
     assert "AND task_id = $task_id" in query
     assert params == {"group_id": "org", "task_id": "task_a", "limit": 5}
 
+    await manager.get_notes_for_task("task_a", limit=None)
+
+    query, params = client.calls[1]
+    assert "LIMIT" not in query
+    assert "limit" not in params
+
 
 async def test_community_ids_hint_the_source_index() -> None:
     client = _RecordingClient()

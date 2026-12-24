@@ -3276,6 +3276,30 @@ async def test_an_edit_can_neither_put_a_note_on_a_task_nor_move_it_from_one() -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["project_ours", "project_mine"])
+async def test_a_task_takes_its_notes_to_the_project_a_patch_names(destination: str) -> None:
+    existing = _project_memory_entity(EntityType.TASK)
+    readdress = AsyncMock(return_value=[])
+    with patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress):
+        await _move(existing, destination)
+
+    assert readdress.await_args.args[0].metadata["project_id"] == destination
+
+
+@pytest.mark.asyncio
+async def test_a_move_that_leaves_notes_behind_is_not_reported_as_done() -> None:
+    readdress = AsyncMock(return_value=["note_1"])
+    with (
+        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
+        pytest.raises(HTTPException) as failure,
+    ):
+        await _move(_project_memory_entity(EntityType.TASK), "project_ours")
+
+    assert failure.value.status_code == 500
+    assert "1 of its notes" in str(failure.value.detail)
+
+
+@pytest.mark.asyncio
 async def test_update_entity_leaves_spans_alone_when_stamps_are_unchanged() -> None:
     org = _org()
     ctx = _ctx()

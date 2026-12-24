@@ -71,6 +71,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.completion import completion_updates
+from sibyl_core.tasks.notes import readdress_task_notes
 
 log = structlog.get_logger()
 
@@ -667,6 +668,28 @@ async def _authorize_move(
     return moved
 
 
+async def _move_task_notes(runtime: Any, task: Any, *, group_id: str) -> None:
+    """Take a task's notes along to the project it is in now.
+
+    Naming the project again is enough to run this, so the change that failed
+    here can be sent again as it was.
+    """
+    failed = await readdress_task_notes(
+        task,
+        entity_manager=runtime.entity_manager,
+        relationship_manager=runtime.relationship_manager,
+        group_id=group_id,
+    )
+    if failed:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"The task moved, but {len(failed)} of its notes can still be read by the people "
+                "in its old project. Send the same change again to move them."
+            ),
+        )
+
+
 def _patched_metadata(
     existing: Any,
     patch: dict[str, Any],
@@ -847,6 +870,9 @@ async def update_entity(
                     relationship_manager=runtime.relationship_manager,
                     group_id=group_id,
                 )
+
+            if existing.entity_type == EntityType.TASK and "project_id" in (update.metadata or {}):
+                await _move_task_notes(runtime, updated, group_id=group_id)
 
             response = EntityResponse(
                 id=updated.id,

@@ -5,8 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+import structlog
+
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.models.tasks import AuthorType, Note
+from sibyl_core.projection.passages import restamp_entity_passages, should_project_passages
+
+log = structlog.get_logger()
 
 # What decides who may read a task. A row that carries none of them is open to
 # the whole organization.
@@ -61,4 +66,41 @@ async def write_task_note(
     return note
 
 
-__all__ = ["task_note_audience", "write_task_note"]
+async def readdress_task_notes(
+    task: Entity,
+    *,
+    entity_manager: Any,
+    relationship_manager: Any,
+    group_id: str,
+) -> list[str]:
+    """Give the notes on ``task`` the readers it has now.
+
+    Returns the notes that could not be rewritten, which keep their old
+    readers. Running it again rewrites only those.
+    """
+    audience = {**dict.fromkeys(_AUDIENCE_KEYS), **task_note_audience(task)}
+    failed: list[str] = []
+    for note in await entity_manager.get_notes_for_task(task.id, limit=None):
+        if all(note.metadata.get(key) == value for key, value in audience.items()):
+            continue
+        try:
+            moved = await entity_manager.update(note.id, {"metadata": audience})
+            if should_project_passages(note):
+                await restamp_entity_passages(
+                    entity_manager=entity_manager,
+                    source=moved,
+                    relationship_manager=relationship_manager,
+                    group_id=group_id,
+                )
+        except Exception as exc:
+            log.warning(
+                "task_note_readdress_failed",
+                note_id=note.id,
+                task_id=task.id,
+                error_type=type(exc).__name__,
+            )
+            failed.append(note.id)
+    return failed
+
+
+__all__ = ["readdress_task_notes", "task_note_audience", "write_task_note"]
