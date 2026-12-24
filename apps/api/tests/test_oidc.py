@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 from authlib.integrations.starlette_client import OAuthError
+from structlog.testing import capture_logs
 
 from sibyl import config as config_module
 from sibyl.api.routes import auth as auth_routes
@@ -230,6 +231,26 @@ async def test_a_sign_in_the_provider_refuses_keeps_its_code(
     )
 
     assert response.headers["location"].endswith("/login?error=access_denied")
+
+
+@pytest.mark.asyncio
+async def test_a_callback_address_cannot_write_a_log_line_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+    forged = "denied\r\n12:00:00 | info | signed_in user=ada\x1b[2K\u2028"
+
+    with capture_logs() as logs:
+        await auth_routes.oidc_callback(
+            request=FakeRequest(query_params={"error": forged, "error_description": forged}),
+            provider_name="entra",
+        )
+
+    (line,) = logs
+    for written in (line["error"], line["reason"]):
+        assert "signed_in user=ada" in written
+        assert written.isascii()
+        assert written.isprintable()
 
 
 @pytest.mark.asyncio

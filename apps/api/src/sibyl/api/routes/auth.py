@@ -458,6 +458,11 @@ def _auth_error_code(detail: object) -> str:
     return "authentication_failed"
 
 
+def _one_line(value: str) -> str:
+    """Escaped, so text from a callback address cannot start a log line of its own."""
+    return value.encode("unicode_escape").decode("ascii")
+
+
 async def _sign_in_or_login_page(sign_in: Awaitable[Response]) -> Response:
     """Send a refused provider sign-in to the login page, which says why.
 
@@ -469,7 +474,7 @@ async def _sign_in_or_login_page(sign_in: Awaitable[Response]) -> Response:
         error, reason = _auth_error_code(refused.detail), str(refused.detail)
     except (OAuthError, httpx.HTTPError, httpx2.HTTPError) as failed:
         error, reason = "authentication_failed", repr(failed)
-    log.warning("provider_sign_in_refused", error=error, reason=reason)
+    log.warning("provider_sign_in_refused", error=_one_line(error), reason=_one_line(reason))
     return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
 
 
