@@ -734,11 +734,20 @@ async def test_a_deleted_account_cannot_be_reset(auth: SurrealAuthClient) -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [_change, _reset, _sign_out_elsewhere, _delete_account])
+@pytest.mark.parametrize(
+    ("change", "staying"),
+    [
+        (_change, {"here"}),
+        (_reset, set()),
+        (_sign_out_elsewhere, {"here"}),
+        (_delete_account, set()),
+    ],
+)
 async def test_a_lockout_outlasts_whoever_keeps_writing_the_account(
     auth: SurrealAuthClient,
     monkeypatch: pytest.MonkeyPatch,
     change: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+    staying: set[str],
 ) -> None:
     """A stolen session writes the account so fast that the whole lockout loses every time."""
     monkeypatch.setattr(
@@ -763,7 +772,7 @@ async def test_a_lockout_outlasts_whoever_keeps_writing_the_account(
 
     assert response.is_success, response.text
     assert refused, "the thief never won"
-    assert await _signed_in_devices(USER) <= {"here"}
+    assert await _signed_in_devices(USER) == staying
 
 
 @pytest.mark.asyncio
