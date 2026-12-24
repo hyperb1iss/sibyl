@@ -867,7 +867,8 @@ tasks:
       tools/tests/test_release_nightly_evidence.py tools/tests/test_release_ci_evidence.py
       tools/tests/test_release_land.py tools/tests/test_workflow_cache_contract.py
       tools/tests/test_install_script.py tools/tests/test_sync_versions_collection.py
-      tools/tests/test_sync_versions_tables.py tools/tests/test_ci_image_mirror.py -v
+      tools/tests/test_sync_versions_tables.py tools/tests/test_ci_image_mirror.py
+      tools/tests/test_node_audit.py -v
     inputs:
       - tools/tests/conftest.py
       - tools/tests/test_ci_changes.py
@@ -880,6 +881,7 @@ tasks:
       - tools/tests/test_sync_versions_collection.py
       - tools/tests/test_sync_versions_tables.py
       - tools/tests/test_ci_image_mirror.py
+      - tools/tests/test_node_audit.py
       - .github/actions/start-surrealdb/*
       - .github/actions/start-valkey/*
       - infra/ansible/**/*
