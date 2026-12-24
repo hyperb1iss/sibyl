@@ -253,6 +253,42 @@ async def test_the_drain_does_not_archive_a_draft_that_a_person_set_back(
     assert [state for state, _ in await _states(*kept)] == ["pending"] * len(kept)
 
 
+@pytest.mark.parametrize("other", ["archived", "pending"])
+@pytest.mark.parametrize("draft", ["parent", "child"])
+async def test_the_drain_does_not_archive_a_draft_that_a_person_rewrote(
+    corrected_chain, monkeypatch, draft, other
+):
+    """The other half of the chain may have been archived before the rewrite."""
+    parent, _, child = corrected_chain
+    monkeypatch.setattr(
+        "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
+        AsyncMock(side_effect=RuntimeError("no graph in this test")),
+    )
+    rewritten, rest = (parent.memory, child) if draft == "parent" else (child, parent.memory)
+    if other == "archived":
+        await _archive(rest, autonomy_outcome="abstained", archive_reason="evidence_abstention")
+    stored = await get_raw_memory(organization_id="dream-org", memory_id=rewritten.id)
+    revised = await apply_memory_correction(
+        organization_id="dream-org",
+        source_id=rewritten.id,
+        principal_id="owner",
+        action="revise",
+        reason="my words",
+        revised_content="Check the inputs first, then parse them.",
+        expected_revision=stored.observed_revision,
+    )
+    assert revised.applied
+
+    for _night in range(2):
+        await _drain()
+
+    kept = await get_raw_memory(organization_id="dream-org", memory_id=rewritten.id)
+    assert (kept.review_state, kept.raw_content) == (
+        "pending",
+        "Check the inputs first, then parse them.",
+    )
+
+
 @pytest.mark.parametrize("archived_first", ["parent", "child"])
 async def test_the_drain_leaves_a_chain_that_a_person_archived_part_of(
     corrected_chain, archived_first

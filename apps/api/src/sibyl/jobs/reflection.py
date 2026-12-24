@@ -35,7 +35,7 @@ from sibyl_core.auth import ProjectRole
 from sibyl_core.config import settings
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.reflection import ReflectionPack
-from sibyl_core.services.automatic_reflection import set_back_by_a_person
+from sibyl_core.services.automatic_reflection import taken_up_by_a_person
 from sibyl_core.services.dream_checkpoints import (
     CheckpointReflectionExtractor,
     DreamSourceWork,
@@ -873,7 +873,7 @@ async def _drain_dream_candidate(
     if (
         decision.outcome is ReflectionAutonomyOutcome.EXCEPTION
         and not dry_run
-        and not set_back_by_a_person(candidate)
+        and not taken_up_by_a_person(candidate)
     ):
         archived_memory = await _archive_dream_exception_candidate(
             candidate=candidate,
