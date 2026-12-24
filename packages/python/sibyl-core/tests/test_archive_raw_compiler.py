@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -733,7 +734,9 @@ async def test_raw_compiler_native_actual_commit_overlap(native, tmp_path, winne
     start = len(native.trace)
     if mutation in {"source_edit", "source_create", "unrelated"}:
         if mutation == "source_create":
-            saved = record
+            # An archive row may lack its times; a canonical write never does.
+            now = datetime.now(UTC)
+            saved = {**record, "captured_at": now, "created_at": now}
         else:
             existing = await snapshot(
                 native.client, org, other if mutation == "unrelated" else identity
@@ -778,9 +781,13 @@ async def test_raw_compiler_native_actual_commit_overlap(native, tmp_path, winne
         if mutation == "source_create"
         else "LET $source_states_to_fence = [$archive_raw_state];"
     )
-    original = delay_before(
-        delayed_client, marker if winner == "canonical" else "COMMIT TRANSACTION;"
+    # The bulk raw write is one RETURN block, so it has no COMMIT to pause at.
+    canonical_end = (
+        "RETURN $saved;"
+        if mutation in {"source_edit", "source_create", "unrelated"}
+        else "COMMIT TRANSACTION;"
     )
+    original = delay_before(delayed_client, marker if winner == "canonical" else canonical_end)
 
     async def apply():
         return await native.client.execute_query(tx.query, **tx.parameters)
@@ -813,15 +820,19 @@ async def test_raw_compiler_native_actual_commit_overlap(native, tmp_path, winne
         assert not native_conflicts(trace)
         assert receipt is not None and receipt.counts[0].skipped == 1
         assert (await snapshot(native.client, org, identity)) == before
+    elif winner == "phase" and canonical_end == "RETURN $saved;":
+        # The server replays a losing single-statement write itself, so the
+        # writer sees no conflict and its edit lands on the row the phase left.
+        assert not isinstance(delayed_result[0], Exception), str(delayed_result[0])
+        assert receipt is not None
+        after = await snapshot(native.client, org, identity)
+        assert after["row"]["raw_content"] == "canonical overlap mutation"
+        assert after["row_sha"] != before["row_sha"]
     else:
         assert native_conflicts(trace)
         assert (receipt is None) == (winner == "canonical")
         if winner == "phase":
-            assert (await snapshot(native.client, org, identity))["row_sha"] == (
-                receipt.introduced[0].row_sha256
-                if mutation == "source_create"
-                else before["row_sha"]
-            )
+            assert (await snapshot(native.client, org, identity))["row_sha"] == before["row_sha"]
     observe(
         {
             "case": "actual_commit_overlap",
