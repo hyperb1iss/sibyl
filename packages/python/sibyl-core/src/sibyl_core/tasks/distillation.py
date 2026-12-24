@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 from sibyl_core.models.entities import EntityType, Episode, Procedure, ProcedureStep
 from sibyl_core.models.tasks import Task
+from sibyl_core.tasks.notes import task_note_audience
 
 _MARKDOWN_PREFIX_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)]|step\s+\d+[:.)-]?)\s*", re.IGNORECASE)
 _STEP_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
@@ -77,6 +78,7 @@ def build_learning_episode(task: Task) -> Episode:
         metadata={
             "task_id": task.id,
             "project_id": task.project_id,
+            **task_note_audience(task),
             "feature": task.feature,
             "technologies": task.technologies,
             "complexity": task.complexity.value if task.complexity else None,
@@ -132,6 +134,7 @@ def build_learning_procedure(task: Task, note_contents: Sequence[str] = ()) -> P
         metadata={
             "task_id": task.id,
             "project_id": task.project_id,
+            **task_note_audience(task),
             "feature": task.feature,
             "technologies": task.technologies,
             "complexity": task.complexity.value if task.complexity else None,

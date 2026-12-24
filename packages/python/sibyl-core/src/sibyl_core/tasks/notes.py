@@ -28,7 +28,10 @@ _SHARED_NOTE_LIMIT = 20
 
 
 def task_note_audience(task: Entity) -> dict[str, Any]:
-    """The fields that let exactly the readers of ``task`` read a note on it."""
+    """The fields that let exactly the readers of ``task`` read a note on it.
+
+    What the task taught carries them too.
+    """
     fields = dict(task.metadata)
     if project_id := getattr(task, "project_id", None):
         fields["project_id"] = project_id

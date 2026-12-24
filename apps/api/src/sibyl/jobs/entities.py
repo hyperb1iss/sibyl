@@ -332,14 +332,16 @@ def _attach_learning_policy_metadata(entity: Any, decision: MemoryPolicyDecision
     metadata = dict(getattr(entity, "metadata", {}) or {})
     metadata.update(
         {
-            "memory_scope": decision.memory_scope.value,
             "policy_allowed": decision.allowed,
             "policy_reason": decision.reason,
             "source_surface": "job",
         }
     )
-    if decision.scope_key:
-        metadata["scope_key"] = decision.scope_key
+    # A task that names its own readers has already passed them on.
+    if "memory_scope" not in metadata:
+        metadata["memory_scope"] = decision.memory_scope.value
+        if decision.scope_key:
+            metadata["scope_key"] = decision.scope_key
     object.__setattr__(entity, "metadata", metadata)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,6 +27,7 @@ from sibyl_core.models.entities import (
     RelationshipType,
 )
 from sibyl_core.models.tasks import Note, Task, TaskStatus
+from sibyl_core.services.graph_visibility import graph_row_read_allowed
 
 
 @asynccontextmanager
@@ -837,6 +839,48 @@ class TestCreateLearningEpisodeJob:
         relationship_manager.create_direct_bulk.assert_awaited_once()
         batch = relationship_manager.create_direct_bulk.await_args.args[0]
         assert [link.id for link in batch] == ["rel_episode_task-123"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("job", [create_learning_episode, create_learning_procedure])
+async def test_what_a_private_task_taught_stays_with_its_reader(job: Any) -> None:
+    task = Task(
+        id="task-123",
+        title="Ask Ada's lawyer",
+        project_id="proj-1",
+        status=TaskStatus.DONE,
+        learnings="1. Call before noon",
+        metadata={"memory_scope": "private", "principal_id": "user-1", "project_id": "proj-1"},
+    )
+    entity_manager = MagicMock()
+    entity_manager.create_direct = AsyncMock(side_effect=lambda row: row.id)
+    entity_manager.get_notes_for_task = AsyncMock(return_value=[])
+    relationship_manager = MagicMock()
+    relationship_manager.create_direct_bulk = AsyncMock(return_value=[])
+    relationship_manager.get_for_entity = AsyncMock(return_value=[])
+    runtime = SimpleNamespace(
+        entity_manager=entity_manager, relationship_manager=relationship_manager
+    )
+
+    with (
+        patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
+        patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()),
+    ):
+        await job({}, task.model_dump(mode="json"), "org-1", policy_context=_policy_payload())
+
+    stored = entity_manager.create_direct.await_args.args[0]
+    readers = {
+        user: graph_row_read_allowed(
+            stored,
+            principal_id=user,
+            accessible_projects={"proj-1"},
+            allowed_memory_scope_keys=None,
+        )
+        for user in ("user-1", "user-2")
+    }
+    assert readers == {"user-1": True, "user-2": False}
+    assert "lawyer" not in str(broadcast.await_args.args[1])
 
 
 class TestCreateLearningProcedureJob:
