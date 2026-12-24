@@ -492,18 +492,11 @@ def _gap_for_section(
     section: SynthesisSectionRequest,
     base_query: str,
 ) -> SynthesisGap:
-    missing_source_ids = list(section.required_source_ids)
-    reason = (
-        "required_source_ids_not_found"
-        if missing_source_ids
-        else "no_source_supports_requested_section"
-    )
     return SynthesisGap(
         section_id=section_id,
         title=section.title,
-        reason=reason,
+        reason="no_source_supports_requested_section",
         query=" ".join([section.title, section.prompt or "", base_query]).strip(),
-        missing_source_ids=missing_source_ids,
     )
 
 
@@ -597,7 +590,12 @@ async def materialize_synthesis_section_packs(
     context_fn: SynthesisContextFn = default_context_pack,
     source_loader: SynthesisSourceLoader | None = None,
 ) -> SynthesisRun:
-    """Populate section packs with policy-filtered context-pack sources."""
+    """Populate section packs with policy-filtered context-pack sources.
+
+    A required source is reported missing here and not by the plan: the plan
+    picks candidates by ID alone, and only these packs hold what a section
+    really has to cite.
+    """
 
     from sibyl_core.tools.context import (
         context_item_freshness,
@@ -633,6 +631,8 @@ async def materialize_synthesis_section_packs(
             related_limit=3,
         )
         sources: list[SynthesisSourceReference] = []
+        # Every ID a caller may know a kept source by.
+        found_ids: set[str] = set()
         freshness: dict[str, str | None] = {}
         unresolved_claims: list[str] = []
         hidden_count = 0
@@ -642,6 +642,7 @@ async def materialize_synthesis_section_packs(
         seen_source_ids: set[str] = set()
         for item in pack.items:
             source_id = context_item_source_id(item)
+            item_ids = {item.id, source_id}
             lifecycle_state = context_item_lifecycle_state(item)
             lifecycle_flags = context_item_lifecycle_flags(item)
             metadata = dict(item.metadata)
@@ -758,7 +759,23 @@ async def materialize_synthesis_section_packs(
                     metadata=source_metadata,
                 )
             )
+            found_ids |= item_ids | {canonical_id, source_id}
 
+        missing_required = [
+            required_id
+            for required_id in section.required_source_ids
+            if required_id not in found_ids
+        ]
+        if missing_required:
+            materialization_gaps.append(
+                SynthesisGap(
+                    section_id=section.section_id,
+                    title=section.title,
+                    reason="required_source_ids_not_found",
+                    query=section.source_query,
+                    missing_source_ids=missing_required,
+                )
+            )
         if not sources:
             materialization_gaps.append(
                 SynthesisGap(
@@ -1205,23 +1222,6 @@ async def plan_synthesis(
             section_gaps.append(
                 _gap_for_section(section_id=section_id, section=section, base_query=base_query)
             )
-        missing_required = []
-        if selected_sources:
-            missing_required = [
-                source_id
-                for source_id in section.required_source_ids
-                if source_id not in {source.id for source in selected_sources}
-            ]
-        if missing_required:
-            section_gaps.append(
-                SynthesisGap(
-                    section_id=section_id,
-                    title=section.title,
-                    reason="required_source_ids_not_found",
-                    query=" ".join([section.title, section.prompt or "", base_query]).strip(),
-                    missing_source_ids=missing_required,
-                )
-            )
         gaps.extend(section_gaps)
         source_ids = [source.id for source in selected_sources]
         source_query = " ".join([section.title, section.prompt or "", base_query]).strip()
@@ -1233,6 +1233,7 @@ async def plan_synthesis(
                 source_query=source_query,
                 source_ids=source_ids,
                 gaps=section_gaps,
+                required_source_ids=list(section.required_source_ids),
             )
         )
         source_packs.append(

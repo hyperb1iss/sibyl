@@ -74,13 +74,11 @@ interface SynthesisPlanInput {
 interface SectionSpec {
   title: string;
   prompt?: string; // What the section should cover. Used to find sources
-  required_source_ids?: string[]; // Report a gap if one is missing
+  required_source_ids?: string[]; // Report a gap if the section does not use one
 }
 ```
 
-A section can also be a string, with `::` between the title and the prompt. An ID in
-`required_source_ids` must also be in one of the `_ids` lists, or it is reported as not found even
-when the search found it.
+A section can also be a string, with `::` between the title and the prompt.
 
 `synthesis_verify` takes the same arguments:
 
@@ -182,7 +180,7 @@ Each gap names its section and a `reason`. One section can have several:
 | `reason`                                                                                | Meaning                                                                                               |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `no_source_supports_requested_section`, `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                                                                     |
-| `required_source_ids_not_found`                                                         | An ID you required is missing. It does not exist, you may not read it, or it is not in an `_ids` list |
+| `required_source_ids_not_found`                                                         | The section does not use an ID you required. The search did not find it, or you may not read it       |
 | `missing_freshness_metadata`                                                            | A source has no date                                                                                  |
 | `unresolved_claim`                                                                      | A source contains a statement nobody has confirmed                                                    |
 

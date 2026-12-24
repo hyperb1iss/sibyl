@@ -62,7 +62,6 @@ Use it to see which sections have sources before you ask for the document.
   "goal": "Explain the database pool",
   "output_type": "documentation",
   "project": "project_ff36e7926972",
-  "decision_ids": ["decision_1f7b35da8d5d"],
   "required_sections": [
     {
       "title": "Pool",
@@ -89,16 +88,8 @@ Use it to see which sections have sources before you ask for the document.
 | `constraints`                                            | string[] | `[]`            | Up to 50. Recorded; does not change the result                                           |
 
 Each section takes a `title` (up to 200 characters), and optionally a `prompt` (up to 2,000), which
-helps to find sources, and `required_source_ids` (up to 50), which reports a gap when one is
-missing.
-
-::: warning Name a required source twice
-
-Put the ID in `required_source_ids` and also in one of the `_ids` lists above, as in the example.
-Without the second, it is reported as `required_source_ids_not_found`, even when the search found
-it.
-
-:::
+helps to find sources, and `required_source_ids` (up to 50), which reports a gap when the section
+does not use one of them.
 
 **Response** (`200`):
 
