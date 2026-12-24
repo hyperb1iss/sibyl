@@ -69,8 +69,18 @@ from sibyl_core.services.surreal_content import (
 
 log = structlog.get_logger()
 
+# Metadata that repeats a memory's words, names its file, or says in somebody's
+# own words why it was corrected.
 _QUOTING_METADATA_KEYS = frozenset(
-    {"claim_records", "content_revisions", "memory_lifecycle", "reflection_findings"}
+    {
+        "agent_memory",
+        "claim_records",
+        "content_revisions",
+        "correction_history",
+        "lifecycle_reason",
+        "memory_lifecycle",
+        "reflection_findings",
+    }
 )
 
 _READ_ROLES = (
@@ -577,7 +587,7 @@ def lifecycle_redacts_content(memory: RawMemory | RawCaptureRecord) -> bool:
 
 
 def redacted_memory_metadata(metadata: Mapping[str, object]) -> dict[str, Any]:
-    """Public metadata without the fields that quote the words."""
+    """Public metadata without the fields that give the words away."""
     return {
         key: value
         for key, value in public_memory_metadata(metadata).items()
@@ -726,8 +736,10 @@ def _correction_history(
     *,
     memory: RawMemory,
     audit_events: list[MemoryAuditEventResponse],
+    content_visible: bool,
 ) -> list[dict[str, Any]]:
-    history = metadata_dicts(memory.metadata.get("correction_history"))
+    # The stored entries carry the corrector's reason, the audit events do not.
+    history = metadata_dicts(memory.metadata.get("correction_history")) if content_visible else []
     for event in audit_events:
         if not (
             event.action.startswith("memory.correction")
@@ -884,6 +896,7 @@ def memory_source_inspect_response(
         correction_history=_correction_history(
             memory=memory,
             audit_events=visible_audit_events,
+            content_visible=policy_decision.allowed,
         ),
         promotion_state=_promotion_state(
             memory=memory,
@@ -891,11 +904,11 @@ def memory_source_inspect_response(
         ),
         share_state=_share_state(visible_audit_events),
         entity_type=memory.entity_type,
-        title=memory.title,
+        title="" if content_redacted else memory.title,
         raw_content=None if content_redacted else memory.raw_content,
         content_redacted=content_redacted,
         raw_content_length=len(memory.raw_content),
-        tags=memory.tags,
+        tags=[] if content_redacted else memory.tags,
         metadata=metadata,
         provenance=memory.provenance,
         capture_surface=memory.capture_surface,

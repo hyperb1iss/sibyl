@@ -750,8 +750,10 @@ def test_a_deleted_or_redacted_capture_keeps_its_words_back(correction: dict[str
         title="Secret title",
         raw_content="Secret text",
         entity_type="raw_memory",
+        tags=["Secret tag"],
         metadata={
             "capture_surface": "cli",
+            "agent_memory": {"agent": "claude", "file": "Secret.md"},
             "content_revisions": [{"content": "Secret draft"}],
             **correction,
         },

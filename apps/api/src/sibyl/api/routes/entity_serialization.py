@@ -103,7 +103,7 @@ def serialize_raw_capture_summary(capture: RawCaptureRecord) -> RawCaptureSummar
         title="" if redacted else capture.title,
         content_redacted=redacted,
         entity_type=capture.entity_type,
-        tags=list(capture.tags or []),
+        tags=[] if redacted else list(capture.tags or []),
         metadata=(
             redacted_memory_metadata(capture.metadata)
             if redacted

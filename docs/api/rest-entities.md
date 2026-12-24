@@ -318,7 +318,7 @@ review state: `pending`, `deferred`, `archived`, or `promoted`.
 The capture of a memory saved with `sibyl remember` is a private copy that only its writer can read.
 Deleting or redacting the memory does not touch the copy. Correct the capture by its own `id` as
 well. A deleted or redacted capture stays in the list with `content_redacted` set to `true`, and its
-`title` and `raw_content` come back empty.
+`title`, `tags`, and `raw_content` come back empty.
 
 | Method | Path                          | Purpose                                                                                                            |
 | ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |

@@ -549,7 +549,8 @@ body and changes nothing. Read its `visible_source_ids`, `denied_source_ids`, an
 | GET    | `/api/memory/source-imports/{import_id}` | Any role     | Progress of an import, without its content                           |
 | GET    | `/api/memory/agent-memories`             | Any role     | The agent memory files you imported                                  |
 
-`inspect` hides the text of a memory you may not read.
+`inspect` hides the text, title, and tags of a memory you may not read or that was redacted or
+deleted, and sets `content_redacted` to `true`.
 
 `audit` filters by `action`, `actor_user_id`, `source_id`, `derived_id`, `memory_scope`,
 `project_id`, and `policy_allowed`, with a `limit` of 1 to 200 (default 50).

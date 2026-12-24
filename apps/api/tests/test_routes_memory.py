@@ -1631,9 +1631,14 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
         id="memory-1",
         organization_id=str(org.id),
         principal_id="other-user",
+        title="Salary talks",
         raw_content="Another user's private note.",
+        tags=["salary"],
         metadata={
             "domain": "sibyl",
+            "agent_memory": {"agent": "claude", "file": "salary.md", "memory_name": "salary"},
+            "correction_history": [{"action": "mark_stale", "reason": "salary changed"}],
+            "lifecycle_reason": "salary changed",
             "memory_lifecycle": {"state": "active"},
             "reflection_findings": [{"kind": "correction"}],
             "claim_records": [{"content": "Another user's private note."}],
@@ -1660,6 +1665,8 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
     assert response.policy_allowed is False
     assert response.policy_reason == "principal_mismatch"
     assert response.metadata == {"domain": "sibyl"}
+    assert (response.title, response.tags, response.correction_history) == ("", [], [])
+    assert "salary" not in response.model_dump_json().lower()
     assert response.lifecycle == {}
     assert response.reflection_findings == []
     assert response.claim_records == []
@@ -1805,12 +1812,14 @@ async def test_blame_memory_source_hides_revision_bodies_after_redaction() -> No
         id="memory-1",
         organization_id=str(org.id),
         source_id="source-1",
+        title="Sensitive title",
+        tags=["sensitive-tag"],
         metadata={
             "memory_lifecycle": {
                 "state": "active",
                 "source_id": "memory-1",
                 "action": "redact",
-                "reason": "Sensitive",
+                "reason": "Sensitive reason",
                 "flags": ["redacted"],
             },
             "content_revisions": [{"revision": 1, "content": "Sensitive prior body"}],
@@ -1839,7 +1848,8 @@ async def test_blame_memory_source_hides_revision_bodies_after_redaction() -> No
     assert response.source.content_redacted is True
     assert response.source.raw_content is None
     assert response.content_revisions == []
-    assert "content_revisions" not in response.source.metadata
+    assert (response.source.title, response.source.tags) == ("", [])
+    assert "sensitive" not in response.model_dump_json().lower()
 
 
 @pytest.fixture
