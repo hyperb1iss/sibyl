@@ -2063,12 +2063,13 @@ async def repair_missing_vectors(
         page_size=page_size,
         scope=organization_id,
     )
-    if not dry_run and found.owed + found.withheld:
+    if not dry_run:
         # The next pass has to walk a plane that finished a moment ago, and a
-        # pass already running may not call it finished. ``complete_metadata``
-        # stays: every stored vector is still the model's, and without it the
-        # vector lanes read the plane as one that has only begun to switch
-        # models and stand aside.
+        # pass already running may not call it finished. Also when no row was
+        # found: an earlier run may have stopped between marking its last row
+        # and this. ``complete_metadata`` stays: every stored vector is still
+        # the model's, and without it the vector lanes read the plane as one
+        # that has only begun to switch models and stand aside.
         await execute(
             "UPDATE type::record($key) SET complete_at = NONE, "
             "generation = (generation ?? 0) + 1, updated_at = time::now() RETURN NONE;",

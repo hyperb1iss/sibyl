@@ -815,25 +815,76 @@ async def test_a_repair_takes_up_only_the_rows_that_lost_their_vector(runtime) -
     assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors()
 
 
+async def _everything_is_served(_table, _rows) -> set[str]:
+    return set()
+
+
+async def _repair_entities(
+    runtime: GraphRuntime, *, execute=None, retired=_everything_is_served, **options
+) -> OwedVectors:
+    return await sweep_module.repair_missing_vectors(
+        plane=GRAPH_EMBEDDING_PLANE,
+        organization_id=runtime.client.group_id,
+        execute=execute or runtime.client.execute_query,
+        tables=[entity_sweep_table(EMBEDDING_DIM)],
+        retired=retired,
+        **options,
+    )
+
+
 async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
     for index in range(5):
         await _entity(runtime, f"lost-{index}", vector=False)
 
-    async def everything_is_served(_table, _rows):
-        return set()
-
     for dry_run in (True, False):
-        found = await sweep_module.repair_missing_vectors(
-            plane=GRAPH_EMBEDDING_PLANE,
-            organization_id=runtime.client.group_id,
-            execute=runtime.client.execute_query,
-            tables=[entity_sweep_table(EMBEDDING_DIM)],
-            retired=everything_is_served,
-            dry_run=dry_run,
-            page_size=2,
-        )
+        found = await _repair_entities(runtime, dry_run=dry_run, page_size=2)
         assert found == OwedVectors(owed=5)
     assert all(row["stamp"] for row in (await _rows(runtime, "entity")).values())
+
+
+async def _is_complete(runtime: GraphRuntime) -> bool:
+    state = await read_embedding_sweep_state(
+        GRAPH_EMBEDDING_PLANE, runtime.client.group_id, runtime.client.execute_query
+    )
+    return bool(state.get("complete_at"))
+
+
+async def test_a_repair_that_stopped_after_its_last_row_is_finished_by_the_next(runtime) -> None:
+    provider = CountingProvider("current")
+    await _entity(runtime, "kept", stamp=provider.metadata.to_dict())
+    await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    await _entity(runtime, "lost", vector=False)
+
+    async def stopped(query, **params):
+        if "complete_at = NONE" in query:
+            raise ConnectionError("stopped")
+        return await runtime.client.execute_query(query, **params)
+
+    with pytest.raises(ConnectionError, match="stopped"):
+        await _repair_entities(runtime, execute=stopped)
+    assert (await _rows(runtime, "entity"))["lost"]["stamp"]
+    assert await _is_complete(runtime)
+
+    assert await repair_missing_graph_embeddings(runtime.client, dry_run=True) == OwedVectors()
+    assert await _is_complete(runtime)
+    assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors()
+    assert (await sweep_graph_embeddings(runtime, embedding_provider=provider)).recovered == 1
+
+
+async def test_a_repair_that_found_only_hidden_rows_reopens_the_plane(runtime) -> None:
+    provider = CountingProvider("current")
+    await _entity(runtime, "kept", stamp=provider.metadata.to_dict())
+    await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    await _entity(runtime, "hidden", vector=False)
+    assert await _is_complete(runtime)
+
+    async def nothing_is_served(_table, rows):
+        return {row["uuid"] for row in rows}
+
+    found = await _repair_entities(runtime, retired=nothing_is_served)
+
+    assert found == OwedVectors(withheld=1)
+    assert not await _is_complete(runtime)
 
 
 async def test_a_repair_leaves_search_by_meaning_on(runtime) -> None:
