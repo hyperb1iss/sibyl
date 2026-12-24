@@ -63,23 +63,3 @@ def mention_payload(
         ),
         organization_id=organization_id,
     )
-
-
-def companion_payloads(
-    snapshot: dict[str, Any], *, organization_id: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Serialize companions from the same precise native snapshot as sources."""
-    auxiliary = snapshot["graph_auxiliary"]
-    relationships = [relationship_payload(row) for row in auxiliary["relates_to"]]
-    episodes = [
-        episode_payload(row, organization_id=organization_id) for row in auxiliary["episode"]
-    ]
-    records = {
-        row["archive_record_key"]: row["uuid"]
-        for row in [*snapshot["source_rows"], *auxiliary["episode"]]
-    }
-    mentions = [
-        mention_payload(row, records.__getitem__, organization_id=organization_id)
-        for row in auxiliary["mentions"]
-    ]
-    return relationships, episodes, mentions

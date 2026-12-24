@@ -1,4 +1,4 @@
-"""The streamed API backup writes the archive the in-memory exports assembled."""
+"""The streamed API backup writes the archive the standalone exports seal to."""
 
 import json
 import re
@@ -78,7 +78,7 @@ async def _seed(stores, org: str) -> None:
 
 
 async def _in_memory_archive(org: str) -> tuple[str, str, list]:
-    """graph.json and content.json exactly as the in-memory backup wrote them."""
+    """The two standalone exports, sealed beside each other in memory."""
     graph_result = await create_backup(organization_id=org)
     assert graph_result.success, graph_result.message
     content = await content_archive.export_content_archive_payload(organization_id=org)

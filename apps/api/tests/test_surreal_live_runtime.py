@@ -1852,10 +1852,12 @@ async def test_live_graph_backup_pages_one_read_transaction(monkeypatch, tmp_pat
     from dataclasses import asdict
     from unittest.mock import AsyncMock
 
+    from sibyl_core.memory_pipeline.observations import SourceKind
     from sibyl_core.migrate import archive_stream
-    from sibyl_core.migrate.archive_lineage import seal_archive_lineage, seal_lineage
+    from sibyl_core.migrate.archive_stream import GraphArchiveCapture
     from sibyl_core.services.graph import RelationshipManager
     from sibyl_core.services.graph_runtime import GraphRuntime
+    from sibyl_core.services.source_archive_store import read_source_archive_snapshot
     from sibyl_core.tools.admin import capture_graph_backup, create_backup
 
     run_stamp = re.compile(r'^  "created_at": "[^"]*",$', re.MULTILINE)
@@ -1879,24 +1881,37 @@ async def test_live_graph_backup_pages_one_read_transaction(monkeypatch, tmp_pat
             assert await execute(count) == before
             assert await client.execute_query(count) == before + 1
 
+        # The reference is the same graph read by one statement, not in pages.
+        reference_dir = tmp_path / "reference"
+        reference_dir.mkdir()
+        reference = GraphArchiveCapture(client.group_id, reference_dir)
+        try:
+            reference.add_snapshot(
+                await read_source_archive_snapshot(
+                    client.execute_query,
+                    kind=SourceKind.GRAPH_ENTITY,
+                    organizations=[client.group_id],
+                    include_graph_auxiliary=True,
+                )
+            )
+            reference.finish()
+            reference.write(reference_dir / "graph.json", reference.standalone_report)
+        finally:
+            reference.close()
+        expected = run_stamp.sub("", (reference_dir / "graph.json").read_text())
+
         monkeypatch.setattr(archive_stream, "ARCHIVE_PAGE_SIZE", 3)
-        result = await create_backup(organization_id=client.group_id)
-        assert result.success, result.message
-        payload = json.loads(json.dumps(asdict(result.backup_data), indent=2, default=str))
-        expected, _, expected_report = seal_archive_lineage(payload, None)
         capture = await capture_graph_backup(organization_id=client.group_id, workdir=tmp_path)
         assert capture.unpaged_scheme is None
         try:
-            report = seal_lineage([capture.lineage], capture.quarantined)
-            capture.write(tmp_path / "graph.json", report)
+            capture.write(tmp_path / "graph.json", capture.standalone_report)
         finally:
             capture.close()
-        written = (tmp_path / "graph.json").read_text()
-        assert report == expected_report
-        assert run_stamp.sub("", written) == run_stamp.sub(
-            "", json.dumps(expected, indent=2, default=str)
-        )
-        assert json.loads(written)["entity_count"] == 14
+        assert run_stamp.sub("", (tmp_path / "graph.json").read_text()) == expected
+        result = await create_backup(organization_id=client.group_id)
+        assert result.success, result.message
+        assert run_stamp.sub("", json.dumps(asdict(result.backup_data), indent=2)) == expected
+        assert result.entity_count == 14
 
 
 @pytest.mark.asyncio

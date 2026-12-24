@@ -3,9 +3,13 @@
 Provides maintenance and diagnostic capabilities.
 """
 
+import asyncio
+import json
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -46,8 +50,6 @@ from sibyl_core.models.sources import Community, Document, Source
 from sibyl_core.models.tasks import Epic, ErrorPattern, Milestone, Note, Project, Task, Team
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sibyl_core.migrate.archive_stream import GraphArchiveCapture
 
 log = structlog.get_logger()
@@ -391,7 +393,10 @@ async def _list_backup_entities(
 
 
 async def create_backup(*, organization_id: str) -> BackupResult:
-    """Create a backup of all graph data for an organization.
+    """Create a backup of all graph data for an organization, held in memory.
+
+    The graph is captured through ``capture_graph_backup``, so a server reads
+    it in pages, and only the finished document is loaded whole.
 
     Args:
         organization_id: Organization UUID to backup.
@@ -403,90 +408,42 @@ async def create_backup(*, organization_id: str) -> BackupResult:
     start_time = time.time()
 
     try:
-        runtime = await get_graph_runtime(organization_id)
-        client = runtime.client
-
-        from sibyl_core.memory_pipeline.observations import SourceKind
-        from sibyl_core.migrate.graph_companions import companion_payloads
-        from sibyl_core.migrate.source_integrity import (
-            build_integrity_archive,
-            validate_integrity_archive,
-        )
-        from sibyl_core.services.graph_records import entity_from_surreal_row
-        from sibyl_core.services.source_archive_store import read_source_archive_snapshot
-
-        snapshot = await read_source_archive_snapshot(
-            client.execute_query,
-            kind=SourceKind.GRAPH_ENTITY,
-            organizations=[organization_id],
-            include_graph_auxiliary=True,
-        )
-        source_integrity = build_integrity_archive(
-            kind=SourceKind.GRAPH_ENTITY,
-            organizations=[organization_id],
-            source_rows=snapshot["source_rows"],
-            source_states=snapshot["source_states"],
-            derivations=snapshot["derivations"],
-        )
-        from sibyl_core.migrate.archive_lineage import seal_archive_lineage
-
-        sealed, _, lineage_validation = seal_archive_lineage(
-            {"version": "3.0", "source_integrity": source_integrity}, None
-        )
-        assert sealed is not None
-        source_integrity = sealed["source_integrity"]
-        source_rows, _, _ = validate_integrity_archive(
-            source_integrity, kind=SourceKind.GRAPH_ENTITY, organizations=[organization_id]
-        )
-        all_entities = [entity_from_surreal_row(row) for row in source_rows]
-
-        relationships, episodes, mentions = companion_payloads(
-            snapshot,
-            organization_id=organization_id,
-        )
-
-        # Build backup data
-        backup_data = BackupData(
-            version="3.0",
-            source_integrity=source_integrity,
-            lineage_validation=lineage_validation,
-            created_at=datetime.now(UTC).isoformat(),
-            organization_id=organization_id,
-            entity_count=len(all_entities),
-            relationship_count=len(relationships),
-            entities=[e.model_dump(mode="json") for e in all_entities],
-            relationships=relationships,
-            episode_count=len(episodes),
-            mention_count=len(mentions),
-            episodes=episodes,
-            mentions=mentions,
-        )
+        with tempfile.TemporaryDirectory(prefix="sibyl-graph-backup-") as workdir:
+            document_path = Path(workdir) / "graph.json"
+            capture = await capture_graph_backup(
+                organization_id=organization_id, workdir=Path(workdir)
+            )
+            try:
+                await asyncio.to_thread(capture.write, document_path, capture.standalone_report)
+            finally:
+                capture.close()
+            backup_data = BackupData(**json.loads(document_path.read_bytes()))
 
         duration = time.time() - start_time
         log.info(
             "Backup created",
-            entities=len(all_entities),
-            relationships=len(relationships),
-            episodes=len(episodes),
-            mentions=len(mentions),
+            entities=backup_data.entity_count,
+            relationships=backup_data.relationship_count,
+            episodes=backup_data.episode_count,
+            mentions=backup_data.mention_count,
             duration=duration,
         )
 
         return BackupResult(
             success=True,
-            entity_count=len(all_entities),
-            relationship_count=len(relationships),
+            entity_count=backup_data.entity_count,
+            relationship_count=backup_data.relationship_count,
             backup_data=backup_data,
             message=(
                 "Backup created: "
-                f"{len(all_entities)} entities, "
-                f"{len(relationships)} relationships, "
-                f"{len(episodes)} episodes, "
-                f"{len(mentions)} mentions"
+                f"{backup_data.entity_count} entities, "
+                f"{backup_data.relationship_count} relationships, "
+                f"{backup_data.episode_count} episodes, "
+                f"{backup_data.mention_count} mentions"
             ),
             duration_seconds=duration,
-            episode_count=len(episodes),
-            mention_count=len(mentions),
+            episode_count=backup_data.episode_count,
+            mention_count=backup_data.mention_count,
         )
 
     except Exception as e:
@@ -503,13 +460,12 @@ async def create_backup(*, organization_id: str) -> BackupResult:
         )
 
 
-async def capture_graph_backup(*, organization_id: str, workdir: "Path") -> "GraphArchiveCapture":
-    """Capture an organization's graph for the API backup through a disk spool.
+async def capture_graph_backup(*, organization_id: str, workdir: Path) -> "GraphArchiveCapture":
+    """Capture an organization's graph through a disk spool in ``workdir``.
 
-    The same document ``create_backup`` assembles in memory, read in pages
-    inside one read transaction so neither SurrealDB nor this process holds
-    the whole graph. An embedded engine has no client-side transactions and
-    is read in one statement, as ``create_backup`` reads it.
+    The graph is read in pages inside one read transaction, so neither
+    SurrealDB nor this process holds the whole graph. An embedded engine has
+    no client-side transactions and is read in one statement.
     """
     from sibyl_core.memory_pipeline.observations import SourceKind
     from sibyl_core.migrate.archive_stream import (
