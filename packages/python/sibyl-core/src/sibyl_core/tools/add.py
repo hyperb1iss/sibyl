@@ -4,6 +4,7 @@ import inspect
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
 import structlog
@@ -14,7 +15,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.embeddings.providers import configured_embedding_provider
-from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.errors import EntityNotFoundError, ValidationError
 from sibyl_core.memory_pipeline.retrieval_keys import (
     coerce_retrieval_keys,
     normalize_retrieval_keys,
@@ -45,6 +46,7 @@ from sibyl_core.models.tasks import (
     Project,
     ProjectStatus,
     Task,
+    TaskComplexity,
     TaskPriority,
     TaskStatus,
 )
@@ -643,6 +645,51 @@ async def resolve_write_id(
         candidate = _generate_id(entity_type, *base_parts, *qualifiers)
 
 
+_WORK_ITEM_TYPES = frozenset({"task", "epic", "project"})
+_DESCRIPTION_EXCERPT_CHARS = 500
+
+
+def stored_description(entity_type: str, content: str, description: str | None = None) -> str:
+    """The description a new row keeps: the one given, or one taken from its content.
+
+    A work item is read through its description, so it repeats the content in
+    full; everything else keeps an excerpt.
+    """
+    given = (description or "").strip()
+    if given:
+        return given
+    content = content.strip()
+    return content if entity_type in _WORK_ITEM_TYPES else content[:_DESCRIPTION_EXCERPT_CHARS]
+
+
+def _choice[ChoiceT: StrEnum](options: type[ChoiceT], value: object, field: str) -> ChoiceT:
+    """Read one of an enum's values, naming the choices when it is none of them."""
+    try:
+        return options(str(value).strip().lower())
+    except ValueError:
+        raise ValidationError(
+            f"Unknown {field} '{value}'. Use one of: {', '.join(options)}.",
+            details={"field": field},
+        ) from None
+
+
+def _iso_date(value: str | None, field: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(
+            f"Cannot read {field} '{value}'. Use an ISO date, such as 2026-03-15.",
+            details={"field": field},
+        ) from None
+
+
+def _metadata_list(metadata: Mapping[str, Any], key: str) -> list[str]:
+    value = metadata.get(key)
+    return [str(item) for item in value] if isinstance(value, list | tuple) else []
+
+
 async def add(
     title: str,
     content: str,
@@ -685,6 +732,7 @@ async def add(
     probes: list[str] | None = None,
     # Server-stamped provenance, never caller input. See below.
     capture_provenance: Mapping[str, Any] | None = None,
+    description: str | None = None,
 ) -> AddResponse:
     """Add new knowledge to the Sibyl knowledge graph.
 
@@ -768,7 +816,8 @@ async def add(
               live search path once the write lands, and the ranks come back in
               the response. Supplying probes forces a synchronous write, since a
               rehearsal cannot observe a row that has not been written yet.
-
+        description: Short description, when it differs from the content. Without it
+              the row takes one from its content.
 
     Returns:
         AddResponse with created entity ID, auto-discovered links, conflicts, and timestamp.
@@ -790,6 +839,7 @@ async def add(
     # Sanitize inputs
     title = title.strip()
     content = content.strip()
+    entity_type = _choice(EntityType, entity_type, "entity_type").value
 
     # Validate
     if not title:
@@ -970,6 +1020,9 @@ async def add(
         # Create appropriate entity type
         entity: Entity | Episode | Pattern | Procedure | Task | Project
         relationship_manager = runtime.relationship_manager
+        description = stored_description(entity_type, content, description)
+        # A model field that is set beats the same key in metadata when the row
+        # is stored, so a default is used only when the metadata names no value.
 
         if entity_type == "task":
             # Validate project_id is provided for tasks
@@ -981,33 +1034,19 @@ async def add(
                     timestamp=datetime.now(UTC),
                 )
 
-            # Parse due date if provided
-            parsed_due_date = None
-            if due_date:
-                try:
-                    parsed_due_date = datetime.fromisoformat(due_date)
-                except ValueError:
-                    log.warning("invalid_due_date", due_date=due_date)
-
-            # Parse priority
-            task_priority = TaskPriority.MEDIUM
-            if priority:
-                try:
-                    task_priority = TaskPriority(priority.lower())
-                except ValueError:
-                    log.warning("invalid_priority", priority=priority)
-
             # Get existing project tags for consistency (when project-scoped)
             project_tags = await get_project_tags(runtime, project) if project else []
 
             # Auto-generate tags based on task content + project context
-            task_technologies = technologies or languages or []
+            task_technologies = (
+                technologies or _metadata_list(full_metadata, "technologies") or languages or []
+            )
             auto_tags = auto_tag_task(
                 title=title,
                 description=content,
                 technologies=task_technologies,
                 domain=category,
-                explicit_tags=tags,
+                explicit_tags=tags or _metadata_list(full_metadata, "tags"),
                 project_tags=project_tags,
             )
             full_metadata["tags"] = auto_tags
@@ -1023,13 +1062,25 @@ async def add(
                 id=entity_id,
                 name=title,
                 title=title,
-                description=content,
-                status=TaskStatus.TODO,
-                priority=task_priority,
+                description=description,
+                content=content,
+                status=_choice(
+                    TaskStatus, full_metadata.get("status") or TaskStatus.TODO, "status"
+                ),
+                priority=_choice(
+                    TaskPriority,
+                    priority or full_metadata.get("priority") or TaskPriority.MEDIUM,
+                    "priority",
+                ),
+                complexity=_choice(
+                    TaskComplexity,
+                    full_metadata.get("complexity") or TaskComplexity.MEDIUM,
+                    "complexity",
+                ),
                 project_id=project or None,
                 epic_id=epic or None,
                 assignees=assignees or [],
-                due_date=parsed_due_date,
+                due_date=_iso_date(due_date, "due_date"),
                 technologies=task_technologies,
                 domain=category,
                 tags=auto_tags,
@@ -1041,10 +1092,17 @@ async def add(
                 id=entity_id,
                 name=title,
                 title=title,
-                description=content,
-                status=ProjectStatus.ACTIVE,
+                description=description,
+                content=content,
+                status=_choice(
+                    ProjectStatus,
+                    full_metadata.get("status") or ProjectStatus.ACTIVE,
+                    "status",
+                ),
                 repository_url=repository_url,
-                tech_stack=technologies or languages or [],
+                tech_stack=(
+                    technologies or _metadata_list(full_metadata, "tech_stack") or languages or []
+                ),
                 tags=tags or [],
                 metadata=full_metadata,
             )
@@ -1059,32 +1117,23 @@ async def add(
                     timestamp=datetime.now(UTC),
                 )
 
-            # Parse priority
-            epic_priority = TaskPriority.MEDIUM
-            if priority:
-                try:
-                    epic_priority = TaskPriority(priority.lower())
-                except ValueError:
-                    log.warning("invalid_priority", priority=priority)
-
-            # Parse target date if provided
-            parsed_target_date = None
-            if due_date:
-                try:
-                    parsed_target_date = datetime.fromisoformat(due_date)
-                except ValueError:
-                    log.warning("invalid_target_date", due_date=due_date)
-
             entity = Epic(
                 id=entity_id,
                 name=title,
                 title=title,
-                description=content,
-                status=EpicStatus.PLANNING,
-                priority=epic_priority,
+                description=description,
+                content=content,
+                status=_choice(
+                    EpicStatus, full_metadata.get("status") or EpicStatus.PLANNING, "status"
+                ),
+                priority=_choice(
+                    TaskPriority,
+                    priority or full_metadata.get("priority") or TaskPriority.MEDIUM,
+                    "priority",
+                ),
                 project_id=project,
                 assignees=assignees or [],
-                target_date=parsed_target_date,
+                target_date=_iso_date(due_date, "due_date"),
                 tags=tags or [],
                 metadata=full_metadata,
             )
@@ -1094,7 +1143,7 @@ async def add(
                 id=entity_id,
                 entity_type=EntityType.PATTERN,
                 name=title,
-                description=content[:500] if len(content) > 500 else content,
+                description=description,
                 content=content,
                 category=category or "",
                 languages=languages or [],
@@ -1106,24 +1155,20 @@ async def add(
                 id=entity_id,
                 entity_type=EntityType.PROCEDURE,
                 name=title,
-                description=content[:500] if len(content) > 500 else content,
+                description=description,
                 content=content,
                 category=category or "",
                 metadata=full_metadata,
             )
 
         else:
-            try:
-                generic_entity_type = EntityType(entity_type)
-            except ValueError:
-                generic_entity_type = EntityType.EPISODE
-
+            generic_entity_type = EntityType(entity_type)
             entity_cls = Episode if generic_entity_type == EntityType.EPISODE else Entity
             entity = entity_cls(
                 id=entity_id,
                 entity_type=generic_entity_type,
                 name=title,
-                description=content[:500] if len(content) > 500 else content,
+                description=description,
                 content=content,
                 metadata=full_metadata,
             )
@@ -1363,6 +1408,8 @@ async def add(
             background_jobs=background_jobs,
         )
 
+    except ValidationError:
+        raise
     except Exception as e:
         log.warning("add_failed", error=str(e))
         return AddResponse(

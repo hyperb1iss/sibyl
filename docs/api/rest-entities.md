@@ -152,7 +152,7 @@ POST /api/entities
 | `name`             | string   | Required  | Up to 200 characters                                                                   |
 | `entity_type`      | string   | `episode` | A [type](#entity-types)                                                                |
 | `content`          | string   | `""`      | Up to 50,000 characters. Empty content becomes the description, or the name            |
-| `description`      | string   | `""`      | Used only when `content` is empty. To give an entity both, [update](#update-entity) it |
+| `description`      | string   | `""`      | A short description. Without one, it is taken from the content                         |
 | `category`         | string   | -         |                                                                                        |
 | `languages`        | string[] | `[]`      | Programming languages                                                                  |
 | `tags`             | string[] | `[]`      | For browsing. Tags do not affect search ranking                                        |
@@ -174,7 +174,10 @@ These `metadata` keys have a meaning:
 | `project_id`                                          | The project it belongs to                                        |
 | `memory_scope`                                        | `private` or `project`. The project's default applies without it |
 | `epic_id`                                             | The epic a task belongs to                                       |
-| `priority`, `assignees`, `technologies`, `depends_on` | Task fields                                                      |
+| `status`, `priority`                                  | Task, epic, and project fields. An unknown value answers `422`   |
+| `complexity`                                          | A task field. An unknown value answers `422`                     |
+| `assignees`, `technologies`, `depends_on`             | Task fields                                                      |
+| `tech_stack`                                          | What a project is built with. Without it, `languages` is used    |
 
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,

@@ -55,13 +55,9 @@ interface AddInput {
 }
 ```
 
-::: warning Mistakes that are not errors
-
-An `entity_type` that Sibyl does not know is saved as `episode`. An invalid `priority` becomes
-`medium`, and a `due_date` that cannot be read is dropped.
-[Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
-
-:::
+`metadata` can hold a `status` for a task, epic, or project, and a `complexity` for a task. An
+`entity_type`, `status`, `priority`, `complexity`, or `due_date` that Sibyl cannot read is an error,
+and nothing is saved. [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
 ### Links
 

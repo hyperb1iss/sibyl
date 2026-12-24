@@ -59,7 +59,7 @@ from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import RevisionConflictError, ValidationError
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
@@ -69,6 +69,7 @@ from sibyl_core.projection import (
     retire_entity_passages,
 )
 from sibyl_core.tasks.completion import completion_updates
+from sibyl_core.tools.add import stored_description
 
 log = structlog.get_logger()
 
@@ -80,7 +81,7 @@ router = APIRouter(
 
 
 async def _add_with_structure(**kwargs: Any) -> Any:
-    """Call the graph writer, turning a refused cut plan into a 422.
+    """Call the graph writer, turning a refused field or cut plan into a 422.
 
     The message reaches the caller intact on purpose. A writing agent that got
     its offsets wrong has to know which span was out of bounds or where the gap
@@ -96,6 +97,12 @@ async def _add_with_structure(**kwargs: Any) -> Any:
             str(exc),
             field=exc.field,
             remediation="Recompute the declared structure against the stored content.",
+        ) from exc
+    except ValidationError as exc:
+        raise unprocessable_entity(
+            exc.message,
+            field=str(exc.details.get("field")),
+            remediation="Send one of the values the message names.",
         ) from exc
 
 
@@ -344,6 +351,7 @@ async def create_entity(
 
     # Use description as content fallback (frontend sends description, add() needs content)
     content = entity.content or entity.description or entity.name
+    description = stored_description(entity.entity_type.value, content, entity.description)
     # The stamp is the server's to write; neither storage nor the response
     # repeats one the client sent.
     request_metadata: dict[str, object] = without_client_embedding_stamp(entity.metadata)
@@ -420,6 +428,7 @@ async def create_entity(
             _add_with_structure,
             title=entity.name,
             content=content,
+            description=description,
             entity_type=entity.entity_type.value,
             category=entity.category,
             languages=entity.languages,
@@ -463,7 +472,7 @@ async def create_entity(
             id=result.id,
             entity_type=entity.entity_type,
             name=entity.name,
-            description=entity.description or "",
+            description=description,
             content=content,
             category=entity.category,
             languages=entity.languages or [],
@@ -500,7 +509,7 @@ async def create_entity(
         revision=getattr(result, "revision", None),
         entity_type=entity.entity_type,
         name=entity.name,
-        description=entity.description or "",
+        description=description,
         content=content,
         category=entity.category,
         languages=entity.languages or [],
@@ -526,7 +535,7 @@ async def create_entity(
             owner_user_id=ctx.user.id,
             graph_project_id=result.id,
             name=entity.name,
-            description=content,
+            description=description,
         )
         await log_audit_event(
             action="project.create",
