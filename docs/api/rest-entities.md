@@ -172,7 +172,7 @@ These `metadata` keys have a meaning:
 
 | Key                                       | Meaning                                                          |
 | ----------------------------------------- | ---------------------------------------------------------------- |
-| `project_id`                              | The project it belongs to                                        |
+| `project_id`                              | The ID of its project. A value that isn't text answers `422`     |
 | `memory_scope`                            | `private` or `project`. The project's default applies without it |
 | `epic_id`                                 | The epic a task belongs to                                       |
 | `status`, `priority`                      | Task, epic, and project fields. An unknown value answers `422`   |

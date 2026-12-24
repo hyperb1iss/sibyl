@@ -46,7 +46,7 @@ async def test_list_all_window_is_one_statement_with_the_readers_private_rule() 
     assert params["limit"] == 21
     assert params["offset"] == 40
     assert params["private_memory_owner"] == "user-1"
-    assert "string::lowercase(status ?? attributes.status ?? '') != 'archived'" in query
+    assert "string::lowercase(<string>(status ?? attributes.status ?? '')) != 'archived'" in query
     assert "(attributes.memory_scope ?? memory_scope) = 'private'" in query
     assert "(attributes.principal_id ?: attributes.scope_key) != $private_memory_owner" in query
     assert "OMIT content" in query

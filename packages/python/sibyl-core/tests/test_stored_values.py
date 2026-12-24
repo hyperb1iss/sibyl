@@ -8,12 +8,19 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from sibyl_core.auth.memory_policy import (
+    UNREADABLE_PROJECT_ID,
+    memory_metadata_read_allowed,
+    memory_row_project_id,
+)
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType, Procedure
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH, Epic, Task
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_records import entity_from_surreal_row
+from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.manager import TaskManager
+from sibyl_core.tools import helpers, traverse
 
 FITS = "x" * MAX_TITLE_LENGTH
 LONG = FITS + "x"
@@ -121,3 +128,45 @@ async def test_only_tasks_have_the_limit(manager: EntityManager, kind: EntityTyp
     await manager.create_direct(row(kind, LONG), generate_embedding=False)
     await manager.update(f"{kind.value}_one", {"name": LONG + "x"})
     assert (await manager.get(f"{kind.value}_one")).name == LONG + "x"
+
+
+@pytest.mark.parametrize("value", [[], {}, False, 0, 5, ["project"], b"project"])
+@pytest.mark.parametrize("kind", ["task", "epic", "note"])
+def test_a_project_that_is_no_text_is_nobodys_to_every_reader(kind: str, value: object) -> None:
+    row = {"uuid": "row", "entity_type": kind, "attributes": {"project_id": value}}
+    entity = entity_from_surreal_row(row)
+    readings = {
+        row_project(entity),
+        helpers._project_id_for_policy(entity),
+        traverse._entity_project_id(entity),
+        memory_row_project_id(entity.metadata),
+        memory_row_project_id(row["attributes"]),
+    }
+    assert readings == {UNREADABLE_PROJECT_ID}
+    for metadata in (entity.metadata, row["attributes"]):
+        for stated in (None, UNREADABLE_PROJECT_ID):
+            assert not memory_metadata_read_allowed(
+                metadata,
+                principal_id="ada",
+                private_scope_granted=True,
+                accessible_projects={UNREADABLE_PROJECT_ID, str(value)},
+                row_project_id=stated,
+            )
+
+
+def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
+    row = {
+        "uuid": "row",
+        "entity_type": "note",
+        "attributes": {"project_id": [], "memory_scope": "private", "principal_id": "ada"},
+    }
+    readers = {
+        reader: memory_metadata_read_allowed(
+            entity_from_surreal_row(row).metadata,
+            principal_id=reader,
+            private_scope_granted=True,
+            accessible_projects=set(),
+        )
+        for reader in ("ada", "grace")
+    }
+    assert readers == {"ada": True, "grace": False}

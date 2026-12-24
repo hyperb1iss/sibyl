@@ -34,6 +34,7 @@ from sibyl_core.auth.memory_policy import (
     authorize_memory_read,
     memory_metadata_read_allowed,
     private_scope_granted_for,
+    stated_project_id,
 )
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
@@ -173,8 +174,8 @@ async def authorize_raw_capture_review(
 
 
 def _entity_project_id(entity: Any) -> str | None:
-    return getattr(entity, "project_id", None) or (
-        entity.metadata.get("project_id") if getattr(entity, "metadata", None) else None
+    return getattr(entity, "project_id", None) or stated_project_id(
+        getattr(entity, "metadata", None)
     )
 
 

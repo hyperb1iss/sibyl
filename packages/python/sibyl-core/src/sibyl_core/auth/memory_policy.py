@@ -739,6 +739,27 @@ def _optional_str(value: object) -> str | None:
     return str(value)
 
 
+#: Stands for the project of a row that names one with a value that isn't
+#: text. Reading it as no project would show the row to the whole
+#: organization, so it is a project that nobody can be in.
+UNREADABLE_PROJECT_ID = "unreadable-project-id"
+
+
+def stated_project_id(metadata: Mapping[str, Any] | None) -> str | None:
+    """The project that a row's metadata names. Empty text names none."""
+    value = metadata.get("project_id") if isinstance(metadata, Mapping) else None
+    if value is None or isinstance(value, str):
+        return value or None
+    return UNREADABLE_PROJECT_ID
+
+
+def require_text_project_id[Fields: Mapping[str, Any] | None](metadata: Fields) -> Fields:
+    """Refuse metadata for a new or edited row that nobody could open afterwards."""
+    if stated_project_id(metadata) == UNREADABLE_PROJECT_ID:
+        raise ValueError("metadata.project_id must be text: the ID of a project")
+    return metadata
+
+
 def memory_row_project_id(
     metadata: Mapping[str, Any] | None,
     *,
@@ -753,8 +774,7 @@ def memory_row_project_id(
     """
     if entity_type is not None and str(entity_type).lower() == MemoryScope.PROJECT.value:
         return _optional_str(entity_id)
-    fields = metadata if isinstance(metadata, Mapping) else {}
-    return _optional_str(fields.get("project_id"))
+    return stated_project_id(metadata)
 
 
 def memory_row_scope_metadata(
@@ -769,12 +789,15 @@ def memory_row_scope_metadata(
     admits an unscoped row to every reader of its project, or to the whole
     organization when it has none. Every surface that parses a stored row
     folds the column in here, so search and a direct read cannot disagree
-    about who may see it. A stamp the bag carries always wins.
+    about who may see it. A stamp the bag carries always wins. For the same
+    reason, a project that isn't text gets its one reading here.
     """
     fields = dict(metadata) if isinstance(metadata, Mapping) else {}
     column = row.get("memory_scope")
     if fields.get("memory_scope") is None and column is not None:
         fields["memory_scope"] = column
+    if stated_project_id(fields) == UNREADABLE_PROJECT_ID:
+        fields["project_id"] = UNREADABLE_PROJECT_ID
     return fields
 
 
@@ -828,9 +851,11 @@ def memory_metadata_read_allowed(
         # Work items are deliberately unstamped, so an absent scope is not the
         # same as an absent audience: the project is the channel, and skipping
         # it here is what let callers read other projects' tasks by name.
-        effective_project = row_project_id or _optional_str(fields.get("project_id"))
+        effective_project = row_project_id or stated_project_id(fields)
         if effective_project is None:
             return True
+        if effective_project == UNREADABLE_PROJECT_ID:
+            return False
         projects = _string_set(accessible_projects)
         return projects is not None and effective_project in projects
     memory_scope = _coerce_scope(raw_scope)
@@ -953,6 +978,7 @@ __all__ = [
     "MEMORY_OWNER_METADATA_KEYS",
     "MEMORY_PROVENANCE_METADATA_KEYS",
     "SERVER_OWNED_METADATA_KEYS",
+    "UNREADABLE_PROJECT_ID",
     "WORK_ITEM_ACTOR_METADATA_KEYS",
     "DefaultWriteScope",
     "MemoryPolicyAction",
@@ -966,8 +992,10 @@ __all__ = [
     "memory_row_scope_metadata",
     "memory_scope_policy_key",
     "private_scope_granted_for",
+    "require_text_project_id",
     "resolve_default_write_scope",
     "server_provenance_metadata",
     "stamp_memory_scope_metadata",
+    "stated_project_id",
     "work_item_actor_metadata",
 ]

@@ -591,7 +591,7 @@ class _EntityWorkItemManager(_EntitySearchManager):
         query_params: dict[str, object] = {"group_id": self._group_id}
         if not include_archived:
             where_clauses.append(
-                "string::lowercase(status ?? attributes.status ?? '') != 'archived'"
+                "string::lowercase(<string>(status ?? attributes.status ?? '')) != 'archived'"
             )
         where_clauses.extend(
             _private_memory_clauses(

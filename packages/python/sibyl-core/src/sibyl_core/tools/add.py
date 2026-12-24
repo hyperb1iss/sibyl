@@ -11,6 +11,7 @@ import structlog
 from pydantic import ValidationError as ModelValidationError
 
 from sibyl_core.auth.memory_policy import (
+    require_text_project_id,
     server_provenance_metadata,
     stamp_memory_scope_metadata,
 )
@@ -876,6 +877,11 @@ async def add(
 
     if len(content) > MAX_CONTENT_LENGTH:
         return _failed("refused", f"Content exceeds {MAX_CONTENT_LENGTH} characters")
+
+    try:
+        require_text_project_id(metadata)
+    except ValueError as exc:
+        return _failed("refused", str(exc))
 
     # A surface may forward these from a metadata bag, which nothing has checked.
     for field, names in (("technologies", technologies), ("depends_on", depends_on)):

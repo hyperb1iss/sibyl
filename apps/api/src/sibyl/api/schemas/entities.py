@@ -4,8 +4,16 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
+from sibyl_core.auth.memory_policy import require_text_project_id
 from sibyl_core.memory_pipeline.retrieval_keys import (
     MAX_RETRIEVAL_KEY_LENGTH,
     MAX_RETRIEVAL_KEYS,
@@ -15,6 +23,10 @@ from sibyl_core.memory_pipeline.spans import MAX_AGENT_SPANS, MAX_SPAN_LABEL_CHA
 from sibyl_core.memory_pipeline.structure import MAX_PROBE_CHARS, MAX_PROBES_PER_MEMORY
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.relations import DECLARABLE_PREDICATE_HELP
+
+# What a write may carry. Answers keep the plain type: they must be able to
+# show whatever is stored.
+WrittenMetadata = Annotated[dict[str, Any], AfterValidator(require_text_project_id)]
 
 
 class MemorySpan(BaseModel):
@@ -72,6 +84,7 @@ class EntityCreate(EntityBase, MemoryStructureFields):
 
     name: str = Field(..., max_length=200, description="Entity name/title")
     content: str = Field(default="", max_length=50000, description="Full content")
+    metadata: WrittenMetadata = Field(default_factory=dict, description="Additional metadata")
     entity_type: EntityType = Field(default=EntityType.EPISODE, description="Type of entity")
     probes: list[Annotated[str, StringConstraints(max_length=MAX_PROBE_CHARS)]] | None = Field(
         default=None,
@@ -158,7 +171,7 @@ class EntityUpdate(BaseModel):
     category: str | None = None
     languages: list[str] | None = None
     tags: list[str] | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: WrittenMetadata | None = None
     spans: list[MemorySpan] | None = Field(
         default=None,
         max_length=MAX_AGENT_SPANS,
