@@ -430,6 +430,8 @@ def build_operational_note_entities_with_receipt(
                 else "sibyl-operational-note-distillation-render-v1"
             ),
         }
+        # A note's task is a Sibyl task, and an experience can name any other kind.
+        metadata.pop("task_id", None)
         if experience.project_id:
             metadata["project_id"] = experience.project_id
             metadata["scope_key"] = experience.project_id

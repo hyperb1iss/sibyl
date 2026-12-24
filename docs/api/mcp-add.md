@@ -59,6 +59,9 @@ interface AddInput {
 `entity_type`, `status`, `priority`, `complexity`, or `due_date` that Sibyl cannot read is an error,
 and nothing is saved. [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
+To write a note on a task, use [`manage`](mcp-manage.md) with the action `add_note`. `add` refuses a
+`note` with a `task_id` in its `metadata`.
+
 ### Links
 
 An ID alone in `related_to` makes a plain `RELATED_TO` link. Put a word in front of the ID to say

@@ -70,10 +70,7 @@ class OperationalWriteAuthority(BaseModel):
             project_ids=self.project_ids,
             memory_scope_keys=self.memory_scope_keys,
         )
-        if context is None or (
-            context.api_key_project_ids is not None
-            and self.project_id not in context.api_key_project_ids
-        ):
+        if context is None:
             raise SourceUnavailableError
         try:
             await verify_entity_project_access(

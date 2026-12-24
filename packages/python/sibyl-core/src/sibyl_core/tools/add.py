@@ -656,8 +656,7 @@ async def resolve_write_id(
         if existing is None:
             return candidate
         author = _row_author(existing)
-        row_project = _row_project(existing)
-        moves = bool(project and row_project and row_project != project)
+        moves = _row_project(existing) != project
         foreign = bool(principal_id and author and author != principal_id)
         if not moves and not foreign:
             return candidate
@@ -1419,6 +1418,8 @@ async def add(
         raise
     except EntityExistsError as e:
         return _failed("name_taken", f"Failed: {e}")
+    except EntityNotFoundError as e:
+        return _failed("not_found", str(e))
     except (WriteRefusedError, ModelValidationError) as e:
         return _failed("refused", f"Failed: {e}")
     except Exception as e:

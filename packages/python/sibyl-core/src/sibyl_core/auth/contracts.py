@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -30,12 +29,6 @@ class GitHubUserIdentity(BaseModel):
     avatar_url: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class PasswordChange:
-    current_password: str | None
-    new_password: str
-
-
 @runtime_checkable
 class UserRepository(Protocol):
     async def get_by_id(self, user_id: UUID) -> AuthUser | None: ...
@@ -55,17 +48,6 @@ class UserRepository(Protocol):
     ) -> AuthUser: ...
 
     async def authenticate_local(self, *, email: str, password: str) -> AuthUser | None: ...
-
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser: ...
-
-    async def change_password(self, user: AuthUser, change: PasswordChange) -> AuthUser: ...
 
 
 @runtime_checkable
@@ -177,7 +159,5 @@ class SessionRepository(Protocol):
     async def revoke_session(self, session_id: UUID, user_id: UUID) -> bool: ...
 
     async def revoke_all_sessions(
-        self, user_id: UUID, *, exclude_token_hash: str | None = None
+        self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int: ...
-
-    async def cleanup_expired(self, *, older_than_days: int = 30) -> int: ...

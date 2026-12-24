@@ -1680,7 +1680,7 @@ async def test_inspect_memory_source_redacts_project_content_without_access() ->
     assert response.policy_reason == "unverified_membership"
     assert response.visibility["content_visible"] is False
     assert response.available_actions[1]["available"] is False
-    assert response.metadata == {"domain": "sibyl"}
+    assert response.metadata == {}
     assert response.lifecycle == {}
     assert response.reflection_findings == []
     assert response.claim_records == []
@@ -1697,20 +1697,47 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
         id="memory-1",
         organization_id=str(org.id),
         principal_id="other-user",
+        source_id="reflection:Salary talks",
+        title="Salary talks",
         raw_content="Another user's private note.",
+        tags=["salary"],
         metadata={
-            "domain": "sibyl",
+            "domain": "salary",
+            "agent_memory": {"agent": "claude", "file": "salary.md", "memory_name": "salary"},
+            "attachments": [{"filename": "salary.xlsx"}],
+            "basis": "salary",
+            "correction_history": [{"action": "mark_stale", "reason": "salary changed"}],
+            "extraction_version": "salary-mail-1",
+            "lifecycle_reason": "salary changed",
+            "lifecycle_state": "active",
             "memory_lifecycle": {"state": "active"},
+            "participants": ["salary-team@example.test"],
+            "projected_capture_id": "capture-1",
             "reflection_findings": [{"kind": "correction"}],
             "claim_records": [{"content": "Another user's private note."}],
+            "source_record_metadata": {"subject": "Salary talks"},
         },
+        provenance={"source_uri": "file:///mail/salary.mbox"},
     )
+    event = {
+        "uuid": "audit-1",
+        "organization_id": str(org.id),
+        "user_id": "other-user",
+        "action": "memory.correction.mark_stale",
+        "details": {
+            "source_ids": ["memory-1", "reflection:Salary talks", "reflection:Other salary"],
+            "policy_allowed": True,
+            "policy_reason": "salary changed",
+            "details": {"metadata": {"note": "salary"}},
+        },
+        "created_at": datetime(2026, 5, 13, 12, 0, 0, tzinfo=UTC),
+    }
 
     with (
         patch("sibyl.api.routes.memory_auth.get_raw_memory", AsyncMock(return_value=memory)),
         patch(
             "sibyl.api.routes.memory_serialization.list_memory_audit_events",
-            AsyncMock(return_value=[]),
+            AsyncMock(return_value=[event]),
         ),
         patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()) as audit,
     ):
@@ -1725,7 +1752,13 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
     assert response.content_redacted is True
     assert response.policy_allowed is False
     assert response.policy_reason == "principal_mismatch"
-    assert response.metadata == {"domain": "sibyl"}
+    assert response.metadata == {"lifecycle_state": "active", "projected_capture_id": "capture-1"}
+    assert (response.source_id, response.title, response.tags) == ("memory-1", "", [])
+    assert [entry["action"] for entry in response.correction_history] == [
+        "memory.correction.mark_stale"
+    ]
+    assert response.recent_audit_events[0].source_ids == ["memory-1"]
+    assert "salary" not in response.model_dump_json().lower()
     assert response.lifecycle == {}
     assert response.reflection_findings == []
     assert response.claim_records == []
@@ -1872,12 +1905,14 @@ async def test_blame_memory_source_hides_revision_bodies_after_redaction() -> No
         id="memory-1",
         organization_id=str(org.id),
         source_id="source-1",
+        title="Sensitive title",
+        tags=["sensitive-tag"],
         metadata={
             "memory_lifecycle": {
                 "state": "active",
                 "source_id": "memory-1",
                 "action": "redact",
-                "reason": "Sensitive",
+                "reason": "Sensitive reason",
                 "flags": ["redacted"],
             },
             "content_revisions": [{"revision": 1, "content": "Sensitive prior body"}],
@@ -1906,7 +1941,8 @@ async def test_blame_memory_source_hides_revision_bodies_after_redaction() -> No
     assert response.source.content_redacted is True
     assert response.source.raw_content is None
     assert response.content_revisions == []
-    assert "content_revisions" not in response.source.metadata
+    assert (response.source.title, response.source.tags) == ("", [])
+    assert "sensitive" not in response.model_dump_json().lower()
 
 
 @pytest.fixture
@@ -1932,7 +1968,7 @@ async def test_preview_memory_correction_audits_lifecycle_action(correction_memb
         allowed=True,
         source_id="memory-1",
         action="hide",
-        reason="hide_preview_allowed",
+        reason="outdated",
         target_lifecycle_state="active",
         target_lifecycle_flags=["hidden"],
         affected_source_ids=["memory-1"],
@@ -1981,6 +2017,7 @@ async def test_preview_memory_correction_audits_lifecycle_action(correction_memb
     )
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.correction.hide.preview"
+    assert "outdated" not in str(audit.await_args.kwargs)
     assert audit.await_args.kwargs["source_ids"] == ["memory-1"]
 
 
@@ -2016,7 +2053,7 @@ async def test_apply_memory_correction_returns_updated_review_state(correction_m
         allowed=True,
         source_id="memory-1",
         action="hide",
-        reason="hidden",
+        reason="outdated",
         target_lifecycle_state="active",
         target_lifecycle_flags=["hidden"],
         affected_source_ids=["memory-1"],
@@ -2076,6 +2113,7 @@ async def test_apply_memory_correction_returns_updated_review_state(correction_m
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.correction.hide"
     assert audit.await_args.kwargs["policy_allowed"] is True
+    assert "outdated" not in str(audit.await_args.kwargs)
 
 
 @pytest.mark.asyncio

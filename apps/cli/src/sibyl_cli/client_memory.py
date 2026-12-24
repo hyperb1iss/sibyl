@@ -4,6 +4,14 @@ from typing import Any
 from urllib.parse import quote
 
 
+def correction_partially_applied(result: dict[str, Any]) -> bool:
+    """Whether a correction changed the memory but may have left entries made from it readable."""
+    impact = result.get("recall_impact")
+    return isinstance(impact, dict) and (
+        impact.get("partially_applied") is True or impact.get("propagation_complete") is False
+    )
+
+
 class ClientMemoryMixin:
     """Memory, reflection, sharing, and synthesis client operations."""
 

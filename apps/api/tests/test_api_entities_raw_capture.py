@@ -65,8 +65,7 @@ async def test_quick_capture_creates_raw_archive_record(
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context()
 
     entity = EntityCreate(
         name="Quick memory",
@@ -752,9 +751,12 @@ def test_a_deleted_or_redacted_capture_keeps_its_words_back(correction: dict[str
         title="Secret title",
         raw_content="Secret text",
         entity_type="raw_memory",
+        tags=["Secret tag"],
         metadata={
             "capture_surface": "cli",
+            "agent_memory": {"agent": "claude", "file": "Secret.md"},
             "content_revisions": [{"content": "Secret draft"}],
+            "source_record_metadata": {"subject": "Secret subject"},
             **correction,
         },
     )

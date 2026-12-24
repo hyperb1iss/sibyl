@@ -90,7 +90,10 @@ def test_source_clock_visibility_inspect_and_blame(clock_metadata: dict, allowed
         ),
         audit_events=[],
     )
-    _assert_public(response.metadata, clock_metadata)
+    if allowed:
+        _assert_public(response.metadata, clock_metadata)
+    else:
+        assert response.metadata == {}
     assert response.content_redacted is not allowed
     assert response.revision == 9
     assert "foreign-root" not in str(response.lifecycle)

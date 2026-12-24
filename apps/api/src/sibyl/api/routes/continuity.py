@@ -105,9 +105,8 @@ async def _authorize(ctx: AuthContext, reference: str, *, write: bool = False) -
     if not ctx.user_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
     project_id = await resolve_graph_project_id(ctx, reference)
-    allowed = ctx.api_key_project_ids
-    if not project_id or (allowed is not None and project_id not in allowed):
-        raise HTTPException(status_code=403, detail="api_key_project_denied")
+    if not project_id:
+        raise HTTPException(status_code=403, detail="project_scope_denied")
     if ctx.api_key_memory_space_ids is not None:
         raise HTTPException(status_code=403, detail="memory_space_key_denied")
     await verify_entity_project_access(

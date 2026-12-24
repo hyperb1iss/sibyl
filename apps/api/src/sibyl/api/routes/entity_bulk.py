@@ -13,6 +13,7 @@ from sibyl.api.routes import (
     entity_policy as policy,
     entity_serialization as serialization,
 )
+from sibyl.api.routes.tasks import address_task_note
 from sibyl.api.schemas import (
     EntityBackgroundJobsRequeueRequest,
     EntityBackgroundJobsRequeueResponse,
@@ -31,7 +32,7 @@ from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
-from sibyl_core.errors import EntityExistsError
+from sibyl_core.errors import EntityExistsError, EntityNotFoundError
 from sibyl_core.models.entities import Entity, EntityType, Relationship
 from sibyl_core.projection import (
     MANIFEST_STATE_COMPLETE,
@@ -184,6 +185,13 @@ async def create_entities_bulk(
     content_session: Any = Depends(get_content_read_session_dependency),
 ) -> EntityBulkCreateResponse:
     group_id = str(org.id)
+    batch = batch.model_copy(
+        update={
+            "entities": [
+                await address_task_note(entity, org=org, ctx=ctx) for entity in batch.entities
+            ]
+        }
+    )
     runtime = await policy.get_entity_graph_runtime(group_id)
     # One snapshot of what this caller may read, taken before anything is
     # written and reused for every entry. Resolving per entry let a membership
@@ -233,10 +241,14 @@ async def create_entities_bulk(
                 details={"field": "name", "entity_type": requested.entity_type.value},
             ) from exc
         entities.append(built.model_copy(update={"id": entity_id}))
-    created_ids = await runtime.entity_manager.create_direct_bulk(
-        entities,
-        generate_embeddings=not batch.defer_embeddings,
-    )
+    try:
+        created_ids = await runtime.entity_manager.create_direct_bulk(
+            entities,
+            generate_embeddings=not batch.defer_embeddings,
+        )
+    except EntityNotFoundError as exc:
+        # A note's task can go after the check above.
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     persisted_entities = [
         entity.model_copy(update={"id": created_id})
         for entity, created_id in zip(entities, created_ids, strict=True)

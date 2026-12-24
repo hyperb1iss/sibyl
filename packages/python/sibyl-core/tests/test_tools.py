@@ -3888,6 +3888,7 @@ class TestAddTool:
 
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
+        mock_entity_manager.get = AsyncMock(return_value=None)
         mock_entity_manager.load_projection_source = AsyncMock(return_value=None)
         mock_entity_manager.create_direct = AsyncMock(return_value="episode_123")
         mock_entity_manager.create = AsyncMock(return_value="episode_123")

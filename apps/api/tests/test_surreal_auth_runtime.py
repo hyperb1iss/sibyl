@@ -1564,7 +1564,8 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     client = _RecordingAuthClient(revoked)
     repo = surreal_auth_runtime.SurrealSessionRepository(client)
 
-    count = await repo.revoke_all_sessions(user_id, exclude_token_hash="keep-this-session")
+    kept = uuid4()
+    count = await repo.revoke_all_sessions(user_id, exclude_session_id=kept)
 
     assert count == 2
     assert len(client.calls) == 1
@@ -1573,22 +1574,7 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     assert "SELECT * FROM user_sessions" not in query
     assert "UPSERT user_sessions" not in query
     assert params["user_id"] == str(user_id)
-    assert params["exclude_token_hash"] == "keep-this-session"
-
-
-@pytest.mark.asyncio
-async def test_cleanup_expired_sessions_uses_batch_delete() -> None:
-    deleted = [{"uuid": str(uuid4())}, {"uuid": str(uuid4())}]
-    client = _RecordingAuthClient(deleted)
-    repo = surreal_auth_runtime.SurrealSessionRepository(client)
-
-    count = await repo.cleanup_expired(older_than_days=30)
-
-    assert count == 2
-    assert len(client.calls) == 1
-    query, params = client.calls[0]
-    assert query == "DELETE FROM user_sessions WHERE expires_at < $cutoff;"
-    assert "cutoff" in params
+    assert params["exclude_session_id"] == str(kept)
 
 
 @pytest.mark.asyncio
@@ -1605,14 +1591,13 @@ async def test_update_auth_user_changes_password_without_repository_reload(
         "password_hash": password_state.hash_hex,
         "password_iterations": password_state.iterations,
     }
-    client = _SequenceAuthClient([{"user": user_record, "email_owner": None}])
+    client = _SequenceAuthClient([[user_record], []])
     written_record: dict[str, object] = {}
 
     async def replace_record(_self, table, *, uuid, record):
         written_record.update(record)
         return record
 
-    select_one = AsyncMock(side_effect=AssertionError("unexpected user select"))
     audit = AsyncMock()
 
     monkeypatch.setattr(
@@ -1625,7 +1610,6 @@ async def test_update_auth_user_changes_password_without_repository_reload(
         "from_client",
         lambda client: (_ for _ in ()).throw(AssertionError("unexpected user repository")),
     )
-    monkeypatch.setattr(surreal_auth_runtime._SurrealRepository, "select_one", select_one)
     monkeypatch.setattr(
         surreal_auth_runtime._SurrealRepository,
         "replace_record",
@@ -1635,7 +1619,6 @@ async def test_update_auth_user_changes_password_without_repository_reload(
 
     updated = await surreal_auth_runtime.update_auth_user(
         user_id=user_id,
-        email=None,
         name=None,
         avatar_url=None,
         current_password="old-password",
@@ -1645,13 +1628,10 @@ async def test_update_auth_user_changes_password_without_repository_reload(
     )
 
     assert updated.id == user_id
-    assert len(client.calls) == 1
+    assert len(client.calls) == 2
     query, params = client.calls[0]
-    assert "RETURN" in query
     assert "FROM users" in query
-    assert "email_owner: NONE" in query
     assert params == {"user_id": str(user_id)}
-    select_one.assert_not_awaited()
     assert written_record["password_hash"] != password_state.hash_hex
     assert written_record["password_salt"] != password_state.salt_hex
     assert verify_password(
@@ -1683,7 +1663,7 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
         "password_hash": password_state.hash_hex,
         "password_iterations": password_state.iterations,
     }
-    client = _SequenceAuthClient([{"user": user_record, "email_owner": None}])
+    client = _SequenceAuthClient([[user_record]])
     replace_record = AsyncMock(side_effect=AssertionError("unexpected user write"))
     audit = AsyncMock(side_effect=AssertionError("unexpected audit log"))
 
@@ -1696,11 +1676,6 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
         surreal_auth_runtime.SurrealUserRepository,
         "from_client",
         lambda client: (_ for _ in ()).throw(AssertionError("unexpected user repository")),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "select_one",
-        AsyncMock(side_effect=AssertionError("unexpected user select")),
     )
     monkeypatch.setattr(
         surreal_auth_runtime._SurrealRepository,
@@ -1712,7 +1687,6 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
     with pytest.raises(HTTPException) as exc_info:
         await surreal_auth_runtime.update_auth_user(
             user_id=user_id,
-            email=None,
             name=None,
             avatar_url=None,
             current_password="wrong-password",
@@ -1724,72 +1698,6 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "Invalid current password"
     assert len(client.calls) == 1
-    replace_record.assert_not_awaited()
-    audit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_patch_auth_user_batches_user_and_email_lookup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    user_id = uuid4()
-    owner_id = uuid4()
-    client = _SequenceAuthClient(
-        [
-            {
-                "user": {
-                    "uuid": str(user_id),
-                    "email": "bliss@example.com",
-                    "name": "Bliss",
-                },
-                "email_owner": {
-                    "uuid": str(owner_id),
-                    "email": "taken@example.com",
-                },
-            }
-        ]
-    )
-    replace_record = AsyncMock(side_effect=AssertionError("unexpected user write"))
-    audit = AsyncMock(side_effect=AssertionError("unexpected audit log"))
-
-    monkeypatch.setattr(
-        surreal_auth_runtime,
-        "_auth_client_scope",
-        lambda: _StaticAuthClientScope(client),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime.SurrealUserRepository,
-        "from_client",
-        lambda client: (_ for _ in ()).throw(AssertionError("unexpected user repository")),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "select_one",
-        AsyncMock(side_effect=AssertionError("unexpected user select")),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "replace_record",
-        replace_record,
-    )
-    monkeypatch.setattr(surreal_auth_runtime, "_log_audit_event", audit)
-
-    with pytest.raises(HTTPException) as exc_info:
-        await surreal_auth_runtime.patch_auth_user(
-            user_id=user_id,
-            updates={"email": "Taken@Example.com"},
-            organization_id=None,
-            request=None,
-        )
-
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Email is already in use"
-    assert len(client.calls) == 1
-    query, params = client.calls[0]
-    assert "RETURN" in query
-    assert "FROM users" in query
-    assert "email_owner" in query
-    assert params == {"user_id": str(user_id), "email": "taken@example.com"}
     replace_record.assert_not_awaited()
     audit.assert_not_awaited()
 
@@ -1809,9 +1717,7 @@ async def test_patch_auth_user_returns_full_profile_when_write_returns_id_only(
         "email_verified_at": None,
         "created_at": created_at,
     }
-    client = _SequenceAuthClient(
-        [{"user": user_record, "email_owner": None}, [{"id": f"users:{user_id.hex}"}]]
-    )
+    client = _SequenceAuthClient([[user_record], [{"id": f"users:{user_id.hex}"}]])
     audit = AsyncMock()
 
     monkeypatch.setattr(
@@ -2027,6 +1933,7 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         [
             {"token": token_record, "user": user_record},
             {**user_record, "password_hash": "new-hash"},
+            [],
             {**token_record, "used_at": now},
         ]
     )
@@ -2046,7 +1953,7 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
 
     await surreal_auth_runtime.confirm_password_reset("reset-token", "new-password")
 
-    assert len(client.calls) == 3
+    assert len(client.calls) == 4
     read_query, read_params = client.calls[0]
     assert "RETURN" in read_query
     assert "FROM password_reset_tokens" in read_query
@@ -2061,7 +1968,8 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         hash_hex=str(reset_user["password_hash"]),
         iterations=int(reset_user["password_iterations"]),
     )
-    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[2][0]
+    assert "UPDATE user_sessions SET revoked_at" in client.calls[2][0]
+    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[3][0]
     login_history.assert_awaited_once()
 
 
@@ -2497,6 +2405,7 @@ async def test_verify_entity_project_access_batches_project_grants(
         organization=SimpleNamespace(id=org_id),
         user=SimpleNamespace(id=user_id),
         org_role="member",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(
@@ -2534,6 +2443,7 @@ async def test_verify_entity_project_access_admin_skips_project_lookup(
         organization=SimpleNamespace(id=uuid4()),
         user=SimpleNamespace(id=uuid4()),
         org_role="admin",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(
@@ -2568,6 +2478,7 @@ async def test_verify_entity_project_access_can_require_existing_project(
         organization=SimpleNamespace(id=org_id),
         user=SimpleNamespace(id=user_id),
         org_role="member",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(

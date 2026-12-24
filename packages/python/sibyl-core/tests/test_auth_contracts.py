@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -16,10 +18,10 @@ from sibyl_core.auth import (
     OrganizationMembershipRepository,
     OrganizationRepository,
     OrganizationRole,
-    PasswordChange,
     SessionRepository,
     UserRepository,
 )
+from sibyl_core.auth.context import MemoryPolicyContext
 from sibyl_core.auth.memory_policy import (
     authorize_memory_read,
     authorize_memory_share,
@@ -67,26 +69,6 @@ class FakeUserRepository:
     async def authenticate_local(self, *, email: str, password: str) -> AuthUser | None:
         del password
         return self.user if self.user.email == email else None
-
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser:
-        if email is not None:
-            user.email = email
-        if name is not None:
-            user.name = name
-        if avatar_url is not None:
-            user.avatar_url = avatar_url
-        return user
-
-    async def change_password(self, user: AuthUser, change: PasswordChange) -> AuthUser:
-        del change
-        return user
 
 
 class FakeOrganizationRepository:
@@ -269,13 +251,9 @@ class FakeSessionRepository:
     async def revoke_session(self, session_id, user_id) -> bool:
         return self.session.id == session_id and self.session.user_id == user_id
 
-    async def revoke_all_sessions(self, user_id, *, exclude_token_hash: str | None = None) -> int:
-        del exclude_token_hash
+    async def revoke_all_sessions(self, user_id, *, exclude_session_id=None) -> int:
+        del exclude_session_id
         return 1 if self.session.user_id == user_id else 0
-
-    async def cleanup_expired(self, *, older_than_days: int = 30) -> int:
-        del older_than_days
-        return 0
 
 
 def test_auth_context_coerces_legacy_objects() -> None:
@@ -336,6 +314,30 @@ def test_auth_context_builds_memory_policy_context() -> None:
     assert policy_context.memory_space == "project"
     assert policy_context.scope_key == "project_123"
     assert policy_context.source_surface == "rest_recall"
+
+
+def test_a_queued_job_gets_back_the_whole_policy_context() -> None:
+    context = MemoryPolicyContext(
+        actor_user_id="user-1",
+        organization_id="org-1",
+        organization_role=OrganizationRole.MEMBER,
+        is_global_admin=True,
+        accessible_projects=frozenset({"project-2", "project-1"}),
+        accessible_teams=frozenset({"team-1"}),
+        accessible_delegations=frozenset({"delegation-1"}),
+        delegated_authority="sponsor-1",
+        agent_id="agent-1",
+        project_id="project-1",
+        memory_space="project",
+        scope_key="project-1",
+        source_surface="source_import",
+    )
+    empty = MemoryPolicyContext(actor_user_id=None)
+    assert all(getattr(context, f.name) != getattr(empty, f.name) for f in fields(context))
+
+    for carried in (context, empty):
+        payload = json.loads(json.dumps(carried.to_payload()))
+        assert MemoryPolicyContext.from_payload(payload) == carried
 
 
 def test_memory_policy_allows_verified_team_scope() -> None:

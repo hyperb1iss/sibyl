@@ -38,6 +38,7 @@ from typing import Any, Literal
 import yaml
 
 from sibyl_cli.client import SibylClientError
+from sibyl_cli.client_memory import correction_partially_applied
 
 CLAUDE_CODE = "claude-code"
 CODEX = "codex"
@@ -672,6 +673,12 @@ async def _correct(client: Any, copy: StoredCopy, action: str, **kwargs: Any) ->
     )
     if not receipt["applied"]:
         msg = f"{action} on {copy.source_id} was not applied: {receipt.get('reason')}"
+        raise ValueError(msg)
+    if correction_partially_applied(receipt):
+        msg = (
+            f"{action} on {copy.source_id} was only partly applied: "
+            "entries made from it may still be readable"
+        )
         raise ValueError(msg)
     return replace(copy, revision=receipt["mutation_receipt"]["revision"])
 

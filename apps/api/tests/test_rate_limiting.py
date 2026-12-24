@@ -8,120 +8,116 @@ import asyncio
 import os
 import socket
 import time
+from collections.abc import Iterator
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 from limits import parse
 from limits.storage import storage_from_string
 from limits.strategies import FixedWindowRateLimiter
+from pydantic import SecretStr
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from sibyl import config as config_module
+from sibyl.api.app import create_api_app
 from sibyl.api.rate_limit import (
-    RATE_LIMITS,
     REDIS_STORAGE_SOCKET_TIMEOUT_SECONDS,
     build_limiter,
-    get_rate_limit,
     limiter,
     storage_options,
 )
+from sibyl.api.routes import auth as auth_routes, users as user_routes
+from sibyl.auth.context import AuthContext
+from sibyl.auth.dependencies import get_auth_context
 from sibyl.config import Settings
+from sibyl_core.auth import AuthUser
+
+_LOGIN_LIMIT = "5/minute"
 
 
-class TestRateLimitConfiguration:
-    """Tests for rate limit configuration."""
-
-    def test_rate_limits_defined(self) -> None:
-        """All rate limit types should be defined."""
-        assert "auth" in RATE_LIMITS
-        assert "device_poll" in RATE_LIMITS
-        assert "api" in RATE_LIMITS
-        assert "search" in RATE_LIMITS
-        assert "admin" in RATE_LIMITS
-        assert "crawl" in RATE_LIMITS
-
-    def test_auth_limits_are_strict(self) -> None:
-        """Auth endpoints should have strict limits."""
-        auth_limit = RATE_LIMITS["auth"]
-        # Auth should be limited to prevent brute force
-        assert auth_limit in {"5/minute", "10/minute"}
-
-    def test_api_limits_are_reasonable(self) -> None:
-        """API endpoints should have reasonable limits."""
-        api_limit = RATE_LIMITS["api"]
-        # Should allow ~100 requests per minute for normal use
-        assert api_limit == "100/minute"
-
-    def test_get_rate_limit_returns_correct_limit(self) -> None:
-        """get_rate_limit should return correct limit for known types."""
-        assert get_rate_limit("auth") == RATE_LIMITS["auth"]
-        assert get_rate_limit("api") == RATE_LIMITS["api"]
-
-    def test_get_rate_limit_defaults_to_api(self) -> None:
-        """Unknown types should default to API limit."""
-        assert get_rate_limit("unknown") == RATE_LIMITS["api"]
-
-    def test_limiter_configured(self) -> None:
-        """Limiter should be properly configured."""
-        assert limiter is not None
-        # Key function should be set
-        assert limiter._key_func is not None
+# Every route a visitor can use to sign in, or to try a password or a code.
+_SIGN_IN_ROUTES = [
+    ("POST", "/auth/local/login", 5),
+    ("POST", "/auth/local/signup", 10),
+    ("POST", "/auth/device", 10),
+    ("POST", "/auth/device/token", 60),
+    ("GET", "/auth/device/verify", 30),
+    ("POST", "/auth/device/verify", 10),
+    ("POST", "/users/password/reset", 5),
+    ("POST", "/users/password/reset/confirm", 10),
+]
 
 
-class TestRateLimitKeyExtraction:
-    """Tests for rate limit key extraction."""
+@pytest.fixture
+def api(monkeypatch: pytest.MonkeyPatch) -> Iterator[FastAPI]:
+    """The real app, with any bearer token accepted as the user it names.
 
-    def test_key_uses_user_id_when_authenticated(self) -> None:
-        """Authenticated requests should use user ID as key."""
-        from unittest.mock import MagicMock
-
-        from sibyl.api.rate_limit import _get_key
-
-        request = MagicMock()
-        request.state.jwt_claims = {"sub": "user-123"}
-
-        key = _get_key(request)
-        assert key == "user:user-123"
-
-    def test_key_uses_ip_when_anonymous(self) -> None:
-        """Anonymous requests should use IP as key."""
-        from unittest.mock import MagicMock
-
-        from sibyl.api.rate_limit import _get_key
-
-        request = MagicMock()
-        request.state.jwt_claims = None
-        request.client.host = "192.168.1.1"
-        # Ensure headers are accessible for slowapi
-        request.headers = {}
-        request.scope = {"type": "http"}
-
-        key = _get_key(request)
-        # Should fall back to IP
-        assert key == "192.168.1.1"
+    A blank JWT secret stops the sign-in handlers before the database, and
+    the limiter has counted the request by then.
+    """
+    monkeypatch.setattr(config_module.settings, "jwt_secret", SecretStr(""))
+    monkeypatch.setattr("sibyl.auth.middleware.verify_access_token", lambda token: {"sub": token})
+    for name in ("request_password_reset_token", "confirm_password_reset_token"):
+        monkeypatch.setattr(user_routes, name, AsyncMock())
+    limiter.reset()
+    yield create_api_app()
+    limiter.reset()
 
 
-class TestRateLimitValues:
-    """Tests for rate limit value formats."""
+def _from(app: FastAPI, address: str) -> TestClient:
+    return TestClient(app, client=(address, 40000), raise_server_exceptions=False)
 
-    def test_all_limits_have_valid_format(self) -> None:
-        """All rate limits should be in valid format (N/unit)."""
-        import re
 
-        pattern = re.compile(r"^\d+/(second|minute|hour|day)$")
-        for limit_type, limit_value in RATE_LIMITS.items():
-            assert pattern.match(limit_value), f"Invalid format for {limit_type}: {limit_value}"
+class TestWhatALimitCounts:
+    @pytest.mark.parametrize(("method", "path", "limit"), _SIGN_IN_ROUTES)
+    def test_a_sign_in_route_counts_the_address_whatever_token_comes_with_it(
+        self, api: FastAPI, method: str, path: str, limit: int
+    ) -> None:
+        body = {"email": "a@example.com", "token": "reset-token", "new_password": "long-enough-1"}
 
-    def test_auth_stricter_than_api(self) -> None:
-        """Auth limits should be stricter than API limits."""
-        # Parse the numbers from the limits
-        auth_num = int(RATE_LIMITS["auth"].split("/")[0])
-        api_num = int(RATE_LIMITS["api"].split("/")[0])
+        def attempt(client: TestClient, user: str) -> int:
+            headers = {"Authorization": f"Bearer {user}"}
+            payload = None if method == "GET" else body
+            return client.request(method, path, json=payload, headers=headers).status_code
 
-        # Auth should allow fewer requests
-        assert auth_num < api_num
+        guesser = _from(api, "198.51.100.10")
+        statuses = [attempt(guesser, f"account-{index}") for index in range(limit)]
+        assert 429 not in statuses, statuses
+        assert attempt(guesser, "one-more-account") == 429
+        assert attempt(_from(api, "198.51.100.20"), "one-more-account") != 429
+
+    @pytest.mark.parametrize(
+        ("method", "path"), [("POST", "/users/me/password"), ("PATCH", "/auth/me")]
+    )
+    def test_a_password_change_counts_the_account_wherever_it_comes_from(
+        self, api: FastAPI, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+    ) -> None:
+        context = AuthContext(
+            user=AuthUser(id=uuid4(), email="a@example.com"),
+            organization=None,
+            org_role=None,
+            scopes=frozenset(),
+        )
+        api.dependency_overrides[get_auth_context] = lambda: context
+        refused = AsyncMock(side_effect=HTTPException(status_code=401))
+        monkeypatch.setattr(user_routes, "update_auth_user", refused)
+        monkeypatch.setattr(auth_routes, "update_auth_user", refused)
+        body = {"current_password": "a guess", "new_password": "long-enough-1"}
+
+        def attempt(address: str, account: str) -> int:
+            headers = {"Authorization": f"Bearer {account}"}
+            client = _from(api, address)
+            return client.request(method, path, json=body, headers=headers).status_code
+
+        statuses = [attempt(f"198.51.100.{index + 1}", "account") for index in range(10)]
+        assert statuses == [401] * 10
+        assert attempt("198.51.100.99", "account") == 429
+        assert attempt("198.51.100.99", "someone-else") == 401
 
 
 def _live_redis() -> tuple[str, int]:
@@ -134,7 +130,7 @@ def _live_redis() -> tuple[str, int]:
 
 def _admitted(storage_uri: str, *, replicas: int, requests_per_replica: int, key: str) -> int:
     """Requests the replicas admit together, each with its own limiter storage."""
-    limit = parse(RATE_LIMITS["auth"])
+    limit = parse(_LOGIN_LIMIT)
     limiters = [FixedWindowRateLimiter(storage_from_string(storage_uri)) for _ in range(replicas)]
     return sum(limiter.hit(limit, key) for limiter in limiters for _ in range(requests_per_replica))
 
@@ -177,7 +173,7 @@ async def _limited_logins(storage_uri: str, *, attempts: int) -> tuple[list[int]
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
 
     @app.post("/login")
-    @limiter.limit(RATE_LIMITS["auth"])
+    @limiter.limit(_LOGIN_LIMIT)
     async def login(request: Request) -> dict[str, bool]:
         return {"ok": True}
 
@@ -204,6 +200,16 @@ async def _limited_logins(storage_uri: str, *, attempts: int) -> tuple[list[int]
     finally:
         beat.cancel()
     return statuses, longest_stall
+
+
+async def test_switching_the_limits_off_admits_every_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sibyl.api.rate_limit.settings.rate_limit_enabled", False)
+
+    statuses, _ = await _limited_logins("memory://", attempts=7)
+
+    assert statuses == [200] * 7
 
 
 class TestRateLimitsWhenRedisFails:

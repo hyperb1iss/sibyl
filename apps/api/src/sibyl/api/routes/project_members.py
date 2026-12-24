@@ -12,6 +12,7 @@ from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import (
     require_api_key_project_memory_grant,
     require_api_key_project_scope,
+    require_readable_project,
 )
 from sibyl.auth.dependencies import get_current_org_role, get_current_organization, get_current_user
 from sibyl.persistence import organization_runtime
@@ -55,7 +56,7 @@ def _can_manage_members(
     return organization_runtime.can_manage_project_members(role, project, user)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(require_readable_project)])
 async def list_members(
     project_id: str,
     user: AuthUser = Depends(get_current_user),

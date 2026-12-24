@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from surrealdb.errors import SurrealError
 
 from sibyl import config as config_module
-from sibyl.api.rate_limit import limiter
+from sibyl.api.rate_limit import limiter, signed_in_account
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     bot_forbidden,
@@ -39,7 +39,14 @@ from sibyl.auth.oidc import (
     oidc_callback_claims,
     oidc_redirect_uri,
 )
-from sibyl.auth.pages import page_response, render_heading, render_outcome, render_page
+from sibyl.auth.pages import (
+    page_response,
+    posted_from_elsewhere,
+    posted_from_elsewhere_response,
+    render_heading,
+    render_outcome,
+    render_page,
+)
 from sibyl.auth.primitives import DeviceTokenError, normalize_user_code
 from sibyl.auth.silent_refresh import is_soft_refresh_error, silent_refresh_bounce
 from sibyl.persistence import organization_runtime
@@ -185,7 +192,6 @@ class ApiKeyCreateRequest(BaseModel):
 
 
 class MeUpdateRequest(BaseModel):
-    email: str | None = Field(default=None, max_length=255)
     name: str | None = Field(default=None, max_length=255)
     avatar_url: str | None = Field(default=None, max_length=2048)
     current_password: str | None = Field(default=None, min_length=1)
@@ -854,6 +860,7 @@ async def github_callback(request: Request) -> Response:
 
 
 @router.post("/local/signup", response_model=None)
+@limiter.limit("10/minute")
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
     await require_local_auth_allowed(request)
@@ -1226,6 +1233,8 @@ async def device_verify_get(request: Request) -> Response:
 @router.post("/device/verify", response_model=None)
 @limiter.limit("10/minute")  # Stricter limit on form submissions
 async def device_verify_post(request: Request) -> Response:
+    if posted_from_elsewhere(request):
+        return posted_from_elsewhere_response()
     _ = _require_jwt_secret()
     form = await request.form()
     action = str(form.get("action") or "").strip()
@@ -1314,7 +1323,7 @@ async def device_verify_post(request: Request) -> Response:
 
 
 @router.post("/refresh", response_model=None)
-@limiter.limit("30/minute")
+@limiter.limit("30/minute", key_func=signed_in_account)
 async def refresh_tokens(request: Request):
     """Exchange a refresh token for new access + refresh tokens (token rotation).
 
@@ -1603,9 +1612,8 @@ async def me(
     }
 
 
-# The account email changes without re-authentication and password resets go
-# to it, so a narrowed key that changed it could reset its way into a session.
 @router.patch("/me", dependencies=[Depends(require_unbound_credential("Changing your account"))])
+@limiter.limit("10/minute", key_func=signed_in_account)  # It checks the current password
 async def update_me(
     request: Request,
     body: MeUpdateRequest,
@@ -1613,7 +1621,6 @@ async def update_me(
 ):
     user = await update_auth_user(
         user_id=ctx.user.id,
-        email=body.email,
         name=body.name,
         avatar_url=body.avatar_url,
         current_password=body.current_password,

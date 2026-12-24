@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from sibyl.auth.context import AuthContext
+from sibyl.auth.dependencies import get_auth_context, get_current_org_role
 from sibyl_core.auth import OrganizationRole
 
 
@@ -159,6 +161,27 @@ class TestDocumentOrgVerification:
 
         assert exc_info.value.status_code == 404
         assert "Document not found" in str(exc_info.value.detail)
+
+    @pytest.mark.parametrize("role", list(OrganizationRole))
+    def test_a_viewer_reads_pages_but_does_not_change_them(self, role: OrganizationRole) -> None:
+        from sibyl.api.routes.rag import router
+
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_auth_context] = make_auth_context
+        app.dependency_overrides[get_current_org_role] = lambda: role
+        find_page = AsyncMock(return_value=None)
+        page = f"/rag/pages/{uuid4()}"
+        with (
+            patch("sibyl.api.routes.rag.get_crawled_document_for_org", find_page),
+            TestClient(app) as client,
+        ):
+            assert client.get(page).status_code == 404
+            changed = client.patch(page, json={"title": "Updated title"})
+
+        refused = role is OrganizationRole.VIEWER
+        assert changed.status_code == (403 if refused else 404)
+        assert find_page.await_count == (1 if refused else 2)
 
     @pytest.mark.asyncio
     async def test_get_related_entities_verifies_org_ownership(self) -> None:

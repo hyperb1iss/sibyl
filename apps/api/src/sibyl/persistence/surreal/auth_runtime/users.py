@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from sibyl import config as config_module
+from sibyl.auth.http import request_session_id
 from sibyl.auth.passwords import (
     PasswordError,
     hash_password,
@@ -25,18 +26,16 @@ from sibyl.persistence.surreal.auth import (
     SurrealUserRepository,
 )
 from sibyl.persistence.surreal.auth_runtime._common import (
-    QueryClient,
     SurrealRecord,
+    SurrealSessionRepository,
     UserDeletionRequestResult,
     _auth_client_scope,
     _auth_org_namespace,
     _auth_user_namespace,
     _coerce_int,
-    _coerce_optional_uuid,
     _ensure_personal_org_membership_record,
     _list_user_org_records,
     _log_audit_event,
-    _record_payload,
     _SurrealRepository,
     is_service_record,
 )
@@ -49,9 +48,10 @@ from sibyl.persistence.surreal.member_handles import (
     organization_handles,
 )
 from sibyl_core.backends.surreal.records import (
-    normalize_record as _normalize_record,
     utcnow as _utcnow,
 )
+
+_USER_BY_ID = "SELECT * FROM users WHERE uuid = $user_id LIMIT 1;"
 
 
 def _apply_password_change(
@@ -114,38 +114,6 @@ def _bot_credentials_refused() -> HTTPException:
             "remediation": "Bots authenticate only with API keys their sponsor issues.",
         },
     )
-
-
-async def _load_user_update_records(
-    client: QueryClient, *, user_id: UUID, email: str | None
-) -> tuple[SurrealRecord | None, SurrealRecord | None]:
-    if email is None:
-        payload = await client.execute_query(
-            """
-                RETURN {
-                    user: (SELECT * FROM users WHERE uuid = $user_id LIMIT 1)[0],
-                    email_owner: NONE,
-                };
-            """,
-            user_id=str(user_id),
-        )
-    else:
-        payload = await client.execute_query(
-            """
-                RETURN {
-                    user: (SELECT * FROM users WHERE uuid = $user_id LIMIT 1)[0],
-                    email_owner: (
-                        SELECT * FROM users
-                        WHERE email = $email
-                        LIMIT 1
-                    )[0],
-                };
-            """,
-            user_id=str(user_id),
-            email=email,
-        )
-    payload = _record_payload(payload)
-    return _normalize_record(payload.get("user")), _normalize_record(payload.get("email_owner"))
 
 
 async def authenticate_local_user(*, email: str, password: str):
@@ -376,36 +344,28 @@ async def request_user_deletion(
 async def update_auth_user(
     *,
     user_id: UUID,
-    email: str | None,
     name: str | None,
     avatar_url: str | None,
     current_password: str | None,
     new_password: str | None,
     organization_id: UUID | None,
-    request,
+    request: Request | None,
 ):
+    """Write the given account fields.
+
+    The email is not one of them: password resets go to it, so a borrowed
+    session that could change it could keep the account. A new password ends every session but the one ``request`` came from:
+    whoever else knew the old one stays signed in otherwise.
+    """
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
-        normalized_email = email.strip().lower() if email is not None else None
-        user, email_owner = await _load_user_update_records(
-            client,
-            user_id=user_id,
-            email=normalized_email,
-        )
+        user = await repo.select_one(_USER_BY_ID, user_id=str(user_id))
         if user is None:
             raise HTTPException(status_code=404, detail="User not found")
-        if is_service_record(user) and (email is not None or new_password is not None):
+        if is_service_record(user) and new_password is not None:
             raise _bot_credentials_refused()
         changes: list[str] = []
         updated = dict(user)
-        if email is not None:
-            if (
-                email_owner is not None
-                and _coerce_optional_uuid(email_owner.get("uuid")) != user_id
-            ):
-                raise HTTPException(status_code=400, detail="Email is already in use")
-            updated["email"] = normalized_email
-            changes.append("email")
         if name is not None:
             normalized_name = name.strip()
             if not normalized_name:
@@ -436,6 +396,9 @@ async def update_auth_user(
                 details={"fields": [change for change in changes if change != "password"]},
             )
         if "password" in changes:
+            await SurrealSessionRepository.from_client(client).revoke_all_sessions(
+                user_id, exclude_session_id=request_session_id(request) if request else None
+            )
             await _log_audit_event(
                 client,
                 action="user.change_password",
@@ -491,34 +454,13 @@ async def patch_auth_user(
         if not updates:
             raise HTTPException(status_code=400, detail="No fields to update")
 
-        normalized_email: str | None = None
-        if "email" in updates:
-            email = updates["email"]
-            normalized_email = str(email).strip().lower() if email is not None else ""
-            if not normalized_email:
-                raise HTTPException(status_code=400, detail="Email is required")
-
-        user, email_owner = await _load_user_update_records(
-            client,
-            user_id=user_id,
-            email=normalized_email,
-        )
+        user = await repo.select_one(_USER_BY_ID, user_id=str(user_id))
         if user is None:
             raise HTTPException(status_code=404, detail="User not found")
-        if is_service_record(user) and "email" in updates:
-            raise _bot_credentials_refused()
 
         updated = dict(user)
         changes: list[str] = []
 
-        if "email" in updates:
-            if (
-                email_owner is not None
-                and _coerce_optional_uuid(email_owner.get("uuid")) != user_id
-            ):
-                raise HTTPException(status_code=400, detail="Email is already in use")
-            updated["email"] = normalized_email
-            changes.append("email")
         if "name" in updates:
             name = str(updates["name"] or "").strip()
             if not name:

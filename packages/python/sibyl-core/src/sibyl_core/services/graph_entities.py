@@ -37,6 +37,7 @@ from sibyl_core.services.graph_entity_store import (
 )
 from sibyl_core.services.graph_entity_work_items import _EntityWorkItemManager
 from sibyl_core.services.graph_records import _entity_from_row, entity_from_surreal_row
+from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 
 if TYPE_CHECKING:
     from sibyl_core.models.experience import OperationalExperienceProjection
@@ -484,8 +485,9 @@ class EntityManager(_EntityWorkItemManager):
             self._client,
             """
                 BEGIN TRANSACTION;
-                LET $embedding_input = (SELECT name, description, content,
-                    attributes.summary AS embedding_summary FROM entity
+                LET $before = (SELECT name, description, content,
+                    attributes.summary AS embedding_summary,
+                    attributes.project_id ?? project_id AS project_id FROM entity
                     WHERE group_id = $group_id AND uuid = $uuid LIMIT 1)[0];
                 LET $updated = (
                     UPDATE entity MERGE $patch
@@ -519,15 +521,18 @@ class EntityManager(_EntityWorkItemManager):
                 -- The stamp stays: a stamp without a vector is what the
                 -- embedding sweep looks for.
                 UPDATE $updated SET name_embedding = NONE
-                WHERE name != $embedding_input.name
-                    OR description != $embedding_input.description
-                    OR content != $embedding_input.content
-                    OR attributes.summary != $embedding_input.embedding_summary
+                WHERE name != $before.name
+                    OR description != $before.description
+                    OR content != $before.content
+                    OR attributes.summary != $before.embedding_summary
                 RETURN NONE;
+                __NOTES_GO_ALONG__
                 SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
-            """.replace("__REVISION_GUARD__", revision_guard),
+            """.replace("__REVISION_GUARD__", revision_guard).replace(
+                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if "project_id" in patch else ""
+            ),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,

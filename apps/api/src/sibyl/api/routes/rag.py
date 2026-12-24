@@ -33,7 +33,11 @@ from sibyl.api.schemas import (
 )
 from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
-from sibyl.auth.dependencies import get_auth_context, require_org_role
+from sibyl.auth.dependencies import (
+    get_auth_context,
+    require_org_role,
+    require_unbound_credential,
+)
 from sibyl.auth.errors import NoOrgContextError
 from sibyl.crawler.embedder import embed_query_with_metadata, get_embedding_service
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
@@ -581,7 +585,15 @@ def _estimate_token_count(content: str) -> int:
 @router.patch(
     "/pages/{document_id}",
     response_model=FullPageResponse,
-    dependencies=[Depends(readable_body)],
+    dependencies=[
+        Depends(
+            require_org_role(
+                OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER
+            )
+        ),
+        Depends(require_unbound_credential("Changing documentation sources")),
+        Depends(readable_body),
+    ],
 )
 async def update_document(
     document_id: str,

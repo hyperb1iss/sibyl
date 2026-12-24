@@ -401,14 +401,10 @@ async def test_live_a_bot_lives_inside_its_sponsor_s_access(  # noqa: PLR0915
         )
         bot_ctx = await _bot_ctx(raw)
         assert world.p1 not in await project_runtime.list_accessible_project_graph_ids(bot_ctx)
-        with pytest.raises(HTTPException) as refused:
-            await organization_runtime.get_project_memory_settings(
-                project_id=world.p1,
-                actor=bot_ctx.user,
-                org_id=world.org_id,
-                org_role=bot_ctx.org_role,
+        with pytest.raises(ProjectAuthorizationError):
+            await project_runtime.verify_entity_project_access(
+                ctx=bot_ctx, entity_project_id=world.p1, required_role=ProjectRole.VIEWER
             )
-        assert refused.value.status_code == 404
 
         # The sponsor leaves the organization: every bot key is refused.
         await client.execute_query(
@@ -588,19 +584,10 @@ async def test_live_a_bot_cannot_climb_through_any_role_route() -> None:
         with pytest.raises(HTTPException) as refused:
             await user_runtime.update_auth_user(
                 user_id=bot_id,
-                email=None,
                 name=None,
                 avatar_url=None,
                 current_password=None,
                 new_password="correct horse battery staple",
-                organization_id=world.org_id,
-                request=None,
-            )
-        assert refused.value.detail["error"] == "bot_credentials_forbidden"
-        with pytest.raises(HTTPException) as refused:
-            await user_runtime.patch_auth_user(
-                user_id=bot_id,
-                updates={"email": "bot@example.test"},
                 organization_id=world.org_id,
                 request=None,
             )

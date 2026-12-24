@@ -77,10 +77,6 @@ _USER_DATETIME_FIELDS = {
 }
 
 
-def _project_not_found_detail(project_id: object) -> str:
-    return f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
-
-
 _ORG_DATETIME_FIELDS = {"created_at", "updated_at"}
 _SESSION_DATETIME_FIELDS = {
     "created_at",
@@ -887,7 +883,7 @@ class SurrealSessionRepository(_SurrealRepository):
         return bool(_normalize_records(result))
 
     async def revoke_all_sessions(
-        self, user_id: UUID, *, exclude_token_hash: str | None = None
+        self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int:
         now = _utcnow()
         params: SurrealRecord = {
@@ -900,9 +896,9 @@ class SurrealSessionRepository(_SurrealRepository):
             "revocation_announced_at = $revoked_at "
             "WHERE user_id = $user_id AND revoked_at = NONE"
         )
-        if exclude_token_hash:
-            query += " AND token_hash != $exclude_token_hash"
-            params["exclude_token_hash"] = exclude_token_hash
+        if exclude_session_id:
+            query += " AND uuid != $exclude_session_id"
+            params["exclude_session_id"] = str(exclude_session_id)
         result = await self._client.execute_query(query + ";", **params)
         error = _query_error(result)
         if error is not None:
@@ -911,17 +907,6 @@ class SurrealSessionRepository(_SurrealRepository):
         access_session_cache.invalidate_user(user_id)
         await announce_sessions_invalidated(user_ids=[user_id])
         return len(records)
-
-    async def cleanup_expired(self, *, older_than_days: int = 30) -> int:
-        cutoff = _utcnow() - timedelta(days=older_than_days)
-        result = await self._client.execute_query(
-            "DELETE FROM user_sessions WHERE expires_at < $cutoff;",
-            cutoff=cutoff,
-        )
-        error = _query_error(result)
-        if error is not None:
-            raise RuntimeError(error)
-        return len(_normalize_records(result))
 
     def _is_session_active(
         self,

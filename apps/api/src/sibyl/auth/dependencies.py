@@ -349,7 +349,7 @@ async def require_person(user: AuthUser = Depends(get_current_user)) -> AuthUser
     return user
 
 
-def require_unbound_credential(action: str) -> Callable[..., Awaitable[None]]:
+def refuse_bound_key(ctx: AuthContext, action: str) -> None:
     """Refuse an API key narrowed to projects or memory spaces.
 
     For actions that reach past any one project: changing who belongs to the
@@ -358,16 +358,22 @@ def require_unbound_credential(action: str) -> Callable[..., Awaitable[None]]:
     own reach, so they need a session or an unrestricted key. ``action``
     names what was refused in the error message.
     """
+    if ctx.api_key_project_ids is None and ctx.api_key_memory_space_ids is None:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "error": "api_key_scope_denied",
+            "message": f"{action} needs a session or an unrestricted API key.",
+            "remediation": "Sign in, or use a key with no project or memory-space limits.",
+        },
+    )
+
+
+def require_unbound_credential(action: str) -> Callable[..., Awaitable[None]]:
+    """Dependency form of ``refuse_bound_key``."""
 
     async def dependency(ctx: AuthContext = Depends(get_auth_context)) -> None:
-        if ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error": "api_key_scope_denied",
-                    "message": f"{action} needs a session or an unrestricted API key.",
-                    "remediation": "Sign in, or use a key with no project or memory-space limits.",
-                },
-            )
+        refuse_bound_key(ctx, action)
 
     return dependency

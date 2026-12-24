@@ -60,6 +60,8 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
     "update_task",
 }
 MCP_PROJECT_ID_POLICY_ACTIONS = {"detect_cycles", "prioritize"}
+# A crawl source belongs to the organization, and every project reads its pages.
+MCP_SOURCE_CHANGE_ACTIONS = {"crawl", "link_graph", "refresh", "sync"}
 
 
 def _target_not_found(entity_id: str) -> ToolRefusedError:
@@ -183,6 +185,12 @@ async def _authorize_mcp_manage_action(
             scope_key=memory.scope_key,
             surface="mcp_manage_correct_memory",
             accessible_teams=accessible_teams,
+        )
+    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS and (
+        ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None
+    ):
+        raise ToolRefusedError(
+            "Changing documentation sources needs a session or an unrestricted API key."
         )
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
         memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
@@ -395,13 +403,12 @@ async def _manage_workflow_transition(
         and policy_decision is not None
         and policy_decision.policy_context is not None
     ):
-        from sibyl.jobs.entities import serialize_memory_policy_context
         from sibyl.jobs.queue import (
             enqueue_create_learning_episode,
             enqueue_create_learning_procedure,
         )
 
-        policy_payload = serialize_memory_policy_context(policy_decision.policy_context)
+        policy_payload = policy_decision.policy_context.to_payload()
         episode_job_id = await enqueue_create_learning_episode(
             result.task_data, ctx.org_id, policy_context=policy_payload
         )
@@ -522,6 +529,7 @@ async def _manage_memory_correction(
     response_data = {
         "allowed": result.preview.allowed,
         "applied": result.applied,
+        "partially_applied": result.partially_applied,
         "correction_action": result.preview.action,
         "reason": result.preview.reason,
         "revision": revision,
@@ -546,7 +554,7 @@ async def _manage_memory_correction(
         source_ids=result.preview.affected_source_ids or [memory.id],
         derived_ids=result.preview.affected_derived_ids,
         policy_allowed=result.preview.allowed and result.applied,
-        policy_reason=result.preview.reason,
+        policy_reason=result.preview.refusal,
         details={
             "action": result.preview.action,
             "applied": result.applied,
@@ -555,14 +563,10 @@ async def _manage_memory_correction(
         },
     )
     payload = {
-        "success": result.applied,
+        "success": result.applied and not result.partially_applied,
         "action": "correct_memory",
         "entity_id": entity_id,
-        "message": (
-            f"Memory correction applied: {result.preview.action}"
-            if result.applied
-            else f"Memory correction denied: {result.preview.reason}"
-        ),
+        "message": result.summary,
         "data": response_data,
     }
     if policy_decision is not None:
@@ -721,7 +725,10 @@ async def _manage_mcp_action(
 
     # Only what was done is replayed. A refusal saved nothing, and the reason for
     # it, such as another writer's lock, may be gone when the caller asks again.
-    if idempotency_claim is not None and payload["success"]:
+    # A correction that left copies behind has no success, but it was done.
+    if idempotency_claim is not None and (
+        payload["success"] or payload["data"].get("partially_applied")
+    ):
         await complete_idempotency_record(
             idempotency_claim,
             response_status_code=200,

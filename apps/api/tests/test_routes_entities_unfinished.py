@@ -255,12 +255,10 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
     )
     assert all("NUL character" in answer.text for answer in answers.values())
     # A viewer hears that they may not write. Two routes that also answer
-    # readers check who may store the result only once they run, and the page
-    # route asks for no write role.
+    # readers check who may store the result only once they run.
     assert {route for route, answer in viewed.items() if answer.status_code != 403} == {
         "/context/reflect",
         "/synthesis/draft",
-        "PATCH /rag/pages/page_1",
     }
     # Nothing was saved that a later list could not read back.
     assert await _patterns(world) == []
@@ -375,6 +373,7 @@ async def test_a_remember_that_breaks_off_runs_again_under_its_key(
 # Where a write can break off: at its row, or at what follows once it is saved.
 BREAKS = {
     "row": (EntityManager, "create_direct", ConnectionClosedError(None, None)),
+    "note": (EntityManager, "create_direct_if_absent", ConnectionClosedError(None, None)),
     "edges": (RelationshipManager, "create_direct_bulk", ConnectionClosedError(None, None)),
     "edge": (RelationshipManager, "create", ConnectionClosedError(None, None)),
     "receipt": (idempotency, "complete_idempotency_record", HTTPException(status_code=503)),
@@ -412,7 +411,7 @@ async def _targets(world: SimpleNamespace, entity_id: str) -> set[str]:
     return {edge.target_id for edge in await runtime.relationship_manager.get_for_entity(entity_id)}
 
 
-async def _task(world: SimpleNamespace, task_id: str) -> Entity:
+async def _task(world: SimpleNamespace, task_id: str, **metadata: object) -> Entity:
     """A task in the shared project, as a new task would be stored."""
     runtime = await get_entity_graph_runtime(world.id)
     await runtime.entity_manager.create_direct(
@@ -420,11 +419,15 @@ async def _task(world: SimpleNamespace, task_id: str) -> Entity:
             id=task_id,
             entity_type=EntityType.TASK,
             name=task_id,
-            metadata={"project_id": world.shared, "status": "todo"},
+            metadata={"project_id": world.shared, "status": "todo", **metadata},
         ),
         generate_embedding=False,
     )
     return await runtime.entity_manager.get(task_id)
+
+
+def _private_to(user: str) -> dict[str, object]:
+    return {"memory_scope": "private", "principal_id": user}
 
 
 @pytest.mark.parametrize("broken_at", ["row", "edges", "receipt"])
@@ -507,11 +510,11 @@ async def test_a_retry_leaves_a_task_that_was_changed_in_the_meantime(
     assert (task.name, task.revision) == ("Refund the payment", retried.json()["data"]["revision"])
 
 
-@pytest.mark.parametrize("broken_at", ["row", "edge", "receipt"])
+@pytest.mark.parametrize("broken_at", ["note", "edge", "receipt"])
 async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
 ) -> None:
-    task_id = (await _task(world, "task_1")).id
+    task_id = (await _task(world, "task_1", **_private_to(world.ada))).id
     _, retried, replayed = await _broken_then_retried(
         world,
         monkeypatch,
@@ -525,6 +528,7 @@ async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
     [note] = await _stored(world, EntityType.NOTE)
     assert note.id == retried.json()["id"] == replayed.json()["id"]
     assert note.created_at.isoformat() == retried.json()["created_at"]
+    assert _private_to(world.ada).items() <= note.metadata.items()
     assert task_id in await _targets(world, note.id)
 
 
@@ -659,7 +663,7 @@ async def test_a_refusal_that_passes_is_not_what_a_retried_manage_call_gets(
 async def test_a_managed_note_that_breaks_off_is_finished_by_its_retry(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, owner: type, write: str
 ) -> None:
-    await _task(world, "task_1")
+    await _task(world, "task_1", **_private_to(world.ada))
     monkeypatch.setattr(
         owner, write, _first_fails(ConnectionClosedError(None, None), getattr(owner, write))
     )
@@ -672,6 +676,7 @@ async def test_a_managed_note_that_breaks_off_is_finished_by_its_retry(
     assert added["success"] is True
     [note] = await _stored(world, EntityType.NOTE)
     assert note.id == added["entity_id"] == replayed["entity_id"]
+    assert _private_to(world.ada).items() <= note.metadata.items()
     assert "task_1" in await _targets(world, note.id)
 
 

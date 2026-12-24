@@ -437,6 +437,26 @@ def test_backup_restore_keeps_the_stored_completion_record() -> None:
         assert restored[key] == stored[key], key
 
 
+def test_lineage_never_comes_from_the_payload_but_survives_a_restore() -> None:
+    """Correcting a named source retires the row, so only the server may name one."""
+    from sibyl_core.tools.admin import _normalized_backup_metadata
+
+    lineage = {
+        "raw_source_ids": ["raw-1"],
+        "review_capture_id": "raw-2",
+        "parent_entity_id": "episode_1",
+        "source_entity_id": "episode_1",
+        "projection_kind": "passage",
+    }
+    scope = {"memory_scope": "project", "scope_key": "project_1"}
+
+    stamped = stamp_memory_scope_metadata(lineage, principal_id="author", **scope)
+    restored = _normalized_backup_metadata({**lineage, **scope})
+
+    assert lineage.keys().isdisjoint(stamped)
+    assert {key: restored[key] for key in lineage} == lineage
+
+
 def test_stamped_metadata_keeps_an_unrecognized_scope_so_reads_deny() -> None:
     """A typo must not read as "no scope", which is the fail-open case."""
     stamped = stamp_memory_scope_metadata(
@@ -675,6 +695,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
     "services/graph_write_authority.py::row_project": (
         "write id guard: finds the project an existing row lives in so a write "
         "never moves it; does not decide who may see the row"
+    ),
+    "services/graph_task_notes.py::_in_project": (
+        "write stamp: puts a new note in the project its task is in by then, unless "
+        "the note names readers that are not a project's"
     ),
     "projection/memory.py::_projected_entity": "write stamp: mirrors an inherited scope",
     "projection/memory.py::_projected_fact_entity": "write stamp: mirrors an inherited scope",

@@ -19,6 +19,7 @@ from typing import Any, Literal, Protocol, cast
 
 import structlog
 
+from sibyl_core.credentials import env_credential
 from sibyl_core.embeddings.gemini import (
     build_gemini_contents,
     format_gemini_embedding_text,
@@ -721,6 +722,17 @@ def create_embedding_provider(
     )
 
 
+def embedding_api_key(provider: Literal["gemini", "openai"]) -> str:
+    """The key embedding calls to this provider send, or ``""`` without one."""
+    from sibyl_core.config import settings
+
+    if provider == "gemini":
+        from_env = env_credential("SIBYL_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+        return from_env or settings.gemini_api_key.get_secret_value()
+    from_env = env_credential("SIBYL_OPENAI_API_KEY", "OPENAI_API_KEY")
+    return from_env or settings.openai_api_key.get_secret_value()
+
+
 def configured_embedding_provider() -> EmbeddingProvider | None:
     from sibyl_core.config import settings
 
@@ -763,19 +775,8 @@ def configured_embedding_provider() -> EmbeddingProvider | None:
         api_key = ""
     elif provider == "local":
         api_key = ""
-    elif provider == "gemini":
-        api_key = (
-            os.getenv("SIBYL_GEMINI_API_KEY", "")
-            or os.getenv("GEMINI_API_KEY", "")
-            or os.getenv("GOOGLE_API_KEY", "")
-            or settings.gemini_api_key.get_secret_value()
-        )
     else:
-        api_key = (
-            os.getenv("SIBYL_OPENAI_API_KEY", "")
-            or os.getenv("OPENAI_API_KEY", "")
-            or settings.openai_api_key.get_secret_value()
-        )
+        api_key = embedding_api_key(provider)
 
     if provider in ("gemini", "openai") and not api_key:
         log.info("graph_embeddings_disabled", provider=provider, reason="missing_key")

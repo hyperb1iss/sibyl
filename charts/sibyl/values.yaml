@@ -266,12 +266,12 @@ backend:
     url: "ws://surrealdb:8000/rpc"
     # -- Root username
     username: "root"
-    # -- Reference to existing secret containing SIBYL_SURREAL_PASSWORD
-    # When empty, a password is auto-generated and stored in `<release>-surreal`.
+    # -- Name of the Secret that holds the server's root password.
+    # Set this or `password`; the chart renders nothing without one of them.
     existingSecret: ""
     # -- Secret key containing the password (only used if existingSecret is set)
     secretKey: "password"
-    # -- Inline password (ignored when existingSecret is set; auto-generated otherwise)
+    # -- Root password in plain text (ignored when existingSecret is set)
     password: ""
     # -- Namespace prefix for org isolation (e.g., "org_" → "org_<uuid_hex>")
     namespacePrefix: "org_"
@@ -572,7 +572,23 @@ ingress:
         - path: /mcp
           pathType: Prefix
           service: backend
+        # Sign-in for MCP clients that use OAuth.
         - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
           pathType: Prefix
           service: backend
         - path: /

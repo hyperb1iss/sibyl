@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,7 +14,6 @@ from sibyl.jobs.entities import (
     create_entity,
     create_learning_episode,
     create_learning_procedure,
-    serialize_memory_policy_context,
     update_entity,
 )
 from sibyl_core.auth import MemoryPolicyContext, OrganizationRole
@@ -26,7 +26,8 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
-from sibyl_core.models.tasks import Task, TaskStatus
+from sibyl_core.models.tasks import Note, Task, TaskStatus
+from sibyl_core.services.graph_visibility import graph_row_read_allowed
 
 
 @asynccontextmanager
@@ -57,20 +58,16 @@ def _embedding_manifest(
 
 
 def _policy_payload(project_id: str = "proj-1", org_id: str = "org-1") -> dict[str, object]:
-    payload = serialize_memory_policy_context(
-        MemoryPolicyContext(
-            actor_user_id="user-1",
-            organization_id=org_id,
-            organization_role=OrganizationRole.MEMBER,
-            accessible_projects={project_id},
-            project_id=project_id,
-            memory_space="project",
-            scope_key=project_id,
-            source_surface="task_complete",
-        )
-    )
-    assert payload is not None
-    return payload
+    return MemoryPolicyContext(
+        actor_user_id="user-1",
+        organization_id=org_id,
+        organization_role=OrganizationRole.MEMBER,
+        accessible_projects={project_id},
+        project_id=project_id,
+        memory_space="project",
+        scope_key=project_id,
+        source_surface="task_complete",
+    ).to_payload()
 
 
 class TestCreateEntityJob:
@@ -132,7 +129,7 @@ class TestCreateEntityJob:
                 "sibyl.jobs.entities.project_memory_entity",
                 AsyncMock(return_value=projection),
             ) as project_memory,
-            patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
+            patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
             patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
             patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
             patch(
@@ -164,6 +161,8 @@ class TestCreateEntityJob:
                 generate_embeddings=False,
             )
 
+        # Everybody connected to the organization gets the event, so it names no text.
+        assert broadcast.await_args.args[1] == {"id": "pattern-123", "entity_type": "pattern"}
         assert result["entity_id"] == "pattern-123"
         assert result["relationships_created"] == 1
         assert entity_manager.create_direct.await_args.kwargs["generate_embedding"] is False
@@ -842,6 +841,48 @@ class TestCreateLearningEpisodeJob:
         assert [link.id for link in batch] == ["rel_episode_task-123"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("job", [create_learning_episode, create_learning_procedure])
+async def test_what_a_private_task_taught_stays_with_its_reader(job: Any) -> None:
+    task = Task(
+        id="task-123",
+        title="Ask Ada's lawyer",
+        project_id="proj-1",
+        status=TaskStatus.DONE,
+        learnings="1. Call before noon",
+        metadata={"memory_scope": "private", "principal_id": "user-1", "project_id": "proj-1"},
+    )
+    entity_manager = MagicMock()
+    entity_manager.create_direct = AsyncMock(side_effect=lambda row: row.id)
+    entity_manager.get_notes_for_task = AsyncMock(return_value=[])
+    relationship_manager = MagicMock()
+    relationship_manager.create_direct_bulk = AsyncMock(return_value=[])
+    relationship_manager.get_for_entity = AsyncMock(return_value=[])
+    runtime = SimpleNamespace(
+        entity_manager=entity_manager, relationship_manager=relationship_manager
+    )
+
+    with (
+        patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
+        patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()),
+    ):
+        await job({}, task.model_dump(mode="json"), "org-1", policy_context=_policy_payload())
+
+    stored = entity_manager.create_direct.await_args.args[0]
+    readers = {
+        user: graph_row_read_allowed(
+            stored,
+            principal_id=user,
+            accessible_projects={"proj-1"},
+            allowed_memory_scope_keys=None,
+        )
+        for user in ("user-1", "user-2")
+    }
+    assert readers == {"user-1": True, "user-2": False}
+    assert "lawyer" not in str(broadcast.await_args.args[1])
+
+
 class TestCreateLearningProcedureJob:
     @pytest.mark.asyncio
     async def test_creates_procedure_from_task_learnings_and_notes(self) -> None:
@@ -859,7 +900,27 @@ class TestCreateLearningProcedureJob:
         entity_manager.create_direct = AsyncMock(return_value="procedure-task-123")
         entity_manager.get_notes_for_task = AsyncMock(
             return_value=[
-                SimpleNamespace(content="4. Document the workaround"),
+                Note(
+                    id=f"note-{index}",
+                    name=content,
+                    task_id=task.id,
+                    content=content,
+                    metadata=audience,
+                )
+                for index, (content, audience) in enumerate(
+                    [
+                        ("4. Document the workaround", {"project_id": "proj-1"}),
+                        (
+                            "5. Ask Ada's lawyer",
+                            {
+                                "project_id": "proj-1",
+                                "memory_scope": "private",
+                                # The person who completes the task wrote it.
+                                "principal_id": "user-1",
+                            },
+                        ),
+                    ]
+                )
             ]
         )
         relationship_manager = MagicMock()
@@ -900,6 +961,8 @@ class TestCreateLearningProcedureJob:
         assert isinstance(created_procedure, Procedure)
         assert created_procedure.steps
         assert created_procedure.steps[0].title == "Inspect the failing logs"
+        assert "Document the workaround" in created_procedure.content
+        assert "lawyer" not in created_procedure.model_dump_json()
         assert created_procedure.metadata["task_id"] == "task-123"
         assert created_procedure.metadata["policy_reason"] == "same_scope_write_allowed"
         audit.assert_awaited_once()

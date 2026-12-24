@@ -48,6 +48,7 @@ from sibyl_core.services.graph_records import (
     _metadata_str_list,
     _snapshot_without_owned_keys,
 )
+from sibyl_core.services.graph_task_notes import insert_where_they_belong
 
 # Work-item models invert the usual relationship between the two text columns:
 # their ``set_entity_fields`` validators seed ``content`` FROM ``description``
@@ -314,11 +315,13 @@ async def _insert_entity_if_absent(
         return stored, created
     query = "INSERT IGNORE INTO entity $rows;"
     try:
-        result = await execute_query(query, rows=[record])
+        result = await _insert_rows(execute_query, query, [record])
     except Exception as exc:
         if not _is_legacy_updated_at_string_schema_error(exc):
             raise
-        result = await execute_query(query, rows=_records_with_legacy_updated_at_strings([record]))
+        result = await _insert_rows(
+            execute_query, query, _records_with_legacy_updated_at_strings([record])
+        )
     rows = normalize_records(result)
     if rows:
         return rows[0], True
@@ -900,7 +903,17 @@ async def _execute_replace_entities_bulk_query(
     records: Sequence[SurrealRecord],
 ) -> object:
     query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
-    return await client.execute_query(query, rows=list(records))
+    return await _insert_rows(client.execute_query, query, records)
+
+
+async def _insert_rows(
+    execute_query: SurrealExecute, query: str, records: Sequence[SurrealRecord]
+) -> object:
+    async def insert(rows: list[SurrealRecord], guard: str, params: dict[str, Any]) -> object:
+        block = f"RETURN {{ {guard} RETURN ({query.strip().rstrip(';')}); }};" if guard else query
+        return await execute_query(block, rows=rows, **params)
+
+    return await insert_where_they_belong(records, insert)
 
 
 async def _execute_replace_entities_with_schema_retry(

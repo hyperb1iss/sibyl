@@ -2,8 +2,9 @@
 
 A narrowed key reaches only its projects and memory spaces. Every route here
 reaches past them: who belongs to the organization and with what role,
-minting keys or sessions, the account's login identity, and backup, restore
-and backfills over the whole organization. Each refuses a narrowed key with
+minting keys or sessions, the account's login identity, memory spaces, the
+documentation every project reads, the audit log, jobs, debug queries, and
+backup, restore and backfills. Each refuses a narrowed key with
 the bots routes' 403 ``api_key_scope_denied``, and a session or an
 unrestricted key reaches the handler exactly as before.
 
@@ -24,13 +25,19 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from sibyl import coordination, jobs as jobs_package
 from sibyl.api.routes import (
     admin,
     auth as auth_routes,
     backups,
+    crawler,
+    jobs,
+    memory_raw,
+    memory_spaces,
     org_invitations,
     org_members,
     orgs,
+    rag,
     settings as settings_routes,
     users,
 )
@@ -44,7 +51,7 @@ from sibyl.auth.dependencies import (
 from sibyl.jobs import queue as job_queue
 from sibyl.persistence import organization_runtime
 from sibyl_core.auth import OrganizationRole
-from sibyl_core.tools import admin as core_admin
+from sibyl_core.tools import admin as core_admin, core as core_tools
 from tests.harness.auth import DEFAULT_ORG_ID, stub_auth_context
 
 KEY_ID = "00000000-0000-0000-0000-00000000d004"
@@ -66,6 +73,11 @@ _ROUTERS: tuple[APIRouter, ...] = (
     admin.router,
     users.router,
     settings_routes.router,
+    crawler.router,
+    jobs.router,
+    memory_raw.router,
+    memory_spaces.router,
+    rag.router,
 )
 
 _RESTORE_BODY = {
@@ -118,7 +130,7 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
         None,
         (auth_routes, "revoke_api_key_for_user"),
     ),
-    ("PATCH", "/auth/me"): ({"email": "nova@example.test"}, (auth_routes, "update_auth_user")),
+    ("PATCH", "/auth/me"): ({"name": "Nova"}, (auth_routes, "update_auth_user")),
     ("GET", "/backups/settings"): (None, (backups, "load_backup_settings")),
     ("PATCH", "/backups/settings"): ({"enabled": True}, (backups, "save_backup_settings")),
     ("POST", "/backups"): ({}, (backups, "create_backup_record")),
@@ -137,6 +149,61 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
     ("POST", "/admin/backfill/project-records"): (
         {"dry_run": True},
         (admin, "list_graph_projects_for_record_backfill"),
+    ),
+    ("GET", "/admin/audit"): (None, (admin, "list_audit_events")),
+    ("GET", "/admin/audit/export"): (None, (admin, "list_audit_events")),
+    ("GET", "/admin/dev-status"): (None, (core_tools, "get_health")),
+    ("POST", "/admin/debug/query"): (
+        {"cypher": "SELECT name FROM entity;"},
+        (admin, "execute_debug_query"),
+    ),
+    ("POST", "/sources"): (
+        {"name": "Docs", "url": "https://docs.example.test"},
+        (crawler, "create_crawl_source_record"),
+    ),
+    ("PATCH", "/sources/{source_id}"): ({"name": "Docs"}, (crawler, "get_org_crawl_source")),
+    ("DELETE", "/sources/{source_id}"): (None, (crawler, "get_org_crawl_source")),
+    ("DELETE", "/sources/documents/{document_id}"): (
+        None,
+        (crawler, "get_crawled_document_for_org"),
+    ),
+    ("POST", "/sources/{source_id}/ingest"): ({}, (crawler, "get_org_crawl_source")),
+    ("POST", "/sources/{source_id}/cancel"): (None, (crawler, "get_org_crawl_source")),
+    ("POST", "/sources/{source_id}/sync"): (None, (crawler, "get_org_crawl_source")),
+    ("POST", "/sources/link-graph"): ({}, (crawler, "_process_graph_linking")),
+    ("POST", "/sources/{source_id}/link-graph"): ({}, (crawler, "_process_graph_linking")),
+    ("PATCH", "/rag/pages/{document_id}"): (
+        {"title": "Docs"},
+        (rag, "get_crawled_document_for_org"),
+    ),
+    ("GET", "/jobs/health"): (None, (coordination, "get_coordination_health")),
+    ("GET", "/jobs"): (None, (job_queue, "list_jobs")),
+    ("POST", "/jobs/status"): ({"job_ids": ["job_alpha"]}, (jobs_package, "get_job_status")),
+    ("POST", "/jobs/forgetting"): (None, (job_queue, "enqueue_priority_decay")),
+    ("POST", "/jobs/reflection-dream"): (
+        None,
+        (job_queue, "enqueue_reflection_dream_cycle"),
+    ),
+    ("GET", "/jobs/{job_id}"): (None, (jobs_package, "get_job_status")),
+    ("DELETE", "/jobs/{job_id}"): (None, (job_queue, "get_job_status")),
+    ("GET", "/memory/audit"): (None, (memory_raw, "list_memory_audit_events")),
+    ("GET", "/memory/spaces"): (None, (memory_spaces, "list_memory_spaces")),
+    ("POST", "/memory/spaces"): (
+        {"memory_scope": "private", "name": "Guild"},
+        (memory_spaces, "create_memory_space"),
+    ),
+    ("GET", "/memory/spaces/{space_id}"): (None, (memory_spaces, "get_memory_space")),
+    ("PATCH", "/memory/spaces/{space_id}"): (
+        {"name": "Guild"},
+        (memory_spaces, "update_memory_space"),
+    ),
+    ("POST", "/memory/spaces/{space_id}/members"): (
+        {"principal_type": "user", "principal_id": str(MEMBER_ID)},
+        (memory_spaces, "add_memory_space_member"),
+    ),
+    ("POST", "/memory/spaces/{space_id}/members/preview"): (
+        {"target_principal_type": "user", "target_principal_id": str(MEMBER_ID)},
+        (memory_spaces, "get_memory_space"),
     ),
 }
 
@@ -157,10 +224,15 @@ _OPEN_MUTATIONS: dict[_Route, str] = {
     ("DELETE", "/users/me/sessions"): "only ends the owner's own sessions",
     ("DELETE", "/users/me/sessions/{session_id}"): "only ends the owner's own session",
     ("DELETE", "/users/me"): "already refuses every API key",
-    ("PATCH", "/settings"): "instance provider config for global admins, open in setup mode",
-    ("DELETE", "/settings/{key}"): "instance provider config for global admins",
+    ("PATCH", "/settings"): "its own gate refuses a narrowed key, and is open in setup mode",
+    ("DELETE", "/settings/{key}"): "its own gate refuses a narrowed key",
     ("POST", "/admin/write-test"): "doctor probe; writes and removes one node, no access",
-    ("POST", "/admin/debug/query"): "read-only query; whole-org reads are tracked apart",
+    ("POST", "/rag/search"): "a search",
+    ("POST", "/rag/code-examples"): "a search",
+    ("POST", "/rag/hybrid-search"): "a search",
+    ("POST", "/memory/raw"): "a memory write, held to the key's projects and spaces",
+    ("POST", "/memory/raw/recall"): "a search, held to the key's projects and spaces",
+    ("POST", "/memory/cite"): "marks memories used in a project the key reaches",
 }
 
 _MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -186,6 +258,9 @@ def _url(path: str) -> str:
         .replace("{api_key_id}", KEY_ID)
         .replace("{backup_id}", BACKUP_ID)
         .replace("{job_id}", "job_alpha")
+        .replace("{space_id}", str(SPACE_ID))
+        .replace("{source_id}", str(SPACE_ID))
+        .replace("{document_id}", str(SPACE_ID))
     )
 
 
@@ -316,8 +391,8 @@ def test_sessions_and_unrestricted_keys_reach_the_handler(
 
     status_code, _body = harness.send(route)
 
-    # Reaching the stub proves the request passed every guard; one handler
-    # wraps runtime errors in a 500, so the status alone is not the proof.
+    # Reaching the stub proves the request passed every guard. Handlers wrap a
+    # runtime error in a status of their own, so the status is not the proof.
     _request_body, stub = _GUARDED[route]
     harness.stubs[stub].assert_awaited_once()
-    assert status_code in {418, 500}
+    assert status_code != 403

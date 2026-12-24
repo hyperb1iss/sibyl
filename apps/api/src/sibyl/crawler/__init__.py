@@ -6,16 +6,6 @@ This module provides:
 - Smart chunking for RAG retrieval
 - Embedding generation with OpenAI
 - Full ingestion pipeline
-
-Usage:
-    from sibyl.crawler import ingest_documentation
-
-    stats = await ingest_documentation(
-        name="FastAPI Docs",
-        url="https://fastapi.tiangolo.com",
-        max_pages=50,
-    )
-    print(f"Ingested {stats.documents_stored} documents")
 """
 
 from importlib import import_module
@@ -48,22 +38,16 @@ if TYPE_CHECKING:
     from sibyl.crawler.pipeline import (
         IngestionPipeline,
         IngestionStats,
-        ingest_documentation,
-        reingest_source,
     )
-    from sibyl.crawler.service import CrawlerService, create_source, get_source_by_url, list_sources
+    from sibyl.crawler.service import CrawlerService, list_sources
 
 __all__ = [
     # Pipeline
     "IngestionPipeline",
     "IngestionStats",
-    "ingest_documentation",
-    "reingest_source",
     # Crawler
     "CrawlerService",
     "LocalFileCrawler",
-    "create_source",
-    "get_source_by_url",
     "list_sources",
     # Discovery
     "DiscoveryService",
@@ -87,11 +71,7 @@ __all__ = [
 _LAZY_EXPORTS = {
     "IngestionPipeline": ("sibyl.crawler.pipeline", "IngestionPipeline"),
     "IngestionStats": ("sibyl.crawler.pipeline", "IngestionStats"),
-    "ingest_documentation": ("sibyl.crawler.pipeline", "ingest_documentation"),
-    "reingest_source": ("sibyl.crawler.pipeline", "reingest_source"),
     "CrawlerService": ("sibyl.crawler.service", "CrawlerService"),
-    "create_source": ("sibyl.crawler.service", "create_source"),
-    "get_source_by_url": ("sibyl.crawler.service", "get_source_by_url"),
     "list_sources": ("sibyl.crawler.service", "list_sources"),
 }
 

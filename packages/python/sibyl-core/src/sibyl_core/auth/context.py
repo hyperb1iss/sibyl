@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, fields
+from typing import Any
 
 from sibyl_core.auth.models import (
     AuthOrganization,
@@ -75,6 +76,24 @@ class MemoryPolicyContext:
         object.__setattr__(self, "memory_space", _optional_string(self.memory_space))
         object.__setattr__(self, "scope_key", _optional_string(self.scope_key))
         object.__setattr__(self, "source_surface", str(self.source_surface or "unknown"))
+
+    def to_payload(self) -> dict[str, Any]:
+        """Every field as JSON, for a job that acts under this policy later."""
+        payload: dict[str, Any] = {}
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if isinstance(value, frozenset):
+                value = sorted(value)
+            elif isinstance(value, OrganizationRole):
+                value = value.value
+            payload[field.name] = value
+        return payload
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> MemoryPolicyContext:
+        """Read what :meth:`to_payload` wrote. A grant it does not name is not held."""
+        known = {field.name for field in fields(cls)}
+        return cls(**{"actor_user_id": None, **{k: v for k, v in payload.items() if k in known}})
 
 
 @dataclass(frozen=True)

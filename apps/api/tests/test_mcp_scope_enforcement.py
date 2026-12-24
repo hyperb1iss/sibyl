@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -20,6 +21,7 @@ from sibyl.mcp_tools.context import (
     optional_org_id as _optional_mcp_org_id,
     require_context as _require_mcp_context,
 )
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import (
     _add_mcp_entity,
@@ -287,6 +289,34 @@ async def test_manage_refuses_read_only_key_when_idempotency_key_is_present() ->
         )
 
     lock.assert_not_called()
+    manage.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["crawl", "sync", "refresh", "link_graph"])
+@pytest.mark.parametrize(
+    "binding",
+    [{"api_key_project_ids": ["project_alpha"]}, {"api_key_memory_space_ids": ["space"]}],
+)
+async def test_a_narrowed_key_cannot_change_documentation_sources(
+    action: str, binding: dict[str, list[str]]
+) -> None:
+    ctx = replace(_api_key_ctx(["mcp", "api:write"]), **binding)
+    manage = AsyncMock()
+
+    with (
+        patch("sibyl.mcp_tools.context.get_context", AsyncMock(return_value=ctx)),
+        patch(
+            "sibyl.mcp_tools.context.get_accessible_projects",
+            AsyncMock(return_value={"project_alpha"}),
+        ),
+        patch("sibyl_core.tools.manage.manage", manage),
+        pytest.raises(ToolRefusedError, match="unrestricted API key"),
+    ):
+        await _manage_mcp_action(
+            action=action, entity_id="source_1", data={"url": "https://docs.example.test"}
+        )
+
     manage.assert_not_awaited()
 
 

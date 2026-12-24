@@ -439,6 +439,9 @@ POST /api/memory/inspect/{source_id}/corrections
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.
 
+When the server could not take out every entry made from the memory, `recall_impact` has
+`"partially_applied": true`. The memory changed, but those entries can still turn up in search.
+
 Whoever saved the memory with the CLI has a private copy, which `redact` and `delete` do not reach.
 See [Captures](./rest-entities.md#captures).
 
@@ -554,7 +557,14 @@ list the memories that would be left out.
 | GET    | `/api/memory/source-imports/{import_id}` | Any role     | Progress of an import, without its content                           |
 | GET    | `/api/memory/agent-memories`             | Any role     | The agent memory files you imported                                  |
 
-`inspect` hides the text of a memory you may not read.
+For a memory you may not read, or one that was redacted or deleted, `inspect` sets
+`content_redacted` to `true` and leaves out everything that could say what the memory is about. That
+covers the text, title, tags, and provenance, the reasons given for corrections, and all `metadata`
+except its scope and state. `source_id` then holds the memory's own `id`.
+
+The audit log never shows the reason someone gave for a correction. `policy_reason` is set when a
+correction was refused, and names the rule. Anything you send as a correction's `metadata` is
+recorded for administrators to read.
 
 `audit` filters by `action`, `actor_user_id`, `source_id`, `derived_id`, `memory_scope`,
 `project_id`, and `policy_allowed`, with a `limit` of 1 to 200 (default 50).
@@ -719,7 +729,8 @@ A job that does not exist, or that belongs to another organization, has the stat
 ## Memory Space Administration
 
 A memory space is a record of a scope, with a name and a list of members. Administrators use spaces
-to see and limit what a person or an agent can recall. They need the owner or admin role.
+to see and limit what a person or an agent can recall. They need the owner or admin role, and a
+signed-in session or an API key with no bindings.
 
 | Method | Path                                            | Does                                                                                  |
 | ------ | ----------------------------------------------- | ------------------------------------------------------------------------------------- |

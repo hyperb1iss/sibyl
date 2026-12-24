@@ -3,14 +3,18 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ switch: vi.fn() }));
+const api = vi.hoisted(() => ({ switch: vi.fn(), changePassword: vi.fn() }));
 
 vi.mock('../api/auth', async importOriginal => {
   const original = await importOriginal<typeof import('../api/auth')>();
-  return { ...original, orgsApi: { ...original.orgsApi, switch: api.switch } };
+  return {
+    ...original,
+    orgsApi: { ...original.orgsApi, switch: api.switch },
+    securityApi: { ...original.securityApi, changePassword: api.changePassword },
+  };
 });
 
-import { useSwitchOrg } from './auth';
+import { useChangePassword, useSwitchOrg } from './auth';
 import { queryKeys } from './query-keys';
 
 function NetChannels({ org }: { org: { current: string } }) {
@@ -72,5 +76,24 @@ describe('useSwitchOrg', () => {
 
     await waitFor(() => expect(screen.getByText('globex channels')).toBeInTheDocument());
     expect(screen.queryByText('acme channels')).toBeNull();
+  });
+});
+
+describe('useChangePassword', () => {
+  it('reads the sign-ins again, since a new password ends the others', async () => {
+    api.changePassword.mockResolvedValue(undefined);
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.security.sessions, { sessions: ['here', 'phone'] });
+
+    const { result } = renderHook(() => useChangePassword(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ current_password: 'old', new_password: 'newer one' });
+    });
+
+    expect(client.getQueryState(queryKeys.security.sessions)?.isInvalidated).toBe(true);
   });
 });

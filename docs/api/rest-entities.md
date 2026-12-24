@@ -241,6 +241,14 @@ It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `m
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
 manages are left alone.
 
+Only the entity's author or a `project_maintainer` can take it out of search with an edit, for
+example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `403`.
+
+Sending another `metadata.project_id` moves the entity. You need `project_contributor` in both
+projects, and a key bound to projects or memory spaces needs both of them. A project memory is then
+read by the people in its new project. Only an organization admin can move an entity out of every
+project, and not with a bound key.
+
 A raw memory, whose ID starts with `raw_memory:`, gets `422` here. Use a
 [correction](./rest-memory.md#correct-a-memory).
 
@@ -325,7 +333,8 @@ review state: `pending`, `deferred`, `archived`, or `promoted`.
 The capture of a memory saved with `sibyl remember` is a private copy that only its writer can read.
 Deleting or redacting the memory does not touch the copy. Correct the capture by its own `id` as
 well. A deleted or redacted capture stays in the list with `content_redacted` set to `true`, and its
-`title` and `raw_content` come back empty.
+`title`, `tags`, and `raw_content` come back empty. Its `metadata` keeps only the capture's scope
+and state.
 
 | Method | Path                          | Purpose                                                                                                            |
 | ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |

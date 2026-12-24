@@ -158,23 +158,6 @@ async def test_org_readers_see_the_default_without_managing_it(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_a_private_project_reads_as_absent_to_outsiders(monkeypatch) -> None:
-    _patch_runtime(
-        monkeypatch, project=_project(visibility=ProjectVisibility.PRIVATE.value), role=None
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        await surreal_organization_runtime.get_project_memory_settings(
-            project_id="project_oncall",
-            actor=SimpleNamespace(id=uuid4()),
-            org_id=uuid4(),
-            org_role=OrganizationRole.MEMBER,
-        )
-
-    assert exc_info.value.status_code == 404
-
-
-@pytest.mark.asyncio
 async def test_an_unknown_stored_default_reads_as_private(monkeypatch) -> None:
     _patch_runtime(monkeypatch, project=_project(default_memory_scope="team"), role=None)
 

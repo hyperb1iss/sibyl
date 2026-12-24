@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from structlog.testing import capture_logs
+
+from sibyl.jobs.pending import _process_add_note
+from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.models.tasks import Task
 
 
 @pytest.fixture
@@ -219,6 +225,10 @@ class TestProcessPendingOperations:
         mock_registry.clear_pending_operations.return_value = 1
 
         mock_entity_manager = AsyncMock()
+        mock_entity_manager.get.return_value = Task(
+            id="task_123", title="Task", project_id="project_a1b2c3d4e5f6"
+        )
+        mock_entity_manager.create_direct_if_absent.side_effect = lambda note, **_: (note, True)
         mock_relationship_manager = AsyncMock()
         mock_runtime = MagicMock(
             entity_manager=mock_entity_manager,
@@ -241,9 +251,92 @@ class TestProcessPendingOperations:
         assert result[0]["operation"] == "add_note"
         assert result[0]["success"] is True
         assert result[0]["note_id"] == "note_xyz"
-        mock_entity_manager.create_direct.assert_awaited_once()
+        mock_entity_manager.create_direct_if_absent.assert_awaited_once()
+        note = mock_entity_manager.create_direct_if_absent.await_args.args[0]
+        assert note.metadata["project_id"] == "project_a1b2c3d4e5f6"
         mock_relationship_manager.create.assert_awaited_once()
         mock_registry.clear_pending_operations.assert_awaited_once_with("task_123")
+
+    @pytest.mark.asyncio
+    async def test_a_note_is_not_stored_open_when_its_task_cannot_be_read(self) -> None:
+        entity_manager = AsyncMock()
+        entity_manager.get.side_effect = TimeoutError
+
+        with pytest.raises(TimeoutError):
+            await _process_add_note("task_123", {"content": "secret"}, entity_manager, AsyncMock())
+
+        entity_manager.create_direct_if_absent.assert_not_awaited()
+
+    async def _process_note(
+        self,
+        mock_registry: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        read_task: Any,
+    ) -> tuple[list[dict[str, Any]], AsyncMock, AsyncMock]:
+        from sibyl.jobs import pending
+
+        mock_registry.get_pending_operations.return_value = [
+            {
+                "op_id": "op_1",
+                "operation": "add_note",
+                "payload": {"note_id": "note_xyz", "content": "Test note"},
+                "user_id": "user_789",
+            }
+        ]
+        entity_manager = AsyncMock()
+        entity_manager.get.side_effect = read_task
+        entity_manager.create_direct_if_absent.side_effect = lambda note, **_: (note, True)
+        runtime = MagicMock(entity_manager=entity_manager, relationship_manager=AsyncMock())
+        sleep = AsyncMock()
+        monkeypatch.setattr(pending, "get_pending", lambda: mock_registry)
+        monkeypatch.setattr("asyncio.sleep", sleep)
+        monkeypatch.setattr(
+            "sibyl_core.services.graph.get_surreal_graph_runtime", AsyncMock(return_value=runtime)
+        )
+        results = await pending.process_pending_operations("task_123", "org_456")
+        return results, entity_manager, sleep
+
+    @pytest.mark.asyncio
+    async def test_a_queued_note_survives_reads_of_its_task_that_fail(
+        self, mock_registry: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        task = Task(id="task_123", title="Task", project_id="project_a1b2c3d4e5f6")
+        results, entity_manager, sleep = await self._process_note(
+            mock_registry, monkeypatch, [TimeoutError(), ConnectionError(), task]
+        )
+
+        assert [result["success"] for result in results] == [True]
+        note = entity_manager.create_direct_if_absent.await_args.args[0]
+        assert (note.id, note.metadata["project_id"]) == ("note_xyz", "project_a1b2c3d4e5f6")
+        assert [call.args[0] for call in sleep.await_args_list] == [1, 2]
+
+    @pytest.mark.asyncio
+    async def test_a_queued_note_is_given_up_when_its_task_is_gone(
+        self, mock_registry: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with capture_logs() as logs:
+            results, entity_manager, sleep = await self._process_note(
+                mock_registry, monkeypatch, EntityNotFoundError("Entity", "task_123")
+            )
+
+        assert [result["success"] for result in results] == [False]
+        entity_manager.create_direct_if_absent.assert_not_awaited()
+        sleep.assert_not_awaited()
+        dropped = next(entry for entry in logs if entry["event"] == "pending_operation_dropped")
+        assert dropped["log_level"] == "error"
+        assert (dropped["note_id"], dropped["user_id"]) == ("note_xyz", "user_789")
+
+    @pytest.mark.asyncio
+    async def test_a_queued_note_does_not_hold_its_worker_for_ever(
+        self, mock_registry: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sibyl.jobs.pending.PENDING_TTL", timedelta(seconds=3.5))
+        results, _entity_manager, sleep = await self._process_note(
+            mock_registry, monkeypatch, TimeoutError("graph unavailable")
+        )
+
+        assert [result["error"] for result in results] == ["graph unavailable"]
+        assert [call.args[0] for call in sleep.await_args_list] == [1, 2]
 
     @pytest.mark.asyncio
     async def test_process_pending_operations_handles_update(

@@ -15,6 +15,7 @@ from sibyl_core.backends.surreal.url_schemes import (
     production_surreal_url_problem,
     unsupported_surreal_url_reason,
 )
+from sibyl_core.credentials import IssuedCredential, env_credential
 
 DEFAULT_LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_LOCAL_EMBEDDING_DIMENSIONS = 384
@@ -91,7 +92,7 @@ class CoreConfig(BaseSettings):
         default=SecretStr(""),
         description="SurrealDB password for remote runtimes",
     )
-    surreal_token: SecretStr = Field(
+    surreal_token: IssuedCredential = Field(
         default=SecretStr(""),
         description="SurrealDB bearer token for remote runtimes",
     )
@@ -214,17 +215,17 @@ class CoreConfig(BaseSettings):
     )
 
     # Anthropic configuration
-    anthropic_api_key: SecretStr = Field(
+    anthropic_api_key: IssuedCredential = Field(
         default=SecretStr(""),
         description="Anthropic API key",
     )
 
     # OpenAI configuration (for embeddings)
-    openai_api_key: SecretStr = Field(
+    openai_api_key: IssuedCredential = Field(
         default=SecretStr(""),
         description="OpenAI API key for embeddings",
     )
-    gemini_api_key: SecretStr = Field(
+    gemini_api_key: IssuedCredential = Field(
         default=SecretStr(""),
         description="Gemini API key for Google embeddings",
     )
@@ -262,17 +263,17 @@ class CoreConfig(BaseSettings):
     def check_api_key_fallbacks(self) -> "CoreConfig":
         """Fall back to non-prefixed env vars for API keys."""
         if not self.anthropic_api_key.get_secret_value():
-            fallback = os.environ.get("ANTHROPIC_API_KEY", "")
+            fallback = env_credential("ANTHROPIC_API_KEY")
             if fallback:
                 object.__setattr__(self, "anthropic_api_key", SecretStr(fallback))
 
         if not self.openai_api_key.get_secret_value():
-            fallback = os.environ.get("OPENAI_API_KEY", "")
+            fallback = env_credential("OPENAI_API_KEY")
             if fallback:
                 object.__setattr__(self, "openai_api_key", SecretStr(fallback))
 
         if not self.gemini_api_key.get_secret_value():
-            fallback = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+            fallback = env_credential("GEMINI_API_KEY", "GOOGLE_API_KEY")
             if fallback:
                 object.__setattr__(self, "gemini_api_key", SecretStr(fallback))
 

@@ -359,9 +359,8 @@ async def _remember_decision(
 async def authorize_project_naming(ctx: AuthContext, project_id: str) -> None:
     """Refuse a post naming a project the caller cannot contribute to.
 
-    Contributor on the project, and inside the API key's project grants when
-    the caller used a restricted key: naming a project decides where the
-    thread is distilled, so it takes the same authority as writing there.
+    Naming a project decides where the thread is distilled, so it takes the
+    same authority as writing there.
     """
     await verify_entity_project_access(
         None,
@@ -370,8 +369,6 @@ async def authorize_project_naming(ctx: AuthContext, project_id: str) -> None:
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
     )
-    if ctx.api_key_project_ids is not None and project_id not in ctx.api_key_project_ids:
-        raise HTTPException(status_code=403, detail="api_key_project_denied")
 
 
 def _pinned_conflict(channel: str, thread: str, pinned: str | None) -> HTTPException:

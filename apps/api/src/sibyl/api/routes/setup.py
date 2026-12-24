@@ -34,6 +34,7 @@ from sibyl_core.ai.bedrock import (
 )
 from sibyl_core.ai.llm.config import LLMProviderName, LLMSurface, get_config_source
 from sibyl_core.ai.validation import KeyValidationResult, check_provider_key
+from sibyl_core.credentials import PastedCredential
 from sibyl_core.embeddings.providers import sentence_transformers_available
 from sibyl_core.integration import agent_setup_markdown, install_commands, setup_command
 
@@ -504,13 +505,13 @@ async def get_agent_setup() -> PlainTextResponse:
 class ConfigUpdateRequest(BaseModel):
     """Request to update server configuration."""
 
-    openai_api_key: str | None = Field(
+    openai_api_key: PastedCredential | None = Field(
         default=None, description="OpenAI API key (leave empty to keep existing)"
     )
-    anthropic_api_key: str | None = Field(
+    anthropic_api_key: PastedCredential | None = Field(
         default=None, description="Anthropic API key (leave empty to keep existing)"
     )
-    gemini_api_key: str | None = Field(
+    gemini_api_key: PastedCredential | None = Field(
         default=None, description="Gemini API key (leave empty to keep existing)"
     )
 

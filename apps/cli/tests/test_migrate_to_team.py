@@ -524,6 +524,7 @@ class _Captures:
     def __init__(self, revisions: dict[str, int]) -> None:
         self.revisions = dict(revisions)
         self.sent: list[tuple[str, bool]] = []
+        self.partial: set[str] = set()
 
     @property
     def ids(self) -> set[str]:
@@ -546,7 +547,8 @@ class _Captures:
             raise SibylClientError("API error: revision_conflict", status_code=409)
         if not preview:
             del self.revisions[source_id]
-        return {"allowed": True, "applied": not preview}
+        impact = {"partially_applied": True} if source_id in self.partial else {}
+        return {"allowed": True, "applied": not preview, "recall_impact": impact}
 
 
 async def _raw_undo(
@@ -577,6 +579,18 @@ async def test_raw_undo_deletes_each_replayed_capture_by_its_bare_id(tmp_path: P
     assert failures == [] and target.ids == set() and ledger == {}
     assert {source_id for source_id, _ in target.sent} == {"cap-1", "cap-2"}
     assert json.loads(path.read_text())["receipts"] == {}
+
+
+async def test_raw_undo_says_when_entries_of_a_deleted_capture_may_remain(tmp_path: Path) -> None:
+    target = _Captures({"cap-1": 1, "cap-2": 1})
+    target.partial = {"cap-2"}
+    ledger = {"src-1": "cap-1", "src-2": "cap-2"}
+
+    failures = await _raw_undo(target, ledger, {"src-1": 1, "src-2": 1}, tmp_path / "raw.json")
+
+    assert target.ids == set() and ledger == {}
+    [failure] = failures
+    assert "raw src-2" in failure and "may still be readable" in failure
 
 
 async def test_raw_undo_dry_run_previews_without_deleting(tmp_path: Path) -> None:

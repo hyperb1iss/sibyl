@@ -12,7 +12,7 @@ import structlog
 
 from sibyl.api.event_types import WSEvent
 from sibyl.persistence.auth_runtime import log_memory_audit_event
-from sibyl_core.auth import MemoryPolicyContext, OrganizationRole, authorize_memory_write
+from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
 from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
@@ -35,6 +35,7 @@ from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.notes import shared_task_note_contents
 from sibyl_core.tasks.workflow import start_planned_epic
 
 log = structlog.get_logger()
@@ -91,53 +92,6 @@ async def _complete_operational_manifest(
 
     async with entity_lock(group_id, expected.id, blocking=True):
         return await entity_manager.complete_embedding_manifest(expected)
-
-
-def serialize_memory_policy_context(
-    policy_context: MemoryPolicyContext | None,
-) -> dict[str, Any] | None:
-    if policy_context is None:
-        return None
-    organization_role = policy_context.organization_role
-    return {
-        "actor_user_id": policy_context.actor_user_id,
-        "organization_id": policy_context.organization_id,
-        "organization_role": organization_role.value
-        if isinstance(organization_role, OrganizationRole)
-        else organization_role,
-        "accessible_projects": sorted(policy_context.accessible_projects)
-        if policy_context.accessible_projects is not None
-        else None,
-        "accessible_delegations": sorted(policy_context.accessible_delegations)
-        if policy_context.accessible_delegations is not None
-        else None,
-        "delegated_authority": policy_context.delegated_authority,
-        "agent_id": policy_context.agent_id,
-        "project_id": policy_context.project_id,
-        "memory_space": policy_context.memory_space,
-        "scope_key": policy_context.scope_key,
-        "source_surface": policy_context.source_surface,
-    }
-
-
-def deserialize_memory_policy_context(
-    payload: dict[str, Any] | None,
-) -> MemoryPolicyContext | None:
-    if payload is None:
-        return None
-    return MemoryPolicyContext(
-        actor_user_id=payload.get("actor_user_id"),
-        organization_id=payload.get("organization_id"),
-        organization_role=payload.get("organization_role"),
-        accessible_projects=payload.get("accessible_projects"),
-        accessible_delegations=payload.get("accessible_delegations"),
-        delegated_authority=payload.get("delegated_authority"),
-        agent_id=payload.get("agent_id"),
-        project_id=payload.get("project_id"),
-        memory_space=payload.get("memory_space"),
-        scope_key=payload.get("scope_key"),
-        source_surface=payload.get("source_surface") or "job",
-    )
 
 
 def _policy_context_project_id(policy_context: MemoryPolicyContext) -> str | None:
@@ -315,7 +269,11 @@ async def _authorize_learning_job_write(
     group_id: str,
     policy_context_payload: dict[str, Any] | None,
 ) -> tuple[MemoryPolicyDecision, MemoryPolicyContext | None]:
-    policy_context = deserialize_memory_policy_context(policy_context_payload)
+    policy_context = (
+        None
+        if policy_context_payload is None
+        else MemoryPolicyContext.from_payload(policy_context_payload)
+    )
     memory_scope = MemoryScope.PROJECT if project_id else MemoryScope.PRIVATE
     if policy_context is not None and policy_context.organization_id != str(group_id):
         decision = MemoryPolicyDecision(
@@ -379,14 +337,16 @@ def _attach_learning_policy_metadata(entity: Any, decision: MemoryPolicyDecision
     metadata = dict(getattr(entity, "metadata", {}) or {})
     metadata.update(
         {
-            "memory_scope": decision.memory_scope.value,
             "policy_allowed": decision.allowed,
             "policy_reason": decision.reason,
             "source_surface": "job",
         }
     )
-    if decision.scope_key:
-        metadata["scope_key"] = decision.scope_key
+    # A task that names its own readers has already passed them on.
+    if "memory_scope" not in metadata:
+        metadata["memory_scope"] = decision.memory_scope.value
+        if decision.scope_key:
+            metadata["scope_key"] = decision.scope_key
     object.__setattr__(entity, "metadata", metadata)
 
 
@@ -870,6 +830,7 @@ async def create_entity(  # noqa: PLR0915
             "embedding_backfill_job_id": embedding_backfill_job_id,
             "derived_work": derived_work,
             "pending_ops_processed": len(pending_results),
+            "pending_ops_dropped": [op["op_id"] for op in pending_results if not op["success"]],
             "deduplicated": deduplicated,
         }
 
@@ -1265,21 +1226,9 @@ async def create_learning_procedure(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        notes_getter = getattr(entity_manager, "get_notes_for_task", None)
-        note_contents: list[str] = []
-        if callable(notes_getter):
-            try:
-                notes = await notes_getter(task.id, limit=20)
-                note_contents = [
-                    note.content for note in notes if getattr(note, "content", "").strip()
-                ]
-            except Exception as exc:
-                log.debug(
-                    "create_learning_procedure_notes_failed",
-                    task_id=task.id,
-                    error=str(exc),
-                )
-
+        note_contents = await shared_task_note_contents(
+            task, entity_manager=entity_manager, group_id=group_id
+        )
         procedure = build_learning_procedure(task, note_contents)
         if procedure is None:
             result = {
@@ -1469,11 +1418,7 @@ async def update_task(
 
             # Auto-start epic if task moves to forward-progress state
             if new_status:
-                task_entity = updated or await entity_manager.get(task_id)
-                resolved_epic = epic_id or (
-                    task_entity.metadata.get("epic_id") if task_entity else None
-                )
-                await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
+                await start_planned_epic(entity_manager, updated, new_status)
 
         # Broadcast outside the lock
         await _safe_broadcast(

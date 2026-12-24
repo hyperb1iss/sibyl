@@ -32,7 +32,6 @@ from sibyl_core.auth import (
     AuthUser,
     GitHubUserIdentity,
     OrganizationRole,
-    PasswordChange,
     PrincipalKind,
 )
 from sibyl_core.auth.models import coerce_principal_kind
@@ -390,83 +389,6 @@ class SurrealUserRepository(_SurrealAuthRepository):
         except PasswordError:
             return None
         return _user_from_record(record) if ok else None
-
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser:
-        record = await self._select_one(
-            "SELECT * FROM users WHERE uuid = $uuid LIMIT 1;", uuid=str(user.id)
-        )
-        if record is None:
-            msg = f"User not found: {user.id}"
-            raise LookupError(msg)
-
-        updated = dict(record)
-        if email is not None:
-            normalized_email = email.strip().lower()
-            if not normalized_email:
-                raise ValueError("Email is required")
-            existing = await self.get_by_email(normalized_email)
-            if existing is not None and existing.id != user.id:
-                raise ValueError("Email is already in use")
-            updated["email"] = normalized_email
-        if name is not None:
-            normalized_name = name.strip()
-            if not normalized_name:
-                raise ValueError("Name is required")
-            updated["name"] = normalized_name
-        if avatar_url is not None:
-            updated["avatar_url"] = avatar_url.strip() or None
-        updated["updated_at"] = _utcnow()
-
-        written = await self._replace("users", uuid=user.id, record=updated)
-        return _user_from_record(written)
-
-    async def change_password(self, user: AuthUser, change: PasswordChange) -> AuthUser:
-        record = await self._select_one(
-            "SELECT * FROM users WHERE uuid = $uuid LIMIT 1;", uuid=str(user.id)
-        )
-        if record is None:
-            msg = f"User not found: {user.id}"
-            raise LookupError(msg)
-
-        if (
-            record.get("password_salt")
-            and record.get("password_hash")
-            and record.get("password_iterations")
-        ):
-            if not change.current_password:
-                raise ValueError("Current password is required")
-            try:
-                ok = verify_password(
-                    change.current_password,
-                    salt_hex=str(record["password_salt"]),
-                    hash_hex=str(record["password_hash"]),
-                    iterations=_coerce_int(
-                        record.get("password_iterations"),
-                        field_name="user.password_iterations",
-                    ),
-                )
-            except PasswordError as e:
-                raise ValueError("Invalid current password") from e
-            if not ok:
-                raise ValueError("Invalid current password")
-
-        password_state = hash_password(change.new_password)
-        updated = {
-            **record,
-            "password_salt": password_state.salt_hex,
-            "password_hash": password_state.hash_hex,
-            "password_iterations": password_state.iterations,
-            "updated_at": _utcnow(),
-        }
-        written = await self._replace("users", uuid=user.id, record=updated)
-        return _user_from_record(written)
 
 
 class SurrealOrganizationRepository(_SurrealAuthRepository):

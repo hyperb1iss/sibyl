@@ -16,6 +16,7 @@ from sibyl.mcp_tools.context import (
     require_context as _require_mcp_context,
     resolve_project_scope as _resolve_mcp_project_scope,
 )
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.mcp_tools.management import (
     _authorize_mcp_manage_action,
     _manage_mcp_action,
@@ -48,6 +49,7 @@ from sibyl_core.models.context import (
 )
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
+from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
 from sibyl_core.services.surreal_content import MemoryScope
 from tests.harness.auth import stub_auth_context
 
@@ -993,6 +995,38 @@ async def test_add_mcp_entity_creates_project_record_for_projects(
 
 
 @pytest.mark.asyncio
+async def test_add_mcp_entity_leaves_a_task_note_to_the_action_that_checks_the_task() -> None:
+    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+    add = AsyncMock(return_value={"success": True, "id": "note_1"})
+
+    with (
+        patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
+        patch("sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=None)),
+        patch("sibyl_core.tools.core.add", add),
+        pytest.raises(ToolRefusedError, match="add_note"),
+    ):
+        await _add_mcp_entity(
+            title="Root cause",
+            content="The lock was never released.",
+            entity_type="Note",
+            category=None,
+            languages=None,
+            tags=None,
+            related_to=None,
+            metadata={"task_id": "task_theirs"},
+            project=None,
+            priority=None,
+            assignees=None,
+            due_date=None,
+            technologies=None,
+            depends_on=None,
+            repository_url=None,
+        )
+
+    add.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("entity_type", "key_projects"), [("decision", None), ("project", ["project-a"])]
 )
@@ -1191,7 +1225,9 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
         "actor_user_id": ctx.user_id,
         "organization_id": ctx.org_id,
         "organization_role": None,
+        "is_global_admin": False,
         "accessible_projects": ["project-a"],
+        "accessible_teams": [],
         "accessible_delegations": [],
         "delegated_authority": None,
         "agent_id": None,
@@ -1271,8 +1307,9 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
         scope_key="project-a",
         project_id="project-a",
     )
-    preview = SimpleNamespace(
+    preview = MemoryCorrectionPreview(
         allowed=True,
+        source_id="raw-1",
         action="mark_wrong",
         reason="Incorrect",
         audit_action="memory.correction.mark_wrong",
@@ -1280,8 +1317,11 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
         affected_derived_ids=["decision-1"],
         target_lifecycle_state="contested",
         target_lifecycle_flags=[],
+        reversible=True,
+        recall_impact={},
+        synthesis_impact={},
     )
-    result = SimpleNamespace(
+    result = MemoryCorrectionResult(
         applied=True,
         preview=preview,
         updated_memory=SimpleNamespace(revision=2),
@@ -1335,6 +1375,7 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
     )
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.correction.mark_wrong"
+    assert "Incorrect" not in str(audit.await_args.kwargs)
 
 
 @pytest.mark.asyncio

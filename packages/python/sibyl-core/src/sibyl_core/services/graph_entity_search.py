@@ -191,11 +191,12 @@ class _EntitySearchManager:
         }
         return [rows_by_id[entity_id] for entity_id in ordered_ids if entity_id in rows_by_id]
 
-    async def get_notes_for_task(self, task_id: str, limit: int = 50) -> list[Entity]:
+    async def get_notes_for_task(self, task_id: str) -> list[Entity]:
         # Among several usable equalities the 3.x planner picks the type
         # index and walks every note; the hint keeps the lookup on the task
         # index (part of the base graph schema), which holds only this task's
-        # notes.
+        # notes. It returns every one: a caller that wants fewer has to drop
+        # the notes its reader may not see before it counts.
         rows = normalize_records(
             await self._client.execute_query(
                 """
@@ -204,12 +205,10 @@ class _EntitySearchManager:
                 WHERE group_id = $group_id
                   AND entity_type = 'note'
                   AND task_id = $task_id
-                ORDER BY created_at DESC, uuid DESC
-                LIMIT $limit;
+                ORDER BY created_at DESC, uuid DESC;
                 """,
                 group_id=self._group_id,
                 task_id=task_id,
-                limit=max(int(limit), 1),
             )
         )
         return [_entity_from_row(row) for row in rows]

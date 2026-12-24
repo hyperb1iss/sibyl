@@ -154,10 +154,9 @@ class MockEntityManager:
 
         return results[offset : offset + limit]
 
-    async def get_notes_for_task(self, task_id: str, limit: int = 50) -> list[Entity]:
+    async def get_notes_for_task(self, task_id: str) -> list[Entity]:
         """Return stored task notes."""
-        notes = (self.notes_by_task or {}).get(task_id, [])
-        return notes[:limit]
+        return (self.notes_by_task or {}).get(task_id, [])
 
 
 @dataclass

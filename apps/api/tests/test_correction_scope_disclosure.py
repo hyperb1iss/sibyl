@@ -236,6 +236,83 @@ async def test_correction_scope_mcp_replay_rechecks_grants_without_reapplying(
     assert result["data"]["correction_action"] == "hide"
 
 
+@pytest.mark.parametrize(
+    "shortfall",
+    [
+        {},
+        {"propagation_complete": False},
+        {"refused_entity_ids": ["decision_kept"]},
+        {"projection_walk_truncated": True},
+    ],
+)
+async def test_mcp_never_calls_a_partial_correction_done(
+    correction_disclosure_rows, monkeypatch, shortfall
+):
+    from sibyl_core.services import memory as memory_service
+    from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
+
+    root = correction_disclosure_rows
+    preview = MemoryCorrectionPreview(
+        allowed=True,
+        source_id=root.id,
+        action="redact",
+        reason="outdated",
+        target_lifecycle_state="active",
+        target_lifecycle_flags=["redacted"],
+        affected_source_ids=[root.id],
+        affected_derived_ids=[],
+        reversible=True,
+        audit_action="memory.correction.redact",
+        recall_impact={},
+        synthesis_impact={},
+    )
+    result = MemoryCorrectionResult(applied=True, preview=preview, updated_memory=root, **shortfall)
+    monkeypatch.setattr(management, "get_raw_memory", AsyncMock(return_value=root))
+    monkeypatch.setattr(management, "log_memory_audit_event", AsyncMock())
+    monkeypatch.setattr(context, "get_writable_projects", AsyncMock(return_value={"project-a"}))
+    monkeypatch.setattr(context, "get_maintained_projects", AsyncMock(return_value=set()))
+    monkeypatch.setattr(memory_service, "apply_memory_correction", AsyncMock(return_value=result))
+
+    payload = await management._manage_memory_correction(
+        ctx=McpContext(org_id=root.organization_id, user_id="owner", scopes=["mcp"]),
+        entity_id=root.id,
+        data={"action": "redact", "reason": "outdated"},
+        accessible_projects={"project-a"},
+        policy_decision=None,
+    )
+
+    partial = bool(shortfall)
+    assert payload["success"] is not partial
+    assert payload["data"]["applied"] is True
+    assert payload["data"]["partially_applied"] is partial
+    assert ("may still be readable" in payload["message"]) is partial
+
+
+@pytest.mark.parametrize("applied", [True, False], ids=["left-copies-behind", "refused"])
+async def test_mcp_repeats_the_answer_to_a_correction_that_was_made(monkeypatch, applied):
+    ctx = McpContext(org_id=str(uuid4()), user_id="owner", scopes=["mcp"])
+    monkeypatch.setattr(context, "require_context", AsyncMock(return_value=ctx))
+    monkeypatch.setattr(context, "get_accessible_projects", AsyncMock(return_value={"project-a"}))
+    monkeypatch.setattr(management, "_authorize_mcp_manage_action", AsyncMock(return_value=None))
+    answer = {"success": False, "data": {"applied": applied, "partially_applied": applied}}
+    monkeypatch.setattr(management, "_manage_memory_correction", AsyncMock(return_value=answer))
+    monkeypatch.setattr(
+        management, "reserve_idempotency_record", AsyncMock(return_value=(object(), True))
+    )
+    complete = AsyncMock()
+    monkeypatch.setattr(management, "complete_idempotency_record", complete)
+
+    await management._manage_mcp_action.__wrapped__(
+        action="correct_memory",
+        entity_id="root",
+        data={"action": "redact", "reason": "outdated", "idempotency_key": "once"},
+    )
+
+    assert [call.kwargs["response_body"] for call in complete.await_args_list] == (
+        [answer] if applied else []
+    )
+
+
 @pytest.mark.parametrize("surface", ["rest-preview", "rest-apply", "mcp"])
 async def test_correction_scope_fresh_entry_points_forward_grants(
     correction_disclosure_rows, monkeypatch, surface

@@ -270,8 +270,13 @@ export function useRevokeApiKey() {
 }
 
 export function useChangePassword() {
+  const queryClient = useQueryClient();
+
   return useMutation({
     mutationFn: (data: PasswordChangeRequest) => securityApi.changePassword(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.security.sessions });
+    },
   });
 }
 

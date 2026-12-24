@@ -1,4 +1,3 @@
-import hashlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from sibyl.api.routes import users as user_routes
+from sibyl.auth.jwt import create_access_token
 from sibyl_core.auth import AuthUser
 
 
@@ -35,8 +35,8 @@ async def test_request_password_reset_uses_runtime_helper(
     request_reset = AsyncMock()
     monkeypatch.setattr(user_routes, "request_password_reset_token", request_reset)
 
-    response = await user_routes.request_password_reset(
-        user_routes.PasswordResetRequest(email="person@example.com")
+    response = await user_routes.request_password_reset.__wrapped__(
+        SimpleNamespace(), user_routes.PasswordResetRequest(email="person@example.com")
     )
 
     assert response["message"].startswith("If an account exists")
@@ -50,11 +50,12 @@ async def test_confirm_password_reset_uses_runtime_helper(
     confirm_reset = AsyncMock()
     monkeypatch.setattr(user_routes, "confirm_password_reset_token", confirm_reset)
 
-    await user_routes.confirm_password_reset(
+    await user_routes.confirm_password_reset.__wrapped__(
+        SimpleNamespace(),
         user_routes.PasswordResetConfirmRequest(
             token="reset-token",
             new_password="new-password-123",
-        )
+        ),
     )
 
     confirm_reset.assert_awaited_once_with("reset-token", "new-password-123")
@@ -107,7 +108,9 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
     update_user = AsyncMock(return_value=SimpleNamespace(id=auth.user.id))
     monkeypatch.setattr(user_routes, "update_auth_user", update_user)
 
-    await user_routes.change_password(
+    request = SimpleNamespace(headers={}, cookies={})
+    await user_routes.change_password.__wrapped__(
+        request=request,
         data=user_routes.PasswordChangeRequest(
             current_password="old-password",
             new_password="new-password-123",
@@ -117,13 +120,12 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
 
     update_user.assert_awaited_once_with(
         user_id=auth.user.id,
-        email=None,
         name=None,
         avatar_url=None,
         current_password="old-password",
         new_password="new-password-123",
         organization_id=auth.organization.id,
-        request=None,
+        request=request,
     )
 
 
@@ -157,14 +159,16 @@ async def test_revoke_all_sessions_returns_revoked_count(
     auth = _auth()
     revoke_all = AsyncMock(return_value=2)
     monkeypatch.setattr(user_routes, "revoke_all_user_sessions", revoke_all)
-    request = SimpleNamespace(headers={"authorization": "Bearer keep-token"}, cookies={})
+    kept = uuid4()
+    token = create_access_token(user_id=auth.user.id, session_id=kept)
+    request = SimpleNamespace(headers={"authorization": f"Bearer {token}"}, cookies={})
 
     response = await user_routes.revoke_all_sessions(request=request, auth=auth)
 
     assert response.revoked == 2
     revoke_all.assert_awaited_once_with(
         user_id=auth.user.id,
-        exclude_token_hash=hashlib.sha256(b"keep-token").hexdigest(),
+        exclude_session_id=kept,
     )
 
 

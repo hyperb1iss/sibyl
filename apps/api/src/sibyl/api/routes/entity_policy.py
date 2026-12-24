@@ -1,7 +1,7 @@
 """Canonical policy ownership for entity routes."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -298,6 +298,18 @@ async def resolve_entity_list_project_filter(
     return effective_project_ids, sorted(accessible_projects), True
 
 
+def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[Any], bool]:
+    """The read rule for graph rows, bound to one caller."""
+    return partial(
+        entity_visible_to_reader,
+        reader_user_id=reader_user_id(ctx),
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=reader_memory_grants(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+    )
+
+
 async def verify_epic(
     ctx: AuthContext, entity_manager: Any, epic_id: str, project_id: str | None
 ) -> None:
@@ -334,27 +346,11 @@ async def require_entity_scope_visible(
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
-    reader_user_id = str(getattr(getattr(ctx, "user", None), "id", None) or "") or None
-    if not entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
-    ):
+    visible = reader_filter(ctx, accessible_projects)
+    if not visible(entity):
         raise HTTPException(status_code=404, detail="Entity not found")
     if entity.id not in await available_capture_projection_rows(
-        str(ctx.organization_id),
-        {entity.id: entity},
-        source_visible=partial(
-            entity_visible_to_reader,
-            reader_user_id=reader_user_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=reader_memory_grants(ctx),
-            accessible_teams=set(ctx.accessible_teams),
-            accessible_delegations=set(ctx.accessible_delegations),
-        ),
+        str(ctx.organization_id), {entity.id: entity}, source_visible=visible
     ):
         raise HTTPException(status_code=404, detail="Entity not found")
     return accessible_projects
@@ -460,19 +456,24 @@ async def authorized_graph_scope_key(
     already verified, so a payload never addresses a row at a project its
     writer has not proved access to. A project write that names another project
     as its key is refused, because keying it to the verified one would show the
-    row to readers its writer did not choose. Every other declared scope names
-    its own audience: it is authorized exactly as ``POST /memory/raw``
-    authorizes it, and the key it names is stamped only after that passes. A
-    refused scope raises before anything is written.
+    row to readers its writer did not choose. An API key bound to memory spaces
+    proves the declared space too, because the project check knows nothing of
+    those. Every other declared scope names its own audience: it is authorized
+    exactly as ``POST /memory/raw`` authorizes it, and the key it names is
+    stamped only after that passes. A refused scope raises before anything is
+    written.
     """
     fields = metadata or {}
     declared = fields.get("memory_scope")
     declared_key = fields.get("scope_key")
-    if declared is None or (isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES):
+    project_keyed = isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES
+    if declared is None or project_keyed:
         memory_auth.refuse_project_scope_key_mismatch(
             memory_scope=declared, scope_key=declared_key, project_id=verified_project_id
         )
-        return verified_project_id
+        if declared is None or ctx.api_key_memory_scope_keys is None:
+            return verified_project_id
+        declared_key = verified_project_id if declared == "project" else None
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,
         action=MemoryPolicyAction.WRITE,
@@ -482,7 +483,7 @@ async def authorized_graph_scope_key(
         request=request,
         project_id=verified_project_id,
     )
-    return decision.scope_key
+    return verified_project_id if project_keyed else decision.scope_key
 
 
 async def validate_related_to_targets_for_write(

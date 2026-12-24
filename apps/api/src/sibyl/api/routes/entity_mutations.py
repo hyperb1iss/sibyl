@@ -1,5 +1,6 @@
 """Canonical mutations ownership for entity routes."""
 
+import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -31,6 +32,7 @@ from sibyl.api.routes import (
     entity_policy as policy,
     entity_serialization as serialization,
 )
+from sibyl.api.routes.tasks import address_task_note
 from sibyl.api.schemas import (
     EntityCreate,
     EntityResponse,
@@ -66,15 +68,18 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
     entity_scope_stamps,
+    possible_passage_ids,
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
     should_project_passages,
 )
+from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tools.add import stored_description
@@ -213,6 +218,8 @@ def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
             },
         )
     message = str(result.message or "Entity creation failed")
+    if result.failure == "not_found":
+        raise HTTPException(status_code=404, detail=message)
     if result.failure == "refused":
         raise HTTPException(status_code=400, detail=sanitize_error_text(message))
     # Whether the row landed is not known. A 5xx keeps the caller's copy, and
@@ -336,6 +343,10 @@ async def create_entity(
             status_code=422, detail="Protected writes require authenticated sync=true"
         )
 
+    # The body as it was sent: a retry still matches it after the task has moved.
+    requested = entity.model_dump(mode="json")
+    entity = await address_task_note(entity, org=org, ctx=ctx)
+
     # Extract task-specific fields from metadata if present
     project = entity.metadata.get("project_id") if entity.metadata else None
     epic = entity.metadata.get("epic_id") if entity.metadata else None
@@ -368,7 +379,7 @@ async def create_entity(
     # repeats one the client sent.
     request_metadata: dict[str, object] = without_client_embedding_stamp(entity.metadata)
     idempotency_payload = {
-        "body": entity.model_dump(mode="json"),
+        "body": requested,
         "query": {"sync": sync},
     }
 
@@ -634,6 +645,136 @@ async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
     return existing
 
 
+def _patchable_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
+    """The part of a patch that this row lets its caller set.
+
+    Only the routes that check a task put a note on it, and a note that is on
+    one goes where the task goes.
+    """
+    if existing.entity_type != EntityType.NOTE:
+        return patch
+    fixed = {"task_id"}
+    if (existing.metadata or {}).get("task_id"):
+        fixed.add("project_id")
+    return {key: value for key, value in patch.items() if key not in fixed}
+
+
+async def _authorize_move(
+    content_session: Any, ctx: AuthContext, existing: Any, metadata: dict[str, Any]
+) -> dict[str, Any]:
+    """The project fields a patch leaves on a row, once its caller may write there.
+
+    Naming another project moves the row, so the destination takes what the
+    current project already took: contributor there, inside the key's projects.
+    A project memory is read through its scope key, which moves with it. Left
+    behind, one project would edit the row and another would read it.
+    """
+    if "project_id" not in metadata:
+        return {}
+    destination = str(metadata["project_id"] or "") or None
+    if destination == row_project(existing):
+        return {}
+    await verify_entity_project_access(
+        content_session,
+        ctx,
+        destination,
+        required_role=ProjectRole.CONTRIBUTOR,
+        require_existing_project=True,
+    )
+    moved: dict[str, Any] = {"project_id": destination}
+    if destination and (existing.metadata or {}).get("memory_scope") == "project":
+        moved["scope_key"] = await policy.authorized_graph_scope_key(
+            ctx,
+            metadata={"memory_scope": "project"},
+            verified_project_id=destination,
+            surface="entities_move",
+        )
+    return moved
+
+
+def _patched_metadata(
+    existing: Any,
+    patch: dict[str, Any],
+    *,
+    moved: dict[str, Any],
+    actor_id: str | None,
+) -> dict[str, Any]:
+    """Merge a patch into a row's metadata, keeping what only the server writes.
+
+    Reassigning the stored owner channels would hand the row to a different
+    principal or project. Capture provenance is kept for the same reason,
+    because the correction write-through retires rows by querying it, so a
+    patch that could rewrite it could nominate this row to be retired later by
+    a correction on an unrelated capture. The structure keys go the same way,
+    so a forwarded body cannot plant a plan the server never validated.
+    """
+    stored = getattr(existing, "metadata", {}) or {}
+    merged = {
+        **stored,
+        **{
+            key: value
+            for key, value in strip_structure_metadata(patch).items()
+            if key not in SERVER_OWNED_METADATA_KEYS
+        },
+        **moved,
+    }
+    if existing.entity_type == EntityType.TASK and "status" in patch:
+        # The caller read the row under its lock, so its status decides the
+        # completion record the way the complete transition does: stamped into
+        # done, kept on done, cleared on reopen.
+        merged.update(
+            completion_updates(
+                stored.get("status") or getattr(existing, "status", None),
+                patch.get("status"),
+                actor_id=actor_id,
+            )
+        )
+    return merged
+
+
+def _changed_keys(existing: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+    """The part of a row's new metadata that an edit has to write.
+
+    A key sent back as it was read would undo a change made since, such as
+    a note's move with its task. Compared as JSON, where 1 is not true.
+    """
+    stored = existing.metadata or {}
+    as_json = partial(json.dumps, sort_keys=True, default=str)
+    return {
+        key: value
+        for key, value in metadata.items()
+        if key not in stored or as_json(stored[key]) != as_json(value)
+    }
+
+
+async def _changed_metadata(
+    existing: Any,
+    metadata: dict[str, Any],
+    *,
+    entity_manager: Any,
+    ctx: AuthContext,
+    content_session: Any,
+    project_id: str | None,
+) -> dict[str, Any]:
+    """The keys an edit changes, once the caller may change them.
+
+    An edit that takes a row out of recall does what a correction does, and
+    takes the same: being its author, or what a delete takes. A task is filed
+    only under an epic that the tasks route would take.
+    """
+    changed = _changed_keys(existing, metadata)
+    author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
+    if not author and not graph_metadata_recallable({**existing.metadata, **changed}):
+        await _require_delete_access(
+            existing, ctx=ctx, content_session=content_session, project_id=project_id
+        )
+    if existing.entity_type == EntityType.TASK and changed.get("epic_id"):
+        await policy.verify_epic(
+            ctx, entity_manager, str(changed["epic_id"]), changed.get("project_id", project_id)
+        )
+    return changed
+
+
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
@@ -697,34 +838,13 @@ async def update_entity(
             if update.tags is not None:
                 update_data["tags"] = update.tags
             if update.metadata is not None:
-                # Merge metadata, keeping the stored owner channels: reassigning
-                # them would hand the row to a different principal or project.
-                # Capture provenance is kept for the same reason, because the
-                # correction write-through retires rows by querying it, so a
-                # patch that could rewrite it could nominate this row to be
-                # retired later by a correction on an unrelated capture. The
-                # structure keys go the same way, so a forwarded body cannot
-                # plant a plan the server never validated.
-                existing_meta = getattr(existing, "metadata", {}) or {}
-                update_data["metadata"] = {
-                    **existing_meta,
-                    **{
-                        key: value
-                        for key, value in strip_structure_metadata(update.metadata).items()
-                        if key not in SERVER_OWNED_METADATA_KEYS
-                    },
-                }
-                if existing.entity_type == EntityType.TASK and "status" in update.metadata:
-                    # The row was read under this lock, so its status decides
-                    # the completion record the way the complete transition
-                    # does: stamped into done, kept on done, cleared on reopen.
-                    update_data["metadata"].update(
-                        completion_updates(
-                            existing_meta.get("status") or getattr(existing, "status", None),
-                            update.metadata.get("status"),
-                            actor_id=str(ctx.user.id) if ctx.user is not None else None,
-                        )
-                    )
+                patch = _patchable_metadata(existing, update.metadata)
+                update_data["metadata"] = _patched_metadata(
+                    existing,
+                    patch,
+                    moved=await _authorize_move(content_session, ctx, existing, patch),
+                    actor_id=str(ctx.user.id) if ctx.user is not None else None,
+                )
 
             structure_metadata_changed = (
                 update.spans is not None or update.atomic is not None or update.content is not None
@@ -737,6 +857,16 @@ async def update_entity(
                     base_metadata=update_data.get(
                         "metadata", dict(getattr(existing, "metadata", {}) or {})
                     ),
+                )
+
+            if "metadata" in update_data:
+                update_data["metadata"] = await _changed_metadata(
+                    existing,
+                    update_data["metadata"],
+                    entity_manager=runtime.entity_manager,
+                    ctx=ctx,
+                    content_session=content_session,
+                    project_id=project_id,
                 )
 
             if ctx.user is not None:
@@ -849,7 +979,6 @@ async def update_entity(
 
 # A note is shown on its task or epic and has no page of its own.
 _TYPES_WITH_NOTES = frozenset({EntityType.TASK, EntityType.EPIC})
-_ALL_NOTES = 10_000
 
 # Rows that never count as someone's work linking to an entity: the project
 # itself and what the server derives from memories.
@@ -950,7 +1079,7 @@ async def _deletable_notes(
         return []
     task_project_id = policy.entity_read_project_id(existing)
     notes: list[Any] = []
-    for note in await runtime.entity_manager.get_notes_for_task(existing.id, limit=_ALL_NOTES):
+    for note in await runtime.entity_manager.get_notes_for_task(existing.id):
         try:
             await _require_delete_access(
                 note,
@@ -1136,6 +1265,20 @@ async def delete_entity(
             doomed = [*(note.id for note in notes), entity_id]
             if entity_id not in await runtime.entity_manager.delete_many(doomed):
                 raise HTTPException(status_code=500, detail="Delete failed")
+
+            # A note can join its task until the task is gone, and a passage its note
+            # until the note is. Neither can from here on.
+            late = await _deletable_notes(
+                runtime, existing, ctx=ctx, content_session=content_session
+            )
+            leftovers = [note.id for note in late] + [
+                passage_id
+                for note in [*notes, *late]
+                if should_project_passages(note)
+                for passage_id in possible_passage_ids(note.id)
+            ]
+            if leftovers:
+                await runtime.entity_manager.delete_many(leftovers)
 
             if existing.entity_type == EntityType.PROJECT:
                 await delete_project_record(

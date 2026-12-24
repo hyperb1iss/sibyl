@@ -67,7 +67,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
     }
     try {
       await changePassword.mutateAsync({ current_password: current, new_password: next });
-      toast.success('Password changed');
+      toast.success('Password changed. You are signed out everywhere else.');
       onDone();
     } catch (error) {
       toast.error(failureReason(error, "Couldn't change your password."));

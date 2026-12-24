@@ -13,6 +13,10 @@ from sibyl_core.auth import (
 )
 
 
+def project_not_found_detail(project_id: object) -> str:
+    return f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
+
+
 class InvalidAuthClaimsError(ValueError):
     """JWT/API-key claims are present but unusable."""
 

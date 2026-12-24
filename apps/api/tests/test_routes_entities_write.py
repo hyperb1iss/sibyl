@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager, nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -1711,7 +1711,7 @@ async def test_create_entity_binds_scoped_metadata_to_authenticated_principal() 
 @pytest.mark.asyncio
 async def test_create_entity_drops_scope_principal_without_authenticated_user() -> None:
     org = _org()
-    ctx = SimpleNamespace(user=None)
+    ctx = SimpleNamespace(user=None, api_key_memory_scope_keys=None)
     entity = EntityCreate(
         name="Private capture",
         content="Capture this.",
@@ -2026,6 +2026,41 @@ async def test_create_entity_refuses_a_declared_scope_the_raw_route_refuses(
     assert exc.value.detail == reason
     add_mock.assert_not_awaited()
     archive.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["project", "private"])
+@pytest.mark.parametrize("granted", [True, False])
+async def test_create_entity_holds_a_key_to_its_memory_spaces(scope: str, granted: bool) -> None:
+    """The project check knows a key's projects, never the memory spaces it is bound to."""
+    owner = str(_ctx().user.id)
+    space = "project\x1fproject_cwd" if scope == "project" else f"private\x1f{owner}"
+    ctx = stub_auth_context(api_key_memory_scope_keys={space if granted else "team\x1fother"})
+    add_mock = _added()
+
+    with (
+        patch(
+            "sibyl.api.routes.memory_auth.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_cwd"}),
+        ),
+        nullcontext() if granted else pytest.raises(HTTPException) as exc,
+    ):
+        await _create_with_scope(
+            _team_remember("project_cwd", scope=scope),
+            ctx=ctx,
+            teams=set(),
+            add_mock=add_mock,
+            archive=AsyncMock(),
+        )
+
+    if granted:
+        stored = add_mock.await_args.kwargs["metadata"]
+        assert stored["memory_scope"] == scope
+        assert stored.get("scope_key") == ("project_cwd" if scope == "project" else None)
+    else:
+        assert exc.value.status_code == 403
+        assert exc.value.detail == "api_key_memory_space_denied"
+        add_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2396,7 +2431,7 @@ async def test_update_entity_keeps_owner_metadata_out_of_the_caller_merge() -> N
             content_session=None,
         )
 
-    merged = runtime.entity_manager.update.await_args.args[1]["metadata"]
+    merged = existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
     assert merged["principal_id"] == owner
     assert merged["memory_scope"] == "private"
     assert "scope_key" not in merged
@@ -2451,7 +2486,7 @@ async def _patch_task(existing: SimpleNamespace, metadata: dict[str, object]) ->
             ctx=_ctx_for_completion,
             content_session=None,
         )
-    return runtime.entity_manager.update.await_args.args[1]["metadata"]
+    return existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
 
 
 @pytest.mark.asyncio
@@ -2484,6 +2519,22 @@ async def test_editing_a_task_that_is_already_done_keeps_its_completion() -> Non
     assert merged["completed_by"] == "original-finisher"
     assert merged["completed_at"] == "2026-10-01T09:00:00+00:00"
     assert "modified_by" not in merged
+
+
+@pytest.mark.asyncio
+async def test_a_patch_cannot_name_the_rows_a_row_was_made_from() -> None:
+    """Whoever may correct a source retires every row that names it."""
+    planted = {
+        "raw_source_ids": ["raw-mine"],
+        "review_capture_id": "raw-mine",
+        "parent_entity_id": "episode_mine",
+        "source_entity_id": "episode_mine",
+        "projection_kind": "passage",
+    }
+    merged = await _patch_task(_task_entity("doing"), {**planted, "note": "kept"})
+
+    assert merged["note"] == "kept"
+    assert not planted.keys() & merged.keys()
 
 
 @pytest.mark.asyncio
@@ -2778,7 +2829,7 @@ async def test_update_entity_nulls_a_withdrawn_plan_because_merge_cannot_delete(
     written = runtime.entity_manager.update.await_args.args[1]["metadata"]
     assert "agent_spans" in written
     assert written["agent_spans"] is None
-    assert written["memory_scope"] == "private"
+    assert "memory_scope" not in written
     # The re-cut has to happen on the request path: the only other caller of the
     # reprojection is an arq job nothing enqueues.
     reproject.assert_awaited_once()
@@ -2862,7 +2913,7 @@ async def test_update_entity_withdraws_a_receipt_about_a_body_that_is_gone() -> 
     assert written["probe_rehearsal"] is None
     assert written["probe_last_replay"] is None
     # The questions still stand; only the verdict about the old body is dropped.
-    assert written["memory_probes"] == ["why did it break"]
+    assert "memory_probes" not in written
 
 
 @pytest.mark.asyncio
@@ -3040,7 +3091,7 @@ async def test_update_entity_keeps_an_atomic_claim_across_a_content_edit() -> No
         )
 
     written = runtime.entity_manager.update.await_args.args[1]["metadata"]
-    assert written["agent_atomic"] is True
+    assert "agent_atomic" not in written
 
 
 @pytest.mark.asyncio
@@ -3112,6 +3163,240 @@ async def test_update_entity_restamps_spans_when_only_the_scope_changed() -> Non
     reproject.assert_not_awaited()
     restamp.assert_awaited_once()
     assert restamp.await_args.kwargs["source"] is updated
+
+
+def _project_memory_entity(entity_type: EntityType = EntityType.DECISION) -> SimpleNamespace:
+    entity = _private_memory_entity(owner=str(_ctx_for_completion.user.id))
+    entity.entity_type = entity_type
+    entity.metadata = {
+        "memory_scope": "project",
+        "scope_key": "project_mine",
+        "project_id": "project_mine",
+    }
+    return entity
+
+
+async def _move(
+    existing: SimpleNamespace,
+    destination: object,
+    *,
+    refused: frozenset[object] = frozenset(),
+    ctx: AuthContext = _ctx_for_completion,
+    also: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Patch the row's project and return the metadata that was stored."""
+    from sibyl.auth.authorization import ProjectAuthorizationError
+
+    async def verify(_session, _ctx, project_id, **required) -> None:
+        assert required == {
+            "required_role": ProjectRole.CONTRIBUTOR,
+            "require_existing_project": True,
+        }
+        if project_id in refused:
+            raise ProjectAuthorizationError(
+                project_id=str(project_id), required_role=ProjectRole.CONTRIBUTOR, actual_role=None
+            )
+
+    async def update(_entity_id, patch_data):
+        return SimpleNamespace(**{**vars(existing), **patch_data})
+
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(
+            get=AsyncMock(return_value=existing), update=AsyncMock(side_effect=update)
+        ),
+        relationship_manager=SimpleNamespace(),
+    )
+    with (
+        _update_patches(runtime),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify),
+        patch(
+            "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_mine"}),
+        ),
+    ):
+        await update_entity(
+            entity_id=existing.id,
+            update=EntityUpdate(
+                metadata={"project_id": destination, "note": "kept", **(also or {})}
+            ),
+            request=_request(),
+            org=_org(),
+            ctx=ctx,
+            content_session=None,
+        )
+    return existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["project_theirs", None, ""])
+async def test_a_row_cannot_be_moved_where_its_mover_may_not_write(destination: object) -> None:
+    from sibyl.auth.authorization import ProjectAuthorizationError
+
+    existing = _project_memory_entity()
+    with pytest.raises(ProjectAuthorizationError) as refusal:
+        await _move(existing, destination, refused=frozenset({"project_theirs", None}))
+    assert refusal.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_moving_a_project_memory_moves_the_people_who_read_it() -> None:
+    merged = await _move(_project_memory_entity(), "project_ours")
+
+    assert merged["project_id"] == merged["scope_key"] == "project_ours"
+    assert merged["note"] == "kept"
+
+
+@pytest.mark.asyncio
+async def test_a_key_cannot_move_a_memory_out_of_its_memory_spaces() -> None:
+    ctx = stub_auth_context(api_key_memory_scope_keys={"project\x1fproject_mine"})
+    with (
+        patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()),
+        patch(
+            "sibyl.api.routes.memory_auth.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_mine", "project_ours"}),
+        ),
+        pytest.raises(HTTPException) as refusal,
+    ):
+        await _move(_project_memory_entity(), "project_ours", ctx=ctx)
+    assert refusal.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_private_memory_stays_private_when_its_project_changes() -> None:
+    existing = _private_memory_entity(owner=str(_ctx_for_completion.user.id))
+    existing.metadata["project_id"] = "project_mine"
+    merged = await _move(existing, "project_ours")
+
+    assert merged["project_id"] == "project_ours"
+    assert merged["memory_scope"] == "private"
+    assert "scope_key" not in merged
+
+
+def _note_for_a_task(**readers: object) -> EntityCreate:
+    return EntityCreate(
+        name="Root cause",
+        content="The lock was never released.",
+        entity_type=EntityType.NOTE,
+        skip_conflicts=True,
+        metadata={
+            "task_id": "task_theirs",
+            "author_name": "Ada",
+            "project_id": "project_mine",
+            "memory_scope": "project",
+            **readers,
+        },
+    )
+
+
+async def _store_note(route: str, *, may_write: bool, **readers: object) -> AsyncMock:
+    """Send a note naming a task in another project, and return the graph writer."""
+    from sibyl.auth.authorization import ProjectAuthorizationError
+
+    task = Entity(
+        id="task_theirs",
+        entity_type=EntityType.TASK,
+        name="Rotate the keys",
+        metadata={"project_id": "project_theirs"},
+    )
+
+    async def verify(_session, _ctx, project_id, **required) -> None:
+        assert required["required_role"] == ProjectRole.CONTRIBUTOR
+        if project_id == "project_theirs" and not may_write:
+            raise ProjectAuthorizationError(
+                project_id=project_id, required_role=ProjectRole.CONTRIBUTOR, actual_role=None
+            )
+
+    add = _added()
+    runtime = _bulk_runtime(["note_1"])
+    request = {"org": _org(), "ctx": _ctx(), "content_session": None}
+    with (
+        patch(
+            "sibyl.api.routes.tasks.get_knowledge_read_adapter",
+            AsyncMock(return_value=SimpleNamespace(get_entity=AsyncMock(return_value=task))),
+        ),
+        patch("sibyl.api.routes.tasks.verify_entity_project_access", verify),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify),
+        patch("sibyl.api.routes.entity_bulk.verify_entity_project_access", verify),
+        patch("sibyl_core.tools.core.add", add),
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
+        patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
+        nullcontext() if may_write else pytest.raises(ProjectAuthorizationError),
+    ):
+        if route == "bulk":
+            batch = EntityBulkCreateRequest(entities=[_note_for_a_task(**readers)])
+            await create_entities_bulk(batch=batch, **request)
+        else:
+            await create_entity(
+                request=_request(), entity=_note_for_a_task(**readers), sync=False, **request
+            )
+    return runtime.entity_manager.create_direct_bulk if route == "bulk" else add
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_note_cannot_be_put_on_a_task_its_writer_may_not_change(route: str) -> None:
+    writer = await _store_note(route, may_write=False)
+
+    writer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_note_for_a_task_takes_its_readers_from_the_task(route: str) -> None:
+    writer = await _store_note(route, may_write=True)
+
+    written = writer.await_args
+    stored = written.args[0][0].metadata if route == "bulk" else written.kwargs["metadata"]
+    assert stored["project_id"] == "project_theirs"
+    assert stored["task_id"] == "task_theirs"
+    assert stored["author_name"] == "Ada"
+    assert not {"memory_scope", "scope_key"} & stored.keys()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_private_note_for_a_task_stays_private(route: str) -> None:
+    writer = await _store_note(
+        route, may_write=True, memory_scope="private", principal_id="somebody-else"
+    )
+
+    written = writer.await_args
+    stored = written.args[0][0].metadata if route == "bulk" else written.kwargs["metadata"]
+    assert stored["project_id"] == "project_theirs"
+    assert stored["memory_scope"] == "private"
+    assert stored["principal_id"] not in (None, "somebody-else")
+    assert "scope_key" not in stored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_note_for_a_task_names_a_team_only_if_its_writer_may(route: str) -> None:
+    authorize = AsyncMock(return_value=SimpleNamespace(scope_key="platform"))
+    with patch("sibyl.api.routes.entity_policy.memory_auth.authorize_memory_policy", authorize):
+        writer = await _store_note(route, may_write=True, memory_scope="team", scope_key="platform")
+
+    assert authorize.await_args.kwargs["memory_scope"] == "team"
+    written = writer.await_args
+    stored = written.args[0][0].metadata if route == "bulk" else written.kwargs["metadata"]
+    assert (stored["project_id"], stored["scope_key"]) == ("project_theirs", "platform")
+
+
+@pytest.mark.asyncio
+async def test_an_edit_can_neither_put_a_note_on_a_task_nor_move_it_from_one() -> None:
+    existing = _project_memory_entity(EntityType.NOTE)
+    existing.metadata = {"project_id": "project_mine", "task_id": "task_mine"}
+
+    merged = await _move(existing, "project_ours", also={"task_id": "task_theirs"})
+    assert (merged["project_id"], merged["task_id"]) == ("project_mine", "task_mine")
+    assert merged["note"] == "kept"
+
+    existing.metadata = {"project_id": "project_mine"}
+    merged = await _move(existing, "project_ours", also={"task_id": "task_theirs"})
+    assert merged["project_id"] == "project_ours"
+    assert "task_id" not in merged
 
 
 @pytest.mark.asyncio

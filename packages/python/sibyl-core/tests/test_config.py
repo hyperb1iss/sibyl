@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from sibyl_core.config import CoreConfig
+from sibyl_core.embeddings import providers
+from sibyl_core.embeddings.content import configured_content_embedding
 
 
 def test_core_config_uses_minilm_defaults_for_local_graph_embeddings() -> None:
@@ -166,3 +170,54 @@ def test_surreal_client_pool_size_prefers_client_kind_override() -> None:
     assert config.surreal_client_pool_size("auth") == 5
     assert config.surreal_client_pool_size("content") == 20
     assert config.surreal_client_pool_size("graph") == 33
+
+
+_PROVIDER_KEYS = [
+    ("SIBYL_ANTHROPIC_API_KEY", "anthropic_api_key"),
+    ("ANTHROPIC_API_KEY", "anthropic_api_key"),
+    ("SIBYL_OPENAI_API_KEY", "openai_api_key"),
+    ("OPENAI_API_KEY", "openai_api_key"),
+    ("SIBYL_GEMINI_API_KEY", "gemini_api_key"),
+    ("GEMINI_API_KEY", "gemini_api_key"),
+    ("GOOGLE_API_KEY", "gemini_api_key"),
+]
+
+
+@pytest.fixture
+def no_provider_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("SIBYL_MOCK_LLM", *(variable for variable, _ in _PROVIDER_KEYS)):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.usefixtures("no_provider_keys")
+@pytest.mark.parametrize(
+    ("variable", "field"), [*_PROVIDER_KEYS, ("SIBYL_SURREAL_TOKEN", "surreal_token")]
+)
+def test_an_issued_credential_loses_the_newline_its_file_ended_with(
+    monkeypatch: pytest.MonkeyPatch, variable: str, field: str
+) -> None:
+    """In a header the newline is refused, by an error that quotes the credential."""
+    monkeypatch.setenv(variable, " issued-credential\n")
+
+    loaded = getattr(CoreConfig(_env_file=None), field)
+
+    assert loaded.get_secret_value() == "issued-credential"
+
+
+@pytest.mark.usefixtures("no_provider_keys")
+@pytest.mark.parametrize(
+    ("variable", "provider"),
+    [(name, field.split("_")[0]) for name, field in _PROVIDER_KEYS if "anthropic" not in field],
+)
+def test_both_embedding_paths_send_the_key_without_its_newline(
+    monkeypatch: pytest.MonkeyPatch, variable: str, provider: str
+) -> None:
+    monkeypatch.setenv(variable, " issued-credential\n")
+    monkeypatch.setenv("SIBYL_EMBEDDING_PROVIDER", provider)
+    monkeypatch.setenv("SIBYL_GRAPH_EMBEDDING_PROVIDER", provider)
+    created = MagicMock()
+    monkeypatch.setattr(providers, "create_embedding_provider", created)
+
+    assert configured_content_embedding().api_key == "issued-credential"
+    providers.configured_embedding_provider()
+    assert created.call_args.kwargs["api_key"] == "issued-credential"

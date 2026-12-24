@@ -147,13 +147,16 @@ It waits for the write. Set `data.sync` to `false` to queue the change and retur
 | `duplicate`                                                    | `duplicate_of_source_id` |
 | `revise`                                                       | `revised_content`        |
 
-A refused correction returns `success: false`, with the reason in `message`. To see the effect
-before you apply it, use the preview over REST.
+A refused correction returns `success: false`, with the reason in `message`. A correction that
+changed the memory, but could not take out every entry made from it, returns `success: false` too,
+with `data.applied` and `data.partially_applied` both `true`. Those entries can still turn up in
+search. To see the effect before you apply it, use the preview over REST.
 
 ## Source Operations
 
 A source is a documentation site that Sibyl crawls, so that search can quote it. See
-[Sources](../guide/sources.md).
+[Sources](../guide/sources.md). An API key bound to projects or memory spaces can only run
+`link_graph_status`.
 
 | Action              | `entity_id`                         | Does                                                                 |
 | ------------------- | ----------------------------------- | -------------------------------------------------------------------- |

@@ -404,6 +404,7 @@ async def test_declared_project_target_requires_its_own_write_grant(
             id="declared-project-row",
             name="Project row",
             entity_type=EntityType.EPISODE,
+            created_by="owner",
             metadata={"memory_scope": "project", "scope_key": "project-b"},
         ),
         generate_embedding=False,

@@ -202,6 +202,43 @@ async def test_a_delete_finds_every_row_by_index(
     assert tables == {"relates_to", "entity"}
 
 
+@pytest.mark.parametrize("many", [False, True], ids=["delete", "delete_many"])
+async def test_a_delete_does_not_fetch_the_edges_it_removes(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, many: bool
+) -> None:
+    """A well connected entity has thousands of edges, each with a vector of its own."""
+    entities = EntityManager(client, group_id=GROUP)
+    for uuid in ("hub", "leaf"):
+        await entities.create_direct(
+            Entity(id=uuid, name=uuid, entity_type=EntityType.NOTE), generate_embedding=False
+        )
+    await RelationshipManager(client, group_id=GROUP).create_direct_bulk(
+        [
+            Relationship(
+                id="edge",
+                source_id="hub",
+                target_id="leaf",
+                relationship_type=RelationshipType.RELATED_TO,
+            )
+        ]
+    )
+    fetched: list[dict[str, object]] = []
+    execute = graph_entities._execute_graph_transaction
+
+    async def recording(*args: Any, **params: Any) -> list[dict[str, object]]:
+        rows = await execute(*args, **params)
+        fetched.extend(rows)
+        return rows
+
+    monkeypatch.setattr(graph_entities, "_execute_graph_transaction", recording)
+
+    removed = await (entities.delete_many(["hub"]) if many else entities.delete("hub"))
+
+    assert removed == ({"hub"} if many else True)
+    assert [row["uuid"] for row in fetched] == ["hub"]
+    assert await client.execute_query("SELECT uuid FROM relates_to;") == []
+
+
 async def test_delete_many_with_nothing_to_delete_touches_nothing(
     client: SurrealGraphClient,
 ) -> None:

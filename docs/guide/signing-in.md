@@ -55,7 +55,7 @@ or with an API key. A script or a CI job needs an [API key](../cli/organizations
 
 On the sign-in screen, choose **forgot your password?**, enter your email, and submit. Sibyl sends a
 link that works for one hour. The answer on the screen is the same whether or not the account
-exists.
+exists. The new password signs you out everywhere, so sign in again on each device and terminal.
 
 If no email arrives, the server may not be able to send any. Ask your administrator to
 [set up email](../deployment/environment.md#email). If you sign in with your company account, reset

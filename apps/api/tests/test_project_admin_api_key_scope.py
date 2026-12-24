@@ -145,6 +145,7 @@ class _Harness:
 
         self.record_by_id = AsyncMock(side_effect=record_by_id)
         monkeypatch.setattr(authorization, "get_project_record_by_id", self.record_by_id)
+        monkeypatch.setattr(authorization, "verify_runtime_entity_project_access", AsyncMock())
 
         app = FastAPI()
         for router in _ROUTERS:
@@ -260,7 +261,8 @@ def test_sessions_and_unrestricted_keys_are_unchanged(
     runtime.assert_awaited_once()
     assert runtime.await_args.kwargs["project_id"] == project_id
     assert runtime.await_args.kwargs["actor"].id == DEFAULT_USER_ID
-    harness.record_by_id.assert_not_awaited()
+    if call[1] != "GET":  # a read looks the project up to check who may open it
+        harness.record_by_id.assert_not_awaited()
 
 
 def test_a_session_still_reaches_the_runtime_refusal(harness: _Harness) -> None:

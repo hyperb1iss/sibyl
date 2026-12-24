@@ -10,9 +10,10 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
+from sibyl.api.rate_limit import limiter, signed_in_account
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context
-from sibyl.auth.http import select_access_token
+from sibyl.auth.http import request_session_id
 from sibyl.persistence.auth_runtime import (
     UserNotFoundError,
     confirm_password_reset as confirm_password_reset_token,
@@ -208,26 +209,29 @@ async def update_preferences(
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute", key_func=signed_in_account)  # It checks the current password
 async def change_password(
+    request: Request,
     data: PasswordChangeRequest,
     auth: AuthContext = Depends(get_auth_context),
 ) -> None:
-    """Change current user's password."""
+    """Change the current user's password and end their other sessions."""
     user = await update_auth_user(
         user_id=auth.user.id,
-        email=None,
         name=None,
         avatar_url=None,
         current_password=data.current_password,
         new_password=data.new_password,
         organization_id=auth.organization.id if auth.organization else None,
-        request=None,
+        request=request,
     )
     log.info("password_changed", user_id=str(user.id))
 
 
 @router.post("/password/reset", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("5/minute")  # Each request can send an email
 async def request_password_reset(
+    request: Request,  # noqa: ARG001 - the rate limit reads it
     data: PasswordResetRequest,
 ) -> dict[str, str]:
     """Request a password reset email."""
@@ -237,10 +241,12 @@ async def request_password_reset(
 
 
 @router.post("/password/reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute")
 async def confirm_password_reset(
+    request: Request,  # noqa: ARG001 - the rate limit reads it
     data: PasswordResetConfirmRequest,
 ) -> None:
-    """Confirm password reset with token."""
+    """Set a new password from an emailed link and end every session."""
     await confirm_password_reset_token(data.token, data.new_password)
 
 
@@ -257,16 +263,7 @@ async def list_sessions(
     """List current user's active sessions."""
     sessions = await list_user_sessions(user_id=auth.user.id)
 
-    current_token_hash = None
-    token = select_access_token(
-        authorization=request.headers.get("authorization"),
-        cookie_token=request.cookies.get("sibyl_access_token"),
-    )
-    if token:
-        import hashlib
-
-        current_token_hash = hashlib.sha256(token.encode()).hexdigest()
-
+    current_session_id = request_session_id(request)
     return [
         SessionResponse(
             id=s.id,
@@ -275,7 +272,7 @@ async def list_sessions(
             created_at=s.created_at,
             expires_at=s.expires_at,
             last_used_at=s.last_active_at,
-            is_current=s.token_hash == current_token_hash,
+            is_current=s.id == current_session_id,
         )
         for s in sessions
     ]
@@ -287,19 +284,9 @@ async def revoke_all_sessions(
     auth: AuthContext = Depends(get_auth_context),
 ) -> RevokeSessionsResponse:
     """Revoke all sessions except current."""
-    current_token_hash = None
-    token = select_access_token(
-        authorization=request.headers.get("authorization"),
-        cookie_token=request.cookies.get("sibyl_access_token"),
-    )
-    if token:
-        import hashlib
-
-        current_token_hash = hashlib.sha256(token.encode()).hexdigest()
-
     count = await revoke_all_user_sessions(
         user_id=auth.user.id,
-        exclude_token_hash=current_token_hash,
+        exclude_session_id=request_session_id(request),
     )
     log.info("sessions_revoked", user_id=str(auth.user.id), count=count)
     return RevokeSessionsResponse(revoked=count)

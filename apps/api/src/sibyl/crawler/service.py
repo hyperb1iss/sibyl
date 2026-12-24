@@ -33,14 +33,12 @@ from sibyl.persistence.content_common import (
     utcnow_naive,
 )
 from sibyl.persistence.content_runtime import (
-    create_crawl_source_record,
     get_content_read_session,
     get_crawl_source_by_id,
-    get_crawl_source_by_url,
     list_crawl_sources,
     save_crawl_source_record,
 )
-from sibyl_core.models import CrawlStatus, SourceType
+from sibyl_core.models import CrawlStatus
 from sibyl_core.network import (
     SAFE_FETCH_MAX_BYTES,
     decode_safe_fetch_body,
@@ -874,52 +872,6 @@ class CrawlerService:
         log.info("Finished crawling discovered links", crawled=crawled, total=len(links))
 
 
-async def create_source(
-    name: str,
-    url: str,
-    *,
-    organization_id: str,
-    source_type: SourceType = SourceType.WEBSITE,
-    description: str | None = None,
-    crawl_depth: int = 2,
-    include_patterns: list[str] | None = None,
-    exclude_patterns: list[str] | None = None,
-) -> CrawlSourceRecord:
-    """Create a new crawl source in the database.
-
-    Args:
-        name: Human-readable name
-        url: Base URL to crawl
-        organization_id: Organization UUID for multi-tenant isolation.
-        source_type: Type of source
-        description: Optional description
-        crawl_depth: Maximum depth to follow links
-        include_patterns: URL patterns to include (regex)
-        exclude_patterns: URL patterns to exclude (regex)
-
-    Returns:
-        Created CrawlSource
-    """
-    async with get_content_read_session() as session:
-        return await create_crawl_source_record(
-            session,
-            name=name,
-            url=url,
-            organization_id=UUID(organization_id),
-            source_type=source_type,
-            description=description,
-            crawl_depth=crawl_depth,
-            include_patterns=include_patterns,
-            exclude_patterns=exclude_patterns,
-        )
-
-
-async def get_source_by_url(url: str) -> CrawlSourceRecord | None:
-    """Get a crawl source by URL."""
-    async with get_content_read_session() as session:
-        return await get_crawl_source_by_url(session, url=_normalize_source_url(url))
-
-
 async def list_sources(
     *,
     status: CrawlStatus | None = None,
@@ -928,7 +880,3 @@ async def list_sources(
     """List crawl sources with optional filtering."""
     async with get_content_read_session() as session:
         return await list_crawl_sources(session, status=status, limit=limit)
-
-
-def _normalize_source_url(url: str) -> str:
-    return url.rstrip("/")

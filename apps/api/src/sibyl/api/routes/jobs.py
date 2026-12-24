@@ -14,7 +14,11 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from sibyl.auth.dependencies import get_current_organization, require_org_admin
+from sibyl.auth.dependencies import (
+    get_current_organization,
+    require_org_admin,
+    require_unbound_credential,
+)
 from sibyl.coordination.broker import job_organization_id
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
@@ -133,6 +137,7 @@ router = APIRouter(
     tags=["jobs"],
     dependencies=[
         Depends(require_org_admin()),
+        Depends(require_unbound_credential("Job management")),
     ],
 )
 

@@ -10,6 +10,7 @@ const hooks = vi.hoisted(() => ({
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
+  warning: vi.fn(),
 }));
 
 vi.mock('@/lib/hooks/memory', () => hooks);
@@ -132,6 +133,7 @@ describe('SourceInspectPanel', () => {
     applyMutate.mockReset();
     toast.success.mockReset();
     toast.error.mockReset();
+    toast.warning.mockReset();
     setupInspect();
     hooks.usePreviewMemoryCorrection.mockReturnValue({
       mutateAsync: previewMutate,
@@ -286,6 +288,41 @@ describe('SourceInspectPanel', () => {
 
     expect(screen.queryByText("This can't be undone.")).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'see what changes' })).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ applied: true, recall_impact: { partially_applied: true } }, 'warning'],
+    [{ applied: false, reason: 'project_maintainer_required', recall_impact: {} }, 'refused'],
+  ])('never calls a partial or refused correction done', async (result, outcome) => {
+    const preview = {
+      allowed: true,
+      source_id: 'raw-1',
+      action: 'redact',
+      affected_derived_ids: [],
+      reversible: true,
+      recall_impact: { excluded_from_recall: true },
+    };
+    previewMutate.mockResolvedValue(preview);
+    applyMutate.mockResolvedValue({ ...preview, ...result });
+    const { user } = render(<SourceInspectPanel sourceId="raw-1" />);
+
+    await user.click(screen.getByRole('button', { name: 'correct or hide it' }));
+    await user.click(screen.getByRole('radio', { name: 'black out the words' }));
+    await user.click(screen.getByRole('button', { name: 'see what changes' }));
+    await user.click(await screen.findByRole('button', { name: 'black it out' }));
+
+    if (outcome === 'warning') {
+      await waitFor(() =>
+        expect(toast.warning).toHaveBeenCalledWith(
+          'Blacked out, but things made from it may still turn up in search'
+        )
+      );
+    } else {
+      expect(
+        await screen.findByText("You don't have the rights to change this note.")
+      ).toBeInTheDocument();
+    }
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it('says so when a correction does not save', async () => {

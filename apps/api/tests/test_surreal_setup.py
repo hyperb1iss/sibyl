@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -7,7 +8,8 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from sibyl.persistence.surreal import setup as surreal_setup
-from sibyl_core.auth import OrganizationRole
+from sibyl_core.auth import AuthUser, OrganizationRole
+from tests.harness.auth import stub_auth_context
 
 
 def _request(headers: list[tuple[bytes, bytes]] | None = None) -> Request:
@@ -254,15 +256,42 @@ async def test_require_settings_owner_accepts_global_admin(
         surreal_setup,
         "build_auth_context",
         AsyncMock(
-            return_value=SimpleNamespace(
-                organization=object(),
-                org_role=role,
-                user=SimpleNamespace(is_admin=True),
+            return_value=replace(
+                stub_auth_context(org_role=role), user=AuthUser(id=uuid4(), is_admin=True)
             )
         ),
     )
 
     assert await surreal_setup.require_settings_owner(_request()) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "gate", ["require_settings_admin", "require_settings_owner", "require_global_admin"]
+)
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"api_key_project_ids": frozenset({"project_alpha"})},
+        {"api_key_memory_space_ids": frozenset({"space"})},
+    ],
+)
+async def test_a_narrowed_key_administers_no_server(
+    monkeypatch: pytest.MonkeyPatch, gate: str, binding: dict[str, frozenset[str]]
+) -> None:
+    monkeypatch.setattr(surreal_setup, "is_setup_mode", AsyncMock(return_value=False))
+    ctx = stub_auth_context(org_role=OrganizationRole.OWNER, api_key_id="key", **binding)
+    monkeypatch.setattr(
+        surreal_setup,
+        "build_auth_context",
+        AsyncMock(return_value=replace(ctx, user=AuthUser(id=uuid4(), is_admin=True))),
+    )
+
+    with pytest.raises(HTTPException) as refusal:
+        await getattr(surreal_setup, gate)(_request())
+
+    assert refusal.value.status_code == 403
+    assert refusal.value.detail["error"] == "api_key_scope_denied"
 
 
 @pytest.mark.asyncio
@@ -336,7 +365,9 @@ async def test_require_global_admin_checks_user_admin_flag(
     monkeypatch.setattr(
         surreal_setup,
         "build_auth_context",
-        AsyncMock(return_value=SimpleNamespace(user=SimpleNamespace(is_admin=is_admin))),
+        AsyncMock(
+            return_value=replace(stub_auth_context(), user=AuthUser(id=uuid4(), is_admin=is_admin))
+        ),
     )
 
     if expected_status is None:

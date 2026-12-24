@@ -12,14 +12,15 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 
 from sibyl.api import net_events
 from sibyl.api.routes import artifacts, continuity
 from sibyl.auth import authorization, dependencies
 from sibyl.auth.context import AuthContext
 from sibyl.persistence.surreal import content
-from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
+from sibyl.persistence.surreal.auth_runtime import projects
+from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.services import content_client
 
@@ -63,14 +64,25 @@ async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClien
         request.state.auth_context = identities[request.headers.get("actor", "author")]
         return await call_next(request)
 
-    async def authorize(_session, ctx, project_id, *, required_role, require_existing_project):
-        assert require_existing_project
-        if project_id != "project_1" or (
-            ctx.user_id != author.user_id and required_role != ProjectRole.VIEWER
-        ):
-            raise HTTPException(status_code=403)
+    class Projects:
+        """project_1, open to the organization, with the author as contributor."""
 
-    monkeypatch.setattr(continuity, "verify_entity_project_access", authorize)
+        async def execute_query(
+            self, _query: str, *, graph_project_id: str, user_id: str, **_params: object
+        ) -> dict[str, object]:
+            if graph_project_id != "project_1":
+                return {}
+            direct = {"role": "project_contributor"} if user_id == author.user_id else None
+            return {
+                "project": {"graph_project_id": "project_1", "visibility": "org"},
+                "direct_membership": direct,
+            }
+
+    @asynccontextmanager
+    async def project_store() -> AsyncIterator[Projects]:
+        yield Projects()
+
+    monkeypatch.setattr(projects, "_auth_client_scope", project_store)
     monkeypatch.setattr(
         dependencies, "verify_access_token", Mock(return_value={"sub": author.user_id})
     )

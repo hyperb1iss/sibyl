@@ -23,6 +23,7 @@ from sibyl_core.memory_pipeline.lifecycle import (
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
+    declared_source_ids,
 )
 from sibyl_core.models.entities import Relationship, RelationshipType
 from sibyl_core.models.reflection import (
@@ -41,7 +42,6 @@ from sibyl_core.services.memory_policy import (
     _metadata_str,
     _metadata_str_values,
     _promoted_entity_retirement_allowed,
-    _promoted_entity_write_allowed,
     _raw_memory_retirement_allowed,
     raw_memory_source_fingerprint,
     suppression_target_visible,
@@ -191,6 +191,14 @@ class _CorrectionGraphTargets:
         return [*self.direct, *self.projections]
 
 
+def _lists_source(metadata: Mapping[str, Any] | None, memory_id: str) -> bool:
+    """Whether a row names this capture as a source. An unreadable list names none."""
+    try:
+        return memory_id in declared_source_ids(metadata)
+    except ValueError:
+        return False
+
+
 async def _correction_graph_entity_ids(
     runtime: Any,
     *,
@@ -201,6 +209,7 @@ async def _correction_graph_entity_ids(
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
     writable_projects: Iterable[str] | None = None,
+    maintained_projects: Iterable[str] | None = None,
     allowed_memory_scope_keys: Iterable[str] | None = None,
 ) -> _CorrectionGraphTargets:
     """Find the graph rows projected from this capture.
@@ -251,11 +260,15 @@ async def _correction_graph_entity_ids(
     `promoted_entity_id` and friends are read straight off the capture's
     metadata bag, and capture metadata is pass-through rather than a
     whitelist, so without a check a caller could name somebody else's entity,
-    correct their own capture, and retire a row they cannot write. The
-    reflection path guards its supersession targets exactly this way
-    (`_authorized_superseded_entity_ids`).
+    correct their own capture, and retire a row that is not theirs to retire.
+    Project write access is not enough for that: the row's author may, and
+    anyone else needs maintainer on its project, the rule a correction of the
+    row's own capture would meet. The reflection path guards its supersession
+    targets exactly this way (`_authorized_superseded_entity_ids`).
     """
 
+    writable_projects = tuple(writable_projects or ())
+    maintained_projects = tuple(maintained_projects or ())
     rows: list[dict[str, Any]] = []
     cursor = ""
     while True:
@@ -308,23 +321,33 @@ async def _correction_graph_entity_ids(
     authorized: list[str] = list(projected)
     for entity_id in dict.fromkeys(declared):
         allowed = False
+        error_type = None
         try:
             target = await runtime.entity_manager.get(entity_id)
-        except Exception:
-            target = None
-        if target is not None:
-            allowed = _promoted_entity_write_allowed(
-                entity=target,
-                principal_id=principal_id,
-                writable_projects=tuple(writable_projects or ()),
+            # A row that lists this capture as its source is one the lineage
+            # walk retires whoever promoted it. Any other row is only the
+            # caller's claim, and answers to the correction rule in its own right.
+            allowed = target is not None and (
+                _lists_source(target.metadata, memory.id)
+                or _promoted_entity_retirement_allowed(
+                    entity=target,
+                    principal_id=principal_id,
+                    writable_projects=writable_projects,
+                    maintained_projects=maintained_projects,
+                )
             )
-        if allowed and allowed_memory_scope_keys is not None:
-            allowed = suppression_target_visible(
-                target,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            )
+            if allowed and allowed_memory_scope_keys is not None:
+                allowed = suppression_target_visible(
+                    target,
+                    principal_id=principal_id,
+                    accessible_projects=accessible_projects,
+                    allowed_memory_scope_keys=allowed_memory_scope_keys,
+                )
+        except Exception as exc:
+            # One row nobody can decide on is refused by itself. It must not
+            # keep the rows around it in recall.
+            allowed = False
+            error_type = type(exc).__name__
         if allowed:
             authorized.append(entity_id)
             continue
@@ -332,6 +355,7 @@ async def _correction_graph_entity_ids(
             "memory_correction_graph_target_refused",
             source_id=memory.id,
             entity_id=entity_id,
+            error_type=error_type,
         )
         refused.append(entity_id)
 
@@ -450,9 +474,9 @@ async def _correction_projected_row_ids(
     at all, which is the narrowing the passage-only version got from its
     entity-type filter. It is not the security boundary: the parents are rows
     this correction was already authorized against, and each projected row is
-    re-checked for readability exactly like a provenance row, because neither
-    lineage nor `projection_kind` is server-owned and naming a parent must not
-    be enough to have somebody else's row retired.
+    re-checked for readability exactly like a provenance row, because rows
+    written before lineage became server-owned can carry a planted parent, and
+    naming one must not be enough to have somebody else's row retired.
     """
 
     parents = [str(parent_id) for parent_id in dict.fromkeys(parent_ids) if parent_id]
@@ -552,6 +576,7 @@ async def _project_correction_to_graph(
     replacement_source_id: str | None,
     duplicate_of_source_id: str | None,
     writable_projects: Iterable[str] | None = None,
+    maintained_projects: Iterable[str] | None = None,
     accessible_teams: Iterable[str] | None = None,
     accessible_delegations: Iterable[str] | None = None,
     allowed_memory_scope_keys: Iterable[str] | None = None,
@@ -580,6 +605,7 @@ async def _project_correction_to_graph(
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
             writable_projects=writable_projects,
+            maintained_projects=maintained_projects,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
     except Exception as exc:

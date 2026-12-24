@@ -70,6 +70,7 @@ describe('MemoryReader', () => {
       recall_impact: {},
       affected_derived_ids: [],
     });
+    corrections.apply.mockResolvedValue({ applied: true, recall_impact: {} });
     const { user } = render(<MemoryReader />);
     await user.click(screen.getByRole('button', { name: 'fix this memory' }));
     expect(screen.queryByRole('button', { name: 'delete this memory' })).toBeNull();

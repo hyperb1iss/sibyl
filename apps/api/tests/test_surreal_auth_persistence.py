@@ -18,7 +18,7 @@ from sibyl.persistence.surreal.auth import (
     SurrealOrganizationRepository,
     SurrealUserRepository,
 )
-from sibyl_core.auth import GitHubUserIdentity, OrganizationRole, PasswordChange, ProjectRole
+from sibyl_core.auth import GitHubUserIdentity, OrganizationRole, ProjectRole
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.backends.surreal.auth_schema import AUTH_TABLES
 
@@ -99,18 +99,6 @@ async def test_surreal_user_repository_supports_local_and_github_users(
         email="nova@example.com",
         password="super-secret-password",
     )
-    updated = await repo.update_profile(
-        created,
-        name="Nova Prime",
-        avatar_url="https://example.com/nova.png",
-    )
-    changed = await repo.change_password(
-        updated,
-        PasswordChange(
-            current_password="super-secret-password",
-            new_password="even-more-secret-password",
-        ),
-    )
     github_user = await repo.upsert_from_github(
         GitHubUserIdentity(
             id=42,
@@ -123,16 +111,9 @@ async def test_surreal_user_repository_supports_local_and_github_users(
 
     assert authed is not None
     assert authed.id == created.id
-    assert updated.name == "Nova Prime"
-    assert updated.avatar_url == "https://example.com/nova.png"
-    assert changed.id == created.id
-    assert await repo.authenticate_local(
-        email="nova@example.com",
-        password="even-more-secret-password",
-    )
     assert github_user.github_id == 42
     assert github_user.email == "octonova@example.com"
-    assert await repo.get_by_email("nova@example.com") == changed
+    assert await repo.get_by_email("nova@example.com") == created
 
 
 @pytest.mark.asyncio
@@ -807,6 +788,7 @@ async def test_surreal_accessible_projects_batch_query_runs_against_memory_backe
             organization=SimpleNamespace(id=organization_id),
             user=SimpleNamespace(id=user_id),
             org_role=OrganizationRole.MEMBER,
+            api_key_project_ids=None,
         ),
         entity_project_id="project_team",
         required_role=ProjectRole.CONTRIBUTOR,

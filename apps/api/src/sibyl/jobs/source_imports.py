@@ -381,20 +381,7 @@ def clear_source_import_runs() -> None:
 def _policy_context_from_payload(payload: dict[str, Any] | None) -> MemoryPolicyContext:
     if payload is None:
         raise ValueError("job_policy_context_missing")
-    context = MemoryPolicyContext(
-        actor_user_id=payload.get("actor_user_id"),
-        organization_id=payload.get("organization_id"),
-        organization_role=payload.get("organization_role"),
-        is_global_admin=bool(payload.get("is_global_admin")),
-        accessible_projects=payload.get("accessible_projects"),
-        accessible_delegations=payload.get("accessible_delegations"),
-        delegated_authority=payload.get("delegated_authority"),
-        agent_id=payload.get("agent_id"),
-        project_id=payload.get("project_id"),
-        memory_space=payload.get("memory_space"),
-        scope_key=payload.get("scope_key"),
-        source_surface=str(payload.get("source_surface") or "source_import"),
-    )
+    context = MemoryPolicyContext.from_payload(payload)
     if not context.actor_user_id:
         raise ValueError("missing_actor")
     if not context.organization_id:
@@ -404,28 +391,10 @@ def _policy_context_from_payload(payload: dict[str, Any] | None) -> MemoryPolicy
     return context
 
 
-def memory_policy_context_payload(context: MemoryPolicyContext) -> dict[str, Any]:
-    role = context.organization_role
-    return {
-        "actor_user_id": context.actor_user_id,
-        "organization_id": context.organization_id,
-        "organization_role": role.value if hasattr(role, "value") else role,
-        "is_global_admin": context.is_global_admin,
-        "accessible_projects": sorted(context.accessible_projects or []),
-        "accessible_delegations": sorted(context.accessible_delegations or []),
-        "delegated_authority": context.delegated_authority,
-        "agent_id": context.agent_id,
-        "project_id": context.project_id,
-        "memory_space": context.memory_space,
-        "scope_key": context.scope_key,
-        "source_surface": context.source_surface,
-    }
-
-
 def admission_policy_payload(ctx: AuthContext, context: MemoryPolicyContext) -> dict[str, Any]:
     """The snapshot a queued import carries: its policy and the credential behind it."""
     return {
-        **memory_policy_context_payload(context),
+        **context.to_payload(),
         "credential": "session" if ctx.api_key_id is None else "api_key",
         "api_key_id": ctx.api_key_id,
     }
@@ -740,7 +709,7 @@ async def import_source_archive(
     _validate_source_import_options(
         adapter_name,
         option_values,
-        policy_context=memory_policy_context_payload(authority),
+        policy_context=authority.to_payload(),
     )
     source_uri = _resolve_import_source_uri_for_adapter(adapter_name, source_uri)
     adapter = get_source_adapter(adapter_name)
@@ -1116,7 +1085,6 @@ __all__ = [
     "drain_source_import",
     "get_source_import_status",
     "import_source_archive",
-    "memory_policy_context_payload",
     "resume_source_import",
     "start_source_import",
 ]

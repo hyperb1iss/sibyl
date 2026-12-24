@@ -170,7 +170,8 @@ POST /api/tasks/{task_id}/complete
 ```
 
 - `learnings`: what you found out. Sibyl saves it on the task and turns it into an `episode` and a
-  `procedure` in the background, so later work can find it.
+  `procedure` in the background, so later work can find it. The procedure also draws on the task's
+  notes, but only on those that everyone who can read the project may read.
 - `cited_ids`: memories that helped. Sibyl uses this when it ranks memories later.
 
 ### Status
@@ -318,7 +319,12 @@ have the task, nothing happens, and you get `changed: false` and `message: null`
 POST /api/tasks/{task_id}/notes
 ```
 
-Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is optional.
+Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is optional. You need
+write access to the task, and everyone who can read the task can read the note. The same holds for a
+`note` entity created through [`POST /api/entities`](rest-entities.md) with a `metadata.task_id`,
+unless its `metadata.memory_scope` names other readers, such as `private`. Updating the entity can't
+put it on another task. When the task moves to another project, the notes for the people of its old
+project move with it. A note for other readers, such as a private one, stays as it is.
 
 ```json
 {
@@ -351,7 +357,8 @@ To list a task's notes, 50 unless you say otherwise:
 GET /api/tasks/{task_id}/notes?limit=50
 ```
 
-It returns them in `notes`, in the same form, with a `count`.
+It returns the newest ones you may read in `notes`, in the same form. `limit` and `count` leave out
+any note you may not read.
 
 ## Changes at the Same Time
 

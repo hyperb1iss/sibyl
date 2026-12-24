@@ -77,7 +77,8 @@ A key with bindings has [extra limits](./auth-api-keys.md#projects-and-memory-sp
 GET /api/projects/{project_id}/members
 ```
 
-Any member of the organization can call it.
+Anyone who can open the project can call it. For everybody else the project does not exist: they get
+`404`.
 
 **Response** (`200`):
 

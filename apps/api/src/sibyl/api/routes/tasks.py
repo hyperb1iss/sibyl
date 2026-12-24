@@ -25,7 +25,7 @@ from sibyl.api.idempotency import (
     save_idempotent_response,
     serialize_idempotent_request,
 )
-from sibyl.api.routes.entity_policy import verify_epic
+from sibyl.api.routes import entity_policy as policy
 from sibyl.api.routes.net import (
     TASK_THREAD_PREFIX,
     authorize_project_naming,
@@ -37,7 +37,7 @@ from sibyl.api.routes.net import (
     resolve_inbox,
     task_thread_pin,
 )
-from sibyl.api.schemas import EntityResponse, MutationReceipt
+from sibyl.api.schemas import EntityCreate, EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
 from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
@@ -49,7 +49,6 @@ from sibyl.auth.dependencies import (
     get_current_user,
     require_org_role,
 )
-from sibyl.jobs.entities import serialize_memory_policy_context
 from sibyl.locks import entity_lock
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.services.work_item_workflow import (
@@ -61,11 +60,14 @@ from sibyl.services.work_item_workflow import (
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
 from sibyl_core.auth.memory_policy import (
+    MEMORY_OWNER_METADATA_KEYS,
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError, WriteRefusedError
-from sibyl_core.models.tasks import AuthorType, Note, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.models.entities import EntityType
+from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -73,6 +75,7 @@ from sibyl_core.services.net import (
     normalize_body,
     normalize_channel,
 )
+from sibyl_core.tasks.notes import readable_task_notes, task_note_audience, write_task_note
 from sibyl_core.tasks.workflow import start_planned_epic
 from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
@@ -155,6 +158,32 @@ async def _verify_task_access(
     ):
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
     return entity
+
+
+async def address_task_note(
+    entity: EntityCreate, *, org: AuthOrganization, ctx: AuthContext
+) -> EntityCreate:
+    """Put a note that names a task in the task's project, with its readers.
+
+    Whoever may read the task finds the note on it, so writing one takes the
+    access any other write to the task does. A request that names readers other
+    than a project's keeps them, and its route checks them as for any entity.
+    """
+    task_id = str(entity.metadata.get("task_id") or "").strip()
+    if entity.entity_type != EntityType.NOTE or not task_id:
+        return entity
+    task = await _verify_task_access(task_id, org, ctx)
+    if entity.metadata.get("memory_scope") == MemoryScope.PROJECT and entity.metadata.get(
+        "scope_key"
+    ) not in (None, "", _project_id_for_policy(task)):
+        # The task's own readers are not the ones this writer chose.
+        raise HTTPException(status_code=400, detail="project_scope_key_mismatch")
+    from_task = {"project_id"}
+    if entity.metadata.get("memory_scope") in (None, MemoryScope.PROJECT):
+        from_task |= MEMORY_OWNER_METADATA_KEYS
+    metadata = {key: value for key, value in entity.metadata.items() if key not in from_task}
+    metadata |= {key: value for key, value in task_note_audience(task).items() if key in from_task}
+    return entity.model_copy(update={"metadata": {**metadata, "task_id": task_id}})
 
 
 async def _verify_dependencies(
@@ -423,7 +452,7 @@ async def _create_task_under_epic(
     from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
 
     if request.epic_id:
-        await verify_epic(auth, runtime.entity_manager, request.epic_id, request.project_id)
+        await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, request.project_id)
 
     # Create task entity with actor attribution
     task = Task(
@@ -553,12 +582,11 @@ async def _link_updated_task(
 
     epic_started: dict[str, Any] | None = None
     if request.status:
-        epic_id = request.epic_id or updated.metadata.get("epic_id")
-        started = await start_planned_epic(runtime.entity_manager, task_id, epic_id, request.status)
+        started = await start_planned_epic(runtime.entity_manager, updated, request.status)
         if started is not None and type(started.revision) is int:
             # The epic moved because of this write; a client that
             # tracks its own writes needs that revision too.
-            epic_started = {"epic_id": epic_id, "revision": started.revision}
+            epic_started = {"epic_id": started.id, "revision": started.revision}
     return epic_started
 
 
@@ -805,7 +833,7 @@ async def complete_task(
         accessible_projects=accessible_projects,
         source_surface="task_learning_job",
     )
-    policy_payload = serialize_memory_policy_context(memory_policy_context)
+    policy_payload = memory_policy_context.to_payload()
 
     group_id = str(org.id)
 
@@ -1021,7 +1049,7 @@ async def update_task(
     await _verify_dependencies(request.add_depends_on, org, auth)
     if request.epic_id:
         runtime = await get_task_graph_runtime(group_id)
-        await verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
+        await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
 
     # --- Async fast path (default) ---
     if not sync and request.expected_revision is None:
@@ -1066,7 +1094,7 @@ async def update_task(
         if updated_revision is None:
             if request.epic_id:
                 # Again under the lock: the epic has to exist as the task joins it.
-                await verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
+                await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
             updated = await _write_task_row(runtime, task_id, request, update_data)
             updated_revision = getattr(updated, "revision", 1)
             await note_saved_progress(http_request, {"revision": updated_revision})
@@ -1305,11 +1333,6 @@ async def _hand_off(
     """
     entity = await _verify_task_access(task_id, org, auth)
     project_id = _project_id_for_policy(entity)
-    if project_id is not None:
-        await authorize_project_naming(auth, project_id)
-    elif auth.api_key_project_ids is not None:
-        raise HTTPException(status_code=403, detail="api_key_project_denied")
-
     group_id = str(org.id)
     channel = await resolve_inbox(group_id, auth, channel)
     if require_inbox:
@@ -1637,7 +1660,6 @@ async def create_note(
     from datetime import UTC, datetime
 
     from sibyl.jobs.pending import is_pending, queue_pending_operation
-    from sibyl_core.models.entities import Relationship, RelationshipType
 
     await _verify_task_access(task_id, org, auth)
 
@@ -1657,7 +1679,7 @@ async def create_note(
     if replayed is not None:
         return replayed
 
-    plan, interrupted = await _planned_write(
+    plan, _ = await _planned_write(
         http_request,
         {"note_id": f"note_{uuid.uuid4()}", "created_at": datetime.now(UTC).isoformat()},
     )
@@ -1731,28 +1753,17 @@ async def create_note(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
 
-    note = Note(
-        id=note_id,
-        name=request.content[:50] + ("..." if len(request.content) > 50 else ""),
-        task_id=task_id,
+    stored = await write_task_note(
+        task,
+        entity_manager=runtime.entity_manager,
+        relationship_manager=runtime.relationship_manager,
+        note_id=note_id,
         content=request.content,
         author_type=request.author_type,
         author_name=request.author_name,
         created_at=created_at,
         created_by=str(user.id),
     )
-
-    # Create in graph
-    stored = await _create_or_resume(runtime.entity_manager, note, interrupted=interrupted)
-
-    # Create BELONGS_TO relationship with task
-    belongs_to = Relationship(
-        id=f"rel_{note_id}_belongs_to_{task_id}",
-        source_id=note_id,
-        target_id=task_id,
-        relationship_type=RelationshipType.BELONGS_TO,
-    )
-    await runtime.relationship_manager.create(belongs_to)
 
     log.info(
         "create_note_success",
@@ -1803,15 +1814,22 @@ async def list_notes(
     org: AuthOrganization = Depends(get_current_organization),
     auth: AuthContext = Depends(get_auth_context),
 ) -> NotesListResponse:
-    """List all notes for a task."""
+    """List the notes on a task that the caller may read, newest first."""
     # Read access is sufficient for listing notes
-    await _verify_task_access(task_id, org, auth, required_role=ProjectRole.VIEWER)
+    task = await _verify_task_access(task_id, org, auth, required_role=ProjectRole.VIEWER)
+    projects = await policy.accessible_project_ids_for_read(auth)
+    if project_id := _project_id_for_policy(task):
+        projects.add(project_id)
 
     group_id = str(org.id)
     runtime = await get_task_graph_runtime(group_id)
-
-    # Get notes for task
-    notes_entities = await runtime.entity_manager.get_notes_for_task(task_id, limit=limit)
+    notes_entities = await readable_task_notes(
+        task_id,
+        entity_manager=runtime.entity_manager,
+        group_id=group_id,
+        visible=policy.reader_filter(auth, projects),
+        limit=limit,
+    )
 
     notes = []
     for entity in notes_entities:

@@ -1309,20 +1309,6 @@ async def list_crawl_source_organization_ids(
     return organizations
 
 
-async def get_crawl_source_by_url(
-    _session: object,
-    *,
-    url: str,
-) -> CrawlSource | None:
-    async with surreal_content_client() as client:
-        record = await _select_one(
-            client,
-            "SELECT * FROM crawl_sources WHERE url = $url LIMIT 1;",
-            url=url.rstrip("/"),
-        )
-    return _source_from_record(record) if record is not None else None
-
-
 async def get_crawl_stats_payload(
     _session: object,
     *,
@@ -2677,17 +2663,16 @@ async def delete_document_chunks_for_document(
     *,
     document_id: UUID,
     organization_id: UUID,
-) -> int:
+) -> None:
     async with surreal_content_client() as client:
-        rows = await _select_many(
+        await _select_many(
             client,
             "DELETE FROM document_chunks "
-            "WHERE document_id = $document_id AND organization_id = $organization_id RETURN BEFORE;",
+            "WHERE document_id = $document_id AND organization_id = $organization_id;",
             document_id=str(document_id),
             organization_id=str(organization_id),
         )
     invalidate_document_chunk_counts(str(organization_id))
-    return len(rows)
 
 
 async def delete_crawled_document_record(

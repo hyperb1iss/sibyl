@@ -44,6 +44,7 @@ work:
 | Error                                                                                       | What to do                                                                                 |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `backend.existingSecret is required when backend.env.SIBYL_ENVIRONMENT is "production"`     | Create the Secret and name it. See [Secrets](#secrets)                                     |
+| `backend.surreal.existingSecret or backend.surreal.password is required`                    | Name the Secret with your SurrealDB server's root password                                 |
 | `backend.env.SIBYL_JWT_SECRET must not be used in production`                               | Move the key to that Secret. Everything in `backend.env` is stored in a readable ConfigMap |
 | `backend.env.SIBYL_MCP_AUTH_MODE=off is forbidden in production`                            | Use `auto` or `on`. `off` would serve every tool without sign-in                           |
 | `backend.validationReceipts.existingClaim is required unless ...`                           | Name a claim, or set `backend.validationReceipts.url`. Never both                          |
@@ -132,13 +133,8 @@ The last four keep math libraries from starting more threads than the pod has CP
 | `backend.surreal.namespacePrefix` | `org_`                    | Start of the name of each organization's namespace. Never change it later |
 | `backend.surreal.database`        | `graph`                   | The database in each of those namespaces. Never change it later           |
 
-::: warning Set `existingSecret`
-
-With neither `existingSecret` nor `password`, the chart puts a random password in
-`<release>-surreal`, and another one on every upgrade, so it never matches your server. A
-`SIBYL_SURREAL_PASSWORD` in `backend.existingSecret` has no effect.
-
-:::
+Set `existingSecret` or `password`: the chart does not start SurrealDB, so it cannot know the
+password. A `SIBYL_SURREAL_PASSWORD` in `backend.existingSecret` has no effect.
 
 ### Redis or Valkey Coordination
 
@@ -290,7 +286,7 @@ One list of routes, `ingress.hosts`, feeds two kinds of resource. Enable the one
 
 | Value                            | Default                   | Description                                                      |
 | -------------------------------- | ------------------------- | ---------------------------------------------------------------- |
-| `ingress.hosts`                  | `sibyl.local`, four paths | Host names and their paths. `service` is `backend` or `frontend` |
+| `ingress.hosts`                  | `sibyl.local`, nine paths | Host names and their paths. `service` is `backend` or `frontend` |
 | `ingress.classic.enabled`        | `false`                   | Create a `networking.k8s.io/v1` Ingress                          |
 | `ingress.classic.className`      | `""`                      | Ingress class. Empty leaves the choice to the cluster            |
 | `ingress.classic.annotations`    | `{}`                      | Annotations                                                      |
@@ -300,17 +296,11 @@ One list of routes, `ingress.hosts`, feeds two kinds of resource. Enable the one
 | `ingress.gatewayApi.parentRefs`  | `[]`                      | The Gateways to attach to                                        |
 | `ingress.gatewayApi.hostnames`   | `[]`                      | Host names, when they differ from `ingress.hosts`                |
 
-::: warning The default paths do not cover browser sign-in for MCP clients
-
-The default routes send `/api`, `/mcp`, and `/_oauth` to the API, and everything else to the web
-app. MCP clients that sign in through the browser also need `/authorize`, `/token`, `/register`,
-`/.well-known/oauth-authorization-server`, and `/.well-known/oauth-protected-resource`, all at the
-root of the site and all served by the API. Copy the complete list from
-[step 5 of the walkthrough](./kubernetes.md#_5-open-it-to-your-network); Helm replaces lists, so
-yours must also repeat the defaults. Clients that send an [API key](../guide/mcp.md) need only
-`/mcp`.
-
-:::
+The default routes send `/api`, `/mcp`, and the paths MCP clients sign in through to the API, and
+everything else to the web app. Helm replaces lists, so when you set `ingress.hosts` for your own
+host name, repeat every path.
+[Step 5 of the walkthrough](./kubernetes.md#_5-open-it-to-your-network) has the complete list to
+copy.
 
 The older `ingress.enabled: true` still creates a classic Ingress.
 

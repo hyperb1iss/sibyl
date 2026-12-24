@@ -3,7 +3,7 @@
 import pytest
 
 from sibyl_core.errors import InvalidTransitionError
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import EpicStatus, Task, TaskComplexity, TaskStatus
 from sibyl_core.tasks.workflow import (
     ALL_STATUSES,
@@ -458,7 +458,12 @@ class _ProgressTrackingEntityManager:
         self.list_calls: list[tuple] = []
 
     async def get(self, entity_id: str):
-        return type("EpicRecord", (), {"metadata": {"status": self.epic_status}})()
+        return Entity(
+            id=entity_id,
+            entity_type=EntityType.EPIC,
+            name="Epic",
+            metadata={"status": self.epic_status, "project_id": "proj-001"},
+        )
 
     async def count_by_status(self, entity_type, **kwargs) -> dict[str, int]:
         self.count_calls.append((entity_type, kwargs))
@@ -569,7 +574,9 @@ async def test_maybe_complete_epic_counts_with_an_aggregate() -> None:
     )
 
     assert completed is True
-    assert entity_manager.count_calls == [(EntityType.TASK, {"epic_id": "epic-001"})]
+    assert entity_manager.count_calls == [
+        (EntityType.TASK, {"project_id": "proj-001", "epic_id": "epic-001"})
+    ]
     assert entity_manager.list_calls == []
     assert entity_manager.updates[0][0] == "epic-001"
     assert entity_manager.updates[0][1]["status"] == EpicStatus.COMPLETED

@@ -669,16 +669,15 @@ your own address in `client`.
 
 ## Rate Limiting
 
-| Variable                   | Default      | Description                                            |
-| -------------------------- | ------------ | ------------------------------------------------------ |
-| `SIBYL_RATE_LIMIT_ENABLED` | `true`       | Enable rate limiting                                   |
-| `SIBYL_RATE_LIMIT_DEFAULT` | `100/minute` | Default rate limit                                     |
-| `SIBYL_RATE_LIMIT_STORAGE` | (auto)       | Where counts are kept: `memory://` or a `redis://` URL |
+| Variable                   | Default | Description                                            |
+| -------------------------- | ------- | ------------------------------------------------------ |
+| `SIBYL_RATE_LIMIT_ENABLED` | `true`  | Limit sign-in and password requests                    |
+| `SIBYL_RATE_LIMIT_STORAGE` | (auto)  | Where counts are kept: `memory://` or a `redis://` URL |
 
 By default the counts are kept in memory. With Redis coordination they are kept in database 4 of the
 configured Redis, so all replicas share them.
 
-Anonymous requests are limited per client address, so behind a reverse proxy set
+Signing in is limited per client address, so behind a reverse proxy set
 [`SIBYL_FORWARDED_ALLOW_IPS`](#trusted-proxies). Without it every user shares the proxy's budget.
 
 ## Redis/Valkey Coordination

@@ -1,5 +1,18 @@
 """Tests for device authorization security (code enumeration prevention)."""
 
+from collections.abc import Iterator
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from sibyl import config as config_module
+from sibyl.api.app import create_api_app
+from sibyl.api.rate_limit import limiter
+from sibyl.api.routes import auth as auth_routes
 from sibyl.auth.primitives import (
     DeviceTokenError,
     generate_device_code,
@@ -152,3 +165,53 @@ class TestDeviceAuthorizationManagerSecurity:
         # Verify all use the same error code
         for error in error_types.values():
             assert error.error == "invalid_grant"
+
+
+class TestDeviceApprovalForm:
+    """The approval page's form signs a terminal in as whoever's cookie comes with it."""
+
+    @pytest.fixture
+    def submit(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
+        """Post the form as a signed-in browser; ``settled`` says what it changed."""
+        user = SimpleNamespace(id=uuid4())
+        settled = AsyncMock(return_value=SimpleNamespace())
+        monkeypatch.setattr(config_module.settings, "jwt_secret", SecretStr("x" * 32))
+        monkeypatch.setattr(
+            auth_routes, "_session_claims", AsyncMock(return_value={"sub": str(user.id)})
+        )
+        monkeypatch.setattr(auth_routes, "get_user_by_id", AsyncMock(return_value=user))
+        monkeypatch.setattr(auth_routes, "require_local_auth_allowed", AsyncMock())
+        for write in (
+            "approve_device_authorization",
+            "deny_device_authorization",
+            "login_device_browser_user",
+        ):
+            monkeypatch.setattr(auth_routes, write, settled)
+        limiter.reset()
+        client = TestClient(create_api_app(), follow_redirects=False)
+
+        def post(action: str, headers: dict[str, str]):
+            data = {"user_code": "ABCD-EFGH", "action": action, "email": "a@b.co", "password": "x"}
+            return client.post("/auth/device/verify", data=data, headers=headers)
+
+        yield SimpleNamespace(post=post, settled=settled)
+        limiter.reset()
+
+    @pytest.mark.parametrize("site", ["cross-site", "same-site"])
+    @pytest.mark.parametrize("action", ["approve", "deny", "login"])
+    def test_a_form_on_another_origin_settles_nothing(
+        self, submit: SimpleNamespace, action: str, site: str
+    ) -> None:
+        response = submit.post(action, {"Sec-Fetch-Site": site})
+
+        assert response.status_code == 403
+        submit.settled.assert_not_awaited()
+
+    @pytest.mark.parametrize("headers", [{"Sec-Fetch-Site": "same-origin"}, {}])
+    def test_the_page_itself_approves(
+        self, submit: SimpleNamespace, headers: dict[str, str]
+    ) -> None:
+        response = submit.post("approve", headers)
+
+        assert response.status_code == 200
+        submit.settled.assert_awaited_once()

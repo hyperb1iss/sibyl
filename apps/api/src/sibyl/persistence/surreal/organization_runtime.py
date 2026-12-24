@@ -20,7 +20,7 @@ from sibyl.auth.jwt import create_access_token, create_refresh_token
 from sibyl.auth.primitives import generate_invite_token, slugify
 from sibyl.auth.session_cache import access_session_cache
 from sibyl.cache_invalidation import announce_sessions_invalidated
-from sibyl.persistence.auth_common import UserNotFoundError
+from sibyl.persistence.auth_common import UserNotFoundError, project_not_found_detail
 from sibyl.persistence.auth_runtime import log_audit_event
 from sibyl.persistence.organization_common import (
     InvitationAcceptance,
@@ -50,7 +50,7 @@ from sibyl.persistence.surreal.member_handles import (
     first_member_handle,
     retire_member_handles,
 )
-from sibyl_core.auth import AuthUser, OrganizationRole, ProjectRole, ProjectVisibility
+from sibyl_core.auth import AuthUser, OrganizationRole, ProjectRole
 from sibyl_core.backends.surreal.records import (
     coerce_datetime as _coerce_datetime,
     coerce_uuid as _coerce_uuid,
@@ -66,10 +66,6 @@ log = structlog.get_logger()
 type SurrealRecord = dict[str, object]
 _OWNER_ROLE_DETAIL = "Only organization owners can manage owner roles"
 _INVALID_INVITATION_DETAIL = "Invitation is not valid for this account"
-
-
-def _project_not_found_detail(project_id: str) -> str:
-    return f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
 
 
 async def ensure_graph_indexes(group_id: str) -> None:
@@ -1685,7 +1681,7 @@ async def _resolve_project_record(
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=_project_not_found_detail(project_id),
+                detail=project_not_found_detail(project_id),
             ) from exc
         records = _normalize_records(
             await client.execute_query(
@@ -1698,7 +1694,7 @@ async def _resolve_project_record(
     if not records:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=_project_not_found_detail(project_id),
+            detail=project_not_found_detail(project_id),
         )
     return records[0]
 
@@ -1749,7 +1745,7 @@ async def _get_project_and_user_role(
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=_project_not_found_detail(project_id),
+                detail=project_not_found_detail(project_id),
             ) from exc
         params["uuid"] = str(uuid_id)
         query = """
@@ -1783,7 +1779,7 @@ async def _get_project_and_user_role(
     if project_record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=_project_not_found_detail(project_id),
+            detail=project_not_found_detail(project_id),
         )
     if _normalize_record(payload.get("org_membership")) is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a member")
@@ -2205,17 +2201,6 @@ async def get_project_memory_settings(
             org_id=org_id,
         )
     can_manage = can_manage_project_settings(user_role, project, actor, org_role)
-    readable = (
-        can_manage
-        or user_role is not None
-        or getattr(project, "visibility", None) == ProjectVisibility.ORG.value
-    )
-    if not readable:
-        # A project the caller cannot open reads as absent, not forbidden.
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=_project_not_found_detail(project_id),
-        )
     return _project_memory_settings(project, can_manage=can_manage)
 
 

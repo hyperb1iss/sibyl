@@ -34,7 +34,11 @@ from sibyl.api.schemas import (
     LinkGraphStatusResponse,
 )
 from sibyl.api.websocket import broadcast_event
-from sibyl.auth.dependencies import get_current_organization, require_org_role
+from sibyl.auth.dependencies import (
+    get_current_organization,
+    require_org_role,
+    require_unbound_credential,
+)
 from sibyl.coordination.broker import live_crawl_job_id
 from sibyl.crawler.service import SourceAlreadyExistsError
 from sibyl.persistence.content_common import (
@@ -118,6 +122,10 @@ router = APIRouter(
         ),
     ],
 )
+
+
+# A crawl source belongs to the organization, and every project reads its pages.
+_UNBOUND_SOURCES = [Depends(require_unbound_credential("Changing documentation sources"))]
 
 
 def _row_id(value: str, kind: str) -> UUID:
@@ -274,7 +282,7 @@ async def get_document(
         return response
 
 
-@router.delete("/documents/{document_id}")
+@router.delete("/documents/{document_id}", dependencies=_UNBOUND_SOURCES)
 async def delete_document(
     document_id: str,
     org: AuthOrganization = Depends(get_current_organization),
@@ -390,7 +398,7 @@ async def preview_url(url: str) -> dict[str, str | None]:
 # =============================================================================
 
 
-@router.post("", response_model=CrawlSourceResponse)
+@router.post("", response_model=CrawlSourceResponse, dependencies=_UNBOUND_SOURCES)
 async def create_source(
     request: CrawlSourceCreate,
     org: AuthOrganization = Depends(get_current_organization),
@@ -464,7 +472,7 @@ async def get_link_graph_status(
     )
 
 
-@router.post("/link-graph", response_model=LinkGraphResponse)
+@router.post("/link-graph", response_model=LinkGraphResponse, dependencies=_UNBOUND_SOURCES)
 async def link_all_sources_to_graph(
     request: LinkGraphRequest,
     org: AuthOrganization = Depends(get_current_organization),
@@ -490,7 +498,7 @@ async def get_source(
         return _source_to_response(source)
 
 
-@router.patch("/{source_id}", response_model=CrawlSourceResponse)
+@router.patch("/{source_id}", response_model=CrawlSourceResponse, dependencies=_UNBOUND_SOURCES)
 async def update_source(
     source_id: str,
     request: CrawlSourceUpdate,
@@ -521,7 +529,7 @@ async def update_source(
     return response
 
 
-@router.delete("/{source_id}")
+@router.delete("/{source_id}", dependencies=_UNBOUND_SOURCES)
 async def delete_source(
     source_id: str,
     org: AuthOrganization = Depends(get_current_organization),
@@ -561,7 +569,9 @@ async def delete_source(
 # =============================================================================
 
 
-@router.post("/{source_id}/ingest", response_model=CrawlIngestResponse)
+@router.post(
+    "/{source_id}/ingest", response_model=CrawlIngestResponse, dependencies=_UNBOUND_SOURCES
+)
 async def ingest_source(
     source_id: str,
     request: CrawlIngestRequest,
@@ -658,7 +668,9 @@ async def get_ingestion_status(
         }
 
 
-@router.post("/{source_id}/cancel", response_model=CrawlIngestResponse)
+@router.post(
+    "/{source_id}/cancel", response_model=CrawlIngestResponse, dependencies=_UNBOUND_SOURCES
+)
 async def cancel_crawl(
     source_id: str,
     org: AuthOrganization = Depends(get_current_organization),
@@ -714,7 +726,7 @@ async def cancel_crawl(
         )
 
 
-@router.post("/{source_id}/sync")
+@router.post("/{source_id}/sync", dependencies=_UNBOUND_SOURCES)
 async def sync_source(
     source_id: str,
     org: AuthOrganization = Depends(get_current_organization),
@@ -835,7 +847,9 @@ async def sync_source(
 # =============================================================================
 
 
-@router.post("/{source_id}/link-graph", response_model=LinkGraphResponse)
+@router.post(
+    "/{source_id}/link-graph", response_model=LinkGraphResponse, dependencies=_UNBOUND_SOURCES
+)
 async def link_source_to_graph(
     source_id: str,
     request: LinkGraphRequest,

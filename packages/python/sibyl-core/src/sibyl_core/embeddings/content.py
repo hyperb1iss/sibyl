@@ -10,7 +10,7 @@ from sibyl_core.ai.bedrock import (
     resolve_bedrock_settings,
 )
 from sibyl_core.config import settings
-from sibyl_core.embeddings.providers import EmbeddingProviderName
+from sibyl_core.embeddings.providers import EmbeddingProviderName, embedding_api_key
 
 _OPENAI_CONTENT_EMBEDDING_MODEL = "text-embedding-3-small"
 
@@ -109,20 +109,7 @@ def _configured_model(provider: EmbeddingProviderName) -> str:
 def _configured_api_key(provider: EmbeddingProviderName) -> str | None:
     if provider == "bedrock":
         return None
-    if provider == "gemini":
-        return (
-            os.getenv("SIBYL_GEMINI_API_KEY", "")
-            or os.getenv("GEMINI_API_KEY", "")
-            or os.getenv("GOOGLE_API_KEY", "")
-            or settings.gemini_api_key.get_secret_value()
-            or None
-        )
-    return (
-        os.getenv("SIBYL_OPENAI_API_KEY", "")
-        or os.getenv("OPENAI_API_KEY", "")
-        or settings.openai_api_key.get_secret_value()
-        or None
-    )
+    return embedding_api_key("gemini" if provider == "gemini" else "openai") or None
 
 
 def _bedrock_identity() -> str | None:

@@ -14,16 +14,16 @@ you choose a scope yourself. Sibyl prints the scope every time you save one.
 
 ## Who Can Read What
 
-| What you store                                                                                   | Who can read it                                                             |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| A `private` memory                                                                               | Only the account that saved it                                              |
-| A `project` memory                                                                               | Everyone who can read the project: **every member of the organization**     |
-| A `team` memory                                                                                  | The team's members, and every owner and admin of the organization           |
-| Projects, epics, tasks, task notes, and a task's learnings                                       | Every member of the organization. These have no scope and are never private |
-| A document added with [`sibyl docs`](../cli/sources.md#docs)                                     | Everyone who can read its project                                           |
-| [Crawled pages](./sources.md), and files read from a [server folder](./sources.md#local-folders) | Every member of the organization                                            |
-| Messages on [sibylnet](./sibylnet.md)                                                            | Every member of the organization                                            |
-| A page made with [`sibyl publish`](../cli/documents.md#publish)                                  | Only you, or every member with `--visibility org`                           |
+| What you store                                                                                   | Who can read it                                                         |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| A `private` memory                                                                               | Only the account that saved it                                          |
+| A `project` memory                                                                               | Everyone who can read the project: **every member of the organization** |
+| A `team` memory                                                                                  | The team's members, and every owner and admin of the organization       |
+| Projects, epics, tasks, task notes, and a task's learnings                                       | Every member of the organization, unless created over REST with a scope |
+| A document added with [`sibyl docs`](../cli/sources.md#docs)                                     | Everyone who can read its project                                       |
+| [Crawled pages](./sources.md), and files read from a [server folder](./sources.md#local-folders) | Every member of the organization                                        |
+| Messages on [sibylnet](./sibylnet.md)                                                            | Every member of the organization                                        |
+| A page made with [`sibyl publish`](../cli/documents.md#publish)                                  | Only you, or every member with `--visibility org`                       |
 
 Nothing here is readable from [another organization](./multi-tenancy.md).
 

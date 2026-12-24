@@ -60,6 +60,7 @@ from sibyl_core.services.link_graph_status import get_link_graph_status_data
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
+from sibyl_core.tasks.notes import write_task_note
 from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
@@ -101,22 +102,6 @@ async def _default_get_graph_client(group_id: str | None = None) -> Any:
 
 
 GraphIntegrationService: Any = None
-
-
-def _memory_policy_context_from_payload(payload: dict[str, Any]) -> MemoryPolicyContext:
-    return MemoryPolicyContext(
-        actor_user_id=payload.get("actor_user_id"),
-        organization_id=payload.get("organization_id"),
-        organization_role=payload.get("organization_role"),
-        accessible_projects=payload.get("accessible_projects"),
-        accessible_delegations=payload.get("accessible_delegations"),
-        delegated_authority=payload.get("delegated_authority"),
-        agent_id=payload.get("agent_id"),
-        project_id=payload.get("project_id"),
-        memory_space=payload.get("memory_space"),
-        scope_key=payload.get("scope_key"),
-        source_surface=payload.get("source_surface") or "manage",
-    )
 
 
 def _memory_policy_payload(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -254,7 +239,7 @@ async def _authorize_task_learning_capture(
             data={"policy_reason": "missing_policy_context"},
         )
 
-    policy_context = _memory_policy_context_from_payload(policy_payload)
+    policy_context = MemoryPolicyContext.from_payload(policy_payload)
     if policy_context.organization_id != str(organization_id):
         await _log_task_learning_capture_denied(
             task_id=task_id,
@@ -345,7 +330,7 @@ async def _record_task_completion_citations(
         return None
 
     policy_context = (
-        _memory_policy_context_from_payload(policy_payload) if policy_payload is not None else None
+        MemoryPolicyContext.from_payload(policy_payload) if policy_payload is not None else None
     )
     policy_project_id = None
     if policy_context is not None:
@@ -1131,8 +1116,7 @@ async def _add_note(
             - author_type: "agent" (assistant-authored) or "user" (default: "user")
             - author_name: Author identifier (optional)
     """
-    from sibyl_core.models.entities import Relationship, RelationshipType
-    from sibyl_core.models.tasks import AuthorType, Note
+    from sibyl_core.models.tasks import AuthorType
 
     if not task_id:
         return ManageResponse(
@@ -1150,24 +1134,6 @@ async def _add_note(
             message="data.content required for add_note",
         )
 
-    # Verify task exists
-    try:
-        task = await entity_manager.get(task_id)
-        if not task:
-            return ManageResponse(
-                success=False,
-                action="add_note",
-                entity_id=task_id,
-                message=f"Task not found: {task_id}",
-            )
-    except (KeyError, EntityNotFoundError):
-        return ManageResponse(
-            success=False,
-            action="add_note",
-            entity_id=task_id,
-            message=f"Task not found: {task_id}",
-        )
-
     # Parse author_type
     author_type_str = data.get("author_type", "user")
     try:
@@ -1177,38 +1143,26 @@ async def _add_note(
 
     author_name = data.get("author_name", "")
 
-    # Create note entity
     note_id = _note_id(task_id, data)
-
-    # A note carries free-text body and no memory scope, so without the
-    # project its parent task is addressed by it would have neither audience
-    # channel: not scope-gated and not project-gated, readable org-wide.
-    note_metadata: dict[str, Any] = {}
-    if task_project_id := _project_id_for_policy(task):
-        note_metadata["project_id"] = task_project_id
-
-    note = Note(
-        id=note_id,
-        name=content[:50] + ("..." if len(content) > 50 else ""),
-        task_id=task_id,
-        content=content,
-        author_type=author_type,
-        author_name=author_name,
-        created_at=datetime.now(UTC),
-        metadata=note_metadata,
-    )
-
-    # A retry keeps the note its first run saved, and writes only the edge again.
-    stored, _created = await entity_manager.create_direct_if_absent(note, generate_embedding=True)
-
-    # Create BELONGS_TO relationship with task
-    belongs_to = Relationship(
-        id=f"rel_{note_id}_belongs_to_{task_id}",
-        source_id=note_id,
-        target_id=task_id,
-        relationship_type=RelationshipType.BELONGS_TO,
-    )
-    await relationship_manager.create(belongs_to)
+    try:
+        # The task can also go between the read and the write.
+        stored = await write_task_note(
+            await entity_manager.get(task_id),
+            entity_manager=entity_manager,
+            relationship_manager=relationship_manager,
+            note_id=note_id,
+            content=content,
+            author_type=author_type,
+            author_name=author_name,
+            created_at=datetime.now(UTC),
+        )
+    except KeyError:
+        return ManageResponse(
+            success=False,
+            action="add_note",
+            entity_id=task_id,
+            message=f"Task not found: {task_id}",
+        )
 
     log.info(
         "add_note_success",
@@ -1530,17 +1484,14 @@ async def _handle_source_action(
             else []
         )
         return ManageResponse(
-            success=result.applied,
+            success=result.applied and not result.partially_applied,
             action=action,
             entity_id=entity_id,
-            message=(
-                f"Memory correction applied: {result.preview.action}"
-                if result.applied
-                else f"Memory correction denied: {result.preview.reason}"
-            ),
+            message=result.summary,
             data={
                 "allowed": result.preview.allowed,
                 "applied": result.applied,
+                "partially_applied": result.partially_applied,
                 "correction_action": result.preview.action,
                 "reason": result.preview.reason,
                 "revision": revision,

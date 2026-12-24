@@ -61,6 +61,20 @@ MEMORY_PROVENANCE_METADATA_KEYS = frozenset(
     }
 )
 
+# Lineage. These name the captures and rows a graph row was made from. A
+# correction of any of them retires the row, whoever owns it, so a payload
+# that could set one could list its writer's own memory on a teammate's row
+# and retire that row with it.
+MEMORY_LINEAGE_METADATA_KEYS = frozenset(
+    {
+        "raw_source_ids",
+        "review_capture_id",
+        "parent_entity_id",
+        "source_entity_id",
+        "projection_kind",
+    }
+)
+
 # Work-item actors and the instant they acted, stamped by the server from the
 # authenticated caller. The team activity view credits a completion to
 # `completed_by` at `completed_at`, so a payload that could set either, or
@@ -69,7 +83,10 @@ MEMORY_PROVENANCE_METADATA_KEYS = frozenset(
 WORK_ITEM_ACTOR_METADATA_KEYS = frozenset({"completed_at", "completed_by", "modified_by"})
 
 SERVER_OWNED_METADATA_KEYS = (
-    MEMORY_OWNER_METADATA_KEYS | MEMORY_PROVENANCE_METADATA_KEYS | WORK_ITEM_ACTOR_METADATA_KEYS
+    MEMORY_OWNER_METADATA_KEYS
+    | MEMORY_PROVENANCE_METADATA_KEYS
+    | MEMORY_LINEAGE_METADATA_KEYS
+    | WORK_ITEM_ACTOR_METADATA_KEYS
 )
 
 
@@ -850,12 +867,12 @@ def memory_metadata_read_allowed(
 def server_provenance_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     """Lift the server-stamped provenance out of a bag before it is stripped.
 
-    Provenance names the capture a graph row was projected from, which is how a
-    correction finds that row and how the projection boundary reads the
-    capture's current verdict. It is server-owned precisely because a caller
-    that could set it could nominate any row it can write to be retired by a
-    correction on an unrelated capture, so `stamp_memory_scope_metadata` drops
-    it from every incoming bag.
+    Provenance and lineage name the captures and rows a graph row was made
+    from, which is how a correction finds that row and how the projection
+    boundary reads the capture's current verdict. They are server-owned
+    precisely because a caller that could set them could nominate any row it
+    can write to be retired by a correction on an unrelated capture, so
+    `stamp_memory_scope_metadata` drops them from every incoming bag.
 
     The capture pipeline is not an incoming bag. It stamps these keys itself
     from the completed raw write, and the strip runs again downstream, so
@@ -867,7 +884,7 @@ def server_provenance_metadata(metadata: Mapping[str, Any] | None) -> dict[str, 
     fields = metadata if isinstance(metadata, Mapping) else {}
     return {
         key: fields[key]
-        for key in MEMORY_PROVENANCE_METADATA_KEYS
+        for key in MEMORY_PROVENANCE_METADATA_KEYS | MEMORY_LINEAGE_METADATA_KEYS
         if fields.get(key) not in (None, "")
     }
 
@@ -903,8 +920,8 @@ def stamp_memory_scope_metadata(
     no authorized owner keeps the scope and loses the owner, which fails the
     read check closed rather than falling back to the payload.
 
-    Capture provenance goes the same way, because the correction write-through
-    resolves the rows it retires by querying those keys.
+    Capture provenance and lineage go the same way, because the correction
+    write-through resolves the rows it retires by querying those keys.
     """
     stamped = {
         key: value
@@ -932,6 +949,7 @@ def stamp_memory_scope_metadata(
 
 __all__ = [
     "CAPTURE_EXPIRES_AT_METADATA_KEY",
+    "MEMORY_LINEAGE_METADATA_KEYS",
     "MEMORY_OWNER_METADATA_KEYS",
     "MEMORY_PROVENANCE_METADATA_KEYS",
     "SERVER_OWNED_METADATA_KEYS",
