@@ -37,8 +37,8 @@ on your server. The dry run counts them.
 A memory saved with `--expires` ends on the team server at the same time. One that has already ended
 stays behind.
 
-**Your private records stay private** on the team server. `--share-private` shows them to everyone in
-the project. Records flagged as holding a credential always arrive private.
+**Your private records stay private** on the team server. `--share-private` shows them to everyone
+in the project. Records flagged as holding a credential always arrive private.
 
 A moved item can get a new ID, and its creation time is the time of the migration. The original ID
 and times are kept in its metadata.
@@ -65,13 +65,13 @@ saved one of the items. Ask its administrator to check that operation.
 
 ## Several people, one project
 
-The command saves everything it copies under your account. If other people used your server too, what
-they shared with the project arrives as yours. Their private records stay on your server, with or
-without `--share-private`, and the dry run counts them. Each person can move their own.
+The command saves everything it copies under your account. If other people used your server too,
+what they shared with the project arrives as yours. Their private records stay on your server, with
+or without `--share-private`, and the dry run counts them. Each person can move their own.
 
-To tell whose records are private to you, the command looks for the email you use on the team server.
-When no user on your server has it, and there is more than one, the command stops before it writes
-anything. Pass `--source-user` with your email or user ID on your own server.
+To tell whose records are private to you, the command looks for the email you use on the team
+server. When no user on your server has it, and there is more than one, the command stops before it
+writes anything. Pass `--source-user` with your email or user ID on your own server.
 
 If a teammate already has an epic or milestone with the same name, your tasks join it. Your
 migration updates your own memories that have the same title there, and never replaces a teammate's.
