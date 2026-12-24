@@ -120,7 +120,7 @@ These have no page here. Read about them at `/api/docs` on your server:
 | `/api/continuity`, `/api/artifacts`         | Why work is waiting and what settles it, and reports used as evidence  |
 | `/api/sources`, `/api/rag`                  | Crawl [documentation sites](../guide/sources.md), and read their pages |
 | `/api/ingestion`                            | Import mail archives and documents                                     |
-| `/api/graph`                                | Nodes, edges, and counts for drawing the graph, grouped into clusters  |
+| `/api/graph`                                | Everything you can see as one map, and nodes, edges, and counts        |
 | `/api/session/bundle`                       | The starting context the CLI gives an agent                            |
 | `/api/resolve/{prefix}`                     | Turn a shortened ID into a full one                                    |
 | `/api/metrics`, `/api/activity/team`        | Project, organization, and team activity                               |

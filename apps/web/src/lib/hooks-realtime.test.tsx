@@ -51,6 +51,28 @@ function SlowFeed() {
   return <p>{data ?? 'loading'}</p>;
 }
 
+/** A map that takes four seconds to answer, on a page that hears every save. */
+function SlowMap() {
+  useRealtimeUpdates(true);
+  useQuery({
+    queryKey: queryKeys.graph.map,
+    queryFn: ({ signal }) =>
+      new Promise<number>((resolve, reject) => {
+        slowReads.started += 1;
+        const timer = setTimeout(() => {
+          slowReads.finished += 1;
+          resolve(slowReads.finished);
+        }, 4000);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          slowReads.aborted += 1;
+          reject(new Error('aborted'));
+        });
+      }),
+  });
+  return null;
+}
+
 function RealtimeHarness() {
   useRealtimeUpdates(true);
   return null;
@@ -321,11 +343,33 @@ describe('useRealtimeUpdates', () => {
       scheduler.schedule(key);
       await vi.advanceTimersByTimeAsync(1000);
     }
-    await vi.advanceTimersByTimeAsync(NET_REFETCH_DELAY_MS + 4000);
+    // The last post came during a read, so one more follows that one.
+    await vi.advanceTimersByTimeAsync((NET_REFETCH_DELAY_MS + 4000) * 2);
     scheduler.cancel();
 
     expect(reads.aborted).toBe(0);
     expect(reads.finished).toBeGreaterThanOrEqual(4);
     expect(reads.finished).toBe(reads.started);
+  });
+
+  it('keeps an open map up to date while a team saves without a pause', async () => {
+    Object.assign(slowReads, { started: 0, finished: 0, aborted: 0 });
+    render(<SlowMap />, { queryClient: createTestQueryClient() });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(slowReads.finished).toBe(1);
+
+    for (let second = 0; second < 30; second++) {
+      websocket.handlers.get('entity_created')?.({ id: `task-${second}`, entity_type: 'task' });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(slowReads.aborted).toBe(0);
+    expect(slowReads.finished).toBeGreaterThanOrEqual(4);
+
+    // The last save came while the map was being read, so it is read once more.
+    await vi.advanceTimersByTimeAsync(12_000);
+    const { started, finished } = slowReads;
+    expect(finished).toBe(started);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(slowReads.started).toBe(started);
   });
 });

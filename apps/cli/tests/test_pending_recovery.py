@@ -335,6 +335,58 @@ async def test_new_mutation_waits_for_older_related_attention(identity: dict) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "send", "kept"),
+    [
+        ("reflect", lambda client, text: client.reflect(text, persist=True), 1),
+        ("draft", lambda client, text: client.synthesis_draft(goal=text, remember=True), 1),
+        ("messages", lambda client, text: client.post_net_message(channel="all", body=text), 0),
+    ],
+)
+async def test_a_lost_receipt_does_not_hold_back_the_next_write_of_its_kind(
+    identity: dict, path: str, send: Any, kept: int
+) -> None:
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/replay-identity":
+            return httpx.Response(200, json=identity)
+        assert request.url.path.endswith(f"/{path}")
+        sent.append(request.content)
+        if b"first" in request.content:
+            return httpx.Response(409, json={"error": "idempotency_reconciliation_required"})
+        return httpx.Response(200, json={"ok": True})
+
+    client = attach(SibylClient(base_url=BASE_URL, auth_token="synthetic"), handler)
+    with pytest.raises(SibylClientError):
+        await send(client, "first")
+    assert await send(client, "second") == {"ok": True}
+    await client.close()
+    assert len(sent) == 2
+    assert [item["status"] for item in pending_writes.list_pending_writes()] == ["attention"] * kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/context/reflect", "/synthesis/draft"])
+async def test_writes_made_offline_go_out_in_the_order_they_were_made(
+    identity: dict, path: str
+) -> None:
+    keys = [queued(identity, path=path)["idempotency_key"] for _ in range(3)]
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/replay-identity":
+            return httpx.Response(200, json=identity)
+        sent.append(request.headers["Idempotency-Key"])
+        return httpx.Response(200, json={"ok": True})
+
+    client = attach(SibylClient(base_url=BASE_URL, auth_token="synthetic"), handler)
+    await client._maybe_replay_pending_writes(ignore_backoff=True)
+    await client.close()
+    assert sent == keys
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_kind", ["protocol", "invalid_json"])
 async def test_unconfirmed_response_retains_payload_and_diagnostic(
     identity: dict, failure_kind: str

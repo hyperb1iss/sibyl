@@ -4,6 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from arq.jobs import serialize_result
+from arq.worker import get_kwargs
+from fastapi import HTTPException
 
 from sibyl.coordination._redis import broker as redis_broker_module
 from sibyl.coordination._redis.broker import (
@@ -21,6 +24,10 @@ from sibyl.coordination.broker import (
     raw_capture_changefeed_job_id,
     raw_promotion_job_id,
 )
+from sibyl.coordination.locks import LockAcquisitionError
+from sibyl.jobs.worker import WorkerSettings
+from sibyl_core.backends.surreal.connection import SurrealConnectError, SurrealQueryError
+from sibyl_core.errors import EntityNotFoundError
 
 
 class FakePool:
@@ -663,6 +670,56 @@ async def test_get_job_status_reports_failed_redis_result_truthfully(
     assert info.status == JobStatus.FAILED
     assert info.error == "provider unavailable"
     assert info.result is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        LockAcquisitionError("task_1", "org-123"),
+        SurrealQueryError("UPDATE task_1", "connection reset"),
+        SurrealConnectError(url="ws://db", cause=OSError("refused")),
+        HTTPException(status_code=404, detail="No such source"),
+        EntityNotFoundError("Task", "task_1"),
+        TimeoutError(),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+async def test_a_failed_job_is_reported_as_failed_whatever_it_raised(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    stored = serialize_result(
+        "update_task",
+        (),
+        {},
+        1,
+        0,
+        False,
+        error,
+        0,
+        0,
+        "job-1:update_task",
+        "arq:queue",
+        "job-1",
+        serializer=get_kwargs(WorkerSettings).get("job_serializer"),
+    )
+    metadata = json.dumps({"function": "update_task", "organization_id": "org-123"}).encode()
+    pool = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda key: stored if key == "arq:result:job-1" else metadata)
+    )
+    monkeypatch.setattr(
+        redis_broker_module.Job,
+        "status",
+        AsyncMock(return_value=redis_broker_module.ArqJobStatus.complete),
+    )
+
+    info = await make_broker(pool).get_job_status("job-1")
+
+    assert (info.status, info.error, info.result) == (
+        JobStatus.FAILED,
+        str(error) or "TimeoutError",
+        None,
+    )
 
 
 @pytest.mark.asyncio

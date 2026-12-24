@@ -17,15 +17,22 @@ async def assert_graph_reads(runtime, token, *, allowed):
     targets = {runtime.parent_id, runtime.passage_id}
     headers = {"Authorization": f"Bearer {token}"}
     async with httpx.AsyncClient(base_url=runtime.base, headers=headers) as client:
-        for path in ("/api/graph/nodes", "/api/graph/full", "/api/graph/hierarchical"):
+        for path in ("/api/graph/nodes", "/api/graph/full"):
             response = await client.get(path)
             assert response.status_code == 200, response.text
             data = response.json()
             nodes = data if isinstance(data, list) else data["nodes"]
             ids = {row["id"] for row in nodes}
             assert (targets <= ids) if allowed else not (targets & ids), response.text
-            if path != "/api/graph/hierarchical":
-                assert runtime.anchor_id in ids, response.text
+            assert runtime.anchor_id in ids, response.text
+        # The map leaves passages out, so the count shows whether one was seen.
+        response = await client.get("/api/graph/map")
+        assert response.status_code == 200, response.text
+        expected = {runtime.anchor_id, runtime.parent_id} if allowed else {runtime.anchor_id}
+        assert set(response.json()["ids"]) == expected, response.text
+        response = await client.get("/api/graph/stats")
+        assert response.status_code == 200, response.text
+        assert response.json()["by_type"].get("passage", 0) == int(allowed), response.text
         response = await client.get("/api/graph/edges")
         assert response.status_code == 200, response.text
         endpoints = {row[field] for row in response.json() for field in ("source", "target")}

@@ -72,7 +72,7 @@ const HOOK_EXPORTS = [
   'useEpicTasks',
   'useFullPage',
   'useHealth',
-  'useHierarchicalGraph',
+  'useGraphMap',
   'useJobs',
   'useLLMRegistry',
   'useLLMSettings',

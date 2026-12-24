@@ -100,18 +100,12 @@ export type {
 } from './api/auth';
 export { api } from './api/client';
 export type {
-  ClusterEdge,
   Entity,
   EntityCreate,
   EntityGetParams,
   EntityListResponse,
   EntityUpdate,
-  GraphNodeMetadata,
-  GraphResolution,
-  HierarchicalCluster,
-  HierarchicalEdge,
-  HierarchicalGraphResponse,
-  HierarchicalNode,
+  GraphMap,
   RelatedEntitySummary,
 } from './api/graph';
 export type {

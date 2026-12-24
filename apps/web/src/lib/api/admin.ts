@@ -264,9 +264,10 @@ export interface LLMSettingsResponse {
 export interface UpdateLLMSurfaceRequest {
   provider?: LLMProviderName;
   model?: string;
-  temperature?: number;
-  max_tokens?: number;
-  timeout_seconds?: number;
+  /** Null removes the saved value, so the default counts again. */
+  temperature?: number | null;
+  max_tokens?: number | null;
+  timeout_seconds?: number | null;
 }
 
 export interface UpdateLLMSurfaceResponse {

@@ -91,6 +91,10 @@ class NetAuthor(BaseModel):
     user_id: str
     name: str | None = None
     email: str | None = None
+    handle: str | None = Field(
+        default=None,
+        description="Post to `@<handle>` to reach this author's agents; null once they have left",
+    )
     agent: str | None = None
     session: str | None = None
 

@@ -144,7 +144,7 @@ export default function SourcesPage() {
                     source={source}
                     started={actions.started.has(source.id)}
                     progress={progress.get(source.id)}
-                    onRead={() => actions.read(source.id, source.name, source.metadata.crawl_depth)}
+                    onRead={() => actions.read(source.id, source.name)}
                     onStop={() => actions.stop(source.id, source.name)}
                     onRecount={() => actions.recount(source.id, source.name)}
                     onDelete={() => actions.remove(source.id, source.name)}

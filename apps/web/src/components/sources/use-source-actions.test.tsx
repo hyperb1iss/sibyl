@@ -25,12 +25,13 @@ function renderActions() {
 describe('useSourceActions', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('reads a new source as deep as it was set to', async () => {
+  it('adds a source with its depth and starts reading it', async () => {
     vi.mocked(sourcesApi.create).mockResolvedValue({ id: 's1' } as never);
     vi.mocked(sourcesApi.crawl).mockResolvedValue({ source_id: 's1', status: 'queued' } as never);
     const actions = renderActions();
     await act(() => actions().add(site));
-    expect(sourcesApi.crawl).toHaveBeenCalledWith('s1', { maxDepth: 5 });
+    expect(sourcesApi.create).toHaveBeenCalledWith(expect.objectContaining({ crawl_depth: 5 }));
+    expect(sourcesApi.crawl).toHaveBeenCalledWith('s1');
     expect(actions().started.has('s1')).toBe(true);
   });
 

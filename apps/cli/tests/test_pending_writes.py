@@ -468,7 +468,7 @@ def test_bulk_resources_are_ordering_barriers() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/context/reflect", "/sources", "/memory/promote", "/teams", "/orgs", "/projects"],
+    ["/sources", "/memory/promote", "/teams", "/orgs", "/projects"],
 )
 def test_ordinary_resource_fallback_does_not_form_a_global_barrier(path: str) -> None:
     resource = pending_writes.pending_write_resource({"method": "POST", "path": path})

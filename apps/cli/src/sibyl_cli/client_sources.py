@@ -113,15 +113,16 @@ class ClientSourcesMixin:
         self,
         source_id: str,
         max_pages: int = 50,
-        max_depth: int = 3,
+        max_depth: int | None = None,
         generate_embeddings: bool = True,
     ) -> dict[str, Any]:
         """Start crawling a source."""
-        data = {
+        data: dict[str, object] = {
             "max_pages": max_pages,
-            "max_depth": max_depth,
             "generate_embeddings": generate_embeddings,
         }
+        if max_depth is not None:
+            data["max_depth"] = max_depth
         return await self._request("POST", f"/sources/{source_id}/ingest", json=data)
 
     async def get_crawl_status(self, source_id: str) -> dict[str, Any]:

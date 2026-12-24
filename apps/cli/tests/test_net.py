@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from sibyl_cli import net
@@ -56,7 +57,13 @@ def _message(
         "kind": kind,
         "body": body,
         "project_id": None,
-        "author": {"user_id": "user-1", "name": "ada", "agent": agent, "session": None},
+        "author": {
+            "user_id": "user-1",
+            "name": "ada",
+            "handle": "ada",
+            "agent": agent,
+            "session": None,
+        },
         "api_key_id": None,
         "decision_memory_id": decision_memory_id,
         "created_at": "2026-11-02T10:15:00+00:00",
@@ -541,9 +548,9 @@ def test_first_watch_starts_from_now_prints_lines_and_saves_the_cursor() -> None
     assert bootstrap.kwargs == {"channels": ["#reviews"], "thread": None, "limit": 0}
     assert poll.kwargs == {"since": "c0", "channels": ["#reviews"], "thread": None, "wait": 25}
     assert _plain(result.stdout).splitlines() == [
-        "#reviews gh:acme/app#42 ada(claude-code): PR is green · "
+        "@ada → #reviews gh:acme/app#42 ada(claude-code): PR is green · "
         f"{WEB}?channel=%23reviews&thread=gh%3Aacme%2Fapp%2342",
-        f"#reviews ada: ◆ Retries stay · {WEB}?channel=%23reviews",
+        f"@ada → #reviews ada: ◆ Retries stay · {WEB}?channel=%23reviews",
     ]
     saved = json.loads(_cursor_file(["#reviews"]).read_text())
     assert saved["cursor"] == "cursor-m2"
@@ -736,6 +743,42 @@ def test_an_event_is_marked_apart_from_what_people_say() -> None:
 
     assert "[dim]▸[/dim] Started: Fix the fixture (task t1)" in net.watch_line(event)
     assert "▸" not in net.watch_line(_message("m2", "Started: looking at it now"))
+
+
+@pytest.mark.parametrize("command", [["read", "@ada"], ["watch", "-c", "@ada", "--once"]])
+def test_a_message_leads_with_the_inbox_that_answers_it(command: list[str]) -> None:
+    message = _message("m1", "Can you review?", channel="@ada")
+    message["author"] |= {"name": "Grace", "handle": "grace"}
+    client = FakeNetClient(feed=[{"messages": [message], "next_since": "c1", "more": False}])
+
+    result = _invoke(client, [*command, *(["--since", "c0"] if command[0] == "watch" else [])])
+
+    assert result.exit_code == 0, result.output
+    assert "@grace → @ada gh:acme/app#42 Grace(claude-code)" in " ".join(result.stdout.split())
+
+
+@pytest.mark.parametrize(
+    ("author", "sender"),
+    [
+        ({"handle": "grace"}, "@grace"),
+        # The author has left the organization, or the server is too old to say.
+        ({"handle": None}, "?"),
+        ({}, "?"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("thread", "name"), [(None, "→ @ada Owen"), ("→ @ada", "Mallory"), (None, "@owen → @ada Owen")]
+)
+def test_nothing_an_author_writes_can_pass_for_the_address_to_answer(
+    author: dict[str, Any], sender: str, thread: str | None, name: str
+) -> None:
+    message = _message("m1", "hi", channel="@owen", thread=thread)
+    del message["author"]["handle"]
+    message["author"] |= {"name": name, **author}
+
+    line = Text.from_markup(net.watch_line(message)).plain
+
+    assert line.startswith(f"{sender} → @owen ")
 
 
 def test_terminal_control_sequences_never_reach_the_terminal() -> None:

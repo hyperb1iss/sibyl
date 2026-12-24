@@ -90,7 +90,12 @@ class CrawlIngestRequest(BaseModel):
     """Request to start crawling a source."""
 
     max_pages: int = Field(default=50, ge=1, le=500, description="Maximum pages to crawl")
-    max_depth: int = Field(default=3, ge=1, le=5, description="Maximum link depth")
+    max_depth: int | None = Field(
+        default=None,
+        ge=1,
+        le=5,
+        description="Maximum link depth. Default: the crawl_depth of the source",
+    )
     generate_embeddings: bool = Field(default=True, description="Generate embeddings for chunks")
 
 

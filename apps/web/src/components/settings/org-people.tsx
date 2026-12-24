@@ -222,7 +222,7 @@ export function OrgPeople({ org, currentUserId }: { org: OrgSummary; currentUser
       await removeMember.mutateAsync({ slug: org.slug, userId: removing.user.id });
       toast.success(`${memberName(removing)} removed`);
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : `Couldn't remove them`);
+      toast.error(`Couldn't remove ${memberName(removing)}`, { description: failureReason(cause) });
     } finally {
       setRemoving(null);
     }

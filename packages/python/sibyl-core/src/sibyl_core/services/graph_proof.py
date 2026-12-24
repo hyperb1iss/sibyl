@@ -67,6 +67,7 @@ from sibyl_core.services.operational_relationships import (
     operational_relationship_current,
     operational_relationship_row_verdict,
 )
+from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 log = structlog.get_logger()
 
@@ -158,14 +159,11 @@ DIGEST_COLUMNS: dict[str, tuple[str, ...]] = {
         "title",
     ),
 }
-_RECALL_COUNTERS = frozenset(
-    {"citation_count", "last_recalled_at", "last_used_at", "misled_count", "retrieval_count"}
-)
 # What a digest leaves out: the identity its statement selects by, vectors
 # (no proof or drawing reads them), the counters graph_cache_invalidation
 # names as bookkeeping, and the witness column write fences touch.
 UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
-    "entity": frozenset({"uuid", "name_embedding"}) | _RECALL_COUNTERS,
+    "entity": frozenset({"uuid", "name_embedding"}) | USAGE_STAMP_FIELDS,
     "relates_to": frozenset({"uuid", "fact_embedding"}),
     "source_states": frozenset(
         {"organization_id", "source_kind", "source_id", "validation_write_witness"}
@@ -173,7 +171,7 @@ UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
     "memory_derivations": frozenset(
         {"organization_id", "target_kind", "target_id", "validation_write_witness"}
     ),
-    "raw_captures": frozenset({"uuid", "organization_id", "embedding"}) | _RECALL_COUNTERS,
+    "raw_captures": frozenset({"uuid", "organization_id", "embedding"}) | USAGE_STAMP_FIELDS,
 }
 
 
@@ -200,8 +198,7 @@ def _associations(kind: SourceKind) -> str:
     )
 
 
-# Rows carry the timestamps they are listed by, newest first, so a cap keeps
-# the same rows an ordered page would.
+# Rows carry the timestamps they are listed by, most recently changed first.
 _GRAPH_LISTINGS = {
     "entities": (
         f"SELECT VALUE [uuid, {_digest('entity')}, {_nanos('updated_at')},"
@@ -296,14 +293,8 @@ class ProvenGraph:
     authorities: Mapping[str, Any] = field(default_factory=dict)
     unpublished: frozenset[str] = frozenset()
 
-    def reader_view(
-        self,
-        visible: Callable[[Any], bool],
-        *,
-        max_entities: int | None = None,
-        max_relationships: int | None = None,
-    ) -> GraphSnapshot:
-        """The newest nodes and edges a reader may see, up to the caps.
+    def reader_view(self, visible: Callable[[Any], bool]) -> GraphSnapshot:
+        """The nodes and edges a reader may see, most recently changed first.
 
         A row is drawn when it, every row it descends from and every capture
         it stands on are recallable and visible to this reader. An edge needs
@@ -343,7 +334,7 @@ class ProvenGraph:
         )
         entities = [
             allowed[identifier] for identifier in self.digests.entities if identifier in allowed
-        ][:max_entities]
+        ]
         nodes = {row.id: row for row in entities}
         relationships = [
             edge
@@ -353,7 +344,7 @@ class ProvenGraph:
             and edge.target_id in nodes
             and (edge.operational_source_binding is None or identifier in self.backed_relationships)
             and visible(edge)
-        ][:max_relationships]
+        ]
         fingerprint = hashlib.sha256()
         for rows, digests in (
             (entities, self.digests.entities),

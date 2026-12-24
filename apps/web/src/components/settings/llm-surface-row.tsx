@@ -30,7 +30,8 @@ import type {
   LLMTestResult,
   UpdateLLMSurfaceRequest,
 } from '@/lib/api/admin';
-import { parseApiError, parseLockedByEnv } from '@/lib/api/errors';
+import { parseLockedByEnv } from '@/lib/api/errors';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useTestLLMSurface, useUpdateLLMSurface } from '@/lib/hooks/admin';
 
 const CUSTOM_MODEL = '__custom__';
@@ -64,6 +65,13 @@ function createDraft(surface: LLMSurfaceSettings, entries: AIModelEntry[]): Surf
   };
 }
 
+/** A field that was emptied is null, which removes what was saved for it. */
+function numberToSave(text: string, field: LLMConfigValueField): number | null | undefined {
+  const entered = text.trim();
+  if (entered) return Number(entered);
+  return field.value === null ? undefined : null;
+}
+
 /** What to save. A field the server's environment sets is refused, so it is left out. */
 function buildRequest(draft: SurfaceDraft, surface: LLMSurfaceSettings): UpdateLLMSurfaceRequest {
   const custom = draft.customModel.trim();
@@ -72,12 +80,15 @@ function buildRequest(draft: SurfaceDraft, surface: LLMSurfaceSettings): UpdateL
   if (!surface.model.locked_by_env) {
     request.model = draft.model === CUSTOM_MODEL || custom ? custom : draft.model.trim();
   }
-  if (!surface.temperature.locked_by_env) request.temperature = Number(draft.temperature);
-  if (!surface.timeout_seconds.locked_by_env) {
-    request.timeout_seconds = Number(draft.timeoutSeconds);
+  if (!surface.temperature.locked_by_env) {
+    request.temperature = numberToSave(draft.temperature, surface.temperature);
   }
-  const maxTokens = draft.maxTokens.trim();
-  if (maxTokens && !surface.max_tokens.locked_by_env) request.max_tokens = Number(maxTokens);
+  if (!surface.timeout_seconds.locked_by_env) {
+    request.timeout_seconds = numberToSave(draft.timeoutSeconds, surface.timeout_seconds);
+  }
+  if (!surface.max_tokens.locked_by_env) {
+    request.max_tokens = numberToSave(draft.maxTokens, surface.max_tokens);
+  }
   return request;
 }
 
@@ -105,7 +116,7 @@ function explainRefusal(error: unknown): string {
       ? `${names} is set on the server, so change it there.`
       : 'This is set on the server, so change it there.';
   }
-  return parseApiError(error)?.message ?? (error instanceof Error ? error.message : String(error));
+  return failureReason(error);
 }
 
 const lockNote = (field: LLMConfigValueField) =>
@@ -203,7 +214,7 @@ export function LLMSurfaceRow({
     try {
       setTestResult(await testSurface.mutateAsync(job.id));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't run the test");
+      toast.error("Couldn't run the test", { description: failureReason(error) });
     }
   };
 

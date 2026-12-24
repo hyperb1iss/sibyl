@@ -185,6 +185,24 @@ async def member_handle(client: _Queries, *, organization_id: str, user_id: str)
     return handle or None
 
 
+async def handles_of(
+    client: _Queries, *, organization_id: str, user_ids: Iterable[str]
+) -> dict[str, str]:
+    """The handles these users hold in the organization, ``{user id: handle}``.
+
+    Someone who is not a member, or is still waiting for a handle, is left
+    out. This labels a page of messages, so it reads and never heals.
+    """
+    rows = await _rows(
+        client,
+        "SELECT user_id, handle FROM organization_members "
+        "WHERE organization_id = $organization_id AND user_id IN $user_ids;",
+        organization_id=organization_id,
+        user_ids=list(dict.fromkeys(user_ids)),
+    )
+    return {str(row.get("user_id")): str(row["handle"]) for row in rows if row.get("handle")}
+
+
 async def _holders(client: _Queries, organization_id: str, handle: str) -> list[str]:
     rows = await _rows(
         client,
@@ -236,6 +254,7 @@ __all__ = [
     "handle_owner",
     "handle_retired",
     "handles_locked",
+    "handles_of",
     "heal_all_member_handles",
     "heal_member_handles",
     "member_handle",

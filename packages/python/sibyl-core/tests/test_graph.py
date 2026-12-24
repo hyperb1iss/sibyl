@@ -201,7 +201,7 @@ class _TransactionDeleteClient:
                     {"status": "OK", "result": None},
                 ]
             }
-        deleted = [{"uuid": params["uuid"]}]
+        deleted = [{"uuid": identity} for identity in cast(list[str], params["ids_0"])]
         return {
             "result": [
                 {"status": "OK", "result": None},
@@ -1874,11 +1874,10 @@ async def test_native_entity_delete_runs_raw_transaction() -> None:
     assert len(client.calls) == 1
     query, params = client.calls[0]
     assert "BEGIN TRANSACTION;" in query
-    assert "DELETE FROM relates_to" in query
-    assert "DELETE FROM mentions" in query
-    assert "DELETE FROM entity" in query
+    assert query.count("DELETE $") == 2
+    assert query.count("WHERE group_id = $group_id") == 2
     assert "COMMIT TRANSACTION;" in query
-    assert params == {"group_id": client.group_id, "uuid": "entity_delete"}
+    assert params == {"group_id": client.group_id, "ids_0": ["entity_delete"]}
 
 
 @pytest.mark.asyncio
@@ -3595,68 +3594,6 @@ async def test_native_entity_manager_counts_by_type_without_listing_entities() -
         assert active_counts["pattern"] == 1
         assert active_counts["task"] == 1
         assert all_counts["task"] == 2
-    finally:
-        await client.close()
-
-
-@pytest.mark.asyncio
-async def test_hierarchical_graph_uses_managers() -> None:
-    import sibyl_core.services.graph_communities as communities
-
-    client = SurrealGraphClient(group_id="org-native-hierarchy", url="memory://")
-    try:
-        await prepare_graph_schema(client)
-        entity_manager = EntityManager(client, group_id=client.group_id)
-        relationship_manager = RelationshipManager(client, group_id=client.group_id)
-
-        await entity_manager.create_direct(
-            Entity(
-                id="task_hierarchy",
-                entity_type=EntityType.TASK,
-                name="Hierarchy task",
-                description="Task node",
-                content="x" * 10000,
-                organization_id=client.group_id,
-                created_at=datetime(2026, 5, 14, tzinfo=UTC),
-            )
-        )
-        await entity_manager.create_direct(
-            Entity(
-                id="topic_hierarchy",
-                entity_type=EntityType.TOPIC,
-                name="Hierarchy topic",
-                description="Topic node",
-                organization_id=client.group_id,
-                created_at=datetime(2026, 5, 14, tzinfo=UTC),
-            )
-        )
-        await relationship_manager.create(
-            Relationship(
-                id="rel_hierarchy",
-                source_id="task_hierarchy",
-                target_id="topic_hierarchy",
-                relationship_type=RelationshipType.RELATED_TO,
-            )
-        )
-
-        communities.GRAPH_SNAPSHOT_CACHE.clear()
-        communities.HIERARCHICAL_CACHE.clear()
-        communities.GRAPH_LOD_CACHE.clear()
-
-        data = await communities.get_hierarchical_graph(
-            client,
-            client.group_id,
-            max_nodes=10,
-            max_edges=10,
-        )
-
-        assert {node["id"] for node in data.nodes} == {
-            "task_hierarchy",
-            "topic_hierarchy",
-        }
-        assert data.displayed_edges == 1
-        assert data.total_nodes == 2
-        assert data.total_edges == 1
     finally:
         await client.close()
 

@@ -140,7 +140,9 @@ Selected, it takes the fill of its kind, or magenta when it has none.
   clamp the link and not the heading around it, which would cut the outline.
 - **Targets** are at least 44px tall on anything you tap.
 - **Motion** answers an action or marks one arrival. Hover changes color in 100ms and moves nothing.
-  Lists do not fade or slide in. Everything stops under `prefers-reduced-motion`.
+  Lists do not fade or slide in. Everything stops under `prefers-reduced-motion`. The graph is the
+  one place that moves more: its cells travel when it is regrouped and land when they are saved,
+  because where each one goes is what the motion says.
 - **Loading** draws the shape of what is coming in `bg-sc-bg-elevated` blocks with `animate-pulse`.
 - **Errors** say what happened and what to do. **Empty states** say what will land here and offer
   the action that starts it.

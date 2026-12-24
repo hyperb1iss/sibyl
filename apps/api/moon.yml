@@ -63,8 +63,7 @@ tasks:
   # Testing (unit tests only - e2e tests are in apps/e2e)
   test:
     command:
-      uv run pytest --ignore=tests/test_communities.py --ignore=tests/test_e2e_workflows.py
-      --ignore=tests/test_graph_communities_lod.py --ignore=tests/test_harness.py
+      uv run pytest --ignore=tests/test_e2e_workflows.py --ignore=tests/test_harness.py
       --ignore=tests/test_tools_core.py
     inputs:
       - "@group(sources)"
@@ -75,8 +74,7 @@ tasks:
 
   extended-test:
     command:
-      uv run pytest tests/test_communities.py tests/test_e2e_workflows.py
-      tests/test_graph_communities_lod.py tests/test_harness.py tests/test_tools_core.py -v
+      uv run pytest tests/test_e2e_workflows.py tests/test_harness.py tests/test_tools_core.py -v
     inputs:
       - "@group(sources)"
       - "@group(tests)"

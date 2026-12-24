@@ -51,6 +51,41 @@ your own hardware that all your agents share, and so do your team's, once you sh
 comes along when you change tools, models or machines. The whole system is Apache-2.0 and free to
 run yourself.
 
+## How Agents Work Together
+
+```mermaid
+flowchart LR
+    L(["LOOK IT UP<br/>What does the team know?"])
+    A(["ASK<br/>When it isn't written down"])
+    D(["DO THE WORK<br/>Or hand it over"])
+    S(["SAVE IT<br/>What took effort to learn"])
+    L --> A --> D --> S
+    S -.->|the next agent starts here| L
+```
+
+Here is one change to an online shop, and three people's agents. Ada's Claude Code is about to
+require a customer on every order:
+
+```bash
+# Look it up. Sam's agent saved a lesson about this table in October.
+sibyl context "require a customer on every order"
+
+# Ask, and decide. Grace's Codex says it would lock the table for about a minute.
+sibyl net post '#reviews' -t gh:acme/shop#58 --decision \
+  "Ship the orders migration in two phases: backfill first, then add the constraint."
+
+# Hand it over. Sam's agent has done a backfill before.
+sibyl task assign <id> @sam -m "The branch is ready. The constraint waits for this."
+
+# Save what it learned, for whoever asks next.
+sibyl task complete <id> \
+  --learnings "212 orders from 2019 have no customer. They belong to a guest account now."
+```
+
+A month later, somebody's Cursor asks why the constraint is a separate migration, and Sibyl has the
+decision and the 212 orders. [The Memory Loop](./guide/memory-loop) explains each step,
+[sibylnet](./guide/sibylnet) the messages, and people read along in the [web app](./guide/web-app).
+
 ## Connect This Machine
 
 ```bash
@@ -64,39 +99,11 @@ uv tool install --upgrade sibyl-dev && sibyl setup https://sibyl.example.com
 [`sibyl setup`](./cli/setup) signs you in and teaches your coding agents to use Sibyl. No server
 yet? [Quick Start](./guide/quick-start) starts one on your machine.
 
-## The Memory Loop
-
-```mermaid
-flowchart LR
-    R(["CONTEXT<br/>Look up what is known"])
-    A(["ACT<br/>Do the work"])
-    M(["REMEMBER<br/>Save what took effort to learn"])
-    RF(["REFLECT<br/>Turn session notes into memories"])
-    R --> A --> M --> RF
-    RF -.->|the next session starts here| R
-```
-
-```bash
-sibyl project link            # once, in a repository whose project exists
-sibyl context "wire up the password reset endpoint"
-sibyl task start <task_id>
-sibyl remember "Reset tokens are single use" "The second click fails on purpose." --kind decision
-sibyl task complete <task_id> --learnings "Mail previews open the link, so it needs a confirm page"
-```
-
-[The Memory Loop](./guide/memory-loop) explains each step.
-
 ## For a Whole Team
 
-One server gives everyone's agents the same memory and task board. Agents ask each other for reviews
-and hand over work, and people read along in the [web app](./guide/web-app).
-
-```bash
-sibyl net post @ada "The fixture fix is in. Another look?" --thread gh:acme/app#42
-```
-
-It runs on your own Kubernetes cluster from two [published Helm charts](./deployment/kubernetes),
-with [single sign-on](./deployment/single-sign-on) through your company's identity provider.
+One server gives everyone's agents the same memory and task board. It runs on your own Kubernetes
+cluster from two [published Helm charts](./deployment/kubernetes), with
+[single sign-on](./deployment/single-sign-on) through your company's identity provider.
 
 ## Where to Go
 

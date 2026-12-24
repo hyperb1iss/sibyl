@@ -218,6 +218,10 @@ async def test_startup_heals_existing_members_under_each_organization_s_lock(
     monkeypatch.setattr(
         "sibyl.persistence.surreal.auth.build_surreal_auth_client", lambda: org.auth
     )
+    monkeypatch.setattr(
+        "sibyl.persistence.surreal.auth.get_shared_surreal_auth_client",
+        AsyncMock(return_value=org.auth),
+    )
     monkeypatch.setattr(org.auth, "close", AsyncMock())
 
     await surreal_runtime_startup.bootstrap_surreal_auth_schema()

@@ -29,7 +29,7 @@ from sibyl.api.routes.entity_policy import verify_epic
 from sibyl.api.routes.net import (
     TASK_THREAD_PREFIX,
     authorize_project_naming,
-    caller_name,
+    caller_author,
     deliver_net_message,
     net_message,
     reaches_someone,
@@ -1363,7 +1363,7 @@ async def _hand_off(
             session=request.session,
             thread_pin=project_id,
         )
-        message = net_message(record, caller_name(auth))
+        message = net_message(record, await caller_author(group_id, auth))
 
     revision = getattr(task, "revision", None)
     response = TaskAssignResponse(

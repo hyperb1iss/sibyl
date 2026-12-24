@@ -1,14 +1,16 @@
-/** Fills the window under the header, whatever is or is not drawn yet. */
+/** The map fills everything under the header, out to the edges of the window. */
 export const GRAPH_PAGE =
-  '-mb-14 flex h-[calc(100dvh-5.5rem)] min-h-120 flex-col gap-4 pb-4 md:h-[calc(100dvh-7rem)] md:gap-5 md:pb-6';
+  'relative -mx-[clamp(16px,3.4vw,48px)] -mt-4 -mb-14 h-[calc(100dvh-var(--spacing-header))] min-h-120 overflow-hidden bg-sc-bg-dark md:-mt-6';
+/** What lies on the map keeps the margins of any other page. */
+export const GRAPH_INSET = 'px-[clamp(16px,3.4vw,48px)]';
 
-const CELLS = ['w-24', 'w-40', 'w-32', 'w-20'];
+const CELLS = ['w-24', 'w-56', 'w-40', 'w-16'];
 
 export function GraphMapSkeleton() {
   return (
     <div
       aria-hidden="true"
-      className="flex min-h-0 flex-1 animate-pulse flex-wrap content-center items-center justify-center gap-8"
+      className="absolute inset-0 flex animate-pulse items-center justify-center gap-6 pt-16"
     >
       {CELLS.map(width => (
         <span key={width} className={`hex bg-sc-bg-elevated ${width}`} />
@@ -19,9 +21,11 @@ export function GraphMapSkeleton() {
 
 export function GraphPageSkeleton() {
   return (
-    <output className={GRAPH_PAGE} aria-busy="true" aria-label="Loading the graph">
-      <span className="block h-[clamp(2.75rem,5.6vw,5rem)] w-2/3 animate-pulse bg-sc-bg-elevated" />
+    <output className={`block ${GRAPH_PAGE}`} aria-busy="true" aria-label="Loading the graph">
       <GraphMapSkeleton />
+      <span className={`block pt-4 md:pt-6 ${GRAPH_INSET}`}>
+        <span className="block h-[clamp(2.75rem,5.6vw,5rem)] w-1/2 animate-pulse bg-sc-bg-elevated" />
+      </span>
     </output>
   );
 }

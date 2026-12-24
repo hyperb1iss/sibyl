@@ -76,24 +76,12 @@ export function useDeleteEntity() {
   });
 }
 
-export function useHierarchicalGraph(
-  params?: {
-    max_nodes?: number;
-    max_edges?: number;
-    projects?: string[];
-    types?: string[];
-    refresh?: boolean;
-    resolution?: 'overview' | 'detail';
-    cluster_id?: string;
-  },
-  options?: { enabled?: boolean }
-) {
+/** Everything on the graph page's map, in one answer. */
+export function useGraphMap() {
   return useQuery({
-    enabled: options?.enabled,
-    queryKey: queryKeys.graph.hierarchical(params),
-    queryFn: ({ signal }) => graphApi.hierarchical(params, { signal }),
+    queryKey: queryKeys.graph.map,
+    queryFn: ({ signal }) => graphApi.map({ signal }),
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
-    placeholderData: previousData => previousData,
   });
 }

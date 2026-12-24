@@ -120,6 +120,8 @@ export function Sidebar() {
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
+        // This press closed the menu, and is not for the page behind it.
+        e.preventDefault();
         close();
       }
     };

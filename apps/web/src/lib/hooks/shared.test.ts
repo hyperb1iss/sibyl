@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from './query-keys';
 import { invalidateByEntityType } from './shared';
 
-function refreshed(...args: [string, { deleted?: boolean }?]) {
+function refreshed(...args: [string, { deleted?: boolean; includeStats?: boolean }?]) {
   const invalidate = vi.fn();
   invalidateByEntityType(invalidate, args[0], 'x', args[1]);
   return invalidate.mock.calls.map(([key]) => key);
@@ -23,6 +23,14 @@ describe('invalidateByEntityType', () => {
     ];
     expect(refreshed('project', { deleted: true })).toEqual(expect.arrayContaining(held));
     for (const key of held) expect(refreshed('project')).not.toContainEqual(key);
+  });
+
+  it.each(['project', 'task', 'epic', 'decision'])('puts a new %s on the map', type => {
+    expect(refreshed(type, { includeStats: true })).toContainEqual(queryKeys.graph.all);
+  });
+
+  it('leaves the map alone when a task only changes', () => {
+    expect(refreshed('task')).not.toContainEqual(queryKeys.graph.all);
   });
 
   it.each(['project', 'task', 'epic', 'source', 'decision'])(

@@ -85,7 +85,7 @@ export interface RoomPerson {
   lastPostAt: string | null;
   /** The last thing one of their agents said. */
   said: NetMessage | null;
-  /** Saved, finished, talking or listening inside the window. */
+  /** Saved, finished or talking inside the window, or listening on a page about every project. */
   around: boolean;
 }
 
@@ -101,14 +101,19 @@ export interface Room {
 /**
  * Everyone on the team with the agents working for them, from what they saved,
  * what their agents said since `since`, and who is listening right now.
+ *
+ * With projects picked, only work and talk in them count. Presence does not say
+ * which project it is about, so it still marks who is listening and no more.
  */
 export function roomFor(
   people: TeamActivityPerson[],
   presence: NetPresenceResponse | null,
   feed: Pick<NetFeedResponse, 'messages' | 'more'> | undefined,
-  since: string
+  since: string,
+  projectIds: string[] = []
 ): Room {
   const from = Date.parse(since);
+  const everyProject = projectIds.length === 0;
   const byId = new Map<string, RoomPerson>(
     people.map(person => [
       person.user_id,
@@ -148,13 +153,16 @@ export function roomFor(
     const entry = byId.get(watcher.user_id);
     if (!entry) continue;
     entry.listening = true;
-    entry.around = true;
+    if (everyProject) entry.around = true;
     const agent = agentOf(entry, watcher.agent);
     if (agent) agent.listening = true;
   }
-  for (const poster of recent) posted(poster.user_id, poster.agent, poster.last_post_at);
+  if (everyProject) {
+    for (const poster of recent) posted(poster.user_id, poster.agent, poster.last_post_at);
+  }
   const messages = feed?.messages ?? [];
   for (const message of messages) {
+    if (!everyProject && !(message.project_id && projectIds.includes(message.project_id))) continue;
     const { user_id: userId, agent } = message.author;
     posted(userId, agent, message.created_at);
     const entry = byId.get(userId);
@@ -172,6 +180,7 @@ export function roomFor(
         (b.lastPostAt ?? '').localeCompare(a.lastPostAt ?? '')
     );
   }
+  const atWork = (agent: RoomAgent) => everyProject || agent.lastPostAt !== null;
   const reachesBack =
     feed !== undefined &&
     (!feed.more || messages.length === 0 || Date.parse(messages[0].created_at) <= from);
@@ -180,7 +189,9 @@ export function roomFor(
       .filter(entry => entry.around)
       .sort((a, b) => Number(b.listening) - Number(a.listening)),
     quiet: room.filter(entry => !entry.around),
-    agentCount: reachesBack ? room.reduce((sum, entry) => sum + entry.agents.length, 0) : null,
+    agentCount: reachesBack
+      ? room.reduce((sum, entry) => sum + entry.agents.filter(atWork).length, 0)
+      : null,
     listeningCount: listening.filter(watcher => byId.has(watcher.user_id)).length,
   };
 }

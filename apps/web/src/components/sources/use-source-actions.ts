@@ -17,8 +17,7 @@ export function useSourceActions() {
   const deleteSource = useDeleteSource();
   const queryClient = useQueryClient();
   const crawlSource = useMutation({
-    mutationFn: ({ id, maxDepth }: { id: string; maxDepth?: number }) =>
-      sourcesApi.crawl(id, { maxDepth }),
+    mutationFn: (id: string) => sourcesApi.crawl(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.sources.all }),
   });
   const syncSource = useSyncSource();
@@ -48,10 +47,10 @@ export function useSourceActions() {
     };
   }, [mark]);
 
-  const read = async (id: string, name: string, maxDepth?: number) => {
+  const read = async (id: string, name: string) => {
     mark(id, true);
     try {
-      const result = await crawlSource.mutateAsync({ id, maxDepth });
+      const result = await crawlSource.mutateAsync(id);
       toast.success(
         result?.status === 'already_running' ? `${name} is being read already` : `Reading ${name}`
       );
@@ -64,7 +63,7 @@ export function useSourceActions() {
   /** Adds a source and starts reading it. Throws only when it was not added. */
   const add = async (source: NewSource) => {
     const created = await createSource.mutateAsync(source);
-    if (created?.id) await read(created.id, source.name, source.crawl_depth);
+    if (created?.id) await read(created.id, source.name);
   };
 
   const stop = async (id: string, name: string) => {
