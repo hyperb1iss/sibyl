@@ -22,7 +22,7 @@ function desktopRail() {
 }
 
 // jsdom under Node 24 exposes no usable localStorage in this runner, so the
-// suite stubs an in-memory Storage the same way welcome-banner.test does.
+// suite stubs an in-memory Storage of its own.
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
   return {

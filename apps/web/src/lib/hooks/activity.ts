@@ -15,6 +15,8 @@ export interface TeamActivityScope {
   projectIds?: string[];
   /** Narrow the feed to one member; the people list stays whole. */
   actorId?: string;
+  /** List this many of every project's events, not the newest overall. */
+  perProject?: number;
 }
 
 export interface TeamActivityResult {
@@ -39,6 +41,7 @@ export function teamActivityParams({
   projectId,
   projectIds,
   actorId,
+  perProject,
 }: TeamActivityScope): TeamActivityParams {
   const ids = projectIds?.length ? projectIds : projectId ? [projectId] : [];
   const unique = [...new Set(ids)].sort();
@@ -46,6 +49,7 @@ export function teamActivityParams({
     window,
     ...(unique.length > 0 ? { project_ids: unique } : {}),
     ...(actorId ? { actor_id: actorId } : {}),
+    ...(perProject ? { per_project: perProject } : {}),
   };
 }
 

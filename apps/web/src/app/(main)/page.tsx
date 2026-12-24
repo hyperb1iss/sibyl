@@ -8,7 +8,7 @@ import { DashboardContent } from './dashboard-content';
 
 export const metadata: Metadata = {
   title: 'Home',
-  description: "What your team's agents are doing, what they learned, and what needs you",
+  description: 'What your team and its agents are doing, as it happens',
 };
 
 export default async function DashboardPage() {

@@ -25,8 +25,15 @@ function Shell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const shell = useRef<HTMLElement>(null);
+  useEffect(() => shell.current?.focus({ preventScroll: true }), []);
   return (
-    <section aria-label={title} className="flex min-h-0 flex-col gap-1 lg:h-full">
+    <section
+      ref={shell}
+      tabIndex={-1}
+      aria-label={title}
+      className="flex min-h-0 flex-col gap-1 -outline-offset-3 lg:h-full"
+    >
       <div className="flex shrink-0 items-center gap-4 bg-sc-bg-elevated py-2 pr-2 pl-6">
         <h2 className="min-w-0 flex-1 truncate text-xl font-bold font-wide">
           <SafeText text={title} />
@@ -122,6 +129,12 @@ export function StreamPanel({
   return (
     <Shell title={stream.name} onClose={onClose}>
       <ol className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-sc-bg-elevated px-6 py-6">
+        {stream.earlier > 0 && (
+          <li className="text-sc-fg-muted">
+            {stream.earlier.toLocaleString('en-US')} more came before{' '}
+            {stream.happenings.length > 1 ? 'these' : 'this'}
+          </li>
+        )}
         {stream.happenings.map((happening, index) => (
           <li key={happening.id} ref={index === count - 1 ? end : undefined} className="flex gap-4">
             <HappeningHex happening={happening} />
@@ -180,7 +193,9 @@ function TaskBody({ id, name }: { id: string; name: string }) {
       <h3 className="text-2xl leading-tight font-extrabold font-wider break-words">
         {task?.name ?? name}
       </h3>
-      {task?.description && <p className="text-lg break-words">{task.description}</p>}
+      {task?.description && task.description !== task.name && (
+        <p className="text-lg break-words">{task.description}</p>
+      )}
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-2 text-sc-fg-muted">where it stands</legend>
         {STATUSES.map(each => (

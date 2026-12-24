@@ -1,17 +1,16 @@
 'use client';
 
 import { motion } from 'motion/react';
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from 'react';
 import { RelativeTime, SafeText } from '@/components/net/net-primitives';
 import { PersonAvatar } from '@/components/team/person-avatar';
 import { HexIcon } from '@/components/ui/kind-hex';
-import { type Happening, lastAt, placeOnTrack, type Stream } from './streams';
+import { type Happening, lastAt, placeOnTrack, type Scale, type Stream } from './streams';
 
-/** A hexagon and the gap beside it. */
-const STEP = 44;
 /** Anything newer than this is still arriving. */
 const FRESH_MS = 90_000;
 const NOTHING_YET = { placed: [], more: 0 };
+const COUNT = new Intl.NumberFormat('en-US', { notation: 'compact' });
 
 export function HappeningHex({ happening }: { happening: Happening }) {
   const { doer, look } = happening;
@@ -27,16 +26,21 @@ export function HappeningHex({ happening }: { happening: Happening }) {
 }
 
 function Track({
-  happenings,
+  stream,
   now,
+  scale,
   pickedId,
+  onOpen,
   onPick,
 }: {
-  happenings: Happening[];
+  stream: Stream;
   now: number;
+  scale: Scale;
   pickedId: string | null;
-  onPick: (happening: Happening) => void;
+  onOpen: (stream: Stream) => void;
+  onPick: (stream: Stream, happening: Happening) => void;
 }) {
+  const { happenings } = stream;
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   // Whatever is here when the lane appears is not news.
@@ -57,24 +61,46 @@ function Track({
     track.current?.getBoundingClientRect();
     setSettled(width);
   }, [width]);
-  const { placed, more } = width > 0 ? placeOnTrack(happenings, now, width, STEP) : NOTHING_YET;
+  const { placed, more } = width > 0 ? placeOnTrack(stream, now, scale, width) : NOTHING_YET;
+
+  // One stop for the tab key, and the arrows go along the lane.
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = { ArrowLeft: 1, ArrowRight: -1 }[event.key];
+    if (!step) return;
+    const marks = [...(track.current?.querySelectorAll<HTMLElement>('.stream-hex') ?? [])];
+    marks[marks.indexOf(document.activeElement as HTMLElement) + step]?.focus();
+    event.preventDefault();
+  };
 
   return (
-    <div ref={track} className="relative h-12">
+    <div
+      ref={track}
+      role="toolbar"
+      aria-label={`${stream.name}, newest first`}
+      onKeyDown={onKeyDown}
+      className="relative h-12"
+    >
       <span
         aria-hidden="true"
-        className={`absolute top-1/2 right-0 h-1 -translate-y-1/2 bg-sc-bg-dark ${more > 0 ? 'left-14' : 'left-0'}`}
+        className={`absolute top-1/2 right-0 h-1 -translate-y-1/2 bg-sc-bg-dark ${more > 0 ? 'left-15' : 'left-0'}`}
       />
       {more > 0 && (
-        <span className="absolute top-1/2 left-0 -translate-y-1/2 text-sc-fg-muted tabular-nums">
-          +{more}
-        </span>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => onOpen(stream)}
+          aria-label={`${COUNT.format(more)} more`}
+          className="absolute inset-y-0 left-0 text-sc-fg-muted tabular-nums hover:text-sc-fg-primary"
+        >
+          +{COUNT.format(more)}
+        </button>
       )}
-      {placed.map(({ happening, x }) => (
+      {placed.map(({ happening, x }, index) => (
         <button
           key={happening.id}
           type="button"
-          onClick={() => onPick(happening)}
+          tabIndex={index === 0 ? 0 : -1}
+          onClick={() => onPick(stream, happening)}
           aria-pressed={pickedId === happening.id}
           aria-label={`${happening.doer.name} ${happening.verb}: ${happening.words}`}
           title={`${happening.doer.name} ${happening.verb}: ${happening.words}`}
@@ -99,6 +125,7 @@ function Track({
 export const StreamLane = memo(function StreamLane({
   stream,
   now,
+  scale,
   isSolo,
   picked,
   pickedId,
@@ -107,6 +134,7 @@ export const StreamLane = memo(function StreamLane({
 }: {
   stream: Stream;
   now: number;
+  scale: Scale;
   /** Only one person is at work here, so naming them on every line says nothing. */
   isSolo: boolean;
   /** The stream itself is open beside the lanes. */
@@ -137,10 +165,12 @@ export const StreamLane = memo(function StreamLane({
       </button>
       <div className="min-w-0">
         <Track
-          happenings={stream.happenings}
+          stream={stream}
           now={now}
+          scale={scale}
           pickedId={pickedId}
-          onPick={happening => onPick(stream, happening)}
+          onOpen={onOpen}
+          onPick={onPick}
         />
         {last && (
           <p

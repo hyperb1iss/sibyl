@@ -2,7 +2,7 @@ import { authorName } from '@/components/net/net-format';
 import { statusLook } from '@/components/tasks/task-state';
 import { type IconComponent, Plus, STATUS_ICONS } from '@/components/ui/icons';
 import { agentName } from '@/lib/agent-name';
-import type { TeamActivityItem } from '@/lib/api/activity';
+import type { TeamActivityItem, TeamActivityProjectTotal } from '@/lib/api/activity';
 import type { NetMessage } from '@/lib/api/net';
 import { activityLook } from '@/lib/constants/activity';
 import type { TaskStatusType } from '@/lib/constants/tasks';
@@ -36,6 +36,8 @@ export interface Stream {
   about: string | null;
   /** Oldest first. */
   happenings: Happening[];
+  /** How many more came before the ones listed. */
+  earlier: number;
   /** Everyone in it, whoever did something last first. */
   doers: Doer[];
   /** Where to say something about it, when it has a conversation. */
@@ -160,7 +162,8 @@ function messageHome(message: NetMessage, names: ReadonlyMap<string, string>): H
 export function streamsFrom(
   items: TeamActivityItem[],
   messages: NetMessage[],
-  projectNames: ReadonlyMap<string, string>
+  projectNames: ReadonlyMap<string, string>,
+  totals: TeamActivityProjectTotal[] = []
 ): Stream[] {
   // Work names its own project, even one that is no longer in the list.
   const names = new Map(projectNames);
@@ -195,7 +198,13 @@ export function streamsFrom(
   for (const { happening, home, talk } of all) {
     if (!home) continue;
     // The first message names a conversation.
-    const stream = streams.get(home.key) ?? { ...home, happenings: [], doers: [], talk: null };
+    const stream = streams.get(home.key) ?? {
+      ...home,
+      happenings: [],
+      earlier: 0,
+      doers: [],
+      talk: null,
+    };
     streams.set(home.key, stream);
     stream.happenings.push(happening);
     stream.talk = talk ?? stream.talk;
@@ -209,29 +218,76 @@ export function streamsFrom(
       ...stream.doers.filter(({ id }) => id !== happening.doer.id),
     ];
   }
+  for (const { project_id, events } of totals) {
+    const stream = streams.get(projectHome(project_id, names).key);
+    if (stream) stream.earlier += events - items.filter(i => i.project_id === project_id).length;
+  }
   return [...streams.values()].sort((a, b) => lastAt(b) - lastAt(a));
 }
 
 export const lastAt = (stream: Stream) => stream.happenings.at(-1)?.at ?? 0;
 
 const MINUTE = 60_000;
-const SPAN = 24 * 60 * MINUTE;
-/** The first minutes get as much room as the hours before them. */
-const FINE = 3 * MINUTE;
+export const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-/** How far back something is along a track: 0 is now, 1 is a day ago. */
-export function ago(at: number, now: number): number {
-  const age = Math.min(SPAN, Math.max(0, now - at));
-  return Math.log(1 + age / FINE) / Math.log(1 + SPAN / FINE);
+/** How time runs along a track. */
+export interface Scale {
+  span: number;
+  /** The newest stretch this long runs evenly. What is older gets closer and closer together. */
+  fine: number;
+  /** `minor` ones are left out where there is little room. The last one ends the track. */
+  marks: { label: string; age: number; minor?: boolean }[];
 }
 
-export const MARKS = [
-  { label: 'now', age: 0 },
-  { label: '10 minutes', age: 10 * MINUTE },
-  { label: 'an hour', age: 60 * MINUTE },
-  { label: '6 hours', age: 6 * 60 * MINUTE },
-  { label: 'a day', age: SPAN },
-];
+/** While things move, the last few minutes get the room. */
+export const LIVE: Scale = {
+  span: DAY,
+  fine: 3 * MINUTE,
+  marks: [
+    { label: 'now', age: 0 },
+    { label: '10 minutes', age: 10 * MINUTE, minor: true },
+    { label: 'an hour', age: HOUR },
+    { label: '6 hours', age: 6 * HOUR, minor: true },
+    { label: 'a day', age: DAY },
+  ],
+};
+
+/** In the morning everything is hours old, so the hours get it. */
+export const RESTING: Scale = {
+  span: DAY,
+  fine: 3 * HOUR,
+  marks: [
+    { label: 'now', age: 0 },
+    { label: '3 hours', age: 3 * HOUR, minor: true },
+    { label: '6 hours', age: 6 * HOUR },
+    { label: '12 hours', age: 12 * HOUR, minor: true },
+    { label: 'a day', age: DAY },
+  ],
+};
+
+/** After a weekend, the days do. */
+export const WEEK: Scale = {
+  span: 7 * DAY,
+  fine: DAY,
+  marks: [
+    { label: 'now', age: 0 },
+    { label: 'a day', age: DAY, minor: true },
+    { label: '3 days', age: 3 * DAY },
+    { label: 'a week', age: 7 * DAY },
+  ],
+};
+
+/** How far back something is along a track: 0 is now, 1 is the end of its span. */
+export function ago(at: number, now: number, { span, fine }: Scale): number {
+  const age = Math.min(span, Math.max(0, now - at));
+  return Math.log(1 + age / fine) / Math.log(1 + span / fine);
+}
+
+/** A hexagon and the gap beside it. */
+const STEP = 44;
+/** What a count needs at the left end. */
+const COUNT_ROOM = 60;
 
 export interface Placed {
   happening: Happening;
@@ -244,21 +300,20 @@ export interface Placed {
  * that would overlap queue up to the left, and what no longer fits is counted.
  */
 export function placeOnTrack(
-  happenings: Happening[],
+  { happenings, earlier }: Pick<Stream, 'happenings' | 'earlier'>,
   now: number,
-  width: number,
-  step: number
+  scale: Scale,
+  width: number
 ): { placed: Placed[]; more: number } {
-  const room = width - step;
+  const room = width - STEP;
   const placed: Placed[] = [];
   let edge = Number.POSITIVE_INFINITY;
   for (let index = happenings.length - 1; index >= 0; index--) {
     // Whole pixels, so what is hours old holds still between ticks.
-    const x = Math.min(Math.round((1 - ago(happenings[index].at, now)) * room), edge - step);
-    // The first place is kept for the count, when there is one.
-    if (x < (index > 0 ? step : 0)) return { placed, more: index + 1 };
+    const x = Math.min(Math.round((1 - ago(happenings[index].at, now, scale)) * room), edge - STEP);
+    if (x < (index + earlier > 0 ? COUNT_ROOM : 0)) return { placed, more: index + 1 + earlier };
     placed.push({ happening: happenings[index], x });
     edge = x;
   }
-  return { placed, more: 0 };
+  return { placed, more: earlier };
 }

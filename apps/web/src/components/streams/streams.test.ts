@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivityItem } from '@/lib/api/activity';
 import type { NetMessage } from '@/lib/api/net';
-import { ago, openingWords, placeOnTrack, streamsFrom } from './streams';
+import { ago, LIVE, openingWords, placeOnTrack, RESTING, streamsFrom, WEEK } from './streams';
+import { laneUp } from './use-streams';
 
 const NOW = Date.parse('2026-12-24T12:00:00Z');
 const MINUTE = 60_000;
@@ -119,6 +120,56 @@ describe('streamsFrom', () => {
     );
     expect(streams.map(({ name }) => name)).toEqual(['everything else']);
   });
+
+  it('counts what a project did beyond what is listed', () => {
+    const streams = streamsFrom(
+      [item('d1', 1), item('d2', 2), item('n1', 3, { project_id: null })],
+      // The decision shows up in its conversation. Its project still has it listed.
+      [message('m1', 1, { kind: 'decision', decision_memory_id: 'd1' })],
+      NAMES,
+      [
+        { project_id: 'p1', events: 42 },
+        { project_id: null, events: 1 },
+        // One the viewer can't name lands beside what has no project.
+        { project_id: 'p9', events: 5 },
+      ]
+    );
+    expect(Object.fromEntries(streams.map(({ name, earlier }) => [name, earlier]))).toEqual({
+      Orders: 40,
+      'the rounding fix is ready': 0,
+      'everything else': 5,
+    });
+  });
+});
+
+describe('laneUp', () => {
+  const HOUR = 60;
+  const one = (project: string, minutes: number) =>
+    streamsFrom(
+      [item(project, minutes, { project_id: project, project_name: project })],
+      [],
+      NAMES
+    );
+
+  it('shows what moved lately, and names the rest', () => {
+    const { lanes, earlier, scale } = laneUp([...one('a', 5), ...one('b', 5 * HOUR)], [], NOW);
+    expect([lanes, earlier].map(each => each.map(({ name }) => name))).toEqual([['a'], ['b']]);
+    expect(scale).toBe(LIVE);
+  });
+
+  it('keeps the latest up when nothing has moved for hours', () => {
+    const night = Array.from({ length: 8 }, (_, i) => one(`p${i}`, (9 + i) * HOUR)).flat();
+    const { lanes, earlier, scale } = laneUp(night, [], NOW);
+    expect([lanes.length, earlier.length]).toEqual([6, 2]);
+    expect(scale).toBe(RESTING);
+  });
+
+  it('reaches back a week when the day was empty', () => {
+    const { lanes, scale } = laneUp([], one('a', 50 * HOUR), NOW);
+    expect(lanes).toHaveLength(1);
+    expect(scale).toBe(WEEK);
+    expect(laneUp([], [], NOW).lanes).toEqual([]);
+  });
 });
 
 describe('openingWords', () => {
@@ -130,22 +181,40 @@ describe('openingWords', () => {
 });
 
 describe('placeOnTrack', () => {
-  const happen = (minutes: number) =>
-    streamsFrom([item(`i${minutes}`, minutes)], [], NAMES)[0].happenings[0];
+  const lane = (minutes: number[], earlier = 0) => ({
+    ...streamsFrom(
+      minutes.map(each => item(`i${each}`, each)),
+      [],
+      NAMES
+    )[0],
+    earlier,
+  });
 
-  it('puts now at the right end and a day ago at the left', () => {
-    expect(ago(NOW, NOW)).toBe(0);
-    expect(ago(NOW - 24 * 60 * MINUTE, NOW)).toBe(1);
-    expect(placeOnTrack([happen(0)], NOW, 440, 44).placed[0].x).toBe(396);
+  it('puts now at the right end and the end of the span at the left', () => {
+    for (const scale of [LIVE, RESTING, WEEK]) {
+      expect(ago(NOW, NOW, scale)).toBe(0);
+      expect(ago(NOW - scale.span, NOW, scale)).toBe(1);
+    }
+    expect(placeOnTrack(lane([0]), NOW, LIVE, 440).placed[0].x).toBe(396);
   });
 
   it('queues what would overlap, and counts what no longer fits', () => {
-    const crowd = Array.from({ length: 20 }, (_, index) => happen(20 - index));
-    const { placed, more } = placeOnTrack(crowd, NOW, 440, 44);
+    const crowd = Array.from({ length: 20 }, (_, index) => index + 1);
+    const { placed, more } = placeOnTrack(lane(crowd), NOW, LIVE, 440);
     const spots = placed.map(({ x }) => x);
     for (let index = 1; index < spots.length; index++)
       expect(spots[index - 1] - spots[index]).toBeGreaterThanOrEqual(44);
-    expect(Math.min(...spots)).toBeGreaterThanOrEqual(44);
+    expect(Math.min(...spots)).toBeGreaterThanOrEqual(60);
     expect(placed.length + more).toBe(20);
+  });
+
+  it('leaves room to say how many more there were', () => {
+    const day = 24 * 60;
+    expect(placeOnTrack(lane([day]), NOW, LIVE, 440)).toMatchObject({
+      placed: [{ x: 0 }],
+      more: 0,
+    });
+    expect(placeOnTrack(lane([day], 7), NOW, LIVE, 440)).toEqual({ placed: [], more: 8 });
+    expect(placeOnTrack(lane([5], 7), NOW, LIVE, 440)).toMatchObject({ more: 7 });
   });
 });

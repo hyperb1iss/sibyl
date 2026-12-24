@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { type FocusEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { ConnectAgentModal } from '@/components/dashboard';
 import { PersonAvatar } from '@/components/team/person-avatar';
-import { useMediaQuery, useProjects } from '@/lib/hooks';
-import { useTeamActivity } from '@/lib/hooks/activity';
-import { useNetFeed } from '@/lib/hooks/net';
+import { Button } from '@/components/ui/button';
+import { DialogOverlay, DialogPortal } from '@/components/ui/dialog';
+import { ErrorState } from '@/components/ui/empty-state';
+import { Plus } from '@/components/ui/icons';
+import { useMediaQuery } from '@/lib/hooks';
+import { LaneSkeletons } from './lane-skeletons';
 import { StreamLane } from './stream-lane';
 import { HappeningPanel, StreamPanel } from './stream-panel';
-import { ago, type Doer, type Happening, lastAt, MARKS, type Stream, streamsFrom } from './streams';
+import { ago, type Doer, type Happening, HOUR, type Scale, type Stream } from './streams';
+import { useStreams } from './use-streams';
 
 /** The lanes move along this often. */
 const TICK_MS = 4000;
-/** A stream that has been still this long steps back. */
-const QUIET_MS = 3 * 60 * 60_000;
-const AROUND_MS = 60 * 60_000;
 
 function useTicking(): number {
   const [now, setNow] = useState(Date.now);
@@ -24,26 +27,41 @@ function useTicking(): number {
   return now;
 }
 
+/** Who did something in the last hour, and a way for one more to join them. */
 function Around({ streams, now }: { streams: Stream[]; now: number }) {
+  const [isConnecting, setIsConnecting] = useState(false);
   const doers = new Map<string, Doer>();
   for (const stream of streams)
     for (const { at, doer } of stream.happenings)
-      if (now - at < AROUND_MS)
+      if (now - at < HOUR)
         doers.set(doer.id, { ...doer, agent: doer.agent ?? doers.get(doer.id)?.agent ?? null });
   return (
-    <ul className="flex flex-wrap gap-x-7 gap-y-2">
-      {[...doers.values()].map(doer => (
-        <li key={doer.id} className="flex items-center gap-2.5 text-lg">
-          <PersonAvatar name={doer.name} seed={doer.id} avatarUrl={doer.avatarUrl} />
-          {doer.name}
-          {doer.agent && <span className="-ml-1 text-sc-fg-muted">with {doer.agent}</span>}
+    <>
+      <ul className="flex flex-wrap items-center gap-x-7 gap-y-2 text-lg">
+        {[...doers.values()].map(doer => (
+          <li key={doer.id} className="flex items-center gap-2.5">
+            <PersonAvatar name={doer.name} seed={doer.id} avatarUrl={doer.avatarUrl} />
+            {doer.name}
+            {doer.agent && <span className="-ml-1 text-sc-fg-muted">with {doer.agent}</span>}
+          </li>
+        ))}
+        <li>
+          <button
+            type="button"
+            onClick={() => setIsConnecting(true)}
+            className="flex min-h-11 items-center gap-1.5 text-sc-fg-muted hover:text-sc-fg-primary"
+          >
+            <Plus width={20} height={20} strokeWidth={2} aria-hidden="true" />
+            connect an agent
+          </button>
         </li>
-      ))}
-    </ul>
+      </ul>
+      <ConnectAgentModal open={isConnecting} onOpenChange={setIsConnecting} />
+    </>
   );
 }
 
-function Marks() {
+function Marks({ scale }: { scale: Scale }) {
   return (
     <div
       aria-hidden="true"
@@ -51,15 +69,14 @@ function Marks() {
     >
       <span />
       <span className="@container relative h-6 text-sc-fg-muted">
-        {MARKS.map(({ label, age }) => (
+        {scale.marks.map(({ label, age, minor }) => (
           <span
             key={label}
-            // A narrow lane has room for its two ends and the middle.
-            className={`absolute whitespace-nowrap first:right-0 last:left-0 ${age === 10 * 60_000 || age === 6 * 60 * 60_000 ? 'hidden @lg:block' : ''}`}
+            className={`absolute whitespace-nowrap first:right-0 last:left-0 ${minor ? 'hidden @lg:block' : ''}`}
             style={
-              label === 'now' || label === 'a day'
+              age === 0 || age === scale.span
                 ? undefined
-                : { right: `${ago(-age, 0) * 100}%`, transform: 'translateX(50%)' }
+                : { right: `${ago(-age, 0, scale) * 100}%`, transform: 'translateX(50%)' }
             }
           >
             {label}
@@ -99,39 +116,46 @@ function useLanes(moving: Stream[], isHeld: boolean): Stream[] {
 export function StreamsView({ projectIds }: { projectIds?: string[] }) {
   const now = useTicking();
   const isWide = useMediaQuery('(min-width: 1024px)');
-  const { data: activity } = useTeamActivity({ window: '24h', projectIds });
-  const { data: feed } = useNetFeed(null, null);
-  const { data: projects } = useProjects();
-  const projectNames = useMemo(
-    () => new Map((projects?.entities ?? []).map(({ id, name }) => [id, name])),
-    [projects]
-  );
-  const streams = useMemo(
-    () =>
-      streamsFrom(
-        activity?.recent ?? [],
-        projectIds?.length
-          ? (feed?.messages ?? []).filter(
-              ({ project_id }) => project_id && projectIds.includes(project_id)
-            )
-          : (feed?.messages ?? []),
-        projectNames
-      ),
-    [activity, feed, projectNames, projectIds]
-  );
+  const { lanes: moving, earlier, scale, isLoading, isError, retry } = useStreams(projectIds, now);
+  const streams = [...moving, ...earlier];
   const [open, setOpen] = useState<{ stream: Stream; picked: Happening | null } | null>(null);
   // Putting something right can take its mark off the lane. What is open stays open.
   const openStream = open && (streams.find(({ key }) => key === open.stream.key) ?? open.stream);
   const picked = open?.picked;
-  const close = () => setOpen(null);
 
-  const pick = (stream: Stream, happening: Happening) => setOpen({ stream, picked: happening });
-  const ready = activity && feed && projects;
-  const moving = ready ? streams.filter(stream => now - lastAt(stream) < QUIET_MS) : [];
-  const quiet = streams.filter(stream => !moving.includes(stream));
+  // Closing goes back to whatever on the page opened it.
+  const opener = useRef<HTMLElement | null>(null);
+  const goBack = () => opener.current?.focus({ preventScroll: true });
+  const show = (stream: Stream, happening: Happening | null) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setOpen({ stream, picked: happening });
+  };
+  const close = () => {
+    setOpen(null);
+    goBack();
+  };
+  const onEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !open) return;
+    // The first one leaves the field, so that what is written in it is not lost.
+    const field = (event.target as Element | null)?.closest<HTMLElement>('input, textarea');
+    if (field) field.blur();
+    else close();
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => onEscape(event);
+    // On the window, so that an open menu or dialog hears it first.
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Nothing moves away from under a pointer or a keyboard.
+  const [isPointed, setIsPointed] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const onBlur = ({ currentTarget, relatedTarget }: FocusEvent) => {
+    if (!currentTarget.contains(relatedTarget)) setIsFocused(false);
+  };
+  const lanes = useLanes(moving, isPointed || isFocused || open !== null);
   const isSolo = new Set(streams.flatMap(({ doers }) => doers.map(({ id }) => id))).size < 2;
-  const [isHeld, setIsHeld] = useState(false);
-  const lanes = useLanes(moving, isHeld || open !== null);
 
   const panel =
     openStream &&
@@ -146,7 +170,7 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
       <StreamPanel
         key={openStream.key}
         stream={openStream}
-        onPick={happening => pick(openStream, happening)}
+        onPick={happening => setOpen({ stream: openStream, picked: happening })}
         onClose={close}
       />
     ));
@@ -160,47 +184,60 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
           <h1 className="text-title">what's going on</h1>
           <Around streams={streams} now={now} />
         </div>
-        <Marks />
-        {!ready ? (
-          <div role="status" aria-label="Loading" className="flex flex-col gap-1">
-            {[0, 1, 2, 3].map(row => (
-              <span key={row} className="h-28 animate-pulse bg-sc-bg-elevated" />
-            ))}
+        {isError ? (
+          <ErrorState
+            title="This didn't load"
+            message="Sibyl didn't say what your agents are up to."
+            action={
+              <Button variant="secondary" onClick={retry}>
+                try again
+              </Button>
+            }
+          />
+        ) : isLoading ? (
+          <div role="status" aria-label="Loading">
+            <LaneSkeletons />
           </div>
-        ) : moving.length > 0 ? (
-          <ul
-            onPointerEnter={() => setIsHeld(true)}
-            onPointerLeave={() => setIsHeld(false)}
-            className="flex flex-col gap-1"
-          >
-            {lanes.map(stream => (
-              <StreamLane
-                key={stream.key}
-                stream={stream}
-                now={now}
-                isSolo={isSolo}
-                picked={openStream?.key === stream.key}
-                pickedId={openStream?.key === stream.key ? (picked?.id ?? null) : null}
-                onOpen={opened => setOpen({ stream: opened, picked: null })}
-                onPick={pick}
-              />
-            ))}
-          </ul>
-        ) : (
+        ) : moving.length === 0 ? (
           <p className="bg-sc-bg-elevated px-6 py-10 text-xl">
-            Nothing has moved for a while. The next thing an agent saves, finishes or says shows up
+            Nothing has moved this week. The next thing an agent saves, finishes or says shows up
             here.
           </p>
+        ) : (
+          <>
+            <Marks scale={scale} />
+            <ul
+              onPointerEnter={() => setIsPointed(true)}
+              onPointerLeave={() => setIsPointed(false)}
+              onFocus={({ target }) => setIsFocused(target.matches(':focus-visible'))}
+              onBlur={onBlur}
+              className="flex flex-col gap-1"
+            >
+              {lanes.map(stream => (
+                <StreamLane
+                  key={stream.key}
+                  stream={stream}
+                  now={now}
+                  scale={scale}
+                  isSolo={isSolo}
+                  picked={openStream?.key === stream.key}
+                  pickedId={openStream?.key === stream.key ? (picked?.id ?? null) : null}
+                  onOpen={opened => show(opened, null)}
+                  onPick={show}
+                />
+              ))}
+            </ul>
+          </>
         )}
-        {quiet.length > 0 && (
+        {earlier.length > 0 && (
           <p className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-lg text-sc-fg-muted">
-            earlier today
-            {quiet.map(stream => (
+            earlier
+            {earlier.map(stream => (
               <button
                 key={stream.key}
                 type="button"
-                onClick={() => setOpen({ stream, picked: null })}
-                className="min-h-11 text-sc-fg-primary underline underline-offset-4"
+                onClick={() => show(stream, null)}
+                className="min-h-11 text-left text-sc-fg-primary underline underline-offset-4"
               >
                 {stream.name}
               </button>
@@ -208,16 +245,27 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
           </p>
         )}
       </div>
-      {panel &&
-        (isWide ? (
+      {isWide ? (
+        panel && (
           <div className="sticky top-[calc(var(--spacing-header)+1rem)] h-[calc(100dvh-var(--spacing-header)-4.5rem)]">
             {panel}
           </div>
-        ) : (
-          <div className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75dvh] flex-col overflow-y-auto bg-sc-bg-dark pt-1">
-            {panel}
-          </div>
-        ))}
+        )
+      ) : (
+        <DialogPrimitive.Root open={!!panel} onOpenChange={isOpen => !isOpen && setOpen(null)}>
+          <DialogPortal>
+            <DialogOverlay />
+            <DialogPrimitive.Content
+              aria-describedby={undefined}
+              onCloseAutoFocus={goBack}
+              className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75dvh] flex-col bg-sc-bg-dark pt-1"
+            >
+              <DialogPrimitive.Title className="sr-only">{openStream?.name}</DialogPrimitive.Title>
+              {panel}
+            </DialogPrimitive.Content>
+          </DialogPortal>
+        </DialogPrimitive.Root>
+      )}
     </div>
   );
 }
