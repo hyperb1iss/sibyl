@@ -27,6 +27,11 @@ export function countOf(count: number, noun: string): string {
   return `${countWord(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
+/** "all six done", for a group of tasks with none left. */
+export function allDone(total: number): string {
+  return total === 1 ? 'its one task is done' : `all ${countWord(total)} done`;
+}
+
 export type OpenWork = Pick<TaskStatusDistribution, 'todo' | 'doing' | 'blocked' | 'review'>;
 
 /**
@@ -44,8 +49,9 @@ export function headlineFor(work: OpenWork, finished: number | null): string {
 }
 
 /**
- * "39 memories saved today", or null when there is nothing to say. A capture
- * is raw material; what it becomes is counted on its own.
+ * "39 saved today", or null when there is nothing to say. `other` holds new
+ * projects and epics too, so the line does not call them all memories. A
+ * capture is raw material; what it becomes is counted on its own.
  */
 export function savedToday(people: { counts: TeamActivityCounts }[]): string | null {
   const count = people.reduce(
@@ -53,6 +59,5 @@ export function savedToday(people: { counts: TeamActivityCounts }[]): string | n
       total + counts.decisions + counts.notes + counts.procedures + counts.other,
     0
   );
-  if (count === 0) return null;
-  return `${count === 1 ? 'one memory' : `${countWord(count)} memories`} saved today`;
+  return count === 0 ? null : `${countWord(count)} saved today`;
 }

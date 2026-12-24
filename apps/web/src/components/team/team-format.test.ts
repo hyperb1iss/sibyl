@@ -37,17 +37,19 @@ describe('words', () => {
 
     expect(did({})).toEqual([]);
     expect(did({ decisions: 1 })).toEqual(['1 decision']);
-    expect(did({ other: 3 })).toEqual(['3 memories']);
+    expect(did({ other: 3 })).toEqual(['3 saved']);
     expect(did({ decisions: 12, notes: 2, procedures: 7, other: 33, tasks_created: 1 })).toEqual([
       '1 task opened',
       '12 decisions',
       '7 how-tos',
-      '35 more memories',
+      '35 more',
     ]);
     expect(did({ tasks_completed: 5, tasks_created: 3 })).toEqual([
       '5 tasks done',
       '3 tasks opened',
     ]);
+    // "2 more" here would read as more tasks.
+    expect(did({ tasks_completed: 5, other: 2 })).toEqual(['5 tasks done', '2 saved']);
   });
 
   it('adds everyone up', () => {

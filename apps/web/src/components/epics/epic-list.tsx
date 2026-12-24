@@ -15,10 +15,14 @@ function Row({ item, projectName }: { item: EpicItem; projectName?: string }) {
       href={`/epics/${epic.id}`}
       className="flex items-center gap-4.5 bg-sc-bg-elevated px-4.5 py-4 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
     >
-      <StatusHex status={look} word={label} />
+      {/* A finished one reads "all three done" already. */}
+      <StatusHex status={look} word={label} labelled={status !== 'completed' || total === 0} />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-10 gap-y-3">
         <span className="min-w-0 flex-[3_1_18rem]">
-          <span className="line-clamp-2 text-xl leading-tight font-bold font-wide break-words">
+          <span
+            title={epic.name}
+            className="line-clamp-2 text-xl leading-tight font-bold font-wide break-words"
+          >
             {epic.name}
           </span>
           {epic.description && epic.description !== epic.name && (
@@ -29,7 +33,7 @@ function Row({ item, projectName }: { item: EpicItem; projectName?: string }) {
           <span className="flex items-center gap-2">
             <span className="min-w-0 truncate text-sc-fg-muted">
               {projectName && <span className="text-sc-fg-primary">{projectName}, </span>}
-              {total === 0 ? label : progressWords(item)}
+              {progressWords(item)}
             </span>
             {urgent && <PriorityMark priority={priority} />}
           </span>

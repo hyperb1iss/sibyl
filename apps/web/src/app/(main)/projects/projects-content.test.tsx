@@ -141,6 +141,30 @@ describe('ProjectsContent', () => {
     ).toBeInTheDocument();
   });
 
+  it('says where an open project stands, once', () => {
+    navigation.searchParams = 'id=proj-a';
+    const content = () => (
+      <ProjectsContent
+        initialProjects={initialProjects}
+        initialProjectSummaries={initialProjectSummaries}
+      />
+    );
+    const { rerender } = render(content());
+    const article = () => within(screen.getByRole('article'));
+    const list = () => within(screen.getByRole('navigation', { name: 'Projects' }));
+    expect(article().getByRole('img', { name: 'moving' })).toBeInTheDocument();
+    expect(article().getByText('one to go')).toBeInTheDocument();
+
+    hooks.useProjectSummaries.mockReturnValue({
+      data: { projects_summary: [] },
+      isLoading: false,
+    });
+    rerender(content());
+    expect(article().getByText('no tasks yet')).toBeInTheDocument();
+    expect(article().queryByRole('img', { name: 'no tasks yet' })).not.toBeInTheDocument();
+    expect(list().getByRole('link', { name: /^Alpha\s*no tasks yet$/ })).toBeInTheDocument();
+  });
+
   it('opens on the busiest project when the link names none', () => {
     render(
       <ProjectsContent

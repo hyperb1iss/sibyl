@@ -1,6 +1,7 @@
+import { statusLook } from '@/components/tasks/task-state';
 import { type IconComponent, STATUS_ICONS } from '@/components/ui/icons';
 import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
-import { TASK_STATUS_CONFIG, type TaskStatusType } from '@/lib/constants/tasks';
+import type { TaskStatusType } from '@/lib/constants/tasks';
 import { entityIcon } from './entity-icon';
 
 const SIZES = {
@@ -19,12 +20,17 @@ interface HexIconProps {
   className?: string;
 }
 
+/** Names what an icon stands for, or hides it where the word is right beside it. */
+export function iconName(label: string | undefined) {
+  return label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true };
+}
+
 /** A solid hexagon with an icon on it: what a thing is, before you read its name. */
 export function HexIcon({ icon: Icon, fill, label, size = 'md', className = '' }: HexIconProps) {
   const { hex, icon } = SIZES[size];
   return (
     <span
-      {...(label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true })}
+      {...iconName(label)}
       className={`hex flex shrink-0 items-center justify-center self-center ${hex} ${fill} ${className}`}
     >
       <Icon width={icon} height={icon} strokeWidth={2.3} aria-hidden="true" />
@@ -79,13 +85,12 @@ export function StatusHex({
   /** What to call it, where the status has another name. */
   word?: string;
 }) {
-  const known = (status in TASK_STATUS_CONFIG ? status : 'backlog') as TaskStatusType;
-  const { label, bgClass } = TASK_STATUS_CONFIG[known];
+  const { label, fill } = statusLook(status);
   return (
     <HexIcon
-      icon={STATUS_ICONS[known]}
-      fill={bgClass}
-      label={labelled ? (word ?? label.toLowerCase()) : undefined}
+      icon={STATUS_ICONS[status as TaskStatusType] ?? STATUS_ICONS.backlog}
+      fill={fill}
+      label={labelled ? (word ?? label) : undefined}
       className={`${inkOn(onFill)} ${className}`}
       {...rest}
     />

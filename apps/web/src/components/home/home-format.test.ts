@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { headlineFor, savedToday } from './home-format';
+import { allDone, headlineFor, savedToday } from './home-format';
 
 const work = (over: Partial<Parameters<typeof headlineFor>[0]> = {}) => ({
   todo: 0,
@@ -34,6 +34,13 @@ describe('headlineFor', () => {
   });
 });
 
+describe('allDone', () => {
+  it('reads right for one task and for many', () => {
+    expect(allDone(1)).toBe('its one task is done');
+    expect(allDone(6)).toBe('all six done');
+  });
+});
+
 describe('savedToday', () => {
   const none = { captures: 0, tasks_created: 0, tasks_completed: 0 };
   const saved = (decisions: number, other = 0) => ({
@@ -48,9 +55,9 @@ describe('savedToday', () => {
     },
   });
 
-  it('adds up memories, not captures or tasks', () => {
-    expect(savedToday([saved(30, 7), saved(2)])).toBe('39 memories saved today');
-    expect(savedToday([saved(1)])).toBe('one memory saved today');
+  it('leaves out captures and tasks, and calls nothing a memory that may be a project', () => {
+    expect(savedToday([saved(30, 7), saved(2)])).toBe('39 saved today');
+    expect(savedToday([saved(0, 1)])).toBe('one saved today');
     expect(savedToday([saved(0)])).toBeNull();
   });
 });

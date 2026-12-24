@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { IconComponent } from '@/components/ui/icons';
+import { iconName } from '@/components/ui/kind-hex';
 
 /** A button or link sitting on a solid block of color. */
 export const HEAD_ACTION =
@@ -30,6 +31,7 @@ export function WorkHead({
   as: Title = 'h1',
   fill,
   icon: Icon,
+  iconLabel,
   eyebrow,
   title,
   lead,
@@ -39,8 +41,10 @@ export function WorkHead({
   /** `h2` where the page has a headline of its own. */
   as?: 'h1' | 'h2';
   fill: string;
-  /** Stands for the state, beside its name. */
+  /** Stands for the state. */
   icon?: IconComponent;
+  /** The state's name, where the eyebrow does not say it. */
+  iconLabel?: string;
   /** What it is and where it belongs: "task in Orders". */
   eyebrow: ReactNode;
   title: string;
@@ -54,13 +58,9 @@ export function WorkHead({
       <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-5">
         <p className="flex items-center gap-2.5 text-lg leading-snug font-semibold">
           {Icon && (
-            <Icon
-              width={24}
-              height={24}
-              strokeWidth={2.2}
-              aria-hidden="true"
-              className="shrink-0"
-            />
+            <span {...iconName(iconLabel)} className="flex shrink-0">
+              <Icon width={24} height={24} strokeWidth={2.2} aria-hidden="true" />
+            </span>
           )}
           <span className="min-w-0">{eyebrow}</span>
         </p>

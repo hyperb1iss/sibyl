@@ -199,7 +199,7 @@ describe('TeamContent', () => {
       within(did)
         .getAllByRole('listitem')
         .map(item => item.textContent)
-    ).toEqual(['5 tasks done', '3 tasks opened', '12 captures', '4 notes', '5 more memories']);
+    ).toEqual(['5 tasks done', '3 tasks opened', '12 captures', '4 notes', '5 more']);
 
     await waitFor(() =>
       expect(

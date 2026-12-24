@@ -1,4 +1,4 @@
-import { countWord } from '@/components/home/home-format';
+import { allDone, countWord } from '@/components/home/home-format';
 import {
   countAll,
   countStatuses,
@@ -77,8 +77,7 @@ export function countsFromTasks(
 /** "three of eight done", or that nothing is in it yet. */
 export function progressWords({ counts, total }: Pick<EpicItem, 'counts' | 'total'>): string {
   if (total === 0) return 'no tasks yet';
-  if (counts.done === total)
-    return total === 1 ? 'its one task is done' : `all ${countWord(total)} done`;
+  if (counts.done === total) return allDone(total);
   const done = counts.done === 0 ? 'none' : countWord(counts.done);
   return `${done} of ${countWord(total)} done`;
 }

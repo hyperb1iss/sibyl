@@ -18,13 +18,15 @@ function TaskRow({ task }: { task: TaskSummary }) {
   return (
     <Link
       href={`/tasks/${task.id}`}
-      title={task.name}
       className="flex min-h-15 items-center gap-4 bg-sc-bg-elevated px-4.5 py-2.5 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
     >
       <StatusHex status={status ?? 'todo'} />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1">
         <span className="min-w-0 flex-[1_1_16rem]">
-          <span className="line-clamp-2 text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1">
+          <span
+            title={task.name}
+            className="line-clamp-2 text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1"
+          >
             {task.name}
           </span>
           {reason && (

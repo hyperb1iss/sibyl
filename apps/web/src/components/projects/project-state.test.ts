@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectSummary, TaskSummary } from '@/lib/api/work-items';
 import {
   type ProjectSort,
+  projectIconLabel,
   projectItems,
+  projectLine,
   projectState,
   projectsHeadline,
   sortProjects,
@@ -69,14 +71,50 @@ describe('projectState', () => {
   });
 });
 
+describe('projectLine', () => {
+  it('says what is left, or that nothing is', () => {
+    const lines = Object.fromEntries(items.map(item => [item.project.id, projectLine(item)]));
+    expect(lines).toEqual({
+      quiet: 'eleven to go',
+      busy: 'six to go',
+      stuck: 'one to go, one waiting',
+      finished: 'all six done',
+      empty: 'no tasks yet',
+      attic: 'archived',
+    });
+  });
+
+  it('does not call a single finished task all of them', () => {
+    const [single] = projectItems([project('single')], [summary('single', { completed: 1 })]);
+    expect(projectLine(single)).toBe('its one task is done');
+  });
+});
+
+describe('projectIconLabel', () => {
+  it('names the state only where the line does not', () => {
+    const labels = Object.fromEntries(items.map(item => [item.project.id, projectIconLabel(item)]));
+    expect(labels).toEqual({
+      quiet: 'up next',
+      busy: 'moving',
+      stuck: undefined,
+      finished: undefined,
+      empty: undefined,
+      attic: undefined,
+    });
+  });
+});
+
 describe('projectsHeadline', () => {
   const headline = (...ids: string[]) =>
     projectsHeadline(items.filter(item => ids.includes(item.project.id)));
 
-  it('counts the projects with something in play', () => {
-    expect(headline('quiet', 'busy', 'stuck')).toBe('two projects moving.');
-    expect(headline('quiet', 'busy')).toBe('one project moving.');
+  it('counts the projects somebody is working on or looking at', () => {
+    expect(headline('quiet', 'busy', 'stuck')).toBe('one project moving.');
     expect(headline('quiet', 'finished')).toBe('all quiet.');
+  });
+
+  it('says waiting, not moving, when every active task is blocked', () => {
+    expect(headline('quiet', 'stuck', 'finished')).toBe('one project waiting.');
   });
 
   it('does not count archived work', () => {

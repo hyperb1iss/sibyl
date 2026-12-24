@@ -1,4 +1,4 @@
-import { countOf, countWord } from '@/components/home/home-format';
+import { allDone, countOf, countWord } from '@/components/home/home-format';
 import {
   countAll,
   emptyCounts,
@@ -103,21 +103,31 @@ export function projectState({ stats, archived }: ProjectItem): {
     : { status: 'backlog', label: 'no tasks yet' };
 }
 
+/** The state's name for its icon, unless `projectLine` beside it says as much. */
+export function projectIconLabel(item: ProjectItem): string | undefined {
+  const { status, label } = projectState(item);
+  const { counts, total } = item.stats;
+  const inLine = item.archived || status === 'blocked' || counts.done === total;
+  return inLine ? undefined : label;
+}
+
 /** How much is left, and what is waiting on somebody: "four to go, one waiting". */
 export function projectLine(item: ProjectItem): string {
   const { label } = projectState(item);
   const { counts, total } = item.stats;
   if (total === 0 || item.archived) return label;
   const left = total - counts.done;
-  if (left === 0) return `all ${countWord(total)} done`;
+  if (left === 0) return allDone(total);
   const waiting = counts.blocked > 0 ? `, ${countWord(counts.blocked)} waiting` : '';
   return `${countWord(left)} to go${waiting}`;
 }
 
-/** The one thing the page says first. */
+/** The one thing the page says first: what is moving, else what waits on somebody. */
 export function projectsHeadline(items: ProjectItem[]): string {
-  const live = items.filter(item => !item.archived);
-  const moving = live.filter(({ stats }) => inPlay(stats) > 0).length;
-  if (moving === 0) return 'all quiet.';
-  return `${countOf(moving, 'project')} moving.`;
+  const leads = items.filter(item => !item.archived).map(({ stats }) => leadStatus(stats.counts));
+  const moving = leads.filter(lead => lead === 'doing' || lead === 'review').length;
+  if (moving > 0) return `${countOf(moving, 'project')} moving.`;
+  const waiting = leads.filter(lead => lead === 'blocked').length;
+  if (waiting > 0) return `${countOf(waiting, 'project')} waiting.`;
+  return 'all quiet.';
 }

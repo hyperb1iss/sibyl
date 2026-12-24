@@ -33,7 +33,7 @@ const NAMED = [
 const NAMED_SHOWN = 2;
 
 export interface DidPart {
-  /** The kind of memory, or what happened to a task. */
+  /** The kind of memory, what happened to a task, or `other` for the rest. */
   kind: string;
   count: number;
   word: string;
@@ -60,12 +60,8 @@ export function didParts(counts: TeamActivityCounts): DidPart[] {
   const saved = teamActivityTotal(counts) - finished - opened;
   const rest = saved - named.reduce((sum, [key]) => sum + counts[key], 0);
   if (rest > 0) {
-    const memories = rest === 1 ? 'memory' : 'memories';
-    parts.push({
-      kind: 'memory',
-      count: rest,
-      word: named.length > 0 ? `more ${memories}` : memories,
-    });
+    // New projects and epics are in here too, so it is not "35 more memories".
+    parts.push({ kind: 'other', count: rest, word: named.length > 0 ? 'more' : 'saved' });
   }
   return parts;
 }

@@ -7,11 +7,13 @@ export function TaskLine({ task, projectName }: { task: TaskSummary; projectName
   return (
     <Link
       href={`/tasks/${task.id}`}
-      title={task.name}
       className="flex min-h-14 items-center gap-4 bg-sc-bg-elevated px-4 py-2 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
     >
       <StatusHex status={String(task.metadata.status ?? 'todo')} size="sm" />
-      <span className="line-clamp-2 min-w-0 flex-1 text-lg leading-snug font-semibold break-words sm:line-clamp-1">
+      <span
+        title={task.name}
+        className="line-clamp-2 min-w-0 flex-1 text-lg leading-snug font-semibold break-words sm:line-clamp-1"
+      >
         {task.name}
       </span>
       {projectName && (

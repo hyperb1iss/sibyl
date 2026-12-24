@@ -24,7 +24,7 @@ import {
 import { ProjectEdit, projectTechnologies, wordList } from './project-edit';
 import { ProjectHex } from './project-hex';
 import { ProjectPeople } from './project-people';
-import { type ProjectItem, projectLine, projectState } from './project-state';
+import { type ProjectItem, projectIconLabel, projectLine, projectState } from './project-state';
 
 const SHOWN = 5;
 
@@ -151,6 +151,7 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
         <WorkHead
           fill={fill}
           icon={STATUS_ICONS[state.status]}
+          iconLabel={projectIconLabel(item)}
           as="h2"
           eyebrow={projectLine(item)}
           title={project.name}

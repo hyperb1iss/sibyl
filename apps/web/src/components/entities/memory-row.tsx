@@ -27,12 +27,14 @@ export function MemoryRow({
   return (
     <Link
       href={entityHref(memory.id, memory.entity_type)}
-      title={memory.name}
       className="flex min-h-16 items-center gap-4.5 bg-sc-bg-elevated px-4.5 py-3 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
     >
       <KindHex type={memory.entity_type} labelled={false} />
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-6 gap-y-0.5">
-        <span className="line-clamp-2 min-w-0 flex-[3_1_18rem] text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1">
+        <span
+          title={memory.name}
+          className="line-clamp-2 min-w-0 flex-[3_1_18rem] text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1"
+        >
           {memory.name}
         </span>
         <span className="min-w-0 truncate text-sc-fg-muted">

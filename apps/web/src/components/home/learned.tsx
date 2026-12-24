@@ -62,21 +62,25 @@ export function Learned({
               <li key={memory.id}>
                 <Link
                   href={`/entities/${memory.id}`}
-                  title={memory.name}
                   className="flex min-h-15 items-center gap-4.5 bg-sc-bg-elevated px-4.5 py-2.5 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
                 >
                   <KindHex type={memory.entity_type} labelled={false} />
                   <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-6">
-                    <span className="line-clamp-2 min-w-0 flex-1 text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1">
+                    <span
+                      title={memory.name}
+                      className="line-clamp-2 min-w-0 flex-1 text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1"
+                    >
                       {memory.name}
                     </span>
-                    <span className="block shrink-0 truncate text-sc-fg-muted">
-                      {getEntityLabel(memory.entity_type)}
-                      {project && ` in ${project}`}
+                    <span className="flex shrink-0 text-sc-fg-muted sm:max-w-[max(35%,15rem)]">
+                      <span className="truncate">
+                        {getEntityLabel(memory.entity_type)}
+                        {project && ` in ${project}`}
+                      </span>
                       {savedAt && (
-                        <>
+                        <span className="shrink-0">
                           , <RelativeTime iso={savedAt} />
-                        </>
+                        </span>
                       )}
                     </span>
                   </span>
