@@ -44,6 +44,7 @@ from sibyl.persistence.content_runtime import (
     save_crawled_document_record,
     save_document_chunks,
 )
+from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.sources import SourceType
 
@@ -454,7 +455,7 @@ class IngestionPipeline:
                     log.warning(
                         "Failed to generate embeddings",
                         url=document.url,
-                        error=str(e),
+                        **provider_error_fields(e),
                     )
 
             # Store chunks
