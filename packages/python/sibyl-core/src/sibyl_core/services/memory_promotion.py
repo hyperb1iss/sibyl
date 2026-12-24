@@ -355,7 +355,6 @@ def _entity_from_candidate(
                 "remember_kind": candidate.kind,
                 "reflection_reason": candidate.reason,
                 "confidence": candidate.confidence,
-                "raw_source_ids": source_ids,
                 "source_ids": source_ids,
                 "native_write_path": native_write_path,
                 **dict(policy_metadata),
@@ -365,6 +364,11 @@ def _entity_from_candidate(
             principal_id=principal_id,
         )
     )
+    # The strip drops any lineage the bag names. These are the sources this
+    # promotion resolved, and the review it accepted.
+    metadata["raw_source_ids"] = source_ids
+    if review_capture_id := _metadata_str(candidate.metadata, "review_capture_id"):
+        metadata["review_capture_id"] = review_capture_id
     if domain:
         metadata["category"] = domain
     elif metadata.get("category") is None:

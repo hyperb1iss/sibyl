@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from sibyl_core.auth.memory_policy import (
+    MEMORY_LINEAGE_METADATA_KEYS,
     stamp_memory_scope_metadata,
     work_item_actor_metadata,
 )
@@ -158,6 +159,9 @@ def prepare_archive_body(
     # The archive is the server's record of who completed or edited a task, not
     # a caller naming someone, so those survive the owner strip.
     metadata.update(work_item_actor_metadata(archived))
+    # Lineage stays too: the compilers refuse a row that carries any, and one
+    # that lost it here would land with nothing for a correction to follow.
+    metadata.update({key: archived[key] for key in MEMORY_LINEAGE_METADATA_KEYS & archived.keys()})
     metadata.pop("agent_id", None)
     metadata.pop("project_id", None)
     if candidate.audience.memory_scope == "project":

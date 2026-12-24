@@ -2431,6 +2431,22 @@ async def test_editing_a_task_that_is_already_done_keeps_its_completion() -> Non
 
 
 @pytest.mark.asyncio
+async def test_a_patch_cannot_name_the_rows_a_row_was_made_from() -> None:
+    """Whoever may correct a source retires every row that names it."""
+    planted = {
+        "raw_source_ids": ["raw-mine"],
+        "review_capture_id": "raw-mine",
+        "parent_entity_id": "episode_mine",
+        "source_entity_id": "episode_mine",
+        "projection_kind": "passage",
+    }
+    merged = await _patch_task(_task_entity("doing"), {**planted, "note": "kept"})
+
+    assert merged["note"] == "kept"
+    assert not planted.keys() & merged.keys()
+
+
+@pytest.mark.asyncio
 async def test_reopening_a_task_by_patch_clears_its_completion() -> None:
     existing = _task_entity("done")
     existing.metadata["completed_by"] = "original-finisher"
