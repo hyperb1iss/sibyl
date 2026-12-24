@@ -82,6 +82,8 @@ export function useGraphMap() {
     queryKey: queryKeys.graph.map,
     queryFn: ({ signal }) => graphApi.map({ signal }),
     staleTime: 5 * 60 * 1000,
-    gcTime: 10 * 60 * 1000,
+    // The server draws it again after every save, which takes a while when there is
+    // a lot in it. Kept for as long as the tab is open, it shows at once.
+    gcTime: Number.POSITIVE_INFINITY,
   });
 }
