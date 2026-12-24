@@ -6,7 +6,7 @@ Dedicated endpoints for task lifecycle operations with proper event broadcasting
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, cast
 
 import structlog
@@ -315,7 +315,11 @@ async def create_task(
 
     await _verify_dependencies(request.depends_on, org, auth)
     runtime = await get_task_graph_runtime(str(org.id))
-    task_id, task = await _create_task_under_epic(runtime, request, user)
+    plan, interrupted = await _planned_write(http_request, {"task_id": str(uuid.uuid4())})
+    task_id = plan["task_id"]
+    task = await _create_task_under_epic(
+        runtime, request, user, task_id=task_id, interrupted=interrupted
+    )
 
     log.info(
         "create_task_success",
@@ -372,7 +376,38 @@ async def _broadcast_task_update(
     )
 
 
-async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tuple[str, Any]:
+async def _planned_write(
+    http_request: Request, plan: dict[str, str]
+) -> tuple[dict[str, str], bool]:
+    """The IDs this request writes under, and whether an earlier run may have used them.
+
+    They are kept with the ``Idempotency-Key`` claim before anything is
+    written, so a retry finishes the row an interrupted run left behind
+    instead of adding a second one.
+    """
+    earlier = idempotent_progress(http_request)
+    if earlier:
+        return {key: str(value) for key, value in earlier.items()}, True
+    await record_idempotent_progress(http_request, dict(plan))
+    return plan, False
+
+
+async def _create_or_resume(entity_manager: Any, entity: Any, *, interrupted: bool) -> Any:
+    """Write a new row, unless the interrupted run before this one already did.
+
+    A row found here is returned as it stands: somebody may have changed it
+    since.
+    """
+    if interrupted:
+        with suppress(EntityNotFoundError):
+            return await entity_manager.get(entity.id)
+    await entity_manager.create_direct(entity)
+    return entity
+
+
+async def _create_task_under_epic(
+    runtime: Any, request: Any, user: Any, *, task_id: str, interrupted: bool
+) -> Any:
     """Write a task and its edges, under an epic that exists right now."""
     from sibyl_core.models.entities import Relationship, RelationshipType
     from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
@@ -382,7 +417,7 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
 
     # Create task entity with actor attribution
     task = Task(
-        id=str(uuid.uuid4()),
+        id=task_id,
         name=request.title,
         title=request.title,
         description=request.description or "",
@@ -400,7 +435,7 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
     )
 
     # Create in graph
-    task_id = await runtime.entity_manager.create_direct(task)
+    stored = await _create_or_resume(runtime.entity_manager, task, interrupted=interrupted)
 
     relationships = [
         Relationship(
@@ -432,7 +467,7 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
     )
 
     await _write_task_relationships(runtime.relationship_manager, relationships)
-    return task_id, task
+    return stored
 
 
 async def _write_task_update(
@@ -1609,8 +1644,12 @@ async def create_note(
     if replayed is not None:
         return replayed
 
-    note_id = f"note_{uuid.uuid4()}"
-    created_at = datetime.now(UTC)
+    plan, interrupted = await _planned_write(
+        http_request,
+        {"note_id": f"note_{uuid.uuid4()}", "created_at": datetime.now(UTC).isoformat()},
+    )
+    note_id = plan["note_id"]
+    created_at = datetime.fromisoformat(plan["created_at"])
 
     # Check if task is still being created asynchronously
     pending = await is_pending(task_id)
@@ -1691,7 +1730,7 @@ async def create_note(
     )
 
     # Create in graph
-    await runtime.entity_manager.create_direct(note)
+    stored = await _create_or_resume(runtime.entity_manager, note, interrupted=interrupted)
 
     # Create BELONGS_TO relationship with task
     belongs_to = Relationship(
@@ -1725,7 +1764,7 @@ async def create_note(
         mutation_receipt=mutation_receipt(
             http_request,
             applied=True,
-            revision=note.revision,
+            revision=stored.revision,
             affected_records=[f"entity:{note_id}"],
         ),
     )

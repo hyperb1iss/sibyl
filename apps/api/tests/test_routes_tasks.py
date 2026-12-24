@@ -135,7 +135,8 @@ async def test_create_task_writes_all_relationships_in_one_bulk_call() -> None:
             auth=auth,
         )
 
-    assert response.task_id == "task-123"
+    task = runtime.entity_manager.create_direct.await_args.args[0]
+    assert response.task_id == task.id
     relationship_manager.create_direct_bulk.assert_awaited_once()
     assert relationship_manager.create_direct_bulk.await_args.kwargs == {
         "generate_embeddings": True
@@ -687,15 +688,14 @@ async def test_create_task_saves_idempotent_response_after_success() -> None:
             auth=auth,
         )
 
-    assert response.task_id == "task-123"
-    assert save_record.await_count == 1
-    saved = save_record.await_args.kwargs["record"]
+    planned, saved = [call.kwargs["record"] for call in save_record.await_args_list]
+    assert planned.response_body == {"task_id": response.task_id}
     assert saved.organization_id == org.id
     assert saved.principal_id == str(user.id)
     assert saved.idempotency_key == "idem-task"
     assert saved.method == "POST"
     assert saved.path == "/tasks"
-    assert saved.response_body["task_id"] == "task-123"
+    assert saved.response_body["task_id"] == response.task_id
 
 
 class TestCompleteTaskRoute:
@@ -1045,8 +1045,8 @@ class TestNotesRoute:
         assert response.content == "Save me"
         manager.create_direct.assert_awaited_once()
         runtime.relationship_manager.create.assert_awaited_once()
-        assert save_record.await_count == 1
-        saved = save_record.await_args.kwargs["record"]
+        planned, saved = [call.kwargs["record"] for call in save_record.await_args_list]
+        assert planned.response_body["note_id"] == response.id
         assert saved.organization_id == org.id
         assert saved.principal_id == str(user.id)
         assert saved.idempotency_key == "idem-note"

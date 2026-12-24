@@ -1,4 +1,4 @@
-"""A create that breaks off is not a refusal: the caller keeps it and sends it again.
+"""A write that breaks off is not a refusal: the caller keeps it and sends it again.
 
 Runs with real auth, content and graph stores on the embedded engine and, with
 SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
@@ -12,14 +12,16 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from fastapi import Request
+from fastapi import HTTPException, Request
 from websockets.exceptions import ConnectionClosedError
 
 import sibyl.mcp_tools.context as mcp_context
+from sibyl.api import idempotency
 from sibyl.api.routes import (
     entities as entity_routes,
     epics as epic_routes,
     memory as memory_routes,
+    tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
 from sibyl.mcp_tools.context import McpContext
@@ -45,6 +47,7 @@ async def world(org: SimpleNamespace) -> SimpleNamespace:
     org.app.include_router(entity_routes.router, prefix="/api")
     org.app.include_router(epic_routes.router, prefix="/api")
     org.app.include_router(memory_routes.router, prefix="/api")
+    org.app.include_router(task_routes.router, prefix="/api")
     org.app.dependency_overrides[get_current_user] = _signed_in_user
     runtime = await get_entity_graph_runtime(org.id)
     await runtime.entity_manager.create_direct(
@@ -221,3 +224,110 @@ async def test_a_remember_that_breaks_off_runs_again_under_its_key(
         "SELECT uuid FROM raw_captures WHERE organization_id = $org;", org=str(UUID(world.id))
     )
     assert len(saved) == 1
+
+
+# The two places a write can break off once its row is saved.
+BREAKS = {
+    "edges": (RelationshipManager, "create_direct_bulk", ConnectionClosedError(None, None)),
+    "edge": (RelationshipManager, "create", ConnectionClosedError(None, None)),
+    "receipt": (idempotency, "complete_idempotency_record", HTTPException(status_code=503)),
+}
+
+
+async def _broken_then_retried(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    broken_at: str,
+    method: str,
+    url: str,
+    body: dict[str, object],
+) -> list[httpx.Response]:
+    """One keyed request sent three times; the first breaks off at ``broken_at``."""
+    owner, name, failure = BREAKS[broken_at]
+    key = {"Idempotency-Key": uuid4().hex}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as broken:
+            broken.setattr(owner, name, AsyncMock(side_effect=failure))
+            answers = [await client.request(method, url, json=body, headers=key)]
+        answers += [await client.request(method, url, json=body, headers=key) for _ in range(2)]
+    assert answers[0].status_code >= 500, answers[0].text
+    assert answers[2].json()["mutation_receipt"]["replayed"] is True
+    return answers
+
+
+async def _stored(world: SimpleNamespace, kind: EntityType) -> list[Entity]:
+    runtime = await get_entity_graph_runtime(world.id)
+    return await runtime.entity_manager.list_by_type(kind, limit=50)
+
+
+async def _targets(world: SimpleNamespace, entity_id: str) -> set[str]:
+    runtime = await get_entity_graph_runtime(world.id)
+    return {edge.target_id for edge in await runtime.relationship_manager.get_for_entity(entity_id)}
+
+
+@pytest.mark.parametrize("broken_at", ["edges", "receipt"])
+async def test_a_task_that_breaks_off_is_finished_by_its_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
+) -> None:
+    body = {"title": "Retry the payment", "project_id": world.shared}
+    _, retried, replayed = await _broken_then_retried(
+        world, monkeypatch, broken_at, "POST", "/api/tasks", body
+    )
+
+    assert retried.status_code == 200, retried.text
+    assert [task.id for task in await _stored(world, EntityType.TASK)] == [
+        retried.json()["task_id"]
+    ]
+    assert replayed.json()["task_id"] == retried.json()["task_id"]
+    assert world.shared in await _targets(world, retried.json()["task_id"])
+
+
+async def test_a_retry_leaves_a_task_that_was_changed_in_the_meantime(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {"title": "Retry the payment", "project_id": world.shared}
+    key = {"Idempotency-Key": uuid4().hex}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as broken:
+            owner, name, failure = BREAKS["edges"]
+            broken.setattr(owner, name, AsyncMock(side_effect=failure))
+            await client.post("/api/tasks", json=body, headers=key)
+        [task] = await _stored(world, EntityType.TASK)
+        renamed = await client.patch(
+            f"/api/tasks/{task.id}", params={"sync": "true"}, json={"title": "Refund the payment"}
+        )
+        retried = await client.post("/api/tasks", json=body, headers=key)
+
+    assert renamed.status_code == retried.status_code == 200, retried.text
+    [task] = await _stored(world, EntityType.TASK)
+    assert (task.name, task.revision) == ("Refund the payment", retried.json()["data"]["revision"])
+
+
+@pytest.mark.parametrize("broken_at", ["edge", "receipt"])
+async def test_a_task_note_that_breaks_off_is_finished_by_its_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, broken_at: str
+) -> None:
+    runtime = await get_entity_graph_runtime(world.id)
+    task_id = await runtime.entity_manager.create_direct(
+        Entity(
+            id="task_1",
+            entity_type=EntityType.TASK,
+            name="Retry the payment",
+            metadata={"project_id": world.shared, "status": "todo"},
+        ),
+        generate_embedding=False,
+    )
+    _, retried, replayed = await _broken_then_retried(
+        world,
+        monkeypatch,
+        broken_at,
+        "POST",
+        f"/api/tasks/{task_id}/notes",
+        {"content": "The queue was full."},
+    )
+
+    assert retried.status_code == 200, retried.text
+    [note] = await _stored(world, EntityType.NOTE)
+    assert note.id == retried.json()["id"] == replayed.json()["id"]
+    assert note.created_at.isoformat() == retried.json()["created_at"]
+    assert task_id in await _targets(world, note.id)
