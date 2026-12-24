@@ -611,7 +611,7 @@ async def create_entity(  # noqa: PLR0915
 
         # Auto-link: discover related entities via similarity search
         auto_links_created = 0
-        if auto_link_params and not graph_metadata_retired(entity.metadata):
+        if auto_link_params:
             try:
                 from sibyl_core.tools.core import _auto_discover_links
 

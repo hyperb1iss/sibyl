@@ -262,9 +262,10 @@ async def test_a_row_written_already_retired_is_stored_without_a_call(memory, bu
     assert stored.metadata["embedding_metadata"] == memory.provider.metadata.to_dict()
 
 
-@pytest.mark.parametrize("retired", [True, False], ids=["retired", "control"])
-async def test_a_waiting_add_does_not_look_up_links_for_a_retired_note(
-    memory, monkeypatch, retired
+# The row and the link search each carry the text.
+@pytest.mark.parametrize(("retired", "requests"), [("before", 0), ("meanwhile", 1), ("never", 2)])
+async def test_an_add_does_not_look_up_links_for_a_retired_note(
+    memory, monkeypatch, retired, requests
 ) -> None:
     monkeypatch.setattr(
         add_module,
@@ -281,8 +282,18 @@ async def test_a_waiting_add_does_not_look_up_links_for_a_retired_note(
     await memory.entities.create_direct(
         Entity(id="other", name="Other pattern", entity_type=EntityType.PATTERN)
     )
-    if retired:
+    embed = memory.provider.embed_texts
+
+    async def retiring(texts, *, input_kind="document"):
+        vectors = await embed(texts, input_kind=input_kind)
+        if len(memory.sent()) == 1:
+            await memory.correct("delete")
+        return vectors
+
+    if retired == "before":
         await memory.correct("delete")
+    elif retired == "meanwhile":
+        memory.provider.embed_texts = retiring
 
     response = await add_module.add(
         "Vault",
@@ -297,8 +308,7 @@ async def test_a_waiting_add_does_not_look_up_links_for_a_retired_note(
     )
 
     assert response.success
-    # The row and the link search each carry the text.
-    assert len(memory.sent()) == (0 if retired else 2)
+    assert len(memory.sent()) == requests
 
 
 async def test_a_held_row_is_still_embedded_by_its_own_projection(memory) -> None:

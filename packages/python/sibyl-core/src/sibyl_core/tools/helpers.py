@@ -11,6 +11,7 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import EntityType
 
 log = structlog.get_logger()
@@ -482,7 +483,7 @@ async def _auto_discover_links(
         content: Entity content.
         technologies: Technologies to include in search.
         category: Category/domain for filtering.
-        exclude_id: ID to exclude from results (the new entity).
+        exclude_id: ID of the new entity, which the results leave out.
         threshold: Minimum similarity score (0-1).
         limit: Maximum links to discover.
 
@@ -504,6 +505,10 @@ async def _auto_discover_links(
 
     try:
         if not await _has_auto_link_candidates(entity_manager):
+            return []
+        # The search embeds the text. The entity's own write waited on the
+        # provider, and it may have been retired or deleted in the meantime.
+        if graph_metadata_retired((await entity_manager.get(exclude_id)).metadata):
             return []
 
         results = await entity_manager.search(

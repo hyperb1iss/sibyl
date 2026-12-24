@@ -15,7 +15,6 @@ from sibyl_core.auth.memory_policy import (
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.errors import EntityNotFoundError
-from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.retrieval_keys import (
     coerce_retrieval_keys,
     normalize_retrieval_keys,
@@ -402,9 +401,6 @@ async def _discover_auto_relationships(
     write: _SynchronousWrite,
     created_id: str,
 ) -> list[dict[str, Any]]:
-    # The search embeds the text, which a capture retired meanwhile must keep.
-    if graph_metadata_retired(write.entity.metadata):
-        return []
     try:
         auto_link_results = await _auto_discover_links(
             entity_manager=write.entity_manager,

@@ -273,11 +273,14 @@ async def _run_create_entity(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("corrected", [True, False], ids=["corrected", "control"])
+@pytest.mark.parametrize(
+    ("corrected", "lookups"), [("before", 0), ("as_the_row_is_sent", 1), ("never", 2)]
+)
 async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
     graph: _Runtime,
     monkeypatch: pytest.MonkeyPatch,
-    corrected: bool,
+    corrected: str,
+    lookups: int,
 ) -> None:
     """The lookup for duplicates, the row, its spans and its links all embed the body."""
 
@@ -296,8 +299,18 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
     embed = provider.embed_texts
     sent: list[tuple[str, str]] = []
 
+    def correct() -> None:
+        monkeypatch.setattr(
+            memory_lifecycle,
+            "get_raw_memory",
+            AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
+        )
+
     async def recording(texts, *, input_kind="document"):
-        sent.extend((input_kind, text) for text in texts)
+        quoting = [(input_kind, text) for text in texts if "fly hosting rollout body" in text]
+        sent.extend(quoting)
+        if corrected == "as_the_row_is_sent" and quoting and input_kind == "document":
+            correct()
         return await embed(texts, input_kind=input_kind)
 
     monkeypatch.setattr(provider, "embed_texts", recording)
@@ -312,12 +325,8 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
     await graph.entity_manager.create_direct(
         Entity(id="other-pattern", name="Other pattern", entity_type=EntityType.PATTERN)
     )
-    if corrected:
-        monkeypatch.setattr(
-            memory_lifecycle,
-            "get_raw_memory",
-            AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
-        )
+    if corrected == "before":
+        correct()
 
     await _run_create_entity(
         graph,
@@ -326,8 +335,10 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
         auto_link_params={"title": "Deploy to Fly", "content": "fly hosting rollout body"},
     )
 
-    quoting = {kind for kind, text in sent if "fly hosting rollout body" in text}
-    assert quoting == (set() if corrected else {"document", "query"})
+    kinds = [kind for kind, _ in sent]
+    assert kinds.count("query") == lookups
+    # The row went out before the correction, and none of its spans after it.
+    assert min(kinds.count("document"), 2) == lookups
 
 
 @pytest.mark.asyncio
