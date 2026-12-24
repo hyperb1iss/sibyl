@@ -593,11 +593,20 @@ def retry_pending_write(write_id: str) -> dict[str, Any]:
     return data
 
 
+_CREATE_ROUTES = (
+    ["memory", "raw"],
+    ["context", "reflect"],
+    ["synthesis", "draft"],
+    ["tasks"],
+    ["entities"],
+)
+
+
 def pending_write_resource(item: dict[str, Any]) -> str:
     """Group ordered mutations of one resource, leaving independent creates unblocked."""
     parts = [part for part in str(item.get("path", "")).split("/") if part]
     method = str(item.get("method", "")).upper()
-    if method == "POST" and parts in (["memory", "raw"], ["tasks"], ["entities"]):
+    if method == "POST" and parts in _CREATE_ROUTES:
         payload = item.get("json")
         if parts in (["tasks"], ["entities"]) and isinstance(payload, dict) and payload.get("id"):
             return f"entity:{payload['id']}"

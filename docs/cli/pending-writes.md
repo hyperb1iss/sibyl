@@ -34,7 +34,7 @@ than five minutes. `list` puts each one in a class:
 | `corrupt`         | The saved file cannot be read                                 | Repair the file, or `discard` it              |
 
 Writes to the same record are sent in the order you made them, so one that is stuck holds back the
-later ones. New memories and tasks do not wait for each other.
+later ones. New memories, tasks, reflections and syntheses do not wait for each other.
 
 A write that the server clearly refuses the first time is not kept, because sending it again would
 fail the same way. The command says so when it happens.
