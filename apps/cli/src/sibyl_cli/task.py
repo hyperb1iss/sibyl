@@ -34,6 +34,7 @@ from sibyl_cli.common import (
     print_json,
     print_json_result,
     print_mutation_receipt,
+    print_warnings,
     resolve_content_input,
     run_async,
     success,
@@ -546,6 +547,7 @@ def start_task(
             if response.get("success"):
                 success(f"Task started: {task_id}")
                 print_mutation_receipt(response)
+                print_warnings(response)
                 branch = response.get("data", {}).get("branch_name")
                 if branch:
                     info(f"Branch: {escape(str(branch))}")
@@ -1016,6 +1018,7 @@ def create_task(
                 print_mutation_receipt(response)
                 if assignee:
                     info(f"Assigned to: {escape(assignee)}")
+                print_warnings(response)
                 if dep_list:
                     info(f"Dependencies: {', '.join(dep_list)}")
             else:
@@ -1219,9 +1222,12 @@ def assign_task(
     """Hand a task to another person's agents.
 
     Adds the channel to the task's assignees and posts the handoff there on
-    thread task:<id>, pinned to the task's project, so the conversation about
-    it is distilled into that project's memory. Assigning again leaves the
-    assignees alone and posts the handoff again, with the new note.
+    thread task:<id>, pinned to the task's project. The conversation about it
+    is distilled into that project's memory, or into its authors' private
+    memory when not everyone there can open the task. Assigning again leaves
+    the assignees alone and posts the handoff again, with the new note.
+
+    Someone who can't open the task gets no message, and the command says so.
 
     Examples:
         sibyl task assign task_abc @ada
@@ -1245,11 +1251,15 @@ def assign_task(
                 print_json({**response, "web_url": url})
                 return
             channel = escape(to.strip().lower())
+            posted = _handoff_line(response)
             if response.get("changed"):
                 success(f"Assigned {escape(resolved_id)} to {channel}")
-            else:
+            elif posted:
                 info(f"{channel} was already assigned; posted the handoff again")
-            if line := _handoff_line(response):
+            else:
+                info(f"{channel} was already assigned")
+            print_warnings(response)
+            if line := posted:
                 console.print(f"  [dim]{line}[/dim]")
                 console.print(f"  [dim]{escape(url)}[/dim]", highlight=False)
             print_mutation_receipt(response)

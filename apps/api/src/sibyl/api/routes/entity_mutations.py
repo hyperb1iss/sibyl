@@ -32,6 +32,7 @@ from sibyl.api.routes import (
     entity_policy as policy,
     entity_serialization as serialization,
 )
+from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
 from sibyl.api.routes.tasks import address_task_note
 from sibyl.api.schemas import (
     EntityCreate,
@@ -483,6 +484,11 @@ async def create_entity(
         ),
     )
 
+    warnings = await assignment_warnings(
+        group_id,
+        row_in_flight(entity.entity_type, merged_metadata, authorized_principal_id),
+        assignees,
+    )
     result_background_jobs = getattr(result, "background_jobs", {})
     if not isinstance(result_background_jobs, dict):
         result_background_jobs = {}
@@ -504,6 +510,7 @@ async def create_entity(
             created_at=None,
             updated_at=None,
             background_jobs=result_background_jobs,
+            warnings=warnings or None,
         )
         # Broadcast pending creation event
         await broadcast_event(
@@ -542,6 +549,7 @@ async def create_entity(
         created_at=response_timestamp,
         updated_at=response_timestamp,
         background_jobs=result_background_jobs,
+        warnings=warnings or None,
     )
 
     # Broadcast creation event (scoped to org)
@@ -940,6 +948,10 @@ async def update_entity(
                 source_file=getattr(updated, "source_file", None),
                 created_at=getattr(updated, "created_at", None),
                 updated_at=getattr(updated, "updated_at", None),
+                warnings=await assignment_warnings(
+                    group_id, updated, update_data.get("metadata", {}).get("assignees")
+                )
+                or None,
             )
 
             # Broadcast update event (scoped to org)

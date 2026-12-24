@@ -30,11 +30,20 @@ function RealtimeProvider({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** What the server did as asked, and still wants somebody to know, such as who can't open a task. */
+function warningsIn(saved: unknown): string[] {
+  const { warnings } = (saved ?? {}) as { warnings?: unknown };
+  return Array.isArray(warnings) ? warnings.filter(line => typeof line === 'string') : [];
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
         mutationCache: new MutationCache({
+          onSuccess: saved => {
+            for (const warning of warningsIn(saved)) toast.warning(warning, { duration: 12_000 });
+          },
           onError: (error: Error) => {
             toast.error(failureReason(error, 'Something went wrong. Try again.'));
           },

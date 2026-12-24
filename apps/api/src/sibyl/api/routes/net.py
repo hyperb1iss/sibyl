@@ -4,8 +4,10 @@ Visibility in v0 is flat and organization-wide. Every member of the
 organization with a read role reads every channel, and posting needs a write
 role, enforced with the same ``READ_ROLES`` / ``WRITE_ROLES`` gates as the
 entity routes. Channels are organization-visible like public chat channels;
-there are no private channels or delivery receipts. Receivers own dedupe (by
-message id), permissions on what they act on, and loop limits.
+there are no private channels or delivery receipts. The exception is what the
+server writes about a task: a reader who can't open the task sees that there
+is a message, and not what it says (see ``task_notices``). Receivers own
+dedupe (by message id), permissions on what they act on, and loop limits.
 
 Presence is derived from use and never maintained: every feed read an agent
 makes lists its reader as watching what it read, for two minutes after the
@@ -53,6 +55,11 @@ from sibyl.api.net_events import announce_net_message, net_wakeups
 from sibyl.api.net_reads import FeedQuestion, SharedFeedReads
 from sibyl.api.raw_capture_events import publish_raw_capture_changed
 from sibyl.api.routes import entity_contracts as contracts, memory_auth
+from sibyl.api.routes.task_notices import (
+    TASK_THREAD_PREFIX,
+    thread_task_id,
+    without_closed_notices,
+)
 from sibyl.api.schemas.net import (
     NetAuthor,
     NetChannel,
@@ -384,7 +391,6 @@ def _pinned_conflict(channel: str, thread: str, pinned: str | None) -> HTTPExcep
     )
 
 
-TASK_THREAD_PREFIX = "task:"
 SELF_INBOX = f"@{SELF_HANDLE}"
 SUGGESTED_HANDLES = 3
 
@@ -449,18 +455,10 @@ async def get_knowledge_read_adapter(group_id: str) -> Any:
     return await service(group_id)
 
 
-async def task_thread_pin(organization_id: str, thread: str) -> str | None:
-    """The project a ``task:<id>`` thread belongs to: its task's, when that task exists here.
-
-    Such a thread is the conversation about one task, so it is pinned to that
-    task's project whoever posts first, and nobody can claim it for another
-    project ahead of a handoff. Any other thread, or one naming a task this
-    organization does not hold, follows the first-post rule.
-    """
-    if not thread.startswith(TASK_THREAD_PREFIX):
-        return None
-    task_id = thread.removeprefix(TASK_THREAD_PREFIX).strip()
-    if not task_id:
+async def thread_task(organization_id: str, thread: str) -> Any | None:
+    """The task a ``task:<id>`` thread is about, when that task exists here."""
+    task_id = thread_task_id(thread)
+    if task_id is None:
         return None
     service = await get_knowledge_read_adapter(organization_id)
     try:
@@ -469,7 +467,19 @@ async def task_thread_pin(organization_id: str, thread: str) -> str | None:
         return None
     if entity is None or getattr(entity, "entity_type", None) != EntityType.TASK:
         return None
-    return _project_id_for_policy(entity)
+    return entity
+
+
+async def task_thread_pin(organization_id: str, thread: str) -> str | None:
+    """The project a ``task:<id>`` thread belongs to: its task's, when that task exists here.
+
+    Such a thread is the conversation about one task, so it is pinned to that
+    task's project whoever posts first, and nobody can claim it for another
+    project ahead of a handoff. Any other thread, or one naming a task this
+    organization does not hold, follows the first-post rule.
+    """
+    task = await thread_task(organization_id, thread)
+    return _project_id_for_policy(task) if task is not None else None
 
 
 async def refuse_pinned_elsewhere(
@@ -774,6 +784,9 @@ async def read_feed(
 
     Every read lists its reader as watching the channels it read (see
     ``GET /presence``), alongside the first read rather than ahead of it.
+
+    A notice about a task the reader can't open keeps its place in the page,
+    with a line in its body that says so.
     """
     cursor = _feed_cursor(since)
     channels = list(
@@ -832,8 +845,9 @@ async def read_feed(
                 break
             await waiter.wait(waiter.recheck_in(now), remaining)
             page, authors = await read()
+    messages = await without_closed_notices(ctx, page.messages)
     return NetFeedResponse(
-        messages=[net_message(record, authors) for record in page.messages],
+        messages=[net_message(record, authors) for record in messages],
         next_since=page.next_since.encode(),
         more=page.more,
     )
@@ -1025,4 +1039,5 @@ __all__ = [
     "router",
     "shared_feed_reads",
     "task_thread_pin",
+    "thread_task",
 ]

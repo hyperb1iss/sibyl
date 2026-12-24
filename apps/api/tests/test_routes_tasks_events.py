@@ -113,6 +113,11 @@ async def test_an_event_reads_as_one_and_only_the_server_writes_them(
 async def test_only_inboxes_and_rooms_among_the_assignees_hear_of_it(
     world: SimpleNamespace,
 ) -> None:
+    # Everybody reads a room, so it hears only about what everybody can open.
+    await world.auth.execute_query(
+        "UPDATE projects SET visibility = 'org' WHERE graph_project_id = $project;",
+        project=world.shared,
+    )
     # A free-text name from before handoffs, a bare name that would pass as a
     # channel, an inbox twice over, a room, and an inbox nobody holds.
     handed = await create_task(

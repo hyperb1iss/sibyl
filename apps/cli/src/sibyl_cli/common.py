@@ -93,6 +93,13 @@ def print_json_result(data: object, *, succeeded: bool) -> None:
         raise typer.Exit(1)
 
 
+def print_warnings(response: Mapping[str, object]) -> None:
+    """Print what the server did as asked and still wants somebody to know."""
+    warnings = response.get("warnings")
+    for line in warnings if isinstance(warnings, list) else []:
+        warn(escape(str(line)))
+
+
 def print_mutation_receipt(response: Mapping[str, object]) -> None:
     receipt = response.get("mutation_receipt")
     if not isinstance(receipt, Mapping):

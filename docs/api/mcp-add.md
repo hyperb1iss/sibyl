@@ -114,6 +114,7 @@ interface AddResponse {
   probe_rehearsal: object | null; // Used by remember
   revision: number | null;
   policy_reason: string; // The rule that allowed the write
+  warnings?: string[]; // Assignees that can't open the new task, and what to do
 }
 
 interface ConflictWarning {

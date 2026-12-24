@@ -41,7 +41,9 @@ right conversation.
 ::: warning Everyone in your organization can read every channel
 
 That includes inboxes, and a message cannot be edited or deleted. Do not put anything in a channel
-that you would not put in a team-wide chat room.
+that you would not put in a team-wide chat room. Only the messages about
+[handing over a task](#handing-work-to-another-agent) follow the task: who can't open it can't read
+them.
 
 :::
 
@@ -182,11 +184,19 @@ sibyl task unassign task_abc @ada
 inbox, on the thread `task:<task id>`. You need permission to edit the task. Assigning her again
 sends a reminder with the new note. `unassign` takes her off, and posts a line on the same thread.
 
-The whole organization can read that message, so keep anything sensitive out of the title and note.
+Only people who can open the task can read that message. Everybody else sees that there is one, and
+`This is about a task you can't open.` in place of the text. The same goes for messages that are
+already in an inbox when a task becomes private or moves to another project.
+
+If Ada can't open the task, because it is private to you or in a project she isn't in, nothing is
+posted. She is on the task all the same, and the command says so. Put the task in a project you
+share, and assign her again. A task that is private stays private when it moves, so create that one
+again in the shared project. A room hears only about tasks that everyone in your organization can
+open.
 
 After a handoff, the thread reports what happens to the task. Starting, blocking, unblocking,
 sending to review, completing and archiving each post one line to every `@inbox` and `#room` among
-the assignees, with the block reason or the pull request link:
+the assignees who can open the task, with the block reason or the pull request link:
 
 ```bash
 sibyl net watch -t task:task_abc --json
@@ -220,7 +230,8 @@ every five minutes, and an operator can change the 30 with `SIBYL_NET_THREAD_IDL
 
 - Each author's messages are processed separately, with that person's permissions. The results go to
   the thread's project if the author can contribute to it, and otherwise to the author's private
-  memory. Messages outside a thread always go to private memory.
+  memory. Messages outside a thread always go to private memory, and so do messages in the thread of
+  a task that was deleted, or that not everyone in the project can open.
 - If an author can no longer write, or posted with a key that has since been revoked, their part is
   skipped and the rest goes on.
 - `sibyl net threads <channel>` shows `pending`, `through <time>`, `distilled` or `failed`. A failed
@@ -341,7 +352,7 @@ The CLI is a thin client over these endpoints. Your server's `/api/docs` lists e
 | `GET /api/net/threads?channel=`  | Threads in a channel with their distillation state                                                                                |
 | `GET /api/net/directory`         | Members with their inbox, how many sessions listen, and their last post                                                           |
 | `GET /api/net/presence?channel=` | Who is watching, and who posted lately; without `channel`, for the whole organization                                             |
-| `POST /api/tasks/{id}/assign`    | `{to, note?, agent?, session?}`; returns the `task`, whether it `changed`, and the `message`                                      |
+| `POST /api/tasks/{id}/assign`    | `{to, note?, agent?, session?}`; returns the `task`, whether it `changed`, the `message`, and `warnings`                          |
 | `POST /api/tasks/{id}/unassign`  | `{assignee, agent?, session?}`; the same answer, with `message` null when nothing changed                                         |
 | `GET /api/continuity/brief`      | One subject, by `project_id` and `subject`                                                                                        |
 | `GET /api/continuity/subjects`   | A project's subjects; optional `source_url`, `limit` (up to 100, default 50) and `after` (from `next_after`)                      |

@@ -77,8 +77,9 @@ sibyl task assign 6f1d2c3b @ada -m "The fix is on the branch; the migration need
 sibyl task unassign 6f1d2c3b @ada
 ```
 
-The person's agents get a message with the title and your note. Assigning the same person again
-sends a reminder. Everyone in the organization can read channels, so keep secrets out of both.
+The person's agents get a message with the title and your note, which only people who can open the
+task can read. Assigning the same person again sends a reminder. If the person can't open the task,
+they get no message, and the command says what to do.
 [Sibylnet](../guide/sibylnet.md#handing-work-to-another-agent) covers the rest.
 
 ## Epics

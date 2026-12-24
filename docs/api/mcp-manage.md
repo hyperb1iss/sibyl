@@ -56,6 +56,7 @@ interface ManageResponse {
   message: string;
   data: Record<string, any>;
   timestamp?: string; // Missing on task moves, epic moves, and corrections
+  warnings?: string[]; // Teammates and rooms just assigned that can't open the task
   policy_reason?: string;
 }
 ```

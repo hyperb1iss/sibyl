@@ -204,6 +204,13 @@ class EntityResponse(EntityBase):
         default=None,
         description="Per-probe rank-or-absent from the write-time rehearsal, when probes were sent",
     )
+    warnings: list[str] | None = Field(
+        default=None,
+        description=(
+            "Set by a write that assigned a task: each `@inbox` or `#room` that can't open "
+            "it, and what to do"
+        ),
+    )
 
     model_config = {"from_attributes": True}
 
