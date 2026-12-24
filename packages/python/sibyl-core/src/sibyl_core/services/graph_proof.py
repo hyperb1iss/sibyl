@@ -235,7 +235,8 @@ _RELATIONSHIP_ROWS = (
 )
 _CAPTURE_ROWS = "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $uuids"
 # One binding proof reads the full rows, ledgers and edges of a batch in one
-# statement, whose cost on SurrealDB 4.0 grows with the square of its lookups.
+# statement. On SurrealDB 4.0 part of a statement's cost grows with the square
+# of its lookups, so a whole graph in one statement is slower than in batches.
 _BINDING_BATCH_SIZE = 128
 
 
@@ -305,17 +306,15 @@ class ProvenGraph:
         legacy: dict[str, Entity] = {}
         for identifier, row in candidates.items():
             associated = identifier in self.digests.entity_associations
-            if (
-                ((associated or row.derivation_required) and identifier not in self.backed_entities)
-                or identifier in self.unpublished
-                or not graph_metadata_recallable(row.metadata)
+            if identifier in self.unpublished or (
+                (associated or row.derivation_required) and identifier not in self.backed_entities
             ):
                 continue
             # A backed association names its own sources, so metadata supplies
-            # ancestry only for rows without one.
+            # ancestry only for rows without one, and those are judged with it.
             if not (associated and identifier in dependent):
                 legacy[identifier] = row
-            elif visible(row):
+            elif graph_metadata_recallable(row.metadata) and visible(row):
                 allowed[identifier] = row
         parents: dict[str, set[str] | None] = {}
         for identifier, row in self.entities.items():
