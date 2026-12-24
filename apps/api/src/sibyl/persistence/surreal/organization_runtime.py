@@ -543,11 +543,7 @@ async def _load_invitation_accept_records(
     client: QueryClient,
     *,
     token: str,
-) -> tuple[
-    SurrealRecord | None,
-    SurrealRecord | None,
-    SurrealRecord | None,
-]:
+) -> tuple[SurrealRecord | None, SurrealRecord | None]:
     payload = await client.execute_query(
         """
             RETURN {
@@ -565,20 +561,6 @@ async def _load_invitation_accept_records(
                     )
                     LIMIT 1
                 )[0],
-                creator_membership: (
-                    SELECT * FROM organization_members
-                    WHERE organization_id IN (
-                        SELECT VALUE organization_id FROM organization_invitations
-                        WHERE token_hash = $token_hash OR token = $invitation_token
-                        LIMIT 1
-                    )
-                        AND user_id IN (
-                            SELECT VALUE created_by_user_id FROM organization_invitations
-                            WHERE token_hash = $token_hash OR token = $invitation_token
-                            LIMIT 1
-                        )
-                    LIMIT 1
-                )[0],
             };
         """,
         invitation_token=token,
@@ -588,7 +570,6 @@ async def _load_invitation_accept_records(
     return (
         _normalize_record(payload.get("invitation")),
         _normalize_record(payload.get("organization")),
-        _normalize_record(payload.get("creator_membership")),
     )
 
 
@@ -1436,27 +1417,6 @@ async def validate_org_invitation_for_signup(*, token: str, email: str) -> Invit
         invite = records[0] if records else None
         _require_usable_invitation(invite, email=email)
         assert invite is not None
-        role = OrganizationRole(str(invite.get("invited_role") or OrganizationRole.MEMBER.value))
-        if role is OrganizationRole.OWNER:
-            creator_membership = _normalize_records(
-                await client.execute_query(
-                    "SELECT * FROM organization_members "
-                    "WHERE organization_id = $organization_id "
-                    "AND user_id = $user_id LIMIT 1;",
-                    organization_id=str(invite.get("organization_id") or ""),
-                    user_id=str(invite.get("created_by_user_id") or ""),
-                )
-            )
-            creator_role = OrganizationRole(
-                str(
-                    (creator_membership[0] if creator_membership else {}).get("role")
-                    or OrganizationRole.MEMBER.value
-                )
-            )
-            _enforce_owner_role_boundary(
-                actor_role=creator_role,
-                requested_role=OrganizationRole.OWNER,
-            )
         return _invitation_from_record(invite, include_accept_url=False)
 
 
@@ -1544,25 +1504,52 @@ async def delete_org_invitation(
         )
 
 
+# The role of the person who made an invitation, while they are still in charge.
+_MAKER_IN_CHARGE = """(
+    SELECT VALUE role FROM organization_members
+        WHERE organization_id = $record.organization_id AND user_id = $maker_id
+            AND role IN ['owner', 'admin']
+            AND user_id IN (
+                SELECT VALUE uuid FROM users WHERE uuid = $maker_id AND deleted_at = NONE
+            )
+)[0]"""
 # Uses up an invitation that still stands. Revoking it deletes this row, and so
-# does deleting its organization.
-_SPEND_INVITATION = (
-    "UPDATE organization_invitations "
-    "SET accepted_at = $now, accepted_by_user_id = $record.user_id, updated_at = $now "
-    "WHERE uuid = $invitation_id AND accepted_at = NONE "
-    "AND (expires_at = NONE OR expires_at > $now)"
-)
+# does deleting its organization. One that people made for themselves is worth
+# nothing once they are no longer in charge, or it would undo their removal.
+_SPEND_INVITATION = f"""
+    UPDATE organization_invitations
+        SET accepted_at = $now, accepted_by_user_id = $record.user_id, updated_at = $now
+        WHERE uuid = $invitation_id AND accepted_at = NONE
+            AND (expires_at = NONE OR expires_at > $now)
+            AND ($maker_id != $record.user_id OR {_MAKER_IN_CHARGE} != NONE)
+"""  # noqa: S608
 # An invitation gives access and never takes any: an owner whom an admin invites
 # as a member stays an owner. A new member comes in as a viewer and is raised
 # from there. Whether someone is a member yet is asked in here, because they can
-# be removed, or join in another way, while they accept.
+# be removed, or join in another way, while they accept. So is what the maker may
+# still give. The people they invited can still join after they have left, but as
+# members at most.
 _JOIN_WITH_ROLE = f"""{{
+    LET $given = $given_by[{_MAKER_IN_CHARGE} ?? 'member'];
     IF array::is_empty(({MEMBERSHIP})) {{ {JOIN} }};
-    UPDATE organization_members SET role = $role, updated_at = $now
+    UPDATE organization_members SET role = $given.role, updated_at = $now
         WHERE organization_id = $record.organization_id AND user_id = $record.user_id
-            AND role IN $lower_roles;
+            AND role IN $given.lower_roles;
     RETURN {MEMBERSHIP};
 }}"""  # noqa: S608
+
+
+def _given_role(invited_as: OrganizationRole, *, ceiling: OrganizationRole) -> SurrealRecord:
+    """The role an invitation gives below a ceiling, and the roles it raises."""
+    role = min(invited_as, ceiling, key=_ORG_ROLE_RANK.__getitem__)
+    return {
+        "role": role.value,
+        "lower_roles": [
+            lower.value
+            for lower in OrganizationRole
+            if _ORG_ROLE_RANK[lower] < _ORG_ROLE_RANK[role]
+        ],
+    }
 
 
 async def accept_org_invitation(
@@ -1573,11 +1560,7 @@ async def accept_org_invitation(
     existing_session_id: UUID | None = None,
 ) -> InvitationAcceptance:
     async with _auth_client_scope() as client:
-        (
-            invite,
-            organization,
-            creator_membership,
-        ) = await _load_invitation_accept_records(client, token=token)
+        invite, organization = await _load_invitation_accept_records(client, token=token)
         _require_usable_invitation(invite, email=user.email)
         assert invite is not None
 
@@ -1589,37 +1572,29 @@ async def accept_org_invitation(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
         role = OrganizationRole(str(invite.get("invited_role") or OrganizationRole.MEMBER.value))
-        if role is OrganizationRole.OWNER:
-            creator_role = OrganizationRole(
-                str((creator_membership or {}).get("role") or OrganizationRole.MEMBER.value)
-            )
-            _enforce_owner_role_boundary(
-                actor_role=creator_role,
-                requested_role=OrganizationRole.OWNER,
-            )
         invitation_id = _coerce_uuid(invite.get("uuid"), field_name="organization_invitations.uuid")
         now = _utcnow()
-        joined = await create_membership(
-            client,
-            {
-                "uuid": str(uuid4()),
-                "organization_id": str(organization_id),
-                "user_id": str(user.id),
-                "role": OrganizationRole.VIEWER.value,
-                "created_at": now,
-                "updated_at": now,
-            },
-            query=only_while(_SPEND_INVITATION, _JOIN_WITH_ROLE),
-            invitation_id=str(invitation_id),
-            now=now,
-            role=role.value,
-            lower_roles=[
-                lower.value
-                for lower in OrganizationRole
-                if _ORG_ROLE_RANK[lower] < _ORG_ROLE_RANK[role]
-            ],
+        joined = _normalize_records(
+            await create_membership(
+                client,
+                {
+                    "uuid": str(uuid4()),
+                    "organization_id": str(organization_id),
+                    "user_id": str(user.id),
+                    "role": OrganizationRole.VIEWER.value,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+                query=only_while(_SPEND_INVITATION, _JOIN_WITH_ROLE),
+                invitation_id=str(invitation_id),
+                now=now,
+                maker_id=str(invite.get("created_by_user_id") or ""),
+                given_by={
+                    maker.value: _given_role(role, ceiling=maker) for maker in OrganizationRole
+                },
+            )
         )
-        if not _normalize_records(joined):
+        if not joined:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=_INVALID_INVITATION_DETAIL,
@@ -1638,7 +1613,7 @@ async def accept_org_invitation(
             user_id=user.id,
             organization_id=organization_id,
             request=request,
-            details={"invitation_id": str(invitation_id)},
+            details={"invitation_id": str(invitation_id), "role": joined[0]["role"]},
         )
         return InvitationAcceptance(
             access_token=access_token,

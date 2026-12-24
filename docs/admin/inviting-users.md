@@ -41,6 +41,11 @@ Sibyl keeps only a hash of it. If you lose the link, delete the invitation and m
 
 Only an owner can invite another owner, and only through the API.
 
+An invitation gives at most what the person who made it can still give when it is accepted. If they
+were demoted to `member` or `viewer`, or have left, the people they invited can still join, but as a
+`member` at most. An admin can raise the role afterwards. An invitation that someone made for
+themselves stops working once they are no longer an owner or admin.
+
 **A member can read a project that somebody else created, but not change it.** To let them work on
 its tasks, [give them write access](#give-people-write-access-to-a-project).
 

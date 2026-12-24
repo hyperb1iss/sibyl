@@ -28,6 +28,7 @@ from tests.test_password_sessions import (
     auth as auth,  # noqa: PLC0414
 )
 
+BOB = UUID(int=0xB0B)
 REQUEST = Request({"type": "http", "headers": []})
 AT_EVERY_QUERY = pytest.mark.parametrize(
     "before", [True, False], ids=["before_a_query", "after_a_query"]
@@ -38,9 +39,15 @@ AT_EVERY_QUERY = pytest.mark.parametrize(
 
 
 @pytest.fixture
-def invitations(auth: SurrealAuthClient, monkeypatch: pytest.MonkeyPatch) -> SurrealAuthClient:
+async def invitations(
+    auth: SurrealAuthClient, monkeypatch: pytest.MonkeyPatch
+) -> SurrealAuthClient:
     monkeypatch.setattr(
         organization_runtime, "surreal_auth_client_scope", auth_common.surreal_auth_client_scope
+    )
+    await auth.execute_query(
+        "CREATE users CONTENT $bob;",
+        bob={"uuid": str(BOB), "email": "bob@example.test", "name": "bob"},
     )
     return auth
 
@@ -71,10 +78,12 @@ async def _organization(auth: SurrealAuthClient) -> UUID:
     return organization
 
 
-async def _invite_ada(organization: UUID, role: str) -> InvitationRecord:
+async def _invite_ada(
+    organization: UUID, role: str, maker: UUID = SOMEONE_ELSE
+) -> InvitationRecord:
     return await organization_runtime.create_org_invitation(
         slug=organization.hex,
-        actor_id=SOMEONE_ELSE,
+        actor_id=maker,
         email="ada@example.test",
         role=OrganizationRole(role),
         expires_days=1,
@@ -302,6 +311,116 @@ async def test_an_invitation_still_counts_for_a_member_removed_meanwhile(
         assert (role, handle) in {("admin", "ada-2"), (None, None)}, query_number
         orders.add(role)
     assert orders == {"admin", None}, "she was never removed on both sides of joining"
+
+
+async def _change_role(organization: UUID, user: UUID, role: str | None) -> None:
+    """Have the owner give a member another role, or remove them for None."""
+    if role is None:
+        await _remove(organization, user)
+        return
+    await organization_runtime.update_org_member_role(
+        slug=organization.hex,
+        actor_id=SOMEONE_ELSE,
+        target_user_id=user,
+        role=OrganizationRole(role),
+        request=REQUEST,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("maker_is_now", "invited_as", "joins_as"),
+    [
+        ("owner", "owner", "owner"),
+        ("admin", "owner", "admin"),
+        ("admin", "admin", "admin"),
+        ("member", "admin", "member"),
+        ("viewer", "member", "member"),
+        ("viewer", "viewer", "viewer"),
+        (None, "owner", "member"),
+        (None, "member", "member"),
+        (None, "viewer", "viewer"),
+        ("deleted", "owner", "member"),
+    ],
+)
+async def test_an_invitation_gives_at_most_what_its_maker_still_may(
+    invitations: SurrealAuthClient, maker_is_now: str | None, invited_as: str, joins_as: str
+) -> None:
+    organization = await _organization(invitations)
+    await _member(invitations, organization, BOB, "owner", "bob")
+    invitation = await _invite_ada(organization, invited_as, maker=BOB)
+    if maker_is_now == "deleted":
+        await invitations.execute_query(
+            "UPDATE users SET deleted_at = time::now() WHERE uuid = $bob;", bob=str(BOB)
+        )
+    else:
+        await _change_role(organization, BOB, maker_is_now)
+
+    assert await _accept(invitation) is not None
+
+    assert (await _roles(invitations, organization))[str(USER)] == joins_as
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.parametrize("maker_is_now", ["viewer", None], ids=["demoted", "removed"])
+async def test_the_maker_counts_as_what_they_are_when_it_is_accepted(
+    invitations: SurrealAuthClient, maker_is_now: str | None, before: bool
+) -> None:
+    outcomes = set()
+
+    async def change_the_maker(organization: UUID, invitation: InvitationRecord) -> bool:
+        used = await _invitation(invitations, invitation)
+        await _change_role(organization, BOB, maker_is_now)
+        return used is not None and "accepted_at" in used
+
+    for query_number in count():
+        organization = await _organization(invitations)
+        await _member(invitations, organization, BOB, "admin", "bob")
+        invitation = await _invite_ada(organization, "admin", maker=BOB)
+        accepted, already_used, overlapped = await _run_with(
+            invitations,
+            partial(_accept, invitation),
+            partial(change_the_maker, organization, invitation),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        assert accepted is not None, query_number
+        role = (await _roles(invitations, organization))[str(USER)]
+        assert role == ("admin" if already_used else "member"), query_number
+        outcomes.add(role)
+    assert outcomes == {"admin", "member"}, "the change never came on both sides of joining"
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.parametrize("invited_as", ["admin", "member"])
+@pytest.mark.parametrize("is_now", ["viewer", None], ids=["demoted", "removed"])
+async def test_nobody_lets_themselves_back_in(
+    invitations: SurrealAuthClient, invited_as: str, is_now: str | None, before: bool
+) -> None:
+    refused = 0
+    for query_number in count():
+        organization = await _organization(invitations)
+        await _member(invitations, organization, USER, "admin", "ada")
+        invitation = await _invite_ada(organization, invited_as, maker=USER)
+        accepted, _, overlapped = await _run_with(
+            invitations,
+            partial(_accept, invitation),
+            partial(_change_role, organization, USER, is_now),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        assert (await _roles(invitations, organization)).get(str(USER)) == is_now, query_number
+        used = await _invitation(invitations, invitation)
+        assert used is not None
+        assert ("accepted_at" in used) == (accepted is not None), query_number
+        refused += accepted is None
+    assert refused, "the change never came before joining"
 
 
 async def _add_ada(organization: UUID) -> bool:
