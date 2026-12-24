@@ -50,6 +50,32 @@ def test_http_exception_envelope_redacts_cross_tenant_ids() -> None:
     assert "secret-token" not in response.text
 
 
+@pytest.mark.parametrize("encoding", ["json", "data"])
+@pytest.mark.parametrize(
+    ("path", "body", "field"),
+    [
+        ("/auth/local/signup", {"email": "ada@example.com", "password": "hunter2-2"}, "name"),
+        ("/auth/local/login", {"password": "hunter2-hunter2"}, "email"),
+        ("/auth/device", {"interval": "soon"}, "interval"),
+        ("/auth/device/token", {}, "device_code"),
+    ],
+)
+def test_auth_routes_answer_a_bad_field_with_422(
+    path: str, body: dict[str, str], field: str, encoding: str
+) -> None:
+    client = TestClient(create_api_app(), raise_server_exceptions=False)
+    with (
+        patch("sibyl.api.routes.auth._require_jwt_secret", return_value="secret"),
+        patch("sibyl.api.routes.auth.require_local_auth_allowed", AsyncMock()),
+    ):
+        response = client.post(path, **{encoding: body})
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "validation_error"
+    assert response.json()["details"]["field"] == f"body.{field}"
+    assert "hunter2" not in response.text
+
+
 def test_http_exception_envelope_keeps_the_exception_headers() -> None:
     app = create_api_app()
 
