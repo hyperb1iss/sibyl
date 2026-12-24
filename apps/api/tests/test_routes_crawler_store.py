@@ -7,6 +7,7 @@ server.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -24,7 +25,7 @@ from sibyl.persistence.surreal import content as surreal_content
 from sibyl_core.models import SourceType
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.projection import project_entity_passages
-from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph import EntityManager, get_surreal_graph_runtime
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -176,6 +177,34 @@ async def test_a_deleted_crawl_leaves_nothing_in_the_graph(
     assert await rows_from_the_crawl(world, crawled) == set()
     assert await crawled.graph.entity_manager.search(query="quasarwombat") == []
     assert (await crawled.graph.entity_manager.get(crawled.topic)).name == "Release tag"
+
+
+@pytest.mark.parametrize("what", ["source", "document"])
+async def test_a_delete_that_stops_at_the_graph_can_be_repeated(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """Only the content rows say what is in the graph, so they have to go last."""
+    crawled = await crawl_folder(world)
+    path = (
+        f"/api/sources/{crawled.source.id}"
+        if what == "source"
+        else f"/api/sources/documents/{crawled.document.id}"
+    )
+    before = await rows_from_the_crawl(world, crawled)
+
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as broken:
+            broken.setattr(EntityManager, "delete_many", AsyncMock(side_effect=OSError("gone")))
+            broken.setattr(EntityManager, "delete", AsyncMock(side_effect=OSError("gone")))
+            with pytest.raises(RuntimeError, match="Passages of"):
+                await client.delete(path)
+        assert (await client.get(path)).status_code == 200
+        assert await rows_from_the_crawl(world, crawled) == before
+
+        assert (await client.delete(path)).status_code == 200
+        assert (await client.get(path)).status_code == 404
+
+    assert await rows_from_the_crawl(world, crawled) == set()
 
 
 async def test_a_source_deleted_while_a_file_is_read_leaves_nothing(
