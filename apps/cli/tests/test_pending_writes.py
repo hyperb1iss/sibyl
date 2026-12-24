@@ -32,6 +32,32 @@ def test_pending_write_store_uses_secure_modes(
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a file size limit")
+def test_a_write_the_disk_cuts_short_leaves_the_queued_copy_whole(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue is the only copy of a write, so half an entry must never replace one."""
+    import resource
+
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    path = pending_writes.pending_writes_dir() / "entry.json"
+    pending_writes._secure_write_json(path, {"body": "kept"})
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    # Like a full disk, a size limit makes the first write stop short without
+    # an error; only the next one fails.
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, hard))
+    try:
+        with pytest.raises(OSError, match="File too large"):
+            pending_writes._secure_write_json(path, {"body": "x" * 20_000})
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"body": "kept"}
+    assert [entry.name for entry in path.parent.iterdir()] == ["entry.json"]
+
+
 def test_pending_write_list_and_prefix_delete(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
