@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from html import escape
 from ipaddress import ip_address, ip_network
@@ -10,7 +11,9 @@ from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
 
 import httpx
+import httpx2
 import structlog
+from authlib.integrations.starlette_client import OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -452,6 +455,21 @@ def _auth_error_code(detail: object) -> str:
     return "authentication_failed"
 
 
+async def _sign_in_or_login_page(sign_in: Awaitable[Response]) -> Response:
+    """Send a refused provider sign-in to the login page, which says why.
+
+    A person is looking at every answer these routes give, so none may be JSON.
+    """
+    try:
+        return await sign_in
+    except HTTPException as refused:
+        error, reason = _auth_error_code(refused.detail), str(refused.detail)
+    except (OAuthError, httpx.HTTPError, httpx2.HTTPError) as failed:
+        error, reason = "authentication_failed", repr(failed)
+    log.warning("provider_sign_in_refused", error=error, reason=reason)
+    return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
+
+
 async def _validate_invitation_for_email(*, token: str | None, email: str) -> None:
     if token is None:
         return
@@ -753,12 +771,21 @@ async def github_login() -> Response:
 
 @router.get("/oidc/{provider_name}/login")
 async def oidc_login(request: Request, provider_name: str) -> Response:
+    return await _sign_in_or_login_page(
+        _start_oidc_request(request, provider_name=provider_name, route="callback")
+    )
+
+
+async def _start_oidc_request(
+    request: Request, *, provider_name: str, route: str, prompt: str | None = None
+) -> Response:
     provider = get_oidc_provider(provider_name)
     _store_oidc_redirect(request, provider_name=provider.name)
     return await oidc_authorize_redirect(
         request,
         provider=provider,
-        redirect_uri=oidc_redirect_uri(provider, route="callback"),
+        redirect_uri=oidc_redirect_uri(provider, route=route),
+        prompt=prompt,
     )
 
 
@@ -773,7 +800,10 @@ async def _complete_oidc_request(
     if error:
         if is_soft_refresh_error(error):
             return silent_refresh_bounce(request, error=error)
-        return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": error, "message": request.query_params.get("error_description")},
+        )
 
     identity = await oidc_callback_claims(request, provider=provider)
     issued = await provision_oidc_user(identity=identity, request=request, action=action)
@@ -794,10 +824,8 @@ async def _complete_oidc_request(
 
 @router.get("/oidc/{provider_name}/callback")
 async def oidc_callback(request: Request, provider_name: str) -> Response:
-    return await _complete_oidc_request(
-        request,
-        provider_name=provider_name,
-        action="auth.oidc.login",
+    return await _sign_in_or_login_page(
+        _complete_oidc_request(request, provider_name=provider_name, action="auth.oidc.login")
     )
 
 
@@ -808,24 +836,23 @@ async def oidc_silent_refresh(request: Request, provider_name: str) -> Response:
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "oidc_silent_refresh_disabled"},
         )
-    provider = get_oidc_provider(provider_name)
     if request.query_params.get("code") or request.query_params.get("error"):
-        return await _complete_oidc_request(
-            request,
-            provider_name=provider.name,
-            action="auth.oidc.refresh",
+        refresh = _complete_oidc_request(
+            request, provider_name=provider_name, action="auth.oidc.refresh"
         )
-    _store_oidc_redirect(request, provider_name=provider.name)
-    return await oidc_authorize_redirect(
-        request,
-        provider=provider,
-        redirect_uri=oidc_redirect_uri(provider, route="refresh"),
-        prompt="none",
-    )
+    else:
+        refresh = _start_oidc_request(
+            request, provider_name=provider_name, route="refresh", prompt="none"
+        )
+    return await _sign_in_or_login_page(refresh)
 
 
 @router.get("/github/callback")
 async def github_callback(request: Request) -> Response:
+    return await _sign_in_or_login_page(_complete_github_sign_in(request))
+
+
+async def _complete_github_sign_in(request: Request) -> Response:
     jwt_secret = _require_jwt_secret()
     try:
         verify_state(

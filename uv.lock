@@ -3712,6 +3712,7 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi" },
     { name = "google-genai" },
+    { name = "httpx2" },
     { name = "itsdangerous" },
     { name = "mcp" },
     { name = "mistune" },
@@ -3731,7 +3732,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -3752,6 +3752,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.3.0" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "google-genai", specifier = ">=2.23.0" },
+    { name = "httpx2", specifier = ">=2.5.0,<3" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "mcp", specifier = ">=2.2.0,<3" },
     { name = "mistune", specifier = ">=3.3.4" },
@@ -3771,7 +3772,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx2", specifier = ">=2.5.0,<3" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-asyncio" },

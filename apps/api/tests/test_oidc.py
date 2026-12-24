@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx2
 import pytest
+from authlib.integrations.starlette_client import OAuthError
 
 from sibyl import config as config_module
 from sibyl.api.routes import auth as auth_routes
@@ -178,3 +180,66 @@ async def test_oidc_callback_sets_access_cookie_without_refresh_cookie(
         for header in headers
     )
     assert not any(header.startswith(f"{auth_routes.REFRESH_TOKEN_COOKIE}=") for header in headers)
+
+
+def _provider_answers(monkeypatch: pytest.MonkeyPatch, **answer: object) -> None:
+    client = SimpleNamespace(
+        authorize_access_token=AsyncMock(**answer), authorize_redirect=AsyncMock(**answer)
+    )
+    monkeypatch.setattr(oidc, "get_oauth_client", lambda _provider: client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ({"return_value": {"userinfo": {"sub": "subject"}}}, "oidc_missing_role"),
+        # The sign-in was left open too long, or finished twice.
+        ({"side_effect": OAuthError("mismatching_state")}, "authentication_failed"),
+        ({"side_effect": httpx2.ConnectError("refused")}, "authentication_failed"),
+    ],
+    ids=["no_role", "stale", "provider_down"],
+)
+async def test_a_refused_provider_sign_in_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, object], code: str
+) -> None:
+    _install_provider(monkeypatch)
+    _provider_answers(monkeypatch, **answer)
+    provision = AsyncMock()
+    monkeypatch.setattr(auth_routes, "provision_oidc_user", provision)
+    monkeypatch.setattr(config_module.settings, "frontend_url", "https://sibyl.example.com/")
+
+    response = await auth_routes.oidc_callback(
+        request=FakeRequest(query_params={"code": "auth-code"}), provider_name="entra"
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"] == f"https://sibyl.example.com/login?error={code}"
+    assert _set_cookie_headers(response) == []
+    provision.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_the_provider_refuses_keeps_its_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+
+    response = await auth_routes.oidc_callback(
+        request=FakeRequest(query_params={"error": "access_denied"}), provider_name="entra"
+    )
+
+    assert response.headers["location"].endswith("/login?error=access_denied")
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_the_provider_does_not_answer_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+    _provider_answers(monkeypatch, side_effect=httpx2.ConnectError("refused"))
+
+    response = await auth_routes.oidc_login(request=FakeRequest(), provider_name="entra")
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=authentication_failed")

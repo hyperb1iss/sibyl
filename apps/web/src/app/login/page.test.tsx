@@ -236,6 +236,13 @@ describe('LoginPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
   });
 
+  it('tells someone the company provider let through what they still need', () => {
+    searchParams = new URLSearchParams({ error: 'oidc_missing_role' });
+    render(<LoginPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Ask whoever runs this server');
+  });
+
   it('sends people to a page on this site only', () => {
     searchParams = new URLSearchParams({ next: '//evil.example' });
     const { container } = render(<LoginPage />);

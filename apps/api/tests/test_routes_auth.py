@@ -14,6 +14,7 @@ from surrealdb.errors import SurrealError
 
 from sibyl.api.errors import http_exception_payload
 from sibyl.api.routes import auth as auth_routes
+from sibyl.auth.oauth_state import issue_state
 from sibyl_core.auth import AuthContext, AuthOrganization, AuthUser, OrganizationRole, PrincipalKind
 
 
@@ -143,6 +144,29 @@ async def test_github_callback_uses_runtime_helper(monkeypatch: pytest.MonkeyPat
     assert response.status_code == 302
     assert response.headers["location"].endswith("/studio")
     login.assert_awaited_once_with(identity=identity, request=request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [{"error": "access_denied", "state": "issued-state"}, {"code": "oauth-code", "state": "old"}],
+    ids=["cancelled", "stale"],
+)
+async def test_a_refused_github_sign_in_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, str]
+) -> None:
+    secret = "test-jwt-secret-key-for-api-tests"
+    monkeypatch.setattr(auth_routes, "_require_jwt_secret", lambda: secret)
+    cookie, issued = issue_state(secret=secret)
+    if answer["state"] == "issued-state":
+        answer = {**answer, "state": issued.state}
+
+    response = await auth_routes.github_callback(
+        request=FakeRequest(query_params=answer, cookies={auth_routes.OAUTH_STATE_COOKIE: cookie})
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=authentication_failed")
 
 
 @pytest.mark.asyncio

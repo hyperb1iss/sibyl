@@ -28,6 +28,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   break_glass_reason_required: 'Enter an incident reason for break-glass access.',
   break_glass_reason_too_long: 'Break-glass access reason must be 512 characters or fewer.',
   signup_disabled: 'Account creation requires an invitation.',
+  oidc_missing_role: 'Your account has no role in Sibyl yet. Ask whoever runs this server for one.',
 };
 
 /**

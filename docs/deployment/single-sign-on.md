@@ -211,7 +211,8 @@ four hours. Create and test the account before you need it.
 
 ## When Sign-In Fails
 
-A refused sign-in shows an `error` code in the browser:
+A refused sign-in returns to the login page, with the code after `error=` in the address bar. The
+API's log has the reason, as `provider_sign_in_refused`.
 
 | Code                            | Meaning                                                    | Fix                                                                              |
 | ------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -225,8 +226,10 @@ A refused sign-in shows an `error` code in the browser:
 - **The provider says the redirect URI does not match:** it must be
   `<publicUrl>/api/auth/oidc/<name>/callback`, character by character. `redirect_uri_base` replaces
   the first part when the server has another address.
-- **The login page shows "Something went wrong. Please try again.":** the provider sent the person
-  back with an error. The address bar shows it after `error=`.
+- **The code is `authentication_failed`:** the sign-in was left open too long, or the server could
+  not reach the provider. The log says which.
+- **The code is not in this table:** the provider sent it. Look it up in the provider's
+  documentation.
 - **"Local sign-in is disabled for this instance.":** password sign-in is off, as it should be. Use
   the provider's button.
 
