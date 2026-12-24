@@ -7,11 +7,14 @@ from uuid import UUID
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
+from sibyl.api import access_log
 from sibyl.api.app import create_api_app
 from sibyl.api.routes.entity_mutations import create_entity
 from sibyl.api.schemas import EntityCreate
 from sibyl_core.models.entities import EntityType
+from sibyl_core.observability import TelemetryRegistry
 
 
 def test_http_exception_envelope_redacts_cross_tenant_ids() -> None:
@@ -92,6 +95,31 @@ def test_http_exception_envelope_keeps_the_exception_headers() -> None:
     assert response.status_code == 416
     assert response.headers["Content-Range"] == "bytes */3006"
     assert response.json()["message"] == "Requested range is not satisfiable"
+
+
+def test_an_unhandled_exception_is_logged_and_counted_as_a_500(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_api_app()
+    registry = TelemetryRegistry()
+    monkeypatch.setattr(access_log, "telemetry_registry", lambda: registry)
+
+    @app.get("/_test/boom/{item}")
+    async def boom(item: str) -> None:
+        raise RuntimeError(item)
+
+    with capture_logs() as logs:
+        response = TestClient(app, raise_server_exceptions=False).get("/_test/boom/7")
+
+    assert response.status_code == 500
+    (line,) = [entry for entry in logs if entry["event"] == "request"]
+    assert (line["path"], line["status"]) == ("/_test/boom/7", 500)
+    (counted,) = [
+        metric["labels"]
+        for metric in registry.snapshot()["metrics"]
+        if metric["name"] == "sibyl_api_requests_total"
+    ]
+    assert (counted["route"], counted["status"]) == ("/_test/boom/{item}", "500")
 
 
 def test_unhandled_exception_envelope_hides_raw_details() -> None:

@@ -86,18 +86,22 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
         request_id = get_request_id(request)
         request.state.request_id = request_id
-        response = await call_next(request)
-        duration_ms = (time.perf_counter() - start) * 1000
-        response.headers[REQUEST_ID_HEADER] = request_id
-
-        record_request(
-            request,
-            route=_route_label(request),
-            status_code=response.status_code,
-            duration_ms=duration_ms,
-            request_id=request_id,
-        )
-        return response
+        # An exception nobody handled passes through here on its way to the
+        # handler that answers 500, so there is no response to read it from.
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers[REQUEST_ID_HEADER] = request_id
+            return response
+        finally:
+            record_request(
+                request,
+                route=_route_label(request),
+                status_code=status_code,
+                duration_ms=(time.perf_counter() - start) * 1000,
+                request_id=request_id,
+            )
 
 
 class VersionHeaderMiddleware(BaseHTTPMiddleware):
