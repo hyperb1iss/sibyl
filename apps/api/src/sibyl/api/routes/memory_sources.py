@@ -140,7 +140,7 @@ async def inspect_memory_source(
         project_id=response.project_id,
         source_surface="memory_inspect",
         source_ids=[memory.id, memory.source_id],
-        derived_ids=response.derived_ids,
+        derived_ids=[],
         policy_allowed=policy_decision.allowed,
         policy_reason=policy_decision.reason,
         details={
@@ -267,7 +267,7 @@ async def blame_memory_source(
         project_id=source.project_id,
         source_surface="memory_blame",
         source_ids=[memory.id, memory.source_id],
-        derived_ids=source.derived_ids,
+        derived_ids=[],
         policy_allowed=True,
         policy_reason=policy_decision.reason,
         details={
