@@ -49,6 +49,9 @@ async def invitations(
         "CREATE users CONTENT $bob;",
         bob={"uuid": str(BOB), "email": "bob@example.test", "name": "bob"},
     )
+    # Like everyone, they own a personal organization, which counts for nothing elsewhere.
+    for person in (USER, BOB):
+        await _member(auth, uuid4(), person, "owner", "me")
     return auth
 
 
