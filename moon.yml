@@ -899,8 +899,7 @@ tasks:
       - VERSION
       - apps/api/pyproject.toml
       - apps/cli/pyproject.toml
-      - .github/workflows/release.yml
-      - .github/workflows/publish.yml
+      - packages/python/sibyl-core/pyproject.toml
       # The release cites Nightly Regression runs and mirrors CI's E2E job,
       # and these tests read both workflows.
       - .github/workflows/nightly-regression.yml
