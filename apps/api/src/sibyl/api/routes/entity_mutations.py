@@ -1,6 +1,6 @@
 """Canonical mutations ownership for entity routes."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -79,7 +79,6 @@ from sibyl_core.projection import (
 from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
-from sibyl_core.tasks.notes import readdress_task_notes, settle_task_notes
 from sibyl_core.tools.add import stored_description
 
 log = structlog.get_logger()
@@ -655,10 +654,6 @@ def _patchable_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in patch.items() if key not in fixed}
 
 
-def _named_project(patch: Mapping[str, Any]) -> str | None:
-    return str(patch["project_id"] or "") or None
-
-
 async def _authorize_move(
     content_session: Any, ctx: AuthContext, existing: Any, metadata: dict[str, Any]
 ) -> dict[str, Any]:
@@ -671,7 +666,7 @@ async def _authorize_move(
     """
     if "project_id" not in metadata:
         return {}
-    destination = _named_project(metadata)
+    destination = str(metadata["project_id"] or "") or None
     if destination == row_project(existing):
         return {}
     await verify_entity_project_access(
@@ -690,49 +685,6 @@ async def _authorize_move(
             surface="entities_move",
         )
     return moved
-
-
-async def _settle_task_notes(
-    runtime: Any, task: Any, patch: dict[str, Any] | None, *, group_id: str
-) -> None:
-    """Mark which notes go along with a task that this patch is about to move."""
-    if task.entity_type != EntityType.TASK or "project_id" not in (patch or {}):
-        return
-    destination = _named_project(patch)
-    if destination != row_project(task):
-        await settle_task_notes(
-            task,
-            destination,
-            entity_manager=runtime.entity_manager,
-            relationship_manager=runtime.relationship_manager,
-            group_id=group_id,
-        )
-
-
-async def _move_task_notes(
-    runtime: Any, task: Any, patch: dict[str, Any] | None, *, group_id: str
-) -> None:
-    """Take a task's notes along to the project it is in now.
-
-    Naming the project again is enough to run this, so the change that failed
-    here can be sent again as it was.
-    """
-    if task.entity_type != EntityType.TASK or "project_id" not in (patch or {}):
-        return
-    failed = await readdress_task_notes(
-        task,
-        entity_manager=runtime.entity_manager,
-        relationship_manager=runtime.relationship_manager,
-        group_id=group_id,
-    )
-    if failed:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"The task moved, but {len(failed)} of its notes stayed behind, where people in "
-                "its old project may still read them. Send the same change again to move them."
-            ),
-        )
 
 
 def _patched_metadata(
@@ -773,6 +725,18 @@ def _patched_metadata(
             )
         )
     return merged
+
+
+def _changed_keys(existing: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+    """The part of a row's new metadata that an edit has to write.
+
+    A key sent back as it was read would undo a change made since, such as
+    a note's move with its task.
+    """
+    stored = existing.metadata or {}
+    return {
+        key: value for key, value in metadata.items() if key not in stored or stored[key] != value
+    }
 
 
 @router.patch(
@@ -859,10 +823,11 @@ async def update_entity(
                     ),
                 )
 
+            if "metadata" in update_data:
+                update_data["metadata"] = _changed_keys(existing, update_data["metadata"])
+
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
-
-            await _settle_task_notes(runtime, existing, update.metadata, group_id=group_id)
 
             # Perform update
             updated = await runtime.entity_manager.update(entity_id, update_data)
@@ -916,8 +881,6 @@ async def update_entity(
                     relationship_manager=runtime.relationship_manager,
                     group_id=group_id,
                 )
-
-            await _move_task_notes(runtime, updated, update.metadata, group_id=group_id)
 
             response = EntityResponse(
                 id=updated.id,

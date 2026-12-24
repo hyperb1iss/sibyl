@@ -10,15 +10,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
+from sibyl_core.backends.surreal.in_clumps import IN_CLUMP
+from sibyl_core.errors import RevisionConflictError
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import AuthorType, Note, Task
-from sibyl_core.projection.passages import PASSAGE_MIN_SOURCE_CHARS
+from sibyl_core.services import graph_entities
 from sibyl_core.services.graph import EntityManager, RelationshipManager
-from sibyl_core.tasks.notes import (
-    readdress_task_notes,
-    settle_task_notes,
-    shared_task_note_contents,
-    write_task_note,
-)
+from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
+from sibyl_core.tasks.notes import shared_task_note_contents, write_task_note
 from tests.test_embedding_sweep import CountingProvider
 from tests.test_embedding_sweep import runtime as runtime
 
@@ -113,7 +112,7 @@ async def test_a_vector_queued_before_a_move_brings_no_reader_back(store: Simple
     queued = await store.entity_manager.update("note_1", {"content": "legal has agreed"})
     assert queued.embedding is None
 
-    assert not await readdress_task_notes(_task({"project_id": "b"}), **vars(store))
+    await store.entity_manager.update("task_1", {"metadata": {"project_id": "b"}})
     assert await store.entity_manager.backfill_embeddings_if_current([queued]) == ["note_1"]
 
     note = await store.entity_manager.get("note_1")
@@ -121,27 +120,7 @@ async def test_a_vector_queued_before_a_move_brings_no_reader_back(store: Simple
     assert note.metadata["project_id"] == "b"
 
 
-class _Notes:
-    """The notes on one task, where a chosen write can fail once."""
-
-    def __init__(self, notes: dict[str, dict[str, Any]], *, content: str = "short") -> None:
-        self.rows = {name: dict(metadata) for name, metadata in notes.items()}
-        self.content = content
-        self.fails_on: int | None = None
-        self.writes: list[str] = []
-
-    async def get_notes_for_task(self, _task_id: str) -> list[Note]:
-        return [
-            Note(id=name, name=name, task_id="task_1", content=self.content, metadata=metadata)
-            for name, metadata in self.rows.items()
-        ]
-
-    async def update(self, note_id: str, patch: dict[str, Any]) -> None:
-        self.writes.append(note_id)
-        if len(self.writes) == self.fails_on:
-            raise ConnectionError("graph unavailable")
-        merged = self.rows[note_id] | patch["metadata"]
-        self.rows[note_id] = {key: value for key, value in merged.items() if value is not None}
+_AUDIENCE = ("project_id", "memory_scope", "scope_key", "principal_id")
 
 
 def _task(metadata: dict[str, Any]) -> Task:
@@ -153,22 +132,6 @@ def _task(metadata: dict[str, Any]) -> Task:
     )
 
 
-async def _move(notes: _Notes, before: dict[str, Any], after: dict[str, Any]) -> None:
-    """Move the task as the route does, sending the change again when it fails."""
-    managers = {"entity_manager": notes, "relationship_manager": AsyncMock(), "group_id": "org"}
-    here = before
-    for _ in range(2):
-        if here != after:
-            try:
-                await settle_task_notes(_task(here), after.get("project_id"), **managers)
-            except ConnectionError:
-                continue
-            here = after
-        if not await readdress_task_notes(_task(here), **managers):
-            return
-    raise AssertionError("the second attempt should have finished the move")
-
-
 _ADAS = {"memory_scope": "private", "principal_id": "ada"}
 _TEAMS = {"memory_scope": "team", "scope_key": "platform", "principal_id": "ada"}
 
@@ -178,83 +141,152 @@ def _for(project: str, **more: Any) -> dict[str, Any]:
 
 
 _NOTES_OF_A_PROJECT_TASK = {
-    # name: (before, after)
+    # name: (before, after), where one that stays has the same readers and project.
     "ordinary": ({"project_id": "a"}, {"project_id": "b"}),
     "ordinary, with its writer": (
         {"project_id": "a", "principal_id": "ada"},
         {"project_id": "b", "principal_id": "ada"},
     ),
-    "older than any audience": ({}, {"project_id": "b"}),
-    "scoped to the task's project": (_for("a", principal_id="ada"), _for("b", principal_id="ada")),
-    "scoped, without a project": (
-        {"memory_scope": "project", "scope_key": "a"},
-        _for("b"),
-    ),
-    "scoped to the project it left": (_for("a") | {"project_id": "b"}, _for("b")),
-    "private": ({"project_id": "a", **_ADAS}, {"project_id": "b", **_ADAS}),
-    "for a team": ({"project_id": "a", **_TEAMS}, {"project_id": "b", **_TEAMS}),
-    "a third project's": ({"project_id": "c"}, _for("c") | {"project_id": "b"}),
-    "scoped to a third project": (_for("c"), _for("c") | {"project_id": "b"}),
-    "naming nobody": (
-        {"project_id": "a", "memory_scope": "project"},
-        {"project_id": "b", "memory_scope": "project"},
-    ),
+    "scoped to the project": (_for("a", principal_id="ada"), _for("b", principal_id="ada")),
+    "scoped, without a project": ({"memory_scope": "project", "scope_key": "a"}, _for("b")),
+    "older than any audience": ({}, {}),
+    "private": ({"project_id": "a", **_ADAS}, {"project_id": "a", **_ADAS}),
+    "for a team": ({"project_id": "a", **_TEAMS}, {"project_id": "a", **_TEAMS}),
+    "a third project's": ({"project_id": "c"}, {"project_id": "c"}),
+    "scoped to a third project": (_for("c"), _for("c")),
 }
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("fails_on", range(14))
-async def test_a_move_keeps_each_notes_readers_or_takes_it_along(fails_on: int) -> None:
-    notes = _Notes({name: before for name, (before, _) in _NOTES_OF_A_PROJECT_TASK.items()})
-    notes.fails_on = fails_on
-
-    await _move(notes, {"project_id": "a"}, {"project_id": "b"})
-
-    assert notes.rows == {name: after for name, (_, after) in _NOTES_OF_A_PROJECT_TASK.items()}
-    written = len(notes.writes)
-    await _move(notes, {"project_id": "b"}, {"project_id": "b"})
-    assert len(notes.writes) == written
-
-
-@pytest.mark.asyncio
-async def test_the_notes_of_a_task_with_its_own_readers_move_with_it() -> None:
-    private = _Notes({"hers": {"project_id": "a", **_ADAS}, "ordinary": {"project_id": "a"}})
-    await _move(private, {"project_id": "a", **_ADAS}, {"project_id": "b", **_ADAS})
-    assert private.rows == {name: {"project_id": "b", **_ADAS} for name in ("hers", "ordinary")}
-
-    scoped = _Notes({"on the task": _for("a"), "hers": {"project_id": "a", **_ADAS}})
-    await _move(scoped, _for("a"), _for("b"))
-    assert scoped.rows == {"on the task": _for("b"), "hers": {"project_id": "b", **_ADAS}}
-
-
-@pytest.mark.asyncio
-async def test_a_task_that_leaves_every_project_opens_only_its_own_notes() -> None:
-    notes = _Notes({"ordinary": {"project_id": "a"}, "scoped": _for("a"), "theirs": _for("c")})
-
-    await _move(notes, {"project_id": "a"}, {})
-
-    assert notes.rows == {
-        "ordinary": {},
-        "scoped": {"memory_scope": "project", "scope_key": "a"},
-        "theirs": {"memory_scope": "project", "scope_key": "c"},
-    }
-
-
-@pytest.mark.asyncio
-async def test_a_note_stays_unfinished_until_its_passages_have_moved(
-    monkeypatch: pytest.MonkeyPatch,
+async def _task_with(
+    store: SimpleNamespace,
+    notes: dict[str, dict[str, Any]],
+    *,
+    project: str | None = "a",
+    passages: int = 2,
 ) -> None:
-    restamp = AsyncMock(side_effect=[ConnectionError("graph unavailable"), 1])
-    monkeypatch.setattr("sibyl_core.tasks.notes.restamp_entity_passages", restamp)
-    notes = _Notes({"long": {"project_id": "a"}}, content="x" * (PASSAGE_MIN_SOURCE_CHARS + 1))
+    """Store a task and its notes, each with the passages cut from it."""
 
-    await _move(notes, {"project_id": "a"}, {"project_id": "b"})
+    def row(name: str, kind: EntityType, **metadata: Any) -> Entity:
+        return Entity(id=name, entity_type=kind, name=name, content=name, metadata=metadata)
 
-    assert [call.kwargs["source"].metadata["project_id"] for call in restamp.await_args_list] == [
-        "b",
-        "b",
+    task = row("task_1", EntityType.TASK, **({"project_id": project} if project else {}))
+    rows = [row(name, EntityType.NOTE, task_id="task_1", **notes[name]) for name in notes]
+    cut = [
+        row(
+            f"{name}, passage {index}",
+            EntityType.PASSAGE,
+            parent_entity_id=name,
+            source_entity_type="note",
+            **notes[name],
+        )
+        for name in notes
+        for index in range(passages)
     ]
-    assert notes.rows == {"long": {"project_id": "b"}}
+    await store.entity_manager.create_direct_bulk([task, *rows, *cut])
+
+
+async def _audiences(store: SimpleNamespace, kind: EntityType) -> dict[str, dict[str, Any]]:
+    """What the rows of a type say of their readers, where column and attribute agree."""
+    found = {}
+    for row in await store.entity_manager._client.execute_query(
+        "SELECT uuid, project_id, memory_scope, attributes FROM entity WHERE entity_type = $kind;",
+        kind=kind.value,
+    ):
+        stamps = {key: row["attributes"].get(key) for key in _AUDIENCE}
+        assert (stamps["project_id"], stamps["memory_scope"]) == (
+            row.get("project_id"),
+            row.get("memory_scope"),
+        )
+        found[row["uuid"]] = {key: value for key, value in stamps.items() if value}
+    return found
+
+
+async def _everything(store: SimpleNamespace) -> list[dict[str, dict[str, Any]]]:
+    return [
+        await _audiences(store, kind)
+        for kind in (EntityType.TASK, EntityType.NOTE, EntityType.PASSAGE)
+    ]
+
+
+async def _move(store: SimpleNamespace, project: str | None, **more: Any) -> None:
+    await store.entity_manager.update("task_1", {"metadata": {"project_id": project}}, **more)
+
+
+async def test_only_what_the_old_projects_people_read_moves_with_a_task(
+    store: SimpleNamespace,
+) -> None:
+    await _task_with(store, {name: old for name, (old, _) in _NOTES_OF_A_PROJECT_TASK.items()})
+    before = await _everything(store)
+
+    await _move(store, "b")
+
+    after = {name: new for name, (_, new) in _NOTES_OF_A_PROJECT_TASK.items()}
+    assert await _everything(store) == [
+        {"task_1": {"project_id": "b"}},
+        after,
+        {f"{name}, passage {index}": after[name] for name in after for index in range(2)},
+    ]
+
+    await _move(store, "a")
+    before[1]["scoped, without a project"] = _for("a")
+    before[2] |= {f"scoped, without a project, passage {index}": _for("a") for index in range(2)}
+    assert await _everything(store) == before
+
+
+async def test_a_task_that_leaves_every_project_takes_the_notes_without_a_scope(
+    store: SimpleNamespace,
+) -> None:
+    notes = {"ordinary": {"project_id": "a"}, "scoped": _for("a"), "hers": _ADAS}
+    await _task_with(store, notes)
+
+    await _move(store, None)
+    [_, moved, passages] = await _everything(store)
+    assert moved == {**notes, "ordinary": {}}
+    assert passages["ordinary, passage 0"] == {}
+
+    await _move(store, "b")
+    [_, moved, passages] = await _everything(store)
+    assert moved == {**notes, "ordinary": {"project_id": "b"}}
+    assert passages["ordinary, passage 0"] == {"project_id": "b"}
+
+
+@pytest.mark.parametrize("statement", range(NOTES_GO_ALONG.count(";\n")))
+async def test_a_move_that_fails_anywhere_moves_nothing(
+    store: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, statement: int
+) -> None:
+    await _task_with(store, {"ordinary": {"project_id": "a"}, "scoped": _for("a")})
+    before = await _everything(store)
+    statements = NOTES_GO_ALONG.split(";\n")
+    statements.insert(statement + 1, "THROW 'the store went away'")
+    with monkeypatch.context() as broken:
+        broken.setattr(graph_entities, "NOTES_GO_ALONG", ";\n".join(statements))
+        with pytest.raises(Exception, match="failed transaction"):
+            await _move(store, "b")
+
+    assert await _everything(store) == before
+
+
+async def test_a_move_from_an_old_revision_moves_nothing(store: SimpleNamespace) -> None:
+    await _task_with(store, {"ordinary": {"project_id": "a"}})
+    seen = await store.entity_manager.get("task_1")
+    await store.entity_manager.update("task_1", {"name": "Rotate every key"})
+    before = await _everything(store)
+
+    with pytest.raises(RevisionConflictError):
+        await _move(store, "b", expected_revision=seen.revision)
+
+    assert await _everything(store) == before
+
+
+async def test_a_task_takes_every_note_however_many(store: SimpleNamespace) -> None:
+    # More notes than the lookups by index cover.
+    notes = {f"note {index}": {"project_id": "a"} for index in range(IN_CLUMP * 5)}
+    await _task_with(store, notes, passages=1)
+
+    await _move(store, "b")
+
+    [_, moved, passages] = await _everything(store)
+    assert [*moved.values(), *passages.values()] == [{"project_id": "b"}] * len(notes) * 2
 
 
 @pytest.mark.asyncio

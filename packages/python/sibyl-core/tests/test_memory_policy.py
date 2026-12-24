@@ -713,13 +713,6 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "write identity: requires the prepared candidate scope to equal its authorized source; "
         "does not decide read visibility"
     ),
-    "tasks/notes.py::_audience_after_move": (
-        "write stamp: works out the scope a note keeps or takes over when its task moves"
-    ),
-    "tasks/notes.py::_reading_project": (
-        "write stamp: finds which project a note belongs to when its task moves; "
-        "does not decide who may see the note"
-    ),
     "tools/add.py::add": "write guard: refuses a scope it was not authorized to keep",
     "tools/admin.py::_normalized_backup_metadata": "write stamp for a restored row",
     "tools/reflect.py::_persist_reflection_source_review": "passes an authorized scope to a write",

@@ -2431,7 +2431,7 @@ async def test_update_entity_keeps_owner_metadata_out_of_the_caller_merge() -> N
             content_session=None,
         )
 
-    merged = runtime.entity_manager.update.await_args.args[1]["metadata"]
+    merged = existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
     assert merged["principal_id"] == owner
     assert merged["memory_scope"] == "private"
     assert "scope_key" not in merged
@@ -2486,7 +2486,7 @@ async def _patch_task(existing: SimpleNamespace, metadata: dict[str, object]) ->
             ctx=_ctx_for_completion,
             content_session=None,
         )
-    return runtime.entity_manager.update.await_args.args[1]["metadata"]
+    return existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
 
 
 @pytest.mark.asyncio
@@ -2829,7 +2829,7 @@ async def test_update_entity_nulls_a_withdrawn_plan_because_merge_cannot_delete(
     written = runtime.entity_manager.update.await_args.args[1]["metadata"]
     assert "agent_spans" in written
     assert written["agent_spans"] is None
-    assert written["memory_scope"] == "private"
+    assert "memory_scope" not in written
     # The re-cut has to happen on the request path: the only other caller of the
     # reprojection is an arq job nothing enqueues.
     reproject.assert_awaited_once()
@@ -2913,7 +2913,7 @@ async def test_update_entity_withdraws_a_receipt_about_a_body_that_is_gone() -> 
     assert written["probe_rehearsal"] is None
     assert written["probe_last_replay"] is None
     # The questions still stand; only the verdict about the old body is dropped.
-    assert written["memory_probes"] == ["why did it break"]
+    assert "memory_probes" not in written
 
 
 @pytest.mark.asyncio
@@ -3091,7 +3091,7 @@ async def test_update_entity_keeps_an_atomic_claim_across_a_content_edit() -> No
         )
 
     written = runtime.entity_manager.update.await_args.args[1]["metadata"]
-    assert written["agent_atomic"] is True
+    assert "agent_atomic" not in written
 
 
 @pytest.mark.asyncio
@@ -3224,7 +3224,7 @@ async def _move(
             ctx=ctx,
             content_session=None,
         )
-    return runtime.entity_manager.update.await_args.args[1]["metadata"]
+    return existing.metadata | runtime.entity_manager.update.await_args.args[1]["metadata"]
 
 
 @pytest.mark.asyncio
@@ -3397,54 +3397,6 @@ async def test_an_edit_can_neither_put_a_note_on_a_task_nor_move_it_from_one() -
     merged = await _move(existing, "project_ours", also={"task_id": "task_theirs"})
     assert merged["project_id"] == "project_ours"
     assert "task_id" not in merged
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("destination", ["project_ours", "project_mine"])
-async def test_a_task_takes_its_notes_to_the_project_a_patch_names(destination: str) -> None:
-    existing = _project_memory_entity(EntityType.TASK)
-    settle, readdress = AsyncMock(), AsyncMock(return_value=[])
-    with (
-        patch("sibyl.api.routes.entity_mutations.settle_task_notes", settle),
-        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
-    ):
-        await _move(existing, destination)
-
-    assert readdress.await_args.args[0].metadata["project_id"] == destination
-    if destination == "project_mine":
-        settle.assert_not_awaited()
-    else:
-        assert settle.await_args.args == (existing, destination)
-
-
-@pytest.mark.asyncio
-async def test_a_task_stays_where_it_is_until_its_notes_are_ready_to_follow() -> None:
-    settle = AsyncMock(side_effect=ConnectionError("graph unavailable"))
-    readdress = AsyncMock()
-    with (
-        patch("sibyl.api.routes.entity_mutations.settle_task_notes", settle),
-        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
-        pytest.raises(HTTPException) as failure,
-    ):
-        await _move(_project_memory_entity(EntityType.TASK), "project_ours")
-
-    assert failure.value.status_code == 500
-    assert "moved" not in str(failure.value.detail)
-    readdress.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_a_move_that_leaves_notes_behind_is_not_reported_as_done() -> None:
-    readdress = AsyncMock(return_value=["note_1"])
-    with (
-        patch("sibyl.api.routes.entity_mutations.settle_task_notes", AsyncMock()),
-        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
-        pytest.raises(HTTPException) as failure,
-    ):
-        await _move(_project_memory_entity(EntityType.TASK), "project_ours")
-
-    assert failure.value.status_code == 500
-    assert "1 of its notes" in str(failure.value.detail)
 
 
 @pytest.mark.asyncio

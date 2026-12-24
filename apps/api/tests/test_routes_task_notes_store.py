@@ -24,7 +24,7 @@ from sibyl_core.auth import AuthUser
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import AuthorType, Note
 from sibyl_core.projection import PassageRetirement, project_entity_passages
-from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph import EntityManager, get_surreal_graph_runtime
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -87,6 +87,74 @@ async def add_note(world: SimpleNamespace, task_id: str, content: str) -> str:
 async def stored_ids(world: SimpleNamespace) -> set[str]:
     rows = await world.graph.client.execute_query("SELECT uuid FROM entity;")
     return {str(row["uuid"]) for row in rows}
+
+
+async def test_a_task_moves_without_the_notes_that_others_read(world: SimpleNamespace) -> None:
+    """Grace takes a task of theirs to a project that Ada isn't in."""
+    task_id = await create_work_item(world, EntityType.TASK)
+    shared = await add_note(world, task_id, "Quasarwombat was agreed on with everybody.")
+    async with client_for(world, world.ada) as client:
+        answer = await client.post(
+            "/api/entities?sync=true",
+            json={
+                "name": "What Ada thinks",
+                "content": "Quasarwombat is a mistake.",
+                "entity_type": "note",
+                "metadata": {"task_id": task_id, "memory_scope": "private"},
+            },
+        )
+        assert answer.status_code == 201, answer.text
+    hers = answer.json()["id"]
+
+    async def reads(user: str) -> tuple[set[str], set[str], set[str]]:
+        """The notes a user opens by ID, finds, and sees listed."""
+        async with client_for(world, user) as client:
+            opened = [await client.get(f"/api/entities/{note}") for note in (shared, hers)]
+            found = await client.post("/api/search", json={"query": "quasarwombat"})
+            listed = await client.get("/api/entities", params={"entity_type": "note"})
+        return (
+            {answer.json()["id"] for answer in opened if answer.status_code == 200},
+            {row["id"] for row in found.json()["results"]} & {shared, hers},
+            {row["id"] for row in listed.json()["entities"]},
+        )
+
+    assert await reads(world.ada) == ({shared, hers},) * 3
+    assert await reads(world.grace) == ({shared},) * 3
+
+    async with client_for(world, world.grace) as client:
+        moved = await client.patch(
+            f"/api/entities/{task_id}", json={"metadata": {"project_id": world.secret}}
+        )
+        assert moved.status_code == 200, moved.text
+
+    assert await reads(world.ada) == ({hers},) * 3
+    assert await reads(world.grace) == ({shared},) * 3
+
+
+async def test_editing_a_note_leaves_it_where_its_task_went_meanwhile(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = world.graph.entity_manager
+    task_id = await create_work_item(world, EntityType.TASK)
+    note_id = await add_note(world, task_id, "The queue is full.")
+    update = EntityManager.update
+
+    async def moving_first(self: EntityManager, entity_id: str, *args: Any, **more: Any) -> Any:
+        if entity_id == note_id:
+            await update(self, task_id, {"metadata": {"project_id": world.other}})
+        return await update(self, entity_id, *args, **more)
+
+    monkeypatch.setattr(EntityManager, "update", moving_first)
+    async with client_for(world, world.ada) as client:
+        edited = await client.patch(
+            f"/api/entities/{note_id}",
+            json={"content": "The queue was full.", "metadata": {"seen": "twice"}},
+        )
+    assert edited.status_code == 200, edited.text
+
+    note = await manager.get(note_id)
+    assert (note.content, note.metadata["seen"]) == ("The queue was full.", "twice")
+    assert note.metadata["project_id"] == world.other
 
 
 @pytest.mark.parametrize("entity_type", [EntityType.TASK, EntityType.EPIC])
