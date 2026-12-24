@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from sibyl.api.routes import context as context_routes, synthesis as synthesis_routes
+from sibyl.api.routes import (
+    context as context_routes,
+    memory as memory_routes,
+    synthesis as synthesis_routes,
+)
+from sibyl.persistence import content_runtime
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType
@@ -90,6 +95,36 @@ async def test_a_project_that_is_gone_is_not_an_empty_one(
     assert gone.status_code == 404, gone.text
     assert "project_deleted" in gone.text
     assert await _saved_memories(world) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/context/reflect", {"content": NOTES, "persist": True}),
+        ("/api/synthesis/draft", {"goal": "session cookie", "remember": True}),
+        ("/api/memory/raw", {"title": "Cookie", "raw_content": NOTES}),
+        ("/api/net/messages", {"channel": "general", "body": "Cookie is done."}),
+    ],
+)
+async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    body: dict[str, object],
+) -> None:
+    """`sibyl` sends a 5xx again by itself, and parks this answer for a person."""
+    world.app.include_router(memory_routes.router, prefix="/api")
+    monkeypatch.setattr(
+        content_runtime,
+        "complete_api_idempotency_record",
+        AsyncMock(side_effect=ConnectionError("store went away")),
+    )
+    async with client_for(world, world.ada) as client:
+        saved = await client.post(path, json=body, headers={"Idempotency-Key": "key-1"})
+
+    assert saved.status_code == 409, saved.text
+    assert saved.json()["detail"]["error"] == "idempotency_reconciliation_required"
+    assert "look for the first one" in saved.json()["detail"]["message"]
 
 
 async def test_a_refusal_is_not_counted_as_a_server_failure(

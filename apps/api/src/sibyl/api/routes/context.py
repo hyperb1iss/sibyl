@@ -791,7 +791,7 @@ async def reflect_context(
         )
         if request.persist:
             await save_idempotent_response(
-                http_request, response=response, status_code=200, **receipt
+                http_request, response=response, status_code=200, repeatable=False, **receipt
             )
         telemetry_registry().record_memory_operation(
             operation="context_reflect",

@@ -613,6 +613,7 @@ async def post_message(
         response=response,
         status_code=201,
         content_session=None,
+        repeatable=False,
     )
     return response
 

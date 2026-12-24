@@ -103,13 +103,27 @@ async def reserve_idempotency_record(
         ) from exc
 
 
+def _reconcile_first(message: str) -> HTTPException:
+    """A 409 that `sibyl` parks for a person instead of sending the write again."""
+    return HTTPException(
+        status_code=409,
+        detail={"error": "idempotency_reconciliation_required", "message": message},
+    )
+
+
 async def complete_idempotency_record(
     claim: ApiIdempotencyRecord,
     *,
     response_status_code: int,
     response_body: dict[str, object],
     content_session: object,
+    repeatable: bool = True,
 ) -> None:
+    """Store the answer to a finished write under its key.
+
+    ``repeatable`` says that a second run finishes what the first one saved. A
+    write that would save another copy instead must not be sent again unread.
+    """
     completed = replace(
         claim,
         response_status_code=response_status_code,
@@ -153,12 +167,16 @@ async def complete_idempotency_record(
             path=claim.path,
             organization_id=str(claim.organization_id),
         )
+        if not repeatable:
+            raise _reconcile_first(
+                "This was saved, but its receipt was not. A retry saves a second copy, "
+                "so look for the first one before you retry."
+            ) from exc
         raise HTTPException(
             status_code=503,
             detail=(
-                "The change was saved, but its receipt is still pending. A retry with "
-                "this idempotency key runs the request again and may save a second "
-                "copy, so look for the first one before you retry."
+                "The change was saved, but its receipt is still pending. Send the "
+                "request again with the same idempotency key to finish it."
             ),
         ) from exc
 
@@ -363,14 +381,10 @@ async def replay_idempotent_response[ResponseModelT: BaseModel](
         )
     if idempotency_record_pending(record):
         if not replay_interrupted:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "idempotency_reconciliation_required",
-                    "message": "The write may have landed without its receipt. "
-                    "Verify the target record before resuming this operation; "
-                    "do not discard the ledger or retry with a new key.",
-                },
+            raise _reconcile_first(
+                "The write may have landed without its receipt. "
+                "Verify the target record before resuming this operation; "
+                "do not discard the ledger or retry with a new key."
             )
         # Every caller executes under serialize_idempotent_request's lock, so a
         # live executor cannot hold this key: it would still own the lock this
@@ -405,6 +419,7 @@ async def save_idempotent_response(
     response: BaseModel,
     status_code: int,
     content_session: object,
+    repeatable: bool = True,
 ) -> None:
     key = idempotency_key(request)
     if key is None:
@@ -426,4 +441,5 @@ async def save_idempotent_response(
         response_status_code=status_code,
         response_body=response.model_dump(mode="json"),
         content_session=content_session,
+        repeatable=repeatable,
     )

@@ -406,6 +406,42 @@ async def test_buffered_reflection_does_not_block_a_new_task(
     assert remaining[0]["status"] == "attention"
 
 
+@pytest.mark.parametrize(("status_code", "sent"), [(409, 1), (503, 2)])
+@pytest.mark.asyncio
+async def test_a_write_the_server_saved_without_its_receipt_is_not_sent_again(
+    status_code: int,
+    sent: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second run would save a copy. A 503 with the same words is sent again."""
+    monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(client_transport_module, "AUTO_REPLAY_GRACE_SECONDS", 0.0)
+    reflections: list[str] = []
+
+    def saves_without_receipt(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/context/reflect":
+            return httpx.Response(200, json={"status": "healthy"})
+        reflections.append(request.headers["Idempotency-Key"])
+        return httpx.Response(
+            status_code,
+            json={
+                "error": "idempotency_reconciliation_required",
+                "message": "This was saved, but its receipt was not.",
+            },
+        )
+
+    client = _client_with_transport(httpx.MockTransport(saves_without_receipt))
+    with pytest.raises(SibylClientError, match="its receipt was not"):
+        await client.post("/context/reflect", json={"content": "Keep this", "persist": True})
+    await client.get("/health")
+    await client.close()
+
+    assert len(reflections) == sent
+    (waiting,) = pending_writes.list_pending_writes()
+    assert (waiting["status"] == "attention") is (status_code == 409)
+
+
 @pytest.mark.asyncio
 async def test_automatic_replay_does_not_pass_an_older_write_in_cooldown(
     tmp_path: Path,

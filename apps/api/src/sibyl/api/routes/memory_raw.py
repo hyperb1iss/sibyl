@@ -261,6 +261,7 @@ async def remember_raw(
             response=response,
             status_code=200,
             content_session=None,
+            repeatable=False,
         )
         telemetry_registry().record_memory_operation(
             operation="remember_raw",

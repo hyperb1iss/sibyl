@@ -273,7 +273,7 @@ async def draft_synthesis_route(
         response = SynthesisDraftResponse.model_validate(payload)
         if request.remember:
             await save_idempotent_response(
-                http_request, response=response, status_code=200, **receipt
+                http_request, response=response, status_code=200, repeatable=False, **receipt
             )
         return response
     except (ProjectAccessDeniedError, ProjectAuthorizationError):

@@ -230,19 +230,22 @@ without writing twice: the same key returns the first response again. These writ
 The server keeps keys apart by organization, caller, method, and path. Three answers, all 409, tell
 you more:
 
-| `error`                               | Meaning                                                                                                                             |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `idempotency_in_progress`             | The first request is still running                                                                                                  |
-| `conflict`                            | The key was already used with a different body                                                                                      |
-| `idempotency_reconciliation_required` | The first request was cut off, and you sent `?replay_interrupted=false`. Look for the entry before you retry, and keep the same key |
+| `error`                               | Meaning                                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `idempotency_in_progress`             | The first request is still running                                                         |
+| `conflict`                            | The key was already used with a different body                                             |
+| `idempotency_reconciliation_required` | The write may already be saved. Look for the entry before you retry, and keep the same key |
 
-Without `replay_interrupted=false`, a retry after a request that was cut off runs the write again.
-So does a retry after a `5xx` answer. A `5xx` does not say whether the write was saved, so keep your
-copy and send it again with the same key.
+A retry after a request that was cut off runs the write again, unless you send
+`?replay_interrupted=false`. Then it gets `idempotency_reconciliation_required`. A retry after a
+`5xx` answer runs again too. A `5xx` does not say whether the write was saved, so keep your copy and
+send it again with the same key.
 
 What the second run finds depends on the write. For entities, tasks, and task notes, it finishes
 what the first run saved. A raw memory, a reflection, a synthesis, or a sibylnet message can be
-saved twice, so look for the first copy before you retry one of those.
+saved twice, so look for the first copy before you retry one of those. When the server knows that it
+saved one of these four but could not store the answer, it returns
+`idempotency_reconciliation_required` at once, and `sibyl` does not send the write again by itself.
 
 ## Limits
 
