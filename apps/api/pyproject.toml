@@ -36,7 +36,7 @@ dependencies = [
     "sibyl-core[bedrock,embeddings,graph,llm,s3]==1.7.0",
     # Core Framework
     "fastapi>=0.168.3",
-    "mcp>=2.2.0,<3",
+    "mcp>=2.4.0,<3",
     "starlette>=1.4.1",
     "uvicorn[standard]>=0.54.0",
     # Settings (NoDecode needs 2.7)

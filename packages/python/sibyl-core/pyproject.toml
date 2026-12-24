@@ -98,7 +98,7 @@ dev = [
     "surrealdb>=2.0.0,<3.0",
     "pydantic-ai-slim[anthropic,google,openai]>=2.68.0,<2.69",
     "ty>=0.0.91",
-    "cbor2>=6.1.5,<7",
+    "cbor2>=6.3.0,<7",
     "boto3>=1.35.2,<2",
 ]
 
