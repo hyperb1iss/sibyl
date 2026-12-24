@@ -214,10 +214,27 @@ def _parse_error_payload(data: object) -> ErrorPayload:
                 details=cast("dict[str, object]", details) if isinstance(details, dict) else None,
             )
 
+        if isinstance(dependencies := payload.get("dependencies"), list):
+            return _not_ready_payload(cast("list[object]", dependencies))
+
         if detail is not None:
             return ErrorPayload(message=_format_error_detail(detail))
 
     return ErrorPayload(message=_format_error_detail(data))
+
+
+def _not_ready_payload(dependencies: list[object]) -> ErrorPayload:
+    """Name what a readiness check found missing."""
+    failing = [
+        f"{dependency.get('name')}: {dependency.get('detail') or 'not ready'}"
+        for dependency in dependencies
+        if isinstance(dependency, dict) and not dependency.get("ready")
+    ]
+    return ErrorPayload(
+        message="; ".join(failing) or "The server is not ready",
+        error="not_ready",
+        details={"dependencies": dependencies},
+    )
 
 
 def _format_error_detail(detail: object) -> str:
@@ -329,6 +346,21 @@ def _requires_initialized_context(method: str, path: str) -> bool:
     return not path.startswith("/auth/")
 
 
+# Conflicts that settle nothing. The first two clear by themselves, and the
+# third says the write may have landed without its receipt. Every other 409 is
+# the server's answer to this body, and the same body draws it again.
+_TRANSIENT_CONFLICTS = frozenset({"idempotency_in_progress", "entity_locked"})
+_UNSETTLED_CONFLICTS = _TRANSIENT_CONFLICTS | {"idempotency_reconciliation_required"}
+
+
+def _refused_for_good(exc: SibylClientError) -> bool:
+    """Whether the server settled a write by turning it down and changing nothing."""
+    category = _failure_category(exc)
+    return category == "rejected" or (
+        category == "conflict" and exc.error_code not in _UNSETTLED_CONFLICTS
+    )
+
+
 def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
     status = exc.status_code
     if exc.error_code == "pending_dependency":
@@ -340,7 +372,7 @@ def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
         return "authentication"
     if status == 401 or exc.error_code == "token_refresh_failed":
         return "authentication"
-    if status == 409 and exc.error_code in {"idempotency_in_progress", "entity_locked"}:
+    if status == 409 and exc.error_code in _TRANSIENT_CONFLICTS:
         return "server"
     if status == 409:
         return "conflict"
@@ -374,13 +406,23 @@ def _refresh_failure_status_code(message: str | None) -> int | None:
     return None
 
 
+def _advise_on_queued_write(exc: SibylClientError) -> None:
+    """Point at the login only when the login is what kept a write in the queue.
+
+    Everything else keeps its own words: a server that is down needs no new
+    login, and the write goes out by itself once the server answers.
+    """
+    if _failure_category(exc) == "authentication" and exc.status_code != 503:
+        exc.remediation = PENDING_WRITE_REMEDIATION
+
+
 def _refresh_failure_remediation(
     message: str | None, *, pending_write_id: str | None
 ) -> str | None:
-    if pending_write_id:
-        return PENDING_WRITE_REMEDIATION
     if message and RENEW_OUTSIDE_SANDBOX in message:
         return None
+    if pending_write_id and _refresh_failure_status_code(message) != 503:
+        return PENDING_WRITE_REMEDIATION
     return (
         "Retry once Sibyl is healthy, or run 'sibyl auth login' if the refresh token was revoked."
     )
@@ -729,7 +771,7 @@ class ClientTransportMixin:
             idempotency_key = str(pending["idempotency_key"])
             if identity_failure is not None:
                 self._record_pending_failure(pending_write_id, identity_failure)
-                identity_failure.remediation = PENDING_WRITE_REMEDIATION
+                _advise_on_queued_write(identity_failure)
                 raise identity_failure
 
         if pending_write_id is not None:
@@ -776,7 +818,7 @@ class ClientTransportMixin:
                         )
             except SibylClientError as exc:
                 self._record_pending_failure(pending_write_id, exc)
-                exc.remediation = PENDING_WRITE_REMEDIATION
+                _advise_on_queued_write(exc)
                 raise
 
         refresh_failure: str | None = None
@@ -893,17 +935,12 @@ class ClientTransportMixin:
                         raise exc
                     _resolve_pending_write(pending_write_id, None)
                     return {}
-                if pending_write_created and (
-                    _failure_category(exc) == "rejected" or payload.error == "revision_conflict"
-                ):
-                    # The server refused this first attempt for good, and the
-                    # caller is here to read why. Sending the same payload
+                if pending_write_created and _refused_for_good(exc):
+                    # The caller is here to read why. Sending the same payload
                     # again draws the same refusal, so a queued copy could
-                    # only park and ask for a decision nobody needs to make.
-                    # Other conflicts stay: a 409 can also mean the write may
-                    # have landed without its receipt. A replay that meets a
-                    # refusal parks with the reason, since its caller has
-                    # moved on.
+                    # only park and ask for a decision nobody needs to make. A
+                    # replay that meets a refusal parks with the reason, since
+                    # its caller has moved on.
                     _resolve_pending_write(pending_write_id, "dropped")
                     raise exc
                 self._record_pending_failure(pending_write_id, exc)

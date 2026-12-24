@@ -23,6 +23,7 @@ class ClientMemoryMixin:
         provenance: dict[str, Any] | None = None,
         capture_surface: str = "cli",
         expires_in: str | None = None,
+        expires_at: str | None = None,
         _idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Store verbatim raw memory.
@@ -51,6 +52,8 @@ class ClientMemoryMixin:
             data["project_id"] = project_id
         if expires_in:
             data["expires_in"] = expires_in
+        if expires_at:
+            data["expires_at"] = expires_at
         if _idempotency_key is not None:
             # The migration owns durable retry identity across process restarts.
             return await self._request(

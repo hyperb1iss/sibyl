@@ -1,4 +1,4 @@
-"""Give concurrent Moon pytest processes independent temporary roots."""
+"""Keep the shell and other pytest processes out of a Moon test run."""
 
 from __future__ import annotations
 
@@ -10,6 +10,12 @@ import tempfile
 from pathlib import Path
 
 import pytest
+
+# A shell that forces colors puts escape codes into the output that tests read
+# as plain text. Consoles look once, when the module that owns them is imported,
+# so this has to happen before any test module is.
+for _forced_color in ("FORCE_COLOR", "CLICOLOR_FORCE"):
+    os.environ.pop(_forced_color, None)
 
 _CREATED_BASETEMPS: set[Path] = set()
 _UNSAFE_COMPONENT = re.compile(r"[^A-Za-z0-9_.-]+")

@@ -105,9 +105,8 @@ class Stack:
         return shlex.join(Deployment(self.compose_file.parent).compose_command([]))
 
     def files(self) -> dict[str, bytes]:
-        """What a refused move must leave alone; the lock beside it stays behind empty."""
-        folder = self.compose_file.parent.iterdir()
-        return {path.name: path.read_bytes() for path in folder if path.name != ".upgrade.lock"}
+        """What a refused move must leave alone."""
+        return {path.name: path.read_bytes() for path in self.compose_file.parent.iterdir()}
 
     def upgrade(self, *args: str, input: str | None = None):
         return CliRunner().invoke(app, ["docker", "upgrade", "--surreal-major", *args], input=input)

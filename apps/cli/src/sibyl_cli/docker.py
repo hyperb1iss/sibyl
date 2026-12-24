@@ -780,14 +780,20 @@ def save_container_backups(deployment: Deployment) -> None:
 
 
 @contextmanager
-def _upgrade_lock(deployment: Deployment) -> Generator[None]:
-    """Hold the upgrade lock, or stop cleanly when another upgrade has it."""
-    with (deployment.directory / ".upgrade.lock").open("w") as handle:
+def _deployment_lock() -> Generator[None]:
+    """Hold this machine's deployment, or stop when another command is changing it.
+
+    The file is beside the deployment's folder and not in it, so it also covers
+    writing the first secrets and deleting the folder.
+    """
+    lock = deployment_folders()[0].parent / ".docker.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as handle:
         if fcntl is not None:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                error("Another upgrade is running. Nothing changed.")
+                error("Another command is changing this server. Nothing changed.")
                 raise typer.Exit(1) from None
         yield
 
@@ -828,7 +834,6 @@ def up(
 ) -> None:
     """Start Sibyl on this machine in Docker, setting it up the first time."""
     containers.require_docker()
-    deployment = find_deployment()
     choices = {
         "image_tag": image_tag,
         "api_port": api_port,
@@ -837,29 +842,34 @@ def up(
         "with_worker": with_worker,
     }
     chosen = {key: value for key, value in choices.items() if value}
-    if not deployment.exists:
-        set_up(deployment, **chosen)
-    else:
-        deployment = require_deployment()
-        if chosen:
-            error(
-                f"Sibyl is already set up in {deployment.directory}, so those options do nothing."
-            )
-            notice(f"Edit {deployment.compose_file}, or change the release: sibyl docker upgrade")
-            raise typer.Exit(1)
-        refuse_foreign_server(deployment)
-        keep_settings_key(deployment)
-    was_running = deployment.running_api() is not None
+    with _deployment_lock():
+        deployment = find_deployment()
+        if not deployment.exists:
+            set_up(deployment, **chosen)
+        else:
+            deployment = require_deployment()
+            if chosen:
+                error(
+                    f"Sibyl is already set up in {deployment.directory}, so those options do nothing."
+                )
+                notice(
+                    f"Edit {deployment.compose_file}, or change the release: sibyl docker upgrade"
+                )
+                raise typer.Exit(1)
+            refuse_foreign_server(deployment)
+            keep_settings_key(deployment)
+        was_running = deployment.running_api() is not None
 
-    if pull and not deployment.compose("pull", "--quiet"):
-        error("Could not pull the images. Nothing was started.")
-        raise typer.Exit(1)
-    save_container_backups(deployment)
-    config = deployment.config()
-    if deployment.runs_published_api and _mount_files(config):
-        deployment.write(config)
-    info("Starting Sibyl...")
-    if not deployment.compose("up", "-d") or not deployment.wait_until_ready():
+        if pull and not deployment.compose("pull", "--quiet"):
+            error("Could not pull the images. Nothing was started.")
+            raise typer.Exit(1)
+        save_container_backups(deployment)
+        config = deployment.config()
+        if deployment.runs_published_api and _mount_files(config):
+            deployment.write(config)
+        info("Starting Sibyl...")
+        started = deployment.compose("up", "-d")
+    if not started or not deployment.wait_until_ready():
         error("Sibyl did not come up.")
         notice("See why with: sibyl docker logs")
         raise typer.Exit(1)
@@ -902,18 +912,19 @@ def down(
     if destroy and not yes:
         warn(f"This deletes every memory on this server, and {deployment.directory}.")
         typer.confirm("Delete it all?", abort=True)
-    if not destroy:
-        keep_settings_key(deployment, stopping=True)
-        save_container_backups(deployment)
+    with _deployment_lock():
+        if not destroy:
+            keep_settings_key(deployment, stopping=True)
+            save_container_backups(deployment)
 
-    if not deployment.compose("down", *(("-v", "--remove-orphans") if destroy else ())):
-        error("Docker Compose could not stop Sibyl.")
-        raise typer.Exit(1)
-    if destroy:
-        shutil.rmtree(deployment.directory)
-        success("Sibyl stopped, and its data is deleted")
-    else:
-        success("Sibyl stopped. Your data stays")
+        if not deployment.compose("down", *(("-v", "--remove-orphans") if destroy else ())):
+            error("Docker Compose could not stop Sibyl.")
+            raise typer.Exit(1)
+        if destroy:
+            shutil.rmtree(deployment.directory)
+    success(
+        "Sibyl stopped, and its data is deleted" if destroy else "Sibyl stopped. Your data stays"
+    )
 
 
 @app.command("status")
@@ -974,7 +985,7 @@ def upgrade(
     if surreal_major and image_tag:
         error("--surreal-major moves only SurrealDB; run it without --tag. Nothing changed.")
         raise typer.Exit(1)
-    with _upgrade_lock(deployment):
+    with _deployment_lock():
         if surreal_major:
             refuse_second_setup(deployment)
             planned = plan_surreal_major_upgrade(

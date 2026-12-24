@@ -13,14 +13,15 @@ from sibyl_cli.auth_store import credential_scope, normalize_api_url, set_tokens
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.client_transport import _environment_auth_token
 from sibyl_cli.common import (
+    AlwaysJsonOption,
     console,
     create_table,
     error,
     info,
+    notice,
     print_json,
     run_async,
     success,
-    warn,
 )
 
 app = typer.Typer(help="Organizations")
@@ -37,7 +38,7 @@ def _switch_destination(client: Any, slug: str) -> tuple[str | None, str | None]
     repointing it, would break a context the switch never touched.
     """
     if _environment_auth_token(client.base_url):
-        warn(
+        notice(
             "SIBYL_AUTH_TOKEN authenticates this server, so it keeps deciding which org "
             "commands use; the switched credential is saved without a context."
         )
@@ -160,6 +161,7 @@ def create_cmd(
     name: str = typer.Option(..., "--name", "-n", help="Organization name"),
     slug: str | None = typer.Option(None, "--slug", help="Optional URL slug"),
     switch: bool = typer.Option(True, "--switch/--no-switch", help="Switch into it after create"),
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Create an organization."""
     client = get_client()
@@ -178,7 +180,7 @@ def create_cmd(
             organization = result.get("organization") or {}
             created_slug = str(organization.get("slug") or slug or "")
             if token and not created_slug:
-                warn(
+                notice(
                     "The server did not report the new org's slug, so its credential "
                     "was not saved; switch into it with: sibyl org switch <slug>"
                 )
@@ -192,7 +194,7 @@ def create_cmd(
                     scope_name=scope_name,
                 )
                 pin_context_org(pin_to, created_slug)
-                success("Switched org (tokens saved to ~/.sibyl/auth.json)")
+                notice("Switched org (tokens saved to ~/.sibyl/auth.json)")
         print_json(result)
     except SibylClientError as e:
         error(escape(str(e)))
@@ -200,7 +202,7 @@ def create_cmd(
 
 
 @app.command("switch")
-def switch_cmd(slug: str) -> None:
+def switch_cmd(slug: str, json_output: AlwaysJsonOption = False) -> None:
     """Make another organization the active one."""
     client = get_client()
 
@@ -224,7 +226,7 @@ def switch_cmd(slug: str) -> None:
                 scope_name=scope_name,
             )
             pin_context_org(pin_to, slug)
-            success("Org switched (tokens saved to ~/.sibyl/auth.json)")
+            notice("Org switched (tokens saved to ~/.sibyl/auth.json)")
         print_json(result)
     except SibylClientError as e:
         error(escape(str(e)))
@@ -282,6 +284,7 @@ def add_member_cmd(
     slug: Annotated[str, typer.Argument(help="Organization slug")],
     user_id: Annotated[str, typer.Argument(help="User ID to add")],
     role: Annotated[OrgRole, typer.Option("--role", "-r", help="Role to assign")] = OrgRole.MEMBER,
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Add a member to an organization."""
     client = get_client()
@@ -292,7 +295,7 @@ def add_member_cmd(
 
     try:
         result = _run()
-        success(f"Added user {user_id} as {role.value}")
+        notice(f"Added user {escape(user_id)} as {role.value}")
         print_json(result)
     except SibylClientError as e:
         error(escape(str(e)))
@@ -319,7 +322,7 @@ def remove_member_cmd(
 
     try:
         _run()
-        success(f"Removed user {user_id} from {escape(slug)}")
+        success(f"Removed user {escape(user_id)} from {escape(slug)}")
     except SibylClientError as e:
         error(escape(str(e)))
         raise typer.Exit(1) from e
@@ -330,6 +333,7 @@ def update_role_cmd(
     slug: Annotated[str, typer.Argument(help="Organization slug")],
     user_id: Annotated[str, typer.Argument(help="User ID")],
     role: Annotated[OrgRole, typer.Argument(help="New role")],
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Update a member's role."""
     client = get_client()
@@ -340,7 +344,7 @@ def update_role_cmd(
 
     try:
         result = _run()
-        success(f"Updated {user_id} to {role.value}")
+        notice(f"Updated {escape(user_id)} to {role.value}")
         print_json(result)
     except SibylClientError as e:
         error(escape(str(e)))

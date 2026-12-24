@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,6 +53,33 @@ def page(count: int, *, hours_ago: float, more: bool = False) -> str:
 
 def test_the_packaged_hook_and_its_mirror_are_identical() -> None:
     assert PACKAGED.read_bytes() == MIRROR.read_bytes()
+
+
+def test_the_hook_reads_and_prints_utf8_whatever_the_locale_says(tmp_path: Path) -> None:
+    """Windows gives pipes the ANSI code page, and the CLI writes UTF-8."""
+    bundle = {"relevant_entities": [{"id": "m1", "name": "Café menu"}]}
+    fake = tmp_path / "sibyl"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"out = {json.dumps(json.dumps(bundle, ensure_ascii=False))}\n"
+        "sys.stdout.buffer.write(out.encode('utf-8'))\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    environ = {
+        "PATH": str(tmp_path),
+        "LC_ALL": "C",
+        "PYTHONCOERCECLOCALE": "0",
+        "PYTHONUTF8": "0",
+        "PYTHONIOENCODING": "cp1252",
+    }
+
+    result = subprocess.run(
+        [sys.executable, str(PACKAGED)], env=environ, capture_output=True, check=True, timeout=30
+    )
+
+    assert "→ Café menu (m1)" in result.stdout.decode("utf-8")
 
 
 def test_the_hook_reads_the_inbox_under_its_own_mark() -> None:

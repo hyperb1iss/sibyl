@@ -758,18 +758,35 @@ def test_a_release_candidate_moves_to_its_release(docker: FakeDocker) -> None:
     assert deployment.pinned_tag() == "1.7.0"
 
 
-def test_a_second_upgrade_waits_its_turn(docker: FakeDocker) -> None:
-    deployment = install(docker)
+@pytest.mark.parametrize(
+    "command", [("docker", "upgrade"), ("up",), ("down",), ("down", "--destroy", "--yes")]
+)
+def test_only_one_command_changes_the_server_at_a_time(
+    docker: FakeDocker, command: tuple[str, ...]
+) -> None:
+    deployment = install(docker, running=False)
     before = deployment.compose_file.read_bytes()
 
-    with (deployment.directory / ".upgrade.lock").open("w") as held:
+    with (deployment.directory.parent / ".docker.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = sibyl("docker", "upgrade")
+        result = sibyl(*command)
 
     assert result.exit_code == 1
-    assert "Another upgrade is running" in result.output
+    assert "Another command is changing this server. Nothing changed." in result.output
     assert docker.calls == []
     assert deployment.compose_file.read_bytes() == before
+
+
+def test_a_first_start_never_writes_over_the_secrets_of_another(docker: FakeDocker) -> None:
+    deployment = folder("docker")
+    deployment.directory.parent.mkdir(parents=True, exist_ok=True)
+
+    with (deployment.directory.parent / ".docker.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = sibyl("up")
+
+    assert result.exit_code == 1
+    assert not deployment.directory.exists()
 
 
 @pytest.mark.parametrize("written", ["services: [\n", "services: {}\n", "- not\n- compose\n"])

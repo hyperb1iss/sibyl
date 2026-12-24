@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich import box
@@ -173,15 +173,21 @@ def resolve_content_input(
     value: str | None,
     *,
     content_file: str | None = None,
-    read_stdin_when_missing: bool = True,
+    required: bool,
 ) -> str | None:
+    """The text a person gave as an argument, a file, or ``-`` for stdin.
+
+    Leaving a required text out means it was piped in. Leaving an optional one
+    out means there is none, and reading stdin to find out would wait forever:
+    agents and background shells hold a stdin open that never ends.
+    """
     if content_file:
         return read_content_file(content_file)
     if value == "-":
         return sys.stdin.read()
     if value is not None:
         return value
-    if read_stdin_when_missing and not sys.stdin.isatty():
+    if required and not sys.stdin.isatty():
         return sys.stdin.read()
     return None
 
@@ -214,6 +220,13 @@ def pagination_hint(
 def styled_header(text: str) -> Text:
     """Create a styled header with SilkCircuit colors."""
     return Text(text, style=f"bold {NEON_CYAN}")
+
+
+# For the commands whose only output is JSON. Without it, the flag every other
+# command takes would fail them.
+AlwaysJsonOption = Annotated[
+    bool, typer.Option("--json", "-j", help="Print JSON, which this command always does")
+]
 
 
 def success(message: str) -> None:
