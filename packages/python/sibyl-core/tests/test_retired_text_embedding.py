@@ -23,6 +23,7 @@ from sibyl_core.services.graph_embedding_sweep import (
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
+from sibyl_core.tools.manage import manage
 from tests.test_embedding_sweep import CountingProvider, ThrottleError
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
@@ -318,3 +319,42 @@ async def test_no_job_is_queued_for_an_edited_row_that_is_retired(memory, monkey
     await enqueue_owed_embedding(edited, memory.runtime.client.group_id)
 
     queue.enqueue_entity_embedding_backfill.assert_not_awaited()
+
+
+@pytest.mark.parametrize("action", ["estimate", "suggest"])
+async def test_an_analysis_of_a_retired_row_does_not_search_with_its_text(
+    memory, monkeypatch, action
+) -> None:
+    """Both actions quote the row they are given, and accept the id of any row."""
+    monkeypatch.setattr(
+        "sibyl_core.tools.manage.get_graph_runtime",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                client=memory.runtime.client,
+                entity_manager=memory.entities,
+                relationship_manager=memory.relationships,
+            )
+        ),
+    )
+    titled = memory.note("harmless").model_copy(update={"name": SECRET})
+    await memory.entities.create_direct(titled, generate_embedding=False)
+    # A search calls the provider only when there is something to find.
+    for kind in (EntityType.TASK, EntityType.PATTERN):
+        await memory.entities.create_direct(
+            Entity(id=f"other-{kind.value}", name="Other", entity_type=kind)
+        )
+
+    async def analyze():
+        return await manage(
+            action, "note", organization_id=memory.runtime.client.group_id, principal_id="alice"
+        )
+
+    assert (await analyze()).success
+    assert memory.sent() != []
+    memory.provider.texts.clear()
+    await memory.correct("redact")
+
+    refused = await analyze()
+
+    assert memory.sent() == []
+    assert (refused.success, refused.message) == (False, "Task not found: note")
