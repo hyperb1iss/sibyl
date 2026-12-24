@@ -468,7 +468,8 @@ async def merge_user_preferences(
             request=None,
             details={"fields": ["preferences"]},
         )
-        return dict(written.get("preferences") or {})
+        merged = written.get("preferences")
+        return dict(merged) if isinstance(merged, dict) else {}
 
 
 async def patch_auth_user(

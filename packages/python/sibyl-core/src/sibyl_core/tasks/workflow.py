@@ -54,7 +54,9 @@ def _after_save[**ArgsT, ResultT](
         try:
             return await follow_up(*args, **kwargs)
         except Exception as exc:
-            log.warning("task_follow_up_failed", step=follow_up.__name__, error=str(exc))
+            log.warning(
+                "task_follow_up_failed", step=getattr(follow_up, "__name__", None), error=str(exc)
+            )
             return None
 
     return best_effort
