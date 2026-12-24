@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Protocol
 
 import structlog
 
@@ -57,30 +59,58 @@ def reset_runtime_schema_bootstrap_status() -> None:
     _schema_bootstrap_state.status = RuntimeSchemaBootstrapStatus()
 
 
+class _Closable(Protocol):
+    async def close(self) -> None: ...
+
+
+@asynccontextmanager
+async def _schema_client[C: _Closable](
+    build: Callable[[], C], shared: Callable[[], Awaitable[C]]
+) -> AsyncGenerator[C]:
+    """The client to build a schema through.
+
+    An in-memory store lives and dies with its client, so its schema has to
+    go into the shared client that serves requests. Every other store keeps
+    what a client of its own wrote.
+    """
+    from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
+
+    if is_memory_surreal_url(config_module.settings.resolved_surreal_url):
+        yield await shared()
+        return
+    client = build()
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
 async def bootstrap_surreal_auth_schema() -> None:
-    from sibyl.persistence.surreal.auth import build_surreal_auth_client
+    from sibyl.persistence.surreal.auth import (
+        build_surreal_auth_client,
+        get_shared_surreal_auth_client,
+    )
     from sibyl.persistence.surreal.member_handles import heal_all_member_handles
     from sibyl_core.backends.surreal import bootstrap_auth_schema
 
-    client = build_surreal_auth_client()
-    try:
+    async with _schema_client(build_surreal_auth_client, get_shared_surreal_auth_client) as client:
         await bootstrap_auth_schema(client)
         # Members from before handles, or left without one of their own, get
         # one now, each organization under its handle lock.
         await heal_all_member_handles(client)
-    finally:
-        await client.close()
 
 
 async def bootstrap_surreal_content_schema() -> None:
-    from sibyl.persistence.surreal.content import build_surreal_content_client
+    from sibyl.persistence.surreal.content import (
+        build_surreal_content_client,
+        get_shared_surreal_content_client,
+    )
     from sibyl_core.backends.surreal import bootstrap_content_schema
 
-    client = build_surreal_content_client()
-    try:
+    async with _schema_client(
+        build_surreal_content_client, get_shared_surreal_content_client
+    ) as client:
         await bootstrap_content_schema(client)
-    finally:
-        await client.close()
 
 
 async def bootstrap_surreal_runtime_schemas() -> bool:
