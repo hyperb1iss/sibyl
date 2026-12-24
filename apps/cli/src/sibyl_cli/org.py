@@ -14,6 +14,7 @@ from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.client_transport import _environment_auth_token
 from sibyl_cli.common import (
     AlwaysJsonOption,
+    changing_login,
     console,
     create_table,
     error,
@@ -67,13 +68,14 @@ def store_org_tokens(
     """
     from sibyl_cli.pending_identity import warm_pending_replay_identity
 
-    set_tokens(
-        api_url,
-        access_token,
-        refresh_token=refresh_token,
-        expires_in=expires_in,
-        credential_scope=scope_name,
-    )
+    with changing_login("saved"):
+        set_tokens(
+            api_url,
+            access_token,
+            refresh_token=refresh_token,
+            expires_in=expires_in,
+            credential_scope=scope_name,
+        )
     warm_pending_replay_identity(api_url, access_token, credential_scope=scope_name)
 
 

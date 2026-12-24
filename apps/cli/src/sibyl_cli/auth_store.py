@@ -568,7 +568,5 @@ def clear_tokens(
 
 def clear_all_tokens(path: Path | None = None) -> None:
     """Clear all stored credentials (all servers)."""
-    p = path or auth_path()
     with auth_file_lock(path):
-        if p.exists():
-            p.unlink()
+        _store_file(path or auth_path()).unlink(missing_ok=True)

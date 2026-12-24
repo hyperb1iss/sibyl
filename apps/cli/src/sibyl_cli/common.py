@@ -10,11 +10,12 @@ import os
 import socket
 import sys
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from concurrent.futures import Future
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import typer
 from rich import box
@@ -27,6 +28,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 from sibyl_cli import state
+from sibyl_cli.auth_store import unwritable_store_problem
 from sibyl_core.logging.colors import (
     CORAL,
     ELECTRIC_PURPLE,
@@ -237,6 +239,19 @@ def success(message: str) -> None:
 def error(message: str) -> None:
     """Print an error message to stderr, so `--json | jq` still shows why it failed."""
     err_console.print(f"[{ERROR_RED}]✗[/{ERROR_RED}] {message}")
+
+
+@contextmanager
+def changing_login(outcome: Literal["saved", "cleared"]) -> Generator[None]:
+    """End the command plainly when the credential store refuses the change."""
+    try:
+        yield
+    except OSError as exc:
+        error(
+            f"The login could not be {outcome}: {escape(unwritable_store_problem(exc))}. "
+            "Run this command again from a shell that can write there."
+        )
+        raise typer.Exit(1) from exc
 
 
 def warn(message: str) -> None:

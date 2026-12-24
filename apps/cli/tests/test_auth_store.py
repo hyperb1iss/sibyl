@@ -150,6 +150,22 @@ class TestSymlinkedStore:
             # Not the CLI's directory: it could be a home or a mounted share.
             assert stat.S_IMODE(shared.parent.stat().st_mode) == 0o755
 
+    def test_clearing_every_login_empties_the_shared_file(self, tmp_path: Path) -> None:
+        """Without the link alone, the tokens would stay on disk and keep working."""
+        shared = tmp_path / "shared" / "auth.json"
+        shared.parent.mkdir()
+        link = tmp_path / "home" / "auth.json"
+        link.parent.mkdir(mode=0o700)
+        link.symlink_to(shared)
+        auth_store.set_tokens(API_URL, "access", "refresh", path=link)
+
+        auth_store.clear_all_tokens(link)
+
+        assert not shared.exists()
+        assert auth_store.read_auth_data(link) == {}
+        auth_store.set_tokens(API_URL, "next-login", path=link)
+        assert auth_store.get_access_token(API_URL, shared) == "next-login"
+
     @pytest.mark.skipif(os.name == "nt", reason="the store is only locked on Unix")
     def test_two_links_to_one_file_share_its_lock(self, tmp_path: Path) -> None:
         shared = tmp_path / "auth.json"
