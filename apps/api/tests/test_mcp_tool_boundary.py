@@ -14,6 +14,7 @@ from mcp import Client
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.api import access_log
+from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.config import settings
 from sibyl.locks import LockAcquisitionError
 from sibyl.main import create_combined_app
@@ -277,7 +278,7 @@ async def test_a_key_reads_a_row_outside_its_memory_grants_like_a_missing_one(
         is_api_key=True,
         accessible_teams=frozenset({"team-mine"}),
         accessible_delegations=frozenset({"agent-mine"}),
-        api_key_memory_scope_keys=["project:project-open"],
+        api_key_memory_scope_keys=[api_key_memory_scope_key("project", "project-open")],
     )
     monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=key))
     rows = {
@@ -300,6 +301,22 @@ async def test_a_key_reads_a_row_outside_its_memory_grants_like_a_missing_one(
             data={"action": "wrong", "reason": "It never happened."},
         ) == (True, f"{MASKED} manage: Entity not found: {entity_id}")
     assert ran == corrected == []
+
+    # Their role in the project is read from the account store, which is not here.
+    monkeypatch.setattr(management, "_require_correction_project_write", AsyncMock())
+    rows["granted"] = {
+        "memory_scope": "project",
+        "scope_key": "project-open",
+        "principal_id": OTHER,
+    }
+    refused, text = await call(
+        "manage",
+        action=action,
+        entity_id="granted",
+        data={"action": "wrong", "reason": "It never happened."},
+    )
+    assert not refused, text
+    assert ran + corrected == ["granted" if action == "correct_memory" else action]
 
 
 @pytest.mark.asyncio
