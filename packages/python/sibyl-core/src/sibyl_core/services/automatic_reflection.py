@@ -1,6 +1,7 @@
 """Automatically validate, correct and abstain ordinary reflection candidates."""
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
@@ -11,10 +12,12 @@ from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE
 from sibyl_core.services.automatic_correction import advance_correction
 from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.content_raw_persistence import (
+    get_raw_memory,
     remember_reflection_candidate_review,
     save_raw_memory,
 )
 from sibyl_core.services.memory_source_validation import SourceAuthorityResolver
+from sibyl_core.services.reflection_supersession import correction_parent_id
 from sibyl_core.services.reflection_validation import (
     ORDINARY_SNAPSHOT,
     AuthorizedReflection,
@@ -54,30 +57,87 @@ async def _current(
     return current
 
 
-async def _abstain(
-    original: AuthorizedReflection,
+def _abstained(memory: RawMemory, reason: str, executions: list[str]) -> RawMemory:
+    return replace(
+        memory,
+        review_state="archived",
+        metadata={
+            **memory.metadata,
+            "review_state": "archived",
+            "autonomy_outcome": "abstained",
+            "autonomy_recommended_action": "abstain",
+            "automatic_validation_executions": executions,
+            "archive_reason": reason,
+        },
+    )
+
+
+def _dream_archived(memory: RawMemory) -> bool:
+    """Whether the dream itself ended this draft, rather than a person."""
+    return memory.review_state == "archived" and memory.metadata.get("autonomy_outcome") in {
+        "abstained",
+        "exception",
+    }
+
+
+def taken_up_by_a_person(memory: RawMemory) -> bool:
+    """Whether a person returned this draft to review, or wrote it anew.
+
+    Only the review route, a restore and a revision leave these marks. Reviewing
+    the draft again may still publish it, but an automatic verdict that archives
+    it would undo what the person just did, every night.
+    """
+    return memory.review_state == "pending" and any(
+        memory.metadata.get(mark) for mark in ("reviewed_at", "restored_at", "revise_at")
+    )
+
+
+async def _abstain_chain(
+    chain: Iterable[AuthorizedReflection],
     resolver: SourceAuthorityResolver,
     reason: str,
     executions: list[str],
 ) -> None:
-    current = await _current(original, resolver)
-    memory = current.memory
-    await save_raw_memory(
-        replace(
-            memory,
-            review_state="archived",
-            metadata={
-                **memory.metadata,
-                "review_state": "archived",
-                "autonomy_outcome": "abstained",
-                "autonomy_recommended_action": "abstain",
-                "automatic_validation_executions": executions,
-                "archive_reason": reason,
-            },
-        ),
-        expected_revision=memory.revision,
-        source_observations=[memory, *current.sources],
-    )
+    """Archive every draft of a correction chain, parents first.
+
+    A correction is proven against its pending parent, so the whole chain is
+    proven before the first draft of it is archived.
+    """
+    for current in [await _current(original, resolver) for original in chain]:
+        await save_raw_memory(
+            _abstained(current.memory, reason, executions),
+            expected_revision=current.memory.revision,
+            source_observations=[current.memory, *current.sources],
+        )
+
+
+async def _retire_orphan(
+    organization_id: str, principal_id: str, candidate_id: str
+) -> AutomaticReflectionResult | None:
+    """Archive a pending correction whose parent the dream already archived.
+
+    No review can reach it, because its parent is no longer pending. One is left
+    behind when the walk down a chain stops halfway. One that a person took up
+    looks the same and is theirs to decide.
+    """
+    memory = await get_raw_memory(organization_id=organization_id, memory_id=candidate_id)
+    parent_id = correction_parent_id(memory) if memory is not None else None
+    if (
+        memory is None
+        or parent_id is None
+        or memory.principal_id != principal_id
+        or memory.review_state != "pending"
+        or taken_up_by_a_person(memory)
+    ):
+        return None
+    parent = await get_raw_memory(organization_id=organization_id, memory_id=parent_id)
+    if parent is None or parent.principal_id != principal_id or not _dream_archived(parent):
+        return None
+    reason = str(parent.metadata.get("archive_reason") or "evidence_abstention")
+    recorded = parent.metadata.get("automatic_validation_executions")
+    executions = [str(item) for item in recorded] if isinstance(recorded, list) else []
+    await save_raw_memory(_abstained(memory, reason, executions), expected_revision=memory.revision)
+    return AutomaticReflectionResult(None, "abstained", tuple(executions), reason)
 
 
 async def _persist_corrected(
@@ -289,8 +349,6 @@ class _ReflectionAdapter:
         execution_id = str(outcome["execution_id"])
         if outcome["status"] == "abstain":
             return None, execution_id, str(outcome["reason"])
-        from sibyl_core.services.surreal_content import get_raw_memory
-
         child_id = str(uuid5(NAMESPACE_URL, "sibyl:validation-correction:" + execution_id))
         existing = await get_raw_memory(organization_id=self.organization_id, memory_id=child_id)
         if existing is not None and existing.review_state == "promoted":
@@ -307,6 +365,10 @@ class _ReflectionAdapter:
             )
             await self.critique(published, None)
             return child_id, execution_id, None
+        if existing is not None and _dream_archived(existing):
+            # The correction already came to nothing, so its parents end with it.
+            reason = existing.metadata.get("archive_reason")
+            return None, execution_id, str(reason or "evidence_abstention")
         child = await _persist_corrected(
             candidate, self.resolver, outcome, review_execution_id=str(critique["execution_id"])
         )
@@ -323,17 +385,23 @@ async def automatically_review_reflection(
     organization_id: str, principal_id: str, candidate_id: str, resolver: SourceAuthorityResolver
 ) -> AutomaticReflectionResult:
     """Advance verified children; unresolved progress remains pending without redispatch."""
+    retired = await _retire_orphan(organization_id, principal_id, candidate_id)
+    if retired is not None:
+        return retired
     root = await _reflection_root(organization_id, principal_id, candidate_id, resolver)
     adapter = _ReflectionAdapter(organization_id, principal_id, resolver)
     frontier = await advance_correction(adapter, root)
     if frontier.status == "abstained":
-        for original in adapter.visited.values():
-            await _abstain(
-                original,
-                resolver,
-                frontier.reason or "evidence_abstention",
-                list(frontier.executions),
+        if any(taken_up_by_a_person(draft.memory) for draft in adapter.visited.values()):
+            return AutomaticReflectionResult(
+                None, "pending", frontier.executions, "taken_up_by_a_person"
             )
+        await _abstain_chain(
+            adapter.visited.values(),
+            resolver,
+            frontier.reason or "evidence_abstention",
+            list(frontier.executions),
+        )
         return AutomaticReflectionResult(None, "abstained", frontier.executions, frontier.reason)
     if frontier.status == "pending":
         return AutomaticReflectionResult(None, "pending", frontier.executions, frontier.reason)

@@ -59,6 +59,10 @@ _CORRECTION_TARGET_FLAGS: dict[str, MemoryLifecycleFlag] = {
 }
 
 
+# The store has not given the row a revision, so no write to it can be fenced.
+SOURCE_REVISION_UNAVAILABLE_REASON = "memory_source_revision_unavailable"
+
+
 _CORRECTION_ACTIONS = frozenset({*_CORRECTION_TARGET_STATES, *_CORRECTION_TARGET_FLAGS, "revise"})
 
 
@@ -744,7 +748,7 @@ async def apply_memory_correction(
         denied = _correction_preview_denied(
             source_id=memory.id,
             action=preview.action,
-            reason="memory_source_revision_unavailable",
+            reason=SOURCE_REVISION_UNAVAILABLE_REASON,
             target_lifecycle_state=preview.target_lifecycle_state,
             target_lifecycle_flags=preview.target_lifecycle_flags,
         )

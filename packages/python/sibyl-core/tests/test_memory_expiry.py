@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,8 @@ import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.reflection import memory_lifecycle_from_metadata
+from sibyl_core.services import memory_correction, surreal_content
+from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.graph_read_availability import available_graph_entities
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_expiry import (
@@ -273,7 +276,35 @@ def test_stamp_format_orders_as_time() -> None:
     assert earlier == "2026-10-30T12:00:00Z"
 
 
-def test_pack_marks_a_live_notice_with_its_expiry() -> None:
+async def test_a_notice_whose_revision_cannot_be_read_still_expires_later(
+    runtime, content_store, monkeypatch
+) -> None:
+    group = runtime.client.group_id
+    memory, note = await _team_notice(
+        runtime, monkeypatch, expires_at=NOW + timedelta(hours=1), text="registry read-only"
+    )
+
+    async def load_without_revision(**kwargs) -> RawMemory | None:
+        loaded = await get_raw_memory(**kwargs)
+        return loaded and replace(loaded, observed_revision=None)
+
+    with monkeypatch.context() as unreadable:
+        for module in (surreal_content, memory_correction):
+            unreadable.setattr(module, "get_raw_memory", load_without_revision)
+        held = await expire_due_captures(now=NOW + timedelta(hours=2))
+
+    assert (held.refused, held.failed) == (1, 0)
+    stored = await get_raw_memory(organization_id=group, memory_id=memory.id)
+    assert stored is not None
+    assert stored.metadata[CAPTURE_EXPIRES_AT_METADATA_KEY] == "2026-10-30T13:00:00Z"
+
+    result = await expire_due_captures(now=NOW + timedelta(hours=2))
+
+    assert [item.corrected for item in result.expired] == [True]
+    assert await available_graph_entities(group, [note.id], runtime=runtime) == {}
+
+
+def test_pack_marks_only_a_notice_that_is_still_running() -> None:
     from sibyl_core.models.context import (
         ContextFacet,
         ContextIntent,
@@ -296,6 +327,7 @@ def test_pack_marks_a_live_notice_with_its_expiry() -> None:
             metadata=_lean_item_metadata(metadata),
         )
 
+    deadline = capture_expiry_stamp(datetime.now(UTC) + timedelta(hours=2))
     pack = ContextPack(
         goal="checkout",
         intent=ContextIntent.BUILD,
@@ -307,16 +339,17 @@ def test_pack_marks_a_live_notice_with_its_expiry() -> None:
                 facet=ContextFacet.RECENT_MEMORY,
                 title="Recent Memory",
                 items=[
-                    item("live", {CAPTURE_EXPIRES_AT_METADATA_KEY: "2026-10-30T14:00:00Z"}),
+                    item("live", {CAPTURE_EXPIRES_AT_METADATA_KEY: deadline}),
+                    item("restored", {CAPTURE_EXPIRES_AT_METADATA_KEY: "2026-10-30T14:00:00Z"}),
                     item("history", {CAPTURE_EXPIRES_AT_METADATA_KEY: None}),
                 ],
             )
         ],
-        total_items=2,
+        total_items=3,
     )
 
     lines = render_context_pack(pack).markdown.splitlines()
     live = next(line for line in lines if "Notice live" in line)
-    history = next(line for line in lines if "Notice history" in line)
-    assert "_expires=2026-10-30T14:00:00Z_" in live
-    assert "expires=" not in history
+    assert f"_expires={deadline}_" in live
+    for name in ("restored", "history"):
+        assert "expires=" not in next(line for line in lines if f"Notice {name}" in line)

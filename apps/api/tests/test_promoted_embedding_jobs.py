@@ -10,6 +10,7 @@ from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, Embe
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import memory_embedding
 from sibyl_core.services.graph_read_availability import available_graph_entities
+from sibyl_core.services.lifecycle_probe import probe_graph_work
 from tests.test_ordinary_cohort_learning import (
     capture,
     cohort_runtime as cohort_runtime,  # noqa: PLC0414
@@ -152,7 +153,15 @@ async def test_promoted_embedding_job_stale_entity_keeps_unrelated_relationships
 
 
 @pytest.mark.parametrize(
-    "state", ["mismatched_provider", "missing_metadata", "operational", "disabled"]
+    "state",
+    [
+        "never_embedded",
+        "mismatched_provider",
+        "missing_metadata",
+        "refused",
+        "operational",
+        "disabled",
+    ],
 )
 async def test_promoted_embedding_job_repair_provider_and_owner_selection(
     cohort_runtime, monkeypatch, state
@@ -182,6 +191,12 @@ async def test_promoted_embedding_job_repair_provider_and_owner_selection(
             id=entity_id,
             metadata={"model": "old-provider"} if state == "mismatched_provider" else None,
         )
+    elif state == "refused":
+        await runtime.client.execute_query(
+            "UPDATE entity SET attributes.embedding_metadata=$metadata WHERE uuid=$id;",
+            id=entity_id,
+            metadata=provider.metadata.to_dict(),
+        )
     elif state == "operational":
         await runtime.client.execute_query(
             "UPDATE entity SET attributes.operational_source_id='owned-elsewhere' WHERE uuid=$id;",
@@ -194,8 +209,14 @@ async def test_promoted_embedding_job_repair_provider_and_owner_selection(
     )
     queue = AsyncMock()
     monkeypatch.setattr(memory_embedding, "get_queue_port", lambda: queue)
+    work = await probe_graph_work(
+        runtime.client, graph_stamp=None, queues_embeddings=state != "disabled", verify_interval=1
+    )
+    assert work.embeddings_pending is (state == "never_embedded")
     summary = await memory_embedding.repair_promoted_embeddings(runtime)
-    if state in {"operational", "disabled"}:
+    # A row with a vector or a stamp belongs to the sweep, which does not send
+    # a refused text again.
+    if state != "never_embedded":
         assert summary.checked == 0
         queue.enqueue_entity_embedding_backfill.assert_not_awaited()
     else:

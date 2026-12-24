@@ -48,6 +48,7 @@ from sibyl_core.services.content_raw_persistence import (
     _raw_memories_with_embeddings,
     _raw_memory_without_embedding,
 )
+from sibyl_core.services.content_raw_recall import _not_a_capture_sidecar
 from sibyl_core.services.embedding_sweep import (
     STATE_PROJECTION,
     page_after_cursor,
@@ -165,6 +166,9 @@ def _raw_owed_predicate(expected_metadata: Mapping[str, object]) -> str:
     The same rows, for the stamp ``$expected_metadata`` is bound to (see
     ``vector_identity_differs_from``). The reads below use it; the progress
     count decodes every row whatever its predicate and keeps the other.
+
+    A capture sidecar is never owed a vector. No search reads one, and its
+    text goes on saying what a correction has since hidden or deleted.
     """
     return (
         "(embedding = NONE OR metadata.embedding_metadata IN [NONE, NULL] "
@@ -172,7 +176,7 @@ def _raw_owed_predicate(expected_metadata: Mapping[str, object]) -> str:
         + vector_identity_differs_from(
             "metadata.embedding_metadata", "expected_metadata", expected_metadata
         )
-        + ")"
+        + f") AND {_not_a_capture_sidecar()}"
     )
 
 
@@ -209,15 +213,23 @@ _RAW_EMBEDDING_FETCH_QUERY = (
     "review_state, deleted_at, title, raw_content, embedding, metadata "
     "FROM $records WHERE organization_id = $organization_id;"
 )
+# What decides whether a text may still be sent, read again before each request.
+_RAW_EMBEDDING_RECHECK_QUERY = (
+    f"SELECT {_RAW_EMBEDDING_WALK_FIELDS} FROM $records WHERE organization_id = $organization_id;"
+)
+
+
 # How far a converting organization has come, for the raw lane's readiness:
 # one read, only after a pass that did not reach every row.
-_RAW_EMBEDDING_PROGRESS_QUERY = (
-    "SELECT count(embedding != NONE AND "
-    + vector_space_predicate("metadata.embedding_metadata", "expected_metadata")
-    + f") AS in_model, count({_RAW_EMBEDDING_OWED_PREDICATE}) AS owed "
-    "FROM raw_captures WHERE organization_id = $organization_id AND deleted_at = NONE "
-    "GROUP ALL;"
-)
+def _raw_progress_query() -> str:
+    return (
+        "SELECT count(embedding != NONE AND "
+        + vector_space_predicate("metadata.embedding_metadata", "expected_metadata")
+        + f") AS in_model, count({_RAW_EMBEDDING_OWED_PREDICATE}) AS owed "
+        "FROM raw_captures WHERE organization_id = $organization_id AND deleted_at = NONE "
+        f"AND {_not_a_capture_sidecar()} GROUP ALL;"
+    )
+
 
 # Only the vector and its provenance move. A full-row upsert would bump the
 # revision, and revision is what sealed readers compare against their snapshots.
@@ -770,7 +782,7 @@ async def _release_lease(
     try:
         if not complete:
             progress = await run.rows(
-                _RAW_EMBEDDING_PROGRESS_QUERY,
+                _raw_progress_query(),
                 organization_id=run.organization_id,
                 expected_metadata=run.expected_metadata,
             )
@@ -888,7 +900,7 @@ async def _repair_page(
     observed = {memory.id: memory.metadata.get("embedding_metadata") for memory in targets}
     run.rng.shuffle(targets)
     embedded = await _embed_isolating(
-        [_raw_memory_without_embedding(memory) for memory in targets], run
+        [_raw_memory_without_embedding(memory) for memory in targets], run, records
     )
     vectors = [memory for memory in embedded.vectors if memory.embedding is not None]
     # Every vector the pass paid for is written, whatever the clock says.
@@ -980,7 +992,28 @@ _REFUSE = "refuse"
 _DEFER = "defer"
 
 
-async def _embed_isolating(memories: list[RawMemory], run: _Pass) -> _Embedded:
+async def _still_as_read(
+    memories: Sequence[RawMemory], run: _Pass, records: Mapping[str, object]
+) -> set[str]:
+    """Which of these rows are stored as this pass read them, and may still be sent."""
+    rows = await run.rows(
+        _RAW_EMBEDDING_RECHECK_QUERY,
+        organization_id=run.organization_id,
+        records=[records[memory.id] for memory in memories],
+    )
+    revisions = {memory.id: memory.revision for memory in memories}
+    return {
+        memory.id
+        for memory in (models.raw_memory_from_record(row) for row in rows)
+        if memory.deleted_at is None
+        and models.raw_memory_recallable(memory)
+        and memory.revision == revisions.get(memory.id)
+    }
+
+
+async def _embed_isolating(
+    memories: list[RawMemory], run: _Pass, records: Mapping[str, object]
+) -> _Embedded:
     """Embed a page, halving a rejected request until the rejected rows stand alone.
 
     One text the provider will not embed fails the whole request it rides in,
@@ -991,6 +1024,9 @@ async def _embed_isolating(memories: list[RawMemory], run: _Pass) -> _Embedded:
     alone is deferred, never refused. Throttling, quota, unavailability
     and access failures end the pass: splitting would only multiply requests
     the provider is already turning away.
+
+    A page can take many requests, and a memory can be corrected during any of
+    them. A row that moved since the page was read is left for the next pass.
     """
     outcome = _Embedded()
     pending = [memories]
@@ -1000,6 +1036,11 @@ async def _embed_isolating(memories: list[RawMemory], run: _Pass) -> _Embedded:
             outcome.stop = REPAIR_PARTIAL
             outcome.unattempted.extend(batch)
             break
+        unmoved = await _still_as_read(batch, run, records)
+        outcome.unattempted.extend(memory for memory in batch if memory.id not in unmoved)
+        batch = [memory for memory in batch if memory.id in unmoved]
+        if not batch:
+            continue
         try:
             embedded = await run.provider_call(
                 _raw_memories_with_embeddings(batch, run.provider, raise_failures=True)

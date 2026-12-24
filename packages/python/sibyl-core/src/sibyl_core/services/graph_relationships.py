@@ -12,6 +12,7 @@ from surrealdb import RecordID
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.embeddings.providers import EmbeddingProvider
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.quality import expand_memory_quality_storage_metadata
 from sibyl_core.migrate.source_integrity import ArchiveDatetime, native_archive_parameters
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
@@ -33,8 +34,9 @@ from sibyl_core.services.graph_common import (
     select_one as _select_one,
 )
 from sibyl_core.services.graph_embeddings import (
-    _relationship_with_native_embedding,
     _relationships_with_native_embeddings,
+    relationship_left_without_a_vector,
+    withheld_entity_ids,
 )
 from sibyl_core.services.graph_records import (
     _metadata_datetime,
@@ -171,11 +173,17 @@ class RelationshipManager:
         if not prepared:
             return []
         if generate_embeddings:
-            prepared = await _relationships_with_native_embeddings(
-                prepared,
-                self._embedding_provider,
-                batch_size=embedding_batch_size,
-            )
+            size = max(int(embedding_batch_size), 1)
+            prepared = [
+                relationship
+                for start in range(0, len(prepared), size)
+                for relationship in await self._embedded(prepared[start : start + size])
+            ]
+        else:
+            prepared = [
+                relationship_left_without_a_vector(relationship, self._embedding_provider)
+                for relationship in prepared
+            ]
 
         created_ids: list[str] = []
         batch_size = max(int(write_batch_size), 1)
@@ -187,11 +195,37 @@ class RelationshipManager:
             created_ids.extend(written)
         return created_ids
 
-    async def create(self, relationship: Relationship) -> str:
-        relationship = await _relationship_with_native_embedding(
-            relationship,
-            self._embedding_provider,
+    async def _embedded(self, relationships: Sequence[Relationship]) -> list[Relationship]:
+        """Embed one batch, keeping back a fact quoted from a memory that is retired by now.
+
+        A correction stamps the entities and leaves their edges alone, so an
+        edge is judged by its endpoints as they are stored. An edge without a
+        fact is embedded from its ids and type, which quote nothing.
+        """
+        if self._embedding_provider is None:
+            return list(relationships)
+        quoting = [edge for edge in relationships if (edge.metadata or {}).get("fact")]
+        withheld = await withheld_entity_ids(
+            self._client,
+            [endpoint for edge in quoting for endpoint in (edge.source_id, edge.target_id)],
+            group_id=self._group_id,
+            projecting=True,
         )
+        return await _relationships_with_native_embeddings(
+            relationships,
+            self._embedding_provider,
+            batch_size=len(relationships),
+            withheld={
+                edge.id
+                for edge in quoting
+                if edge.source_id in withheld
+                or edge.target_id in withheld
+                or graph_metadata_retired(edge.metadata)
+            },
+        )
+
+    async def create(self, relationship: Relationship) -> str:
+        [relationship] = await self._embedded([relationship])
         await _replace_relationship(self._client, relationship, group_id=self._group_id)
         return relationship.id
 
@@ -820,7 +854,6 @@ def _relationship_bulk_payloads(rows: Sequence[SurrealRecord]) -> dict[str, Any]
     for uuid, row in unique.items():
         update = {key: row.get(key) for key in fields}
         for key, default in (
-            ("episodes", []),
             ("attributes", {}),
             ("operational_derivation_required", False),
         ):
@@ -888,7 +921,7 @@ def _relationship_record(
         "group_id": group_id,
         "source_id": relationship.source_id,
         "target_id": relationship.target_id,
-        "episodes": _metadata_str_list(metadata.get("episodes")),
+        "episodes": _metadata_str_list(metadata.get("episodes")) or [],
         "attributes": attributes,
         "created_at": relationship.created_at,
         "expired_at": _relationship_datetime(metadata.get("expired_at")),

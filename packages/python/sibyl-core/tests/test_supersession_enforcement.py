@@ -1702,12 +1702,11 @@ async def test_an_unreadable_verdict_retires_the_row_instead_of_poisoning_the_jo
 
 
 @pytest.mark.asyncio
-async def test_an_absent_parent_is_not_treated_as_an_unreadable_one() -> None:
+async def test_a_parent_that_is_gone_leaves_nothing_to_project() -> None:
     """The real manager raises KeyError for a row that is not there.
 
-    Nothing was stamped on a row that does not exist, so there is no verdict to
-    inherit and nothing to fail over. Treating absence as failure would retire
-    every projection whose parent had not been written yet.
+    A projection only runs once its parent was written, so the row was deleted
+    since, and the caller's copy is the last place its text is left.
     """
 
     from sibyl_core.models.entities import Entity, EntityType
@@ -1729,7 +1728,7 @@ async def test_an_absent_parent_is_not_treated_as_an_unreadable_one() -> None:
 
     resolved = await parent_lifecycle_as_stored(_Manager(), source, source_id="missing-parent")
 
-    assert resolved is source
+    assert resolved is None
 
 
 @pytest.mark.asyncio

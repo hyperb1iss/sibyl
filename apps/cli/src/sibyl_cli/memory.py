@@ -185,6 +185,9 @@ def remember_memory(
     metadata.update(capture_metadata)
 
     effective_project = project or (None if no_project else resolve_project_from_cwd())
+    if memory_scope == "project" and scope_key:
+        # The key names who may read this, so it decides over --project and the checkout.
+        effective_project = scope_key
 
     @run_async
     async def run_remember() -> None:
@@ -201,9 +204,7 @@ def remember_memory(
                     )
                     if resolved_project:
                         metadata["project_id"] = resolved_project
-                    raw_scope_key = scope_key
-                    if memory_scope == "project" and raw_scope_key is None:
-                        raw_scope_key = resolved_project
+                    raw_scope_key = resolved_project if memory_scope == "project" else scope_key
                     data = await client.remember_raw_memory(
                         title=title,
                         raw_content=resolved_content,

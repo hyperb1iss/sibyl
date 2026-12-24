@@ -21,7 +21,7 @@ from sibyl_core.backends.surreal.id_lookups import RAW_CAPTURE_STATE_FOR_KEY, ro
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.embeddings.provenance import vector_identity
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
-from sibyl_core.services.content_models import RawMemory
+from sibyl_core.services.content_models import RawMemory, raw_memory_capture_sidecar
 from sibyl_core.services.content_raw_persistence import (
     get_raw_memory,
     remember_reflection_candidate_review,
@@ -200,6 +200,9 @@ async def prepare_stored_cohort(
         if memory.capture_surface in {"reflection_candidate", "reflection_source"} or (
             memory.entity_type in {"procedure", "pattern"} and memory.derivation_required
         ):
+            raise SourceUnavailableError()
+        # Without a read this evidence is on its way to a model or a new memory.
+        if read is None and raw_memory_capture_sidecar(memory):
             raise SourceUnavailableError()
         artifact = memory.raw_content.encode("utf-8")
         episodes.append(

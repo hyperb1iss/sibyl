@@ -20,6 +20,10 @@ from sibyl.api.routes.memory_review import (
     auto_review_reflection_candidate,
     drain_reflection_review,
 )
+from sibyl.api.routes.memory_serialization import (
+    audit_event_response,
+    memory_source_inspect_response,
+)
 from sibyl.api.routes.memory_sharing import preview_memory_share_route, share_memory_route
 from sibyl.api.routes.memory_sources import (
     apply_memory_correction_route,
@@ -55,6 +59,7 @@ from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.jobs import source_imports
 from sibyl.services.recall_limits import RecallConcurrencyLimitExceededError
 from sibyl_core.auth import OrganizationRole, ProjectRole
+from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
 from sibyl_core.memory_pipeline.retrieval import CandidateSourceResult
 from sibyl_core.services.memory import (
     MemoryAccessPreview,
@@ -1547,12 +1552,65 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
         "available": True,
         "preview_required": False,
     }
-    assert response.derived_ids == ["entity-1", "memory-1"]
-    assert response.derived_types == ["graph_entity", "raw_memory"]
+    assert response.derived_ids == ["entity-1"]
+    assert response.derived_types == ["graph_entity"]
     assert response.audit_event_count == 2
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.inspect"
+    assert audit.await_args.kwargs["derived_ids"] == []
     assert audit.await_args.kwargs["policy_allowed"] is True
+
+
+def test_only_records_made_from_a_note_count_as_derived() -> None:
+    """Reading a note next to others, or checking it, makes nothing."""
+    made = {
+        "memory.promote": "promoted",
+        "memory.reflect.promote": "promoted-in-review",
+        "memory.reflect.auto_promote": "promoted-on-review",
+        "memory.reflect.dream_promote": "promoted-overnight",
+        "memory.share.apply": "shared",
+        "memory.task_learning.episode": "episode",
+        "memory.task_learning.procedure": "procedure",
+    }
+    only_read = (
+        "memory.recall",
+        "memory.context_pack",
+        "memory.inspect",
+        "memory.blame",
+        "memory.access.preview",
+        "memory.promote.preview",
+        "memory.correction.mark_stale",
+        "memory.remember",
+    )
+    memory = _memory(id="memory-1", metadata={"promoted_entity_id": "from-metadata"})
+    events = [
+        audit_event_response(
+            {
+                "uuid": action,
+                "organization_id": "org-1",
+                "action": action,
+                "details": {"source_ids": ["memory-1"], "derived_ids": [derived_id, "memory-1"]},
+            }
+        )
+        for action, derived_id in [
+            *((action, f"read-by-{action}") for action in only_read),
+            *made.items(),
+        ]
+    ]
+
+    response = memory_source_inspect_response(
+        memory=memory,
+        policy_decision=MemoryPolicyDecision(
+            allowed=True,
+            action=MemoryPolicyAction.READ,
+            memory_scope=MemoryScope.PRIVATE,
+            scope_key=None,
+            reason="private_principal_bound",
+        ),
+        audit_events=events,
+    )
+
+    assert response.derived_ids == ["from-metadata", *made.values()]
 
 
 @pytest.mark.asyncio
@@ -1796,6 +1854,7 @@ async def test_blame_memory_source_returns_revisions_audits_and_lineage() -> Non
     )
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.blame"
+    assert audit.await_args.kwargs["derived_ids"] == []
 
 
 @pytest.mark.asyncio
@@ -3999,6 +4058,47 @@ async def test_remember_raw_refuses_a_scope_key_without_a_scope() -> None:
         )
 
     assert exc_info.value.status_code == 422
+    remember.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["project", "team"])
+@pytest.mark.parametrize("named_in", ["project_id", "metadata"])
+async def test_remember_raw_refuses_a_scope_key_for_another_project(scope, named_in) -> None:
+    """The graph row of this capture is refused, so the note must not land before it.
+
+    A team note names a team as its key, whichever project it was written in.
+    """
+    org = _org()
+    project = {"project_id": "project_checkout"}
+    request = RawMemoryRememberRequest(
+        raw_content="Rotate the key",
+        memory_scope=scope,
+        scope_key="project_chosen",
+        **(project if named_in == "project_id" else {"metadata": project}),
+    )
+    allowed = SimpleNamespace(allowed=True, reason="allowed", scope_key="project_chosen")
+    with (
+        patch("sibyl.api.routes.memory_auth.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.memory_auth.authorize_memory_policy", AsyncMock(return_value=allowed)
+        ),
+        patch(
+            "sibyl.api.routes.memory_raw.remember_raw_memory",
+            AsyncMock(return_value=_memory(organization_id=str(org.id))),
+        ) as remember,
+        patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()),
+        patch("sibyl.api.routes.memory_raw.publish_raw_capture_changed", AsyncMock()),
+    ):
+        write = remember_raw(request, http_request=_http_request(), org=org, ctx=_ctx())
+        if scope == "team":
+            await write
+            remember.assert_awaited_once()
+            return
+        with pytest.raises(HTTPException) as refused:
+            await write
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
     remember.assert_not_awaited()
 
 

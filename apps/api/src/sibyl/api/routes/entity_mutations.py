@@ -68,6 +68,7 @@ from sibyl_core.projection import (
     restamp_entity_passages,
     retire_entity_passages,
 )
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
 
 log = structlog.get_logger()
@@ -658,7 +659,7 @@ async def update_entity(
             await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
 
             # Build update dict with only provided fields
-            update_data: dict[str, Any] = {}
+            update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
             if update.name is not None:
                 update_data["name"] = update.name
             if update.description is not None:
@@ -719,8 +720,6 @@ async def update_entity(
                     ),
                 )
 
-            # Update timestamp
-            update_data["updated_at"] = datetime.now(UTC)
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
 
@@ -728,6 +727,7 @@ async def update_entity(
             updated = await runtime.entity_manager.update(entity_id, update_data)
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
+            await enqueue_owed_embedding(updated, group_id)
 
             if update.content is not None or update.spans is not None or update.atomic is not None:
                 # A rewritten body invalidates every span cut from the old one,

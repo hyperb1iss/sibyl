@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from structlog.testing import capture_logs
 
 from sibyl.jobs import expiry
 from sibyl_core.models.memory_scope import MemoryScope
@@ -69,3 +70,32 @@ async def test_expiry_job_audits_only_the_captures_it_corrected(
         policy_reason="expired",
         details={"action": "mark_stale", "expires_at": "2026-10-30T13:00:00Z"},
     )
+
+
+@pytest.mark.asyncio
+async def test_one_failed_audit_write_does_not_lose_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sweep = ExpirySweepResult(
+        expired=[
+            ExpiredCapture(memory=_memory(name), expires_at="2026-10-30T13:00:00Z", corrected=True)
+            for name in ("first", "second", "third")
+        ]
+    )
+    recorded: list[str] = []
+
+    async def audit(*, source_ids: list[str], **_kwargs: object) -> None:
+        if source_ids == ["second"]:
+            raise RuntimeError("auth store unavailable")
+        recorded.extend(source_ids)
+
+    monkeypatch.setattr(expiry, "expire_due_captures", AsyncMock(return_value=sweep))
+    monkeypatch.setattr(expiry, "log_memory_audit_event", audit)
+
+    with capture_logs() as logs:
+        result = await expiry.expire_time_boxed_captures({})
+
+    assert recorded == ["first", "third"]
+    assert result["expired"] == 3
+    [lost] = [entry for entry in logs if entry["event"] == "capture_expiry_audit_failed"]
+    assert lost["source_id"] == "second"

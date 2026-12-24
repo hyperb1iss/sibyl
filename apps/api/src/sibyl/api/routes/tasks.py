@@ -62,13 +62,14 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.tasks import AuthorType, Note, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
     new_message_id,
     normalize_body,
     normalize_channel,
 )
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 _REQUEST_AUTO_INJECT_SENTINEL: Request = cast("Request", None)
@@ -222,7 +223,7 @@ class UpdateTaskRequest(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     complexity: TaskComplexity | None = None
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     assignees: list[str] | None = None
     epic_id: str | None = None
@@ -246,7 +247,7 @@ class UpdateTaskRequest(BaseModel):
 class CreateTaskRequest(BaseModel):
     """Request to create a new task."""
 
-    title: str
+    title: str = Field(max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     project_id: str
     priority: TaskPriority = TaskPriority.MEDIUM
@@ -1054,6 +1055,7 @@ async def update_task(
     # --- Sync path (?sync=true) — existing inline behaviour ---
     async with _locked_task_write(group_id, task_id) as runtime:
         updated, epic_started = await _write_task_update(runtime, task_id, request, update_data)
+        await enqueue_owed_embedding(updated, group_id)
 
         await _broadcast_task_update(
             task_id,

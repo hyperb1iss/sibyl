@@ -87,6 +87,12 @@ class _EmbeddingWriteClient:
             return [{"uuid": row["uuid"]} for row in rows]
         if "RELATE $src->$rel->$tgt" in query:
             return [{"uuid": params["uuid"], "fact_embedding": params["fact_embedding"]}]
+        if query.startswith("RETURN ") and "group_id, attributes FROM entity" in query:
+            return [
+                {"uuid": uuid, "group_id": self.group_id}
+                for uuids in params.values()
+                for uuid in cast("list[str]", uuids)
+            ]
         return []
 
 
@@ -1851,7 +1857,9 @@ async def test_native_entity_manager_bulk_writes_without_embedding_on_provider_f
     assert rows[0]["uuid"] == "entity_embed_failure"
     assert rows[0]["name_embedding"] is None
     attributes = cast(dict[str, object], rows[0]["attributes"])
-    assert "embedding_metadata" not in attributes
+    # The stamp without a vector is how the embedding sweep finds the row again.
+    stamp = cast("dict[str, object]", attributes["embedding_metadata"])
+    assert stamp["model"] == "failing-unit-test"
 
 
 @pytest.mark.asyncio
@@ -2545,6 +2553,40 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
 
 
 @pytest.mark.asyncio
+async def test_writing_a_relationship_again_replaces_it() -> None:
+    client = SurrealGraphClient(group_id="org-native-rel-again", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        await EntityManager(client, group_id=client.group_id).create_direct_bulk(
+            [
+                Entity(
+                    id=entity_id,
+                    entity_type=EntityType.TASK,
+                    name=entity_id,
+                    organization_id=client.group_id,
+                )
+                for entity_id in ("task_src", "task_tgt")
+            ]
+        )
+        manager = RelationshipManager(client, group_id=client.group_id)
+        edge = Relationship(
+            id="rel_depends",
+            source_id="task_src",
+            target_id="task_tgt",
+            relationship_type=RelationshipType.DEPENDS_ON,
+        )
+        await manager.create(edge)
+        await manager.create(edge.model_copy(update={"metadata": {"fact": "Source needs target."}}))
+        stored = await manager.get("rel_depends")
+        outgoing = await manager.get_for_entity("task_src", direction="outgoing")
+    finally:
+        await client.close()
+
+    assert stored.metadata["fact"] == "Source needs target."
+    assert [relationship.id for relationship in outgoing] == ["rel_depends"]
+
+
+@pytest.mark.asyncio
 async def test_native_relationship_bulk_persists_edges_readable_after_write() -> None:
     # Regression guard for the bulk relates_to upsert path: it must execute and
     # persist edges that are then readable (the prior unit test used a fake client
@@ -2761,7 +2803,7 @@ async def test_native_relationship_manager_generates_fact_embeddings() -> None:
     )
 
     assert created_id == "rel_embed"
-    write_params = client.calls[2][1]
+    write_params = client.calls[-1][1]
     assert len(cast(list[float], write_params["fact_embedding"])) == 4
     attributes = cast(dict[str, object], write_params["attributes"])
     assert attributes["embedding_metadata"] == provider.metadata.to_dict()
@@ -5578,13 +5620,15 @@ async def test_native_embedding_bulk_hydration_keeps_atomic_currency_fence(mutat
         if mutation == "delete":
             await manager.delete(original.id)
         else:
-            await manager.create_direct(original.model_copy(update={"content": "new capture"}))
+            await manager.create_direct(
+                original.model_copy(update={"content": "new capture"}), generate_embedding=False
+            )
         return await embed_texts(texts, input_kind=input_kind)
 
     provider.embed_texts = mutate_then_embed  # type: ignore[method-assign]
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         hydrated = await manager.get(original.id)
         assert await manager.backfill_embeddings_if_current([hydrated]) == []
         if mutation == "delete":
@@ -5633,7 +5677,7 @@ async def test_native_embedding_bulk_hydration_preserves_stored_cas_fields(
     )
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         if stored_shape == "null":
             await client.execute_query(
                 "UPDATE entity SET description = NONE, content = NONE WHERE uuid = $uuid;",

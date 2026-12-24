@@ -75,6 +75,30 @@ async def test_dream_job_resume_keeps_candidate_identity(dream_store, monkeypatc
     assert fourth["sources"][0]["operation_id"] != second["sources"][0]["operation_id"]
 
 
+async def test_a_draft_built_from_a_capture_sidecar_reaches_no_model(dream_store, monkeypatch):
+    """Drafts queued before sidecars left the source walk still hold their text."""
+    await remember_raw_memory(
+        organization_id="dream-org",
+        principal_id="owner",
+        source_id="session",
+        raw_content="Decision: validate inputs before parsing.",
+        embedding_provider=None,
+    )
+    await reflection.run_reflection_dream_cycle({}, "dream-org", candidate_limit=0)
+    await dream_store.execute_query(
+        "UPDATE raw_captures SET entity_type='decision', entity_id='decision_1' "
+        "WHERE source_id='session';"
+    )
+    critic = AsyncMock(side_effect=AssertionError("the draft reached the critic"))
+    monkeypatch.setattr("sibyl_core.services.procedure_validation.validation_extractor", critic)
+
+    result = await reflection.run_reflection_dream_cycle({}, "dream-org", source_limit=0)
+
+    assert result["candidates"]
+    assert all(item["refused"] for item in result["candidates"])
+    critic.assert_not_awaited()
+
+
 @pytest.mark.parametrize("change", ["source", "grants"])
 async def test_dream_job_does_not_consume_concurrent_source_or_authority_change(
     dream_store, monkeypatch, change

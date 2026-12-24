@@ -33,6 +33,7 @@ from sibyl_core.auth.memory_policy import (
     private_scope_granted_for,
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
     get_audit_port,
@@ -49,9 +50,10 @@ from sibyl_core.services.crawl_sources import (
     list_unlinked_document_chunks,
 )
 from sibyl_core.services.link_graph_status import get_link_graph_status_data
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 MEMORY_POLICY_CONTEXT_DATA_KEY = "_memory_policy_context"
@@ -120,9 +122,9 @@ async def get_graph_client(group_id: str | None = None) -> Any:
 
 async def get_graph_runtime(group_id: str) -> ManageGraphRuntime:
     if _entity_manager_factory is None and _relationship_manager_factory is None:
-        from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+        from sibyl_core.services import graph_runtime
 
-        runtime = await get_surreal_graph_runtime(str(group_id))
+        runtime = await graph_runtime.get_graph_runtime(str(group_id))
         return ManageGraphRuntime(
             client=runtime.client,
             entity_manager=runtime.entity_manager,
@@ -893,6 +895,11 @@ async def _task_for_status_edit(
         return None
 
 
+def _title_too_long(updates: Mapping[str, Any]) -> bool:
+    """Whether the stored row could not be loaded as a task or an epic again."""
+    return len(str(updates.get("title") or "")) > MAX_TITLE_LENGTH
+
+
 async def _update_task(
     entity_manager: Any,
     entity_id: str | None,
@@ -961,6 +968,13 @@ async def _update_task(
             action="update_task",
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+        )
+    if _title_too_long(updates):
+        return ManageResponse(
+            success=False,
+            action="update_task",
+            entity_id=entity_id,
+            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
         )
 
     # The caller is the editor. The completion record a status change keeps
@@ -1041,6 +1055,8 @@ async def _update_task(
             data=e.details,
         )
     if result:
+        if organization_id:
+            await enqueue_owed_embedding(result, organization_id)
         revision = getattr(result, "revision", None)
         revision = revision if isinstance(revision, int) else None
         return ManageResponse(
@@ -1336,6 +1352,13 @@ async def _update_epic(
             action="update_epic",
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+        )
+    if _title_too_long(updates):
+        return ManageResponse(
+            success=False,
+            action="update_epic",
+            entity_id=entity_id,
+            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
         )
 
     result = await entity_manager.update(entity_id, updates)
@@ -1806,6 +1829,21 @@ def _reader_visible_entities(
     ]
 
 
+async def _task_to_search_with(entity_manager: Any, task_manager: Any, task_id: str) -> Any | None:
+    """The task whose text becomes a search query, or None when there is none to show.
+
+    The query goes to the embedding provider, so a row readers are no longer
+    served is not found here either.
+    """
+    try:
+        entity = await entity_manager.get(task_id)
+        if not graph_metadata_recallable(entity.metadata):
+            return None
+        return task_manager._entity_to_task(entity)
+    except Exception:
+        return None
+
+
 async def _estimate_effort(
     entity_manager: Any,
     relationship_manager: Any,
@@ -1820,11 +1858,8 @@ async def _estimate_effort(
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    # Get the task
-    try:
-        entity = await entity_manager.get(task_id)
-        task = task_manager._entity_to_task(entity)
-    except Exception:
+    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    if task is None:
         return ManageResponse(
             success=False,
             action="estimate",
@@ -1987,11 +2022,8 @@ async def _suggest_knowledge(
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    # Get the task
-    try:
-        entity = await entity_manager.get(task_id)
-        task = task_manager._entity_to_task(entity)
-    except Exception:
+    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    if task is None:
         return ManageResponse(
             success=False,
             action="suggest",

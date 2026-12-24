@@ -127,6 +127,11 @@ async def remember_raw(
                     "scope_key": resolved.scope_key,
                 }
             )
+        memory_auth.refuse_project_scope_key_mismatch(
+            memory_scope=request.memory_scope,
+            scope_key=request.scope_key,
+            project_id=memory_auth.capture_project_hint(request),
+        )
         memory_auth.validate_diary_request(
             diary=request.diary,
             agent_id=request.agent_id,

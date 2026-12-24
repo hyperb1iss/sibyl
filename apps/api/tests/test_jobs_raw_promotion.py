@@ -3,9 +3,11 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from sibyl.jobs import raw_promotion
 from sibyl_core.models.entities import RelationshipType
@@ -16,6 +18,7 @@ from sibyl_core.services.surreal_content import (
     MemoryScope,
     RawMemory,
 )
+from tests.test_crawler_pipeline import QUOTED_KEY, RefusedKeyError
 
 
 def _raw_memory(
@@ -115,6 +118,32 @@ async def test_promote_raw_captures_fails_when_content_lineage_backfill_fails(
 
     with pytest.raises(RuntimeError, match="content lineage unavailable"):
         await raw_promotion.promote_raw_captures({}, memory.organization_id)
+
+
+async def test_a_refused_key_is_not_quoted_on_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    memory = _raw_memory()
+    save = AsyncMock()
+
+    async def refuse(_chunks):
+        raise RefusedKeyError
+
+    monkeypatch.setattr(raw_promotion, "list_raw_memories_for_promotion", _list_memories([memory]))
+    monkeypatch.setattr(
+        raw_promotion,
+        "EmbeddingService",
+        lambda: SimpleNamespace(embed_chunks_with_metadata=refuse),
+    )
+    monkeypatch.setattr(raw_promotion, "save_raw_memory", save)
+
+    with capture_logs() as logs:
+        result = await raw_promotion.promote_raw_captures({}, memory.organization_id)
+
+    [failed] = result["failed_records"]
+    saved = save.await_args.args[0].metadata["raw_promotion_error"]
+    assert "error_type=RefusedKeyError" in saved
+    assert "status_code=401" in saved
+    assert failed["error"] == saved
+    assert QUOTED_KEY not in f"{result}{saved}{logs}"
 
 
 def _source_record_id(adapter_record_id: str) -> str:

@@ -542,6 +542,10 @@ async def test_a_failed_graph_sweep_keeps_the_graph_lifecycle_counts(monkeypatch
     assert (result["checked"], result["recovered"], result["failed_organizations"]) == (2, 2, 1)
 
 
+def _graph_stamp() -> dict[str, Any]:
+    return {"provider": "fake", "model": "graph", "dimensions": 3, "stamp_version": 2}
+
+
 class _ProbeClient:
     """A graph client that answers the idle probe and records every round trip."""
 
@@ -555,7 +559,7 @@ class _ProbeClient:
         results: list[object] = []
         for statement in query.split(";")[:-1]:
             if "FROM type::record($state_key)" in statement:
-                state = {"complete_metadata": dict(params["stamp"]), "complete_age_seconds": 5}
+                state = {"complete_metadata": _graph_stamp(), "complete_age_seconds": 5}
                 results.append([state] if self.current else [])
             else:
                 results.append([])
@@ -574,8 +578,7 @@ _REPAIRS = (
 
 
 async def test_idle_organization_costs_one_graph_query_per_tick_and_no_repair(monkeypatch):
-    stamp = {"provider": "fake", "model": "graph", "dimensions": 3, "stamp_version": 2}
-    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=lambda: dict(stamp)))
+    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=_graph_stamp))
     monkeypatch.setattr(lifecycle_repair, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(
         lifecycle_repair.memory_embedding, "configured_embedding_provider", lambda: provider
@@ -615,8 +618,7 @@ async def test_idle_organization_costs_one_graph_query_per_tick_and_no_repair(mo
 
 
 async def test_an_organization_with_pending_work_still_gets_its_full_pass(monkeypatch):
-    stamp = {"provider": "fake", "model": "graph", "dimensions": 3, "stamp_version": 2}
-    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=lambda: dict(stamp)))
+    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=_graph_stamp))
     monkeypatch.setattr(lifecycle_repair, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(lifecycle_repair, "list_org_ids", AsyncMock(return_value=["busy"]))
     client = _ProbeClient("busy", current=False)
@@ -690,8 +692,7 @@ async def test_organizations_with_work_are_repaired_concurrently(monkeypatch):
 
 async def test_an_idle_organization_still_reports_the_verdict_its_planes_hold(monkeypatch):
     """A plane adopted without evidence keeps warning on every tick, skipped or not."""
-    stamp = {"provider": "fake", "model": "graph", "dimensions": 3, "stamp_version": 2}
-    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=lambda: dict(stamp)))
+    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=_graph_stamp))
     monkeypatch.setattr(lifecycle_repair, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(
         lifecycle_repair.memory_embedding, "configured_embedding_provider", lambda: provider
@@ -702,7 +703,7 @@ async def test_an_idle_organization_still_reports_the_verdict_its_planes_hold(mo
         async def execute_query_batch(self, query, **params):
             self.batches.append((query, dict(params)))
             state = {
-                "complete_metadata": dict(params["stamp"]),
+                "complete_metadata": _graph_stamp(),
                 "complete_age_seconds": 5,
                 "legacy_decision": "adopt",
                 "legacy_warning": LEGACY_WARNING_ADOPTED_WITHOUT_EVIDENCE,
@@ -742,8 +743,7 @@ async def test_an_idle_organization_still_reports_the_verdict_its_planes_hold(mo
 
 async def test_an_organization_holding_a_deferred_capture_gets_its_full_pass(monkeypatch):
     """A raw plane whose last pass set a capture aside is work, however current its sweep."""
-    stamp = {"provider": "fake", "model": "graph", "dimensions": 3, "stamp_version": 2}
-    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=lambda: dict(stamp)))
+    provider = SimpleNamespace(metadata=SimpleNamespace(to_dict=_graph_stamp))
     monkeypatch.setattr(lifecycle_repair, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(lifecycle_repair, "list_org_ids", AsyncMock(return_value=["held"]))
     raw_provider = SimpleNamespace(metadata=SimpleNamespace())

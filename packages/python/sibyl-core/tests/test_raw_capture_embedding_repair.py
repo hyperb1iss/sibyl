@@ -444,9 +444,9 @@ async def test_walk_leaves_text_and_vectors_on_the_server(content_store, monkeyp
         assert "embedding = NONE OR metadata.embedding_metadata IN [NONE, NULL]" in walk
         assert "metadata.embedding_metadata.model != $expected_metadata.model" in walk
         assert "??" not in walk
+    # The text is read once; the check before the request reads the lifecycle alone.
     fetches = [q for q in queries if " FROM $records " in q]
-    assert len(fetches) == 1
-    assert "raw_content" in fetches[0]
+    assert ["raw_content" in fetch for fetch in fetches] == [True, False]
 
 
 def test_the_owed_scan_projects_nothing_of_another_organizations_capture():

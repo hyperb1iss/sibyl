@@ -368,6 +368,9 @@ async def project_memory_entities(
             source.model_copy(update={"id": source_id}),
             source_id=source_id,
         )
+        if projected_source is None:
+            skipped += 1
+            continue
         projection_source = await _load_protected_projection_source(entity_manager, source_id)
         if projection_source is not None:
             if not _projection_source_matches_identity(projection_source, group_id, source_id):
@@ -465,6 +468,9 @@ async def project_extracted_memory_entities(
             source.model_copy(update={"id": source_id}),
             source_id=source_id,
         )
+        if projected_source is None:
+            skipped += 1
+            continue
         projection_source = (projection_sources or {}).get(source_id)
         if projection_source is None:
             if await _load_protected_projection_source(entity_manager, source_id) is not None:

@@ -348,6 +348,8 @@ async def project_entity_passages(
     """
     source_id = created_source_id or source.id
     stored_parent = await parent_lifecycle_as_stored(entity_manager, source, source_id=source_id)
+    if stored_parent is None:
+        return PassageProjectionResult(source_id=source_id, skipped=True, reason="source_gone")
     projection_source = None
     load_projection_source = getattr(entity_manager, "load_projection_source", None)
     if callable(load_projection_source):

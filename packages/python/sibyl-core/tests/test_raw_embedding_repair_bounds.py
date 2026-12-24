@@ -32,7 +32,11 @@ from sibyl_core.services.content_raw_embedding_repair import (
     RAW_CAPTURE_EMBEDDING_PLANE,
     repair_raw_capture_embeddings,
 )
-from sibyl_core.services.surreal_content import remember_raw_memory
+from sibyl_core.services.surreal_content import (
+    get_raw_memory,
+    remember_raw_memory,
+    save_raw_memory,
+)
 from tests.test_raw_capture_embedding_repair import provider, remember, stored
 from tests.test_reflection_identity import content_store as content_store
 
@@ -215,6 +219,47 @@ async def test_a_refused_row_is_isolated_stored_and_not_resent(content_store):
     third = await repair_raw_capture_embeddings(org, embedding_provider=refusing)
     assert any("refusal-2" in text for request in refusing.requests for text in request)
     assert third.refused == 1
+
+
+@pytest.mark.parametrize("change", ["redacted", "purged"])
+async def test_a_memory_corrected_during_a_split_page_is_not_sent_again(content_store, change):
+    """One refused row turns its page into many requests, minutes apart when the
+    provider is slow, and the page was read before the first of them."""
+    org = str(uuid4())
+    corrected = await capture(org, "the text its author takes back")
+    await capture(org, "poison")
+    others = [await capture(org, f"note {index}") for index in range(6)]
+
+    class CorrectedDuringTheFirstRequest(ScriptedProvider):
+        async def embed_texts(self, texts, *, input_kind: str = "document"):
+            if not self.requests:
+                if change == "purged":
+                    await query("DELETE raw_captures WHERE uuid = $id;", id=corrected)
+                else:
+                    memory = await get_raw_memory(organization_id=org, memory_id=corrected)
+                    assert memory is not None
+                    memory.metadata = {**memory.metadata, "lifecycle_flags": ["redacted"]}
+                    await save_raw_memory(memory, embedding_provider=None)
+            return await super().embed_texts(texts, input_kind=input_kind)
+
+    embedder = CorrectedDuringTheFirstRequest(
+        "current",
+        fail=lambda texts: RefusedError() if any("poison" in text for text in texts) else None,
+    )
+
+    first = await repair_raw_capture_embeddings(org, embedding_provider=embedder)
+
+    assert first.pending == 1
+    assert first.recovered == len(others)
+    holding = [texts for texts in embedder.requests if any("takes back" in t for t in texts)]
+    assert holding == embedder.requests[:1]
+
+    second = await repair_raw_capture_embeddings(org, embedding_provider=embedder)
+
+    assert (second.status, second.pending) == ("completed", 0)
+    assert [
+        texts for texts in embedder.requests if any("takes back" in t for t in texts)
+    ] == holding
 
 
 async def test_an_expired_refusal_is_retried_and_pruned(content_store):

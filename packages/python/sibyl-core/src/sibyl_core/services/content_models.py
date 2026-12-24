@@ -217,6 +217,21 @@ def raw_memory_currently_recallable(memory: RawMemory) -> bool:
     return raw_memory_recallable(memory) and raw_memory_matches_as_of(memory, datetime.now(UTC))
 
 
+def raw_memory_capture_sidecar(memory: RawMemory) -> bool:
+    """The copy the entity route archives beside a remembered memory.
+
+    It holds the graph row's id and type. Corrections reach the raw memory and
+    the graph row but never this copy, so its text can outlive a delete or a
+    redact, and nothing may offer it to a model as evidence. Raw promotion
+    also stamps a graph id, but only on organization and public rows.
+    """
+    return (
+        memory.entity_type != "raw_memory"
+        and bool(memory.entity_id)
+        and memory.memory_scope not in {MemoryScope.ORGANIZATION, MemoryScope.PUBLIC}
+    )
+
+
 def raw_memory_capture_surface(memory: RawMemory) -> str:
     metadata_surface = memory.metadata.get("capture_surface")
     value = memory.capture_surface if memory.capture_surface is not None else metadata_surface

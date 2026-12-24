@@ -29,6 +29,7 @@ from sibyl.persistence.content_runtime import (
 )
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.auth.memory_policy import MEMORY_OWNER_METADATA_KEYS
+from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.sources import SourceImportManifest
 from sibyl_core.observability import elapsed_ms
@@ -176,7 +177,14 @@ async def _promote_one(
         if not chunks:
             raise ValueError("raw capture produced no chunks")
 
-        embeddings, embedding_metadata = await embedder.embed_chunks_with_metadata(chunks)
+        try:
+            embeddings, embedding_metadata = await embedder.embed_chunks_with_metadata(chunks)
+        except Exception as exc:
+            # This reaches the log, the job result and the note itself.
+            told = " ".join(
+                f"{name}={value}" for name, value in provider_error_fields(exc).items() if value
+            )
+            raise RuntimeError(f"embedding failed: {told}") from exc
         if len(embeddings) != len(chunks):
             msg = f"embedding count mismatch: {len(embeddings)} for {len(chunks)} chunks"
             raise ValueError(msg)
