@@ -136,7 +136,7 @@ async def _verify_epic_access(
 
 
 async def _broadcast_epic_update(
-    epic_id: str, action: str, data: dict[str, Any], *, org_id: str | None = None
+    epic_id: str, action: str, data: dict[str, Any], *, org_id: str
 ) -> None:
     """Broadcast epic update event (scoped to org)."""
     await broadcast_event(

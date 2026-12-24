@@ -83,8 +83,11 @@ class TestConnectionManagerOrgScoping:
         assert not ws2.send_json.called
 
     @pytest.mark.asyncio
-    async def test_broadcast_without_org_reaches_all(self, manager: ConnectionManager) -> None:
-        """Broadcast without org_id should reach all connections."""
+    async def test_an_event_that_names_no_organization_reaches_nobody(
+        self, manager: ConnectionManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Another pod can still put one on the bus while a release rolls out."""
+        monkeypatch.setattr(websocket_module, "_manager", manager)
         ws1 = MagicMock()
         ws1.send_json = AsyncMock()
         ws2 = MagicMock()
@@ -95,12 +98,11 @@ class TestConnectionManagerOrgScoping:
             Connection(websocket=ws2, org_id="org_b"),
         ]
 
-        # Broadcast to all (system event)
-        await manager.broadcast("health_update", {"status": "ok"}, org_id=None)
+        await websocket_module.local_broadcast("crawl_progress", {"current_url": "x"}, None)
         await manager.flush()
 
-        assert ws1.send_json.called
-        assert ws2.send_json.called
+        assert not ws1.send_json.called
+        assert not ws2.send_json.called
 
     @pytest.mark.asyncio
     async def test_broadcast_starts_all_recipient_sends_concurrently(

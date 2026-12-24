@@ -194,7 +194,7 @@ class ConnectionManager:
             connections = list(self.active_connections)
         await asyncio.gather(*(conn.outbox.join() for conn in connections))
 
-    async def broadcast(self, event: str, data: dict[str, Any], org_id: str | None = None) -> None:
+    async def broadcast(self, event: str, data: dict[str, Any], org_id: str) -> None:
         """Queue an event for the clients in the same organization and return.
 
         Every event passes here on its way to a browser, whether a route, a job
@@ -204,10 +204,9 @@ class ConnectionManager:
         Args:
             event: Event type name.
             data: Event payload.
-            org_id: If provided, only broadcast to clients in this org.
-                   If None, broadcast to all clients (system events).
+            org_id: The organization whose clients receive the event.
         """
-        if org_id and event in READ_MEMO_INVALIDATING_EVENTS:
+        if event in READ_MEMO_INVALIDATING_EVENTS:
             invalidate_org_read_memos(org_id)
 
         if not self.active_connections:
@@ -221,16 +220,11 @@ class ConnectionManager:
 
         # Filter connections by org
         async with self._lock:
-            if org_id:
-                connections = [
-                    c
-                    for c in self.active_connections
-                    if c.org_id == org_id and _connection_accepts_event(c, event)
-                ]
-            else:
-                connections = [
-                    c for c in self.active_connections if _connection_accepts_event(c, event)
-                ]
+            connections = [
+                c
+                for c in self.active_connections
+                if c.org_id == org_id and _connection_accepts_event(c, event)
+            ]
 
         # A full outbox means the client has stopped reading; it is dropped
         # rather than allowed to pile up messages or stall anyone else.
@@ -378,8 +372,8 @@ def get_manager() -> ConnectionManager:
     return _manager
 
 
-async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | None = None) -> None:
-    """Broadcast an event to connected WebSocket clients.
+async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str) -> None:
+    """Broadcast an event to an organization's connected WebSocket clients.
 
     This is the main interface for other modules to send realtime updates.
 
@@ -393,7 +387,7 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
     Args:
         event: Event type name.
         data: Event payload.
-        org_id: Organization to broadcast to. If None, broadcasts to all clients.
+        org_id: The organization whose clients receive the event.
 
     Events:
         - entity_created: New entity added
@@ -402,7 +396,6 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
         - search_complete: Search finished (for async searches)
         - ingest_progress: Ingestion progress update
         - ingest_complete: Ingestion finished
-        - health_update: Server health changed (system-wide, no org filter)
     """
     try:
         if _pubsub_enabled:
@@ -427,8 +420,11 @@ async def local_broadcast(event: str, data: dict[str, Any], org_id: str | None) 
     Args:
         event: Event type name.
         data: Event payload.
-        org_id: Organization to broadcast to.
+        org_id: The organization whose clients receive the event.
     """
+    if org_id is None:
+        log.warning("event_without_organization_dropped", ws_event=event)
+        return
     manager = get_manager()
     await manager.broadcast(event, data, org_id=org_id)
 

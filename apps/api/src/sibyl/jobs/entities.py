@@ -176,7 +176,7 @@ async def _retry_surreal_write_conflict[T](
     raise RuntimeError(msg)
 
 
-async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str | None) -> None:
+async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Broadcast event via Redis pub/sub (worker runs in separate process)."""
     try:
         from sibyl.api.pubsub import publish_event

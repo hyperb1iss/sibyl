@@ -1003,13 +1003,14 @@ class TestCrawlWebSocketEvents:
             await broadcast_event(
                 WSEvent.CRAWL_COMPLETE,
                 {"source_id": "src-123", "status": "completed", "documents_crawled": 50},
+                org_id="org-abc",
             )
 
             # Verify broadcast was called with correct event type
             mock_manager.broadcast.assert_called_once_with(
                 "crawl_complete",
                 {"source_id": "src-123", "status": "completed", "documents_crawled": 50},
-                org_id=None,
+                org_id="org-abc",
             )
 
     @pytest.mark.asyncio
@@ -1025,12 +1026,13 @@ class TestCrawlWebSocketEvents:
             await broadcast_event(
                 WSEvent.CRAWL_STARTED,
                 {"source_id": "src-456", "max_pages": 100},
+                org_id="org-abc",
             )
 
             mock_manager.broadcast.assert_called_once_with(
                 "crawl_started",
                 {"source_id": "src-456", "max_pages": 100},
-                org_id=None,
+                org_id="org-abc",
             )
 
     @pytest.mark.asyncio

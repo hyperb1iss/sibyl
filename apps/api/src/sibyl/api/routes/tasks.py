@@ -362,7 +362,7 @@ async def create_task(
 
 
 async def _broadcast_task_update(
-    task_id: str, action: str, data: dict[str, Any], *, org_id: str | None = None
+    task_id: str, action: str, data: dict[str, Any], *, org_id: str
 ) -> None:
     """Broadcast task update event (scoped to org)."""
     await broadcast_event(
