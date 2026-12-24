@@ -14,6 +14,7 @@ from sibyl_core.services.graph_records import entity_from_surreal_row, relations
 from sibyl_core.services.memory_derivations import observation_from_record
 from sibyl_core.services.operational_relationships import snapshot_statement
 from sibyl_core.services.source_observations import SourceUnavailableError
+from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.services.operational_projection import OperationalProjectionSource
@@ -58,13 +59,9 @@ def _body(model) -> dict:
         "operational_write_witness",
         "fact_embedding",
         "embedding",
-        "retrieval_count",
-        "citation_count",
-        "last_recalled_at",
-        "last_used_at",
         "_direct_insert",
-        "misled_count",
         "revision",
+        *USAGE_STAMP_FIELDS,
     ):
         metadata.pop(key, None)
     payload["metadata"] = {key: value for key, value in metadata.items() if value is not None}

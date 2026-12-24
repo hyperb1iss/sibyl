@@ -376,6 +376,7 @@ def _settled_verdicts(
     from sibyl_core.services.graph_read_validation import (
         association_proof_inputs,
         entity_evidence_values,
+        entity_read_evidence,
     )
 
     settled: dict[str, bool | None] = {}
@@ -403,17 +404,12 @@ def _settled_verdicts(
                     continue
             if expected_entities is not None:
                 expected = expected_entities.get(target_id)
-                # The snapshot rows above carry no vectors, so the comparison
-                # must not either; entity_read_evidence draws the same line.
+                # The snapshot rows above carry no vectors, and a recall may
+                # have been counted since; neither makes this another row.
                 if (
                     expected is None
                     or entity is None
-                    or (
-                        expected.model_dump(mode="json", exclude={"embedding"})
-                        != entity.model_dump(mode="json", exclude={"embedding"})
-                        or expected.derivation_required != entity.derivation_required
-                        or expected.observed_revision != entity.observed_revision
-                    )
+                    or entity_read_evidence(expected) != entity_read_evidence(entity)
                 ):
                     settled[target_id] = False
                     continue

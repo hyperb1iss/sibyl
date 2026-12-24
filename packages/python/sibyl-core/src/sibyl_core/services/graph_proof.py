@@ -67,6 +67,7 @@ from sibyl_core.services.operational_relationships import (
     operational_relationship_current,
     operational_relationship_row_verdict,
 )
+from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 log = structlog.get_logger()
 
@@ -158,14 +159,11 @@ DIGEST_COLUMNS: dict[str, tuple[str, ...]] = {
         "title",
     ),
 }
-_RECALL_COUNTERS = frozenset(
-    {"citation_count", "last_recalled_at", "last_used_at", "misled_count", "retrieval_count"}
-)
 # What a digest leaves out: the identity its statement selects by, vectors
 # (no proof or drawing reads them), the counters graph_cache_invalidation
 # names as bookkeeping, and the witness column write fences touch.
 UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
-    "entity": frozenset({"uuid", "name_embedding"}) | _RECALL_COUNTERS,
+    "entity": frozenset({"uuid", "name_embedding"}) | USAGE_STAMP_FIELDS,
     "relates_to": frozenset({"uuid", "fact_embedding"}),
     "source_states": frozenset(
         {"organization_id", "source_kind", "source_id", "validation_write_witness"}
@@ -173,7 +171,7 @@ UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
     "memory_derivations": frozenset(
         {"organization_id", "target_kind", "target_id", "validation_write_witness"}
     ),
-    "raw_captures": frozenset({"uuid", "organization_id", "embedding"}) | _RECALL_COUNTERS,
+    "raw_captures": frozenset({"uuid", "organization_id", "embedding"}) | USAGE_STAMP_FIELDS,
 }
 
 
