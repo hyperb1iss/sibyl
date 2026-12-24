@@ -53,7 +53,7 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
-from sibyl_core.embeddings.provenance import provider_error_kind, provider_error_status
+from sibyl_core.embeddings.provenance import provider_error_fields
 
 log = structlog.get_logger()
 
@@ -63,12 +63,7 @@ async def _query_embedding(query: str) -> tuple[list[float], dict[str, str | int
     try:
         return await embed_query_with_metadata(query)
     except Exception as exc:
-        log.warning(
-            "rag_query_embedding_failed",
-            error_type=type(exc).__name__,
-            error_kind=provider_error_kind(exc),
-            status_code=provider_error_status(exc),
-        )
+        log.warning("rag_query_embedding_failed", **provider_error_fields(exc))
         return None
 
 

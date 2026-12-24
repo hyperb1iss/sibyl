@@ -8,7 +8,10 @@ from uuid import UUID
 import structlog
 
 from sibyl_core.embeddings import content as content_embeddings
-from sibyl_core.embeddings.provenance import document_chunk_embedding_metadata
+from sibyl_core.embeddings.provenance import (
+    document_chunk_embedding_metadata,
+    provider_error_fields,
+)
 from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
     create_embedding_provider,
@@ -456,7 +459,7 @@ async def search_documents(
         )
         query_embedding, query_metadata = embedded.vector, embedded.embedding_metadata
     except Exception as exc:
-        log.warning("document_vector_embedding_failed", error_type=type(exc).__name__)
+        log.warning("document_vector_embedding_failed", **provider_error_fields(exc))
 
     try:
         vector_rows_raw, lexical_rows_raw = await search_document_chunks(

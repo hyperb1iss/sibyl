@@ -14,6 +14,7 @@ from collections.abc import Sequence
 import structlog
 
 from sibyl_core.config import settings
+from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.embeddings.providers import (
     EmbeddingInputKind,
     EmbeddingProvider,
@@ -184,7 +185,7 @@ async def _embed_texts_for_write(
             items=len(texts),
             timeout_seconds=settings.graph_embedding_timeout_seconds,
             elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
-            error_type=type(exc).__name__,
+            **provider_error_fields(exc),
         )
         return None
 

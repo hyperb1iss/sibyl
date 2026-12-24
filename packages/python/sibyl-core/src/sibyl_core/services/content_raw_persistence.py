@@ -20,7 +20,7 @@ from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.config import settings
-from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY
+from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY, provider_error_fields
 from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
 )
@@ -292,7 +292,7 @@ async def _embed_raw_texts(
             items=len(texts),
             timeout_seconds=timeout_seconds,
             elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
-            error_type=type(exc).__name__,
+            **provider_error_fields(exc),
         )
         return None
 
