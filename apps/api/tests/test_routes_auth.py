@@ -10,9 +10,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Response
+from fastapi.testclient import TestClient
 from surrealdb.errors import SurrealError
 
+from sibyl.api.app import create_api_app
 from sibyl.api.errors import http_exception_payload
+from sibyl.api.rate_limit import limiter
 from sibyl.api.routes import auth as auth_routes
 from sibyl.auth.oauth_state import issue_state
 from sibyl_core.auth import AuthContext, AuthOrganization, AuthUser, OrganizationRole, PrincipalKind
@@ -645,6 +648,33 @@ async def test_a_password_form_refused_by_policy_ends_on_the_login_page(
 
     assert response.status_code == 302
     assert response.headers["location"].endswith("/login?error=break_glass_expired")
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"),
+    [
+        ("/auth/local/login", 403),
+        ("/auth/local/signup", 403),
+        # Policy has no say in these, and the body is as malformed.
+        ("/auth/device", 422),
+        ("/auth/device/token", 422),
+    ],
+)
+def test_a_malformed_body_is_refused_like_any_other(
+    monkeypatch: pytest.MonkeyPatch, path: str, refused: int
+) -> None:
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(settings, "break_glass_enabled", False)
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+    monkeypatch.setattr(limiter, "enabled", False)
+    malformed = {"email": "", "interval": "never"}
+
+    # Not a `with` block, so the app's lifespan does not start.
+    client = TestClient(create_api_app(), raise_server_exceptions=False)
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    assert client.post(path, json=malformed).status_code == refused
+    monkeypatch.setattr(settings, "local_auth_enabled", True)
+    assert client.post(path, json=malformed).status_code == 422
 
 
 @pytest.mark.asyncio

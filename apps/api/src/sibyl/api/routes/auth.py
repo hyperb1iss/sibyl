@@ -374,19 +374,23 @@ async def _read_auth_payload(request: Request) -> dict[str, str]:
         return {}
 
 
-async def _read_auth_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
+def _validated[BodyT: BaseModel](model: type[BodyT], data: dict[str, str]) -> BodyT:
     """Validate a JSON or form body, answering a bad field with the usual 422.
 
     These routes take both encodings, so FastAPI cannot parse the body for
     them, and a pydantic error raised inside a route reads as a server failure.
     """
     try:
-        return model.model_validate(await _read_auth_payload(request))
+        return model.model_validate(data)
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
         raise RequestValidationError(
             [{**error, "loc": ("body", *error["loc"])} for error in errors]
         ) from None
+
+
+async def _read_auth_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
+    return _validated(model, await _read_auth_payload(request))
 
 
 def _require_jwt_secret() -> str:
@@ -898,12 +902,13 @@ async def _complete_github_sign_in(request: Request) -> Response:
 @limiter.limit("10/minute")
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
-    body = await _read_auth_body(request, LocalSignupRequest)
-    invite_token = _auth_payload_invite_token(body.invite_token)
-    has_redirect = _auth_payload_has_redirect(body.redirect, request)
+    data = await _read_auth_payload(request)
+    invite_token = _auth_payload_invite_token(data.get("invite_token"))
+    has_redirect = _auth_payload_has_redirect(data.get("redirect"), request)
 
     try:
         await require_local_auth_allowed(request)
+        body = _validated(LocalSignupRequest, data)
         invite_token = await _require_signup_allowed(body=body)
         issued = await signup_local_user(
             email=body.email,
@@ -975,12 +980,13 @@ async def local_signup(request: Request, response: Response):
 @limiter.limit("5/minute")  # Strict limit to prevent brute force
 async def local_login(request: Request, response: Response):
     _ = _require_jwt_secret()
-    body = await _read_auth_body(request, LocalLoginRequest)
-    invite_token = _auth_payload_invite_token(body.invite_token)
-    has_redirect = _auth_payload_has_redirect(body.redirect, request)
+    data = await _read_auth_payload(request)
+    invite_token = _auth_payload_invite_token(data.get("invite_token"))
+    has_redirect = _auth_payload_has_redirect(data.get("redirect"), request)
 
     try:
         await require_local_auth_allowed(request)
+        body = _validated(LocalLoginRequest, data)
         break_glass_reason = require_break_glass_reason(body.break_glass_reason)
         await _validate_invitation_for_email(token=invite_token, email=body.email)
         issued = await login_local_user(
