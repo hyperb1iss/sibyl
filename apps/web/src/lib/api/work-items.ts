@@ -177,9 +177,10 @@ export interface Task {
   completed_at: string | null;
 }
 
-export interface TaskListResponse {
+/** One page of `/search/explore` in list mode, or every page joined together. */
+export interface ExploreList<Row> {
   mode: string;
-  entities: TaskSummary[];
+  entities: Row[];
   total: number;
   filters: Record<string, unknown>;
   has_more?: boolean;
@@ -187,6 +188,8 @@ export interface TaskListResponse {
   /** Where the next page starts when the server pages by database window. */
   next_offset?: number | null;
 }
+
+export type TaskListResponse = ExploreList<TaskSummary>;
 
 export interface TaskSummary {
   id: string;
@@ -242,12 +245,7 @@ export interface Epic {
   updated_at: string | null;
 }
 
-export interface EpicListResponse {
-  mode: string;
-  entities: EpicSummary[];
-  total: number;
-  filters: Record<string, unknown>;
-}
+export type EpicListResponse = ExploreList<EpicSummary>;
 
 export interface EpicSummary {
   id: string;
@@ -305,14 +303,19 @@ export interface CreateNoteRequest {
 }
 
 /** Explore list pages are capped server-side at 1000 rows. */
-export const TASK_PAGE_SIZE = 1000;
+export const LIST_PAGE_SIZE = 1000;
 /** The cap an API from before 1.3.1 still enforces. */
-export const LEGACY_TASK_PAGE_SIZE = 200;
+export const LEGACY_LIST_PAGE_SIZE = 200;
+
+export interface ListPage {
+  limit: number;
+  offset: number;
+}
 
 export const tasksApi = {
   list: (
-    params?: { project?: string; project_ids?: string[]; status?: TaskStatus },
-    page?: { limit?: number; offset?: number },
+    params: { project?: string; project_ids?: string[]; epic?: string; status?: TaskStatus } = {},
+    page: ListPage,
     options?: RequestOptions
   ) =>
     fetchApi<TaskListResponse>('/search/explore', {
@@ -320,11 +323,11 @@ export const tasksApi = {
       body: JSON.stringify({
         mode: 'list',
         types: ['task'],
-        project: params?.project,
-        project_ids: params?.project_ids,
-        status: params?.status,
-        limit: page?.limit ?? TASK_PAGE_SIZE,
-        offset: page?.offset ?? 0,
+        project: params.project,
+        project_ids: params.project_ids,
+        epic: params.epic,
+        status: params.status,
+        ...page,
       }),
       signal: options?.signal,
     }),
@@ -354,16 +357,16 @@ export const tasksApi = {
 };
 
 export const projectsApi = {
-  list: (options?: { includeArchived?: boolean } & RequestOptions) =>
+  list: (options: { includeArchived?: boolean } & RequestOptions, page: ListPage) =>
     fetchApi<TaskListResponse>('/search/explore', {
       method: 'POST',
       body: JSON.stringify({
         mode: 'list',
         types: ['project'],
-        limit: 100,
-        include_archived: options?.includeArchived ?? false,
+        include_archived: options.includeArchived ?? false,
+        ...page,
       }),
-      signal: options?.signal,
+      signal: options.signal,
     }),
 
   members: {
@@ -391,7 +394,8 @@ export const projectsApi = {
 
 export const epicsApi = {
   list: (
-    params?: { project?: string; project_ids?: string[]; status?: EpicStatus },
+    params: { project?: string; project_ids?: string[]; status?: EpicStatus } = {},
+    page: ListPage,
     options?: RequestOptions
   ) =>
     fetchApi<EpicListResponse>('/search/explore', {
@@ -399,28 +403,16 @@ export const epicsApi = {
       body: JSON.stringify({
         mode: 'list',
         types: ['epic'],
-        project: params?.project,
-        project_ids: params?.project_ids,
-        status: params?.status,
-        limit: 200,
+        project: params.project,
+        project_ids: params.project_ids,
+        status: params.status,
+        ...page,
       }),
       signal: options?.signal,
     }),
 
   get: (id: string, options?: RequestOptions) =>
     fetchApi<Entity>(`/entities/${id}`, { signal: options?.signal }),
-
-  tasks: (id: string, options?: RequestOptions) =>
-    fetchApi<TaskListResponse>('/search/explore', {
-      method: 'POST',
-      body: JSON.stringify({
-        mode: 'list',
-        types: ['task'],
-        epic: id,
-        limit: 200,
-      }),
-      signal: options?.signal,
-    }),
 };
 
 export const metricsApi = {

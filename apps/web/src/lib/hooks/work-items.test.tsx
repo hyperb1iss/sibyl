@@ -15,7 +15,7 @@ vi.mock('../api/work-items', async importOriginal => {
   };
 });
 
-import { LEGACY_TASK_PAGE_SIZE, TASK_PAGE_SIZE } from '../api/work-items';
+import { LEGACY_LIST_PAGE_SIZE, LIST_PAGE_SIZE } from '../api/work-items';
 import { fetchAllTasks, useProjects } from './work-items';
 
 function createWrapper() {
@@ -57,20 +57,20 @@ describe('fetchAllTasks', () => {
     expect(api.list).toHaveBeenNthCalledWith(
       1,
       { project_ids: ['p1'] },
-      { limit: TASK_PAGE_SIZE, offset: 0 },
+      { limit: LIST_PAGE_SIZE, offset: 0 },
       undefined
     );
     expect(api.list).toHaveBeenNthCalledWith(
       2,
       { project_ids: ['p1'] },
-      { limit: TASK_PAGE_SIZE, offset: 2 },
+      { limit: LIST_PAGE_SIZE, offset: 2 },
       undefined
     );
   });
 
   it('starts the next page where the server says its window ends', async () => {
     api.list
-      .mockResolvedValueOnce({ ...page(['a', 'b'], true, 3), next_offset: TASK_PAGE_SIZE })
+      .mockResolvedValueOnce({ ...page(['a', 'b'], true, 3), next_offset: LIST_PAGE_SIZE })
       .mockResolvedValueOnce(page(['c'], false, 3));
 
     const result = await fetchAllTasks(undefined);
@@ -80,8 +80,8 @@ describe('fetchAllTasks', () => {
       2,
       undefined,
       {
-        limit: TASK_PAGE_SIZE,
-        offset: TASK_PAGE_SIZE,
+        limit: LIST_PAGE_SIZE,
+        offset: LIST_PAGE_SIZE,
       },
       undefined
     );
@@ -122,14 +122,14 @@ describe('fetchAllTasks', () => {
     expect(api.list).toHaveBeenNthCalledWith(
       1,
       undefined,
-      { limit: TASK_PAGE_SIZE, offset: 0 },
+      { limit: LIST_PAGE_SIZE, offset: 0 },
       undefined
     );
     expect(api.list).toHaveBeenNthCalledWith(
       2,
       undefined,
       {
-        limit: LEGACY_TASK_PAGE_SIZE,
+        limit: LEGACY_LIST_PAGE_SIZE,
         offset: 0,
       },
       undefined
@@ -138,7 +138,7 @@ describe('fetchAllTasks', () => {
       3,
       undefined,
       {
-        limit: LEGACY_TASK_PAGE_SIZE,
+        limit: LEGACY_LIST_PAGE_SIZE,
         offset: 2,
       },
       undefined
@@ -156,13 +156,13 @@ describe('fetchAllTasks', () => {
     expect(api.list).toHaveBeenNthCalledWith(
       1,
       undefined,
-      { limit: TASK_PAGE_SIZE, offset: 0 },
+      { limit: LIST_PAGE_SIZE, offset: 0 },
       { signal: controller.signal }
     );
     expect(api.list).toHaveBeenNthCalledWith(
       2,
       undefined,
-      { limit: TASK_PAGE_SIZE, offset: 1 },
+      { limit: LIST_PAGE_SIZE, offset: 1 },
       { signal: controller.signal }
     );
   });
@@ -187,8 +187,8 @@ describe('fetchAllTasks', () => {
       2,
       undefined,
       {
-        limit: TASK_PAGE_SIZE,
-        offset: TASK_PAGE_SIZE,
+        limit: LIST_PAGE_SIZE,
+        offset: LIST_PAGE_SIZE,
       },
       undefined
     );
