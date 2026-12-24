@@ -1100,7 +1100,9 @@ def test_an_active_state_never_rescues_a_flagged_or_genuinely_duplicate_row() ->
 @pytest.mark.parametrize(
     ("scope_metadata", "reachable"),
     [
-        pytest.param({}, True, id="legacy-no-scope"),
+        pytest.param({"created_by": "user-1"}, True, id="own-no-scope"),
+        pytest.param({"created_by": "user-2"}, False, id="other-no-scope"),
+        pytest.param({}, False, id="writerless-no-scope"),
         pytest.param({"memory_scope": "private", "principal_id": "user-1"}, True, id="private-own"),
         pytest.param({"memory_scope": "project", "scope_key": "proj-1"}, True, id="project-member"),
         pytest.param(
@@ -1127,7 +1129,10 @@ async def test_correction_stamps_projections_but_discloses_only_readable_rows(
 
     async def get(entity_id: str) -> Any:
         return SimpleNamespace(
-            id=entity_id, created_by=None, observed_revision=1, metadata=dict(scope_metadata)
+            id=entity_id,
+            created_by=scope_metadata.get("created_by"),
+            observed_revision=1,
+            metadata=dict(scope_metadata),
         )
 
     runtime.execute_query = execute_query  # type: ignore[method-assign]
@@ -1491,6 +1496,7 @@ async def test_a_synchronous_create_reconciles_the_capture_before_writing_the_ro
     created_id, revision = await add_module._create_entity_record(
         _Manager(),
         entity,
+        can_read=lambda _row: True,
         generate_embeddings=False,
         organization_id="org-1",
     )
@@ -1534,6 +1540,7 @@ async def test_a_synchronous_create_reads_nothing_for_a_row_with_no_provenance(
     assert await add_module._create_entity_record(
         _Manager(),
         entity,
+        can_read=lambda _row: True,
         generate_embeddings=False,
         organization_id="org-1",
     ) == ("plain-row", None)

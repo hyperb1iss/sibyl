@@ -73,6 +73,8 @@ async def _plan(search_fn: Any):
     return await plan_synthesis(
         handbook_synthesis_request(project_id=_PROJECT, project_name="Sibyl"),
         organization_id=_ORG,
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         accessible_projects={_PROJECT},
         search_fn=search_fn,
         related_fn=_empty_related,

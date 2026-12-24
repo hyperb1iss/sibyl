@@ -1001,13 +1001,14 @@ class TestDeclaredPredicatesOnTheDefaultPath:
     """The async enqueue is what most writes take, so it must carry the type."""
 
     @staticmethod
-    def _target(entity_id: str, **metadata: Any) -> Entity:
+    def _target(entity_id: str, *, created_by: str | None = None, **metadata: Any) -> Entity:
         return Entity(
             id=entity_id,
             entity_type=EntityType.DECISION,
             name="Prior call",
             description="",
             content="the earlier decision",
+            created_by=created_by,
             metadata={"organization_id": TEST_ORG_ID, **metadata},
         )
 
@@ -1035,7 +1036,7 @@ class TestDeclaredPredicatesOnTheDefaultPath:
     async def test_enqueued_relationships_keep_the_declared_predicate(self) -> None:
         """A visible target keeps SUPERSEDES all the way into the queue payload."""
         async with mock_tools() as ctx:
-            ctx.entity_manager.add_entity(self._target("decision_older"))
+            ctx.entity_manager.add_entity(self._target("decision_older", created_by="principal-a"))
             by_target = await self._enqueued_relationships(
                 ctx,
                 ["supersedes:decision_older", "decision_sibling"],
@@ -1068,21 +1069,22 @@ class TestDeclaredPredicatesOnTheDefaultPath:
         assert "agent_declared" not in by_target["decision_theirs"]["metadata"]
 
     @pytest.mark.asyncio
-    async def test_org_visible_target_is_suppressible_by_any_member(self) -> None:
-        """An unstamped row is the ordinary corpus, and it must stay declarable.
-
-        Gating on write authority instead of visibility refused exactly this
-        case, which is most of what a real graph holds.
-        """
+    @pytest.mark.parametrize(
+        ("writer", "predicate"),
+        [("principal-a", "SUPERSEDES"), ("principal-b", "RELATED_TO"), (None, "RELATED_TO")],
+    )
+    async def test_unscoped_target_is_suppressible_by_its_writer_only(
+        self, writer: str | None, predicate: str
+    ) -> None:
         async with mock_tools() as ctx:
-            ctx.entity_manager.add_entity(self._target("decision_unstamped"))
+            ctx.entity_manager.add_entity(self._target("decision_unstamped", created_by=writer))
             by_target = await self._enqueued_relationships(
                 ctx,
                 ["supersedes:decision_unstamped"],
                 principal_id="principal-a",
             )
 
-        assert by_target["decision_unstamped"]["type"] == "SUPERSEDES"
+        assert by_target["decision_unstamped"]["type"] == predicate
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("scope", ["organization", "shared", "public", "team", "delegated"])
@@ -1098,6 +1100,7 @@ class TestDeclaredPredicatesOnTheDefaultPath:
         readable = memory_metadata_read_allowed(
             metadata,
             principal_id="principal-a",
+            row_author_id=None,
             private_scope_granted=True,
             accessible_projects=set(),
         )

@@ -67,6 +67,13 @@ project's members through this API.
 Who can read a single memory depends on its [scope](./rest-memory.md#memory-scopes) as well. Access
 to a project does not show you the private memories inside it.
 
+What only you can read is also yours to change and delete: your private entries, and your entries
+that belong to no project and name no scope. You need no more than `project_viewer` if the entry is
+in a project. For everyone else, organization admins included, it does not exist. The organization
+role `viewer` still changes nothing. An API key bound to projects can add an entry outside them, but
+not change or delete one there. Saving an entry again under its title is a change, too, and it never
+changes who can read the entry.
+
 ## Project Members
 
 A key with bindings has [extra limits](./auth-api-keys.md#projects-and-memory-spaces) here.

@@ -117,6 +117,7 @@ def observe_graph_snapshot(
         or not memory_metadata_read_allowed(
             entity.metadata,
             principal_id=authority.principal_id,
+            row_author_id=entity.created_by,
             private_scope_granted=private_scope_granted_for(
                 authority.scope_keys, principal_id=authority.principal_id
             ),

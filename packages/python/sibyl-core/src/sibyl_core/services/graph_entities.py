@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +10,7 @@ from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.embeddings.provenance import same_vector_identity
 from sibyl_core.embeddings.providers import entity_embedding_text
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import ACTIVITY_FIELDS
 from sibyl_core.services.graph_common import (
@@ -120,6 +120,7 @@ class EntityManager(_EntityWorkItemManager):
         *,
         principal_id: str,
         project_id: str | None,
+        can_read: Callable[[Entity], bool],
         generate_embedding: bool = False,
     ) -> Entity:
         """Persist an authenticated write with a native owner and project fence."""
@@ -132,6 +133,7 @@ class EntityManager(_EntityWorkItemManager):
             group_id=self._group_id,
             principal_id=principal_id,
             project_id=project_id,
+            can_read=can_read,
         )
 
     async def load_projection_source(self, source_id: str):
@@ -453,6 +455,19 @@ class EntityManager(_EntityWorkItemManager):
         )
         return {str(row["uuid"]) for row in rows}
 
+    async def _readers_outside_projects(
+        self, entity_id: str, changes: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """The audience a task leaves on its notes once ``changes`` put it in no project."""
+        from sibyl_core.tasks.notes import task_note_audience
+
+        try:
+            row = await self.get(entity_id)
+        except EntityNotFoundError:
+            return {}
+        metadata = {**row.metadata, **changes}
+        return task_note_audience(row.model_copy(update={"project_id": None, "metadata": metadata}))
+
     async def update(
         self,
         entity_id: str,
@@ -472,12 +487,16 @@ class EntityManager(_EntityWorkItemManager):
         # a pre-flattening row the snapshot would answer for the empty slot and
         # undo the removal. Healed before this write rather than after it.
         patch_attributes = patch.get("attributes")
+        moves = "project_id" in patch
+        readers: dict[str, Any] = {}
         if isinstance(patch_attributes, Mapping):
             await _heal_metadata_snapshots_for_write(
                 self._client,
                 {entity_id: patch_attributes},
                 group_id=self._group_id,
             )
+            if moves and patch["project_id"] is None:
+                readers = await self._readers_outside_projects(entity_id, patch_attributes)
         mirror_content = "description" in updates and "content" not in updates
         # An `$expected_revision = NONE OR ...` disjunct makes 3.2.4 plan this
         # write as a table scan; the guard is spelled only when it applies.
@@ -534,12 +553,13 @@ class EntityManager(_EntityWorkItemManager):
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
             """.replace("__REVISION_GUARD__", revision_guard).replace(
-                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if "project_id" in patch else ""
+                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""
             ),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,
             expected_revision=expected_revision,
+            readers=readers,
             mirror_content=mirror_content,
             content_mirror_types=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
             metadata_replacements={

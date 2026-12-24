@@ -247,7 +247,7 @@ async def test_no_type_of_value_in_a_compared_field_breaks_a_read(
 
 
 async def test_a_row_whose_project_is_no_text_is_shown_to_nobody(app: SimpleNamespace) -> None:
-    """Read as no project, it would be open to the whole organization."""
+    """Read as no project, it would be open to its writer, who may not be in the real one."""
     for kind in ("decision", "task"):
         fine = await work_item(app, EntityType(kind))
         rows = [
@@ -270,7 +270,10 @@ async def test_a_row_whose_project_is_no_text_is_shown_to_nobody(app: SimpleName
 async def test_a_row_whose_old_metadata_cannot_be_read_does_not_look_open(
     app: SimpleNamespace,
 ) -> None:
-    """The text in the row still names who could read it, and nothing else does."""
+    """The text in the row still names who could read it, and nothing else does.
+
+    Ada wrote the rows, and would read them if they named nobody.
+    """
     odd = r'"odd": "\ud83d"}'
     private = f'{{"memory_scope": "private", "principal_id": "{app.ada}", {odd}'
     for kind in ("decision", "task"):
@@ -281,12 +284,16 @@ async def test_a_row_whose_old_metadata_cannot_be_read_does_not_look_open(
                 app, kind, metadata=f'{{"project_id": "{app.other}", {odd}', project_id=None
             ),
         ]
-        for row in rows:
-            assert (await call(app, "GET", f"/entities/{row}", user=app.owen)).status_code == 404
-        for method, path, request in lists(app, kind):
-            answer = await call(app, method, path, user=app.owen, **request)
-            assert answer.status_code == 200, (path, request, answer.text)
-            assert [row for row in rows if row in answer.text] == [], (path, request)
+        for user in (app.ada, app.owen):
+            for row in rows:
+                hers = {"json": {"name": "Hers now"}}
+                for method, request in (("GET", {}), ("PATCH", hers), ("DELETE", {})):
+                    answer = await call(app, method, f"/entities/{row}", user=user, **request)
+                    assert answer.status_code == 404, (method, row, answer.text)
+            for method, path, request in (*lists(app, kind), *other_reads(app, kind)):
+                answer = await call(app, method, path, user=user, **request)
+                assert answer.status_code == 200, (path, request, answer.text)
+                assert [row for row in rows if row in answer.text] == [], (path, request)
 
 
 @pytest.mark.parametrize("size", [50_000, 50_001])
@@ -354,9 +361,9 @@ async def test_an_entry_with_an_empty_project_has_none(app: SimpleNamespace) -> 
     assert created.status_code == 201, created.text
     path = f"/entities/{created.json()['id']}"
     assert (await call(app, "GET", path)).status_code == 200
-    renamed = await call(app, "PATCH", path, user=app.owen, json={"name": "Still none"})
+    renamed = await call(app, "PATCH", path, json={"name": "Still none"})
     assert renamed.status_code == 200, renamed.text
-    assert (await call(app, "DELETE", path, user=app.owen)).status_code == 204
+    assert (await call(app, "DELETE", path)).status_code == 204
 
 
 async def test_no_request_gives_a_task_a_title_over_the_limit(

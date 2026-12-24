@@ -17,11 +17,7 @@ from typing import Any, Literal
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
+from sibyl_core.tools.helpers import memory_scope_guard
 from sibyl_core.tools.responses import TemporalEdge, TemporalResponse
 
 log = structlog.get_logger()
@@ -408,6 +404,20 @@ def _filter_history_edges(
     return filtered
 
 
+# What the read rule asks of an endpoint, beside its id.
+_ENDPOINT_AUDIENCE_FIELDS = (
+    "entity_type",
+    "attributes",
+    "memory_scope",
+    "project_id",
+    "created_by",
+)
+
+
+def _endpoint_audience_projection(side: str, prefix: str) -> str:
+    return ", ".join(f"{side}.{field} AS {prefix}_{field}" for field in _ENDPOINT_AUDIENCE_FIELDS)
+
+
 async def _load_native_temporal_edges(
     client: Any,
     *,
@@ -437,8 +447,8 @@ async def _load_native_temporal_edges(
         await client.execute_query(
             f"""
             SELECT uuid AS edge_id,
-                   in.attributes AS source_attributes,
-                   out.attributes AS target_attributes,
+                   {_endpoint_audience_projection("in", "source")},
+                   {_endpoint_audience_projection("out", "target")},
                    name,
                    fact,
                    in.uuid AS source_id,
@@ -480,27 +490,32 @@ def _reader_visible_edge_rows(
 
     A temporal edge carries both endpoint names and the fact text, so an
     unfiltered history is a whole-organization content dump. The endpoint
-    metadata bags are projected only to answer this question and are stripped
-    before an edge is built, so they never reach a response.
+    fields are projected only to answer this question and are stripped before
+    an edge is built, so they never reach a response.
     """
+    from sibyl_core.services.graph_records import entity_from_surreal_row
+
+    allowed = memory_scope_guard(
+        principal_id=principal_id,
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        surface="temporal",
+    )
     visible: list[dict[str, Any]] = []
     for row in rows:
-        endpoints = (row.pop("source_attributes", None), row.pop("target_attributes", None))
-        if all(
-            memory_metadata_read_allowed(
-                attributes if isinstance(attributes, dict) else None,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                private_scope_granted=private_scope_granted_for(
-                    allowed_memory_scope_keys, principal_id=principal_id
-                ),
-                row_project_id=memory_row_project_id(
-                    attributes if isinstance(attributes, dict) else None
-                ),
+        endpoints = [
+            entity_from_surreal_row(
+                {
+                    "uuid": row.get(f"{prefix}_id"),
+                    **{
+                        field: row.pop(f"{prefix}_{field}", None)
+                        for field in _ENDPOINT_AUDIENCE_FIELDS
+                    },
+                }
             )
-            for attributes in endpoints
-        ):
+            for prefix in ("source", "target")
+        ]
+        if all(allowed(endpoint) for endpoint in endpoints):
             visible.append(row)
     return visible
 

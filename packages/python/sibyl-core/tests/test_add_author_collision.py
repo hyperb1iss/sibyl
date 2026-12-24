@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import sibyl_core.tools.add as add_module
-from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
+from sibyl_core.auth.memory_policy import memory_metadata_read_allowed, memory_scope_policy_key
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph import (
     EntityManager,
@@ -27,7 +27,7 @@ from sibyl_core.services.graph import (
     SurrealGraphClient,
     prepare_graph_schema,
 )
-from sibyl_core.tools.add import add, resolve_write_id
+from sibyl_core.tools.add import add, resolve_write_target
 from sibyl_core.tools.helpers import _generate_id
 
 GROUP = "author-collision-org"
@@ -70,6 +70,8 @@ async def _write(
     scope: str | None = "private",
     project: str | None = None,
     category: str | None = None,
+    scope_key: str | None = None,
+    **reader: Any,
 ) -> Any:
     return await add(
         title,
@@ -79,11 +81,12 @@ async def _write(
         metadata={"organization_id": GROUP},
         principal_id=principal,
         memory_scope=scope,
-        scope_key=project if scope == "project" else None,
+        scope_key=project if scope == "project" else scope_key,
         project=project,
         sync=True,
         generate_embeddings=False,
         check_conflicts=False,
+        **reader,
     )
 
 
@@ -153,15 +156,70 @@ async def test_a_row_with_no_recorded_author_keeps_its_id(runtime: GraphRuntime)
             name="Legacy decision",
             description="written before authors were recorded",
             content="written before authors were recorded",
-            metadata={"organization_id": GROUP},
+            metadata={"organization_id": GROUP, "project_id": "project_p"},
         ),
         generate_embedding=False,
     )
 
-    written = await _write("Legacy decision", "now claimed", principal=ALICE, scope="project")
+    written = await _write(
+        "Legacy decision", "now claimed", principal=ALICE, scope="project", project="project_p"
+    )
 
     assert written.success, written.message
     assert written.id == legacy_id
+
+
+@pytest.mark.asyncio
+async def test_a_team_row_with_no_recorded_author_is_its_teams_to_rewrite(
+    runtime: GraphRuntime,
+) -> None:
+    legacy_id = _generate_id("decision", "Team decision", "general")
+    await runtime.entity_manager.create_direct(
+        Entity(
+            id=legacy_id,
+            entity_type=EntityType.DECISION,
+            name="Team decision",
+            content="the team's",
+            metadata={"organization_id": GROUP, "memory_scope": "team", "scope_key": "platform"},
+        ),
+        generate_embedding=False,
+    )
+
+    outside = await _write("Team decision", "Bob's", principal=BOB)
+    for_alice = await _write(
+        "Team decision", "Alice's", principal=ALICE, accessible_teams={"platform"}
+    )
+    for_the_team = await _write(
+        "Team decision",
+        "Alice's",
+        principal=ALICE,
+        scope="team",
+        scope_key="platform",
+        accessible_teams={"platform"},
+    )
+
+    assert outside.success and outside.id != legacy_id
+    assert (for_alice.success, for_alice.failure) == (False, "name_shared")
+    assert for_the_team.id == legacy_id
+
+
+@pytest.mark.asyncio
+async def test_a_key_leaves_a_row_alone_that_only_its_owner_can_read(
+    runtime: GraphRuntime,
+) -> None:
+    private = await _write("Rotate the keys", "Alice's", principal=ALICE, project="project_p")
+
+    by_key = await _write(
+        "Rotate the keys",
+        "the key's",
+        principal=ALICE,
+        scope="project",
+        project="project_p",
+        allowed_memory_scope_keys={memory_scope_policy_key("project", "project_p")},
+    )
+
+    assert by_key.success and by_key.id != private.id
+    assert await _content(runtime, str(private.id)) == "Alice's"
 
 
 @pytest.mark.asyncio
@@ -169,10 +227,15 @@ async def test_a_second_authors_project_of_the_same_name_is_refused(
     runtime: GraphRuntime,
 ) -> None:
     first = await _write(
-        "Platform", "Alice's project", principal=ALICE, entity_type="project", scope="project"
+        "Platform", "Alice's project", principal=ALICE, entity_type="project", scope=None
     )
     second = await _write(
-        "Platform", "Bob's project", principal=BOB, entity_type="project", scope="project"
+        "Platform",
+        "Bob's project",
+        principal=BOB,
+        entity_type="project",
+        scope=None,
+        accessible_projects={first.id},
     )
 
     assert first.success, first.message
@@ -186,7 +249,7 @@ async def test_a_second_authors_project_of_the_same_name_is_refused(
         "Alice's project, revised",
         principal=ALICE,
         entity_type="project",
-        scope="project",
+        scope=None,
     )
     assert alice_again.id == first.id
 
@@ -341,12 +404,14 @@ async def test_a_legacy_private_owner_keeps_their_row(
     assert memory_metadata_read_allowed(
         previous.metadata,
         principal_id=ALICE,
+        row_author_id=previous.created_by,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert not memory_metadata_read_allowed(
         previous.metadata,
         principal_id=BOB,
+        row_author_id=previous.created_by,
         private_scope_granted=True,
         accessible_projects=set(),
     )
@@ -389,12 +454,13 @@ async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
         return rows[identity]
 
     with pytest.raises(ValueError, match="already exists"):
-        await resolve_write_id(
+        await resolve_write_target(
             SimpleNamespace(get=get),
             entity_type="decision",
             base_parts=base,
             title="Shared title",
             principal_id=BOB,
             project="project_q",
+            can_read=lambda _row: True,
         )
     assert visited == identities

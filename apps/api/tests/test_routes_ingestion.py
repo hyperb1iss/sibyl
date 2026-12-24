@@ -506,7 +506,9 @@ async def test_document_import_refuses_a_key_outside_the_project_memory_space() 
 
     # The same refusal a direct REST write gets from this key.
     assert exc.value.status_code == 403
-    assert exc.value.detail == "api_key_memory_space_denied"
+    assert exc.value.detail == (
+        'api_key_memory_space_denied: this API key writes only to project "project_456"'
+    )
     start.assert_not_awaited()
     enqueue.assert_not_awaited()
     assert audit.await_args.kwargs["policy_reason"] == "api_key_memory_space_denied"

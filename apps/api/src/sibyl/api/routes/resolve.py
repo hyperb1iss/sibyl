@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from sibyl.api.routes import memory_auth
+from sibyl.api.routes.entity_policy import entity_read_project_id
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -18,13 +17,10 @@ from sibyl.auth.dependencies import (
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.graph_runtime import execute_surreal_graph_query, get_entity_graph_runtime
 from sibyl_core.auth import AuthOrganization, OrganizationRole
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph_records import entities_from_rows
 from sibyl_core.services.surreal_content import RawMemory, resolve_raw_memory_prefix
+from sibyl_core.tools.helpers import memory_scope_guard
 
 log = structlog.get_logger()
 _RAW_MEMORY_TYPE = "raw_memory"
@@ -63,41 +59,12 @@ def _prefix_candidates(prefix: str, entity_type: str | None) -> list[str]:
     return list(dict.fromkeys(candidate for candidate in candidates if candidate))
 
 
-def _row_metadata(row: dict[str, object]) -> dict[str, object]:
-    """Read a row's metadata bag.
-
-    A graph row stores it in the flexible `attributes` column; `metadata` is
-    the name the Entity model gives it. The projection is accepted under
-    either name so a row's scope is never read as absent — an absent scope
-    reads as unscoped, which fails open.
-    """
-    for key in ("attributes", "metadata"):
-        value = row.get(key)
-        if isinstance(value, dict):
-            return {str(field): field_value for field, field_value in value.items()}
-    return {}
-
-
-def _row_project_id(row: dict[str, object]) -> str | None:
-    entity_type = str(row.get("entity_type") or "")
-    entity_id = str(row.get("uuid") or row.get("id") or "")
-    if entity_type == EntityType.PROJECT.value:
-        return entity_id or None
-
-    project_id = row.get("project_id")
-    if project_id:
-        return str(project_id)
-
-    metadata_project = _row_metadata(row).get("project_id")
-    return str(metadata_project) if metadata_project else None
-
-
-def _candidate_from_row(row: dict[str, object]) -> ResolveCandidate:
+def _candidate_from_entity(entity: Entity) -> ResolveCandidate:
     return ResolveCandidate(
-        id=str(row.get("uuid") or row.get("id") or ""),
-        entity_type=str(row.get("entity_type") or ""),
-        name=str(row.get("name") or ""),
-        project_id=_row_project_id(row),
+        id=entity.id,
+        entity_type=entity.entity_type.value,
+        name=entity.name,
+        project_id=entity_read_project_id(entity),
     )
 
 
@@ -107,50 +74,6 @@ def _candidate_from_raw_memory(memory: RawMemory) -> ResolveCandidate:
         entity_type=_RAW_MEMORY_TYPE,
         name=memory.title or memory.source_id or memory.id,
         project_id=memory.project_id,
-    )
-
-
-def _entity_project_id(entity: Any, entity_id: str) -> str | None:
-    entity_type = str(getattr(getattr(entity, "entity_type", ""), "value", ""))
-    if entity_type == EntityType.PROJECT.value:
-        return entity_id
-
-    project_id = getattr(entity, "project_id", None)
-    if project_id:
-        return str(project_id)
-
-    metadata = getattr(entity, "metadata", {}) or {}
-    if isinstance(metadata, dict):
-        metadata_project = metadata.get("project_id")
-        return str(metadata_project) if metadata_project else None
-    return None
-
-
-def _scope_visible(
-    metadata: object,
-    *,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    entity_type: str | None = None,
-    entity_id: str | None = None,
-) -> bool:
-    # A resolve candidate carries the entity's name, so the scope rule has to
-    # run before one is built. Matching on project alone let every row without
-    # a project through, private ones included.
-    return memory_metadata_read_allowed(
-        metadata if isinstance(metadata, dict) else None,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        private_scope_granted=private_scope_granted_for(
-            allowed_memory_scope_keys, principal_id=principal_id
-        ),
-        row_project_id=memory_row_project_id(
-            metadata if isinstance(metadata, dict) else None,
-            entity_type=entity_type,
-            entity_id=entity_id,
-        ),
     )
 
 
@@ -220,7 +143,8 @@ async def _resolve_via_surreal(
     entity_type_clause = "AND entity_type = $entity_type" if entity_type else ""
     prefix_clause = " OR ".join(clauses)
     query = (
-        "SELECT uuid, name, entity_type, attributes "  # noqa: S608
+        "SELECT uuid, name, entity_type, attributes, "  # noqa: S608
+        "memory_scope, project_id, created_by "
         "FROM entity "
         "WHERE group_id = $group_id "
         f"AND ({prefix_clause}) "
@@ -231,17 +155,17 @@ async def _resolve_via_surreal(
     rows = await execute_surreal_graph_query(group_id, query, **params)
     if rows is None:
         return None
+    # A candidate carries the entity's name, so the scope rule runs before one
+    # is built. Matching on project alone let every row without a project
+    # through, private ones included.
+    allowed = memory_scope_guard(
+        principal_id=principal_id,
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        surface="resolve",
+    )
     return [
-        _candidate_from_row(row)
-        for row in rows
-        if _scope_visible(
-            _row_metadata(row),
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            entity_type=str(row.get("entity_type") or "") or None,
-            entity_id=str(row.get("uuid") or row.get("id") or "") or None,
-        )
+        _candidate_from_entity(entity) for entity in entities_from_rows(rows) if allowed(entity)
     ]
 
 
@@ -257,7 +181,7 @@ async def _resolve_via_entity_manager(
 ) -> list[ResolveCandidate]:
     runtime = await get_entity_graph_runtime(group_id)
     manager = runtime.entity_manager
-    entities: list[Any]
+    entities: list[Entity]
     if entity_type:
         entities = await manager.list_by_type(
             EntityType(entity_type),
@@ -267,28 +191,17 @@ async def _resolve_via_entity_manager(
     else:
         entities = await manager.list_all(limit=limit * 20, include_archived=True)
 
+    allowed = memory_scope_guard(
+        principal_id=principal_id,
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        surface="resolve",
+    )
     matches: list[ResolveCandidate] = []
     for entity in entities:
-        entity_id = str(getattr(entity, "id", ""))
-        if not _matches_candidate_prefix(entity_id, prefixes):
+        if not _matches_candidate_prefix(entity.id, prefixes) or not allowed(entity):
             continue
-        if not _scope_visible(
-            getattr(entity, "metadata", None),
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            entity_type=str(getattr(getattr(entity, "entity_type", ""), "value", "")) or None,
-            entity_id=entity_id,
-        ):
-            continue
-        matches.append(
-            ResolveCandidate(
-                id=entity_id,
-                entity_type=str(getattr(getattr(entity, "entity_type", ""), "value", "")),
-                name=str(getattr(entity, "name", "")),
-                project_id=_entity_project_id(entity, entity_id),
-            )
-        )
+        matches.append(_candidate_from_entity(entity))
         if len(matches) >= limit:
             break
     return matches

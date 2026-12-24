@@ -423,6 +423,7 @@ async def _readable_correction_targets(
         if not memory_metadata_read_allowed(
             row_metadata,
             principal_id=principal_id,
+            row_author_id=getattr(row, "created_by", None),
             private_scope_granted=private_scope_granted_for(
                 allowed_memory_scope_keys, principal_id=principal_id
             ),

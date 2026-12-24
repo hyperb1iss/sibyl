@@ -41,7 +41,10 @@ async def test_related_final_edge_proof_denies_prior_generation_with_current_end
         if edge.relationship_type == RelationshipType.PART_OF
     )
     ordinary = Entity(
-        id="ordinary-neighbor", name="Independent resource", entity_type=EntityType.NOTE
+        id="ordinary-neighbor",
+        name="Independent resource",
+        entity_type=EntityType.NOTE,
+        created_by="user_a",
     )
     await runtime.entity_manager.create_direct(ordinary, generate_embedding=False)
     ordinary_edge = Relationship(

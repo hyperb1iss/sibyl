@@ -6,14 +6,10 @@ from typing import Any
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
+from sibyl_core.services.graph_visibility import graph_row_scope_allowed
 
 log = structlog.get_logger()
 
@@ -60,21 +56,13 @@ def memory_scope_guard(
 
     def allowed(entity: Any) -> bool:
         nonlocal reported
-        decision = memory_metadata_read_allowed(
-            getattr(entity, "metadata", None),
+        decision = graph_row_scope_allowed(
+            entity,
             principal_id=principal_id,
             accessible_projects=accessible_projects,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
-            private_scope_granted=private_scope_granted_for(
-                allowed_memory_scope_keys, principal_id=principal_id
-            ),
-            row_project_id=memory_row_project_id(
-                getattr(entity, "metadata", None),
-                entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                entity_id=getattr(entity, "id", None),
-            ),
         )
         if not decision and unauthenticated and not reported:
             reported = True

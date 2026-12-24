@@ -938,12 +938,18 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
 
     monkeypatch.setattr(context_module, "context_search", fake_native_context_search)
 
-    def entity(entity_id: str, entity_type: str, project_id: str | None = None) -> SimpleNamespace:
+    def entity(
+        entity_id: str,
+        entity_type: str,
+        project_id: str | None = None,
+        created_by: str | None = None,
+    ) -> SimpleNamespace:
         metadata = {"project_id": project_id} if project_id else {}
         return SimpleNamespace(
             id=entity_id,
             entity_type=SimpleNamespace(value=entity_type),
             name=entity_id,
+            created_by=created_by,
             metadata=metadata,
         )
 
@@ -960,7 +966,14 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
                 (entity("task-hidden", "task", "project-hidden"), relationship("task-hidden")),
                 (entity("project-hidden", "project"), relationship("project-hidden")),
                 (entity("project-visible", "project"), relationship("project-visible")),
-                (entity("pattern-unassigned", "pattern"), relationship("pattern-unassigned")),
+                (
+                    entity("pattern-own", "pattern", created_by="user-123"),
+                    relationship("pattern-own"),
+                ),
+                (
+                    entity("pattern-other", "pattern", created_by="user-other"),
+                    relationship("pattern-other"),
+                ),
             ]
         )
     )
@@ -974,6 +987,7 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
             "ship trust",
             intent="decide",
             organization_id="org-123",
+            principal_id="user-123",
             accessible_projects={"project-visible"},
             limit=1,
             include_related=True,
@@ -983,7 +997,7 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
     assert pack.items[0].related is not None
     assert [item.id for item in pack.items[0].related] == [
         "project-visible",
-        "pattern-unassigned",
+        "pattern-own",
     ]
 
 
@@ -1604,6 +1618,7 @@ _NOISY_METADATA = {
     "tags": ["surreal"],
     "priority": "high",
     "updated_at": "2026-05-12T08:04:21Z",
+    "project_id": "project-1",
     "metadata": '{"nested": "double-serialized copy"}',
     "retrieval_signals": ["node_vector"],
     "retrieval_ranks": {"node_vector": 1},
@@ -1667,6 +1682,37 @@ async def test_pack_items_trim_retrieval_plumbing_by_default(
         "assignees",
     ):
         assert noisy not in kept, f"{noisy} leaked into lean pack metadata"
+
+
+@pytest.mark.asyncio
+async def test_a_packed_row_without_an_audience_keeps_its_writer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A synthesized section asks the read rule again, and that row's audience is its writer."""
+    from sibyl_core.services.synthesis import _context_item_allowed_for_render
+
+    responses = {
+        ContextFacet.ACTIVE_WORK: [
+            _result("note-1", "note", "Note", metadata={"created_by": "user-123"}),
+        ],
+    }
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+    pack = await compile_context(
+        "ship faster", intent="build", organization_id="org-123", principal_id="user-123"
+    )
+
+    readers = {
+        reader
+        for reader in ("user-123", "user-other")
+        if _context_item_allowed_for_render(
+            metadata=pack.items[0].metadata,
+            project_id=None,
+            principal_id=reader,
+            accessible_projects=set(),
+        )
+    }
+
+    assert readers == {"user-123"}
 
 
 @pytest.mark.asyncio
@@ -1977,6 +2023,7 @@ async def test_pack_stays_full_when_captures_and_their_episodes_both_qualify(
                 "entity_type": entity_type,
                 "content": f"{name}: the pool ran dry under load.",
                 "group_id": "org-123",
+                "created_by": "user-123",
                 "attributes": {},
             },
             signal=RetrievalSignal.NODE_FULLTEXT,
@@ -2051,6 +2098,7 @@ async def test_naive_pack_stays_full_when_same_lineage_rows_both_qualify(
                 "entity_type": entity_type,
                 "content": f"{name}: drain the pool before deploy.",
                 "group_id": "org-123",
+                "created_by": "user-123",
                 "attributes": {},
             },
             signal=RetrievalSignal.NODE_FULLTEXT,
@@ -2653,9 +2701,10 @@ def test_markdown_skips_memory_line_when_content_equals_name() -> None:
     assert "Memory:" not in markdown
 
 
-def _neighbor(entity_id: str, metadata: dict[str, Any]) -> Any:
+def _neighbor(entity_id: str, metadata: dict[str, Any], created_by: str | None = None) -> Any:
     return SimpleNamespace(
         id=entity_id,
+        created_by=created_by,
         entity_type=SimpleNamespace(value="decision"),
         name="Neighbor decision",
         content="derived support content",
@@ -2713,14 +2762,16 @@ async def test_default_related_items_batch_drops_a_private_neighbor() -> None:
         "decision_private",
         {"memory_scope": "private", "principal_id": "victim"},
     )
-    shared_neighbor = _neighbor("decision_shared", {})
+    unscoped_neighbor = _neighbor("decision_unscoped", {}, created_by="victim")
+    own_neighbor = _neighbor("decision_own", {}, created_by="attacker")
     runtime = SimpleNamespace(
         relationship_manager=SimpleNamespace(
             get_related_entities_batch=AsyncMock(
                 return_value={
                     "session_seed": [
                         (private_neighbor, _edge("session_seed", "decision_private")),
-                        (shared_neighbor, _edge("session_seed", "decision_shared")),
+                        (unscoped_neighbor, _edge("session_seed", "decision_unscoped")),
+                        (own_neighbor, _edge("session_seed", "decision_own")),
                     ]
                 }
             )
@@ -2739,7 +2790,7 @@ async def test_default_related_items_batch_drops_a_private_neighbor() -> None:
             principal_id="attacker",
         )
 
-    assert [item.id for item in related["session_seed"]] == ["decision_shared"]
+    assert [item.id for item in related["session_seed"]] == ["decision_own"]
 
 
 @pytest.mark.asyncio

@@ -3,10 +3,9 @@
 Every node lane narrows by project in SurrealQL before the read rule runs in
 Python. The narrowing named only the reader's projects, so a reader holding
 any project never fetched a project-less row: not their own project-less
-private notes, not their team's notes, and not the legacy unscoped rows the
-rule admits org-wide. A reader holding no project got no narrowing at all and
-saw them, so granting an API key one project hid rows the narrower key could
-read.
+private notes, not their team's notes, and not the notes they wrote that carry
+no scope. A reader holding no project got no narrowing at all and saw them, so
+granting an API key one project hid rows the narrower key could read.
 
 A lane fetches a project-less row exactly when the rule could admit it, and
 never fetches a row it denies, such as another member's private note.
@@ -83,7 +82,11 @@ _ROWS: dict[str, tuple[EntityType, str | None, dict[str, str]]] = {
         None,
         {"memory_scope": "private", "principal_id": "bob"},
     ),
-    "legacy-unscoped": (EntityType.NOTE, None, {}),
+    # No scope and no project: the writer's own, whoever the bag says wrote it.
+    "own-unscoped": (EntityType.NOTE, None, {"created_by": "a-program"}),
+    "own-unscoped-in-bag": (EntityType.NOTE, None, {"created_by": READER}),
+    "other-unscoped": (EntityType.NOTE, None, {"created_by": READER}),
+    "writerless-unscoped": (EntityType.NOTE, None, {}),
     "own-private-in-p": (
         EntityType.NOTE,
         PROJECT_P,
@@ -114,29 +117,37 @@ _ROWS: dict[str, tuple[EntityType, str | None, dict[str, str]]] = {
         None,
         {"memory_scope": "team", "scope_key": OTHER_TEAM, "principal_id": "carol"},
     ),
+    "crawled": (EntityType.NOTE, None, {"memory_scope": "organization"}),
+    "public": (EntityType.NOTE, None, {"memory_scope": "public"}),
     PROJECT_P: (EntityType.PROJECT, None, {}),
     PROJECT_Q: (EntityType.PROJECT, None, {}),
     PROJECT_R: (EntityType.PROJECT, None, {}),
 }
 
+# The writer column, for the rows that have one.
+_WRITERS = {"own-unscoped": READER, "other-unscoped": "bob"}
+OWN_UNSCOPED = {"own-unscoped", "own-unscoped-in-bag"}
+
 # Alice is a member of P and Q and of one team; R and the other team are not hers.
 READABLE_ACROSS_PROJECTS = {
     "own-projectless-private",
-    "legacy-unscoped",
+    *OWN_UNSCOPED,
     "own-private-in-p",
     "own-private-in-q",
     "shared-in-p",
     "team-note",
+    "crawled",
     PROJECT_P,
     PROJECT_Q,
 }
 # An explicit project keeps that project and every project-less row she may read.
 READABLE_IN_P = {
     "own-projectless-private",
-    "legacy-unscoped",
+    *OWN_UNSCOPED,
     "own-private-in-p",
     "shared-in-p",
     "team-note",
+    "crawled",
     PROJECT_P,
 }
 
@@ -178,6 +189,7 @@ async def graph(request: pytest.FixtureRequest) -> AsyncIterator[SurrealGraphCli
                     description="salary bands for the review",
                     content="salary bands for the review",
                     organization_id=group_id,
+                    created_by=_WRITERS.get(uuid),
                     created_at=datetime(2026, 1, 1, tzinfo=UTC),
                     embedding=_VECTOR,
                     metadata={
@@ -323,7 +335,7 @@ async def test_a_lane_fetches_exactly_the_rows_the_reader_may_read(
     fetched = await _lane(graph, plan, lane)
 
     # Fetched and admitted agree: nothing the rule admits is narrowed away, and
-    # nothing it denies (bob's private note, project R, the other team) is
+    # nothing it denies (bob's notes, project R, the other team) is
     # pulled into the pool where it could take a lane slot.
     assert {candidate.id for candidate in fetched} == readable
     assert _admitted(fetched, plan) == readable
@@ -341,7 +353,8 @@ async def test_granting_a_key_a_project_keeps_its_project_less_rows(
     narrow = _plan(graph, allowed_memory_scope_keys=private_only)
     wide = _plan(graph, allowed_memory_scope_keys=with_project)
 
-    projectless = {"own-projectless-private", "legacy-unscoped"}
+    # A crawled page asks a key for no grant, as document search asks none.
+    projectless = {"own-projectless-private", *OWN_UNSCOPED, "crawled"}
     assert _admitted(await _lane(graph, narrow, lane), narrow) == projectless
     assert _admitted(await _lane(graph, wide, lane), wide) == projectless | {
         "own-private-in-p",

@@ -37,9 +37,19 @@ async def test_candidates_use_current_source_rows_after_policy_change(
         entity_type=EntityType.PASSAGE,
         name="Retained child",
         content=memory.raw_content,
-        metadata={"projection_kind": "passage", "parent_entity_id": parent.id},
+        metadata={
+            "projection_kind": "passage",
+            "parent_entity_id": parent.id,
+            "memory_scope": "private",
+            "principal_id": "user_a",
+        },
     )
-    ordinary = Entity(id="candidate-ordinary", entity_type=EntityType.NOTE, name="Resource")
+    ordinary = Entity(
+        id="candidate-ordinary",
+        entity_type=EntityType.NOTE,
+        name="Resource",
+        metadata={"memory_scope": "private", "principal_id": "user_a"},
+    )
     await runtime.entity_manager.create_direct_bulk([child, ordinary], generate_embeddings=False)
     ids = [parent.id, ordinary.id]
     if include_child:

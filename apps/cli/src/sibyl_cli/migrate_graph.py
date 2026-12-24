@@ -39,6 +39,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from sibyl_core.auth.memory_policy import PROJECT_ADDRESSED_TYPES
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 
 # Categories the server stamps on rows it derives itself.
@@ -51,7 +52,7 @@ SKIPPED_TYPES = frozenset({"topic", "passage", "project"})
 RETIRED_STATES = frozenset({"contested", "retired", "quarantined", "superseded", "withdrawn"})
 # Edges the target re-derives or implies, never declared by this pass.
 IMPLIED_EDGES = frozenset({"PART_OF", "MENTIONS"})
-# Scopes a row can land in on the target. The server authorizes every other
+# Scopes a row can carry on the source and still move. The server authorizes every other
 # declared scope against an audience (a team, a delegation) that exists only
 # on the source, or refuses it outright, so such rows are planned out.
 TARGET_SCOPES = frozenset({None, "private", "project"})
@@ -234,7 +235,11 @@ def _target_scope(entity: SourceEntity, *, share_private: bool) -> str | None:
         return "private"
     if entity.memory_scope == "private":
         return "project" if share_private else "private"
-    return entity.memory_scope
+    # Every row here is in the project, so a memory that names no scope is read by
+    # the project and says so on the target. A task or epic never carries a scope.
+    if entity.entity_type in PROJECT_ADDRESSED_TYPES:
+        return entity.memory_scope
+    return "project"
 
 
 def _id_key(entity: SourceEntity, name: str) -> tuple[str, str]:
@@ -947,7 +952,7 @@ async def execute_plan(
                     or kind not in {"epic", "milestone"}
                     or getattr(exc, "error_code", None) not in {None, "constraint_violation"}
                 ):
-                    outcome.failures.append(f"{kind} {origin}: {exc}")
+                    outcome.failures.append(f"{kind} {origin} ({node.name}): {exc}")
                     return None
                 response = None
         if response is None:

@@ -172,8 +172,8 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     -- Absent means "this write does not speak to scope", which is the common
     -- case: a write is a full replace and most callers rebuild an Entity
     -- without carrying the scope forward. Overwriting on absence let any
-    -- reprojection or restore silently unscope a row into the read path's
-    -- fail-open. A caller that means "no scope" sends CLEAR_MEMORY_SCOPE.
+    -- reprojection or restore silently unscope a private row, which opens it to
+    -- its project. A caller that means "no scope" sends CLEAR_MEMORY_SCOPE.
     memory_scope = IF $input.memory_scope = '{CLEAR_MEMORY_SCOPE}' {{ NONE }}
         ELSE {{ $input.memory_scope ?? memory_scope }},
     -- Same absence rule as memory_scope, for the same reason: a write is a full
@@ -408,9 +408,9 @@ async def heal_entity_metadata_snapshots(
 ) -> None:
     """Normalize any pre-flattening row these records are about to overwrite.
 
-    Every path that writes entity rows calls this first, including the two
-    migrations that drive the canonical upsert themselves. Those are the writers
-    that clear keys on rollback, so they are the ones that most need it.
+    Every path that writes entity rows calls this first, including the
+    migrations, which write rows with a query of their own. They clear keys on
+    rollback, so they are the ones that most need it.
     """
     await _heal_metadata_snapshots_for_write(
         client,
@@ -1012,7 +1012,7 @@ def _entity_record(
     # The upsert preserves the stored scope when this is None, because a write
     # is a full replace and most callers rebuild an Entity without carrying the
     # scope forward -- a reprojection or restore would otherwise silently
-    # unscope a row and hand it to the read path's fail-open. A caller that
+    # unscope a private row and open it to its project. A caller that
     # genuinely means "no scope" says so with CLEAR_MEMORY_SCOPE, which reaches
     # the query as a value and overwrites rather than being skipped.
     memory_scope = _metadata_str(metadata, "memory_scope")

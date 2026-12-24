@@ -132,13 +132,13 @@ class MemoryCaptureService:
 
         # The graph row carries no scope column, so retrieval and projection
         # authorize a candidate from this metadata alone. An unstamped row reads
-        # as unscoped and is served to every principal in the organization, and
-        # an owner field surviving from request.metadata names whoever the
-        # caller chose rather than whoever the capture was authorized for.
+        # as unscoped and is served to everyone in its project, and an owner
+        # field surviving from request.metadata names whoever the caller chose
+        # rather than whoever the capture was authorized for.
         # The raw write is authoritative for scope: when the caller named none
         # it resolved one, and the graph row must read as the same audience.
         # A response without a scope keeps the request's, and an unresolved
-        # request falls to private rather than to the unscoped fail-open.
+        # request falls to private rather than to no scope at all.
         landed_scope = _optional_str(raw_memory.get("memory_scope"))
         if landed_scope is not None:
             graph_scope, graph_scope_key = landed_scope, _optional_str(raw_memory.get("scope_key"))

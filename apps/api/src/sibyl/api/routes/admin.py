@@ -647,6 +647,7 @@ async def restore_backup_endpoint(
     Restores entities and relationships from backup JSON.
     By default, skips entities that already exist.
     """
+    from sibyl.services.scope_backfill_notice import log_scope_backfill_notice
     from sibyl_core.tools.admin import BackupData, restore_backup as do_restore
 
     # Convert schema to dataclass
@@ -671,6 +672,7 @@ async def restore_backup_endpoint(
         organization_id=str(org.id),
         skip_existing=request.skip_existing,
     )
+    await log_scope_backfill_notice(str(org.id))
 
     return RestoreResponse(
         success=result.success,

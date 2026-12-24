@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli import migrate as migrate_cli
@@ -803,6 +804,31 @@ def test_migrate_verify_uses_runtime_verifier(tmp_path: Path) -> None:
     assert "Archive verification passed" in result.output
 
 
+@pytest.mark.parametrize("command", ["export", "verify"])
+def test_migrate_refuses_an_organization_that_is_not_here(command: str, tmp_path: Path) -> None:
+    archive_path = tmp_path / "migration.tar.gz"
+    arguments = {"export": ["--output"], "verify": []}[command]
+    if command == "verify":
+        _write_graph_archive(archive_path, org_id="org-here")
+
+    with (
+        patch(
+            "sibyl.persistence.organization_runtime.list_org_ids",
+            AsyncMock(return_value=["org-here"]),
+        ),
+        patch("sibyl.cli.migrate._load_graph_export") as exported,
+        patch("sibyl.cli.migrate.verify_graph_archive") as verified,
+    ):
+        result = runner.invoke(
+            migrate_cli.app, [command, *arguments, str(archive_path), "--org-id", "org-mistyped"]
+        )
+
+    assert result.exit_code == 1
+    assert "no organization org-mistyped" in result.output
+    exported.assert_not_called()
+    verified.assert_not_called()
+
+
 def test_migrate_collapse_epics_dry_run_then_apply(tmp_path: Path) -> None:
     """collapse-epics reports counts on dry run and only writes with --apply.
 
@@ -881,9 +907,12 @@ def test_migrate_collapse_epics_dry_run_then_apply(tmp_path: Path) -> None:
 
     run_async(_seed)()
 
-    with patch(
-        "sibyl_core.services.graph.get_surreal_graph_runtime",
-        side_effect=_runtime,
+    with (
+        patch(
+            "sibyl.persistence.organization_runtime.list_org_ids",
+            AsyncMock(return_value=[group_id]),
+        ),
+        patch("sibyl_core.services.graph.get_surreal_graph_runtime", side_effect=_runtime),
     ):
         dry = runner.invoke(
             migrate_cli.app,

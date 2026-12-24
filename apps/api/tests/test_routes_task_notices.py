@@ -16,6 +16,7 @@ import pytest
 
 from sibyl.api.pubsub import get_pubsub
 from sibyl.api.routes import memory as memory_routes
+from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
 from sibyl.jobs.net import distill_idle_net_threads
 from sibyl.mcp_tools import context as mcp_context, management, memory as mcp_memory
 from sibyl.persistence.surreal.auth_runtime.api_keys import create_api_key_for_user
@@ -166,6 +167,16 @@ async def feeds(net: SimpleNamespace, **params: Any) -> dict[str, list[str]]:
         assert page.status_code == 200, page.text
         seen[reader] = [row["body"] for row in page.json()["messages"]]
     return seen
+
+
+async def page_readers(net: SimpleNamespace, task_id: str) -> set[str]:
+    """Who can open the task's page."""
+    opened = set()
+    for reader, token in net.tokens.items():
+        async with client_for(net, net.ada, token=token) as client:
+            if (await client.get(f"/api/entities/{task_id}")).is_success:
+                opened.add(reader)
+    return opened
 
 
 def readers(seen: dict[str, list[str]]) -> set[str]:
@@ -347,11 +358,7 @@ async def test_a_notice_about_a_task_made_from_a_memory_opens_with_its_page(
     for raw_memory_id, own in ((hers["id"], net.hers), (hers["id"], {}), (str(uuid4()), {})):
         made = await task(net, raw_memory_id=raw_memory_id, **own)
         await post_notice(net, made, "event", f"Started: {TITLE} (task {made})")
-        pages = set()
-        for reader, token in net.tokens.items():
-            async with client_for(net, net.ada, token=token) as client:
-                if (await client.get(f"/api/entities/{made}")).is_success:
-                    pages.add(reader)
+        pages = await page_readers(net, made)
         assigned = await call(net, "POST", f"/tasks/{made}/assign", to="@ada", note=NOTE)
 
         assert readers(await feeds(net, thread=f"task:{made}")) == pages
@@ -359,6 +366,29 @@ async def test_a_notice_about_a_task_made_from_a_memory_opens_with_its_page(
         opened.append("ada" in pages)
     # The last one was made from a memory that is gone.
     assert opened == [True, True, False]
+
+
+async def test_a_task_that_names_no_reader_is_only_its_writers(net: SimpleNamespace) -> None:
+    """The feed, the warnings, the handoffs and the page agree."""
+    outside = await task(net, project_id=None)
+    in_no_readable_project = await task(net, project_id=5)
+
+    for made, can_open in ((outside, {"ada"}), (in_no_readable_project, set())):
+        await post_notice(net, made, "event", f"Started: {TITLE} (task {made})")
+        assert await page_readers(net, made) == can_open
+        assert readers(await feeds(net, thread=f"task:{made}")) == can_open
+    names = ["@ada", "@grace", "#reviews"]
+    assigned = [
+        await call(net, "POST", f"/tasks/{outside}/assign", to=name, note=NOTE) for name in names
+    ]
+    assert [answer["message"] is not None for answer in assigned] == [True, False, False]
+    warned = [line for answer in assigned for line in answer["warnings"]]
+    assert [line.split()[0] for line in warned] == ["@grace", "#reviews"]
+    another = await task(net, project_id=None)
+    edited = await call(net, "PATCH", f"/entities/{another}", metadata={"assignees": names})
+    assert edited["warnings"] == warned
+    in_flight = row_in_flight("task", {"organization_id": net.id}, net.ada)
+    assert await assignment_warnings(net.id, in_flight, names) == warned
 
 
 async def test_a_reader_who_loses_the_task_loses_what_was_posted_about_it(

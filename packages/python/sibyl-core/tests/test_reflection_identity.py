@@ -882,7 +882,10 @@ async def test_project_receipt_does_not_reveal_private_invalidation_uuid(runtime
     assert result.response.success
     row = await runtime.entity_manager.get(result.response.id)
     reader_args = dict(
-        principal_id="user_b", private_scope_granted=True, accessible_projects={"project_a"}
+        principal_id="user_b",
+        row_author_id=None,
+        private_scope_granted=True,
+        accessible_projects={"project_a"},
     )
     assert memory_metadata_read_allowed(row.metadata, **reader_args)
     assert not memory_metadata_read_allowed(

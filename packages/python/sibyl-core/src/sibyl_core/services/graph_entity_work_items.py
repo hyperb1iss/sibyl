@@ -29,6 +29,14 @@ from sibyl_core.services.graph_search import metadata_scalar as _metadata_scalar
 from sibyl_core.services.graph_search import new_task_progress as _new_task_progress
 from sibyl_core.services.graph_search import task_priority_rank as _task_priority_rank
 
+# A row with neither a scope nor a project is its writer's own. A project's own
+# row carries neither and is read through its id.
+_NAMES_NO_AUDIENCE = (
+    "(entity_type != 'project'"
+    " AND (attributes.memory_scope ?? memory_scope) IN [NONE, NULL]"
+    " AND project_id IN [NONE, NULL, ''] AND attributes.project_id IN [NONE, NULL, ''])"
+)
+
 
 def _private_memory_clauses(
     *,
@@ -46,13 +54,19 @@ def _private_memory_clauses(
     stamped, as in that rule. A private row with neither is left for it.
     """
     if exclude_private_memory:
-        return ["(attributes.memory_scope ?? memory_scope) != 'private'"]
+        return [
+            "(attributes.memory_scope ?? memory_scope) != 'private'",
+            f"NOT {_NAMES_NO_AUDIENCE}",
+        ]
     if private_memory_owner is not None:
         params["private_memory_owner"] = private_memory_owner
         return [
             "NOT ((attributes.memory_scope ?? memory_scope) = 'private'"
             " AND (attributes.principal_id ?: attributes.scope_key) != NONE"
-            " AND (attributes.principal_id ?: attributes.scope_key) != $private_memory_owner)"
+            " AND (attributes.principal_id ?: attributes.scope_key) != $private_memory_owner)",
+            f"NOT ({_NAMES_NO_AUDIENCE}"
+            " AND created_by != $private_memory_owner"
+            " AND attributes.created_by != $private_memory_owner)",
         ]
     return []
 

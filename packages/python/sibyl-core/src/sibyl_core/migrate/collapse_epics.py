@@ -23,28 +23,24 @@ Reverse (``reverse=True``)
     cleared; ``epic_id`` is still intact, so the epic linkage is fully restored.
 
 Both directions are idempotent (``entity_type`` is the natural gate forward; the
-marker is the gate in reverse) and atomic per org (the destructive writes go
-through a single ``BEGIN..COMMIT`` via ``execute_query_raw`` + ``raise_on_error``,
-org-scoped and ``$param``-bound).
+marker is the gate in reverse) and write one organization in one transaction.
+An epic moves together with its tasks: if somebody changed or deleted one of
+them since it was read, the whole epic is left for the next run.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from sibyl_core.backends.surreal.records import normalize_records, raise_on_error
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.migrate.row_changes import RowChange, write_unchanged_rows
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import EpicStatus, TaskStatus
-from sibyl_core.services.graph_entity_store import (
-    _ENTITY_BULK_UPSERT_QUERY,
-    _entity_record,
-    heal_entity_metadata_snapshots,
-)
 from sibyl_core.services.graph_records import _entity_from_row
 
 if TYPE_CHECKING:
@@ -79,6 +75,8 @@ class CollapseEpicsResult:
     epics_converted: int
     children_repointed: int
     duration_seconds: float
+    # Epics that changed between their read and their write, or appeared since.
+    epics_left: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -92,8 +90,8 @@ async def collapse_epics_in_org(
     """Collapse epics into tasks (or restore them) for one organization.
 
     ``dry_run`` reports the counts that would change and writes nothing. The
-    applied path wraps every record rewrite for the org in a single
-    transaction, so a partial failure rolls back to the pre-migration state.
+    applied path writes the whole org in a single transaction, so a failure
+    rolls back to the pre-migration state.
     """
     start_time = time.time()
     log.info(
@@ -102,18 +100,21 @@ async def collapse_epics_in_org(
         reverse=reverse,
         dry_run=dry_run,
     )
+    plan = _restored_epics if reverse else _collapsed_epics
     try:
-        if reverse:
-            records, epics_converted, children_repointed = await _build_reverse_records(
-                client, group_id=group_id
+        epics = await plan(client, group_id=group_id)
+        epics_left = 0
+        if not dry_run and epics:
+            written = await write_unchanged_rows(
+                client,
+                list(epics.values()),
+                group_id=group_id,
+                operation=f"collapse_epics:{'reverse' if reverse else 'forward'}",
             )
-        else:
-            records, epics_converted, children_repointed = await _build_forward_records(
-                client, group_id=group_id
-            )
-
-        if not dry_run and records:
-            await _apply_records(client, records, group_id=group_id, reverse=reverse)
+            epics = {epic_id: changes for epic_id, changes in epics.items() if epic_id in written}
+            epics_left = len(await plan(client, group_id=group_id))
+        epics_converted = len(epics)
+        children_repointed = sum(len(changes) - 1 for changes in epics.values())
 
         duration = time.time() - start_time
         log.info(
@@ -123,6 +124,7 @@ async def collapse_epics_in_org(
             dry_run=dry_run,
             epics_converted=epics_converted,
             children_repointed=children_repointed,
+            epics_left=epics_left,
             duration=duration,
         )
         return CollapseEpicsResult(
@@ -133,6 +135,7 @@ async def collapse_epics_in_org(
             epics_converted=epics_converted,
             children_repointed=children_repointed,
             duration_seconds=duration,
+            epics_left=epics_left,
         )
     except Exception as exc:
         duration = time.time() - start_time
@@ -154,137 +157,79 @@ async def collapse_epics_in_org(
         )
 
 
-async def _build_forward_records(
-    client: SurrealGraphClient,
-    *,
-    group_id: str,
-) -> tuple[list[dict[str, object]], int, int]:
-    """Build the task-shaped records for converting epics + repointing children.
+async def _collapsed_epics(
+    client: SurrealGraphClient, *, group_id: str
+) -> dict[str, list[RowChange]]:
+    """What turns each epic into a task: its own change first, then its children's.
 
     Idempotency gate: only ``entity_type == 'epic'`` rows are read, so a row
     already converted to ``task`` is never seen again on a re-run.
     """
     epics = await _list_entities_by_type(client, group_id=group_id, entity_type=EntityType.EPIC)
-    if not epics:
-        return [], 0, 0
-
-    records: list[dict[str, object]] = []
-    epic_ids: list[str] = []
+    changes: dict[str, list[RowChange]] = {}
     for epic in epics:
-        epic_ids.append(epic.id)
-        records.append(_converted_task_record(epic, group_id=group_id))
-
-    children = await _list_children_by_epic_ids(client, group_id=group_id, epic_ids=epic_ids)
-    children_repointed = 0
-    for child in children:
-        metadata = dict(child.metadata or {})
-        epic_id = metadata.get("epic_id")
-        if not epic_id:
-            continue
+        epic_status = _coerce_epic_status(str((epic.metadata or {}).get("status") or ""))
+        changes[epic.id] = [
+            _retyped(
+                epic,
+                EntityType.TASK,
+                status=_EPIC_TO_TASK_STATUS[epic_status].value,
+                marker=epic_status.value,
+            )
+        ]
+    for child in await _list_children_by_epic_ids(client, group_id=group_id, epic_ids=changes):
+        metadata = child.metadata or {}
+        epic_id = metadata["epic_id"]
         # Idempotent: a child already pointing at its epic needs no rewrite.
-        if metadata.get("parent_task_id") == epic_id:
-            continue
-        metadata["parent_task_id"] = epic_id
-        records.append(_record_with_metadata(child, metadata, group_id=group_id))
-        children_repointed += 1
-
-    return records, len(epics), children_repointed
+        if metadata.get("parent_task_id") != epic_id:
+            changes[epic_id].append(_reparented(child, epic_id))
+    return changes
 
 
-async def _build_reverse_records(
-    client: SurrealGraphClient,
-    *,
-    group_id: str,
-) -> tuple[list[dict[str, object]], int, int]:
-    """Build the epic-shaped records for restoring converted tasks + children.
+async def _restored_epics(
+    client: SurrealGraphClient, *, group_id: str
+) -> dict[str, list[RowChange]]:
+    """What turns each converted task back into an epic, and its children's changes.
 
     Idempotency gate: only tasks carrying ``migrated_from_epic_status`` are
     restored, so a second reverse run is a no-op.
     """
     tasks = await _list_entities_by_type(client, group_id=group_id, entity_type=EntityType.TASK)
-    converted = [task for task in tasks if (task.metadata or {}).get(MIGRATED_FROM_EPIC_STATUS_KEY)]
-    if not converted:
-        return [], 0, 0
-
-    records: list[dict[str, object]] = []
-    epic_ids: list[str] = []
-    for task in converted:
-        epic_ids.append(task.id)
-        records.append(_restored_epic_record(task, group_id=group_id))
-
-    children = await _list_children_by_epic_ids(client, group_id=group_id, epic_ids=epic_ids)
-    children_repointed = 0
-    for child in children:
-        metadata = dict(child.metadata or {})
+    changes: dict[str, list[RowChange]] = {}
+    for task in tasks:
+        if marker := (task.metadata or {}).get(MIGRATED_FROM_EPIC_STATUS_KEY):
+            status = _coerce_epic_status(str(marker)).value
+            changes[task.id] = [_retyped(task, EntityType.EPIC, status=status, marker=None)]
+    for child in await _list_children_by_epic_ids(client, group_id=group_id, epic_ids=changes):
+        metadata = child.metadata or {}
         # Idempotent: a child whose parent pointer is already cleared is skipped.
-        if not metadata.get("parent_task_id"):
-            continue
-        # None rather than popped: the upsert takes an absent key as "this write
-        # does not speak to it" and would leave the child pointing at the task
-        # this pass just turned back into an epic.
-        metadata["parent_task_id"] = None
-        records.append(_record_with_metadata(child, metadata, group_id=group_id))
-        children_repointed += 1
-
-    return records, len(converted), children_repointed
+        # A child that was an epic itself had its pointer before the forward pass.
+        if metadata.get("parent_task_id") and child.id not in changes:
+            changes[metadata["epic_id"]].append(_reparented(child, None))
+    return changes
 
 
-def _converted_task_record(epic: Entity, *, group_id: str) -> dict[str, object]:
-    """Project a stored epic entity into a task record, stashing its old status."""
-    metadata = dict(epic.metadata or {})
-    original_status = str(metadata.get("status") or EpicStatus.PLANNING.value)
-    epic_status = _coerce_epic_status(original_status)
-    task_status = _EPIC_TO_TASK_STATUS[epic_status]
-
-    metadata["status"] = task_status.value
-    metadata[MIGRATED_FROM_EPIC_STATUS_KEY] = epic_status.value
-    return _record_with_metadata(epic, metadata, entity_type=EntityType.TASK, group_id=group_id)
-
-
-def _restored_epic_record(task: Entity, *, group_id: str) -> dict[str, object]:
-    """Project a converted task back into an epic record, restoring its status."""
-    metadata = dict(task.metadata or {})
-    original_status = str(metadata.get(MIGRATED_FROM_EPIC_STATUS_KEY) or "")
-    # None rather than popped, so the restored epic does not keep carrying the
-    # stash the forward pass left on it: the upsert preserves absent keys.
-    metadata[MIGRATED_FROM_EPIC_STATUS_KEY] = None
-    metadata["status"] = _coerce_epic_status(original_status).value
-    return _record_with_metadata(task, metadata, entity_type=EntityType.EPIC, group_id=group_id)
-
-
-def _record_with_metadata(
-    source: Entity,
-    metadata: dict[str, object],
-    *,
-    entity_type: EntityType | None = None,
-    group_id: str,
-) -> dict[str, object]:
-    """Build a canonical entity record from a source plus overridden metadata.
-
-    Constructed as a plain ``Entity`` rather than a typed ``Task``/``Epic`` on
-    purpose: ``_entity_record`` overlays the model's own dumped fields on top of
-    metadata, so a typed model would re-inject its strongly-typed ``status`` /
-    ``epic_id`` / ``parent_task_id`` and silently shadow the values this
-    migration is rewriting. Driving everything from ``metadata`` keeps the
-    denormalized columns, the flat ``attributes`` mirror, and the serialized
-    ``attributes.metadata`` all consistent with the intended change.
-    """
-    rebuilt = Entity(
-        id=source.id,
-        entity_type=entity_type or source.entity_type,
-        name=source.name,
-        description=source.description,
-        content=source.content,
-        organization_id=source.organization_id,
-        created_by=source.created_by,
-        modified_by=source.modified_by,
-        metadata=metadata,
-        created_at=source.created_at,
-        updated_at=source.updated_at,
-        source_file=source.source_file,
-        embedding=source.embedding,
+def _retyped(
+    source: Entity, entity_type: EntityType, *, status: str, marker: str | None
+) -> RowChange:
+    return RowChange(
+        source,
+        metadata={
+            "entity_type": entity_type.value,
+            "status": status,
+            MIGRATED_FROM_EPIC_STATUS_KEY: marker,
+        },
+        columns={
+            "entity_type": entity_type.value,
+            "labels": [entity_type.value, "Entity"],
+            "status": status,
+        },
     )
-    return _entity_record(rebuilt, group_id=group_id, canonicalize_parent_task_id=False)
+
+
+def _reparented(child: Entity, parent_task_id: str | None) -> RowChange:
+    parent: dict[str, Any] = {"parent_task_id": parent_task_id}
+    return RowChange(child, metadata=parent, columns=parent)
 
 
 def _coerce_epic_status(value: str) -> EpicStatus:
@@ -292,30 +237,6 @@ def _coerce_epic_status(value: str) -> EpicStatus:
         return EpicStatus(value)
     except ValueError:
         return EpicStatus.PLANNING
-
-
-async def _apply_records(
-    client: SurrealGraphClient,
-    records: list[dict[str, object]],
-    *,
-    group_id: str,
-    reverse: bool,
-) -> None:
-    """Persist all rewritten records for an org inside one transaction.
-
-    Reuses the canonical bulk upsert (matched by the UNIQUE uuid index, so each
-    row is rewritten in place) and wraps it in ``BEGIN..COMMIT`` so a partial
-    failure rolls back. ``$rows`` keeps the write fully parameter-bound.
-    """
-    # The reverse pass clears keys, and driving the canonical upsert directly
-    # skips everything the write path does around it. On a pre-flattening row
-    # that meant the removed migration marker came straight back on the next read.
-    await heal_entity_metadata_snapshots(client, records, group_id=group_id)
-    query = f"BEGIN TRANSACTION;\n{_ENTITY_BULK_UPSERT_QUERY}\nCOMMIT TRANSACTION;"
-    query = render_surreal_compatible_sql(query, url=client._url)
-    result = await client.execute_query_raw(query, rows=records)
-    direction = "reverse" if reverse else "forward"
-    raise_on_error(result, query=f"collapse_epics:{direction}:{group_id}")
 
 
 async def _list_entities_by_type(
@@ -356,7 +277,7 @@ async def _list_children_by_epic_ids(
     client: SurrealGraphClient,
     *,
     group_id: str,
-    epic_ids: list[str],
+    epic_ids: Collection[str],
 ) -> list[Entity]:
     """Return every task whose ``epic_id`` points at one of the given epics.
 

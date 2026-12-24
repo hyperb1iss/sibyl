@@ -6,7 +6,11 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from sibyl_core.auth.memory_policy import memory_metadata_read_allowed, memory_row_scope_metadata
+from sibyl_core.auth.memory_policy import (
+    memory_metadata_read_allowed,
+    memory_row_names_audience,
+    memory_row_scope_metadata,
+)
 from sibyl_core.embeddings.providers import EmbeddingMetadata
 from sibyl_core.models.context import ContextFacet
 from sibyl_core.models.entities import EntityType
@@ -403,9 +407,18 @@ def _candidate_project_id(candidate: RetrievalCandidate) -> str | None:
 
 def _candidate_scope_allowed(candidate: RetrievalCandidate, plan: RetrievalPlan) -> bool:
     metadata = candidate.metadata if isinstance(candidate.metadata, Mapping) else {}
+    project_id = _candidate_project_id(candidate)
+    if candidate.kind == CandidateKind.EDGE and not memory_row_names_audience(
+        metadata, row_project_id=project_id
+    ):
+        # An edge records no writer, so one that names no audience is read by
+        # whoever can read both its ends. The lifecycle gate loads the ends
+        # and proves that before any edge is returned.
+        return True
     return memory_metadata_read_allowed(
         metadata,
-        row_project_id=_candidate_project_id(candidate),
+        row_project_id=project_id,
+        row_author_id=_string_value(metadata.get("created_by")),
         principal_id=plan.scopes[0].principal_id if plan.scopes else None,
         project_id=plan.project,
         accessible_projects=plan.accessible_projects,

@@ -26,6 +26,7 @@ from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.observability import telemetry_registry
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tools.responses import ExploreResponse
+from tests.harness.auth import stub_auth_context
 
 MASKED = "Error executing tool"
 
@@ -303,7 +304,7 @@ async def test_a_key_reads_a_row_outside_its_memory_grants_like_a_missing_one(
     assert ran == corrected == []
 
     # Their role in the project is read from the account store, which is not here.
-    monkeypatch.setattr(management, "_require_correction_project_write", AsyncMock())
+    monkeypatch.setattr(management, "_require_project_write", AsyncMock())
     rows["granted"] = {
         "memory_scope": "project",
         "scope_key": "project-open",
@@ -330,6 +331,8 @@ async def test_a_readable_row_is_changed_by_whoever_may_write_its_scope(
         "get_accessible_projects",
         AsyncMock(return_value={"project-open", "project-view-only"}),
     )
+    person = stub_auth_context(user_id=str(caller.user_id))
+    monkeypatch.setattr(management, "resolve_auth_context", AsyncMock(return_value=person))
     team = {"memory_scope": "team", "scope_key": "team-mine", "principal_id": OTHER}
     rows = {
         "mine": {"memory_scope": "private", "principal_id": str(caller.user_id)},

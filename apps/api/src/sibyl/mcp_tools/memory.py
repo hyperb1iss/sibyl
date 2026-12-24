@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -28,6 +29,7 @@ from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl_core.auth.memory_policy import (
+    PROJECT_ADDRESSED_TYPES,
     require_text_project_id,
     server_provenance_metadata,
     stamp_memory_scope_metadata,
@@ -177,15 +179,17 @@ async def _remember_mcp_memory(
 
     _refuse_before_claim(content, metadata, spans=spans, atomic=atomic, probes=probes)
 
-    resolved_scope = await mcp_policy.resolve_capture_default_scope(ctx, project=project)
-    memory_scope = resolved_scope.memory_scope.value
-    write_decision = await mcp_policy.authorize_memory_request(
-        ctx=ctx,
-        write=True,
-        memory_scope=memory_scope,
-        scope_key=resolved_scope.scope_key,
+    # The raw memory gets this scope too, or it would close the entry to its readers.
+    resolved_scope, write_decision = await mcp_policy.authorize_save(
+        ctx,
+        title=title,
+        entity_type=kind,
+        category=domain,
+        project=project,
+        accessible_projects=accessible_projects,
         surface="mcp_remember",
     )
+    memory_scope = resolved_scope.memory_scope.value
     resolved_links = await mcp_policy.resolve_capture_links(
         ctx=ctx,
         project=project,
@@ -328,6 +332,9 @@ async def _remember_mcp_memory(
             principal_id=request.principal_id,
             accessible_projects=accessible_projects,
             allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
+            accessible_teams=ctx.accessible_teams,
+            accessible_delegations=ctx.accessible_delegations,
+            may_change=partial(mcp_policy.may_change_row, ctx),
             retrieval_keys=list(request.retrieval_keys)
             if request.retrieval_keys is not None
             else None,
@@ -501,14 +508,6 @@ async def _reflect_mcp_memory(
     return payload
 
 
-# Work items are addressed by project membership through project_id, which
-# every read path already enforces. Giving them a memory scope as well would
-# add a second audience channel that only MCP-created rows carry, splitting
-# the population in two and hiding them from lookups that thread project
-# access but no reader identity.
-_UNSCOPED_ENTITY_TYPES = frozenset({"project", "epic", "task"})
-
-
 async def _add_mcp_entity(
     *,
     title: str,
@@ -553,22 +552,30 @@ async def _add_mcp_entity(
             normalized_entity_type != "project" or ctx.api_key_project_ids is not None
         ),
     )
-    if normalized_entity_type in _UNSCOPED_ENTITY_TYPES:
+    if normalized_entity_type in PROJECT_ADDRESSED_TYPES:
         # Work items carry no scope; the project is their audience, so the
         # write is authorized as a project write whatever the default says.
-        memory_scope = "project" if project else "private"
+        authorized_scope = None
         scope_key = project
+        write_decision = await mcp_policy.authorize_memory_request(
+            ctx=ctx,
+            write=True,
+            memory_scope="project" if project else "private",
+            scope_key=scope_key,
+            surface="mcp_add",
+        )
     else:
-        resolved_scope = await mcp_policy.resolve_capture_default_scope(ctx, project=project)
-        memory_scope = resolved_scope.memory_scope.value
+        resolved_scope, write_decision = await mcp_policy.authorize_save(
+            ctx,
+            title=title,
+            entity_type=normalized_entity_type,
+            category=category,
+            project=project,
+            accessible_projects=accessible_projects,
+            surface="mcp_add",
+        )
+        authorized_scope = resolved_scope.memory_scope.value
         scope_key = resolved_scope.scope_key
-    write_decision = await mcp_policy.authorize_memory_request(
-        ctx=ctx,
-        write=True,
-        memory_scope=memory_scope,
-        scope_key=scope_key,
-        surface="mcp_add",
-    )
     await mcp_policy.validate_relationship_targets_for_caller(
         ctx=ctx,
         related_to=related_to,
@@ -578,7 +585,6 @@ async def _add_mcp_entity(
     if normalized_entity_type == "task" and epic_id:
         await mcp_policy.validate_task_epic(ctx=ctx, epic_id=str(epic_id), project=project)
 
-    authorized_scope = None if normalized_entity_type in _UNSCOPED_ENTITY_TYPES else memory_scope
     full_metadata = stamp_memory_scope_metadata(
         metadata,
         memory_scope=authorized_scope,
@@ -615,6 +621,9 @@ async def _add_mcp_entity(
         # the gate gets the same scope resolution the rest of the request used.
         "accessible_projects": accessible_projects,
         "allowed_memory_scope_keys": ctx.api_key_memory_scope_keys,
+        "accessible_teams": ctx.accessible_teams,
+        "accessible_delegations": ctx.accessible_delegations,
+        "may_change": partial(mcp_policy.may_change_row, ctx),
     }
     if normalized_entity_type == "project":
         add_kwargs["sync"] = True
@@ -638,6 +647,8 @@ async def _add_mcp_entity(
         if warnings := await assignment_warnings(ctx.org_id, row, assignees):
             payload["warnings"] = warnings
     payload["policy_reason"] = write_decision.reason
+    if authorized_scope is not None:
+        payload["memory_scope"] = authorized_scope
     return payload
 
 

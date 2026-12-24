@@ -237,6 +237,7 @@ async def propagate_source_correction(
             readable = memory_metadata_read_allowed(
                 row.metadata,
                 principal_id=principal_id,
+                row_author_id=getattr(row, "created_by", None),
                 private_scope_granted=private_scope_granted_for(grants, principal_id=principal_id),
                 allowed_memory_scope_keys=grants,
                 accessible_projects=projects,

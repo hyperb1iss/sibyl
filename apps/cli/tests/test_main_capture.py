@@ -476,6 +476,31 @@ def test_remember_command_uses_full_memory_pipeline_with_active_task_link(
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
+@patch("sibyl_cli.memory.get_client")
+def test_remember_says_that_the_text_is_kept_when_its_title_is_shared(
+    mock_get_client: MagicMock,
+    mock_resolve_project_from_cwd: MagicMock,
+) -> None:
+    """The raw memory is saved first, so only its entry in the graph is refused."""
+    client = _mock_capture_client()
+    message = (
+        "This title belongs to an entry shared with the project. Use another title for a new "
+        "entry, or `--scope project` to change that one."
+    )
+    client.create_entity.side_effect = SibylClientError(
+        message, status_code=409, detail=message, error_code="constraint_violation"
+    )
+    mock_get_client.return_value = _FakeClientContext(client)
+
+    result = CliRunner().invoke(app, ["remember", "Session length", "Thirty days."])
+
+    assert result.exit_code == 1
+    printed = " ".join(_strip_ansi(result.output).split())
+    assert message in printed
+    assert "Your text is not lost. It is kept as a private memory: raw_123" in printed
+
+
 @patch("sibyl_cli.memory.get_client")
 def test_remember_command_rejects_symlink_content_file(
     mock_get_client: MagicMock,

@@ -555,8 +555,8 @@ def suppression_target_visible(
     stale is a statement about a row the writer read, so the rule is the one
     every read surface already enforces: you may suppress what you can see.
     That blocks the attack worth blocking, another principal's private memory,
-    while leaving ordinary org-visible rows suppressible by the people who work
-    with them.
+    while leaving a project's rows suppressible by the people who work with
+    them.
 
     Write authority is the wrong test and was the first thing tried here.
     `authorize_memory_write` refuses SHARED, ORGANIZATION, and PUBLIC outright
@@ -570,6 +570,7 @@ def suppression_target_visible(
     return memory_metadata_read_allowed(
         metadata,
         principal_id=principal_id,
+        row_author_id=getattr(target, "created_by", None),
         private_scope_granted=private_scope_granted_for(
             allowed_memory_scope_keys, principal_id=principal_id
         ),

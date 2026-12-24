@@ -7,6 +7,7 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,8 +20,9 @@ from sibyl.api.routes import (
 from sibyl.persistence import content_runtime
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.backends.surreal.records import normalize_records
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.observability import telemetry_registry
+from sibyl_core.services import synthesis as synthesis_service
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -189,3 +191,57 @@ async def test_a_retried_save_is_not_saved_twice(
     assert _without_nulls(again.json()) == _without_nulls(first.json())
     assert other.status_code == 409, other.text
     assert await _saved_memories(world) == saved
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"goal": "Session cookie", "entity_ids": ["decision_cookie"]},
+        {"goal": "Quasarwombat", "include_neighborhoods": False},
+    ],
+    ids=["neighbors", "search"],
+)
+async def test_a_plan_finds_what_only_its_reader_can_read(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any]
+) -> None:
+    """The plan reads as the person who asks for it, and not as nobody."""
+    runtime = await get_entity_graph_runtime(world.id)
+    for name, writer, metadata in [
+        ("mine", world.ada, {}),
+        ("private", world.ada, {"memory_scope": "private", "principal_id": world.ada}),
+        ("crawled", None, {"memory_scope": "organization"}),
+        ("somebody_elses", world.owen, {}),
+    ]:
+        await runtime.entity_manager.create_direct(
+            Entity(
+                id=f"decision_{name}",
+                entity_type=EntityType.DECISION,
+                name=f"Quasarwombat {name}",
+                content="Quasarwombat drops packets.",
+                created_by=writer,
+                metadata=metadata,
+            ),
+            generate_embedding=False,
+        )
+        await runtime.relationship_manager.create(
+            Relationship(
+                id=f"rel_{name}",
+                source_id="decision_cookie",
+                target_id=f"decision_{name}",
+                relationship_type=RelationshipType.RELATED_TO,
+            )
+        )
+    found: set[str] = set()
+    plan_synthesis = synthesis_service.plan_synthesis
+
+    async def watched(*args: Any, **kwargs: Any) -> Any:
+        run = await plan_synthesis(*args, **kwargs)
+        found.update(source.id for pack in run.source_packs for source in pack.sources)
+        return run
+
+    monkeypatch.setattr(synthesis_service, "plan_synthesis", watched)
+    async with client_for(world, world.ada) as client:
+        planned = await client.post("/api/synthesis/plan", json=asked)
+
+    assert planned.status_code == 200, planned.text
+    assert found - {"decision_cookie"} == {"decision_mine", "decision_private", "decision_crawled"}

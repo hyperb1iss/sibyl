@@ -601,12 +601,12 @@ class TestPromotionLinkTargets:
 
     @pytest.mark.asyncio
     async def test_a_visible_target_still_links(self) -> None:
-        runtime = self._runtime({"ep_visible": self._row("ep_visible")})
+        runtime = self._runtime({"ep_visible": self._row("ep_visible", project_id="project_a")})
         linkable = await memory_module._linkable_related_targets(
             runtime=runtime,
             related_to=["supersedes:ep_visible", "ep_visible"],
             principal_id="principal-a",
-            accessible_projects=set(),
+            accessible_projects={"project_a"},
         )
         assert linkable == ["ep_visible", "ep_visible"]
 

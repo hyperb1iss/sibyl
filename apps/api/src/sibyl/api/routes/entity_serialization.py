@@ -21,6 +21,8 @@ from sibyl.api.schemas import (
 from sibyl.persistence.content_common import RawCaptureRecord
 from sibyl_core.auth.memory_policy import (
     MEMORY_PROVENANCE_METADATA_KEYS,
+    PROJECT_ADDRESSED_TYPES,
+    memory_row_names_audience,
     stamp_memory_scope_metadata,
 )
 from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY, without_client_embedding_stamp
@@ -28,6 +30,8 @@ from sibyl_core.memory_pipeline.retrieval_keys import normalize_retrieval_keys
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.tools.add import stored_scope
 from sibyl_core.tools.helpers import _generate_id
 
 log = structlog.get_logger()
@@ -58,9 +62,35 @@ def sanitize_raw_capture_metadata(metadata: dict[str, object]) -> dict[str, obje
     }
 
 
+def written_memory_scope(metadata: Mapping[str, Any] | None, *, entity_type: EntityType) -> Any:
+    """The scope a new row gets: the one it names, or private when it names no audience.
+
+    A row in a project needs no scope, because the project is its audience, and
+    neither does work, which always has one.
+    """
+    if entity_type in PROJECT_ADDRESSED_TYPES or memory_row_names_audience(metadata):
+        return (metadata or {}).get("memory_scope")
+    return MemoryScope.PRIVATE
+
+
+def keep_scope(
+    metadata: Mapping[str, Any] | None, row: Entity, scope_key: str | None
+) -> tuple[dict[str, Any], str | None]:
+    """The metadata and scope key of a save that names no scope, onto the row it edits.
+
+    Both come back as they were when the row names none, because its project
+    or its writer is its audience then, as it is for a new row.
+    """
+    scope, key = stored_scope(row)
+    if scope is None:
+        return dict(metadata or {}), scope_key
+    return {**(metadata or {}), "memory_scope": scope, "scope_key": key}, key
+
+
 def scoped_graph_metadata(
     metadata: dict[str, Any] | None,
     *,
+    entity_type: EntityType,
     principal_id: str | None,
     authorized_scope_key: str | None,
 ) -> dict[str, Any]:
@@ -70,10 +100,9 @@ def scoped_graph_metadata(
     ``entity_policy.authorized_graph_scope_key``), never the payload's, so a
     write cannot address a row at an audience its writer was not admitted to.
     """
-    declared = (metadata or {}).get("memory_scope")
     return stamp_memory_scope_metadata(
         metadata,
-        memory_scope=declared,
+        memory_scope=written_memory_scope(metadata, entity_type=entity_type),
         scope_key=authorized_scope_key,
         principal_id=principal_id,
     )
@@ -143,6 +172,7 @@ def bulk_create_metadata(
         "organization_id": group_id,
         **scoped_graph_metadata(
             request_metadata,
+            entity_type=entity.entity_type,
             principal_id=principal_id,
             authorized_scope_key=authorized_scope_key,
         ),

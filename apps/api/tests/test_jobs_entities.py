@@ -57,14 +57,14 @@ def _embedding_manifest(
     )
 
 
-def _policy_payload(project_id: str = "proj-1", org_id: str = "org-1") -> dict[str, object]:
+def _policy_payload(project_id: str | None = "proj-1", org_id: str = "org-1") -> dict[str, object]:
     return MemoryPolicyContext(
         actor_user_id="user-1",
         organization_id=org_id,
         organization_role=OrganizationRole.MEMBER,
-        accessible_projects={project_id},
+        accessible_projects={project_id} if project_id else set(),
         project_id=project_id,
-        memory_space="project",
+        memory_space="project" if project_id else "private",
         scope_key=project_id,
         source_surface="task_complete",
     ).to_payload()
@@ -644,6 +644,58 @@ class TestBackfillEntityEmbeddingsJob:
 
         assert result["manifest_state"] == "complete"
         entity_manager.backfill_embeddings_if_current.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project_id", ["proj-1", None])
+@pytest.mark.parametrize("job", [create_learning_episode, create_learning_procedure])
+async def test_a_learning_belongs_to_whoever_finished_the_task(
+    job: Any, project_id: str | None
+) -> None:
+    """A private row that names no owner is hidden from the person it is for."""
+    task = Task(
+        id="task-123",
+        title="Ship the thing",
+        project_id=project_id,
+        status=TaskStatus.DONE,
+        learnings="1. Inspect the failing logs\n2. Capture the pattern",
+    )
+    entity_manager = MagicMock(
+        create_direct=AsyncMock(return_value="row"), get_notes_for_task=AsyncMock(return_value=[])
+    )
+    runtime = SimpleNamespace(
+        entity_manager=entity_manager,
+        relationship_manager=MagicMock(
+            create_direct_bulk=AsyncMock(return_value=[]), get_for_entity=AsyncMock(return_value=[])
+        ),
+    )
+
+    with (
+        patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
+        patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()),
+    ):
+        await job(
+            {},
+            task.model_dump(mode="json"),
+            "org-1",
+            policy_context=_policy_payload(project_id=project_id),
+        )
+
+    learning = entity_manager.create_direct.await_args.args[0]
+    assert learning.created_by == "user-1"
+
+    def readable(principal_id: str, projects: set[str]) -> bool:
+        return graph_row_read_allowed(
+            learning,
+            principal_id=principal_id,
+            accessible_projects=projects,
+            allowed_memory_scope_keys=None,
+        )
+
+    assert readable("user-1", {"proj-1"})
+    assert readable("user-2", {"proj-1"}) is (project_id is not None)
+    assert not readable("user-2", set())
 
 
 class TestCreateLearningEpisodeJob:

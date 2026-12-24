@@ -51,6 +51,7 @@ from sibyl.persistence.content_runtime import (
 )
 from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.sources import SourceType
 
 if TYPE_CHECKING:
@@ -322,6 +323,7 @@ class IngestionPipeline:
                 content=document.content,
                 source_file=file_path,
                 metadata={
+                    "memory_scope": MemoryScope.ORGANIZATION.value,
                     "source_id": str(document.source_id),
                     "url": document.url,
                     "word_count": document.word_count,

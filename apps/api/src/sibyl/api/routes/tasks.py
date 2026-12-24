@@ -66,15 +66,12 @@ from sibyl.services.work_item_workflow import (
     transition_work_item,
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
-from sibyl_core.auth.memory_policy import (
-    MEMORY_OWNER_METADATA_KEYS,
-    memory_metadata_read_allowed,
-    private_scope_granted_for,
-)
+from sibyl_core.auth.memory_policy import MEMORY_OWNER_METADATA_KEYS
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError, WriteRefusedError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -139,31 +136,16 @@ async def _verify_task_access(
     """
     service = await get_knowledge_read_adapter(str(org.id))
     entity = await service.get_entity(task_id)
-    if not entity:
+    if not entity or not policy.work_item_visible(ctx, entity):
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
-
-    project_id = _project_id_for_policy(entity)
     await verify_entity_project_access(
         None,
         ctx,
-        project_id,
+        _project_id_for_policy(entity),
         required_role=required_role,
         require_existing_project=True,
+        only_reader=graph_row_only_reader(entity),
     )
-    # Project access auto-grants VIEWER to any org member for a row carrying no
-    # project, so membership alone cannot decide a scope-only row. Anything
-    # reachable by id through this route answers to the scope rule as well.
-    reader_user_id = str(getattr(getattr(ctx, "user", None), "id", None) or "") or None
-    grants = ctx.api_key_memory_scope_keys
-    if not memory_metadata_read_allowed(
-        getattr(entity, "metadata", None),
-        principal_id=reader_user_id,
-        accessible_projects={project_id} if project_id else set(),
-        allowed_memory_scope_keys=grants,
-        private_scope_granted=private_scope_granted_for(grants, principal_id=reader_user_id),
-        row_project_id=project_id,
-    ):
-        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
     return entity
 
 

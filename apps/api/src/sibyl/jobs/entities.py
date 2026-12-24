@@ -13,7 +13,11 @@ import structlog
 from sibyl.api.event_types import WSEvent
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
-from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
+from sibyl_core.auth.memory_policy import (
+    MemoryPolicyAction,
+    MemoryPolicyDecision,
+    stamp_memory_scope_metadata,
+)
 from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
@@ -331,21 +335,33 @@ async def _authorize_learning_job_write(
     return decision, policy_context
 
 
-def _attach_learning_policy_metadata(entity: Any, decision: MemoryPolicyDecision) -> None:
+def _attach_learning_policy_metadata(
+    entity: Any,
+    decision: MemoryPolicyDecision,
+    policy_context: MemoryPolicyContext | None,
+) -> None:
+    """Record who a learning belongs to: its audience, and who finished the task.
+
+    A task outside every project leaves its learning private, and a private row
+    that names nobody is readable by nobody.
+    """
+    author = policy_context.actor_user_id if policy_context else None
     metadata = dict(getattr(entity, "metadata", {}) or {})
-    metadata.update(
-        {
-            "policy_allowed": decision.allowed,
-            "policy_reason": decision.reason,
-            "source_surface": "job",
-        }
-    )
     # A task that names its own readers has already passed them on.
     if "memory_scope" not in metadata:
-        metadata["memory_scope"] = decision.memory_scope.value
-        if decision.scope_key:
-            metadata["scope_key"] = decision.scope_key
+        metadata = stamp_memory_scope_metadata(
+            metadata,
+            memory_scope=decision.memory_scope,
+            scope_key=decision.scope_key,
+            principal_id=author,
+        )
+    metadata |= {
+        "policy_allowed": decision.allowed,
+        "policy_reason": decision.reason,
+        "source_surface": "job",
+    }
     object.__setattr__(entity, "metadata", metadata)
+    object.__setattr__(entity, "created_by", author)
 
 
 async def create_entity(  # noqa: PLR0915
@@ -1123,7 +1139,7 @@ async def create_learning_episode(
         relationship_manager = runtime.relationship_manager
 
         episode = build_learning_episode(task)
-        _attach_learning_policy_metadata(episode, decision)
+        _attach_learning_policy_metadata(episode, decision, restored_policy_context)
 
         episode_id = await entity_manager.create_direct(episode)
 
@@ -1238,7 +1254,7 @@ async def create_learning_procedure(
             log.info("create_learning_procedure_skipped", **result)
             return result
 
-        _attach_learning_policy_metadata(procedure, decision)
+        _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
         procedure_id = await entity_manager.create_direct(procedure)
 
         inherited = await _inherited_knowledge_links(

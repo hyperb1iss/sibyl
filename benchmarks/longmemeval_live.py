@@ -69,6 +69,8 @@ DATASET_SHA256 = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a4
 DEFAULT_K_VALUES = [5, 10]
 LIVE_RETRIEVAL_MODE = "hybrid"
 AUTH_MANIFEST_ID = "ephemeral-local-signup-v1"
+MEMORY_SCOPE = "team"
+HAYSTACK_TEAM_NAME = "Benchmark readers"
 ENTITY_CONTENT_MAX_CHARS = 50_000
 ENTITY_CONTENT_PROJECTION_POLICY = "api-entity-content-chunked-v1"
 DEFAULT_SAMPLE_STRATEGY = "prefix"
@@ -591,6 +593,21 @@ async def _signup_throwaway_tenant(
     }
 
 
+async def _create_haystack_team(client: httpx.AsyncClient) -> str:
+    """The team a case's sessions are shared with.
+
+    A session that names no scope is private to its writer, and the server
+    derives no shared facts from a private memory. Those facts are part of what
+    this benchmark ranks. A team shares them without giving the reader a
+    project, which would add a filter to every search lane.
+    """
+    team = await _post_json(client, "/teams", payload={"name": HAYSTACK_TEAM_NAME})
+    team_id = str(team.get("id") or "")
+    if not team_id:
+        raise LongMemEvalLiveError("team creation did not return an id")
+    return team_id
+
+
 def _entity_name(
     *,
     run_id: str,
@@ -670,6 +687,7 @@ async def _ingest_haystack(
     entry: dict[str, Any],
     run_id: str,
     case_index: int,
+    team_id: str,
     corpus_text_policy: str,
     wait_for_memory_projection: bool,
     wait_for_memory_extraction: bool,
@@ -715,6 +733,8 @@ async def _ingest_haystack(
                     "entity_type": "session",
                     "skip_conflicts": True,
                     "metadata": {
+                        "memory_scope": MEMORY_SCOPE,
+                        "scope_key": team_id,
                         "longmemeval_run_id": run_id,
                         "longmemeval_case_index": case_index,
                         "longmemeval_question_id": question_id,
@@ -806,6 +826,7 @@ async def _verify_namespace_probe(
     *,
     run_id: str,
     question_id: str,
+    team_id: str,
     timeout_seconds: float,
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_seconds
@@ -818,6 +839,8 @@ async def _verify_namespace_probe(
             payload={
                 "query": "LongMemEval",
                 "types": ["session"],
+                "memory_scope": MEMORY_SCOPE,
+                "scope_key": team_id,
                 "include_documents": False,
                 "include_graph": True,
                 "include_content": False,
@@ -849,6 +872,7 @@ async def _search_question(
     client: httpx.AsyncClient,
     *,
     query: str,
+    team_id: str,
     limit: int,
     reference_time: str | None,
     diagnostic_search_limit: int,
@@ -860,6 +884,8 @@ async def _search_question(
         payload={
             "query": query,
             "types": ["session"],
+            "memory_scope": MEMORY_SCOPE,
+            "scope_key": team_id,
             "include_documents": False,
             "include_graph": True,
             "include_content": False,
@@ -1109,6 +1135,10 @@ async def _run_case(
         phase_started = time.perf_counter()
         tenant = await _signup_throwaway_tenant(client, run_id=run_id, case_index=case_index)
         timings_ms["signup"] = (time.perf_counter() - phase_started) * 1000
+        _set_active_phase(active_case, "team", path="/teams")
+        phase_started = time.perf_counter()
+        team_id = await _create_haystack_team(client)
+        timings_ms["team"] = (time.perf_counter() - phase_started) * 1000
         _set_active_phase(active_case, "ingest")
         (
             created_ids,
@@ -1126,6 +1156,7 @@ async def _run_case(
             entry=entry,
             run_id=run_id,
             case_index=case_index,
+            team_id=team_id,
             corpus_text_policy=corpus_text_policy,
             wait_for_memory_projection=wait_for_memory_projection,
             wait_for_memory_extraction=wait_for_memory_extraction,
@@ -1144,6 +1175,7 @@ async def _run_case(
             client,
             run_id=run_id,
             question_id=str(entry["question_id"]),
+            team_id=team_id,
             timeout_seconds=readiness_timeout_seconds,
         )
         timings_ms["readiness"] = (time.perf_counter() - phase_started) * 1000
@@ -1152,6 +1184,7 @@ async def _run_case(
         search = await _search_question(
             client,
             query=str(entry["question"]),
+            team_id=team_id,
             limit=max(k_values),
             reference_time=(
                 str(entry["question_date"]) if entry.get("question_date") is not None else None
@@ -1222,7 +1255,7 @@ async def _run_case(
         ],
         "ranked_session_ids": ranked_session_ids,
         "ranked_results": ranked_results,
-        "tenant": tenant,
+        "tenant": {**tenant, "team_id": team_id},
         "document_count": document_count,
         "created_entity_count": len(created_ids),
         "chunked_session_count": chunked_session_count,
@@ -1767,6 +1800,7 @@ def _build_live_report(
             **embedding_runtime,
             "readiness_strategy": "sync_write_plus_search_probe",
             "per_question_isolation": "throwaway organization namespace per question",
+            "memory_scope": MEMORY_SCOPE,
             "entity_content_max_chars": ENTITY_CONTENT_MAX_CHARS,
             "entity_content_projection_policy": ENTITY_CONTENT_PROJECTION_POLICY,
             "sample_strategy": sample_strategy,

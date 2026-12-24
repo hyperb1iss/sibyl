@@ -66,6 +66,7 @@ async def filter_correction_disclosure(
                             entity_id=str(getattr(row, "id", "") or ""),
                         ),
                         principal_id=principal_id,
+                        row_author_id=getattr(row, "created_by", None),
                         accessible_projects=accessible_projects,
                         accessible_teams=accessible_teams,
                         private_scope_granted=private_scope_granted_for(

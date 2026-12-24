@@ -310,16 +310,37 @@ async def post(
 
 
 async def api_key(
-    org: SimpleNamespace, user: str, *, projects: list[str] | None
+    org: SimpleNamespace,
+    user: str,
+    *,
+    projects: list[str] | None,
+    scopes: tuple[str, ...] = ("api:read", "api:write"),
+    spaces: list[tuple[str, str]] | None = None,
 ) -> tuple[str, str]:
-    """A real key for ``user``, held to ``projects`` when given; returns (id, secret)."""
+    """A real key for ``user``, held to ``projects`` when given; returns (id, secret).
+
+    ``spaces`` holds it to memory spaces too, each a scope and its key.
+    """
+    space_ids = [uuid4() for _ in spaces or ()]
+    for space_id, (memory_scope, scope_key) in zip(space_ids, spaces or (), strict=True):
+        await org.auth.execute_query(
+            "CREATE memory_spaces CONTENT $space;",
+            space={
+                "uuid": str(space_id),
+                "organization_id": org.id,
+                "memory_scope": memory_scope,
+                "scope_key": scope_key,
+                "created_by_user_id": user,
+            },
+        )
     key, raw = await create_api_key_for_user(
         organization_id=UUID(org.id),
         user_id=UUID(user),
         name="agent",
         live=False,
-        scopes=["api:read", "api:write"],
+        scopes=list(scopes),
         project_ids=projects,
+        memory_space_ids=space_ids or None,
         expires_at=None,
         request=None,
     )

@@ -225,6 +225,23 @@ async def note_saved_progress(request: object, progress: dict[str, object]) -> N
         log.warning("idempotent_progress_not_noted", noted=sorted(progress), error=str(exc))
 
 
+async def release_refused_request(request: object) -> None:
+    """Give back the key of a request that was refused before it saved anything.
+
+    A key that stays claimed says that the write may have landed, and holds the
+    refused body. Given back, it lets the client send the same request again
+    once nothing stands in its way, or a changed one. The caller has to hear
+    the refusal, so a key that can't be given back is logged.
+    """
+    claim = _request_claim(request)
+    if claim is None:
+        return
+    try:
+        await content_runtime.release_api_idempotency_record(None, record=claim)
+    except Exception as exc:
+        log.warning("api_idempotency_release_failed", path=claim.path, error=str(exc))
+
+
 def store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
     state = getattr(request, "state", request)
     setattr(state, _REQUEST_CLAIM_ATTRIBUTE, claim)

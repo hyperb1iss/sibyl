@@ -1125,7 +1125,7 @@ async def test_captured_private_memory_stays_visible_to_its_owner() -> None:
         ("private", None, True, False),
         ("project", "project_123", True, True),
         ("team", "team_1", False, False),
-        ("organization", None, False, False),
+        ("organization", None, True, True),
         ("shared", "shared_1", False, False),
         ("public", None, False, False),
     ],
@@ -1138,13 +1138,10 @@ async def test_captured_scope_retrieval_matrix(
 ) -> None:
     """Pins which captured scopes graph retrieval can serve back.
 
-    Private and project are the scopes the read path implements. Team denies
-    because no plan carries a team set to hand `authorize_memory_read`, and
-    organization/shared/public fall through to its terminal `scope_not_enabled`
-    branch, so a capture in any of those scopes is written but never readable —
-    including by its own author. Those reads were unimplemented long before
-    scope was stamped onto graph rows; stamping is what makes the gap
-    observable, because an unstamped row bypassed the filter entirely.
+    An organization row, which only the server writes, is read by everybody who
+    reads its project. This plan names no team, so team denies. Shared and
+    public reach the `scope_not_enabled` branch and are read by nobody, their
+    own author included.
 
     Widening this matrix is a policy decision, not a retrieval tweak. Update
     these expectations deliberately rather than to make a failure go away.
@@ -1434,11 +1431,12 @@ async def test_native_private_episode_stays_with_its_owner_inside_a_project() ->
     assert not _episode_admitted(episode, _episode_plan("user-bob", None, {"project_p"}))
 
 
-def test_archived_episode_stays_out_of_project_scoped_plans() -> None:
+def test_archived_episode_names_no_reader_and_reaches_none() -> None:
+    """An archived episode row holds no scope, no project and no writer."""
     archived = _archived_episode_seed()
 
     assert archived.kind is CandidateKind.EPISODE
-    assert _episode_admitted(archived, _episode_plan("user-alice", None, None))
+    assert not _episode_admitted(archived, _episode_plan("user-alice", None, None))
     assert not _episode_admitted(archived, _episode_plan("user-alice", "project_p", {"project_p"}))
     assert not _episode_admitted(archived, _episode_plan("user-alice", None, {"project_p"}))
     assert not _episode_admitted(archived, _episode_plan("user-alice", None, set()))
@@ -1692,6 +1690,7 @@ def test_candidate_allowed_rejects_cross_project_claim_edge() -> None:
     candidate = RetrievalCandidate(
         id="edge-1",
         type="claim",
+        kind=CandidateKind.EDGE,
         name="Cross-project relationship",
         content="Sensitive relationship",
         score=1.0,
@@ -1724,6 +1723,7 @@ def test_candidate_allowed_accepts_claim_edge_when_both_endpoints_accessible() -
     candidate = RetrievalCandidate(
         id="edge-1",
         type="claim",
+        kind=CandidateKind.EDGE,
         name="In-project relationship",
         content="Safe relationship",
         score=1.0,
@@ -1756,6 +1756,7 @@ def test_candidate_allowed_treats_relationship_as_edge_claim_alias() -> None:
     candidate = RetrievalCandidate(
         id="edge-1",
         type="claim",
+        kind=CandidateKind.EDGE,
         name="In-project relationship",
         content="Safe relationship",
         score=1.0,
@@ -2692,6 +2693,7 @@ _EPISODE_MENTION_TOPICS: dict[str, dict[str, object]] = {
         "name": "Connection Pooling",
         "entity_type": "topic",
         "content": "topic mentioned by a native episode",
+        "created_by": "user-123",
         "attributes": {},
         "created_at": None,
     },
@@ -2700,6 +2702,7 @@ _EPISODE_MENTION_TOPICS: dict[str, dict[str, object]] = {
         "name": "Backoff Strategy",
         "entity_type": "topic",
         "content": "topic mentioned by an archived episode",
+        "created_by": "user-123",
         "attributes": {},
         "created_at": None,
     },
@@ -2743,6 +2746,7 @@ def _native_episode_seed() -> RetrievalCandidate:
             "entity_type": "episode",
             "content": "The API ran out of pooled connections under load.",
             "group_id": "org-123",
+            "created_by": "user-123",
             "attributes": {},
         },
         signal=RetrievalSignal.NODE_FULLTEXT,

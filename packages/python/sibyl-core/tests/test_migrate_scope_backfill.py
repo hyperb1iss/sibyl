@@ -1,30 +1,65 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from sibyl_core.auth.memory_policy import (
+    MEMORY_OWNER_METADATA_KEYS,
     memory_metadata_read_allowed,
+    memory_row_names_audience,
     stamp_memory_scope_metadata,
 )
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.migrate import row_changes
 from sibyl_core.migrate.scope_backfill import (
+    LEFT_NEEDS_OWNER,
+    LEFT_PRIVATE_WITHOUT_OWNER,
+    LEFT_PROJECT_UNREADABLE,
     SCOPE_BACKFILL_PRIOR_KEY,
     SCOPE_BACKFILL_SOURCE_KEY,
+    SOURCE_CRAWLER,
     SOURCE_DERIVED_PROJECT,
+    SOURCE_OLD_COPY,
+    SOURCE_ORGANIZATION_OWNER,
     SOURCE_RAW_CAPTURE,
+    SOURCE_RECORDED_WRITER,
+    SOURCE_SOURCE_MEMORY,
+    SOURCE_TASK,
+    ScopeBackfillResult,
     backfill_entity_scope_in_org,
-    no_raw_scope_recovery,
+    count_waiting_rows,
+    name_of_closed_scope,
 )
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.tasks import AuthorType
+from sibyl_core.services import graph_entity_store
 from sibyl_core.services.graph import (
     EntityManager,
+    RelationshipManager,
     SurrealGraphClient,
     normalize_records,
     prepare_graph_schema,
 )
+from sibyl_core.services.graph_client import mark_graph_schema_dirty
+from sibyl_core.services.graph_entity_store import _update_entity_embeddings_if_current
+from sibyl_core.services.graph_records import entities_from_rows, entity_from_surreal_row
+from sibyl_core.services.graph_task_notes import Insert
+from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.usage import (
+    MemoryUsageItemKind,
+    MemoryUsageStamp,
+    _stamp_graph_entity,
+)
+from sibyl_core.tasks.notes import write_task_note
+from tests.conftest import StoreConnection
 
 
 # Each test gets its own org: the embedded memory:// store is keyed by group
@@ -34,32 +69,132 @@ def _org(name: str) -> str:
     return f"org-scope-{name}"
 
 
+@pytest.fixture(params=["embedded", "live"])
+def connection(request: pytest.FixtureRequest) -> StoreConnection:
+    if request.param == "live":
+        request.getfixturevalue("live_namespace")
+    return request.getfixturevalue("store_connection")
+
+
 @asynccontextmanager
-async def _graph(name: str) -> AsyncIterator[tuple[SurrealGraphClient, EntityManager]]:
-    client = SurrealGraphClient(group_id=_org(name), url="memory://")
+async def _graph(
+    name: str, connection: StoreConnection | None = None
+) -> AsyncIterator[tuple[SurrealGraphClient, EntityManager]]:
+    store = connection.graph if connection else {"url": "memory://"}
+    client = SurrealGraphClient(group_id=_org(name), **store)
     try:
         await prepare_graph_schema(client)
         yield client, EntityManager(client, group_id=client.group_id)
     finally:
         await client.close()
+        # The next store starts empty, and preparing one is remembered per group.
+        mark_graph_schema_dirty(client.group_id)
 
 
-def _lookup(table: dict[str, tuple[str, str | None, str | None]]) -> Any:
-    async def raw_scope_lookup(raw_memory_id: str):
-        return table.get(raw_memory_id)
+# Everybody in the organization: three people, and a bot.
+PEOPLE = frozenset({"ada", "bo", "olive"})
+BOT = "bot"
+MEMBERS = PEOPLE | {BOT}
+# An account that isn't in it any more.
+FORMER = "11111111-1111-4111-8111-111111111111"
 
-    return raw_scope_lookup
+
+@dataclass
+class _Captures:
+    """The raw captures of a test: what each one says, and whose copy stands beside a row."""
+
+    said: dict[str, tuple[str, str | None, str | None]] = field(default_factory=dict)
+    writers: dict[str, str] = field(default_factory=dict)
+
+    async def audience(self, raw_memory_id: str) -> tuple[str, str | None, str | None] | None:
+        return self.said.get(raw_memory_id)
+
+    async def writer(self, entity_id: str) -> str | None:
+        return self.writers.get(entity_id)
+
+
+async def _run(
+    client: SurrealGraphClient,
+    *,
+    captures: dict[str, tuple[str, str | None, str | None]] | None = None,
+    writers: dict[str, str] | None = None,
+    owner: str | None = None,
+    dry_run: bool = False,
+    reverse: bool = False,
+) -> ScopeBackfillResult:
+    return await backfill_entity_scope_in_org(
+        client,
+        group_id=client.group_id,
+        captures=_Captures(captures or {}, writers or {}),
+        members=MEMBERS,
+        bots=frozenset({BOT}),
+        owner=owner,
+        dry_run=dry_run,
+        reverse=reverse,
+    )
+
+
+async def _waiting(client: SurrealGraphClient, captures: _Captures | None = None) -> int:
+    """How many rows a server would tell its operator about."""
+    return await count_waiting_rows(
+        client, group_id=client.group_id, captures=captures or _Captures(), members=MEMBERS
+    )
+
+
+async def _readers(
+    client: SurrealGraphClient, read_allowed: Callable[..., bool] = graph_row_read_allowed
+) -> dict[str, set[str]]:
+    """Who reads each stored row: ada and bo in proj-a, bo in team-7, olive in neither."""
+    rows = normalize_records(await client.execute_query("SELECT * FROM entity;"))
+    return {
+        entity.id: {
+            person
+            for person, projects, teams in (
+                ("ada", {"proj-a"}, set()),
+                ("bo", {"proj-a"}, {"team-7"}),
+                ("olive", set(), set()),
+            )
+            if read_allowed(
+                entity,
+                principal_id=person,
+                accessible_projects=projects,
+                accessible_teams=teams,
+                allowed_memory_scope_keys=None,
+            )
+        }
+        for entity in entities_from_rows(rows)
+    }
+
+
+async def _as_given(records: Sequence[dict[str, Any]], insert: Insert) -> object:
+    return await insert(list(records), "", {})
 
 
 async def _seed(manager: EntityManager, rows: list[Entity]) -> None:
-    for row in rows:
-        await manager.create_direct(row)
+    """Store rows as old releases did, which put no note beside its task."""
+    with patch.object(graph_entity_store, "insert_where_they_belong", _as_given):
+        for row in rows:
+            await manager.create_direct(row)
+
+
+async def _keep_only_in_the_json_copy(client: SurrealGraphClient, *names: str) -> None:
+    """Rewrite rows the way the oldest releases stored them."""
+    for row in normalize_records(
+        await client.execute_query("SELECT * FROM entity WHERE uuid IN $names;", names=names)
+    ):
+        await client.execute_query(
+            "UPDATE entity SET project_id = NONE, memory_scope = NONE,"
+            " attributes = { metadata: $kept } WHERE uuid = $uuid;",
+            uuid=row["uuid"],
+            kept=json.dumps(entity_from_surreal_row(row).metadata, default=str),
+        )
 
 
 def _row(
     entity_id: str,
     *,
-    entity_type: EntityType = EntityType.NOTE,
+    entity_type: EntityType = EntityType.EPISODE,
+    created_by: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> Entity:
     return Entity(
@@ -67,6 +202,7 @@ def _row(
         entity_type=entity_type,
         name=entity_id,
         content="body",
+        created_by=created_by,
         metadata=metadata or {},
     )
 
@@ -94,14 +230,11 @@ async def _scopes(client: SurrealGraphClient) -> dict[str, dict[str, Any]]:
 async def test_a_graph_with_nothing_to_do_is_a_no_op() -> None:
     """A fresh install has no legacy rows, and the pass must not invent work."""
     async with _graph("nothing-to-do") as (client, manager):
-        await _seed(manager, [_row("already", metadata={"memory_scope": "private"})])
-
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
+        await _seed(
+            manager, [_row("already", metadata={"memory_scope": "private", "principal_id": "ada"})]
         )
+
+        result = await _run(client)
 
         assert result.success is True
         assert result.scanned == 0
@@ -113,12 +246,7 @@ async def test_a_dry_run_counts_without_writing() -> None:
     async with _graph("dry-run") as (client, manager):
         await _seed(manager, [_row("scopeless", metadata={"project_id": "proj-a"})])
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=True,
-        )
+        result = await _run(client, dry_run=True)
 
         assert result.stamped == 1
         assert (await _scopes(client))["scopeless"]["column"] in (None, "")
@@ -126,7 +254,7 @@ async def test_a_dry_run_counts_without_writing() -> None:
         # and the sweep sees it. That is not outstanding work: reporting it as
         # unreached told an operator to re-run a pass that had nothing to finish.
         assert result.remaining == 1
-        assert result.stampable_remaining == 0
+        assert result.outstanding == 0
 
 
 @pytest.mark.asyncio
@@ -142,15 +270,9 @@ async def test_the_true_scope_is_recovered_before_any_default_applies() -> None:
             [_row("was_private", metadata={"raw_memory_id": "raw-1", "project_id": "proj-a"})],
         )
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup({"raw-1": ("private", None, "user-1")}),
-            dry_run=False,
-        )
+        result = await _run(client, captures={"raw-1": ("private", None, "user-1")})
 
-        assert result.recovered == 1
-        assert result.derived_project == 0
+        assert result.stamped_by_rule == {SOURCE_RAW_CAPTURE: {"episode": 1}}
         row = (await _scopes(client))["was_private"]
         assert row["column"] == "private"
         assert row["attributes"]["principal_id"] == "user-1"
@@ -163,14 +285,9 @@ async def test_a_project_row_keeps_its_project_gate_rather_than_widening() -> No
     async with _graph("project-gate") as (client, manager):
         await _seed(manager, [_row("in_project", metadata={"project_id": "proj-a"})])
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        result = await _run(client)
 
-        assert result.derived_project == 1
+        assert result.stamped_by_rule == {SOURCE_DERIVED_PROJECT: {"episode": 1}}
         row = (await _scopes(client))["in_project"]
         assert row["column"] == "project"
         assert row["attributes"]["scope_key"] == "proj-a"
@@ -178,37 +295,912 @@ async def test_a_project_row_keeps_its_project_gate_rather_than_widening() -> No
 
 
 @pytest.mark.asyncio
-async def test_a_row_with_no_project_is_left_alone_rather_than_made_unreadable() -> None:
-    """No scope value reproduces the fail-open's org readability.
+@pytest.mark.parametrize(
+    ("scope", "scope_key", "writer", "readers"),
+    [
+        pytest.param("private", None, "ada", {"ada"}, id="private"),
+        pytest.param("project", "proj-a", "ada", {"ada", "bo"}, id="project"),
+        pytest.param("team", "team-7", "ada", {"bo"}, id="team"),
+        # Nobody can belong to these, so they stay with whoever wrote them.
+        pytest.param("team", None, "ada", {"ada"}, id="team-without-a-key"),
+        pytest.param("shared", "team-7", "ada", {"ada"}, id="retired-shared"),
+        pytest.param("nonsense", None, "ada", {"ada"}, id="unknown"),
+        # Without that person they are the owner's, unless they said private.
+        pytest.param("shared", "team-7", FORMER, {"olive"}, id="retired-shared-of-somebody-gone"),
+        pytest.param("private", None, FORMER, set(), id="private-of-somebody-gone"),
+    ],
+)
+async def test_a_memory_takes_the_audience_its_capture_was_given(
+    scope: str, scope_key: str | None, writer: str, readers: set[str]
+) -> None:
+    async with _graph(f"capture-{scope}-{scope_key}-{writer}") as (client, manager):
+        await _seed(manager, [_row("memory", metadata={"raw_memory_id": "raw-1"})])
+        assert (await _readers(client))["memory"] == set()
 
-    organization, shared, and public all reach scope_not_enabled, so stamping a
-    projectless row with any of them revokes every reader it has. An earlier
-    version wrote "org", which is not even a member of the enum: it coerced to
-    None and denied everyone. Leaving the row unstamped preserves today's
-    behavior and keeps it counted as outstanding work.
-    """
-    async with _graph("org-default") as (client, manager):
-        await _seed(manager, [_row("loose")])
-        reader = {"principal_id": "user-1", "private_scope_granted": False}
-        before = memory_metadata_read_allowed({}, accessible_projects={"proj-a"}, **reader)
+        result = await _run(client, captures={"raw-1": (scope, scope_key, writer)}, owner="olive")
 
-        result = await backfill_entity_scope_in_org(
+        rule = SOURCE_ORGANIZATION_OWNER if readers == {"olive"} else SOURCE_RAW_CAPTURE
+        assert result.stamped_by_rule == {rule: {"episode": 1}}
+        assert (await _readers(client))["memory"] == readers
+
+
+@pytest.mark.asyncio
+async def test_a_task_note_is_read_by_the_people_who_read_its_task() -> None:
+    async with _graph("task-notes") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("shared", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+                _row("own", entity_type=EntityType.TASK, created_by="ada"),
+                _row(
+                    "for_team",
+                    entity_type=EntityType.TASK,
+                    metadata={"memory_scope": "team", "scope_key": "team-7"},
+                ),
+                *(
+                    _row(
+                        f"note_on_{task}",
+                        entity_type=EntityType.NOTE,
+                        created_by="olive",
+                        metadata={"task_id": task},
+                    )
+                    for task in ("shared", "own", "for_team", "gone")
+                ),
+            ],
+        )
+
+        result = await _run(client)
+
+        assert result.stamped_by_rule[SOURCE_TASK] == {"note": 3}
+        # The task is gone, so the note is what its writer said.
+        assert result.stamped_by_rule[SOURCE_RECORDED_WRITER] == {"note": 1}
+        readers = await _readers(client)
+        assert readers["note_on_shared"] == readers["shared"] == {"ada", "bo"}
+        assert readers["note_on_own"] == readers["own"] == {"ada"}
+        assert readers["note_on_for_team"] == readers["for_team"] == {"bo"}
+        assert readers["note_on_gone"] == {"olive"}
+        # The same shape a note is written in, so project lists include it.
+        notes = await _scopes(client)
+        assert notes["note_on_shared"]["attributes"]["project_id"] == "proj-a"
+
+
+_TASKS: dict[str, dict[str, Any]] = {
+    "in a project": {"project_id": "proj-a"},
+    "in a project by a stamp": {
+        "project_id": "proj-a",
+        "memory_scope": "project",
+        "scope_key": "proj-a",
+    },
+    "private in a project": {
+        "project_id": "proj-a",
+        "memory_scope": "private",
+        "principal_id": "ada",
+    },
+    "for a team": {"memory_scope": "team", "scope_key": "team-7"},
+    "outside every project": {},
+    "in a project, in the old copy": {"project_id": "proj-a"},
+    "private, in the old copy": {
+        "project_id": "proj-a",
+        "memory_scope": "private",
+        "principal_id": "ada",
+    },
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task", _TASKS)
+async def test_an_old_note_ends_with_the_readers_a_new_one_gets(task: str) -> None:
+    """The releases up to 1.7 stored a note without its task's project."""
+    async with _graph(f"old-note-{task}") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("task", entity_type=EntityType.TASK, created_by="ada", metadata=_TASKS[task]),
+                _row(
+                    "old",
+                    entity_type=EntityType.NOTE,
+                    created_by="bo",
+                    metadata={"task_id": "task"},
+                ),
+                _row(
+                    "old-passage",
+                    entity_type=EntityType.PASSAGE,
+                    metadata={
+                        "source_entity_id": "old",
+                        "parent_entity_id": "old",
+                        "source_entity_type": "note",
+                    },
+                ),
+                _row(
+                    "hers",
+                    entity_type=EntityType.NOTE,
+                    created_by="ada",
+                    metadata={
+                        "task_id": "task",
+                        "memory_scope": "private",
+                        "principal_id": "ada",
+                    },
+                ),
+            ],
+        )
+        if "old copy" in task:
+            await _keep_only_in_the_json_copy(client, "task")
+        may_read = (await _readers(client))["task"]
+        assert may_read
+
+        result = await _run(client)
+
+        assert (result.outstanding, result.left) == (0, {})
+        await write_task_note(
+            await manager.get("task"),
+            entity_manager=manager,
+            relationship_manager=RelationshipManager(client, group_id=client.group_id),
+            note_id="new",
+            content="body",
+            author_type=AuthorType.USER,
+            author_name="Bo",
+            created_at=datetime.now(UTC),
+            created_by="bo",
+        )
+        assert await _readers(client) == {
+            "task": may_read,
+            "old": may_read,
+            "old-passage": may_read,
+            "new": may_read,
+            "hers": {"ada"},
+        }
+        assert (await _run(client)).scanned == 0
+
+
+def _read_allowed_in_1_7(entity: Entity, **reader: Any) -> bool:
+    """1.7 showed a row that named no reader to everybody, and knew no scope for that."""
+    if not memory_row_names_audience(entity.metadata):
+        return True
+    if entity.metadata.get("memory_scope") == "organization":
+        return False
+    return graph_row_read_allowed(entity, **reader)
+
+
+@pytest.mark.asyncio
+async def test_a_server_not_yet_upgraded_shows_each_row_to_its_new_readers() -> None:
+    """An operator can run the pass first, so no upgrade hides a row without a writer."""
+    async with _graph("before-the-upgrade") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("work", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+                _row("note", entity_type=EntityType.NOTE, metadata={"task_id": "work"}),
+                _row("crawled", metadata={"created_by": "crawler_graph_integration"}),
+                _row("private", metadata={"raw_memory_id": "raw-private"}),
+                _row("team", metadata={"raw_memory_id": "raw-team"}),
+                _row("lost"),
+            ],
+        )
+        everybody = set(PEOPLE)
+        in_project = {"work": {"ada", "bo"}}
+        loose = ("note", "crawled", "private", "team", "lost")
+        assert await _readers(client) == in_project | {row: set() for row in loose}
+        assert await _readers(client, _read_allowed_in_1_7) == in_project | {
+            row: everybody for row in loose
+        }
+
+        await _run(
             client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
+            captures={
+                "raw-private": ("private", None, "ada"),
+                "raw-team": ("team", "team-7", "ada"),
+            },
+            owner="olive",
         )
 
-        assert result.stamped == 0
-        assert result.skipped_no_readable_scope == 1
-        row = (await _scopes(client))["loose"]
-        assert not row["column"]
-        assert SCOPE_BACKFILL_SOURCE_KEY not in row["attributes"]
-        after = memory_metadata_read_allowed(
-            row["attributes"], accessible_projects={"proj-a"}, **reader
+        found = in_project | {
+            "note": {"ada", "bo"},
+            "private": {"ada"},
+            "team": {"bo"},
+            "lost": {"olive"},
+        }
+        assert await _readers(client) == found | {"crawled": everybody}
+        # Only what was crawled waits for the upgrade.
+        assert await _readers(client, _read_allowed_in_1_7) == found | {"crawled": set()}
+
+
+@pytest.mark.asyncio
+async def test_a_note_that_names_another_project_keeps_its_readers() -> None:
+    """The old releases left notes behind when their task moved."""
+    async with _graph("left-behind") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("task", entity_type=EntityType.TASK, metadata={"project_id": "proj-b"}),
+                _row(
+                    "note",
+                    entity_type=EntityType.NOTE,
+                    metadata={"task_id": "task", "project_id": "proj-a"},
+                ),
+            ],
         )
-        assert before is True
-        assert after == before
+        before = await _readers(client)
+
+        result = await _run(client)
+
+        assert result.stamped_by_rule == {SOURCE_DERIVED_PROJECT: {"task": 1, "note": 1}}
+        assert await _readers(client) == before == {"task": set(), "note": {"ada", "bo"}}
+
+
+@pytest.mark.asyncio
+async def test_a_row_keeps_the_audience_only_its_old_copy_names() -> None:
+    async with _graph("old-copy") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row(
+                    "hers",
+                    metadata={
+                        "project_id": "proj-a",
+                        "memory_scope": "private",
+                        "principal_id": "ada",
+                    },
+                ),
+                _row("teams", metadata={"memory_scope": "team", "scope_key": "team-7"}),
+                _row("work", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+            ],
+        )
+        before = await _readers(client)
+        await _keep_only_in_the_json_copy(client, "hers", "teams", "work")
+        assert await _waiting(client) == 3
+
+        result = await _run(client)
+
+        assert result.stamped_by_rule == {
+            SOURCE_OLD_COPY: {"episode": 2},
+            SOURCE_DERIVED_PROJECT: {"task": 1},
+        }
+        assert await _waiting(client) == 0
+        assert (
+            await _readers(client)
+            == before
+            == {"hers": {"ada"}, "teams": {"bo"}, "work": {"ada", "bo"}}
+        )
+        assert (await _scopes(client))["hers"]["column"] == "private"
+
+
+@pytest.mark.asyncio
+async def test_what_was_taken_out_of_a_memory_stays_with_the_memory() -> None:
+    """A passage holds the memory's own words, and records no writer of its own."""
+    async with _graph("derived-rows") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("kept", metadata={"raw_memory_id": "raw-1", "project_id": "proj-a"}),
+                _row(
+                    "passage",
+                    entity_type=EntityType.PASSAGE,
+                    metadata={"source_entity_id": "kept", "project_id": "proj-a"},
+                ),
+            ],
+        )
+
+        result = await _run(client, captures={"raw-1": ("private", None, "ada")}, owner="olive")
+
+        assert result.stamped_by_rule[SOURCE_SOURCE_MEMORY] == {"passage": 1}
+        assert await _readers(client) == {"kept": {"ada"}, "passage": {"ada"}}
+
+
+@pytest.mark.asyncio
+async def test_a_memory_nobody_else_claims_goes_to_its_writer_then_the_owner() -> None:
+    """A program's name in the writer field is nobody, and neither is a deleted account."""
+    async with _graph("writer-then-owner") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("by_ada", created_by="ada"),
+                _row("by_bo_in_the_bag", metadata={"created_by": "bo"}),
+                _row("by_a_program", created_by="raw_promotion"),
+                _row("by_someone_gone", created_by="former-user"),
+                _row("by_nobody"),
+            ],
+        )
+
+        waiting = await _run(client)
+        assert waiting.stamped_by_rule == {SOURCE_RECORDED_WRITER: {"episode": 2}}
+        assert waiting.left == dict.fromkeys(
+            ("by_a_program", "by_nobody", "by_someone_gone"), LEFT_NEEDS_OWNER
+        )
+        assert waiting.needs_owner == 3
+        assert (await _readers(client))["by_nobody"] == set()
+
+        named = await _run(client, owner="olive")
+
+        assert named.stamped_by_rule == {SOURCE_ORGANIZATION_OWNER: {"episode": 3}}
+        assert named.left == {}
+        assert await _readers(client) == {
+            "by_ada": {"ada"},
+            "by_bo_in_the_bag": {"bo"},
+            "by_a_program": {"olive"},
+            "by_someone_gone": {"olive"},
+            "by_nobody": {"olive"},
+        }
+
+
+@pytest.mark.asyncio
+async def test_what_somebody_who_left_kept_private_never_goes_to_the_owner() -> None:
+    """The rest of what they wrote does, as a deleted account's does."""
+    private = {"memory_scope": "private"}
+    async with _graph("left-the-organization") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("unscoped", created_by=FORMER),
+                _row("work", entity_type=EntityType.TASK, created_by=FORMER),
+                _row("kept_private", metadata={"raw_memory_id": "raw-1"}),
+                _row("part", metadata={"source_entity_id": "kept_private"}),
+                _row("lost_its_owner", created_by=FORMER, metadata=dict(private)),
+                _row("private_before", metadata=private | {"principal_id": FORMER}),
+                _row("keyed_before", metadata=private | {"scope_key": FORMER}),
+                _row("hers", metadata=private | {"principal_id": "ada"}),
+            ],
+        )
+        captures = {"raw-1": ("private", None, FORMER)}
+        assert await _waiting(client, _Captures(captures)) == 4
+
+        result = await _run(client, captures=captures, owner="olive")
+
+        assert result.stamped_by_rule == {
+            SOURCE_ORGANIZATION_OWNER: {"episode": 1, "task": 1},
+            SOURCE_RAW_CAPTURE: {"episode": 1},
+            SOURCE_SOURCE_MEMORY: {"episode": 1},
+            SOURCE_RECORDED_WRITER: {"episode": 1},
+        }
+        assert await _waiting(client, _Captures(captures)) == 0
+        again = await _run(client, captures=captures, owner="olive")
+        assert (again.scanned, again.outstanding) == (0, 0)
+        assert await _readers(client) == {
+            "unscoped": {"olive"},
+            "work": {"olive"},
+            "kept_private": set(),
+            "part": set(),
+            "lost_its_owner": set(),
+            "private_before": set(),
+            "keyed_before": set(),
+            "hers": {"ada"},
+        }
+        scopes = await _scopes(client)
+        for name in ("kept_private", "part", "lost_its_owner"):
+            assert scopes[name]["attributes"]["principal_id"] == FORMER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "captured", [{"raw_policy_reason": "same_scope_write_allowed"}, {"raw_memory_id": "deleted"}]
+)
+async def test_a_row_whose_capture_is_gone_stays_with_its_writer(captured: dict[str, str]) -> None:
+    """It was private unless its writer said otherwise, so the owner never gets it.
+
+    In a project nothing says that it was private, and its readers keep it.
+    """
+    async with _graph("capture-gone") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("adas", created_by="ada", metadata=dict(captured)),
+                _row("formers", created_by=FORMER, metadata=dict(captured)),
+                _row("part", metadata={"source_entity_id": "formers"}),
+                _row("copied_bos", metadata=dict(captured)),
+                _row("copied_formers", metadata=dict(captured)),
+                _row("nobodys", metadata=dict(captured)),
+                _row("in_the_project", metadata=captured | {"project_id": "proj-a"}),
+                # The part of a memory that the owner got, captured on its own.
+                _row("the_owners"),
+                _row(
+                    "part_of_the_owners",
+                    created_by="bo",
+                    metadata=captured | {"source_entity_id": "the_owners"},
+                ),
+            ],
+        )
+        writers = {"copied_bos": "bo", "copied_formers": FORMER}
+
+        counted = await _run(client, writers=writers, owner="olive", dry_run=True)
+        result = await _run(client, writers=writers, owner="olive")
+
+        assert counted.stamped_by_rule == result.stamped_by_rule
+        assert result.stamped_by_rule == {
+            SOURCE_RECORDED_WRITER: {"episode": 5},
+            SOURCE_SOURCE_MEMORY: {"episode": 1},
+            SOURCE_DERIVED_PROJECT: {"episode": 1},
+            SOURCE_ORGANIZATION_OWNER: {"episode": 1},
+        }
+        assert counted.left == result.left == {"nobodys": LEFT_PRIVATE_WITHOUT_OWNER}
+        assert await _readers(client) == {
+            "adas": {"ada"},
+            "formers": set(),
+            "part": set(),
+            "copied_bos": {"bo"},
+            "copied_formers": set(),
+            "nobodys": set(),
+            "in_the_project": {"ada", "bo"},
+            "the_owners": {"olive"},
+            "part_of_the_owners": {"bo"},
+        }
+
+
+@pytest.mark.asyncio
+async def test_an_operator_hears_only_about_rows_that_a_run_would_change() -> None:
+    """What is private to nobody known stays as it is, so it can't wait for the command."""
+    private = {"memory_scope": "private"}
+    captures = {"raw-1": ("private", None, None)}
+    async with _graph("nothing-to-run-for") as (client, manager):
+        note = partial(_row, entity_type=EntityType.NOTE)
+        await _seed(
+            manager,
+            [
+                _row("task", entity_type=EntityType.TASK, metadata=private),
+                note("note", metadata={"task_id": "task"}),
+                _row("capture_names_nobody", metadata={"raw_memory_id": "raw-1"}),
+                _row("captured_by_nobody", metadata={"raw_policy_reason": "allowed"}),
+                note("adas_note", created_by="ada", metadata={"task_id": "task"}),
+                _row("needs_an_owner"),
+                _row("adas", created_by="ada"),
+            ],
+        )
+
+        assert await _waiting(client, _Captures(captures)) == 3
+        left = (await _run(client, captures=captures)).left
+        assert left.pop("needs_an_owner") == LEFT_NEEDS_OWNER
+        assert left == dict.fromkeys(
+            ("capture_names_nobody", "captured_by_nobody", "note", "task"),
+            LEFT_PRIVATE_WITHOUT_OWNER,
+        )
+        assert await _waiting(client, _Captures(captures)) == 1
+        await _run(client, captures=captures, owner="olive")
+        assert await _waiting(client, _Captures(captures)) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_records_nobody_goes_to_whoever_the_archived_copy_names() -> None:
+    """Only a member gets it that way. A memory that nobody marked private has an heir."""
+    async with _graph("archived-copy") as (client, manager):
+        lost = {"memory_scope": "private"}
+        await _seed(
+            manager,
+            [_row("bos"), _row("formers"), _row("lost_its_owner", metadata=lost), _row("nobodys")],
+        )
+
+        await _run(
+            client,
+            writers={"bos": "bo", "formers": FORMER, "lost_its_owner": "ada"},
+            owner="olive",
+        )
+
+        assert await _readers(client) == {
+            "bos": {"bo"},
+            "formers": {"olive"},
+            "lost_its_owner": {"ada"},
+            "nobodys": {"olive"},
+        }
+
+
+@pytest.mark.asyncio
+async def test_a_note_stays_with_its_writer_when_nobody_reads_its_task() -> None:
+    async with _graph("task-of-somebody-gone") as (client, manager):
+        private = {"memory_scope": "private", "principal_id": FORMER}
+        await _seed(
+            manager,
+            [
+                _row("task", entity_type=EntityType.TASK, metadata=private),
+                _row(
+                    "bos",
+                    entity_type=EntityType.NOTE,
+                    created_by="bo",
+                    metadata={"task_id": "task"},
+                ),
+                _row(
+                    "bos_in_a_project",
+                    entity_type=EntityType.NOTE,
+                    created_by="bo",
+                    metadata={"task_id": "private_in_a_project", "project_id": "proj-a"},
+                ),
+                _row(
+                    "private_in_a_project",
+                    entity_type=EntityType.TASK,
+                    metadata={**private, "project_id": "proj-a"},
+                ),
+                _row("nobodys", entity_type=EntityType.NOTE, metadata={"task_id": "task"}),
+            ],
+        )
+
+        await _run(client, owner="olive")
+
+        assert await _readers(client) == {
+            "task": set(),
+            "private_in_a_project": set(),
+            "bos": {"bo"},
+            "bos_in_a_project": {"bo"},
+            "nobodys": set(),
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project", [5, 0, False, ["proj-a"], {}])
+async def test_a_project_that_is_not_text_is_not_guessed(project: object) -> None:
+    """The row was for the members of a project, and nothing says of which."""
+    async with _graph("project-not-text") as (client, manager):
+        there = {"project_id": project}
+        fact = partial(_row, entity_type=EntityType.CLAIM)
+        await _seed(
+            manager,
+            [
+                _row("memory", created_by="ada", metadata=dict(there)),
+                _row("captured", metadata={**there, "raw_memory_id": "raw-1"}),
+                _row("task", entity_type=EntityType.TASK, created_by="ada", metadata=dict(there)),
+                _row(
+                    "note",
+                    entity_type=EntityType.NOTE,
+                    created_by="bo",
+                    metadata={"task_id": "task"},
+                ),
+                fact("bos_fact", created_by="bo", metadata={"source_entity_id": "memory"}),
+                fact("a_fact", metadata={"source_entity_id": "memory"}),
+                # These say whose they are.
+                _row("private", metadata={**there, "memory_scope": "private", "scope_key": "ada"}),
+                _row("lost", created_by="ada", metadata={**there, "memory_scope": "private"}),
+                fact("its_fact", created_by="bo", metadata={"source_entity_id": "private"}),
+            ],
+        )
+        captures = {"raw-1": ("private", None, "ada")}
+        unreadable = ["captured", "memory", "task"]
+        stored = "SELECT * FROM entity WHERE uuid IN $names ORDER BY uuid;"
+        before = await client.execute_query(stored, names=unreadable)
+        assert await _waiting(client, _Captures(captures)) == 4
+
+        planned = await _run(client, captures=captures, owner="olive", dry_run=True)
+        done = await _run(client, captures=captures, owner="olive")
+
+        assert planned.left == done.left == dict.fromkeys(unreadable, LEFT_PROJECT_UNREADABLE)
+        assert await client.execute_query(stored, names=unreadable) == before
+        assert await _waiting(client, _Captures(captures)) == 0
+        assert await _readers(client) == {
+            **{name: set() for name in unreadable},
+            "note": {"bo"},
+            "bos_fact": {"bo"},
+            "a_fact": {"olive"},
+            "private": {"ada"},
+            "lost": {"ada"},
+            "its_fact": {"ada"},
+        }
+        # What stands for such a project when a row is read is not written to one.
+        theirs = "SELECT VALUE attributes.project_id FROM entity WHERE uuid IN $names;"
+        assert await client.execute_query(theirs, names=["private", "lost"]) == [project] * 2
+        back = await _run(client, reverse=True)
+        assert (back.reverted, back.moved_since) == (done.stamped, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["shared", "public", "galaxy", "", "project", "team"])
+async def test_a_scope_that_lets_nobody_in_is_not_passed_on(scope: str) -> None:
+    """What belongs to such a row goes to its own project, its writer or the owner."""
+    async with _graph(f"no-readers-to-pass-on-{scope or 'empty'}") as (client, manager):
+        closed = {"memory_scope": scope, "principal_id": "ada"}
+        in_project = {"project_id": "proj-a"}
+        note = partial(_row, entity_type=EntityType.NOTE)
+        await _seed(
+            manager,
+            [
+                _row("task", entity_type=EntityType.TASK, metadata=dict(closed)),
+                _row("memory", metadata=dict(closed)),
+                note("bos_note", created_by="bo", metadata={"task_id": "task"}),
+                note("a_note", metadata={"task_id": "task"}),
+                note("project_note", metadata={"task_id": "task", **in_project}),
+                _row("task_there", entity_type=EntityType.TASK, metadata={**closed, **in_project}),
+                *(
+                    note(name, created_by=writer, metadata={"task_id": "task_there", **in_project})
+                    for name, writer in (
+                        ("note_there", None),
+                        ("bos_note_there", "bo"),
+                        ("note_there_of_somebody_gone", FORMER),
+                    )
+                ),
+                _row("bos_fact", created_by="bo", metadata={"source_entity_id": "memory"}),
+                _row(
+                    "bos_fact_there",
+                    created_by="bo",
+                    metadata={"source_entity_id": "memory", **in_project},
+                ),
+                _row("a_fact", metadata={"source_entity_id": "memory"}),
+                _row("part_of_a_fact", metadata={"source_entity_id": "bos_fact"}),
+                # Nothing else says whose this one is.
+                _row(
+                    "lost_its_owner",
+                    metadata={"memory_scope": "private", "source_entity_id": "memory"},
+                ),
+                # The oldest releases kept the scope in the copy alone.
+                _row("in_the_old_copy", metadata=dict(closed)),
+            ],
+        )
+        await _keep_only_in_the_json_copy(client, "in_the_old_copy")
+
+        await _run(client, owner="olive")
+
+        assert await _readers(client) == {
+            "task": set(),
+            "memory": set(),
+            "bos_note": {"bo"},
+            "a_note": {"olive"},
+            "project_note": {"ada", "bo"},
+            "task_there": set(),
+            "note_there": {"ada", "bo"},
+            "bos_note_there": {"ada", "bo"},
+            "note_there_of_somebody_gone": {"ada", "bo"},
+            "bos_fact": {"bo"},
+            "bos_fact_there": {"ada", "bo"},
+            "a_fact": {"olive"},
+            "part_of_a_fact": {"bo"},
+            "lost_its_owner": {"ada"},
+            "in_the_old_copy": set(),
+        }
+
+
+@pytest.mark.asyncio
+async def test_a_bot_keeps_what_it_wrote_and_the_count_says_so() -> None:
+    async with _graph("written-by-a-bot") as (client, manager):
+        await _seed(manager, [_row("bots", created_by=BOT), _row("adas", created_by="ada")])
+
+        result = await _run(client, owner="olive")
+
+        assert result.stamped_by_rule == {SOURCE_RECORDED_WRITER: {"episode": 2}}
+        assert result.kept_by_bots == {"episode": 1}
+        assert result.left == {}
+        assert (await _scopes(client))["bots"]["attributes"]["principal_id"] == BOT
+
+
+@pytest.mark.asyncio
+async def test_a_private_row_that_lost_its_owner_gets_only_its_own_person_back() -> None:
+    """Never the organization's owner, and never the project its task is in."""
+    private = {"memory_scope": "private"}
+    async with _graph("lost-owner") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("own", entity_type=EntityType.TASK, created_by="ada"),
+                _row("episode_own", metadata={**private, "task_id": "own"}),
+                _row("shared", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+                _row("episode_shared", metadata={**private, "task_id": "shared"}),
+                _row("captured", metadata={**private, "raw_memory_id": "raw-1"}),
+                _row("signed", created_by="olive", metadata=dict(private)),
+                _row("untraceable", metadata=dict(private)),
+            ],
+        )
+
+        result = await _run(client, captures={"raw-1": ("project", "proj-a", "bo")}, owner="olive")
+
+        assert result.repaired == 3
+        assert result.left == dict.fromkeys(
+            ("episode_shared", "untraceable"), LEFT_PRIVATE_WITHOUT_OWNER
+        )
+        readers = await _readers(client)
+        assert readers["episode_own"] == {"ada"}
+        assert readers["captured"] == {"bo"}
+        assert readers["signed"] == {"olive"}
+        assert readers["episode_shared"] == readers["untraceable"] == set()
+
+
+@pytest.mark.asyncio
+async def test_a_private_row_that_lost_its_owner_asks_its_own_writer_first() -> None:
+    private = {"memory_scope": "private"}
+    async with _graph("lost-owner-order") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("adas", entity_type=EntityType.TASK, created_by="ada"),
+                *(
+                    _row(name, entity_type=EntityType.NOTE, created_by=writer, metadata=metadata)
+                    for name, writer, metadata in (
+                        ("by_bo", "bo", private | {"task_id": "adas"}),
+                        ("by_somebody_gone", FORMER, private | {"task_id": "adas"}),
+                        ("by_nobody", None, private | {"task_id": "adas"}),
+                    )
+                ),
+            ],
+        )
+
+        result = await _run(client, owner="olive")
+
+        assert result.repaired == 3
+        assert await _readers(client) == {
+            "adas": {"ada"},
+            "by_bo": {"bo"},
+            "by_somebody_gone": set(),
+            "by_nobody": {"ada"},
+        }
+
+
+@pytest.mark.asyncio
+async def test_a_private_row_never_reaches_the_owner_through_what_it_belongs_to() -> None:
+    """Not on a later run either, when the task already says it is the owner's."""
+    async with _graph("lost-owner-chain") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("unsigned", entity_type=EntityType.TASK),
+                _row("note", entity_type=EntityType.NOTE, metadata={"task_id": "unsigned"}),
+                *(
+                    _row(name, metadata={"memory_scope": "private", "source_entity_id": source})
+                    for name, source in (("part_of_task", "unsigned"), ("part_of_note", "note"))
+                ),
+            ],
+        )
+
+        for _ in range(2):
+            result = await _run(client, owner="olive")
+
+            assert result.left == dict.fromkeys(
+                ("part_of_note", "part_of_task"), LEFT_PRIVATE_WITHOUT_OWNER
+            )
+            assert await _readers(client) == {
+                "unsigned": {"olive"},
+                "note": {"olive"},
+                "part_of_task": set(),
+                "part_of_note": set(),
+            }
+
+
+@pytest.mark.asyncio
+async def test_a_task_outside_every_project_stays_its_writers_without_a_stamp() -> None:
+    """A stamp would keep it private after it moved into a project."""
+    async with _graph("own-task") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("written", entity_type=EntityType.TASK, created_by="ada"),
+                _row("unsigned", entity_type=EntityType.TASK),
+                _row("proj-b", entity_type=EntityType.PROJECT),
+            ],
+        )
+
+        result = await _run(client, owner="olive")
+
+        assert result.stamped_by_rule == {SOURCE_ORGANIZATION_OWNER: {"task": 1}}
+        assert (await _scopes(client))["written"]["column"] is None
+        assert await _readers(client) == {
+            "written": {"ada"},
+            "unsigned": {"olive"},
+            "proj-b": set(),
+        }
+
+
+@pytest.mark.asyncio
+async def test_what_was_kept_for_everyone_is_never_given_to_one_person() -> None:
+    async with _graph("for-everyone") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row(
+                    "page",
+                    entity_type=EntityType.DOCUMENT,
+                    metadata={"created_by": "crawler_graph_integration"},
+                ),
+                _row("guidance:1", entity_type=EntityType.GUIDE),
+                _row("chosen", metadata={"raw_memory_id": "raw-1"}),
+                _row("published", metadata={"raw_memory_id": "raw-2"}),
+                _row("chosen-part", metadata={"source_entity_id": "chosen"}),
+            ],
+        )
+
+        result = await _run(
+            client,
+            captures={"raw-1": ("organization", None, "ada"), "raw-2": ("public", None, "ada")},
+            owner="olive",
+        )
+
+        assert result.stamped_by_rule == {
+            SOURCE_CRAWLER: {"document": 1, "guide": 1},
+            SOURCE_RAW_CAPTURE: {"episode": 2},
+            SOURCE_SOURCE_MEMORY: {"episode": 1},
+        }
+        assert result.left == {}
+        assert result.said_organization == {}
+        assert set(map(frozenset, (await _readers(client)).values())) == {PEOPLE}
+
+
+@pytest.mark.asyncio
+async def test_rows_that_already_said_organization_are_counted_and_left_alone() -> None:
+    async with _graph("said-organization") as (client, manager):
+        crawled = {"created_by": "crawler_graph_integration", "memory_scope": "organization"}
+        await _seed(
+            manager,
+            [
+                _row("said-organization", metadata={"memory_scope": "organization"}),
+                _row("page", entity_type=EntityType.DOCUMENT, metadata=crawled),
+            ],
+        )
+        before = await _scopes(client)
+
+        result = await _run(client, owner="olive")
+
+        assert result.said_organization == {"episode": 1}
+        assert (result.stamped, result.left) == (0, {})
+        assert await _scopes(client) == before
+        assert await _readers(client) == {"said-organization": PEOPLE, "page": PEOPLE}
+
+
+@pytest.mark.asyncio
+async def test_rows_whose_scope_lets_nobody_in_are_named_and_left_alone(
+    connection: StoreConnection,
+) -> None:
+    """The pass doesn't guess who should read them, and doesn't pass over them either."""
+    nobody_in = {
+        "retired": {"memory_scope": "shared", "scope_key": "team-7"},
+        "never-opened": {"memory_scope": "public"},
+        "unknown": {"memory_scope": "nonsense"},
+        "project-without-a-key": {"memory_scope": "project", "project_id": "proj-a"},
+        "team-without-a-key": {"memory_scope": "team"},
+        "empty": {"memory_scope": "private", "principal_id": "ada"},
+        "empty-column": {},
+    }
+    async with _graph("nobody-in", connection) as (client, manager):
+        await _seed(
+            manager,
+            [
+                *(_row(name, metadata=metadata) for name, metadata in nobody_in.items()),
+                _row("teams", metadata={"memory_scope": "team", "scope_key": "team-7"}),
+                _row("work", entity_type=EntityType.TASK, created_by="ada"),
+            ],
+        )
+        await client.execute_query(
+            "UPDATE entity SET attributes.memory_scope = '' WHERE uuid = 'empty';"
+            " UPDATE entity SET memory_scope = '' WHERE uuid = 'empty-column';"
+        )
+        before = await _scopes(client)
+
+        result = await _run(client, owner="olive")
+
+        stored = entities_from_rows(
+            normalize_records(await client.execute_query("SELECT * FROM entity;"))
+        )
+        assert {row.id: name_of_closed_scope(row) for row in stored if row.id in nobody_in} == {
+            "retired": "shared",
+            "never-opened": "public",
+            "unknown": "nonsense",
+            "project-without-a-key": "project without a key",
+            "team-without-a-key": "team without a key",
+            "empty": "empty",
+            "empty-column": "empty",
+        }
+        assert result.stamped == 0
+        assert await _scopes(client) == before
+        readers = await _readers(client)
+        assert readers == {name: set() for name in nobody_in} | {"teams": {"bo"}, "work": {"ada"}}
+        assert result.outstanding == 0
+
+
+@pytest.mark.asyncio
+async def test_reverse_puts_every_kind_of_stamp_back() -> None:
+    def audiences(rows: dict[str, dict[str, Any]]) -> dict[str, tuple[Any, ...]]:
+        keys = (*MEMORY_OWNER_METADATA_KEYS, "project_id")
+        return {
+            name: (row["column"], *(row["attributes"].get(key) for key in sorted(keys)))
+            for name, row in rows.items()
+        }
+
+    async with _graph("reverse-all") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("t", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+                _row("n", entity_type=EntityType.NOTE, metadata={"task_id": "t"}),
+                _row("captured", metadata={"raw_memory_id": "raw-1", "principal_id": "stale"}),
+                _row("signed", created_by="ada", metadata={"memory_scope": "private"}),
+                _row("unsigned"),
+            ],
+        )
+        before = audiences(await _scopes(client))
+
+        stamped = await _run(client, captures={"raw-1": ("private", None, "bo")}, owner="olive")
+        assert audiences(await _scopes(client)) != before
+        undone = await _run(client, reverse=True)
+
+        assert stamped.stamped == undone.scanned == 5
+        assert audiences(await _scopes(client)) == before
 
 
 @pytest.mark.asyncio
@@ -222,17 +1214,16 @@ async def test_a_project_row_is_rekeyed_to_its_own_project_not_a_stale_audience(
     """
     async with _graph("stale-scope-key") as (client, manager):
         await _seed(manager, [_row("mixed", metadata={"project_id": "A", "scope_key": "B"})])
-        reader = {"principal_id": "user-1", "private_scope_granted": False}
+        reader = {
+            "principal_id": "user-1",
+            "row_author_id": None,
+            "private_scope_granted": False,
+        }
         before = memory_metadata_read_allowed(
             {"project_id": "A", "scope_key": "B"}, accessible_projects={"B"}, **reader
         )
 
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        await _run(client)
 
         attributes = (await _scopes(client))["mixed"]["attributes"]
         assert attributes["scope_key"] == "A"
@@ -256,104 +1247,35 @@ async def test_the_capture_owns_the_principal_rather_than_a_stale_row_value() ->
             [_row("owned", metadata={"raw_memory_id": "raw-1", "principal_id": "stale-user"})],
         )
 
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup({"raw-1": ("private", None, "real-owner")}),
-            dry_run=False,
-        )
+        await _run(client, captures={"raw-1": ("private", None, "real-owner")})
 
         attributes = (await _scopes(client))["owned"]["attributes"]
         assert attributes["principal_id"] == "real-owner"
         assert attributes[SCOPE_BACKFILL_PRIOR_KEY]["prior"]["principal_id"] == "stale-user"
-        allowed = {"private_scope_granted": True, "accessible_projects": None}
+        allowed = {
+            "row_author_id": None,
+            "private_scope_granted": True,
+            "accessible_projects": None,
+        }
         assert memory_metadata_read_allowed(attributes, principal_id="real-owner", **allowed)
         assert not memory_metadata_read_allowed(attributes, principal_id="stale-user", **allowed)
-
-
-@pytest.mark.asyncio
-async def test_a_scope_no_reader_can_satisfy_is_refused_not_stamped() -> None:
-    """team and delegated are admitted by the policy but unreachable by reads.
-
-    memory_metadata_read_allowed forwards neither membership set, so a row
-    stamped with either is readable by nobody. Refusing keeps the row as it is
-    instead of quietly deleting its audience.
-    """
-    async with _graph("unreadable-scope") as (client, manager):
-        await _seed(manager, [_row("teamish", metadata={"raw_memory_id": "raw-1"})])
-
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup({"raw-1": ("team", "team-7", "user-2")}),
-            dry_run=False,
-        )
-
-        assert result.stamped == 0
-        assert result.skipped_unreadable == 1
-        assert not (await _scopes(client))["teamish"]["column"]
-
-
-@pytest.mark.asyncio
-async def test_an_unknown_scope_from_a_capture_is_refused() -> None:
-    """A value outside the enum coerces to None at the read check and denies."""
-    async with _graph("unknown-scope") as (client, manager):
-        await _seed(manager, [_row("weird", metadata={"raw_memory_id": "raw-1"})])
-
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup({"raw-1": ("nonsense", None, "user-1")}),
-            dry_run=False,
-        )
-
-        assert result.stamped == 0
-        assert result.skipped_unreadable == 1
-        assert not (await _scopes(client))["weird"]["column"]
-
-
-@pytest.mark.asyncio
-async def test_a_vanished_capture_falls_through_to_derivation() -> None:
-    """A raw parent that no longer resolves is not an error, just no recovery."""
-    async with _graph("vanished-capture") as (client, manager):
-        await _seed(manager, [_row("orphaned", metadata={"raw_memory_id": "gone"})])
-
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup({}),
-            dry_run=False,
-        )
-
-        assert result.recovered == 0
-        assert result.skipped_no_readable_scope == 1
 
 
 @pytest.mark.asyncio
 async def test_running_twice_changes_nothing_the_second_time() -> None:
     """The absent scope is the gate, so the pass is idempotent by construction.
 
-    A skipped row is still scoreless, so it is rescanned every run. That is the
-    point: it stays visible as outstanding work rather than looking migrated.
+    A row left alone still names no audience, so it is found again every run and
+    stays visible instead of looking migrated.
     """
     async with _graph("idempotent") as (client, manager):
         await _seed(manager, [_row("a"), _row("b", metadata={"project_id": "proj-a"})])
 
-        first = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        first = await _run(client)
         after_first = await _scopes(client)
-        second = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        second = await _run(client)
 
-        assert (first.stamped, first.skipped) == (1, 1)
+        assert (first.stamped, first.left) == (1, {"a": LEFT_NEEDS_OWNER})
         assert second.scanned == 1
         assert second.stamped == 0
         assert await _scopes(client) == after_first
@@ -373,12 +1295,7 @@ async def test_an_existing_stamp_is_never_downgraded() -> None:
             ],
         )
 
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        await _run(client)
 
         row = (await _scopes(client))["stays_private"]
         assert row["column"] == "private"
@@ -392,23 +1309,12 @@ async def test_reverse_clears_only_what_the_pass_stamped() -> None:
             manager,
             [
                 _row("stamped_by_us", metadata={"project_id": "proj-a"}),
-                _row("stamped_before", metadata={"memory_scope": "private"}),
+                _row("stamped_before", metadata={"memory_scope": "private", "principal_id": "ada"}),
             ],
         )
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        await _run(client)
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-            reverse=True,
-        )
+        result = await _run(client, reverse=True)
 
         scopes = await _scopes(client)
         assert result.scanned == 1
@@ -431,25 +1337,48 @@ async def test_reverse_restores_what_the_pass_overwrote_rather_than_deleting_it(
         await _seed(manager, [_row("round_trip", metadata=dict(seeded))])
         before = (await _scopes(client))["round_trip"]["attributes"]
 
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-            reverse=True,
-        )
+        await _run(client)
+        await _run(client, reverse=True)
 
         after = (await _scopes(client))["round_trip"]["attributes"]
         for key, value in seeded.items():
             assert after.get(key) == value == before.get(key)
         assert SCOPE_BACKFILL_PRIOR_KEY not in after
         assert SCOPE_BACKFILL_SOURCE_KEY not in after
+
+
+@pytest.mark.asyncio
+async def test_reverse_leaves_a_row_that_somebody_moved_since() -> None:
+    """Putting the old audience back would show the row to people it is not for."""
+    async with _graph("reverse-moved") as (client, manager):
+        await _seed(
+            manager,
+            [
+                _row("private_note", created_by="ada"),
+                _row("project_note", metadata={"project_id": "proj-a"}),
+                _row("still", metadata={"project_id": "proj-a"}),
+            ],
+        )
+        await _run(client)
+        await manager.update("private_note", {"metadata": {"project_id": "proj-a"}})
+        await manager.update(
+            "project_note", {"metadata": {"project_id": "proj-b", "scope_key": "proj-b"}}
+        )
+        moved = await _readers(client)
+        assert (moved["private_note"], moved["project_note"]) == ({"ada"}, set())
+
+        counted = await _run(client, reverse=True, dry_run=True)
+        result = await _run(client, reverse=True)
+
+        assert await _readers(client) == moved
+        scopes = await _scopes(client)
+        assert scopes["private_note"]["column"] == "private"
+        assert scopes["project_note"]["attributes"]["project_id"] == "proj-b"
+        assert not scopes["still"]["column"]
+        assert (result.reverted, result.moved_since) == (1, 2)
+        assert (counted.reverted, counted.moved_since) == (1, 2)
+        # They are not the pass's any more, so a second run has nothing to do.
+        assert (await _run(client, reverse=True)).scanned == 0
 
 
 def test_the_write_path_refuses_to_carry_this_passes_provenance() -> None:
@@ -459,7 +1388,7 @@ def test_the_write_path_refuses_to_carry_this_passes_provenance() -> None:
     record, and a legitimate revert of a recovered row correctly returns it to
     scopeless -- that is the pre-migration state. So reverse cannot defend
     itself by inspection: a forged record is indistinguishable from a real one,
-    and acting on it would strip a private row back to the fail-open.
+    and acting on it would take a private row's scope away.
 
     The boundary therefore has to be the write path, which is the only place
     caller metadata enters. Both markers join the owner fields it drops
@@ -510,19 +1439,15 @@ async def test_the_forward_pass_drops_provenance_it_did_not_write() -> None:
             ],
         )
 
-        await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        await _run(client)
 
         attributes = (await _scopes(client))["smuggled"]["attributes"]
         assert attributes[SCOPE_BACKFILL_SOURCE_KEY] == SOURCE_DERIVED_PROJECT
         # The forged prior is gone: a revert restores scopeless, not "public".
         assert attributes[SCOPE_BACKFILL_PRIOR_KEY] == {
-            "touched": ["memory_scope", "scope_key"],
-            "prior": {},
+            "touched": ["memory_scope", "scope_key", "project_id"],
+            "prior": {"project_id": "proj-a"},
+            "left": {"memory_scope": "project", "scope_key": "proj-a", "project_id": "proj-a"},
         }
 
 
@@ -540,15 +1465,18 @@ async def test_a_partial_run_reports_the_batches_that_landed() -> None:
         )
         calls = {"n": 0}
 
-        async def explodes_after_the_first_batch(raw_memory_id: str):
-            calls["n"] += 1
-            raise RuntimeError("capture store unavailable")
+        class _Unavailable(_Captures):
+            async def audience(self, raw_memory_id: str) -> None:
+                calls["n"] += 1
+                raise RuntimeError("capture store unavailable")
 
         await _seed(manager, [_row("needs_lookup", metadata={"raw_memory_id": "raw-1"})])
         result = await backfill_entity_scope_in_org(
             client,
             group_id=client.group_id,
-            raw_scope_lookup=explodes_after_the_first_batch,
+            captures=_Unavailable(),
+            members=MEMBERS,
+            bots=frozenset(),
             dry_run=False,
         )
 
@@ -563,9 +1491,9 @@ async def test_a_partial_run_reports_the_batches_that_landed() -> None:
 async def test_the_run_counts_what_it_could_not_reach() -> None:
     """A cursor cannot see a row that became scopeless behind it.
 
-    So completeness is measured by a sweep after the walk. stampable_remaining
-    is what says "run again", and it must not count rows the pass deliberately
-    left alone.
+    So completeness is measured by a sweep after the walk. ``outstanding`` is
+    what says "run again", and it must not count rows the pass deliberately left
+    alone.
     """
     async with _graph("remaining-sweep") as (client, manager):
         await _seed(
@@ -573,60 +1501,220 @@ async def test_the_run_counts_what_it_could_not_reach() -> None:
             [_row("stampable", metadata={"project_id": "proj-a"}), _row("never_stampable")],
         )
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        result = await _run(client)
 
         assert result.stamped == 1
-        # One row remains scopeless, and it is the one the pass refused.
+        # One row remains, and it is the one waiting for an owner.
         assert result.remaining == 1
-        assert result.skipped == 1
-        assert result.stampable_remaining == 0
+        assert result.needs_owner == 1
+        assert result.outstanding == 0
 
 
 @pytest.mark.asyncio
-async def test_a_mixed_graph_resolves_every_row_exactly_once() -> None:
-    """Any user's graph is some mix; the counts must account for all of it."""
-    async with _graph("mixed") as (client, manager):
+async def test_only_the_audience_of_a_row_is_written() -> None:
+    """What was taken out of a row compares its generation, which follows its text.
+
+    The revision goes up, because that is how whoever is making something from
+    a row notices that its readers changed. ``updated_at`` stays with the rest.
+    """
+    revisions: list[dict[str, int]] = []
+
+    async def stored(client: SurrealGraphClient) -> tuple[dict[str, Any], dict[str, int]]:
+        rows = normalize_records(await client.execute_query("SELECT * FROM entity;"))
+        states = normalize_records(await client.execute_query("SELECT * FROM source_states;"))
+        revisions.append({row["uuid"]: row.pop("revision") for row in rows})
+        assert all(row["updated_at"] for row in rows)
+        return (
+            {row["uuid"]: row for row in rows},
+            {state["source_id"]: state["generation"] for state in states},
+        )
+
+    async with _graph("audience-only") as (client, manager):
         await _seed(
             manager,
             [
-                _row("r1", metadata={"raw_memory_id": "raw-1"}),
-                _row("r2", metadata={"raw_memory_id": "raw-2"}),
-                _row("p1", metadata={"project_id": "proj-a"}),
-                _row("p2", entity_type=EntityType.TASK, metadata={"project_id": "proj-b"}),
-                _row("o1"),
-                _row("already", metadata={"memory_scope": "project", "scope_key": "proj-z"}),
+                _row("task", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
+                _row("note", entity_type=EntityType.NOTE, metadata={"task_id": "task"}),
+                _row("own", created_by="ada", metadata={"retrieval_keys": ["one key"]}),
+                _row("oldest", metadata={"project_id": "proj-a", "status": "kept"}),
             ],
         )
+        await _keep_only_in_the_json_copy(client, "oldest")
+        rows, generations = await stored(client)
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=_lookup(
-                {
-                    "raw-1": ("private", None, "user-1"),
-                    # Admitted by the policy but unreachable by graph reads, so
-                    # it is refused rather than stamped.
-                    "raw-2": ("team", "team-7", "user-2"),
-                }
-            ),
-            dry_run=False,
-        )
+        assert (await _run(client)).stamped == 4
+        stamped, after = await stored(client)
+        audience = {"memory_scope", "scope_key", "principal_id", "project_id"}
+        for name, row in rows.items():
+            assert {
+                k: v for k, v in stamped[name].items() if k not in {"attributes", *audience}
+            } == {k: v for k, v in row.items() if k not in {"attributes", *audience}}
+            written = {
+                key
+                for key, value in stamped[name]["attributes"].items()
+                if value != row["attributes"].get(key)
+            }
+            assert written <= {*audience, SCOPE_BACKFILL_SOURCE_KEY, SCOPE_BACKFILL_PRIOR_KEY}
+        # Search looks for a project in its column, not in the oldest rows' copy.
+        assert stamped["oldest"]["project_id"] == "proj-a"
+        assert after == generations
 
-        assert result.scanned == 5
-        assert (result.recovered, result.derived_project) == (1, 2)
-        assert (result.skipped_unreadable, result.skipped_no_readable_scope) == (1, 1)
+        await _run(client, reverse=True)
+        undone, _ = await stored(client)
+        assert {name: undone[name] for name in ("task", "note", "own")} == {
+            name: rows[name] for name in ("task", "note", "own")
+        }
+        first, second, third = revisions
+        assert second == {name: revision + 1 for name, revision in first.items()}
+        assert third == {name: revision + 1 for name, revision in second.items()}
+
+
+type Meanwhile = Callable[[SurrealGraphClient, EntityManager], Awaitable[object]]
+
+
+@contextmanager
+def _somebody_works(meanwhile: Meanwhile, manager: EntityManager) -> Iterator[None]:
+    """Let work land after the pass read its rows, and before each time it writes them."""
+    heal = row_changes.heal_entity_metadata_snapshots
+
+    async def after_the_read(client: SurrealGraphClient, *args: Any, **kwargs: Any) -> None:
+        await meanwhile(client, manager)
+        await heal(client, *args, **kwargs)
+
+    with patch.object(row_changes, "heal_entity_metadata_snapshots", after_the_read):
+        yield
+
+
+def _once(work: Meanwhile) -> Meanwhile:
+    done = False
+
+    async def meanwhile(client: SurrealGraphClient, manager: EntityManager) -> None:
+        nonlocal done
+        if not done:
+            done = True
+            await work(client, manager)
+
+    return meanwhile
+
+
+async def _edited(client: SurrealGraphClient, manager: EntityManager) -> None:
+    await manager.update("busy", {"content": "new body"})
+
+
+async def _recalled(client: SurrealGraphClient, manager: EntityManager) -> None:
+    await _stamp_graph_entity(
+        client,
+        organization_id=client.group_id,
+        stamp=MemoryUsageStamp(
+            item_kind=MemoryUsageItemKind.GRAPH_ENTITY,
+            item_id="busy",
+            retrieval_count=7,
+            citation_count=2,
+            last_recalled_at=datetime(2026, 5, 1, tzinfo=UTC),
+            last_used_at=datetime(2026, 5, 2, tzinfo=UTC),
+        ),
+    )
+
+
+async def _embedded_again(client: SurrealGraphClient, manager: EntityManager) -> None:
+    embedded = _row("busy", metadata={"embedding_metadata": {"model": "the-new-model"}})
+    embedded.embedding = [0.25] * EMBEDDING_DIM
+    assert await _update_entity_embeddings_if_current(
+        client, [embedded], group_id=client.group_id
+    ) == {"busy"}
+
+
+async def _moved(client: SurrealGraphClient, manager: EntityManager) -> None:
+    scope = (await manager.get("busy")).metadata.get("memory_scope")
+    key = {"scope_key": "proj-b"} if scope else {}
+    await manager.update("busy", {"metadata": {"project_id": "proj-b"} | key})
+
+
+async def _whole(client: SurrealGraphClient, name: str) -> dict[str, Any]:
+    """A stored row without what the pass is there to change."""
+    (row,) = normalize_records(
+        await client.execute_query("SELECT * FROM entity WHERE uuid = $name;", name=name)
+    )
+    written = {"memory_scope", "scope_key", "principal_id", "revision"}
+    marks = {SCOPE_BACKFILL_SOURCE_KEY, SCOPE_BACKFILL_PRIOR_KEY}
+    attributes = {k: v for k, v in row["attributes"].items() if k not in written | marks}
+    return {k: v for k, v in row.items() if k not in written} | {"attributes": attributes}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("work", [_edited, _recalled, _embedded_again, _moved])
+async def test_what_lands_between_the_read_and_the_write_stays(
+    connection: StoreConnection, work: Meanwhile, reverse: bool
+) -> None:
+    """A server may keep serving, and the pass writes a while after it read."""
+    async with _graph(f"meanwhile{work.__name__}-{reverse}", connection) as (client, manager):
+        busy = _row("busy", metadata={"project_id": "proj-a"})
+        # A vector from a release that did not record which model made it.
+        busy.embedding = [0.5] * EMBEDDING_DIM
+        await _seed(manager, [busy, _row("still", metadata={"project_id": "proj-a"})])
+        if reverse:
+            await _run(client)
+        landed: dict[str, Any] = {}
+
+        async def meanwhile(client: SurrealGraphClient, manager: EntityManager) -> None:
+            before = await _whole(client, "busy")
+            await work(client, manager)
+            landed.update(await _whole(client, "busy"))
+            assert landed != before
+
+        with _somebody_works(_once(meanwhile), manager):
+            result = await _run(client, reverse=reverse)
+
+        assert await _whole(client, "busy") == landed
+        assert (result.success, result.outstanding) == (True, 0)
         scopes = await _scopes(client)
-        assert scopes["r1"]["column"] == "private"
-        assert not scopes["r2"]["column"]
-        assert scopes["p1"]["column"] == "project"
-        assert scopes["p2"]["column"] == "project"
-        assert not scopes["o1"]["column"]
-        assert scopes["already"]["column"] == "project"
+        project = "proj-b" if work is _moved else "proj-a"
+        # Whoever moves a stamped row decides who reads it, so that stamp stays.
+        stamped = not reverse or work is _moved
+        assert scopes["busy"]["column"] == ("project" if stamped else None)
+        assert scopes["busy"]["attributes"].get("scope_key") == (project if stamped else None)
+        assert scopes["busy"]["attributes"]["project_id"] == project
+        assert (SCOPE_BACKFILL_PRIOR_KEY in scopes["busy"]["attributes"]) is not reverse
+        assert scopes["still"]["column"] == (None if reverse else "project")
+        done = (result.reverted + result.moved_since) if reverse else result.stamped
+        assert (result.scanned, done) == (2, 2)
+        assert (await _run(client, reverse=reverse)).scanned == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_a_row_that_never_rests_waits_for_the_next_run(
+    connection: StoreConnection, reverse: bool
+) -> None:
+    async with _graph(f"never-rests-{reverse}", connection) as (client, manager):
+        await _seed(manager, [_row(name, created_by="ada") for name in ("busy", "gone", "still")])
+        if reverse:
+            await _run(client)
+        before = await _scopes(client)
+        edits = 0
+
+        async def edited_each_time(client: SurrealGraphClient, manager: EntityManager) -> None:
+            nonlocal edits
+            edits += 1
+            if edits == 1:
+                await manager.delete("gone")
+            await manager.update("busy", {"content": f"body {edits}"})
+
+        with _somebody_works(edited_each_time, manager):
+            result = await _run(client, reverse=reverse)
+
+        after = await _scopes(client)
+        assert set(after) == {"busy", "still"}
+        assert (await manager.get("busy")).content == f"body {edits}"
+        assert after["busy"]["column"] == before["busy"]["column"]
+        assert after["still"]["column"] != before["still"]["column"]
+        # The run says what it wrote and what is left, and the next one reaches it.
+        assert (result.reverted if reverse else result.stamped) == 1
+        assert result.outstanding == 1
+        assert (await _run(client, reverse=reverse)).outstanding == 0
+        assert (await _scopes(client))["busy"]["column"] == after["still"]["column"]
+        assert (await manager.get("busy")).content == f"body {edits}"
 
 
 @pytest.mark.asyncio
@@ -636,9 +1724,9 @@ async def test_a_graph_larger_than_one_page_is_fully_covered() -> None:
     Both passes select on the field they then write, so a stamped page leaves
     the result set and the survivors slide down into offsets already consumed.
     Offset paging skipped exactly one page's worth of rows per page and still
-    reported success, which would leave the fail-open unclosable: those rows
-    would read as deliberately unscoped rather than as not-yet-migrated. The
-    population has to exceed _PAGE_SIZE or every count here passes vacuously.
+    reported success, so those rows would read as deliberately unscoped rather
+    than as not yet migrated. The population has to exceed _PAGE_SIZE or every
+    count here passes vacuously.
     """
     async with _graph("multi-page") as (client, manager):
         # Project rows, so the population is one the pass actually stamps: a
@@ -648,30 +1736,14 @@ async def test_a_graph_larger_than_one_page_is_fully_covered() -> None:
             generate_embeddings=False,
         )
 
-        result = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-        )
+        result = await _run(client)
 
         assert result.scanned == 620
-        assert result.derived_project == 620
-        remaining = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=True,
-        )
+        assert result.stamped == 620
+        remaining = await _run(client, dry_run=True)
         assert remaining.scanned == 0
 
         # Reverse pages the marker it wrote, so it strands rows the same way.
-        undone = await backfill_entity_scope_in_org(
-            client,
-            group_id=client.group_id,
-            raw_scope_lookup=no_raw_scope_recovery,
-            dry_run=False,
-            reverse=True,
-        )
+        undone = await _run(client, reverse=True)
         assert undone.scanned == 620
         assert all(not row["column"] for row in (await _scopes(client)).values())

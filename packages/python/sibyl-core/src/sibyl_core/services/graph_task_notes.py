@@ -4,6 +4,10 @@ A note names its readers by the project it is in, unless it has a scope of its
 own. So when a task moves, the notes that the people of its old project read
 go along, passages included, and those readers change with the task's. A note
 for anybody else, private or a team's or another project's, stays as it is.
+
+A task outside every project is its writer's own, or for the readers it names,
+and a note without a project would be its own writer's instead. So the notes that
+leave with a task are stamped with the task's readers.
 """
 
 from __future__ import annotations
@@ -40,7 +44,8 @@ _PASSAGES = ",\n    ".join(
 )
 
 # Runs in the transaction that updates an entity, where `$before` is the row it
-# found and `$updated` the row it left, if any.
+# found and `$updated` the row it left, if any. `$readers` holds the audience of
+# a task that is leaving every project, and nothing on any other move.
 NOTES_GO_ALONG = f"""
 LET $home = $before.project_id;
 LET $project = $updated[0].project_id;
@@ -61,11 +66,16 @@ LET $passages = array::flatten([
 UPDATE array::concat($notes.id, $passages) SET
     project_id = $project,
     attributes.project_id = $project,
-    attributes.scope_key = IF (attributes.memory_scope ?? memory_scope) = 'project' THEN
+    attributes.scope_key = IF $readers.memory_scope != NONE THEN
+        $readers.scope_key
+    ELSE IF (attributes.memory_scope ?? memory_scope) = 'project' THEN
         $project
     ELSE
         attributes.scope_key
     END,
+    attributes.principal_id = $readers.principal_id ?? attributes.principal_id,
+    attributes.memory_scope = $readers.memory_scope ?? attributes.memory_scope,
+    memory_scope = $readers.memory_scope ?? memory_scope,
     updated_at = $patch.updated_at,
     attributes.updated_at = $patch.updated_at,
     revision += 1
@@ -75,10 +85,17 @@ RETURN NONE;
 # Stops a block that stores rows when what they go with is not in the project they
 # name, and answers which one it is in. The two writes leave the row they go with
 # as it was. But only a transaction that wrote it conflicts with one that moves or
-# deletes it, and an UPDATE that changes nothing writes nothing.
+# deletes it, and an UPDATE that changes nothing writes nothing. A project that
+# isn't text is answered as false, which reads back the same on every engine.
 _WHERE_THEY_SAY = """
 LET $holders = @holders@;
-LET $found = object::from_entries($holders.map(|$row| [$row.uuid, $row.project ?? '']));
+LET $found = object::from_entries($holders.map(|$row| [$row.uuid,
+    IF string::concat($row.project ?? '') = ($row.project ?? '') THEN
+        $row.project ?? ''
+    ELSE
+        false
+    END
+]));
 IF $found != $projects { RETURN [{ holder_projects: $found }]; };
 UPDATE $holders.id SET attributes.joined = rand::uuid() RETURN NONE;
 UPDATE $holders.id SET attributes.joined = NONE RETURN NONE;
@@ -92,11 +109,12 @@ async def insert_where_they_belong(records: Sequence[Record], insert: Insert) ->
     parameters. The writer read the task before it wrote the note, and the note
     before it cut the passages, and both can move or go in between. A row then
     takes the project that they are in now, and none is stored beside something
-    that is gone.
+    that is gone. Beside something whose project isn't text, a row stays in the
+    project it names.
     """
     rows = list(records)
     stored = {row["uuid"] for row in rows}
-    projects = {
+    projects: dict[str, str | bool] = {
         holder: row.get("project_id") or ""
         for row in rows
         if (holder := _holder(row)) and holder not in stored
@@ -122,7 +140,7 @@ async def insert_where_they_belong(records: Sequence[Record], insert: Insert) ->
                 raise EntityNotFoundError(
                     "Task" if row["entity_type"] == "note" else "Note", str(holder)
                 )
-        projects = {str(holder): str(project) for holder, project in found.items()}
+        projects = dict(found)
 
 
 def _holder(row: Record) -> str | None:
@@ -135,10 +153,10 @@ def _holder(row: Record) -> str | None:
     return None
 
 
-def _in_project(row: Record, project: str | None) -> Record:
+def _in_project(row: Record, project: str | bool | None) -> Record:
     """The row in ``project``, unless it names readers that are not a project's."""
     scope = row.get("memory_scope")
-    if project is None or scope not in (None, "project") or (scope and not project):
+    if not isinstance(project, str) or scope not in (None, "project") or (scope and not project):
         return row
     moved = {"project_id": project or None} | ({"scope_key": project} if scope else {})
     return {**row, "project_id": project or None, "attributes": {**row["attributes"], **moved}}

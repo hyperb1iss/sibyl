@@ -167,7 +167,7 @@ class ConflictWarning:
     explanation: str | None = None
 
 
-AddFailure = Literal["refused", "name_taken", "not_found", "unfinished"]
+AddFailure = Literal["refused", "name_taken", "name_shared", "not_found", "unfinished"]
 
 
 @dataclass

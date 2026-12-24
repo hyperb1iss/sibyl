@@ -12,16 +12,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.errors import (
-    constraint_violation,
     entity_locked,
     revision_conflict,
     safe_error_payload,
     sanitize_error_text,
+    title_taken,
     unprocessable_entity,
 )
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotency_key,
+    release_refused_request,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
@@ -41,7 +42,7 @@ from sibyl.api.schemas import (
 )
 from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import may_change_row, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     bot_forbidden,
@@ -58,9 +59,12 @@ from sibyl.persistence.auth_runtime import (
 from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
+from sibyl.persistence.row_owners import resolve_row_owners
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
+    memory_row_names_audience,
+    memory_row_only_reader,
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.errors import (
@@ -80,10 +84,11 @@ from sibyl_core.projection import (
     retire_entity_passages,
     should_project_passages,
 )
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
-from sibyl_core.tools.add import stored_description
+from sibyl_core.tools.add import row_a_save_edits, stored_description
 
 log = structlog.get_logger()
 
@@ -206,18 +211,13 @@ def _resolved_update_structure(
     return resolved
 
 
-def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
+async def _raise_unless_created(result: Any, entity: EntityCreate, request: Request) -> None:
     if result.success and result.id:
         return
-    if result.failure == "name_taken":
-        raise constraint_violation(
-            "duplicate entity name in scope",
-            remediation="Use a different title or update the existing entity.",
-            details={
-                "field": "name",
-                "entity_type": entity.entity_type.value,
-            },
-        )
+    if result.failure in {"name_taken", "name_shared"}:
+        await release_refused_request(request)
+        shared = result.message if result.failure == "name_shared" else None
+        raise title_taken(entity.entity_type.value, shared=shared)
     message = str(result.message or "Entity creation failed")
     if result.failure == "not_found":
         raise HTTPException(status_code=404, detail=message)
@@ -239,7 +239,7 @@ async def _write_capture_backed_entity(
     request_metadata: dict[str, Any],
     response_metadata: dict[str, Any],
     verified_project_id: str | None,
-    idempotency_key: str | None,
+    request: Request,
     write: Callable[..., Awaitable[Any]],
 ) -> Any:
     """Write the graph row, and for a capture its sidecar and its capture link.
@@ -263,7 +263,7 @@ async def _write_capture_backed_entity(
             graph_metadata=response_metadata,
             row_content=content,
             archives_capture=archives_capture,
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key(request),
         )
         if claimed_raw_memory_id
         else None
@@ -271,7 +271,7 @@ async def _write_capture_backed_entity(
     written = False
     try:
         result = await write(capture_provenance=binding.provenance if binding else None)
-        _raise_unless_created(result, entity)
+        await _raise_unless_created(result, entity, request)
         written = True
         if archives_capture:
             await captures.archive_raw_capture(
@@ -366,6 +366,7 @@ async def create_entity(
         )
     authorized_scope_key = await policy.authorized_graph_scope_key(
         ctx,
+        entity_type=entity.entity_type,
         metadata=entity.metadata,
         verified_project_id=verified_project_id,
         surface="entities_create",
@@ -407,24 +408,40 @@ async def create_entity(
     # Target resolution runs only on the live path. A retry whose target was
     # deleted or whose access was revoked since the first call must still
     # return the response that first call stored, not a fresh 404.
-    reader_scope = await policy.reader_scope(ctx) if entity.related_to else None
-    if reader_scope is not None:
-        await policy.validate_related_to_targets_for_write(
-            entity_manager=runtime.entity_manager,
-            related_to=entity.related_to,
-            scope=reader_scope,
-        )
+    reader_scope = await policy.reader_scope(ctx)
+    await policy.validate_related_to_targets_for_write(
+        entity_manager=runtime.entity_manager,
+        related_to=entity.related_to,
+        scope=reader_scope,
+    )
 
     authorized_principal_id = str(ctx.user.id) if ctx.user is not None else None
-    declared_memory_scope = request_metadata.get("memory_scope")
+    may_change = partial(may_change_row, ctx)
+    if request_metadata.get("memory_scope") is None:
+        edited = await row_a_save_edits(
+            runtime.entity_manager,
+            title=entity.name,
+            entity_type=entity.entity_type.value,
+            category=entity.category,
+            project=verified_project_id,
+            principal_id=authorized_principal_id,
+            can_read=reader_scope.can_read,
+            may_change=may_change,
+        )
+        if edited is not None:
+            request_metadata, authorized_scope_key = serialization.keep_scope(
+                request_metadata, edited, authorized_scope_key
+            )
     merged_metadata: dict[str, Any] = {
         **serialization.scoped_graph_metadata(
             request_metadata,
+            entity_type=entity.entity_type,
             principal_id=authorized_principal_id,
             authorized_scope_key=authorized_scope_key,
         ),
         "organization_id": group_id,
     }
+    stored_memory_scope = merged_metadata.get("memory_scope")
 
     # Projects are always sync (foundational - tasks depend on them existing)
     # Other entities can be async unless caller explicitly requests sync
@@ -446,7 +463,7 @@ async def create_entity(
         request_metadata=request_metadata,
         response_metadata=merged_metadata,
         verified_project_id=verified_project_id,
-        idempotency_key=idempotency_key(request),
+        request=request,
         write=partial(
             _add_with_structure,
             title=entity.name,
@@ -470,11 +487,14 @@ async def create_entity(
             protect_ownership=protect_ownership is True,
             skip_conflicts=entity.skip_conflicts,
             generate_embeddings=not entity.defer_embeddings,
-            memory_scope=str(declared_memory_scope) if declared_memory_scope is not None else None,
+            memory_scope=str(stored_memory_scope) if stored_memory_scope is not None else None,
             scope_key=authorized_scope_key,
             principal_id=authorized_principal_id,
-            accessible_projects=reader_scope.accessible_projects if reader_scope else None,
-            allowed_memory_scope_keys=reader_scope.memory_grants if reader_scope else None,
+            accessible_projects=reader_scope.accessible_projects,
+            allowed_memory_scope_keys=reader_scope.memory_grants,
+            accessible_teams=reader_scope.accessible_teams,
+            accessible_delegations=reader_scope.accessible_delegations,
+            may_change=may_change,
             retrieval_keys=entity.retrieval_keys,
             spans=[span.model_dump(exclude_none=True) for span in entity.spans]
             if entity.spans is not None
@@ -489,9 +509,8 @@ async def create_entity(
         row_in_flight(entity.entity_type, merged_metadata, authorized_principal_id),
         assignees,
     )
-    result_background_jobs = getattr(result, "background_jobs", {})
-    if not isinstance(result_background_jobs, dict):
-        result_background_jobs = {}
+    jobs = getattr(result, "background_jobs", None)
+    result_background_jobs = jobs if isinstance(jobs, dict) else {}
 
     # For async creation, return immediately with pending response.
     # Entity creation continues in the native background job path.
@@ -674,6 +693,8 @@ async def _authorize_move(
 
     Naming another project moves the row, so the destination takes what the
     current project already took: contributor there, inside the key's projects.
+    Taking a row out of every project is an administrator's job, unless only
+    the caller could read it there.
     A project memory is read through its scope key, which moves with it. Left
     behind, one project would edit the row and another would read it.
     """
@@ -688,11 +709,29 @@ async def _authorize_move(
         destination,
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None if destination else graph_row_only_reader(existing),
     )
     moved: dict[str, Any] = {"project_id": destination}
+    outside = {**(existing.metadata or {}), **moved}
+    if not memory_row_names_audience(outside):
+        # Outside every project it has one reader. When that is a program or
+        # somebody who isn't here any more, whoever moves it has to be the one.
+        reader = memory_row_only_reader(outside, row_author_id=existing.created_by)
+        if reader not in (await resolve_row_owners(str(ctx.organization_id))).members:
+            reader = str(ctx.user.id)
+            moved |= {"memory_scope": "private", "principal_id": reader}
+        if reader == str(ctx.user.id):
+            await policy.authorized_graph_scope_key(
+                ctx,
+                entity_type=existing.entity_type,
+                metadata={"memory_scope": "private"},
+                verified_project_id=None,
+                surface="entities_move",
+            )
     if destination and (existing.metadata or {}).get("memory_scope") == "project":
         moved["scope_key"] = await policy.authorized_graph_scope_key(
             ctx,
+            entity_type=existing.entity_type,
             metadata={"memory_scope": "project"},
             verified_project_id=destination,
             surface="entities_move",
@@ -812,19 +851,20 @@ async def update_entity(
 
             existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
 
-            # Verify project access for entities with project_id
+            # Project contribution says nothing about a private memory, and the
+            # response echoes the stored content back, so an update has to clear
+            # the same gate a read does. It comes first, so that a row the
+            # caller cannot see is answered as a missing one.
             project_id = policy.entity_read_project_id(existing)
+            await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
             await verify_entity_project_access(
                 content_session,
                 ctx,
                 project_id,
                 required_role=ProjectRole.CONTRIBUTOR,
                 require_existing_project=True,
+                only_reader=graph_row_only_reader(existing),
             )
-            # Project contribution says nothing about a private memory, and the
-            # response echoes the stored content back, so an update has to clear
-            # the same gate a read does.
-            await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
 
             # Build update dict with only provided fields
             update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
@@ -1068,16 +1108,17 @@ async def _require_delete_access(
     content_session: Any,
     project_id: str | None,
 ) -> None:
+    # A project maintainer role does not extend over a co-member's private
+    # memory, so deletion clears the same gate a read does.
+    await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
     await verify_entity_project_access(
         content_session,
         ctx,
         project_id,
         required_role=ProjectRole.MAINTAINER,
         require_existing_project=True,
+        only_reader=graph_row_only_reader(existing),
     )
-    # A project maintainer role does not extend over a co-member's private
-    # memory, so deletion clears the same gate a read does.
-    await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
 
 
 async def _deletable_notes(

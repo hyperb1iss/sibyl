@@ -163,6 +163,8 @@ async def default_related_sources(
     *,
     entity_id: str,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None = None,
     limit: int = 5,
 ) -> list[SynthesisSourceReference]:
@@ -172,6 +174,8 @@ async def default_related_sources(
         mode="related",
         entity_id=entity_id,
         organization_id=organization_id,
+        principal_id=principal_id,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         accessible_projects=accessible_projects,
         limit=limit,
     )
@@ -360,6 +364,8 @@ async def _search_sources(
     *,
     query: str,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     project: str | None,
     domain: str | None,
     accessible_projects: set[str] | None,
@@ -383,6 +389,8 @@ async def _search_sources(
             project=project,
             accessible_projects=accessible_projects,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             limit=limit,
             include_content=True,
         )
@@ -394,6 +402,8 @@ async def _neighborhood_sources(
     *,
     entity_ids: list[str],
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None,
     related_fn: SynthesisRelatedFn,
 ) -> list[SynthesisSourceReference]:
@@ -402,6 +412,8 @@ async def _neighborhood_sources(
         related = await related_fn(
             entity_id=entity_id,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             accessible_projects=accessible_projects,
             limit=5,
         )
@@ -571,6 +583,7 @@ def _context_item_allowed_for_render(
     return memory_metadata_read_allowed(
         metadata,
         principal_id=principal_id,
+        row_author_id=str(metadata.get("created_by") or "") or None,
         project_id=project_id,
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -1142,6 +1155,8 @@ async def plan_synthesis(
     request: SynthesisRequest,
     *,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None = None,
     search_fn: SynthesisSearchFn = default_search,
     related_fn: SynthesisRelatedFn = default_related_sources,
@@ -1187,6 +1202,8 @@ async def plan_synthesis(
         await _search_sources(
             query=base_query,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             project=request.project,
             domain=request.domain,
             accessible_projects=accessible_projects,
@@ -1197,6 +1214,8 @@ async def plan_synthesis(
         await _neighborhood_sources(
             entity_ids=[source.id for source in explicit_sources],
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             accessible_projects=accessible_projects,
             related_fn=related_fn,
         )

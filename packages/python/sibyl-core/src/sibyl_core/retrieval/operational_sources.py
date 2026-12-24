@@ -143,13 +143,14 @@ async def fetch_operational_source_inventory(
     # the shared one. The band it used to answer itself only denied when an
     # API-key grant was present, which left team, delegated, organization,
     # shared and public manifests visible to any session without one.
-    scope_denied = not memory_metadata_read_allowed(
+    scope_denied = memory_scope is not None and not memory_metadata_read_allowed(
         {
             "memory_scope": memory_scope,
             "principal_id": owner_principal_id,
             "scope_key": scope_key,
         },
         principal_id=principal_id,
+        row_author_id=None,
         accessible_projects=allowed_project_ids,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
         private_scope_granted=private_scope_granted_for(

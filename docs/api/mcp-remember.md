@@ -84,6 +84,11 @@ maintainer changes the default in [Project Settings](./auth-authorization.md#pro
 `remember` has no scope argument. To choose the scope for one memory, use
 [`POST /api/memory/raw`](./rest-memory.md#remember-raw-memory).
 
+A second memory with the title and kind of one you saved before changes that one, and keeps its
+readers. `scope_resolution` is `stored_entry_keeps_scope` then. When the new text would be private
+and others read that entry, the call is refused and nothing is saved. Use another title, or run
+`sibyl remember` with the scope that the message names.
+
 ## Options
 
 - **Links.** An ID in `related_to` can carry a word that says what this memory does to the other
@@ -126,7 +131,7 @@ For example, a fix that must be found by its error code:
 interface RememberResponse {
   success: boolean;
   id: string | null; // The graph entity
-  failure: "refused" | "name_taken" | "unfinished" | null; // Why success is false
+  failure: "refused" | "name_taken" | "name_shared" | "unfinished" | null; // Why success is false
   message: string; // "Queued: ...", or "Added: ..." when you sent probes
   timestamp: string;
   conflicts: ConflictWarning[]; // Similar memories. See the add page
@@ -134,7 +139,7 @@ interface RememberResponse {
   revision: number | null;
   raw_memory_id: string; // The raw memory. Use this ID to correct it
   raw_source_id: string; // Where it came from, e.g. "mcp:remember:decision"
-  memory_scope: "private" | "project";
+  memory_scope: string; // "private" or "project", or what the entry you changed has
   scope_resolution: string;
   policy_reason: string; // The rule that allowed the write
   probe_rehearsal: object | null;

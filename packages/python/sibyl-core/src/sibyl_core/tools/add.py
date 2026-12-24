@@ -1,11 +1,11 @@
 """Add tool for creating new knowledge in the Sibyl graph."""
 
 import inspect
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 from pydantic import ValidationError as ModelValidationError
@@ -20,9 +20,11 @@ from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.errors import (
     EntityExistsError,
     EntityNotFoundError,
+    SharedEntryError,
     ValidationError,
     WriteRefusedError,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.retrieval_keys import (
     coerce_retrieval_keys,
     normalize_retrieval_keys,
@@ -61,6 +63,10 @@ from sibyl_core.projection import project_entity_passages, project_memory_entity
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_write_authority import (
+    creates_project as _creates_project,
+)
 from sibyl_core.services.graph_write_authority import (
     row_author as _row_author,
 )
@@ -70,10 +76,12 @@ from sibyl_core.services.graph_write_authority import (
 from sibyl_core.tools.helpers import (
     MAX_CONTENT_LENGTH,
     MAX_TITLE_LENGTH,
+    ScopeGuard,
     _auto_discover_links,
     _generate_id,
     auto_tag_task,
     get_project_tags,
+    memory_scope_guard,
 )
 from sibyl_core.tools.responses import AddFailure, AddResponse, ConflictWarning
 
@@ -258,6 +266,7 @@ async def _create_entity_record(
     entity_manager: Any,
     entity: Entity,
     *,
+    can_read: ScopeGuard,
     generate_embeddings: bool,
     organization_id: str | None = None,
     protect_ownership: bool = False,
@@ -289,6 +298,7 @@ async def _create_entity_record(
             entity,
             principal_id=principal_id,
             project_id=project_id,
+            can_read=can_read,
             generate_embedding=generate_embeddings,
         )
         created_id, revision = created.id, created.revision
@@ -416,6 +426,7 @@ class _SynchronousWrite:
     memory_scope: str | None
     scope_key: str | None
     project: str | None
+    can_read: ScopeGuard
     protect_ownership: bool = False
 
 
@@ -566,6 +577,7 @@ async def _persist_synchronously(
     created_id, revision = await _create_entity_record(
         write.entity_manager,
         write.entity,
+        can_read=write.can_read,
         generate_embeddings=write.generate_embeddings,
         organization_id=write.organization_id,
         protect_ownership=write.protect_ownership,
@@ -613,6 +625,11 @@ async def _persist_synchronously(
 # rather than minted as a twin nobody can tell apart.
 _NAMED_CONTAINER_TYPES = frozenset({"project", "epic", "milestone"})
 
+# Whether a writer may edit a stored row that is their own or names no writer.
+# Roles and the bounds of an API key decide it, and the calling surface knows
+# those. It raises EntityExistsError where the title is taken for good.
+type ChangeCheck = Callable[[Entity], Awaitable[bool]]
+
 
 async def _existing_row(entity_manager: Any, entity_id: str) -> Entity | None:
     try:
@@ -621,7 +638,14 @@ async def _existing_row(entity_manager: Any, entity_id: str) -> Entity | None:
         return None
 
 
-async def resolve_write_id(
+class WriteTarget(NamedTuple):
+    """Where a save lands: the id, and the stored row that it edits there, if any."""
+
+    id: str
+    row: Entity | None = None
+
+
+async def resolve_write_target(
     entity_manager: Any,
     *,
     entity_type: str,
@@ -629,7 +653,9 @@ async def resolve_write_id(
     title: str,
     principal_id: str | None,
     project: str | None,
-) -> str:
+    can_read: ScopeGuard,
+    may_change: ChangeCheck | None = None,
+) -> WriteTarget:
     """The id this write may use without touching anyone else's row.
 
     Ids hash type, title, and category, so writes that share a title mint the
@@ -640,36 +666,144 @@ async def resolve_write_id(
 
     The row already at the id keeps it unless this write is its author's and
     stays in its project; a row with no recorded author in the same project
-    keeps the upsert, as before. Otherwise the write gets an id qualified by
-    its own project and then its own author, which stays stable across that
-    author's re-writes. A second author's container of the same name in the
-    same project is refused.
+    keeps the upsert, as before, for everyone who can read it. A row that
+    `can_read` turns down counts as somebody else's. Otherwise the write gets
+    an id qualified by its own project and then its own author, which stays
+    stable across that author's re-writes. A second author's container of the
+    same name in the same project is refused, unless the writer can't see it:
+    the refusal would say that it is there.
+
+    To save a title again is to edit the row that has it, so `may_change` is
+    asked first, and the write is refused where an edit would be. A project
+    whose maker may neither read nor change it any more is somebody else's.
+
+    A row that a correction took from every reader keeps its id and all it
+    holds, for the day it is restored, but not its title: the write gets the
+    id that it would get beside a row it can't see. When that one was
+    withdrawn as well, its own id qualifies the next.
 
     `base_parts` are what the calling write path hashes into its plain id
     (add uses title and category; the bulk route also leads with the
     project). Two different authors writing the same title at the same
     instant can still race: this is a check, then a write.
     """
+    taken = f"A {entity_type} named '{title}' already exists"
     qualifiers: list[str] = []
     candidate = _generate_id(entity_type, *base_parts)
     while True:
         existing = await _existing_row(entity_manager, candidate)
         if existing is None:
-            return candidate
+            return WriteTarget(candidate)
         author = _row_author(existing)
         moves = _row_project(existing) != project
-        foreign = bool(principal_id and author and author != principal_id)
-        if not moves and not foreign:
-            return candidate
+        theirs = bool(principal_id and author and author != principal_id)
+        withdrawn = graph_metadata_retired(existing.metadata)
+        hidden = withdrawn or not can_read(existing)
+        if not (moves or theirs or withdrawn) and (
+            not hidden or _creates_project(existing, principal_id)
+        ):
+            if may_change is None or await may_change(existing):
+                return WriteTarget(candidate, existing)
+            if not hidden:
+                raise EntityExistsError(taken)
+        foreign = theirs or hidden
         if moves and f"project:{project}" not in qualifiers:
             qualifiers.append(f"project:{project}")
         elif foreign and f"author:{principal_id}" not in qualifiers:
-            if entity_type in _NAMED_CONTAINER_TYPES:
-                raise EntityExistsError(f"A {entity_type} named '{title}' already exists")
+            if entity_type in _NAMED_CONTAINER_TYPES and not hidden:
+                raise EntityExistsError(taken)
             qualifiers.append(f"author:{principal_id}")
+        elif withdrawn:
+            qualifiers.append(f"after:{candidate}")
         else:
-            raise EntityExistsError(f"A {entity_type} named '{title}' already exists")
+            raise EntityExistsError(taken)
         candidate = _generate_id(entity_type, *base_parts, *qualifiers)
+
+
+def stored_scope(row: Entity) -> tuple[str | None, str | None]:
+    """The scope and key that a stored row names, for a save that names none.
+
+    Saving an entry again edits it, and an edit never changes who reads it. A
+    surface that fills in a scope of its own asks this first.
+    """
+    metadata = row.metadata or {}
+    scope = metadata.get("memory_scope")
+    key = metadata.get("scope_key") if scope not in (None, "private") else None
+    return (str(scope) if scope is not None else None, str(key) if key else None)
+
+
+def refuse_narrower_scope(
+    row: Entity | None, *, memory_scope: str | None, scope_key: str | None, project: str | None
+) -> None:
+    """Refuse a save whose scope shuts out somebody who reads the row it edits.
+
+    What only one person reads, they may share. Anything wider keeps its
+    readers, and a save that names other ones was written for them alone, so
+    it isn't stored for the present ones either. A row without a scope in a
+    project is the project's, as one that names the project is.
+
+    Raises:
+        SharedEntryError: If the row is shared with others than the save names.
+    """
+    if row is None or memory_scope is None or graph_row_only_reader(row) is not None:
+        return
+    scope, key = stored_scope(row)
+    if _shared_with(memory_scope, scope_key, project) != _shared_with(
+        scope, key, _row_project(row)
+    ):
+        raise SharedEntryError(_shared_title(scope or "project", key))
+
+
+def _shared_title(scope: str, key: str | None) -> str:
+    """Who has the title, and both ways on. Nobody may name the organization's scope."""
+    named = scope if scope == "project" else f"{scope} --scope-key {key}"
+    change = "" if scope == "organization" else f", or `--scope {named}` to change that one"
+    readers = "memory space" if scope == "delegated" else scope
+    return (
+        f"This title belongs to an entry shared with the {readers}. "
+        f"Use another title for a new entry{change}."
+    )
+
+
+def _shared_with(scope: str | None, scope_key: str | None, project: str | None) -> tuple[Any, ...]:
+    if scope in (None, "project"):
+        return "project", scope_key or project
+    return scope, scope_key
+
+
+async def row_a_save_edits(
+    entity_manager: Any,
+    *,
+    title: str,
+    entity_type: str,
+    category: str | None,
+    project: str | None,
+    principal_id: str | None,
+    can_read: ScopeGuard,
+    may_change: ChangeCheck,
+) -> Entity | None:
+    """The stored row that add() would edit under this title, or None for a new one.
+
+    None also stands for a title that is taken: add() refuses that itself.
+    """
+    try:
+        target = await resolve_write_target(
+            entity_manager,
+            entity_type=entity_type,
+            base_parts=_base_parts(title, category),
+            title=title,
+            principal_id=principal_id,
+            project=project,
+            can_read=can_read,
+            may_change=may_change,
+        )
+    except EntityExistsError:
+        return None
+    return target.row
+
+
+def _base_parts(title: str, category: str | None) -> tuple[str, str]:
+    return title.strip(), category or "general"
 
 
 _WORK_ITEM_TYPES = frozenset({"task", "epic", "project"})
@@ -749,9 +883,14 @@ async def add(
     scope_key: str | None = None,
     principal_id: str | None = None,
     # Read authority the calling surface already resolved, used to decide
-    # whether a declared suppression may name its target.
+    # whether a declared suppression may name its target, and whether a row
+    # that has this title already is one the writer can see.
     accessible_projects: Iterable[str] | None = None,
     allowed_memory_scope_keys: Iterable[str] | None = None,
+    accessible_teams: Iterable[str] | None = None,
+    accessible_delegations: Iterable[str] | None = None,
+    # Whether the writer may edit the row that has this title already.
+    may_change: ChangeCheck | None = None,
     retrieval_keys: list[str] | None = None,
     # Structure the writing agent declares for its own memory
     spans: list[dict[str, Any]] | None = None,
@@ -825,9 +964,13 @@ async def add(
         principal_id: Authenticated author of the write.
         accessible_projects: Projects this caller may read, resolved by the calling
               surface. Decides whether a declared supersedes/contradicts may name a
-              project-scoped target; absent, only the written scope is assumed.
+              project-scoped target, and whether a row that has this title already
+              may be rewritten; absent, only the written scope is assumed.
         allowed_memory_scope_keys: Scope narrowing on the caller's credential, so a
-              key that cannot read private memory cannot declare against one either.
+              key that cannot read private memory cannot declare against one, nor
+              rewrite one, either.
+        accessible_teams: Teams whose rows this caller may read.
+        accessible_delegations: Delegated scopes this caller may read.
         retrieval_keys: Exact-match identifiers this entity answers to (error strings,
               symbols, config flags, aliases). Matched case-insensitively against
               identifier-shaped queries, so a key may name something the content
@@ -848,8 +991,9 @@ async def add(
 
     Returns:
         AddResponse with created entity ID, auto-discovered links, conflicts, and timestamp.
-        One without success says why in `failure`: "refused" and "name_taken" would be
-        turned down again, and "unfinished" broke off, perhaps with the row written.
+        One without success says why in `failure`: "refused", "name_taken" and
+        "name_shared" would be turned down again, and "unfinished" broke off, perhaps
+        with the row written.
 
     EXAMPLES:
         add("OAuth redirect bug", "Fixed issue where...", category="debugging", languages=["python"])
@@ -905,8 +1049,8 @@ async def add(
 
     if (metadata or {}).get("memory_scope") is not None and memory_scope is None:
         # The stamp rebuilds the triple from the authorized values, so a scope
-        # the caller does not restate is dropped — turning a private row into
-        # an unscoped one, which reads as org-visible. Refuse instead: an
+        # the caller does not restate is dropped, turning a private row into an
+        # unscoped one, which everyone in its project reads. Refuse instead: an
         # authorized principal alone does not make a declared scope safe to
         # discard, so this fires on the scope rather than on the triple.
         raise ValueError(
@@ -933,13 +1077,40 @@ async def add(
         runtime = await get_graph_runtime(org_id)
         entity_manager = runtime.entity_manager
 
-        entity_id = await resolve_write_id(
+        # The calling surface resolved these; a guess from the written scope
+        # would hide every project the caller can read but is not writing into,
+        # and read access is the question here.
+        readable_projects = (
+            {str(readable) for readable in accessible_projects}
+            if accessible_projects is not None
+            else {str(written) for written in (project, scope_key) if written}
+        )
+        grants = (
+            {str(grant) for grant in allowed_memory_scope_keys}
+            if allowed_memory_scope_keys is not None
+            else None
+        )
+        can_read = memory_scope_guard(
+            principal_id=principal_id,
+            accessible_projects=readable_projects,
+            allowed_memory_scope_keys=grants,
+            accessible_teams=set(accessible_teams or ()),
+            accessible_delegations=set(accessible_delegations or ()),
+            surface="add",
+        )
+        written_to = project or (scope_key if memory_scope == "project" else None)
+        entity_id, edited = await resolve_write_target(
             entity_manager,
             entity_type=entity_type,
-            base_parts=(title, category or "general"),
+            base_parts=_base_parts(title, category),
             title=title,
             principal_id=principal_id,
-            project=project or (scope_key if memory_scope == "project" else None),
+            project=written_to,
+            can_read=can_read,
+            may_change=may_change,
+        )
+        refuse_narrower_scope(
+            edited, memory_scope=memory_scope, scope_key=scope_key, project=written_to
         )
 
         if skip_conflicts:
@@ -1186,8 +1357,8 @@ async def add(
             )
 
         # Authorship is recorded on every row, scoped or not, so the id guard
-        # above can tell whose row a later write would land on. It grants no
-        # access: unscoped rows are read through their project alone.
+        # above can tell whose row a later write would land on. It grants access
+        # only to a row with neither a scope nor a project, which is its author's.
         if principal_id and not entity.created_by:
             entity = entity.model_copy(update={"created_by": principal_id})
 
@@ -1254,15 +1425,8 @@ async def add(
                 related_to,
                 entity_manager=entity_manager,
                 principal_id=principal_id,
-                # The calling surface resolved these; a scope_key-derived guess
-                # would hide every project the caller can read but is not
-                # writing into, and read access is the question here.
-                accessible_projects=(
-                    accessible_projects
-                    if accessible_projects is not None
-                    else ({scope_key} if scope_key else set())
-                ),
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
+                accessible_projects=readable_projects,
+                allowed_memory_scope_keys=grants,
             )
         )
         synchronous_write = _SynchronousWrite(
@@ -1281,6 +1445,7 @@ async def add(
             memory_scope=memory_scope,
             scope_key=scope_key,
             project=project,
+            can_read=can_read,
             protect_ownership=protect_ownership,
         )
 
@@ -1422,6 +1587,8 @@ async def add(
 
     except ValidationError:
         raise
+    except SharedEntryError as e:
+        return _failed("name_shared", str(e))
     except EntityExistsError as e:
         return _failed("name_taken", f"Failed: {e}")
     except EntityNotFoundError as e:
