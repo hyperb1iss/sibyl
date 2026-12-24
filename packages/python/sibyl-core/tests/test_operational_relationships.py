@@ -13,10 +13,11 @@ from tests.test_operational_projection import runtime as runtime
 
 @pytest.fixture(autouse=True)
 def relationship_authority(monkeypatch, authority):
-    monkeypatch.setattr(
-        "sibyl_core.services.operational_relationships.get_source_authority_resolver",
-        lambda: AsyncMock(return_value=authority),
-    )
+    for module in ("graph_proof", "operational_relationships"):
+        monkeypatch.setattr(
+            f"sibyl_core.services.{module}.get_source_authority_resolver",
+            lambda: AsyncMock(return_value=authority),
+        )
 
 
 async def edge_results(runtime, edge):
@@ -408,6 +409,31 @@ async def test_operational_relationship_cached_views_do_not_rejoin_old_edges(
         runtime.client, runtime.client.group_id, **reader
     )
     assert restored.relationships
+
+
+async def test_an_edge_bound_to_another_source_generation_is_proven_again(
+    runtime, content_store, authority
+):
+    from sibyl_core.services.graph_proof import ProvenGraph, refresh_proven_graph
+
+    _, source = await capture(runtime, authority)
+    await runtime.entity_manager.publish_operational_entities(source)
+    published = await runtime.relationship_manager.publish_operational_relationships(source)
+    empty = ProvenGraph(runtime.client.group_id)
+    held = await refresh_proven_graph(runtime.client, empty)
+    assert held.backed_relationships == set(published)
+
+    # The edge still matches the body hash in its binding, so only the proof
+    # against the stored source can turn it down.
+    await runtime.client.execute_query(
+        "UPDATE relates_to SET operational_source_binding.source.generation += 1 WHERE uuid=$id;",
+        id=published[0],
+    )
+
+    refreshed = await refresh_proven_graph(runtime.client, held)
+    rebuilt = await refresh_proven_graph(runtime.client, empty)
+    assert refreshed.backed_relationships == rebuilt.backed_relationships
+    assert published[0] not in refreshed.backed_relationships
 
 
 async def test_operational_relationship_schema_upgrade_retains_ordinary_edges(

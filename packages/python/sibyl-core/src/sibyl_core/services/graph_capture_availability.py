@@ -257,21 +257,28 @@ def _legacy_references(
 
     A row whose ancestry is unavailable, unreadable or cyclic is left out.
     """
+    # Many rows share a parent, and the reader's rule is the costly part, so
+    # each ancestor is judged once per pass.
+    usable: dict[str, bool] = {}
+
+    def readable(ancestor: str) -> bool:
+        if ancestor not in usable:
+            row = graph_rows[ancestor]
+            usable[ancestor] = graph_metadata_recallable(getattr(row, "metadata", None)) and (
+                source_visible is None or source_visible(row)
+            )
+        return usable[ancestor]
+
     references: dict[str, set[str]] = {}
     for identifier in legacy_rows:
         try:
-            ancestry = _ancestry(identifier, parents, graph_rows)
             roots: set[str] = set()
-            for ancestor in ancestry:
+            for ancestor in _ancestry(identifier, parents, graph_rows):
                 row = graph_rows[ancestor]
                 if (
-                    (
-                        ancestor != identifier
-                        and getattr(row, "organization_id", None) != organization_id
-                    )
-                    or not graph_metadata_recallable(getattr(row, "metadata", None))
-                    or (source_visible is not None and not source_visible(row))
-                ):
+                    ancestor != identifier
+                    and getattr(row, "organization_id", None) != organization_id
+                ) or not readable(ancestor):
                     raise ValueError("graph source is unavailable")
                 roots.update(_capture_ids(getattr(row, "metadata", None) or {}))
             if identifier in dependent_ids and not roots and not parents.get(identifier):

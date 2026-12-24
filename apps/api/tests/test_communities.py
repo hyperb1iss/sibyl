@@ -1,11 +1,12 @@
 """Tests for community detection module."""
 
 import contextlib
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
 import sibyl_core.services.graph_communities as communities
+import sibyl_core.services.graph_community_snapshot as community_snapshot
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph_communities import (
     DETECTION_MAX_ENTITIES,
@@ -19,35 +20,60 @@ from sibyl_core.services.graph_communities import (
     link_hierarchy,
     partition_to_communities,
 )
+from sibyl_core.services.graph_proof import GraphDigests, ProvenGraph
 
 # Test organization ID for multi-tenancy
 TEST_ORG_ID = "test-org-communities"
 
 
 @pytest.fixture(autouse=True)
-def current_rendering_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+def proven_reads(monkeypatch: pytest.MonkeyPatch) -> list[ProvenGraph]:
     """The graph fixtures supply current rows; these tests isolate rendering policy.
 
-    Native source retirement and cached-row replacement are exercised by the
-    graph community ancestry and source-retirement integration suites.
+    Proving and refreshing stored rows is exercised by the graph proof and
+    source-retirement integration suites. The returned list holds each graph
+    built from the fixtures' enumeration, in order.
     """
+    enumerated: list[communities.GraphSnapshot] = []
+    proven: list[ProvenGraph] = []
 
-    async def current(_client, _organization_id, snapshot, *, source_visible=None):
-        return snapshot
+    async def current_graph(client, organization_id):
+        snapshot = await community_snapshot._get_graph_snapshot(client, organization_id)
+        if not enumerated or enumerated[-1] is not snapshot:
+            enumerated.append(snapshot)
+            edges = {edge.id: edge for edge in snapshot.relationships}
+            proven.append(
+                ProvenGraph(
+                    organization_id,
+                    digests=GraphDigests(
+                        entities=dict.fromkeys(snapshot.entity_by_id, ""),
+                        relationships=dict.fromkeys(edges, ""),
+                    ),
+                    entities=snapshot.entity_by_id,
+                    relationships=edges,
+                )
+            )
+        return proven[-1]
 
     async def current_view(organization_id, ids, relationships, *, runtime, source_visible=None):
-        from sibyl_core.services.graph_community_snapshot import _get_graph_snapshot
-
-        snapshot = await _get_graph_snapshot(runtime.client, organization_id)
+        snapshot = await community_snapshot._get_graph_snapshot(runtime.client, organization_id)
         entities = {entity.id: entity for entity in snapshot.entities if entity.id in ids}
         return entities, relationships
 
-    monkeypatch.setattr(
-        "sibyl_core.services.graph_community_snapshot._current_graph_snapshot", current
-    )
+    monkeypatch.setattr(community_snapshot, "_get_proven_graph", current_graph)
     monkeypatch.setattr(
         "sibyl_core.services.graph_view_availability.available_graph_view", current_view
     )
+    return proven
+
+
+@pytest.fixture
+def reader_view(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Record how each reader's view is asked for, and still draw it."""
+    # An autospecced function binds as a method, so the graph arrives as self.
+    spy = create_autospec(ProvenGraph.reader_view, side_effect=ProvenGraph.reader_view)
+    monkeypatch.setattr(ProvenGraph, "reader_view", spy)
+    return spy
 
 
 def _make_entity(entity_id: str, name: str, entity_type: EntityType) -> Entity:
@@ -642,6 +668,7 @@ class TestHierarchicalGraph:
     async def test_prefers_connected_nodes_and_reuses_snapshot(
         self,
         mock_client: MagicMock,
+        reader_view: MagicMock,
     ) -> None:
         entities = [
             _make_entity("isolated-1", "Isolated 1", EntityType.NOTE),
@@ -666,11 +693,11 @@ class TestHierarchicalGraph:
             patch(
                 "sibyl_core.services.graph_community_snapshot._list_all_entities",
                 AsyncMock(return_value=entities),
-            ) as list_entities,
+            ),
             patch(
                 "sibyl_core.services.graph_community_snapshot._list_all_relationships",
                 AsyncMock(return_value=relationships),
-            ) as list_relationships,
+            ),
             patch(
                 "sibyl_core.services.graph_community_detection.detect_communities_louvain",
                 return_value=(partition, 0.5),
@@ -682,18 +709,11 @@ class TestHierarchicalGraph:
         assert data.displayed_edges == 2
         # Detection loads the whole graph (analytic caps), not the per-request
         # render budget — capping the snapshot is what caused the starfield.
-        list_entities.assert_awaited_once_with(
-            mock_client,
-            TEST_ORG_ID,
-            batch_size=DETECTION_MAX_ENTITIES,
-            max_items=DETECTION_MAX_ENTITIES,
-        )
-        list_relationships.assert_awaited_once_with(
-            mock_client,
-            TEST_ORG_ID,
-            batch_size=DETECTION_MAX_RELATIONSHIPS,
-            max_items=DETECTION_MAX_RELATIONSHIPS,
-        )
+        reader_view.assert_called_once()
+        assert reader_view.call_args.kwargs == {
+            "max_entities": DETECTION_MAX_ENTITIES,
+            "max_relationships": DETECTION_MAX_RELATIONSHIPS,
+        }
 
     @pytest.mark.asyncio
     async def test_honors_type_filters_in_totals_and_clusters(

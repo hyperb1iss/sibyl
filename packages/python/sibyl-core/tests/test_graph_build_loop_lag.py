@@ -13,27 +13,20 @@ from __future__ import annotations
 import asyncio
 import copy
 import gc
-import re
 import time
 from collections.abc import AsyncIterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any
 
 import pytest
 from surrealdb import RecordID
 
-from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import graph_communities as communities
 from sibyl_core.services import graph_community_snapshot as snapshots
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
-from sibyl_core.services.graph_derivations import _VERDICT_SNAPSHOT_QUERY
 from sibyl_core.services.graph_entities import EntityManager
-from sibyl_core.services.graph_records import (
-    entity_from_surreal_row,
-    readable_relationship_from_surreal_row,
-)
+from sibyl_core.services.graph_proof import _ENTITY_ROWS, _GRAPH_LISTINGS, _RELATIONSHIP_ROWS
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.operational_relationships import _snapshot
 from tests.test_reflection_identity import content_store as content_store
@@ -58,61 +51,44 @@ LAG_SHARE = 0.08
 LAG_FLOOR = 0.05
 
 
-_DECODER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="memory-graph-decode")
-
-
 class _MemoryGraphClient(SurrealGraphClient):
     """A pooled graph client whose store is a dict of stored rows.
 
-    It answers the four statements a cold graph build sends, and fails on
-    any other so a new statement cannot slip past the measurement.
+    It answers the statements a cold graph build sends, and fails on any
+    other so a new statement cannot slip past the measurement.
     """
 
     def __init__(self, entity_rows: dict[str, dict], edge_rows: dict[str, dict]) -> None:
         super().__init__(group_id=ORG, url="ws://memory-graph.invalid:1/rpc", pool_size=4)
+        for stored in (entity_rows, edge_rows):
+            for key, row in stored.items():
+                row["row_digest"] = f"digest-{key}"
         self.entity_rows = entity_rows
         self.edge_rows = edge_rows
+        self.listings = {
+            _GRAPH_LISTINGS["entities"]: [
+                [key, f"digest-{key}", number, number, 0] for number, key in enumerate(entity_rows)
+            ],
+            _GRAPH_LISTINGS["relationships"]: [
+                [key, f"digest-{key}", number] for number, key in enumerate(edge_rows)
+            ],
+            _GRAPH_LISTINGS["entity_states"]: [],
+            _GRAPH_LISTINGS["entity_associations"]: [],
+        }
 
     async def execute_query(self, query: str, **params: Any) -> Any:
         # Rows are handed out by reference: no proof step mutates a row it
         # reads, and copying them here would put the store's work on the loop.
-        def entities(ids) -> list[dict]:
-            return [self.entity_rows[key] for key in sorted(set(ids)) if key in self.entity_rows]
-
-        def edges(ids) -> list[dict]:
-            return [self.edge_rows[key] for key in sorted(set(ids)) if key in self.edge_rows]
-
-        def clumps(prefix: str) -> list[str]:
-            return [
-                value
-                for key, clump in params.items()
-                if re.fullmatch(rf"{prefix}_\d+", key)
-                for value in clump
-            ]
-
         await asyncio.sleep(0)
-        if "LET $relationships" in query:
-            return [
-                {
-                    "targets": entities(clumps("snapshot_ids")),
-                    "associations": [],
-                    "states": [],
-                    "relationships": edges(clumps("snapshot_relationship_ids")),
-                }
-            ]
-        if "FROM entity WHERE uuid IN $uuids_0" in query:
-            return entities(clumps("uuids"))
-        if "in.uuid AS source_uuid, out.uuid AS target_uuid FROM relates_to" in query:
-            # The endpoint read binds its ids as clumps `ids_0`, `ids_1`, ...
-            clumped = [
-                value for key, clump in params.items() if key.startswith("ids_") for value in clump
-            ]
-            return [
-                {"source_uuid": row["source_uuid"], "target_uuid": row["target_uuid"]}
-                for row in edges(clumped)
-            ]
-        if query == _VERDICT_SNAPSHOT_QUERY:
-            return [{"associations": [], "targets": entities(params["ids"])}]
+        for listing, rows in self.listings.items():
+            if query == f"RETURN {{ rows: ({listing}) }};":
+                return [{"rows": rows}]
+        for template, stored in (
+            (_ENTITY_ROWS, self.entity_rows),
+            (_RELATIONSHIP_ROWS, self.edge_rows),
+        ):
+            if template.replace("$uuids", "$uuids_0") in query:
+                return [stored[key] for clump in params.values() for key in clump]
         raise AssertionError(f"unexpected graph statement: {query[:120]}")
 
 
@@ -198,30 +174,10 @@ def _graph_rows(entity_shape: dict, edge_shape: dict) -> tuple[dict[str, dict], 
 
 
 @pytest.fixture
-async def memory_graph(
-    content_store, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[_MemoryGraphClient]:
+async def memory_graph(content_store) -> AsyncIterator[_MemoryGraphClient]:
     entity_rows, edge_rows = _graph_rows(*await _stored_shapes())
     client = _MemoryGraphClient(entity_rows, edge_rows)
 
-    def decode_entities() -> list[Entity]:
-        return [
-            entity_from_surreal_row(row) for row in normalize_records(list(entity_rows.values()))
-        ]
-
-    def decode_relationships() -> list[Relationship]:
-        rows = normalize_records(list(edge_rows.values()))
-        return [edge for row in rows if (edge := readable_relationship_from_surreal_row(row))]
-
-    # The enumeration walk decodes its pages off the loop too.
-    async def list_entities(*_args, **_kwargs) -> list[Entity]:
-        return await asyncio.get_running_loop().run_in_executor(_DECODER, decode_entities)
-
-    async def list_relationships(*_args, **_kwargs) -> list[Relationship]:
-        return await asyncio.get_running_loop().run_in_executor(_DECODER, decode_relationships)
-
-    monkeypatch.setattr(snapshots, "_list_all_entities", list_entities)
-    monkeypatch.setattr(snapshots, "_list_all_relationships", list_relationships)
     _clear_graph_caches()
     yield client
     _clear_graph_caches()
@@ -229,7 +185,7 @@ async def memory_graph(
 
 def _clear_graph_caches() -> None:
     for cache in (
-        snapshots.GRAPH_SNAPSHOT_CACHE,
+        snapshots.GRAPH_PROOF_CACHE,
         snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE,
         communities.HIERARCHICAL_CACHE,
         communities.GRAPH_LOD_CACHE,
