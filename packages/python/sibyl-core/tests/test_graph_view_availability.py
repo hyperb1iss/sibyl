@@ -158,6 +158,12 @@ async def _renamed(client, entity_id):
     assert await manager.update(entity_id, {"name": "Another name"})
 
 
+async def _corrected_a_count(client, entity_id):
+    """An edit whose only trace is the revision: it sets what activity sets."""
+    manager = EntityManager(client, group_id=client.group_id)
+    assert await manager.update(entity_id, {"total_tasks": 5})
+
+
 async def _archived_without_a_revision(client, entity_id):
     await client.execute_query(
         "UPDATE entity SET attributes.lifecycle_state='archived' WHERE uuid=$uuid;",
@@ -181,7 +187,12 @@ async def _retirement_mark(client, entity_id):
     )
 
 
-EDITS = [_renamed, _archived_without_a_revision, _moved_scope_without_a_revision]
+EDITS = [
+    _renamed,
+    _corrected_a_count,
+    _archived_without_a_revision,
+    _moved_scope_without_a_revision,
+]
 
 
 async def _linked_project(runtime):
