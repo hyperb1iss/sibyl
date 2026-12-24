@@ -441,7 +441,9 @@ class _GatedSessions:
         self.reading = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def get_session_by_id(self, session_id: UUID) -> AuthSession | None:
+    async def get_session_by_id(
+        self, session_id: UUID, *, include_inactive: bool = False
+    ) -> AuthSession | None:
         self.reading.set()
         await self.release.wait()
         return self.session if session_id == self.session.id else None

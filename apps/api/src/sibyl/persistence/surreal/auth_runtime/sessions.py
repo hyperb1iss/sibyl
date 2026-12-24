@@ -14,7 +14,7 @@ from sibyl.auth.jwt import (
     create_refresh_token,
     verify_access_token,
 )
-from sibyl.auth.session_cache import access_session_cache
+from sibyl.auth.session_cache import access_session_cache, session_is_open
 from sibyl.persistence.surreal.auth_runtime._common import (
     RefreshRotation,
     SessionGrant,
@@ -179,6 +179,11 @@ async def save_oauth_client_registration(
 
 
 async def validate_access_session(token: str) -> bool:
+    """Whether the session behind an access token is still open.
+
+    The token's own age is for the caller to check: a session outlives each of
+    its access tokens, so an old one must not mark the session as over.
+    """
     session_id = _session_id_from_access_token(token)
     if session_id is not None:
         cached = access_session_cache.get(session_id)
@@ -190,8 +195,8 @@ async def validate_access_session(token: str) -> bool:
     async with _auth_client_scope() as client:
         sessions = SurrealSessionRepository.from_client(client)
         if session_id is not None:
-            session = await sessions.get_session_by_id(session_id)
-            if session is None:
+            session = await sessions.get_session_by_id(session_id, include_inactive=True)
+            if session is None or not session_is_open(session):
                 access_session_cache.mark_revoked(session_id)
                 return False
             access_session_cache.store_session(session, generation=generation)

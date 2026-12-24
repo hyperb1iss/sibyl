@@ -104,7 +104,7 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
     });
 
     // Permission changed - refresh auth data
-    const unsubPermission = wsClient.on('permission_changed', () => {
+    const refreshAccess = () => {
       // Invalidate auth/me to refresh current user's permissions
       invalidate(queryKeys.auth.me);
       // Also invalidate org data in case role affects what's visible
@@ -113,7 +113,11 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       // so a membership or role change reshapes it. So does the map.
       invalidate(queryKeys.activity.all);
       invalidate(queryKeys.graph.all);
-    });
+    };
+    const unsubPermission = wsClient.on('permission_changed', refreshAccess);
+    // A refused socket says the same about this person. When their session is
+    // what ended, asking who is signed in is what takes them to the login page.
+    const unsubRefused = wsClient.on('access_refused', refreshAccess);
 
     // Crawl started - refresh source to show crawling status
     const unsubCrawlStarted = wsClient.on('crawl_started', data => {
@@ -262,6 +266,7 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       unsubSearch();
       unsubGraphUpdated();
       unsubPermission();
+      unsubRefused();
       unsubCrawlStarted();
       unsubCrawlProgress();
       unsubCrawlComplete();

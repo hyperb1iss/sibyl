@@ -19,6 +19,19 @@ def _naive_utc(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None)
 
 
+def session_ends_at(session: AuthSession) -> datetime:
+    """When a session runs out by itself: once it can't be renewed any more.
+
+    ``expires_at`` belongs to its latest access token, which is much shorter-lived.
+    """
+    return _naive_utc(session.refresh_token_expires_at or session.expires_at)
+
+
+def session_is_open(session: AuthSession, *, now: datetime | None = None) -> bool:
+    current = _naive_utc(now) if now is not None else _utcnow()
+    return session.revoked_at is None and session_ends_at(session) > current
+
+
 @dataclass(frozen=True, slots=True)
 class AccessSessionState:
     session_id: UUID
@@ -67,7 +80,7 @@ class AccessSessionCache:
         if generation is not None and generation != self._generation:
             return
         current = _naive_utc(now) if now is not None else _utcnow()
-        expires_at = _naive_utc(session.refresh_token_expires_at or session.expires_at)
+        expires_at = session_ends_at(session)
         if expires_at <= current:
             self._entries.pop(session.id, None)
             return

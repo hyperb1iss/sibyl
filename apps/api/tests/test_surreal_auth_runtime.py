@@ -516,7 +516,7 @@ async def test_validate_access_session_uses_sid_when_present(
     )
 
     assert await surreal_auth_runtime.validate_access_session("access-token") is True
-    sessions.get_session_by_id.assert_awaited_once_with(session.id)
+    sessions.get_session_by_id.assert_awaited_once_with(session.id, include_inactive=True)
     sessions.get_session_by_token.assert_not_awaited()
 
 
@@ -548,7 +548,7 @@ async def test_validate_access_session_reuses_sid_cache(
 
     assert await surreal_auth_runtime.validate_access_session("access-token") is True
     assert await surreal_auth_runtime.validate_access_session("access-token") is True
-    sessions.get_session_by_id.assert_awaited_once_with(session.id)
+    sessions.get_session_by_id.assert_awaited_once_with(session.id, include_inactive=True)
     sessions.get_session_by_token.assert_not_awaited()
 
 

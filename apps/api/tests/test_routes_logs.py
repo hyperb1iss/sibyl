@@ -39,7 +39,7 @@ class TestValidateOwnerWebsocket:
         ):
             assert await _validate_owner_websocket(websocket) is True
 
-        resolve_claims.assert_awaited_once_with(websocket)
+        resolve_claims.assert_awaited_once_with(websocket, opening=True)
         get_user.assert_awaited_once_with(user_id)
 
     @pytest.mark.asyncio
@@ -59,7 +59,7 @@ class TestValidateOwnerWebsocket:
         ):
             assert await _validate_owner_websocket(websocket) is False
 
-        resolve_claims.assert_awaited_once_with(websocket)
+        resolve_claims.assert_awaited_once_with(websocket, opening=True)
         get_user.assert_awaited_once_with(user_id)
 
     @pytest.mark.asyncio
@@ -78,7 +78,7 @@ class TestValidateOwnerWebsocket:
         ):
             assert await _validate_owner_websocket(websocket) is False
 
-        resolve_claims.assert_awaited_once_with(websocket)
+        resolve_claims.assert_awaited_once_with(websocket, opening=True)
         get_user.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -97,7 +97,7 @@ class TestValidateOwnerWebsocket:
         ):
             assert await _validate_owner_websocket(websocket) is False
 
-        resolve_claims.assert_awaited_once_with(websocket)
+        resolve_claims.assert_awaited_once_with(websocket, opening=True)
         get_user.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -117,7 +117,7 @@ class TestValidateOwnerWebsocket:
         ):
             assert await _validate_owner_websocket(websocket) is True
 
-        resolve_claims.assert_awaited_once_with(websocket)
+        resolve_claims.assert_awaited_once_with(websocket, opening=True)
         get_user.assert_awaited_once_with(user_id)
 
 

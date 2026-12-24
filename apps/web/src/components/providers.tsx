@@ -21,8 +21,10 @@ import { ThemeProvider } from '@/lib/theme';
 function RealtimeProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isPublicRoute = isPublicRoutePath(pathname);
-  const { data: me, isSuccess } = useMe({ enabled: !isPublicRoute });
-  const isAuthenticated = isPublicRoute ? false : isSuccess ? !!me?.user : undefined;
+  const { data: me } = useMe({ enabled: !isPublicRoute });
+  // Go by the last answer. A failed refetch says nothing about who is signed in,
+  // and a session that has ended leaves for the login page by itself.
+  const isAuthenticated = isPublicRoute ? false : me ? !!me.user : undefined;
   useRealtimeUpdates(isAuthenticated);
   return <>{children}</>;
 }
