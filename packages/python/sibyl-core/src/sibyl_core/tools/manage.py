@@ -33,7 +33,13 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
-from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.errors import (
+    EntityNotFoundError,
+    InvalidTransitionError,
+    RevisionConflictError,
+    ValidationError,
+    WriteRefusedError,
+)
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
     get_audit_port,
@@ -566,13 +572,27 @@ async def manage(
             accessible_delegations=accessible_delegations,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
+    except (
+        EntityNotFoundError,
+        InvalidTransitionError,
+        RevisionConflictError,
+        ValidationError,
+        WriteRefusedError,
+    ) as e:
+        return ManageResponse(
+            success=False,
+            action=valid_action,
+            entity_id=entity_id,
+            message=f"Action failed: {e}",
+        )
     except Exception as e:
         log.exception("manage_failed", action=valid_action, error=str(e))
         return ManageResponse(
             success=False,
             action=valid_action,
             entity_id=entity_id,
-            message=f"Action failed: {e}",
+            message="The action did not finish. It may already have changed something, so look "
+            "before you repeat it.",
         )
 
     if deprecation is not None:
@@ -671,7 +691,6 @@ async def _handle_task_action(
     relationship_manager = runtime.relationship_manager
 
     # Use workflow engine for state-validated transitions
-    from sibyl_core.errors import InvalidTransitionError
     from sibyl_core.tasks.workflow import TaskWorkflowEngine
 
     workflow = TaskWorkflowEngine(entity_manager, relationship_manager, client, organization_id)

@@ -1414,6 +1414,6 @@ async def add(
         log.exception("add_failed", error=str(e))
         return _failed(
             "unfinished",
-            f"The write did not finish: {str(e) or type(e).__name__}. It may already be saved, "
-            "so look for it before adding it again.",
+            "The write did not finish. It may already be saved, so look for it before adding it "
+            "again.",
         )

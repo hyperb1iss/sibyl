@@ -216,7 +216,7 @@ async def get_entity_history(
             entity_id=entity_id,
             edges=[],
             total=0,
-            message=f"Query failed: {e}",
+            message="Query failed. Please try again.",
         )
 
 
@@ -280,7 +280,7 @@ async def get_entity_timeline(
             entity_id=entity_id,
             edges=[],
             total=0,
-            message=f"Query failed: {e}",
+            message="Query failed. Please try again.",
         )
 
 
@@ -350,7 +350,7 @@ async def find_conflicts(
             entity_id=entity_id,
             edges=[],
             total=0,
-            message=f"Query failed: {e}",
+            message="Query failed. Please try again.",
         )
 
 

@@ -109,7 +109,9 @@ async def test_a_refusal_and_a_broken_write_say_which_they_are(
     assert (homeless.success, homeless.failure) == (False, "refused")
     assert (unreadable.success, unreadable.failure) == (False, "refused")
     assert (broken.success, broken.failure) == (False, "unfinished")
-    assert "no close frame received or sent" in broken.message
+    assert broken.message == (
+        "The write did not finish. It may already be saved, so look for it before adding it again."
+    )
 
 
 async def _content(graph: GraphRuntime, entity_id: str) -> str:

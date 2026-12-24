@@ -1204,7 +1204,7 @@ class TestEpicActions:
         ("error", "message"),
         [
             (KeyError("item_1"), "not found: item_1"),
-            (ConnectionError("no close frame received"), "Action failed: no close frame received"),
+            (ConnectionError("no close frame received"), "The action did not finish."),
         ],
         ids=["missing", "connection-lost"],
     )
@@ -1228,6 +1228,7 @@ class TestEpicActions:
 
         assert response.success is False
         assert message in response.message
+        assert "close frame" not in response.message
 
     @pytest.mark.asyncio
     async def test_epic_not_found(self) -> None:
@@ -1876,8 +1877,8 @@ class TestErrorHandling:
                 organization_id="org_123",
             )
             assert response.success is False
-            assert "Action failed" in response.message
-            assert "Unexpected error" in response.message
+            assert "did not finish" in response.message
+            assert "Unexpected error" not in response.message
 
     @pytest.mark.asyncio
     async def test_null_data_handled(self) -> None:
