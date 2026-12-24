@@ -136,7 +136,7 @@ async def content_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Surre
 
     monkeypatch.setattr(surreal_backups, "surreal_content_client", scope)
     await surreal_backups.update_backup_settings(OPTED_OUT, enabled=False)
-    await surreal_backups.update_backup_settings(CONFIGURED, enabled=True, retention_days=14)
+    await surreal_backups.update_backup_settings(CONFIGURED, enabled=True)
     await surreal_backups.update_backup_settings(STALE, enabled=True)
     try:
         yield client
@@ -192,8 +192,6 @@ async def test_missing_rows_take_the_defaults_and_stored_rows_win(
     by_org = {settings.organization_id: settings for settings in scheduled}
     assert set(by_org) == {FRESH, CONFIGURED}
     assert by_org[FRESH].enabled is True
-    assert by_org[FRESH].retention_days == 30
-    assert by_org[CONFIGURED].retention_days == 14
     # Defaulting reads; it does not write a row for the organization.
     assert await _settings_rows(content_client) == rows_before
     assert str(FRESH) not in rows_before

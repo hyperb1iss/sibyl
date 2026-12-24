@@ -1,58 +1,55 @@
 import Link from 'next/link';
 import type { TaskSummary } from '@/lib/api/work-items';
-import { countWord } from './home-format';
+import { TaskLine } from './task-line';
 
-const SHOWN = 3;
+const SHOWN = 4;
 
-const STATES = {
-  blocked: { fill: 'bg-fill-coral', label: 'blocked' },
-  review: { fill: 'bg-fill-yellow', label: 'ready for review' },
-} as const;
+/** A few of each, so one long queue does not hide the other. */
+export function pickForYou(review: TaskSummary[], blocked: TaskSummary[]): TaskSummary[] {
+  const waiting = Math.min(blocked.length, Math.max(SHOWN / 2, SHOWN - review.length));
+  return [...review.slice(0, SHOWN - waiting), ...blocked.slice(0, waiting)];
+}
 
-/** The tasks waiting on a person, as big as they deserve to be. */
+/** What a person can unlock: work ready for review, then work that is waiting. */
 export function NeedsYou({
-  state,
-  tasks,
+  review,
+  blocked,
   count,
   projectNames,
 }: {
-  state: keyof typeof STATES;
-  tasks: TaskSummary[];
+  review: TaskSummary[];
+  blocked: TaskSummary[];
+  /** How many there are in all. */
   count: number;
   projectNames: Map<string, string>;
 }) {
-  const { fill, label } = STATES[state];
+  const shown = pickForYou(review, blocked);
+  if (shown.length === 0) return null;
   return (
-    <div className="mt-8 flex flex-col gap-1">
-      {tasks.slice(0, SHOWN).map(task => {
-        const project = projectNames.get(task.metadata.project_id ?? '');
-        return (
+    <section aria-labelledby="needs-you-heading" className="mt-9">
+      <div className="mb-3 flex items-baseline justify-between gap-6">
+        <h2 id="needs-you-heading" className="text-xl font-bold font-wide">
+          could use you
+        </h2>
+        {count > shown.length && (
           <Link
-            key={task.id}
-            href={`/tasks/${task.id}`}
-            className={`block px-6.5 pt-5 pb-6 text-fill-ink transition-colors duration-100 hover:bg-fill-paper ${fill}`}
+            href="/tasks"
+            className="text-sc-fg-muted underline underline-offset-4 hover:text-sc-fg-primary"
           >
-            <span className="block font-semibold">
-              {label}
-              {project && ` in ${project}`}
-            </span>
-            <span className="mt-1 block text-[1.8rem] leading-[1.12] font-bold font-wide">
-              {task.name}
-            </span>
-            {task.description && task.description !== task.name && (
-              <span className="mt-2 line-clamp-3 font-medium">{task.description}</span>
-            )}
+            all {count.toLocaleString('en-US')}
           </Link>
-        );
-      })}
-      {count > SHOWN && (
-        <Link
-          href="/tasks"
-          className="mt-2 self-start text-lg text-sc-fg-muted underline underline-offset-4"
-        >
-          and {countWord(count - SHOWN)} more
-        </Link>
-      )}
-    </div>
+        )}
+      </div>
+      <ul className="flex flex-col gap-1">
+        {shown.map(task => (
+          <li key={task.id}>
+            <TaskLine
+              task={task}
+              projectName={projectNames.get(String(task.metadata.project_id ?? ''))}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

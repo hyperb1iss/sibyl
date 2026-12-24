@@ -46,7 +46,8 @@ export interface MemoryText {
   body: string | null;
 }
 
-const LEAD_LENGTH = 420;
+/** About two lines beside a title. A paragraph on a block of color is hard to read. */
+const LEAD_LENGTH = 180;
 const STRUCTURE = /\n\s*\n|^\s*([-*+]|\d+\.|#{1,6}|>|```|\|)\s?/m;
 
 function isLead(text: string): boolean {

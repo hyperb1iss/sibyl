@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { EntityIcon } from '@/components/ui/entity-icon';
 import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { countOfKind, type KindCount, pluralKind } from './kinds';
 
@@ -25,7 +26,7 @@ export function KindFilter({ memories, work, selected, showCounts, onSelect }: K
   const open = expanded || selectedIsHidden;
   const shown = overflowing && !open ? memories.slice(0, SHOWN - 1) : memories;
   const hiddenCount = memories.length - shown.length;
-  const block = `flex flex-col justify-between gap-3 px-4.5 pt-4 pb-3.5 text-left transition-colors duration-100 ${showCounts ? 'min-h-32' : 'min-h-20'}`;
+  const block = `flex flex-col justify-between gap-3 px-4.5 pt-4 pb-3.5 text-left transition-colors duration-100 ${showCounts ? 'min-h-26' : 'min-h-24'}`;
 
   return (
     <div>
@@ -44,11 +45,10 @@ export function KindFilter({ memories, work, selected, showCounts, onSelect }: K
                   : `${getEntityFill(kind)} hover:bg-fill-paper`
               }`}
             >
-              {showCounts && (
-                <span className="text-[2.875rem] leading-none font-extrabold font-widest">
-                  {count.toLocaleString('en-US')}
-                </span>
-              )}
+              <span className="flex items-center justify-between gap-2 text-4xl leading-none font-extrabold font-widest">
+                {showCounts && count.toLocaleString('en-US')}
+                <EntityIcon type={kind} size={26} className="shrink-0" />
+              </span>
               <span className="text-lg leading-tight font-bold font-wide break-words">
                 {showCounts && count === 1 ? getEntityLabel(kind) : pluralKind(kind)}
               </span>
@@ -63,7 +63,7 @@ export function KindFilter({ memories, work, selected, showCounts, onSelect }: K
             className={`${block} bg-sc-bg-elevated hover:bg-sc-bg-surface`}
           >
             {!open && showCounts && (
-              <span className="text-[2.875rem] leading-none font-extrabold font-widest">
+              <span className="text-4xl leading-none font-extrabold font-widest">
                 {hiddenCount}
               </span>
             )}

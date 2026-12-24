@@ -48,6 +48,14 @@ describe('memoryText', () => {
     });
   });
 
+  it('sends a plain paragraph there too, once it is more than a couple of lines', () => {
+    const paragraph = `${'It only happens at the end of a day. '.repeat(6)}`.trim();
+    expect(memoryText({ description: paragraph, content: paragraph })).toEqual({
+      lead: null,
+      body: paragraph,
+    });
+  });
+
   it('keeps a summary that says something the content does not', () => {
     expect(memoryText({ description: 'In short: backfill first.', content: '# Plan' })).toEqual({
       lead: 'In short: backfill first.',

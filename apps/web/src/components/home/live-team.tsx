@@ -6,17 +6,18 @@ import { ConnectAgentModal } from '@/components/dashboard';
 import { authorName, netHref, presenceFor } from '@/components/net/net-format';
 import { ChannelName, RelativeTime, SafeText } from '@/components/net/net-primitives';
 import { PersonAvatar } from '@/components/team/person-avatar';
+import { ChatBubble, Plus } from '@/components/ui/icons';
 import { agentName } from '@/lib/agent-name';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { NetMessage, NetPresenceResponse } from '@/lib/api/net';
 import type { TaskSummary } from '@/lib/api/work-items';
 import { teamActivityTotal } from '@/lib/constants/activity';
 import { useNetFeed, useNetPresence } from '@/lib/hooks/net';
-import { countWord } from './home-format';
+import { TaskLine } from './task-line';
 
 /** How many messages of the newest conversation to show. */
-const TAIL = 4;
-const MOVING_SHOWN = 5;
+const TAIL = 3;
+const MOVING_SHOWN = 6;
 
 export interface Teammate {
   userId: string;
@@ -152,40 +153,22 @@ function Roster({ mates }: { mates: Teammate[] }) {
 
 function Moving({
   tasks,
-  count,
   projectNames,
 }: {
   tasks: TaskSummary[];
-  count: number;
   projectNames: Map<string, string>;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <h3 className="flex items-baseline gap-3 bg-fill-cyan px-5 py-3.5 text-xl font-bold font-wide text-fill-ink">
-        <span className="text-4xl leading-none font-extrabold font-widest">{count}</span> moving
-      </h3>
-      {tasks.slice(0, MOVING_SHOWN).map(task => {
-        const project = projectNames.get(task.metadata.project_id ?? '');
-        const assignees = task.metadata.assignees ?? [];
-        return (
-          <Link
-            key={task.id}
-            href={`/tasks/${task.id}`}
-            className="flex-1 bg-sc-bg-elevated px-5 py-3.5 transition-colors duration-100 hover:bg-sc-bg-surface"
-          >
-            <span className="block text-lg leading-snug font-semibold">{task.name}</span>
-            <span className="block text-sc-fg-muted">
-              {[project, assignees.join(', ')].filter(Boolean).join(', ')}
-            </span>
-          </Link>
-        );
-      })}
-      {count > MOVING_SHOWN && (
-        <Link href="/tasks" className="px-5 py-2 text-sc-fg-muted underline underline-offset-4">
-          and {countWord(count - MOVING_SHOWN)} more
-        </Link>
-      )}
-    </div>
+    <ul aria-label="Moving now" className="flex flex-col gap-1">
+      {tasks.slice(0, MOVING_SHOWN).map(task => (
+        <li key={task.id}>
+          <TaskLine
+            task={task}
+            projectName={projectNames.get(String(task.metadata.project_id ?? ''))}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -225,7 +208,7 @@ function Conversation({ messages }: { messages: NetMessage[] }) {
                   {', '}
                   <RelativeTime iso={message.created_at} />
                 </p>
-                <p className="mt-0.5 line-clamp-3 text-lg leading-snug break-words">
+                <p className="mt-0.5 line-clamp-2 text-lg leading-snug break-words">
                   {message.kind === 'decision' && (
                     <span className="mr-2 bg-fill-cyan px-2 font-semibold text-fill-ink">
                       decided
@@ -254,18 +237,16 @@ function QuietRoom() {
   );
 }
 
-const HEADER_LINK = 'min-h-11 content-center underline underline-offset-4 hover:text-sc-fg-primary';
+const HEADER_LINK = 'flex min-h-11 items-center gap-1.5 hover:text-sc-fg-primary';
 
 /** Who is around, what they are working on, and what their agents are saying. */
 export function LiveTeam({
   people,
   moving,
-  movingCount,
   projectNames,
 }: {
   people: TeamActivityPerson[];
   moving: TaskSummary[];
-  movingCount: number;
   projectNames: Map<string, string>;
 }) {
   const [connecting, setConnecting] = useState(false);
@@ -278,27 +259,25 @@ export function LiveTeam({
   );
 
   return (
-    <section aria-labelledby="live-team-heading" className="mt-16">
+    <section aria-labelledby="live-team-heading" className="mt-14">
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1">
         <h2 id="live-team-heading" className="text-title">
           your team, right now
         </h2>
         <div className="flex flex-wrap gap-x-8 text-lg text-sc-fg-muted">
           <button type="button" onClick={() => setConnecting(true)} className={HEADER_LINK}>
+            <Plus width={20} height={20} strokeWidth={2} aria-hidden="true" />
             connect an agent
           </button>
           <Link href="/net" className={HEADER_LINK}>
+            <ChatBubble width={20} height={20} strokeWidth={1.9} aria-hidden="true" />
             every conversation
           </Link>
         </div>
       </div>
       {mates.length > 0 && <Roster mates={mates} />}
-      <div
-        className={`grid gap-1 ${movingCount > 0 ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}`}
-      >
-        {movingCount > 0 && (
-          <Moving tasks={moving} count={movingCount} projectNames={projectNames} />
-        )}
+      <div className={`grid gap-1 ${moving.length > 0 ? 'lg:grid-cols-2' : ''}`}>
+        {moving.length > 0 && <Moving tasks={moving} projectNames={projectNames} />}
         {conversation.length > 0 ? (
           <Conversation messages={conversation} />
         ) : (

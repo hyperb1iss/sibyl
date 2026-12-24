@@ -18,8 +18,6 @@ class BackupSettingsRecord:
     organization_id: UUID
     id: UUID = dataclass_field(default_factory=uuid4)
     enabled: bool = True
-    schedule: str = "0 2 * * *"
-    retention_days: int = 30
     include_database_dump: bool = False
     include_graph: bool = True
     last_backup_at: datetime | None = None

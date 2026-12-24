@@ -2,6 +2,8 @@
 // Team Activity: windows, kinds, roles
 // =============================================================================
 
+import { entityIcon } from '@/components/ui/entity-icon';
+import { type IconComponent, STATUS_ICONS } from '@/components/ui/icons';
 import type { TeamActivityCounts, TeamActivityItem, TeamActivityWindow } from '@/lib/api/activity';
 import { getEntityFill, getEntityLabel, isMemoryType } from './entities';
 import { TASK_STATUS_CONFIG } from './tasks';
@@ -43,6 +45,7 @@ export function teamActivityTotal(counts: TeamActivityCounts): number {
 interface ActivityLook {
   /** What leads the row: "decision", "gotcha", "done". */
   label: string;
+  icon: IconComponent;
   /** Solid block color with its own text color. */
   fill: string;
   /** What the person did with it: "Ada saved 12 decisions". */
@@ -54,10 +57,17 @@ interface ActivityLook {
 export function activityLook(item: Pick<TeamActivityItem, 'kind' | 'entity_type'>): ActivityLook {
   switch (item.kind) {
     case 'task_created':
-      return { label: 'new task', fill: getEntityFill('task'), verb: 'opened', noun: 'task' };
+      return {
+        label: 'new task',
+        icon: entityIcon('task'),
+        fill: getEntityFill('task'),
+        verb: 'opened',
+        noun: 'task',
+      };
     case 'task_completed':
       return {
         label: 'done',
+        icon: STATUS_ICONS.done,
         fill: TASK_STATUS_CONFIG.done.bgClass,
         verb: 'finished',
         noun: 'task',
@@ -79,6 +89,7 @@ function memoryLook(type: string): ActivityLook {
   const label = getEntityLabel(type);
   return {
     label,
+    icon: entityIcon(type),
     fill: getEntityFill(type),
     verb: isMemoryType(type) ? 'saved' : 'added',
     noun: label,

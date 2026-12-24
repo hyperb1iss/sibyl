@@ -224,6 +224,9 @@ SURREAL_BACKUP_VOLUME = "sibyl_surreal_3x_backup"
 # show is at least this release, whatever SIBYL_IMAGE_TAG or this CLI says.
 SURREAL_4_MIN_SIBYL = "1.5.0"
 _KIB_PER_GIB = 1024 * 1024
+# Free space a conversion needs, in sizes of the 3.x store. The kept originals,
+# the converted store and its rebuilt indexes came to 3.7 times one real store.
+_CONVERSION_HEADROOM = 3
 _SURREAL_READY = ("exec", "-T", "surrealdb", "/surreal", "is-ready", "--endpoint")
 _SURREAL_ENDPOINT = "http://localhost:8000"
 
@@ -366,7 +369,7 @@ def run_surreal_major_upgrade(
     target = shipped_surreal_tag()
     if not yes and not typer.confirm(
         f"Move SurrealDB from {upgrade.held} to {target}? This converts its data in place, "
-        f"one way. A cold copy is kept in {SURREAL_BACKUP_VOLUME}, and about three "
+        f"one way. A cold copy is kept in {SURREAL_BACKUP_VOLUME}, and about four "
         "times the store's size must be free.",
         default=False,
     ):
@@ -491,10 +494,11 @@ def _cold_copy(upgrade: SurrealMajorUpgrade, save_backups: Callable[[], None]) -
         used = available = -1
     if measured.returncode != 0 or used < 0:
         _bring_back(upgrade, f"Could not measure the {SURREAL_VOLUME} volume.", copied=True)
-    if available < 2 * used:
+    needed = _CONVERSION_HEADROOM * used
+    if available < needed:
         _bring_back(
             upgrade,
-            f"Converting a {_size(used)} store needs about {_size(2 * used)} free beside it, "
+            f"Converting a {_size(used)} store needs about {_size(needed)} free beside it, "
             f"and only {_size(available)} is.",
             copied=True,
         )

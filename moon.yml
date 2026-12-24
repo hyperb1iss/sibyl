@@ -1025,6 +1025,10 @@ tasks:
     inputs:
       - benchmarks/compare_eval_reports.py
       - pyproject.toml
+    options:
+      # The reports to compare arrive as arguments, so no input marks them as
+      # changed and a cached run would print the previous comparison.
+      cache: false
 
   longmemeval-v2-rig:
     command: uv run python tools/bench/longmemeval_v2_rig.py

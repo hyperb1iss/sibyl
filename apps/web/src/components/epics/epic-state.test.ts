@@ -53,8 +53,8 @@ describe('sortEpics', () => {
   const names = (sort: Parameters<typeof sortEpics>[1]) =>
     sortEpics([checkout, search, audit], sort).map(item => item.epic.name);
 
-  it('opens on what is stuck, with finished epics last', () => {
-    expect(names('pressing')).toEqual(['Faster checkout', 'Audit trail', 'Better search']);
+  it('opens on what is moving, with finished epics last', () => {
+    expect(names('pressing')).toEqual(['Audit trail', 'Faster checkout', 'Better search']);
   });
 
   it('orders by change, urgency, progress and name', () => {
@@ -66,8 +66,9 @@ describe('sortEpics', () => {
 });
 
 describe('epicsHeadline', () => {
-  it('leads with what is stuck, then with what is moving', () => {
-    expect(epicsHeadline([checkout, search, audit])).toBe('one epic is stuck.');
+  it('leads with what is moving, then with what is waiting', () => {
+    expect(epicsHeadline([checkout, search, audit])).toBe('one epic is moving.');
+    expect(epicsHeadline([checkout, search])).toBe('one epic is waiting.');
     expect(epicsHeadline([search, audit])).toBe('one epic is moving.');
     expect(epicsHeadline([search])).toBe('every epic is done.');
   });

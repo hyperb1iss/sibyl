@@ -6,10 +6,12 @@ import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
+import { entityIcon } from '@/components/ui/entity-icon';
+import { Lock } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
+import { HexIcon } from '@/components/ui/kind-hex';
 import { failureReason } from '@/lib/api/failure-reason';
 import type { RawCaptureSummary } from '@/lib/api/memory';
-import { getEntityColorVar } from '@/lib/constants/entities';
 import { useFollowPick } from '@/lib/hooks/follow-pick';
 import { useRawCapture, useRawCaptures } from '@/lib/hooks/memory';
 import { CaptureArticle } from './capture-article';
@@ -71,20 +73,16 @@ function CaptureRow({
         event.preventDefault();
         onOpen();
       }}
-      className={`flex min-h-20 items-center gap-4.5 px-5 py-3 -outline-offset-3 transition-colors duration-100 ${
+      className={`flex min-h-19 items-center gap-4 px-4.5 py-3 -outline-offset-3 transition-colors duration-100 ${
         selected
           ? `${captureFill(capture)} max-lg:bg-sc-bg-elevated max-lg:text-sc-fg-primary`
           : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`hex w-6 shrink-0 ${selected ? 'lg:bg-fill-ink!' : ''}`}
-        style={{
-          backgroundColor: capture.content_redacted
-            ? 'var(--sc-fg-subtle)'
-            : getEntityColorVar(kind),
-        }}
+      <HexIcon
+        icon={capture.content_redacted ? Lock : entityIcon(kind)}
+        fill={captureFill(capture)}
+        className={selected ? 'lg:bg-fill-ink! lg:text-fill-paper!' : ''}
       />
       <span className="min-w-0">
         <span className="line-clamp-2 text-lg leading-tight font-semibold font-wide text-pretty break-words">

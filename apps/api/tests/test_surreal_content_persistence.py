@@ -29,7 +29,6 @@ from sibyl.persistence.surreal.backups import (
     create_backup_record,
     delete_backup_record,
     get_backup,
-    get_backup_retention,
     get_backup_settings,
     list_backups,
     list_scheduled_backup_settings,
@@ -102,7 +101,7 @@ class _SequencedContentClient:
 
     async def execute_query(self, query: str, **kwargs: object) -> object:
         self.calls.append((query, kwargs))
-        if query.strip().startswith("UPSERT ") and "CONTENT $record" in query:
+        if query.strip().startswith("UPSERT ") and "$record" in query:
             return [kwargs["record"]]
         return self.responses.pop(0)
 
@@ -681,8 +680,6 @@ async def test_surreal_backup_settings_save_uses_upsert_statement(
     updated = {
         **existing,
         "enabled": True,
-        "schedule": "0 3 * * *",
-        "retention_days": 14,
         "include_database_dump": False,
         "include_graph": True,
     }
@@ -694,17 +691,12 @@ async def test_surreal_backup_settings_save_uses_upsert_statement(
 
     monkeypatch.setattr(surreal_backups, "surreal_content_client", client_scope)
 
-    saved = await surreal_backups.update_backup_settings(
-        org_id,
-        schedule="0 3 * * *",
-        retention_days=14,
-        include_database_dump=False,
-    )
+    saved = await surreal_backups.update_backup_settings(org_id, enabled=True)
 
     queries = [query for query, _params in client.calls]
-    assert saved.schedule == "0 3 * * *"
+    assert saved.enabled is True
     assert any(
-        "UPSERT backup_settings CONTENT $record WHERE uuid = $uuid" in query for query in queries
+        "UPSERT backup_settings MERGE $record WHERE uuid = $uuid" in query for query in queries
     )
     assert not any("DELETE FROM backup_settings" in query for query in queries)
 
@@ -2477,12 +2469,12 @@ async def test_surreal_backup_helpers_round_trip(
         settings = await get_backup_settings(org_id)
         updated_settings = await update_backup_settings(
             org_id,
-            enabled=True,
-            schedule="0 3 * * *",
-            retention_days=14,
+            enabled=False,
             include_database_dump=False,
             include_graph=True,
         )
+        switched_off = await list_scheduled_backup_settings([org_id])
+        switched_on = await update_backup_settings(org_id, enabled=True)
         enabled = await list_scheduled_backup_settings([org_id])
         created = await create_backup_record(
             org_id=org_id,
@@ -2505,7 +2497,6 @@ async def test_surreal_backup_helpers_round_trip(
         )
         listed = await list_backups(org_id, limit=10, offset=0)
         fetched = await get_backup(org_id, "backup_fixed")
-        retention = await get_backup_retention(org_id, None)
         setting_rows = _normalize_records(
             await surreal_content_client.execute_query(
                 "SELECT * FROM backup_settings WHERE organization_id = $organization_id LIMIT 1;",
@@ -2521,8 +2512,10 @@ async def test_surreal_backup_helpers_round_trip(
         deleted = await delete_backup_record(org_id, "backup_fixed")
 
     assert isinstance(settings, BackupSettingsRecord)
-    assert updated_settings.schedule == "0 3 * * *"
-    assert updated_settings.retention_days == 14
+    assert settings.enabled is True
+    assert updated_settings.enabled is False
+    assert switched_off == []
+    assert switched_on.enabled is True
     assert updated_settings.include_database_dump is False
     assert [item.organization_id for item in enabled] == [org_id]
     assert isinstance(created, BackupRecord)
@@ -2534,7 +2527,6 @@ async def test_surreal_backup_helpers_round_trip(
     assert listed.total == 1
     assert listed.backups[0].backup_id == "backup_fixed"
     assert fetched.backup_id == "backup_fixed"
-    assert retention == 14
     assert setting_rows[0]["include_database_dump"] is False
     assert backup_rows[0]["include_database_dump"] is False
     assert deleted.backup_id == "backup_fixed"

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli import export as export_cli
@@ -382,3 +383,22 @@ def test_export_okf_requires_force_for_non_empty_output(tmp_path: Path) -> None:
     assert replaced.exit_code == 0
     assert not stale.exists()
     assert (output / "entities/task-1.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "target"),
+    [
+        (["graph", "--org-id", "org-123"], "sibyl_core.services.graph.get_surreal_graph_runtime"),
+        (["tasks"], "sibyl.cli.export._explore_paginated"),
+        (["entities", "--type", "task"], "sibyl.cli.export._explore_paginated"),
+    ],
+    ids=["graph", "tasks", "entities"],
+)
+def test_an_export_that_fails_exits_nonzero(tmp_path: Path, args: list[str], target: str) -> None:
+    output = tmp_path / "export.json"
+    with patch(target, AsyncMock(side_effect=RuntimeError("connection closed"))):
+        result = runner.invoke(export_cli.app, [*args, "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert "connection closed" in result.output
+    assert list(tmp_path.iterdir()) == []

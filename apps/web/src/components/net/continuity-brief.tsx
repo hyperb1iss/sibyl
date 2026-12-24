@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Check, Eye } from '@/components/ui/icons';
+import { HexIcon } from '@/components/ui/kind-hex';
 import type { ContinuityBrief, ContinuityReason } from '@/lib/api/continuity';
 import { visibleText } from './net-format';
 import { SafeText } from './net-primitives';
@@ -71,17 +73,16 @@ function Reason({
 }) {
   const settled = reason.settled_revision;
   return (
-    <li className="flex flex-col [overflow-wrap:anywhere] sm:flex-row">
-      <span
-        className={`shrink-0 px-4.5 py-1.5 text-lg font-bold font-wide text-fill-ink sm:w-32 sm:py-4 ${
-          settled ? 'bg-fill-green' : 'bg-fill-yellow'
-        }`}
-      >
-        {settled ? 'settled' : 'open'}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-8 gap-y-2 bg-sc-bg-elevated px-5.5 py-4">
+    <li className="flex gap-4.5 bg-sc-bg-elevated px-4.5 py-4 [overflow-wrap:anywhere]">
+      <HexIcon
+        icon={settled ? Check : Eye}
+        fill={`text-fill-ink ${settled ? 'bg-fill-green' : 'bg-fill-yellow'}`}
+        label={settled ? 'settled' : 'open'}
+        className="self-start!"
+      />
+      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-8 gap-y-2">
         <div className="min-w-0 flex-[3_1_20rem]">
-          <Heading className="text-xl leading-snug font-semibold font-wide whitespace-pre-wrap">
+          <Heading className="text-lg leading-snug font-semibold font-wide whitespace-pre-wrap">
             <SafeText text={reason.why} />
           </Heading>
           <p className="whitespace-pre-wrap text-sc-fg-muted">

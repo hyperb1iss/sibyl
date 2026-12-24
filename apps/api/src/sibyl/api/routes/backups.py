@@ -1,7 +1,7 @@
 """Backup management API endpoints.
 
 Provides REST API for:
-- Configuring backup settings (schedule, retention)
+- Turning an organization's automatic backups on and off
 - Triggering backups
 - Listing and managing backup archives
 - Downloading backup archives
@@ -13,7 +13,7 @@ from typing import Annotated, Any
 import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from sibyl.api.routes.jobs import job_visible_to_org
@@ -31,6 +31,7 @@ from sibyl.backup_archives import (
 from sibyl.backup_ids import generate_backup_id
 from sibyl.persistence.backups_common import (
     BackupRuntimeOptions,
+    BackupSettingsRecord,
     resolve_backup_runtime_options,
 )
 from sibyl.persistence.backups_runtime import (
@@ -38,7 +39,6 @@ from sibyl.persistence.backups_runtime import (
     create_backup_record,
     delete_backup_record,
     get_backup as get_backup_record,
-    get_backup_retention as resolve_backup_retention,
     get_backup_settings as load_backup_settings,
     list_backups as list_backup_records,
     update_backup_settings as save_backup_settings,
@@ -66,21 +66,22 @@ def _backup_runtime_options(
     )
 
 
-def _backup_settings_response(settings) -> "BackupSettingsResponse":
+def _backup_settings_response(stored: BackupSettingsRecord) -> "BackupSettingsResponse":
     options = _backup_runtime_options(
-        include_database_dump=settings.include_database_dump,
-        include_graph=settings.include_graph,
+        include_database_dump=stored.include_database_dump,
+        include_graph=stored.include_graph,
     )
+    scheduled = settings.backup_enabled and backup_archives_shared()
     return BackupSettingsResponse(
-        enabled=settings.enabled,
-        schedule=settings.schedule,
-        retention_days=settings.retention_days,
+        enabled=stored.enabled,
+        schedule=settings.backup_schedule if scheduled else None,
+        retention_days=settings.backup_retention_days,
         include_database_dump=options.include_database_dump,
         include_graph=options.include_graph,
         database_dump_supported=options.database_dump_supported,
         archive_contents=list(options.archive_contents),
-        last_backup_at=settings.last_backup_at.isoformat() if settings.last_backup_at else None,
-        last_backup_id=settings.last_backup_id,
+        last_backup_at=stored.last_backup_at.isoformat() if stored.last_backup_at else None,
+        last_backup_id=stored.last_backup_id,
     )
 
 
@@ -102,11 +103,15 @@ router = APIRouter(
 
 
 class BackupSettingsUpdate(BaseModel):
-    """Request to update backup settings."""
+    """Request to update backup settings.
+
+    The schedule and the retention belong to the server's configuration, so
+    a request that names either is refused rather than quietly dropped.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     enabled: bool | None = None
-    schedule: str | None = Field(None, max_length=64)
-    retention_days: int | None = Field(None, ge=1, le=365)
     include_database_dump: bool | None = Field(
         default=None,
         description="Deprecated compatibility no-op; backups include the full org archive",
@@ -120,9 +125,18 @@ class BackupSettingsUpdate(BaseModel):
 class BackupSettingsResponse(BaseModel):
     """Backup configuration settings response."""
 
-    enabled: bool
-    schedule: str
-    retention_days: int
+    enabled: bool = Field(
+        description="Whether the server's scheduled backups include this organization"
+    )
+    schedule: str | None = Field(
+        description=(
+            "The server's cron schedule (SIBYL_BACKUP_SCHEDULE); null when it runs no "
+            "scheduled backups"
+        )
+    )
+    retention_days: int = Field(
+        description="Days the server keeps an archive (SIBYL_BACKUP_RETENTION_DAYS)"
+    )
     include_database_dump: bool
     include_graph: bool
     database_dump_supported: bool
@@ -184,7 +198,10 @@ class CleanupRequest(BaseModel):
     """Request to run backup cleanup."""
 
     retention_days: int | None = Field(
-        default=None, ge=1, le=365, description="Override retention period"
+        default=None,
+        ge=1,
+        le=365,
+        description="Days to keep, in place of the server's SIBYL_BACKUP_RETENTION_DAYS",
     )
 
 
@@ -204,10 +221,8 @@ class CleanupResponse(BaseModel):
 async def get_backup_settings(
     org: AuthOrganization = Depends(get_current_organization),
 ) -> BackupSettingsResponse:
-    """Get backup configuration settings for the organization."""
-    settings = await load_backup_settings(org.id)
-
-    return _backup_settings_response(settings)
+    """Get the organization's backup settings and the server's schedule and retention."""
+    return _backup_settings_response(await load_backup_settings(org.id))
 
 
 @router.patch("/settings")
@@ -215,12 +230,10 @@ async def update_backup_settings(
     request: BackupSettingsUpdate,
     org: AuthOrganization = Depends(get_current_organization),
 ) -> BackupSettingsResponse:
-    """Update backup configuration settings."""
-    settings = await save_backup_settings(
+    """Turn the organization's automatic backups on or off."""
+    stored = await save_backup_settings(
         org.id,
         enabled=request.enabled,
-        schedule=request.schedule,
-        retention_days=request.retention_days,
         include_database_dump=request.include_database_dump,
         include_graph=request.include_graph,
     )
@@ -228,12 +241,10 @@ async def update_backup_settings(
     log.info(
         "backup_settings_updated",
         organization_id=str(org.id),
-        enabled=settings.enabled,
-        schedule=settings.schedule,
-        retention_days=settings.retention_days,
+        enabled=stored.enabled,
     )
 
-    return _backup_settings_response(settings)
+    return _backup_settings_response(stored)
 
 
 # =============================================================================
@@ -358,17 +369,17 @@ async def run_cleanup(
     Removes this organization's backup archives older than the retention
     period; other organizations' archives are never touched.
     """
-    retention = await resolve_backup_retention(org.id, request.retention_days)
-
     log.info(
         "backup_cleanup_requested",
         organization_id=str(org.id),
-        retention_days=retention,
+        retention_days=request.retention_days,
     )
 
     from sibyl.jobs.queue import enqueue_backup_cleanup
 
-    job_id = await enqueue_backup_cleanup(retention_days=retention, organization_id=str(org.id))
+    job_id = await enqueue_backup_cleanup(
+        retention_days=request.retention_days, organization_id=str(org.id)
+    )
 
     return CleanupResponse(
         job_id=job_id,
