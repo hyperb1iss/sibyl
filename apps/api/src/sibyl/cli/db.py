@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 import typer
 
@@ -18,6 +18,7 @@ from sibyl.cli.common import (
     SUCCESS_GREEN,
     console,
     error,
+    exit_on_db_error,
     info,
     print_db_hint,
     print_json,
@@ -540,25 +541,24 @@ def backup_db(
 
         from sibyl_core.tools.admin import create_backup
 
+        result = await create_backup(organization_id=org_id)
+        if not result.success or result.backup_data is None:
+            error(result.message)
+            print_db_hint()
+            raise typer.Exit(code=1)
+
         try:
-            result = await create_backup(organization_id=org_id)
-
-            if not result.success or result.backup_data is None:
-                error(f"Backup failed: {result.message}")
-                return
-
             # Write backup to file (sync I/O after async work is done)
             backup_dict = asdict(result.backup_data)
             with open(output, "w") as f:  # noqa: ASYNC230
                 json.dump(backup_dict, f, indent=2, default=str)
+        except OSError as e:
+            error(f"Backup failed: could not write {output}: {e}")
+            raise typer.Exit(code=1) from e
 
-            success(f"Backup created: {output}")
-            info(f"Entities: {result.entity_count}, Relationships: {result.relationship_count}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-        except Exception as e:
-            error(f"Backup failed: {e}")
-            print_db_hint()
+        success(f"Backup created: {output}")
+        info(f"Entities: {result.entity_count}, Relationships: {result.relationship_count}")
+        info(f"Duration: {result.duration_seconds:.2f}s")
 
     _backup()
 
@@ -664,9 +664,7 @@ def restore_db(
                     console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
 
         except Exception as e:
-            error(f"Restore failed: {e}")
-            print_db_hint()
-            raise typer.Exit(code=1) from e
+            exit_on_db_error(f"Restore failed: {e}", e)
 
         if not result.success:
             raise typer.Exit(code=1)
@@ -1082,8 +1080,7 @@ def clear_db(
             warn("All data has been deleted")
 
         except Exception as e:
-            error(f"Clear failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Clear failed: {e}", e)
 
     _clear()
 
@@ -1149,8 +1146,7 @@ def db_stats(
                         console.print(f"    {row_type}: {row_count}")
 
         except Exception as e:
-            error(f"Failed to get stats: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Failed to get stats: {e}", e)
 
     _stats()
 
@@ -1221,8 +1217,7 @@ def db_inventory(
                             f"{vector.get('dimension')}d"
                         )
         except Exception as e:
-            error(f"Inventory failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Inventory failed: {e}", e)
 
     _inventory()
 
@@ -1348,10 +1343,28 @@ def db_plan_probes(
                     if scan_operations:
                         console.print(f"      scans: {scan_operations}")
         except Exception as e:
-            error(f"Plan probes failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Plan probes failed: {e}", e)
 
     _plan_probes()
+
+
+class _BackfillOutcome(Protocol):
+    success: bool
+    duration_seconds: float
+    errors: list[str]
+
+
+def _finish_backfill(result: _BackfillOutcome) -> None:
+    """Report what a backfill could not do, and exit with code 1 if it failed."""
+    info(f"Duration: {result.duration_seconds:.2f}s")
+    if result.errors:
+        warn(f"Errors: {len(result.errors)}")
+        for err in result.errors[:5]:
+            console.print(f"  [dim]{err}[/dim]")
+        if len(result.errors) > 5:
+            console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
+    if not result.success:
+        raise typer.Exit(code=1)
 
 
 @app.command("backfill-task-relationships")
@@ -1399,18 +1412,9 @@ def backfill_task_relationships(
 
             info(f"Tasks without project_id: {result.tasks_without_project}")
             info(f"Tasks already linked: {result.tasks_already_linked}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1462,18 +1466,9 @@ def backfill_project_ids(
 
             info(f"Nodes already have project_id: {result.nodes_already_set}")
             info(f"Nodes without any project relationship: {result.nodes_without_project_rel}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1568,9 +1563,7 @@ def reembed_embeddings(
                 f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
             )
         except Exception as exc:
-            error(f"Re-embed count failed: {exc}")
-            print_db_hint()
-            raise typer.Exit(code=1) from exc
+            exit_on_db_error(f"Re-embed count failed: {exc}", exc)
 
     @run_async
     async def _reembed() -> None:
@@ -1593,9 +1586,7 @@ def reembed_embeddings(
                     )
                 success(f"Documents: {marked} chunk vectors queued for re-embedding")
         except Exception as exc:
-            error(f"Re-embed marking failed: {exc}")
-            print_db_hint()
-            raise typer.Exit(code=1) from exc
+            exit_on_db_error(f"Re-embed marking failed: {exc}", exc)
 
     if dry_run:
         _count()
@@ -1651,18 +1642,9 @@ def backfill_denormalized_fields_cmd(
 
             info(f"Entities scanned: {result.entities_scanned}")
             info(f"Entities already denormalized: {result.entities_already_set}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1714,18 +1696,9 @@ def backfill_episode_relationships(
 
             info(f"Episodes already linked: {result.episodes_already_linked}")
             info(f"Episodes without valid task: {result.episodes_without_task}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 

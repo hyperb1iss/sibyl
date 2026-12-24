@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli import db as db_cli
+from sibyl_core.tools.admin import BackupData
 
 runner = CliRunner()
 
@@ -485,6 +487,108 @@ def test_prepare_graph_runtime_bootstraps_native_schema_and_clears_rows() -> Non
     assert all(
         call.kwargs["group_id"] == "org-123" for call in client.execute_query.await_args_list
     )
+
+
+_DATABASE_COMMANDS = {
+    "clear": ("sibyl.cli.db._get_graph_client", ["--yes"]),
+    "stats": ("sibyl.cli.db._get_graph_client", []),
+    "inventory": ("sibyl.cli.db.collect_database_inventory", []),
+    "plan-probes": ("sibyl.cli.db.collect_query_plan_probe_report", []),
+}
+_BACKFILLS = {
+    "backfill-task-relationships": "backfill_task_project_relationships",
+    "backfill-project-ids": "backfill_project_id_from_relationships",
+    "backfill-denormalized-fields": "backfill_denormalized_fields",
+    "backfill-episode-relationships": "backfill_episode_task_relationships",
+}
+
+
+def _invoke_failing(command: str, target: str, args: list[str]):
+    with patch(target, AsyncMock(side_effect=RuntimeError("connection closed"))):
+        return runner.invoke(db_cli.app, [command, "--org-id", "org-123", *args])
+
+
+@pytest.mark.parametrize("command", _DATABASE_COMMANDS)
+def test_a_command_that_cannot_reach_the_database_exits_nonzero(command: str) -> None:
+    result = _invoke_failing(command, *_DATABASE_COMMANDS[command])
+
+    assert "connection closed" in result.output
+    assert result.exit_code == 1
+
+
+@pytest.mark.parametrize("command", _BACKFILLS)
+def test_a_backfill_that_raises_exits_nonzero(command: str) -> None:
+    result = _invoke_failing(command, f"sibyl_core.tools.admin.{_BACKFILLS[command]}", [])
+
+    assert "connection closed" in result.output
+    assert result.exit_code == 1
+
+
+@pytest.mark.parametrize("success", [True, False])
+@pytest.mark.parametrize("command", _BACKFILLS)
+def test_a_backfill_exits_with_what_it_reported(command: str, success: bool) -> None:
+    # The backfills catch their own errors, so a dead database arrives here as
+    # an unsuccessful result and not as an exception.
+    outcome = MagicMock(
+        success=success, duration_seconds=0.1, errors=[] if success else ["connection closed"]
+    )
+    with patch(f"sibyl_core.tools.admin.{_BACKFILLS[command]}", AsyncMock(return_value=outcome)):
+        result = runner.invoke(db_cli.app, [command, "--org-id", "org-123"])
+
+    assert ("connection closed" in result.output) is not success
+    assert result.exit_code == (0 if success else 1)
+
+
+def _run_backup(output: Path, **result: object):
+    outcome = SimpleNamespace(
+        **{
+            "success": True,
+            "backup_data": BackupData(
+                version="3.0",
+                created_at="2026-12-23T00:00:00+00:00",
+                organization_id="org-123",
+                entity_count=0,
+                relationship_count=0,
+                entities=[],
+                relationships=[],
+            ),
+            "entity_count": 0,
+            "relationship_count": 0,
+            "duration_seconds": 0.1,
+            "message": "Backup created",
+            **result,
+        }
+    )
+    with patch("sibyl_core.tools.admin.create_backup", AsyncMock(return_value=outcome)):
+        return runner.invoke(db_cli.app, ["backup", "--org-id", "org-123", "--output", str(output)])
+
+
+def test_backup_writes_the_file_it_reports(tmp_path: Path) -> None:
+    output = tmp_path / "backup.json"
+
+    result = _run_backup(output)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(output.read_text())["organization_id"] == "org-123"
+
+
+def test_backup_exits_nonzero_when_the_capture_fails(tmp_path: Path) -> None:
+    output = tmp_path / "backup.json"
+
+    result = _run_backup(
+        output, success=False, backup_data=None, message="Backup failed: connection closed"
+    )
+
+    assert result.exit_code == 1
+    assert "Backup failed: connection closed" in result.output
+    assert not output.exists()
+
+
+def test_backup_exits_nonzero_when_the_file_cannot_be_written(tmp_path: Path) -> None:
+    result = _run_backup(tmp_path / "missing" / "backup.json")
+
+    assert result.exit_code == 1
+    assert "could not write" in " ".join(result.output.split())
 
 
 class _StubSchemaClient:

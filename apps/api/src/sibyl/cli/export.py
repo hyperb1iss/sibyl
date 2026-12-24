@@ -12,8 +12,8 @@ import typer
 
 from sibyl.cli.common import (
     error,
+    exit_on_db_error,
     info,
-    print_db_hint,
     run_async,
     success,
 )
@@ -231,8 +231,7 @@ def export_graph(
             info(f"Entities: {len(entities)}, Relationships: {len(relationships)}")
 
         except Exception as e:
-            error(f"Export failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Export failed: {e}", e)
 
     _export()
 
@@ -308,8 +307,7 @@ def export_tasks(
             success(f"Exported {len(entities)} tasks to {output_path}")
 
         except Exception as e:
-            error(f"Export failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Export failed: {e}", e)
 
     _export()
 
@@ -363,7 +361,6 @@ def export_entities(
             success(f"Exported {len(entities)} {entity_type}(s) to {output_path}")
 
         except Exception as e:
-            error(f"Export failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Export failed: {e}", e)
 
     _export()
