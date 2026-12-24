@@ -109,13 +109,14 @@ async def test_notes_go_with_the_task_they_are_on(
 
     async with client_for(world, world.grace) as client:
         found = await client.post("/api/search", json={"query": "quasarwombat"})
-        assert found.json()["results"], found.text
+        assert {row["id"] for row in found.json()["results"]} - before, found.text
         deleted = await client.delete(f"/api/entities/{task_id}")
         assert deleted.status_code == 204, deleted.text
 
         assert (await client.get(f"/api/entities/{note_id}")).status_code == 404
         gone = await client.post("/api/search", json={"query": "quasarwombat"})
-        assert gone.json()["results"] == []
+        # With vectors, the other task's note can still be the nearest one.
+        assert {row["id"] for row in gone.json()["results"]} <= before
 
     assert await stored_ids(world) == before
     assert kept_note in before
