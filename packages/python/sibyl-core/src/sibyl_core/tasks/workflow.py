@@ -883,8 +883,7 @@ class TaskWorkflowEngine:
         Returns:
             Generated branch name
         """
-        # Use first 8 chars of task ID
-        task_num = task.id[:8]
+        task_num = task.id.removeprefix("task_")[:8]
 
         # Slugify title
         slug = task.title.lower()

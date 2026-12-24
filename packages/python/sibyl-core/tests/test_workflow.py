@@ -1034,6 +1034,17 @@ class TestBranchNameGeneration:
         assert "abcd1234" in branch
         assert "add-login-form" in branch
 
+    def test_generate_branch_name_leaves_out_the_id_prefix(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+    ) -> None:
+        """Eight characters of the ID itself, not of ``task_``."""
+        task = make_task(task_id="task_72ce6db8bb63", title="Add login form")
+
+        branch = workflow_engine._generate_branch_name(task)
+
+        assert branch == "task/72ce6db8-add-login-form"
+
     def test_generate_branch_name_with_feature(
         self,
         workflow_engine: TaskWorkflowEngine,
