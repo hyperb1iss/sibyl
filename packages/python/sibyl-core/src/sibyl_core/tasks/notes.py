@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -14,6 +14,7 @@ from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.projection.passages import restamp_entity_passages, should_project_passages
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.graph_write_authority import row_project
 
 log = structlog.get_logger()
 
@@ -127,6 +128,90 @@ async def shared_task_note_contents(task: Task, *, entity_manager: Any, group_id
     return [note.content for note in notes if note.content.strip()]
 
 
+def _reading_project(metadata: Mapping[str, Any]) -> str | None:
+    """The project whose people read a row, where a project decides that."""
+    scope = metadata.get("memory_scope")
+    if scope is None:
+        return metadata.get("project_id")
+    return metadata.get("scope_key") if scope == "project" else None
+
+
+def _audience_after_move(metadata: Mapping[str, Any], task: Mapping[str, Any]) -> dict[str, Any]:
+    """Who reads a note once its task is where ``task`` says.
+
+    A note without a scope is read by whoever reads the task. One with a scope
+    keeps the readers it names, except that a note for the people of its own
+    project goes on being one in the new project.
+    """
+    project, home = task["project_id"], metadata.get("project_id")
+    if metadata.get("memory_scope") is None:
+        return dict(task) if task["memory_scope"] else {"project_id": project}
+    audience = {key: metadata.get(key) for key in _AUDIENCE_KEYS} | {"project_id": project}
+    if project and home and _reading_project(metadata) == home:
+        audience["scope_key"] = project
+    return audience
+
+
+async def _rewrite_note_audience(
+    note: Any,
+    audience: Mapping[str, Any],
+    *,
+    entity_manager: Any,
+    relationship_manager: Any,
+    group_id: str,
+) -> None:
+    """Give a note and its passages these readers.
+
+    The passages go first. The note is what shows whether the work is done, so
+    a run that stops in between is picked up by the next one.
+    """
+    if all(note.metadata.get(key) == value for key, value in audience.items()):
+        return
+    if should_project_passages(note):
+        await restamp_entity_passages(
+            entity_manager=entity_manager,
+            source=note.model_copy(update={"metadata": {**note.metadata, **audience}}),
+            relationship_manager=relationship_manager,
+            group_id=group_id,
+        )
+    await entity_manager.update(note.id, {"metadata": dict(audience)})
+
+
+async def settle_task_notes(
+    task: Entity,
+    destination: str | None,
+    *,
+    entity_manager: Any,
+    relationship_manager: Any,
+    group_id: str,
+) -> None:
+    """Before ``task`` moves, mark which of its notes go along.
+
+    Only now does the task still say which project it is leaving. A note read
+    by that project's people gets it as its project, and goes along. A note
+    read by the people of a third project is put where the task is going, with
+    its readers spelled out, and is never opened to anybody else. Marking lets
+    nobody new read a note, so the task may still fail to move after it.
+    """
+    home = row_project(task)
+    for note in await entity_manager.get_notes_for_task(task.id):
+        readers = _reading_project(note.metadata)
+        if readers is None or readers == destination:
+            continue
+        audience = (
+            {"project_id": home}
+            if readers == home
+            else {"project_id": destination, "memory_scope": "project", "scope_key": readers}
+        )
+        await _rewrite_note_audience(
+            note,
+            audience,
+            entity_manager=entity_manager,
+            relationship_manager=relationship_manager,
+            group_id=group_id,
+        )
+
+
 async def readdress_task_notes(
     task: Entity,
     *,
@@ -134,25 +219,22 @@ async def readdress_task_notes(
     relationship_manager: Any,
     group_id: str,
 ) -> list[str]:
-    """Give the notes on ``task`` the readers it has now.
+    """Take the notes on ``task`` along to the project it is in now.
 
     Returns the notes that could not be rewritten, which keep their old
     readers. Running it again rewrites only those.
     """
-    audience = {**dict.fromkeys(_AUDIENCE_KEYS), **task_note_audience(task)}
+    now = {**dict.fromkeys(_AUDIENCE_KEYS), **task_note_audience(task)}
     failed: list[str] = []
     for note in await entity_manager.get_notes_for_task(task.id):
-        if all(note.metadata.get(key) == value for key, value in audience.items()):
-            continue
         try:
-            moved = await entity_manager.update(note.id, {"metadata": audience})
-            if should_project_passages(note):
-                await restamp_entity_passages(
-                    entity_manager=entity_manager,
-                    source=moved,
-                    relationship_manager=relationship_manager,
-                    group_id=group_id,
-                )
+            await _rewrite_note_audience(
+                note,
+                _audience_after_move(note.metadata, now),
+                entity_manager=entity_manager,
+                relationship_manager=relationship_manager,
+                group_id=group_id,
+            )
         except Exception as exc:
             log.warning(
                 "task_note_readdress_failed",
@@ -167,6 +249,7 @@ async def readdress_task_notes(
 __all__ = [
     "readable_task_notes",
     "readdress_task_notes",
+    "settle_task_notes",
     "shared_task_note_contents",
     "task_note_audience",
     "write_task_note",

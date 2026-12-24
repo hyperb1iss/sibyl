@@ -3279,17 +3279,41 @@ async def test_an_edit_can_neither_put_a_note_on_a_task_nor_move_it_from_one() -
 @pytest.mark.parametrize("destination", ["project_ours", "project_mine"])
 async def test_a_task_takes_its_notes_to_the_project_a_patch_names(destination: str) -> None:
     existing = _project_memory_entity(EntityType.TASK)
-    readdress = AsyncMock(return_value=[])
-    with patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress):
+    settle, readdress = AsyncMock(), AsyncMock(return_value=[])
+    with (
+        patch("sibyl.api.routes.entity_mutations.settle_task_notes", settle),
+        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
+    ):
         await _move(existing, destination)
 
     assert readdress.await_args.args[0].metadata["project_id"] == destination
+    if destination == "project_mine":
+        settle.assert_not_awaited()
+    else:
+        assert settle.await_args.args == (existing, destination)
+
+
+@pytest.mark.asyncio
+async def test_a_task_stays_where_it_is_until_its_notes_are_ready_to_follow() -> None:
+    settle = AsyncMock(side_effect=ConnectionError("graph unavailable"))
+    readdress = AsyncMock()
+    with (
+        patch("sibyl.api.routes.entity_mutations.settle_task_notes", settle),
+        patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
+        pytest.raises(HTTPException) as failure,
+    ):
+        await _move(_project_memory_entity(EntityType.TASK), "project_ours")
+
+    assert failure.value.status_code == 500
+    assert "moved" not in str(failure.value.detail)
+    readdress.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_a_move_that_leaves_notes_behind_is_not_reported_as_done() -> None:
     readdress = AsyncMock(return_value=["note_1"])
     with (
+        patch("sibyl.api.routes.entity_mutations.settle_task_notes", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.readdress_task_notes", readdress),
         pytest.raises(HTTPException) as failure,
     ):

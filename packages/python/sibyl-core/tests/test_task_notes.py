@@ -13,6 +13,7 @@ from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.projection.passages import PASSAGE_MIN_SOURCE_CHARS
 from sibyl_core.tasks.notes import (
     readdress_task_notes,
+    settle_task_notes,
     shared_task_note_contents,
     write_task_note,
 )
@@ -65,70 +66,140 @@ async def test_a_note_has_the_audience_of_its_task(
     assert (link.source_id, link.target_id) == ("note_1", "task_1")
 
 
-def _note(note_id: str, *, project: str, content: str = "blocked on legal") -> Note:
-    return Note(
-        id=note_id,
-        name=note_id,
-        task_id="task_1",
-        content=content,
-        metadata={"project_id": project, "author_name": "Ada"},
-    )
+class _Notes:
+    """The notes on one task, where a chosen write can fail once."""
 
+    def __init__(self, notes: dict[str, dict[str, Any]], *, content: str = "short") -> None:
+        self.rows = {name: dict(metadata) for name, metadata in notes.items()}
+        self.content = content
+        self.fails_on: int | None = None
+        self.writes: list[str] = []
 
-async def _readdress(notes: list[Note], *, unwritable: str | None = None) -> tuple[Any, list[str]]:
-    task = Task(id="task_1", title="Rotate the keys", project_id="project_new")
-    manager = AsyncMock()
-    manager.get_notes_for_task.return_value = notes
-
-    async def update(note_id: str, _patch: dict[str, Any]) -> Note:
-        if note_id == unwritable:
-            raise ConnectionError("graph unavailable")
-        return _note(note_id, project="project_new")
-
-    manager.update.side_effect = update
-    failed = await readdress_task_notes(
-        task, entity_manager=manager, relationship_manager=AsyncMock(), group_id="org"
-    )
-    return manager, failed
-
-
-@pytest.mark.asyncio
-async def test_notes_go_where_their_task_goes(monkeypatch: pytest.MonkeyPatch) -> None:
-    restamp = AsyncMock()
-    monkeypatch.setattr("sibyl_core.tasks.notes.restamp_entity_passages", restamp)
-    long_text = "x" * (PASSAGE_MIN_SOURCE_CHARS + 1)
-
-    manager, failed = await _readdress(
-        [
-            _note("note_short", project="project_old"),
-            _note("note_long", project="project_old", content=long_text),
-            _note("note_moved", project="project_new"),
+    async def get_notes_for_task(self, _task_id: str) -> list[Note]:
+        return [
+            Note(id=name, name=name, task_id="task_1", content=self.content, metadata=metadata)
+            for name, metadata in self.rows.items()
         ]
+
+    async def update(self, note_id: str, patch: dict[str, Any]) -> None:
+        self.writes.append(note_id)
+        if len(self.writes) == self.fails_on:
+            raise ConnectionError("graph unavailable")
+        merged = self.rows[note_id] | patch["metadata"]
+        self.rows[note_id] = {key: value for key, value in merged.items() if value is not None}
+
+
+def _task(metadata: dict[str, Any]) -> Task:
+    return Task(
+        id="task_1",
+        title="Rotate the keys",
+        project_id=metadata.get("project_id"),
+        metadata=metadata,
     )
 
-    assert failed == []
-    manager.get_notes_for_task.assert_awaited_once_with("task_1")
-    assert {call.args[0]: call.args[1]["metadata"] for call in manager.update.await_args_list} == {
-        note_id: {
-            "project_id": "project_new",
-            "memory_scope": None,
-            "scope_key": None,
-            "principal_id": None,
-        }
-        for note_id in ("note_short", "note_long")
-    }
-    assert [call.kwargs["source"].id for call in restamp.await_args_list] == ["note_long"]
+
+async def _move(notes: _Notes, before: dict[str, Any], after: dict[str, Any]) -> None:
+    """Move the task as the route does, sending the change again when it fails."""
+    managers = {"entity_manager": notes, "relationship_manager": AsyncMock(), "group_id": "org"}
+    here = before
+    for _ in range(2):
+        if here != after:
+            try:
+                await settle_task_notes(_task(here), after.get("project_id"), **managers)
+            except ConnectionError:
+                continue
+            here = after
+        if not await readdress_task_notes(_task(here), **managers):
+            return
+    raise AssertionError("the second attempt should have finished the move")
+
+
+_ADAS = {"memory_scope": "private", "principal_id": "ada"}
+_TEAMS = {"memory_scope": "team", "scope_key": "platform", "principal_id": "ada"}
+
+
+def _for(project: str, **more: Any) -> dict[str, Any]:
+    return {"project_id": project, "memory_scope": "project", "scope_key": project, **more}
+
+
+_NOTES_OF_A_PROJECT_TASK = {
+    # name: (before, after)
+    "ordinary": ({"project_id": "a"}, {"project_id": "b"}),
+    "ordinary, with its writer": (
+        {"project_id": "a", "principal_id": "ada"},
+        {"project_id": "b", "principal_id": "ada"},
+    ),
+    "older than any audience": ({}, {"project_id": "b"}),
+    "scoped to the task's project": (_for("a", principal_id="ada"), _for("b", principal_id="ada")),
+    "scoped, without a project": (
+        {"memory_scope": "project", "scope_key": "a"},
+        _for("b"),
+    ),
+    "scoped to the project it left": (_for("a") | {"project_id": "b"}, _for("b")),
+    "private": ({"project_id": "a", **_ADAS}, {"project_id": "b", **_ADAS}),
+    "for a team": ({"project_id": "a", **_TEAMS}, {"project_id": "b", **_TEAMS}),
+    "a third project's": ({"project_id": "c"}, _for("c") | {"project_id": "b"}),
+    "scoped to a third project": (_for("c"), _for("c") | {"project_id": "b"}),
+    "naming nobody": (
+        {"project_id": "a", "memory_scope": "project"},
+        {"project_id": "b", "memory_scope": "project"},
+    ),
+}
 
 
 @pytest.mark.asyncio
-async def test_one_note_that_cannot_be_moved_does_not_hold_back_the_others() -> None:
-    manager, failed = await _readdress(
-        [_note("note_a", project="project_old"), _note("note_b", project="project_old")],
-        unwritable="note_a",
-    )
+@pytest.mark.parametrize("fails_on", range(14))
+async def test_a_move_keeps_each_notes_readers_or_takes_it_along(fails_on: int) -> None:
+    notes = _Notes({name: before for name, (before, _) in _NOTES_OF_A_PROJECT_TASK.items()})
+    notes.fails_on = fails_on
 
-    assert failed == ["note_a"]
-    assert [call.args[0] for call in manager.update.await_args_list] == ["note_a", "note_b"]
+    await _move(notes, {"project_id": "a"}, {"project_id": "b"})
+
+    assert notes.rows == {name: after for name, (_, after) in _NOTES_OF_A_PROJECT_TASK.items()}
+    written = len(notes.writes)
+    await _move(notes, {"project_id": "b"}, {"project_id": "b"})
+    assert len(notes.writes) == written
+
+
+@pytest.mark.asyncio
+async def test_the_notes_of_a_task_with_its_own_readers_move_with_it() -> None:
+    private = _Notes({"hers": {"project_id": "a", **_ADAS}, "ordinary": {"project_id": "a"}})
+    await _move(private, {"project_id": "a", **_ADAS}, {"project_id": "b", **_ADAS})
+    assert private.rows == {name: {"project_id": "b", **_ADAS} for name in ("hers", "ordinary")}
+
+    scoped = _Notes({"on the task": _for("a"), "hers": {"project_id": "a", **_ADAS}})
+    await _move(scoped, _for("a"), _for("b"))
+    assert scoped.rows == {"on the task": _for("b"), "hers": {"project_id": "b", **_ADAS}}
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_leaves_every_project_opens_only_its_own_notes() -> None:
+    notes = _Notes({"ordinary": {"project_id": "a"}, "scoped": _for("a"), "theirs": _for("c")})
+
+    await _move(notes, {"project_id": "a"}, {})
+
+    assert notes.rows == {
+        "ordinary": {},
+        "scoped": {"memory_scope": "project", "scope_key": "a"},
+        "theirs": {"memory_scope": "project", "scope_key": "c"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_note_stays_unfinished_until_its_passages_have_moved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restamp = AsyncMock(side_effect=[ConnectionError("graph unavailable"), 1])
+    monkeypatch.setattr("sibyl_core.tasks.notes.restamp_entity_passages", restamp)
+    notes = _Notes({"long": {"project_id": "a"}}, content="x" * (PASSAGE_MIN_SOURCE_CHARS + 1))
+
+    await _move(notes, {"project_id": "a"}, {"project_id": "b"})
+
+    assert [call.kwargs["source"].metadata["project_id"] for call in restamp.await_args_list] == [
+        "b",
+        "b",
+    ]
+    assert notes.rows == {"long": {"project_id": "b"}}
 
 
 @pytest.mark.asyncio

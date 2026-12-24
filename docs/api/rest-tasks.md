@@ -322,7 +322,7 @@ Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is 
 write access to the task, and everyone who can read the task can read the note. The same holds for a
 `note` entity created through [`POST /api/entities`](rest-entities.md) with a `metadata.task_id`.
 Updating the entity can't put it on another task. When the task moves to another project, its notes
-move with it.
+move with it, and a note that names its own readers keeps them.
 
 ```json
 {
