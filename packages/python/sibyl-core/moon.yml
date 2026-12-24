@@ -175,6 +175,14 @@ fileGroups:
   tests:
   - tests/**/*.py
   - tests/fixtures/reflection_native_contract.json
+  # Everything else the suite reads. An edit to a file missing from this list
+  # replays the last cached pass instead of running the test that covers it.
+  - /benchmarks/context_pack_cases.json
+  - /benchmarks/golden_context_retrieval_dataset.json
+  - /benchmarks/git_provenance.py
+  - /benchmarks/longmemeval_live.py
+  - /benchmarks/longmemeval_qa.py
+  - /benchmarks/preflight/longmemeval_live_contract_probe.py
   configs:
   - pyproject.toml
   - /pyproject.toml

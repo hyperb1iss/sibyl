@@ -166,6 +166,14 @@ def test_eval_workflow_compares_local_and_openai_smoke_receipts() -> None:
     assert "longmemeval_local_vs_openai_comparison.txt" in comparison_job
 
 
+def test_report_comparison_never_replays_a_cached_run() -> None:
+    root_tasks = yaml.safe_load(
+        (Path(__file__).parents[2] / "moon.yml").read_text(encoding="utf-8")
+    )["tasks"]
+
+    assert root_tasks["bench-compare-reports"]["options"]["cache"] is False
+
+
 def _load_live_module() -> ModuleType:
     path = Path(__file__).parents[2] / "benchmarks" / "longmemeval_live.py"
     spec = importlib.util.spec_from_file_location("longmemeval_live", path)
