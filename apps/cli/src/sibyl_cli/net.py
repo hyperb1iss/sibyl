@@ -255,13 +255,15 @@ def _where(message: Mapping[str, Any]) -> list[str]:
     """`<@sender> → <channel>` and the thread.
 
     The sender's handle leads because it is the address to answer, and the
-    server gives it out: a display name further on cannot pass for it. An
-    author who has left has none, and nor has any on an older server.
+    server gives it out. An author who has left has none, and nor has any on
+    an older server. ``?`` then holds the place, so that an arrow in a thread
+    or a display name further on cannot pass for a sender.
     """
-    parts = [f"[bold {ELECTRIC_PURPLE}]{escape(_one_line(message.get('channel')))}[/]"]
     author = message.get("author")
-    if handle := author.get("handle") if isinstance(author, Mapping) else None:
-        parts[0] = f"[bold {NEON_CYAN}]@{escape(_one_line(handle))}[/] [dim]→[/dim] {parts[0]}"
+    handle = author.get("handle") if isinstance(author, Mapping) else None
+    sender = f"[bold {NEON_CYAN}]@{escape(_one_line(handle))}[/]" if handle else "[dim]?[/dim]"
+    channel = f"[bold {ELECTRIC_PURPLE}]{escape(_one_line(message.get('channel')))}[/]"
+    parts = [f"{sender} [dim]→[/dim] {channel}"]
     if thread := message.get("thread"):
         parts.append(f"[{CORAL}]{escape(_one_line(thread))}[/{CORAL}]")
     return parts

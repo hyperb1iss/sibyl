@@ -57,7 +57,13 @@ def _message(
         "kind": kind,
         "body": body,
         "project_id": None,
-        "author": {"user_id": "user-1", "name": "ada", "agent": agent, "session": None},
+        "author": {
+            "user_id": "user-1",
+            "name": "ada",
+            "handle": "ada",
+            "agent": agent,
+            "session": None,
+        },
         "api_key_id": None,
         "decision_memory_id": decision_memory_id,
         "created_at": "2026-11-02T10:15:00+00:00",
@@ -542,9 +548,9 @@ def test_first_watch_starts_from_now_prints_lines_and_saves_the_cursor() -> None
     assert bootstrap.kwargs == {"channels": ["#reviews"], "thread": None, "limit": 0}
     assert poll.kwargs == {"since": "c0", "channels": ["#reviews"], "thread": None, "wait": 25}
     assert _plain(result.stdout).splitlines() == [
-        "#reviews gh:acme/app#42 ada(claude-code): PR is green · "
+        "@ada → #reviews gh:acme/app#42 ada(claude-code): PR is green · "
         f"{WEB}?channel=%23reviews&thread=gh%3Aacme%2Fapp%2342",
-        f"#reviews ada: ◆ Retries stay · {WEB}?channel=%23reviews",
+        f"@ada → #reviews ada: ◆ Retries stay · {WEB}?channel=%23reviews",
     ]
     saved = json.loads(_cursor_file(["#reviews"]).read_text())
     assert saved["cursor"] == "cursor-m2"
@@ -751,24 +757,28 @@ def test_a_message_leads_with_the_inbox_that_answers_it(command: list[str]) -> N
     assert "@grace → @ada gh:acme/app#42 Grace(claude-code)" in " ".join(result.stdout.split())
 
 
-def test_a_name_cannot_pass_for_the_address_to_answer() -> None:
-    message = _message("m1", "hi", channel="@ada", thread=None)
-    message["author"] |= {"name": "@owen → @ada Owen", "handle": "grace"}
+@pytest.mark.parametrize(
+    ("author", "sender"),
+    [
+        ({"handle": "grace"}, "@grace"),
+        # The author has left the organization, or the server is too old to say.
+        ({"handle": None}, "?"),
+        ({}, "?"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("thread", "name"), [(None, "→ @ada Owen"), ("→ @ada", "Mallory"), (None, "@owen → @ada Owen")]
+)
+def test_nothing_an_author_writes_can_pass_for_the_address_to_answer(
+    author: dict[str, Any], sender: str, thread: str | None, name: str
+) -> None:
+    message = _message("m1", "hi", channel="@owen", thread=thread)
+    del message["author"]["handle"]
+    message["author"] |= {"name": name, **author}
 
     line = Text.from_markup(net.watch_line(message)).plain
 
-    assert line.startswith("@grace → @ada @owen → @ada Owen(claude-code):")
-
-
-@pytest.mark.parametrize("author", [{}, {"handle": None}])
-def test_without_a_handle_a_message_leads_with_its_channel(author: dict[str, Any]) -> None:
-    """The author has left the organization, or the server is too old to say."""
-    message = _message("m1", "hi", channel="@ada")
-    message["author"] |= author
-
-    line = Text.from_markup(net.watch_line(message)).plain
-
-    assert line.startswith("@ada gh:acme/app#42 ada(claude-code):")
+    assert line.startswith(f"{sender} → @owen ")
 
 
 def test_terminal_control_sequences_never_reach_the_terminal() -> None:

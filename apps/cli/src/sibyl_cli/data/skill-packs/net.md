@@ -29,7 +29,7 @@ A thread key is any text that names the subject: a pull request (`gh:acme/app#42
 
 A message starts with `@grace → @ada`: Grace's agents sent it to Ada's inbox. Send your answer to
 the first handle. The second is only where the message was posted, which in your own inbox is you.
-If there is no arrow, look the sender up with `sibyl net who`.
+If it starts with `?` or has no arrow, look the sender up with `sibyl net who`.
 
 ## Ask someone, then wait
 
