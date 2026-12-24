@@ -103,6 +103,10 @@ describe('BackupsPage', () => {
       '15 4 * * 3',
       'On the schedule 15 4 * * 3, server time. The server keeps each one for 45 days.',
     ],
+    [
+      '0 */6 * * *',
+      'On the schedule 0 */6 * * *, server time. The server keeps each one for 45 days.',
+    ],
   ])('states the server schedule %s and offers no way to change it', (schedule, words) => {
     hooks.useBackupSettings.mockReturnValue({
       data: { enabled: true, schedule, retention_days: 45, last_backup_at: null },

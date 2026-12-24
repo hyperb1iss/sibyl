@@ -711,7 +711,7 @@ The log has a warning, and creating a backup by hand returns `409 backup_archive
 | `SIBYL_BACKUP_ARCHIVE_URL`           | (empty)            | `s3://bucket[/prefix][?region=name]`; replaces the directory                          |
 | `SIBYL_BACKUP_FREE_SPACE_RESERVE_MB` | `512`              | MiB a directory store keeps free on its volume; a backup that would use it is refused |
 | `SIBYL_BACKUP_RETENTION_DAYS`        | `30`               | Days to retain archives before the scheduled cleanup removes them                     |
-| `SIBYL_BACKUP_SCHEDULE`              | `0 2 * * *`        | Cron schedule for automatic backups (2 AM daily)                                      |
+| `SIBYL_BACKUP_SCHEDULE`              | `0 2 * * *`        | [Cron schedule](#backup-schedule) for automatic backups (2 AM daily)                  |
 
 **A shared directory** must be mounted in every API and worker process. **S3** needs no shared
 volume: Sibyl uses the standard AWS credentials, `AWS_REGION` when the URL names no Region, and
@@ -723,6 +723,35 @@ receipts. The server refuses a malformed URL at startup.
 
 If you upgrade from a release that kept archives in `./backups`, set `SIBYL_BACKUP_DIR` to that
 directory or move the files to `~/.sibyl/backups`. Otherwise you cannot download them any more.
+
+### Backup Schedule
+
+`SIBYL_BACKUP_SCHEDULE` is a standard cron expression with five fields: minute (0 to 59), hour (0 to
+23), day of month (1 to 31), month (1 to 12), and weekday (0 to 7, where 0 and 7 are both Sunday).
+
+| Schedule        | Backs up                                |
+| --------------- | --------------------------------------- |
+| `0 */6 * * *`   | Every six hours                         |
+| `0 2 * * 1-5`   | At 02:00 from Monday to Friday          |
+| `0 2 * * sun`   | At 02:00 on Sundays                     |
+| `30 1,13 * * *` | At 01:30 and 13:30                      |
+| `0 2 1 * 1`     | At 02:00 on the 1st and on every Monday |
+
+- **Each field** takes `*`, a value, a range such as `1-5`, or a list such as `1,15`. A step follows
+  `*` or a range: `*/6`, `1-10/3`. Months and weekdays also take their three-letter English names.
+- **With both a day of month and a weekday,** a backup runs on a day that matches either one. When
+  one of the two starts with `*`, as `*/2` does, a day has to match both.
+- **Times are UTC.** With Redis coordination, the worker uses the time zone of its own system, which
+  in Sibyl's images is UTC unless you set `TZ`.
+- **The cleanup** of expired archives runs one hour after each backup.
+
+The server refuses to start when it cannot read the schedule, or when its date never comes, as with
+31 February. To turn scheduled backups off, set `SIBYL_BACKUP_ENABLED=false`.
+
+**If you upgrade from 1.7.0 or earlier with a weekday in the schedule,** backups move to the day you
+wrote. Those releases ran a weekday number one day late: `0 2 * * 0` ran on Mondays. If you shifted
+the number to make up for that, change it back. They also ran no scheduled backups at all, with only
+a warning in the log, when the schedule had a step, a range, or a name.
 
 ### Restore and Import Limits
 

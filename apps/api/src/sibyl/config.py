@@ -14,6 +14,7 @@ import structlog
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from sibyl.cron_schedule import parse_cron
 from sibyl_core.backends.s3_archive_store import parse_s3_archive_url
 from sibyl_core.backends.s3_receipt_store import parse_s3_receipt_url
 from sibyl_core.backends.surreal.url_schemes import (
@@ -1023,6 +1024,16 @@ class Settings(BaseSettings):
         default=True,
         description="Enable scheduled automatic backups",
     )
+
+    @field_validator("backup_schedule")
+    @classmethod
+    def check_backup_schedule(cls, value: str) -> str:
+        """Refuse a schedule no backup would run on, before the server starts."""
+        try:
+            parse_cron(value)
+        except ValueError as exc:
+            raise ValueError(f"SIBYL_BACKUP_SCHEDULE {value!r}: {exc}") from exc
+        return value
 
     @property
     def redis_password_value(self) -> str:
