@@ -228,6 +228,30 @@ def test_cleanup_runs_two_docker_commands_and_forces_neither() -> None:
     assert names[-2:] == [healthy["name"], block["name"]]
 
 
+@pytest.mark.parametrize(
+    ("running", "restarts"),
+    [
+        (f"{API}:1.8.0", False),
+        # The run that wrote the files for 1.8.0 died before the restart.
+        (f"{API}:1.7.0", True),
+        # There is no backend container, on a new server or after a failed start.
+        ("", True),
+    ],
+)
+def test_rerun_finishes_an_interrupted_upgrade(running: str, *, restarts: bool) -> None:
+    names = [task["name"] for task in _tasks()]
+    queue = _task("Queue the restart when the backend is not on this version")
+    due = _role_environment().compile_expression(queue["when"])(
+        sibyl_previous_image={"stdout": running}, sibyl_version="1.8.0"
+    )
+
+    assert due is restarts
+    assert queue["changed_when"] is True
+    # The dead run may also have written the unit without loading it.
+    assert queue["notify"] == ["Daemon reload", "Restart sibyl"]
+    assert names[names.index(queue["name"]) + 1].startswith("Flush handlers")
+
+
 def _wait_accepts(**changes: str) -> bool:
     """Whether the health wait passes, given what Docker reports where it is not healthy."""
     wait = _task(HEALTH_WAIT)

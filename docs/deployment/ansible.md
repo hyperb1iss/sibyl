@@ -118,7 +118,8 @@ network.
   it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
   again. [Back up](../admin/backup-restore.md) first. The run fails if the API, the web app, and
   Caddy are not all healthy within about five minutes of the start. Once they are, the role removes
-  the API and web images of every version except the new one and the one before it.
+  the API and web images of every version except the new one and the one before it. If an upgrade is
+  interrupted, run the playbook again to finish it.
 - **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
   conversion. Until then the new release refuses to start the database. Either follow the
   [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both

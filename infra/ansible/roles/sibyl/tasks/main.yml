@@ -329,6 +329,17 @@
     - Daemon reload
     - Restart sibyl
 
+# A run that died after it wrote the new files, but before the restart, leaves
+# nothing for the next run to change. Compare what runs with what should.
+- name: Queue the restart when the backend is not on this version
+  ansible.builtin.debug:
+    msg: Restarting the stack onto {{ sibyl_version }}.
+  changed_when: true
+  when: sibyl_previous_image.stdout != 'ghcr.io/hyperb1iss/sibyl-api:' ~ sibyl_version
+  notify:
+    - Daemon reload
+    - Restart sibyl
+
 - name: Flush handlers so the unit is registered before starting
   ansible.builtin.meta: flush_handlers
 
