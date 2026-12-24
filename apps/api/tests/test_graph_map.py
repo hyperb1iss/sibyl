@@ -31,6 +31,7 @@ from sibyl.auth.dependencies import (
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import graph_community_snapshot as snapshots
+from sibyl_core.services.graph_cache_invalidation import invalidate_graph_caches
 from sibyl_core.services.graph_proof import GraphDigests, ProvenGraph
 
 ORG_ID = UUID("00000000-0000-0000-0000-000000000222")
@@ -111,13 +112,14 @@ class World:
 
     def changed(self) -> None:
         self.version += 1
+        invalidate_graph_caches(str(ORG_ID), announce=False)
 
-    async def graph(self, _client: Any, organization_id: str) -> ProvenGraph:
+    async def refresh(self, _client: Any, held: ProvenGraph) -> ProvenGraph:
         if self._drawn is None or self._drawn[0] != self.version:
             self._drawn = (
                 self.version,
                 ProvenGraph(
-                    organization_id,
+                    held.organization_id,
                     digests=GraphDigests(
                         entities={row.id: row.model_dump_json() for row in self.items},
                         relationships={row.id: row.model_dump_json() for row in self.links},
@@ -157,7 +159,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     monkeypatch.setattr(graph_routes, "get_entity_graph_runtime", runtime)
     monkeypatch.setattr(graph_routes, "list_accessible_project_graph_ids", projects)
     monkeypatch.setattr(graph_routes.organization_runtime, "list_org_members", members)
-    monkeypatch.setattr(snapshots, "_get_proven_graph", world.graph)
+    monkeypatch.setattr(snapshots, "refresh_proven_graph", world.refresh)
+    snapshots.GRAPH_PROOF_CACHE.clear()
     snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE.clear()
     app = FastAPI()
     app.include_router(graph_routes.router)
