@@ -127,6 +127,43 @@ def test_other_peoples_private_rows_never_leave_the_source(share_private: bool) 
     assert private_owners(rows, project=PROJECT) == {ALICE, BOB}
 
 
+def test_a_row_with_an_end_date_stays_behind() -> None:
+    plan = build_plan(
+        [_entity("notice", "note", expires_at="2026-12-24T00:00:00.000000Z")], [], project=PROJECT
+    )
+
+    assert plan.entities == []
+    assert plan.expiring == 1
+
+
+def test_a_rerun_names_the_withheld_rows_an_earlier_run_already_moved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sibyl_cli import migrate
+
+    warnings: list[str] = []
+    monkeypatch.setattr(migrate, "warn", warnings.append)
+    monkeypatch.setattr(migrate, "info", lambda _: None)
+    plan = build_plan(
+        [
+            _entity("bobs", "decision", scope="private", owner=BOB),
+            _entity("bobs_new", "decision", scope="private", owner=BOB),
+            _entity("teams", "decision", scope="team"),
+            _entity("mine", "decision"),
+        ],
+        [],
+        project=PROJECT,
+        source_user=ALICE,
+    )
+
+    migrate._report_graph_plan(plan, done={"bobs", "teams", "mine"}, share_private=False)
+
+    assert [line for line in warnings if "--undo" in line] == [
+        "  2 of the rows that stay here are already on the team server from an earlier run; "
+        "hide them there, or run --undo: bobs, teams"
+    ]
+
+
 def test_private_rows_stay_behind_when_no_source_user_is_known() -> None:
     plan = build_plan(
         [_entity("d1", "decision", scope="private")], [], project=PROJECT, share_private=True
@@ -401,7 +438,6 @@ def test_rows_scoped_to_an_audience_the_target_lacks_stay_behind() -> None:
     )
 
     assert {node.source.uuid: node.scope for node in plan.entities} == {
-        "team_secret": "private",
         "project_note": "project",
         "unscoped_task": None,
         "own_note": "private",
@@ -411,7 +447,8 @@ def test_rows_scoped_to_an_audience_the_target_lacks_stay_behind() -> None:
         "organization": 1,
         "public": 1,
         "shared": 1,
-        "team": 1,
+        # A credential flag does not turn a team's row into the migrator's own.
+        "team": 2,
     }
     assert _node(plan, "project_note").declares == []
     assert plan.limited(1).left_behind == plan.left_behind

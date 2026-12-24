@@ -35,10 +35,11 @@ of recall stay behind, and so does anything scoped to a team or an agent, becaus
 on your server. The dry run counts them.
 
 A memory saved with `--expires` ends on the team server at the same time. One that has already ended
-stays behind.
+stays behind, and so does an item other than a memory that has an end date.
 
 **Your private records stay private** on the team server. `--share-private` shows them to everyone
-in the project. Records flagged as holding a credential always arrive private.
+in the project. Records flagged as holding a credential always arrive private, and those of a team
+or an agent stay behind like the rest.
 
 A moved item can get a new ID, and its creation time is the time of the migration. The original ID
 and times are kept in its metadata.
@@ -72,6 +73,10 @@ or without `--share-private`, and the dry run counts them. Each person can move 
 To tell whose records are private to you, the command looks for the email you use on the team
 server. When no user on your server has it, and there is more than one, the command stops before it
 writes anything. Pass `--source-user` with your email or user ID on your own server.
+
+Releases up to 1.7.0 did move other people's private records. If you migrated a shared server with
+one of them, run the same command with `--dry-run` again: it names the ones that reached the team
+server.
 
 If a teammate already has an epic or milestone with the same name, your tasks join it. Your
 migration updates your own memories that have the same title there, and never replaces a teammate's.

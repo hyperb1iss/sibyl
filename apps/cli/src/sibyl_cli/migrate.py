@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -765,13 +766,16 @@ def _advance_epoch(route: dict[str, str]) -> None:
     _save_migration_ledger(_epoch_path(route), {"route": route, "epoch": _load_epoch(route) + 1})
 
 
-def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_private: bool) -> None:
+def _report_graph_plan(
+    plan: migrate_graph.GraphPlan, *, done: Collection[str], share_private: bool
+) -> None:
     by_type: dict[str, int] = {}
     by_scope: dict[str, int] = {}
     for node in plan.entities:
         by_type[node.source.entity_type] = by_type.get(node.source.entity_type, 0) + 1
         scope = node.scope or "unscoped"
         by_scope[scope] = by_scope.get(scope, 0) + 1
+    resumed = sum(node.source.uuid in done for node in plan.entities)
     info(
         f"Graph: {len(plan.entities)} entities in {len(plan.layers)} ordered layers "
         f"({resumed} already in the ledger)"
@@ -808,6 +812,16 @@ def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_pri
             f"  {plan.others_private} private row(s) stay here: they belong to somebody else, "
             "or name no owner"
         )
+    if plan.expiring:
+        warn(
+            f"  {plan.expiring} row(s) with an end date stay here: the team server would keep "
+            "them for good. Memories do move with their end date"
+        )
+    if landed := sorted(plan.withheld.intersection(done)):
+        warn(
+            f"  {len(landed)} of the rows that stay here are already on the team server from an "
+            "earlier run; hide them there, or run --undo: " + escape(", ".join(landed[:10]))
+        )
     for line in plan.dropped_edges[:10]:
         warn(f"  dropped link {escape(line)}")
 
@@ -837,7 +851,7 @@ async def _migrate_graph(
         source_user=source_user,
     ).limited(limit, done=set(ids))
     planned = {node.source.uuid for node in plan.entities}
-    _report_graph_plan(plan, resumed=len(planned & set(ids)), share_private=share_private)
+    _report_graph_plan(plan, done=set(ids), share_private=share_private)
     if dry_run:
         success(f"Would create {len(planned - set(ids))} graph entities")
         return []

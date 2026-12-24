@@ -164,6 +164,11 @@ class GraphPlan:
     left_behind: dict[str, int] = field(default_factory=dict)
     # Private rows left on the source because they are not the source user's.
     others_private: int = 0
+    # Rows left on the source because they have an end date, which only a memory
+    # can carry to the target.
+    expiring: int = 0
+    # Every row counted in the three above, by id.
+    withheld: set[str] = field(default_factory=set)
 
     @property
     def layers(self) -> list[list[PlannedEntity]]:
@@ -193,6 +198,8 @@ class GraphPlan:
             kept_private=self.kept_private,
             left_behind=self.left_behind,
             others_private=self.others_private,
+            expiring=self.expiring,
+            withheld=self.withheld,
         )
 
 
@@ -332,6 +339,8 @@ def build_plan(
     skipped: dict[str, int] = defaultdict(int)
     left_behind: dict[str, int] = defaultdict(int)
     others_private = 0
+    expiring = 0
+    withheld: set[str] = set()
     selected: dict[str, SourceEntity] = {}
     scopes: dict[str, str | None] = {}
     for entity in entities:
@@ -339,17 +348,25 @@ def build_plan(
         if reason:
             skipped[reason] += 1
             continue
-        if entity.memory_scope == "private" and (
-            source_user is None or entity.owner != source_user
+        # The source's own scope decides who may take the row along. A sensitive
+        # one lands as private, which must not hide that it was a team's.
+        source_scope = entity.memory_scope
+        if source_scope is not None and (
+            not isinstance(source_scope, str) or source_scope not in TARGET_SCOPES
         ):
-            others_private += 1
+            left_behind[str(source_scope)] += 1
+            withheld.add(entity.uuid)
             continue
-        scope = _target_scope(entity, share_private=share_private)
-        if scope is not None and (not isinstance(scope, str) or scope not in TARGET_SCOPES):
-            left_behind[str(scope)] += 1
+        if source_scope == "private" and (source_user is None or entity.owner != source_user):
+            others_private += 1
+            withheld.add(entity.uuid)
+            continue
+        if entity.attributes.get("expires_at"):
+            expiring += 1
+            withheld.add(entity.uuid)
             continue
         selected[entity.uuid] = entity
-        scopes[entity.uuid] = scope
+        scopes[entity.uuid] = _target_scope(entity, share_private=share_private)
 
     names = _unique_names(selected.values())
     planned = {
@@ -441,6 +458,8 @@ def build_plan(
         ),
         left_behind=dict(left_behind),
         others_private=others_private,
+        expiring=expiring,
+        withheld=withheld,
     )
 
 
