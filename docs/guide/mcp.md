@@ -156,7 +156,7 @@ When something took effort to find out, save it with `remember`.
 | [`search`](../api/mcp-search.md)              | Finds memories and imported documents by meaning                    | Required, or `all_projects`      |
 | [`remember`](../api/mcp-remember.md)          | Saves one memory                                                    | Required                         |
 | [`reflect`](../api/mcp-reflect.md)            | Finds what is worth keeping in raw notes                            | Required to save, with `persist` |
-| [`add`](../api/mcp-add.md)                    | Creates a task, an epic or another kind of entry                    | Required                         |
+| [`add`](../api/mcp-add.md)                    | Creates a task, an epic or another kind of entry                    | Required, except to create one   |
 | [`manage`](../api/mcp-manage.md)              | Starts, blocks and completes tasks, corrects memories, crawls sites | Not needed; names an entry by ID |
 | [`explore`](../api/mcp-explore.md)            | Lists entries, or follows the links between them                    | Optional                         |
 | [`expand_neighbors`](../api/mcp-traverse.md)  | Fetches what is linked to entries you already have                  | Optional                         |
@@ -166,10 +166,9 @@ When something took effort to find out, save it with `remember`.
 | [`synthesis_verify`](../api/mcp-synthesis.md) | The same as the outline, with a check for missing sources           | Optional                         |
 | [`logs`](../api/mcp-logs.md)                  | Shows recent server logs, to server administrators only             | Not needed                       |
 
-A project is named by its ID, which `explore(mode="list", types=["project"])` lists. Create the
-first project with `sibyl project create` or in the web app, because `add` itself needs one. What an
-agent saves over MCP is private to you, unless the
-[project shares new memories](./sharing-memory.md).
+A project is named by its ID, which `explore(mode="list", types=["project"])` lists. To create one,
+ask the agent, or use `sibyl project create` or the web app. What an agent saves over MCP is private
+to you, unless the [project shares new memories](./sharing-memory.md).
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the size of the
 graph.

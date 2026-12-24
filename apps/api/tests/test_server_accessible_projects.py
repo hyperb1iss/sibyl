@@ -944,13 +944,18 @@ async def test_add_mcp_entity_checks_the_epic_a_task_names(
 
 
 @pytest.mark.asyncio
-async def test_add_mcp_entity_creates_project_record_for_projects() -> None:
+@pytest.mark.parametrize("accessible", [None, set(), {"project-a"}])
+async def test_add_mcp_entity_creates_project_record_for_projects(
+    accessible: set[str] | None,
+) -> None:
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     add = AsyncMock(return_value={"success": True, "id": "project_123"})
 
     with (
         patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
-        patch("sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=None)),
+        patch(
+            "sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=accessible)
+        ),
         patch("sibyl_core.tools.core.add", add),
         patch("sibyl.mcp_tools.memory.create_project_record", AsyncMock()) as create_project,
     ):
@@ -985,8 +990,18 @@ async def test_add_mcp_entity_creates_project_record_for_projects() -> None:
 
 
 @pytest.mark.asyncio
-async def test_add_mcp_entity_requires_project_for_restricted_credentials() -> None:
-    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+@pytest.mark.parametrize(
+    ("entity_type", "key_projects"), [("decision", None), ("project", ["project-a"])]
+)
+async def test_add_mcp_entity_requires_project_for_restricted_credentials(
+    entity_type: str, key_projects: list[str] | None
+) -> None:
+    ctx = McpContext(
+        org_id=str(uuid4()),
+        user_id=str(uuid4()),
+        scopes=["mcp"],
+        api_key_project_ids=key_projects,
+    )
     add = AsyncMock()
 
     with (
@@ -1000,7 +1015,7 @@ async def test_add_mcp_entity_requires_project_for_restricted_credentials() -> N
         await _add_mcp_entity(
             title="Unscoped add",
             content="Restricted credentials should not create org-wide graph memory.",
-            entity_type="decision",
+            entity_type=entity_type,
             category=None,
             languages=None,
             tags=None,

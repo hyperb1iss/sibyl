@@ -488,7 +488,11 @@ async def _add_mcp_entity(
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,
-        require_project_when_restricted=True,
+        # A new project belongs to no other one. A key that is bound to
+        # projects may still not reach outside them.
+        require_project_when_restricted=(
+            normalized_entity_type != "project" or ctx.api_key_project_ids is not None
+        ),
     )
     if normalized_entity_type in _UNSCOPED_ENTITY_TYPES:
         # Work items carry no scope; the project is their audience, so the
@@ -638,7 +642,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
                 "requires:<id>", "supports:<id>", "decides:<id>". The memory
                 being written is always the subject.
             metadata: Additional structured metadata (stored as JSON)
-            project: Project ID (REQUIRED for tasks). Use explore(types=["project"]) to find projects.
+            project: Project ID, required for everything except a new project.
+                Use explore(types=["project"]) to find projects.
             priority: Task priority - critical, high, medium (default), low, someday
             assignees: List of assignee names for tasks
             due_date: Due date for tasks (ISO format: 2024-03-15)

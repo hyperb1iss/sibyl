@@ -18,8 +18,8 @@ be corrected and audited.
 }
 ```
 
-`metadata.epic_id` puts a task in an epic of its project. Leave it out for a task on its own. Every call needs a
-`project`, even one that creates another project. Find the ID with
+`metadata.epic_id` puts a task in an epic of its project. Leave it out for a task on its own. Every
+call needs a `project`, except one that creates a project. Find the ID with
 `explore(mode="list", types=["project"])`. Viewers cannot add anything.
 
 ## Arguments
@@ -28,7 +28,7 @@ be corrected and audited.
 interface AddInput {
   title: string; // Up to 200 characters
   content: string; // Up to 50,000 characters
-  project: string; // Project ID. The schema marks it optional, but calls without it are refused
+  project?: string; // Project ID. Calls without it are refused, unless entity_type is "project"
 
   // For any entity
   entity_type?: string; // Default "episode"
@@ -144,9 +144,9 @@ A project is stored before the call returns. To wait for any other entity, use R
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                              |
-| -------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential        |
-| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                          |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                              |
-| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project |
+| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                                        |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. An API key limited to projects needs one even to create a project |
+| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                                                    |
+| `organization_write_forbidden`                                 | You are a viewer in this organization                                                        |
+| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |
