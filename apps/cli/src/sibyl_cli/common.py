@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich import box
@@ -220,6 +220,13 @@ def pagination_hint(
 def styled_header(text: str) -> Text:
     """Create a styled header with SilkCircuit colors."""
     return Text(text, style=f"bold {NEON_CYAN}")
+
+
+# For the commands whose only output is JSON. Without it, the flag every other
+# command takes would fail them.
+AlwaysJsonOption = Annotated[
+    bool, typer.Option("--json", "-j", help="Print JSON, which this command always does")
+]
 
 
 def success(message: str) -> None:
