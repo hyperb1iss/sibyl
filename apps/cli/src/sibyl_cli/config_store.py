@@ -708,7 +708,7 @@ def _gitdir_from_file(git_file: Path) -> Path | None:
     ``--relative-paths``; resolving them against the process cwd misreads both.
     """
     try:
-        content = git_file.read_text().strip()
+        content = os.fsdecode(git_file.read_bytes()).strip()
     except OSError:
         return None
     if not content.startswith("gitdir:"):
@@ -729,7 +729,7 @@ def _linked_worktree_main_repo(gitdir: Path) -> Path | None:
     commondir_file = gitdir / "commondir"
     if commondir_file.is_file():
         try:
-            common_dir = (gitdir / commondir_file.read_text().strip()).resolve()
+            common_dir = (gitdir / os.fsdecode(commondir_file.read_bytes()).strip()).resolve()
         except OSError:
             return None
     # A main checkout moved without `git worktree repair` leaves worktrees

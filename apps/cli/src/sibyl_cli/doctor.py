@@ -401,7 +401,7 @@ def _load_claude_settings() -> dict | None:
         return None
     try:
         settings = _json.loads(CLAUDE_SETTINGS_PATH.read_text(encoding="utf-8"))
-    except (OSError, _json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise _UnreadableSettings from exc
     if not isinstance(settings, dict):
         raise _UnreadableSettings

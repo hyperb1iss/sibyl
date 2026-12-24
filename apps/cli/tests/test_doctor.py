@@ -292,6 +292,21 @@ def test_hook_registration_refuses_to_rewrite_misshapen_settings(
     assert list(tmp_path.glob("settings.json.*.bak")) == []
 
 
+def test_hook_registration_leaves_settings_that_are_not_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sibyl_cli import setup as setup_module
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_bytes(b'{"model": "caf\xe9"}')
+    monkeypatch.setattr(setup_module, "CLAUDE_SETTINGS_FILE", settings_file)
+    monkeypatch.setattr(doctor_module, "CLAUDE_SETTINGS_PATH", settings_file)
+
+    assert setup_module.configure_claude_hooks() is False
+    assert settings_file.read_bytes() == b'{"model": "caf\xe9"}'
+    assert doctor_module._check_session_hook().status == "fail"
+
+
 def test_check_session_hook_warns_when_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
