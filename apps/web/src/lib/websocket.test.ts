@@ -123,7 +123,7 @@ describe('websocket event contract', () => {
     expect(refused).toHaveBeenCalledOnce();
   });
 
-  it('gives up on a server that opens every socket only to refuse it', () => {
+  it('asks a server that opens every socket only to refuse it less and less often', () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', MockWebSocket);
     const refuse = (socket: MockWebSocket) => {
@@ -133,13 +133,15 @@ describe('websocket event contract', () => {
     };
     wsClient.connect();
 
-    for (let minute = 0; minute < 60; minute++) {
+    for (let second = 0; second < 3600; second++) {
       const latest = MockWebSocket.instances.at(-1);
       if (latest?.readyState === MockWebSocket.OPEN) refuse(latest);
-      vi.advanceTimersByTime(60_000);
+      vi.advanceTimersByTime(1000);
     }
 
-    expect(MockWebSocket.instances).toHaveLength(11);
+    // Once a second at first, then twice a minute for as long as the page is open.
+    expect(MockWebSocket.instances.length).toBeGreaterThan(50);
+    expect(MockWebSocket.instances.length).toBeLessThan(130);
     vi.useRealTimers();
   });
 

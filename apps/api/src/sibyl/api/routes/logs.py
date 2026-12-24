@@ -6,6 +6,7 @@ Requires global admin access.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from typing import Annotated
 from uuid import UUID
 
@@ -82,12 +83,16 @@ async def _validate_owner_websocket(websocket: WebSocket, *, opening: bool = Tru
         user_id = UUID(str(claims.get("sub", "")))
     except ValueError:
         return False
-    try:
-        user = await get_user_by_id(user_id)
-    except TimeoutError:
-        return False
-
+    user = await get_user_by_id(user_id)
     return bool(user and user.is_admin)
+
+
+async def _refusal(allowed: Awaitable[bool]) -> int | None:
+    """The code to close a log stream with, or None when it may go on."""
+    try:
+        return None if await allowed else status.WS_1008_POLICY_VIOLATION
+    except TimeoutError:
+        return status.WS_1013_TRY_AGAIN_LATER
 
 
 @router.websocket("/stream")
@@ -99,8 +104,8 @@ async def stream_logs(websocket: WebSocket) -> None:
     Messages are JSON objects with: timestamp, service, level, event, context.
     The stream ends with code 1008 once the session, or the right to read logs, does.
     """
-    if not await _validate_owner_websocket(websocket):
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
+    if refusal := await _refusal(_validate_owner_websocket(websocket)):
+        raise WebSocketException(code=refusal)
 
     await websocket.accept()
     log.info("log_stream_connected", client=str(websocket.client))
@@ -112,8 +117,8 @@ async def stream_logs(websocket: WebSocket) -> None:
     try:
         while True:
             entry = await queue.get()
-            if not await access.holds():
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            if refusal := await _refusal(access.holds()):
+                await websocket.close(code=refusal)
                 break
             try:
                 await websocket.send_json(entry.to_dict())

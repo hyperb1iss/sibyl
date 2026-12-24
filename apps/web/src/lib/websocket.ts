@@ -199,7 +199,6 @@ class WebSocketClient {
   // Store handlers with loose typing internally; type safety enforced by on() signature
   private handlers: Map<WebSocketEventType, Set<EventHandler<WebSocketEventType>>> = new Map();
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 10;
   private reconnectDelay = 1000;
   private _status: ConnectionStatus = 'disconnected';
   private statusDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -286,7 +285,8 @@ class WebSocketClient {
 
     this.ws.onmessage = event => {
       // Only a message shows that the server took this socket: it opens one it
-      // refuses too, and closes it again. Counting that would retry forever.
+      // refuses too, and closes it again. Counting that would keep asking every
+      // second instead of backing off.
       this.reconnectAttempts = 0;
       try {
         const message = JSON.parse(event.data) as {
@@ -354,11 +354,6 @@ class WebSocketClient {
   }
 
   private attemptReconnect(): void {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      // Not an error - just stop trying. UI shows offline state.
-      return;
-    }
-
     this.reconnectAttempts++;
     const delay = Math.min(this.reconnectDelay * 2 ** (this.reconnectAttempts - 1), 30000);
     this.setStatus('reconnecting');

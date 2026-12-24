@@ -498,7 +498,7 @@ async def _extract_org_from_token(websocket: WebSocket, *, opening: bool = True)
 
     try:
         context = await resolve_auth_context(claims=claims)
-    except (InvalidAuthClaimsError, UserNotFoundError, TimeoutError):
+    except (InvalidAuthClaimsError, UserNotFoundError):
         return None
     return str(org_id) if context.org_role is not None else None
 
@@ -520,10 +520,14 @@ async def websocket_handler(websocket: WebSocket) -> None:
         - Personal responses to client messages
     """
     manager = get_manager()
-    org_id = await _extract_org_from_token(websocket)
+    refusal = 1008
+    try:
+        org_id = await _extract_org_from_token(websocket)
+    except TimeoutError:
+        org_id, refusal = None, 1013  # Nobody was refused: try again later
     if not config_module.settings.disable_auth and not org_id:
         await websocket.accept()
-        await websocket.close(code=1008)
+        await websocket.close(code=refusal)
         return
 
     async def _still_allowed() -> bool:

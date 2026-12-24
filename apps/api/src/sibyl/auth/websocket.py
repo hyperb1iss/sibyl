@@ -12,8 +12,8 @@ from sibyl.auth.jwt import JwtError, verify_access_token
 from sibyl.auth.session_cache import access_session_cache
 from sibyl.persistence.auth_runtime import validate_access_session
 
-# How long an answer holds when nothing announced a change. It bounds what the
-# session cache never hears of, such as a session that simply runs out.
+# How long an answer holds when nothing announced a change, such as a session
+# that ran out or an administrator who no longer is one.
 RECHECK_SECONDS = 300.0
 
 
@@ -25,6 +25,8 @@ async def resolve_active_websocket_claims(
     A connection outlives the access token it opened with, because a client
     renews that token without reconnecting. With ``opening=False`` the token's
     age is therefore overlooked, and only its session has to be active.
+
+    Raises TimeoutError when the auth store doesn't answer: nobody was refused.
     """
     token = select_access_token(
         authorization=websocket.headers.get("authorization"),
@@ -38,13 +40,7 @@ async def resolve_active_websocket_claims(
     except JwtError:
         return None
 
-    try:
-        if not await validate_access_session(token):
-            return None
-    except TimeoutError:
-        return None
-
-    return dict(claims)
+    return dict(claims) if await validate_access_session(token) else None
 
 
 class LiveAccess:

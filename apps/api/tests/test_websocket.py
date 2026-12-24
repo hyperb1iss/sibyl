@@ -593,7 +593,7 @@ class TestExtractOrgFromToken:
         validate_access_session.assert_awaited_once_with(token)
 
     @pytest.mark.asyncio
-    async def test_auth_store_timeout_returns_none(self, monkeypatch) -> None:
+    async def test_auth_store_timeout_is_not_a_refusal(self, monkeypatch) -> None:
         monkeypatch.setenv("SIBYL_JWT_SECRET", "test-jwt-secret-key-for-api-tests")
         monkeypatch.setenv("SIBYL_JWT_ALGORITHM", "HS256")
         validate_access_session = AsyncMock(side_effect=TimeoutError)
@@ -611,6 +611,6 @@ class TestExtractOrgFromToken:
         ws.cookies = {"sibyl_access_token": token}
         ws.headers = {}
 
-        result = await _extract_org_from_token(ws)
-        assert result is None
+        with pytest.raises(TimeoutError):
+            await _extract_org_from_token(ws)
         validate_access_session.assert_awaited_once_with(token)

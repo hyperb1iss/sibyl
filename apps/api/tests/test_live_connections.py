@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -28,6 +28,7 @@ from sibyl.persistence.surreal.auth_runtime import _common as auth_common
 from sibyl.persistence.surreal.auth_runtime.sessions import (
     revoke_access_session,
     revoke_all_user_sessions,
+    validate_access_session,
 )
 from sibyl.persistence.surreal.auth_runtime.users import update_auth_user
 from sibyl_core.backends.surreal import SurrealAuthClient
@@ -225,8 +226,10 @@ async def test_deleting_an_account_closes_its_connections(
 
 @pytest.mark.asyncio
 async def test_a_removed_member_hears_nothing_more_and_cannot_come_back(
-    auth: SurrealAuthClient, app: FastAPI
+    auth: SurrealAuthClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    tell_other_servers = AsyncMock()
+    monkeypatch.setattr(organization_runtime, "announce_sessions_invalidated", tell_other_servers)
     ada, grace, again = (
         Socket("/ws", _token(user, session))
         for user, session in ((ADA, LAPTOP), (GRACE, GRACES), (GRACE, GRACES))
@@ -238,6 +241,7 @@ async def test_a_removed_member_hears_nothing_more_and_cannot_come_back(
         await organization_runtime.remove_org_member(
             slug="acme", actor_id=ADA, target_user_id=GRACE, request=_request(LAPTOP)
         )
+        tell_other_servers.assert_awaited_once_with(user_ids=[GRACE])
         await _announce("entity_updated")
 
         await ada.until(lambda s: s.heard("entity_updated"))
@@ -250,24 +254,88 @@ async def test_a_removed_member_hears_nothing_more_and_cannot_come_back(
         assert again.closed == 1008
 
 
+async def _renewable_until(auth: SurrealAuthClient, session: UUID, end: timedelta) -> None:
+    """The last access token has aged out; the session itself goes on until ``end`` from now."""
+    await auth.execute_query(
+        "UPDATE user_sessions SET expires_at = $aged, refresh_token_expires_at = $end "
+        "WHERE uuid = $uuid;",
+        aged=utcnow() - timedelta(minutes=1),
+        end=utcnow() + end,
+        uuid=str(session),
+    )
+
+
 @pytest.mark.asyncio
-async def test_a_connection_outlives_the_access_token_it_opened_with(
+async def test_a_session_outlives_the_access_token_its_connection_opened_with(
     auth: SurrealAuthClient, app: FastAPI
 ) -> None:
     ada = Socket("/ws", _token(ADA, LAPTOP, expires_in=timedelta(seconds=1)))
     async with ada.open(app):
         await asyncio.sleep(1.1)
-        # Somebody else's sign-out makes every connection ask again.
-        access_session_cache.invalidate(GRACES)
+        await _renewable_until(auth, LAPTOP, timedelta(days=30))
+        # What a lost and regained Redis connection does: every answer is forgotten.
+        access_session_cache.clear()
         await _announce("entity_updated")
 
         await ada.until(lambda s: s.heard("entity_updated"))
         assert ada.closed is None
+        # The renewed token has to work, so asking may not have ended the session.
+        assert await validate_access_session(_token(ADA, LAPTOP))
 
-    late = Socket("/ws", ada.token)
+        late = Socket("/ws", ada.token)
+        async with late.open(app):
+            await late.until(lambda s: s.closed is not None)
+            assert late.closed == 1008
+
+        await _renewable_until(auth, LAPTOP, timedelta(seconds=-1))
+        access_session_cache.clear()
+        await _announce("entity_deleted")
+        await ada.until(lambda s: s.closed is not None)
+        assert ada.closed == 1008
+        assert not ada.heard("entity_deleted")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "dropped", "asks"),
+    [
+        ("/ws", 1011, (socket_auth, "validate_access_session")),
+        ("/ws", 1011, (sockets, "resolve_auth_context")),
+        ("/logs/stream", 1013, (socket_auth, "validate_access_session")),
+        ("/logs/stream", 1013, (log_routes, "get_user_by_id")),
+    ],
+)
+async def test_a_store_that_does_not_answer_refuses_nobody(
+    auth: SurrealAuthClient,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    dropped: int,
+    asks: tuple[object, str],
+) -> None:
+    """1008 tells a client that its access has ended, so an outage needs another code."""
+    buffer = LogBuffer()
+    monkeypatch.setattr(LogBuffer, "get", lambda *_: buffer)
+    ada, late = Socket(path, _token(ADA, LAPTOP)), Socket(path, _token(ADA, LAPTOP))
+    async with ada.open(app):
+        await asyncio.sleep(0)
+        monkeypatch.setattr(*asks, AsyncMock(side_effect=TimeoutError))
+        await _announce("entity_updated")
+        _write(buffer, "a line")
+
+        await ada.until(lambda s: s.closed is not None)
+        assert ada.closed == dropped
+        assert ada.received == []
+
     async with late.open(app):
         await late.until(lambda s: s.closed is not None)
-        assert late.closed == 1008
+        assert late.closed == 1013
+
+
+def _write(buffer: LogBuffer, line: str) -> None:
+    entry = MagicMock()
+    entry.to_dict.return_value = {"event": line}
+    buffer.append(entry)
 
 
 @pytest.mark.asyncio
@@ -277,19 +345,14 @@ async def test_the_log_stream_ends_with_the_administrators_session(
     buffer = LogBuffer()
     monkeypatch.setattr(LogBuffer, "get", lambda *_: buffer)
 
-    def write(line: str) -> None:
-        entry = MagicMock()
-        entry.to_dict.return_value = {"event": line}
-        buffer.append(entry)
-
     phone = Socket("/logs/stream", _token(ADA, PHONE))
     async with phone.open(app):
         await asyncio.sleep(0)
-        write("before")
+        _write(buffer, "before")
         await phone.until(lambda s: s.heard("before"))
 
         await _sign_out()
-        write("after")
+        _write(buffer, "after")
 
         await phone.until(lambda s: s.closed is not None)
         assert phone.closed == 1008
