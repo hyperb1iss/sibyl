@@ -938,7 +938,7 @@ async def update_entity(
                 entity_type=updated.entity_type,
                 name=updated.name,
                 description=updated.description or "",
-                content=updated.content or "",
+                content=(updated.content or "")[:50000],
                 category=getattr(updated, "category", None) or updated.metadata.get("category"),
                 languages=getattr(updated, "languages", None)
                 or updated.metadata.get("languages", [])

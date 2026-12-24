@@ -243,7 +243,7 @@ Changes the fields you send and leaves the rest. The response is the updated ent
 
 It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `metadata`, `spans`,
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
-manages are left alone.
+manages are left alone. The title of a task takes up to 200 characters, also as `metadata.title`.
 
 Only the entity's author or a `project_maintainer` can take it out of search with an edit, for
 example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `403`.

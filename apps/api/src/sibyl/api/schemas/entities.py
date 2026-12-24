@@ -57,7 +57,7 @@ class EntityBase(BaseModel):
 
     name: str = Field(..., description="Entity name/title")
     description: str = Field(default="", description="Short description")
-    content: str = Field(default="", max_length=50000, description="Full content")
+    content: str = Field(default="", description="Full content")
     category: str | None = Field(default=None, description="Category for organization")
     languages: list[str] = Field(default_factory=list, description="Programming languages")
     tags: list[str] = Field(
@@ -71,6 +71,7 @@ class EntityCreate(EntityBase, MemoryStructureFields):
     """Schema for creating a new entity."""
 
     name: str = Field(..., max_length=200, description="Entity name/title")
+    content: str = Field(default="", max_length=50000, description="Full content")
     entity_type: EntityType = Field(default=EntityType.EPISODE, description="Type of entity")
     probes: list[Annotated[str, StringConstraints(max_length=MAX_PROBE_CHARS)]] | None = Field(
         default=None,
@@ -189,6 +190,17 @@ class EntityResponse(EntityBase):
     @classmethod
     def filter_source_clocks(cls, value: dict[str, Any]) -> dict[str, Any]:
         return public_memory_metadata(value)
+
+    @field_validator("tags", "languages", mode="before")
+    @classmethod
+    def _only_words(cls, value: object) -> list[str]:
+        """These come from a row's free-form metadata, which can hold anything."""
+        return [str(word) for word in value] if isinstance(value, list | tuple | set) else []
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _as_text(cls, value: object) -> str | None:
+        return None if value is None else str(value)
 
     id: str = Field(..., description="Unique entity ID")
     revision: int | None = Field(default=None, ge=1, description="Stored graph revision")

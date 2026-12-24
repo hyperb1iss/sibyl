@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any
 
-import structlog
-
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import Epic
 from sibyl_core.services.graph_common import normalize_graph_records as normalize_records
@@ -30,8 +28,6 @@ from sibyl_core.services.graph_search import lower_sequence_values as _lower_seq
 from sibyl_core.services.graph_search import metadata_scalar as _metadata_scalar
 from sibyl_core.services.graph_search import new_task_progress as _new_task_progress
 from sibyl_core.services.graph_search import task_priority_rank as _task_priority_rank
-
-log = structlog.get_logger()
 
 
 def _private_memory_clauses(
@@ -80,6 +76,11 @@ def _shared_memory_clauses(
         " AND [attributes.memory_scope ?? memory_scope, attributes.scope_key]"
         " NOT IN $shared_audiences)"
     ]
+
+
+def _summary_tasks(value: object) -> list[Entity]:
+    """A bucket's rows as entities."""
+    return [_entity_from_row(dict(row)) for row in _summary_rows(value)]
 
 
 def _summary_rows(value: object) -> list[Mapping[str, Any]]:
@@ -262,7 +263,7 @@ class _EntityWorkItemManager(_EntitySearchManager):
                 row.get("n")
             )
 
-        buckets = {name: self._summary_tasks(payload.get(name)) for name in _SUMMARY_BUCKETS}
+        buckets = {name: _summary_tasks(payload.get(name)) for name in _SUMMARY_BUCKETS}
         listed_epics = await self.list_epics_for_project(
             project_id,
             limit=epic_limit,
@@ -327,25 +328,6 @@ class _EntityWorkItemManager(_EntitySearchManager):
             "critical_tasks": critical_tasks[:critical_limit],
             "epics": epics,
         }
-
-    def _summary_tasks(self, value: object) -> list[Entity]:
-        """A bucket's rows as entities, leaving out those that can't be decoded.
-
-        A stored task can hold a value its type refuses, such as a title over
-        the limit, and must not take the rest of the summary with it.
-        """
-        tasks: list[Entity] = []
-        for row in _summary_rows(value):
-            try:
-                tasks.append(_entity_from_row(dict(row)))
-            except ValueError as error:
-                log.warning(
-                    "project_summary_row_unreadable",
-                    group_id=self._group_id,
-                    entity_id=str(row.get("uuid") or ""),
-                    error_type=type(error).__name__,
-                )
-        return tasks
 
     async def count_by_status(
         self,

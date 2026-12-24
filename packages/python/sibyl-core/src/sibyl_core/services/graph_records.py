@@ -461,13 +461,6 @@ def _entity_to_task(entity: Entity) -> Task:
 
 def _entity_to_procedure(entity: Entity) -> Procedure:
     meta = entity.metadata or {}
-    steps: list[ProcedureStep] = []
-    for raw_step in meta.get("steps") or []:
-        if isinstance(raw_step, ProcedureStep):
-            steps.append(raw_step)
-        elif isinstance(raw_step, Mapping):
-            steps.append(ProcedureStep.model_validate(raw_step))
-
     return Procedure(
         id=entity.id,
         entity_type=EntityType.PROCEDURE,
@@ -483,12 +476,23 @@ def _entity_to_procedure(entity: Entity) -> Procedure:
         updated_at=entity.updated_at,
         source_file=entity.source_file,
         embedding=entity.embedding,
-        steps=steps,
+        steps=_procedure_steps(meta.get("steps")),
         required_tools=_metadata_str_list(meta.get("required_tools")) or [],
         category=str(meta.get("category") or ""),
         estimated_minutes=_optional_int(meta.get("estimated_minutes")),
         automation_level=str(meta.get("automation_level") or "manual"),
     )
+
+
+def _procedure_steps(value: object) -> list[ProcedureStep]:
+    """The stored steps, without any that aren't one. ``metadata`` still has them all."""
+    steps: list[ProcedureStep] = []
+    for raw_step in value if isinstance(value, list | tuple) else ():
+        try:
+            steps.append(ProcedureStep.model_validate(raw_step))
+        except ValidationError:
+            continue
+    return steps
 
 
 def _optional_text(value: object) -> str | None:
@@ -499,7 +503,7 @@ def _int_value(value: object) -> int:
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value)
+        return int(value) if math.isfinite(value) else 0
     if isinstance(value, str):
         try:
             return int(value)

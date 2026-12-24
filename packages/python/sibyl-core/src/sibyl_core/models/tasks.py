@@ -10,6 +10,12 @@ from pydantic import BaseModel, Field, model_validator
 
 from sibyl_core.models.entities import Entity, EntityType
 
+# The longest title a task can be given. The store holds every write to it
+# (`graph_entity_store.enforce_title_limit`). `Task` itself takes any length,
+# because it also describes rows that are stored already, and a title that is
+# too long must not fail the list it is in.
+MAX_TITLE_LENGTH = 200
+
 
 class TaskStatus(StrEnum):
     """Task workflow states."""
@@ -49,7 +55,7 @@ class Task(Entity):
     entity_type: EntityType = EntityType.TASK
 
     # Core task fields
-    title: str = Field(..., max_length=200, description="Task title")
+    title: str = Field(..., description="Task title")
     description: str = Field(default="", description="Detailed description")
     status: TaskStatus = Field(default=TaskStatus.TODO, description="Current status")
     priority: TaskPriority = Field(default=TaskPriority.MEDIUM, description="Priority level")

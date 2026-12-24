@@ -66,7 +66,7 @@ POST /api/tasks
 
 | Field            | Type     | Default  | Description                                                                                                |
 | ---------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `title`          | string   | Required |                                                                                                            |
+| `title`          | string   | Required | Up to 200 characters                                                                                       |
 | `project_id`     | string   | Required |                                                                                                            |
 | `description`    | string   | -        |                                                                                                            |
 | `status`         | string   | `todo`   | A [status](#status)                                                                                        |
