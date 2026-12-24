@@ -28,8 +28,8 @@ from tests.test_reflection_identity import content_store as content_store
 
 
 @pytest.fixture
-async def runtime(monkeypatch):
-    client = SurrealGraphClient(group_id="org", url="memory://")
+async def runtime(monkeypatch, store_connection):
+    client = SurrealGraphClient(group_id="org", **store_connection.graph)
     mark_graph_schema_dirty("org")
     await prepare_graph_schema(client)
     runtime = GraphRuntime(

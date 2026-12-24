@@ -34,10 +34,25 @@ from sibyl_core.backends.surreal import (
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.config import settings
+from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import content_client, graph_community_clusters
+from sibyl_core.models.experience import OperationalExperience
+from sibyl_core.services import (
+    content_client,
+    graph_community_clusters,
+    operational_projection,
+)
+from sibyl_core.services.content_models import RawMemory
+from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, normalize_records
 from sibyl_core.services.graph_client import prepare_graph_schema
+from sibyl_core.services.memory_source_validation import SourceReadAuthority
+from sibyl_core.services.operational_capture import OperationalSourceWrite, canonical_experience
+from sibyl_core.services.operational_projection import (
+    OperationalProjectionSource,
+    load_operational_projection_source,
+)
+from sibyl_core.services.operational_relationships import target_snapshot_statement
 from sibyl_core.services.surreal_content import list_principal_raw_memory_digests
 from sibyl_core.tools import admin
 
@@ -208,6 +223,120 @@ async def test_type_clusters_sample_members_on_the_native_path(graph) -> None:
     assert clusters is not None
     by_type = {cluster.dominant_type: cluster for cluster in clusters}
     assert by_type[EntityType.PATTERN.value].member_ids == [newer, older]
+
+
+async def test_entity_publication_finds_the_rows_it_replaces_by_index(graph) -> None:
+    if is_embedded_surreal_url(graph.client._url):
+        pytest.skip("the embedded engine plans IN lists its own way")
+    statement, params = target_snapshot_statement(
+        graph.group_id, [f"target-{index:03d}" for index in range(40)]
+    )
+    explained, lookups = re.subn(r"(IN \$\w+)\)", r"\1 EXPLAIN)", statement)
+    assert lookups == 4
+
+    plans = json.dumps(
+        await graph.client.execute_query(
+            "RETURN {" + explained + "RETURN [$targets, $associations]; };",
+            org=graph.group_id,
+            **params,
+        ),
+        default=str,
+    )
+
+    assert '"index": "idx_entity_uuid"' in plans, plans[:400]
+    assert '"index": "memory_derivation_target_id"' in plans, plans[:400]
+    assert "TableScan" not in plans, plans[:400]
+
+
+async def _operational_source(
+    group_id: str, *, observations: int, previous: RawMemory | None = None
+) -> tuple[RawMemory, OperationalProjectionSource]:
+    """Retain an experience the way a client does and bind its projection to it."""
+    authority = SourceReadAuthority("owner", projects=frozenset({"project-a"}))
+    experience = OperationalExperience.model_validate(
+        {
+            "source_id": "operation",
+            "project_id": "project-a",
+            "goal": "inspect",
+            "outcome": "failed",
+            "observations": [
+                {
+                    "id": f"state-{index}",
+                    "ordinal": index,
+                    "evidence": [{"id": "text", "content": "The page is unchanged."}],
+                }
+                for index in range(observations)
+            ],
+        }
+    )
+    memory = await remember_raw_memory(
+        organization_id=group_id,
+        principal_id="owner",
+        source_id="operation",
+        raw_content=canonical_experience(experience),
+        memory_scope="project",
+        scope_key="project-a",
+        metadata={"project_id": "project-a"},
+        capture_surface="operational_experience",
+        embedding_provider=None,
+        operational_write=OperationalSourceWrite(
+            group_id, "operation", "owner", "project-a", previous and previous.revision
+        ),
+    )
+    return memory, await load_operational_projection_source(
+        SourceIdentity(group_id, SourceKind.RAW_CAPTURE, memory.id), authority
+    )
+
+
+@pytest.mark.parametrize(("graph", "content"), [("live", "live")], indirect=True)
+async def test_entity_publication_writes_every_row_by_its_record_id(
+    graph, content, monkeypatch
+) -> None:
+    """No write in the publication's loops searches for the row it changes.
+
+    Each write leaves its own plan in a scratch table right before it runs. A
+    write by record id plans as a bare write. One that filters on a loop
+    variable shows a scan above it, and an index does not redeem it: the
+    server can only match the organization, so the scan walks all of its rows.
+    """
+
+    async def resolve(organization_id: str, principal_id: str) -> SourceReadAuthority:
+        return SourceReadAuthority(principal_id, projects=frozenset({"project-a"}))
+
+    monkeypatch.setattr(operational_projection, "get_source_authority_resolver", lambda: resolve)
+    memory, source = await _operational_source(graph.group_id, observations=2)
+    first = await graph.manager.publish_operational_entities(source)
+    _, source = await _operational_source(graph.group_id, observations=1, previous=memory)
+    kept = {entity.id for entity in (await source.projection()).entities}
+    retired = tuple({entity.id for entity in first.entities} - kept)
+    assert kept
+    assert retired
+
+    execute = graph.client.execute_query
+    writes: list[str] = []
+
+    def explained(write: re.Match[str]) -> str:
+        writes.append(re.sub(r"\s+", " ", write[1]))
+        return (
+            f"CREATE write_plans CONTENT {{write: {len(writes) - 1},"
+            f" plan: type::string(({write[1]} EXPLAIN))}};\n{write[0]}"
+        )
+
+    async def execute_explained(query: str, **params: object) -> object:
+        if "FOR $entry IN $entries" in query:
+            before, loops = re.split(r"(?=FOR \$entry IN \$entries)", query, maxsplit=1)
+            query = before + re.sub(r"(?<!KEY )\b(UPDATE\s[^;]+);", explained, loops)
+        return await execute(query, **params)
+
+    monkeypatch.setattr(graph.client, "execute_query", execute_explained)
+    await graph.manager.publish_operational_entities(source, retired_ids=retired)
+
+    plans = normalize_records(await execute("SELECT write, plan FROM write_plans;"))
+    # Adopting an unbound row is the one branch a second publication skips.
+    assert len(writes) >= 6, writes
+    assert len({row["write"] for row in plans}) >= len(writes) - 1, writes
+    assert all("WriteOperator" in row["plan"] for row in plans), plans[:1]
+    assert [(writes[row["write"]], row["plan"]) for row in plans if "Scan" in row["plan"]] == []
 
 
 # SurrealDB's write planner (3.2.4, 3.2.5 and 3.3.0) can serve an UPDATE,

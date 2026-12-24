@@ -91,5 +91,4 @@ async def migrate_lifecycle_repair(
                 execute_query, name=_INDEX, table="entity", require_status=True
             )
     await mutate("REMOVE INDEX IF EXISTS idx_entity_lifecycle_repair ON entity;")
-    await mutate("REMOVE FIELD IF EXISTS lifecycle_repair_pending ON entity;")
     await mutate("UPDATE schema_version:graph SET lifecycle_repair_cursor = NONE RETURN NONE;")

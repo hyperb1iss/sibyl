@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
+from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.models.entities import Entity, EntityType
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
@@ -33,6 +38,61 @@ def reset_vector_lane_readiness() -> None:
     reset_lane_readiness_cache()
     reset_document_chunk_count_cache()
     reset_graph_schema_facts()
+
+
+@dataclass(frozen=True)
+class StoreConnection:
+    """Client arguments that say where a store fixture keeps its data."""
+
+    graph: dict[str, str]
+    content: dict[str, str]
+
+
+def _live_server() -> dict[str, str]:
+    if os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1":
+        pytest.skip("live SurrealDB tests are disabled")
+    url = os.environ.get("SIBYL_SURREAL_URL", "")
+    if not url or is_embedded_surreal_url(url):
+        pytest.skip("live SurrealDB tests require SIBYL_SURREAL_URL to point at a server")
+    return {
+        "url": url,
+        "username": os.environ.get("SIBYL_SURREAL_USERNAME", "root"),
+        "password": os.environ.get("SIBYL_SURREAL_PASSWORD", "root"),
+    }
+
+
+@pytest.fixture
+async def live_namespace() -> AsyncIterator[str]:
+    """A namespace prefix on a live server, removed with everything under it.
+
+    A test that asks for it gets its stores there instead of in memory. Ask
+    when two transactions have to overlap: the embedded engine has one
+    connection and runs them one after the other.
+    """
+    server = _live_server()
+    prefix = f"verify_{uuid.uuid4().hex}"
+    yield prefix
+    client = SurrealContentClient(namespace=prefix, **server)
+    try:
+        info = await client.execute_query("INFO FOR ROOT;")
+        assert isinstance(info, dict)
+        for namespace in info["namespaces"]:
+            if namespace.startswith(prefix):
+                await client.execute_query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
+    finally:
+        await client.close()
+
+
+@pytest.fixture
+def store_connection(request: pytest.FixtureRequest) -> StoreConnection:
+    if "live_namespace" not in request.fixturenames:
+        return StoreConnection(graph={"url": "memory://"}, content={"url": "memory://"})
+    prefix = request.getfixturevalue("live_namespace")
+    server = _live_server()
+    return StoreConnection(
+        graph={**server, "namespace_prefix": f"{prefix}_"},
+        content={**server, "namespace": prefix},
+    )
 
 
 def make_entity(

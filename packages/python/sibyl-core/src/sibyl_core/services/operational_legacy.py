@@ -12,6 +12,7 @@ from sibyl_core.migrate.source_integrity import encode_record
 from sibyl_core.services.graph_derivations import graph_target_digest
 from sibyl_core.services.graph_records import entity_from_surreal_row, relationship_from_surreal_row
 from sibyl_core.services.memory_derivations import observation_from_record
+from sibyl_core.services.operational_relationships import snapshot_statement
 from sibyl_core.services.source_observations import SourceUnavailableError
 
 if TYPE_CHECKING:
@@ -89,24 +90,19 @@ async def legacy_adoption_proof(
     )
     protected = await source.projection()
     org = source.observation.source.organization_id
-    ids = sorted(original.manifest.entity_ids)
-    edge_ids = sorted(original.manifest.relationship_ids)
+    statement, lookups = snapshot_statement(
+        org, original.manifest.entity_ids, original.manifest.relationship_ids
+    )
     snapshots = normalize_records(
         await client.execute_query(
-            """RETURN {
-        LET $entities = SELECT * FROM entity WHERE group_id=$org AND uuid IN $ids ORDER BY uuid;
-        LET $edges = SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid FROM relates_to
-            WHERE group_id=$org AND uuid IN $edges ORDER BY uuid;
-        LET $bindings = SELECT * FROM memory_derivations WHERE organization_id=$org
-            AND target_kind='graph_entity' AND target_id IN $ids ORDER BY target_id;
-        LET $states = SELECT * FROM source_states WHERE organization_id=$org
-            AND source_kind='graph_entity' AND source_id IN $ids ORDER BY source_id;
-        RETURN {entities:$entities, edges:$edges, bindings:$bindings, states:$states,
-            edge_fingerprint:crypto::sha256(type::string($edges))};
+            "RETURN {"
+            + statement
+            + """
+        RETURN {entities:$targets, edges:$relationships, bindings:$associations, states:$states,
+            edge_fingerprint:crypto::sha256(type::string($relationships))};
         };""",
             org=org,
-            ids=ids,
-            edges=edge_ids,
+            **lookups,
         )
     )
     if len(snapshots) != 1:
