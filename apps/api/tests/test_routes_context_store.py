@@ -7,6 +7,7 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,6 +15,7 @@ from sibyl.api.routes import context as context_routes, synthesis as synthesis_r
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.observability import telemetry_registry
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -88,6 +90,30 @@ async def test_a_project_that_is_gone_is_not_an_empty_one(
     assert gone.status_code == 404, gone.text
     assert "project_deleted" in gone.text
     assert await _saved_memories(world) == []
+
+
+async def test_a_refusal_is_not_counted_as_a_server_failure(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = telemetry_registry()
+    registry.reset()
+    async with client_for(world, world.ada) as client:
+        refused = await client.post(
+            "/api/context/pack", json={"goal": "session cookie", "project": "project_deleted"}
+        )
+        after_refusal = registry.snapshot()["summaries"]["memory"]
+        monkeypatch.setattr(
+            "sibyl_core.tools.context.compile_context",
+            AsyncMock(side_effect=ConnectionError("store went away")),
+        )
+        failed = await client.post(
+            "/api/context/pack", json={"goal": "session cookie", "project": world.shared}
+        )
+        after_failure = registry.snapshot()["summaries"]["memory"]
+
+    assert (refused.status_code, failed.status_code) == (404, 500)
+    assert (after_refusal["count"], after_refusal["errors"]) == (1, 0)
+    assert (after_failure["count"], after_failure["errors"]) == (2, 1)
 
 
 async def test_a_live_project_still_answers(world: SimpleNamespace) -> None:

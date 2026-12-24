@@ -268,9 +268,11 @@ The main metrics. Durations are in milliseconds, with `quantile` labels `0.5`, `
 | WebSockets | `sibyl_websocket_active_connections`, `sibyl_websocket_broadcasts_total`                                                                              |
 | Process    | `sibyl_build_info`, and gauges that start with `sibyl_process_`                                                                                       |
 
-`refused` means that the caller was told why, such as a missing project. `error` means that the
-server failed. A request to `/mcp` is also counted under Requests, usually with status `200`,
-because MCP puts a tool's failure inside the answer.
+In `status`, `refused` means that the caller was told why, such as a missing project. `error` means
+that the server failed. The web app does not count refusals or 4xx answers as failures.
+
+A request to `/mcp` is also counted under Requests, usually with status `200`, because MCP puts a
+tool's failure inside the answer.
 
 ### Project Metrics
 

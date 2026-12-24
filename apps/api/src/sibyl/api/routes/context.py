@@ -14,6 +14,7 @@ from sibyl.api.context_audit import (
     log_denied_render_audit,
     log_reflection_audit,
 )
+from sibyl.api.errors import outcome_label
 from sibyl.api.idempotency import (
     replay_idempotent_response,
     save_idempotent_response,
@@ -621,7 +622,7 @@ async def context_pack(
     except (ProjectAccessDeniedError, ProjectAuthorizationError) as exc:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         await log_denied_render_audit(
@@ -635,17 +636,17 @@ async def context_pack(
             reason=exc,
         )
         raise
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -798,7 +799,7 @@ async def reflect_context(
     except (ProjectAccessDeniedError, ProjectAuthorizationError) as exc:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         await log_denied_render_audit(
@@ -812,17 +813,17 @@ async def reflect_context(
             reason=exc,
         )
         raise
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e

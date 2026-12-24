@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from sibyl.api.errors import outcome_label
 from sibyl.api.idempotency import (
     mutation_receipt,
     replay_idempotent_response,
@@ -270,14 +271,14 @@ async def remember_raw(
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="remember_raw",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="remember_raw",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -425,7 +426,7 @@ async def recall_raw(
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="recall_raw",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -442,10 +443,10 @@ async def recall_raw(
                 "max_concurrent": e.max_concurrent,
             },
         ) from e
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="recall_raw",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise

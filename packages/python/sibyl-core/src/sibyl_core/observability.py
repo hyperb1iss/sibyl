@@ -30,6 +30,7 @@ _NON_ERROR_STATUSES = {
     "ok",
     "partial",
     "queued",
+    "refused",
     "slow",
     "skipped",
     "sync",
@@ -202,7 +203,8 @@ class TelemetryRegistry:
         duration_ms: float,
     ) -> None:
         status_family = f"{int(status_code / 100)}xx" if status_code else "unknown"
-        status = "error" if status_code >= 400 else "ok"
+        # A 4xx tells the caller what to change; the status label counts it.
+        status = "error" if status_code >= 500 else "ok"
         labels = {
             "method": method.upper(),
             "route": route,
