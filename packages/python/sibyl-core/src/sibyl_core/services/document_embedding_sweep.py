@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 from sibyl_core.backends.surreal import SurrealContentClient
@@ -32,12 +33,14 @@ from sibyl_core.services.embedding_sweep import (
     EmbeddingStamp,
     EmbeddingSweepResult,
     LegacyEvidence,
+    MissingVectors,
     SweepPlane,
     SweepRow,
     SweepTable,
     count_plane_reembed,
     ensure_legacy_decision,
     mark_plane_for_reembed,
+    repair_missing_vectors,
     run_embedding_sweep,
 )
 
@@ -239,6 +242,29 @@ async def count_document_chunk_embeddings_for_reembed(
         )
 
 
+async def repair_missing_document_chunk_embeddings(
+    organization_id: str, *, client: SurrealContentClient | None = None, dry_run: bool = False
+) -> MissingVectors:
+    """Queue one organization's chunks that have no vector, and nothing else.
+
+    A crawl told to make no vectors stores the same chunk as one whose
+    provider refused. A re-embed therefore leaves bare chunks alone, and only
+    an operator who asks for the missing vectors gets them.
+    """
+    async with content_session(client) as session:
+
+        async def execute(query: str, **params: object) -> object:
+            return await content_client.select_many(session, query, **params)
+
+        return await repair_missing_vectors(
+            plane=DOCUMENT_CHUNK_EMBEDDING_PLANE,
+            organization_id=organization_id,
+            execute=execute,
+            tables=[replace(table, stranded="true") for table in await _chunk_tables(session)],
+            dry_run=dry_run,
+        )
+
+
 __all__ = [
     "DOCUMENT_CHUNK_EMBEDDING_PLANE",
     "ChunkEmbedder",
@@ -249,6 +275,7 @@ __all__ = [
     "document_chunk_embedding_plane",
     "document_chunk_sweep_table",
     "mark_document_chunk_embeddings_for_reembed",
+    "repair_missing_document_chunk_embeddings",
     "require_content_sweep_schema",
     "sweep_document_chunk_embeddings",
 ]

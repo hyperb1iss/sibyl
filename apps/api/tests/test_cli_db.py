@@ -143,6 +143,89 @@ def test_reembed_marks_both_planes_for_the_sweep() -> None:
     assert "Documents: 3 chunk vectors queued" in result.output
 
 
+@pytest.fixture
+def repairs(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """``reembed --missing`` against two organizations whose stores are stubs."""
+    from contextlib import asynccontextmanager
+
+    from sibyl_core.services.embedding_sweep import MissingVectors
+
+    @asynccontextmanager
+    async def content_session():
+        yield "content"
+
+    async def graph_client(org_id):
+        return SimpleNamespace(group_id=org_id)
+
+    stubs = SimpleNamespace(
+        graph=AsyncMock(return_value=MissingVectors(owed=5_000, withheld=198)),
+        chunks=AsyncMock(return_value=MissingVectors(owed=12)),
+        replace=AsyncMock(),
+    )
+    graph, documents = (
+        f"sibyl_core.services.{plane}_embedding_sweep" for plane in ("graph", "document")
+    )
+    monkeypatch.setattr(db_cli, "_get_graph_client", graph_client)
+    monkeypatch.setattr(
+        "sibyl.persistence.organization_runtime.list_org_ids",
+        AsyncMock(return_value=["org-a", "org-b"]),
+    )
+    monkeypatch.setattr("sibyl.persistence.surreal.content.surreal_content_client", content_session)
+    monkeypatch.setattr(f"{graph}.repair_missing_graph_embeddings", stubs.graph)
+    monkeypatch.setattr(f"{documents}.repair_missing_document_chunk_embeddings", stubs.chunks)
+    for command in ("mark", "count"):
+        monkeypatch.setattr(f"{graph}.{command}_graph_embeddings_for_reembed", stubs.replace)
+        monkeypatch.setattr(
+            f"{documents}.{command}_document_chunk_embeddings_for_reembed", stubs.replace
+        )
+    return stubs
+
+
+def test_reembed_missing_dry_run_counts_only_missing_vectors(repairs) -> None:
+    result = runner.invoke(db_cli.app, ["reembed", "--missing", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "org-a: graph 5,000, documents 12 rows without a vector would get one" in output
+    assert "org-a: 198 more are not shown to readers and stay without one until" in output
+    assert "sibyl crawl --no-embed` stored without a vector are included" in output
+    assert "graph 10,000, documents 24; nothing changed" in output
+    assert [call.args[0].group_id for call in repairs.graph.await_args_list] == ["org-a", "org-b"]
+    calls = [*repairs.graph.await_args_list, *repairs.chunks.await_args_list]
+    assert all(call.kwargs["dry_run"] is True for call in calls)
+    repairs.replace.assert_not_awaited()
+
+
+def test_reembed_missing_queues_one_plane_and_says_what_it_will_do(repairs) -> None:
+    command = ["reembed", "--missing", "--org-id", "org-a", "--plane", "graph"]
+
+    declined = runner.invoke(db_cli.app, command, input="n\n")
+    assert declined.exit_code == 1
+    asked = " ".join(declined.output.split())
+    assert "Make the missing graph vectors of organization org-a?" in asked
+    assert "keeps every stored vector" in asked
+    assert "Replace" not in asked
+    repairs.graph.assert_not_awaited()
+
+    accepted = runner.invoke(db_cli.app, command, input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    assert "Queued: graph 5,000." in accepted.output
+    repairs.graph.assert_awaited_once()
+    assert repairs.graph.await_args.kwargs == {"dry_run": False}
+    repairs.chunks.assert_not_awaited()
+    repairs.replace.assert_not_awaited()
+
+
+def test_reembed_warns_what_replacing_every_vector_does_to_search(repairs) -> None:
+    result = runner.invoke(db_cli.app, ["reembed", "--org-id", "org-a"], input="n\n")
+
+    assert result.exit_code == 1
+    asked = " ".join(result.output.split())
+    assert "Replace every graph and document vector of organization org-a?" in asked
+    assert "search by meaning misses each row until its new vector is made" in asked
+    repairs.replace.assert_not_awaited()
+
+
 def test_stats_requires_org_id() -> None:
     result = runner.invoke(db_cli.app, ["stats"])
 

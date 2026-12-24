@@ -14,10 +14,11 @@ import pytest
 
 import sibyl_core.tools.add as add_module
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services.embedding_sweep import SWEEP_COMPLETED, SWEEP_CURRENT
+from sibyl_core.services.embedding_sweep import SWEEP_COMPLETED, SWEEP_CURRENT, MissingVectors
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_embedding_sweep import (
     mark_graph_embeddings_for_reembed,
+    repair_missing_graph_embeddings,
     sweep_graph_embeddings,
 )
 from sibyl_core.services.graph_embeddings import withheld_entity_ids
@@ -111,6 +112,9 @@ async def _store_owed_note(memory, how: str) -> None:
     elif how == "edit":
         await memory.entities.create(memory.note("harmless"))
         await memory.entities.update("note", {"content": SECRET})
+    elif how == "repair":
+        # What the previous release left of a refused call: no vector, no stamp.
+        await memory.runtime.entity_manager.create_direct(memory.note(SECRET))
     else:
         # What the previous release left: a retired row that still has a vector.
         stored = memory.note(SECRET).model_copy(update={"embedding": [0.5] + [0.0] * 1023})
@@ -120,12 +124,20 @@ async def _store_owed_note(memory, how: str) -> None:
 
 
 @pytest.mark.parametrize("action", RETIRING)
-@pytest.mark.parametrize("how", ["outage", "edit", "reembed"])
+@pytest.mark.parametrize("how", ["outage", "edit", "reembed", "repair"])
 async def test_the_sweep_keeps_retired_text_here_until_a_restore(memory, how, action) -> None:
+    # The store's own projects have no vector yet; nothing below is about them.
+    await repair_missing_graph_embeddings(memory.runtime.client)
+    await memory.sweep()
     await _store_owed_note(memory, how)
     await memory.correct(action)
     if how == "reembed":
         await mark_graph_embeddings_for_reembed(memory.runtime.client)
+    elif how == "repair":
+        # A dry run promises no vector for it, and the repair makes the same count.
+        for dry_run in (True, False):
+            found = await repair_missing_graph_embeddings(memory.runtime.client, dry_run=dry_run)
+            assert found == MissingVectors(owed=0, withheld=1)
     assert SECRET in (await memory.entities.get("note")).content
 
     swept = await memory.sweep()
@@ -176,6 +188,41 @@ async def test_a_fact_quoted_on_an_edge_is_kept_with_the_note_it_quotes(memory) 
     await memory.correct("restore")
     assert (await memory.sweep()).recovered == 1
     assert memory.sent() == [SECRET]
+
+
+async def test_a_repair_does_not_count_a_fact_quoted_from_a_redacted_note(memory) -> None:
+    client = memory.runtime.client
+    await repair_missing_graph_embeddings(client)
+    await memory.sweep()
+    await memory.runtime.entity_manager.create_direct_bulk(
+        [
+            memory.note(SECRET),
+            Entity(id="vault", name="Vault", entity_type=EntityType.TOPIC),
+            Entity(id="door", name="Door", entity_type=EntityType.TOPIC),
+        ]
+    )
+    await memory.runtime.relationship_manager.create_direct_bulk(
+        [
+            Relationship(
+                id=f"{source}-vault",
+                relationship_type=RelationshipType.RELATED_TO,
+                source_id=source,
+                target_id="vault",
+                metadata={"fact": fact},
+            )
+            for source, fact in (("note", SECRET), ("door", "the door leads to the vault"))
+        ]
+    )
+    await memory.correct("redact")
+
+    # The note and the edge that quotes it, against two topics and their edge.
+    expected = MissingVectors(owed=3, withheld=2)
+    assert await repair_missing_graph_embeddings(client, dry_run=True) == expected
+    assert await repair_missing_graph_embeddings(client) == expected
+    swept = await memory.sweep()
+
+    assert memory.sent() == []
+    assert (swept.recovered, swept.withheld, swept.pending) == (3, 2, 0)
 
 
 @pytest.mark.parametrize("action", RETIRING)

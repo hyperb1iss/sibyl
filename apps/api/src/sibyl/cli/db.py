@@ -1465,6 +1465,74 @@ def backfill_project_ids(
     _backfill()
 
 
+# Nothing on a chunk tells the two apart.
+_BARE_CHUNKS_NOTE = "Chunks that `sibyl crawl --no-embed` stored without a vector are included"
+
+
+def _reembed_question(org_id: str, *, plane: str, missing: bool) -> str:
+    vectors = {"graph": "graph", "documents": "document", "all": "graph and document"}[plane]
+    if not missing:
+        return (
+            f"Replace every {vectors} vector of organization {org_id}? This spends embedding"
+            " calls, and search by meaning misses each row until its new vector is made."
+        )
+    question = (
+        f"Make the missing {vectors} vectors of organization {org_id}? This spends embedding"
+        " calls and keeps every stored vector."
+    )
+    return question if plane == "graph" else f"{question} {_BARE_CHUNKS_NOTE}."
+
+
+@run_async
+async def _repair_missing_vectors(org_id: str, *, plane: str, dry_run: bool) -> None:
+    """Queue, or with ``dry_run`` count, the rows that should have a vector and have none."""
+    from sibyl.persistence.organization_runtime import list_org_ids
+    from sibyl.persistence.surreal.content import surreal_content_client
+    from sibyl_core.services.document_embedding_sweep import (
+        repair_missing_document_chunk_embeddings,
+    )
+    from sibyl_core.services.graph_embedding_sweep import repair_missing_graph_embeddings
+
+    try:
+        organizations = [org_id] if org_id else [str(item) for item in await list_org_ids()]
+        totals = {"graph": 0, "documents": 0}
+        for organization in organizations:
+            found = {}
+            if plane in {"graph", "all"}:
+                found["graph"] = await repair_missing_graph_embeddings(
+                    await _get_graph_client(organization), dry_run=dry_run
+                )
+            if plane in {"documents", "all"}:
+                async with surreal_content_client() as content:
+                    found["documents"] = await repair_missing_document_chunk_embeddings(
+                        organization, client=content, dry_run=dry_run
+                    )
+            for name, vectors in found.items():
+                totals[name] += vectors.owed
+            counts = ", ".join(f"{name} {vectors.owed:,}" for name, vectors in found.items())
+            info(
+                f"{organization}: {counts} rows without a vector"
+                f" {'would get' if dry_run else 'will get'} one"
+            )
+            if withheld := sum(vectors.withheld for vectors in found.values()):
+                info(
+                    f"{organization}: {withheld:,} more are not shown to readers"
+                    " and stay without one until they are"
+                )
+        if dry_run and totals["documents"]:
+            info(f"{_BARE_CHUNKS_NOTE}; use --plane graph to leave them alone")
+        summary = ", ".join(
+            f"{name} {count:,}" for name, count in totals.items() if plane in {"all", name}
+        )
+        success(
+            f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
+            if dry_run
+            else f"Queued: {summary}. `sibyl debug status` shows progress"
+        )
+    except Exception as exc:
+        exit_on_db_error(f"Repair of missing vectors failed: {exc}", exc)
+
+
 @app.command("reembed")
 def reembed_embeddings(
     org_id: Annotated[
@@ -1481,6 +1549,13 @@ def reembed_embeddings(
             help="graph (entities and relationships), documents (chunks), or all",
         ),
     ] = "all",
+    missing: Annotated[
+        bool,
+        typer.Option(
+            "--missing",
+            help="Only make the vectors that are missing; keep every stored vector",
+        ),
+    ] = False,
     dry_run: Annotated[
         bool,
         typer.Option(
@@ -1500,10 +1575,16 @@ def reembed_embeddings(
     the configured model but were produced by another one, for example when
     a plane adopted unstamped vectors with no evidence of their model (it
     shows adopted_without_evidence in `sibyl debug status`) across a provider
-    switch. Only metadata is written here; the sweep does the embedding on
-    its next passes and `sibyl debug status` shows progress. With --dry-run,
-    nothing is written and every organization is counted unless --org-id
-    names one.
+    switch. Every row is embedded again, and search by meaning misses each
+    one until its turn.
+
+    With --missing, only rows that should have a vector and have none are
+    taken up, and search by meaning keeps finding everything it finds now.
+    Use it for the rows Sibyl 1.7.0 and earlier left without a vector.
+
+    Only metadata is written here; the sweep does the embedding on its next
+    passes and `sibyl debug status` shows progress. With --dry-run, nothing
+    is written and every organization is counted unless --org-id names one.
     """
     if not org_id and not dry_run:
         error("--org-id is required")
@@ -1514,9 +1595,7 @@ def reembed_embeddings(
     if (
         not dry_run
         and not yes
-        and not typer.confirm(
-            f"Replace every {plane} vector for organization {org_id}? This spends embedding calls."
-        )
+        and not typer.confirm(_reembed_question(org_id, plane=plane, missing=missing))
     ):
         raise typer.Exit(code=1)
 
@@ -1580,7 +1659,9 @@ def reembed_embeddings(
         except Exception as exc:
             exit_on_db_error(f"Re-embed marking failed: {exc}", exc)
 
-    if dry_run:
+    if missing:
+        _repair_missing_vectors(org_id, plane=plane, dry_run=dry_run)
+    elif dry_run:
         _count()
     else:
         _reembed()

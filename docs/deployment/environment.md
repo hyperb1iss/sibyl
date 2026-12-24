@@ -486,22 +486,50 @@ they are kept without any provider call.
 | `adopted_on_incomplete_evidence` | Kept for now, although some organization has not reported. It is checked again every pass, and corrected if a sign of a change appears | Check why that organization cannot be reached                         |
 | `adopted_without_evidence`       | Kept, with no sign either way. An undetected model change would look the same                                                          | If the model did change, make the vectors again                       |
 
-To make vectors again yourself:
+**If people you do not trust could write to the server** while it ran 1.4.1 or earlier, use
+`SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for the upgrade. Those releases accepted a model record
+sent with a write, so a false one could make other organizations' vectors be made again. That costs
+provider calls; it does not put wrong vectors in search. Later releases write these records
+themselves and ignore any that a client sends.
+
+#### Repair Missing Vectors
+
+Run this once after an upgrade from 1.7.0 or earlier. Those releases left many rows without a
+vector, and search by meaning cannot find them:
+
+- tasks made with `sibyl task create`;
+- what a crawl or a recorded session added to the graph;
+- entities whose text was edited;
+- entities, links and document chunks saved while the provider refused the call.
+
+Later releases leave none of these behind, but the job does not look for the older ones on its own.
+
+```bash
+sibyld db reembed --missing --dry-run      # count them; changes nothing
+sibyld db reembed --missing --org-id <id>  # mark them; the job makes the vectors
+```
+
+`--missing` keeps every stored vector. Search by meaning goes on finding what it finds now, and the
+provider is sent only the rows that were counted.
+
+- **Rows that readers are not shown**, such as deleted memories, are counted apart. They get a vector
+  if someone restores them.
+- **Chunks stored by `sibyl crawl --no-embed`** look the same as refused ones and are included. Add
+  `--plane graph` to leave them alone.
+
+#### Replace Every Vector
+
+Do this only when stored vectors came from another model than the one Sibyl has on record for them,
+as `adopted_without_evidence` can mean:
 
 ```bash
 sibyld db reembed --dry-run                                  # how many rows this affects
 sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the job does the rest
 ```
 
-The graph plane also gives a vector to entities that have none. Sibyl 1.7.0 and earlier left some
-behind, which search by meaning cannot find: an entity whose text was edited, and one saved while
-the provider refused the call. Later releases repair both on their own.
-
-**If people you do not trust could write to the server** while it ran 1.4.1 or earlier, use
-`SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for the upgrade. Those releases accepted a model record
-sent with a write, so a false one could make other organizations' vectors be made again. That costs
-provider calls; it does not put wrong vectors in search. Later releases write these records
-themselves and ignore any that a client sends.
+It marks good vectors too. The provider is sent the text of every entity, link and chunk of the
+organization again, and search by meaning misses each row until its new vector is made. See
+[Search While Vectors Are Re-Embedded](#search-while-vectors-are-re-embedded).
 
 #### Upgrade Time
 
@@ -541,8 +569,7 @@ embedding provider gives no answer, the first two return `503` and hybrid search
 alone.
 
 If the provider refuses a text, Sibyl does not send it again until the text or the model changes, an
-import touches it, or you run `sibyld db reembed`. The status counts these as refused by the
-provider.
+import touches it, or you replace every vector. The status counts these as refused by the provider.
 
 The text of a memory that was deleted, redacted or hidden is not sent either. If someone restores
 the memory, the job makes its vector then.

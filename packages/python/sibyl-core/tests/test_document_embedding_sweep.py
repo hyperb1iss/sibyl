@@ -15,6 +15,7 @@ from sibyl_core.services import content_client
 from sibyl_core.services.document_embedding_sweep import (
     DOCUMENT_CHUNK_EMBEDDING_PLANE,
     decide_document_chunk_legacy_vectors,
+    repair_missing_document_chunk_embeddings,
     sweep_document_chunk_embeddings,
 )
 from sibyl_core.services.embedding_sweep import (
@@ -23,6 +24,7 @@ from sibyl_core.services.embedding_sweep import (
     SWEEP_SKIPPED_NO_PROVIDER,
     LegacyVectorBasis,
     LegacyVectorDecision,
+    MissingVectors,
     read_embedding_sweep_state,
 )
 from tests.embedding_upgrade import previous_release_stamp, upgrade_content_to_sweep
@@ -282,6 +284,28 @@ async def test_a_dry_run_counts_what_a_reembed_would_replace(content_store) -> N
     assert counted == 2
     assert await _stamps(org) == {"current": CURRENT, "legacy": None, "lexical": None}
     assert await mark_document_chunk_embeddings_for_reembed(org) == counted
+
+
+async def test_a_repair_gives_only_bare_chunks_a_vector(content_store) -> None:
+    org, other = str(uuid4()), str(uuid4())
+    await _chunk(org, "current", stamp=CURRENT)
+    await _chunk(org, "bare", vector=False)
+    await _chunk(other, "elsewhere", vector=False)
+    embed = ChunkEmbedder(CURRENT)
+    await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+    assert embed.rows == []
+
+    counted = await repair_missing_document_chunk_embeddings(org, dry_run=True)
+    assert counted == MissingVectors(owed=1)
+    assert await _stamps(org) == {"current": CURRENT, "bare": None}
+
+    assert await repair_missing_document_chunk_embeddings(org) == counted
+    result = await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+
+    assert (result.status, result.recovered) == (SWEEP_COMPLETED, 1)
+    assert [row["uuid"] for row in embed.rows] == ["bare"]
+    assert await _stamps(org) == {"current": CURRENT, "bare": CURRENT}
+    assert await _stamps(other) == {"elsewhere": None}
 
 
 async def test_chunk_sweep_reads_the_size_the_database_declares(content_store, monkeypatch) -> None:

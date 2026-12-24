@@ -29,6 +29,7 @@ from sibyl_core.services.embedding_sweep import (
     LegacyEvidence,
     LegacyVectorBasis,
     LegacyVectorDecision,
+    MissingVectors,
     decide_legacy_vectors,
     read_embedding_sweep_state,
 )
@@ -36,6 +37,8 @@ from sibyl_core.services.graph import EntityManager, RelationshipManager, Surrea
 from sibyl_core.services.graph_embedding_sweep import (
     GRAPH_EMBEDDING_PLANE,
     entity_row_embedding_text,
+    entity_sweep_table,
+    repair_missing_graph_embeddings,
     sweep_graph_embeddings,
 )
 from sibyl_core.services.graph_runtime import GraphRuntime, prepare_graph_schema
@@ -723,6 +726,29 @@ async def test_operator_reembed_replaces_every_vector_including_current_ones(run
     assert entities["current"]["stamp"] == provider.metadata.to_dict()
 
 
+async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runtime) -> None:
+    from sibyl_core.services.graph_embedding_sweep import (
+        count_graph_embeddings_for_reembed,
+        mark_graph_embeddings_for_reembed,
+    )
+
+    provider = CountingProvider("current")
+    await _entity(runtime, "current", vector=False)
+    await _entity(runtime, "lost", vector=False)
+    await _entity(runtime, "document", vector=False, entity_type=EntityType.DOCUMENT)
+    await _bare_edges(runtime)
+    settled = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert (settled.status, settled.recovered) == (SWEEP_COMPLETED, 0)
+
+    assert await count_graph_embeddings_for_reembed(runtime.client) == 3
+    assert await mark_graph_embeddings_for_reembed(runtime.client) == 3
+    result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+
+    assert (result.recovered, result.pending) == (3, 0)
+    rows = {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")}
+    assert {uuid for uuid in rows if rows[uuid]["vector"]} == {"current", "lost", "edge-lost"}
+
+
 async def _bare_edges(runtime: GraphRuntime) -> None:
     """Edges between ``current`` and ``lost`` with neither a vector nor a stamp."""
 
@@ -748,27 +774,136 @@ async def _bare_edges(runtime: GraphRuntime) -> None:
     await runtime.relationship_manager.create_direct_bulk([stored])
 
 
-async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runtime) -> None:
-    from sibyl_core.services.graph_embedding_sweep import (
-        count_graph_embeddings_for_reembed,
-        mark_graph_embeddings_for_reembed,
-    )
-
+async def test_a_repair_takes_up_only_the_rows_that_lost_their_vector(runtime) -> None:
     provider = CountingProvider("current")
-    await _entity(runtime, "current", vector=False)
+    stamp = provider.metadata.to_dict()
+    await _entity(runtime, "current", stamp=stamp)
     await _entity(runtime, "lost", vector=False)
     await _entity(runtime, "document", vector=False, entity_type=EntityType.DOCUMENT)
+    await _entity(runtime, "manifest", vector=False, entity_type=EntityType.ARTIFACT)
+    await _relationship(runtime, "edge-current", "current", "lost", stamp=stamp)
     await _bare_edges(runtime)
-    settled = await sweep_graph_embeddings(runtime, embedding_provider=provider)
-    assert (settled.status, settled.recovered) == (SWEEP_COMPLETED, 0)
+    await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    # Already owed: the sweep finds it by its stamp and needs no repair.
+    await _entity(runtime, "owed", vector=False, stamp=stamp)
+    before = {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")}
+    finished = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert finished.status == SWEEP_CURRENT
 
-    assert await count_graph_embeddings_for_reembed(runtime.client) == 3
-    assert await mark_graph_embeddings_for_reembed(runtime.client) == 3
-    result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    counted = await repair_missing_graph_embeddings(runtime.client, dry_run=True)
 
-    assert (result.recovered, result.pending) == (3, 0)
-    rows = {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")}
-    assert {uuid for uuid in rows if rows[uuid]["vector"]} == {"current", "lost", "edge-lost"}
+    assert counted == MissingVectors(owed=2)
+    assert {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")} == before
+    unmoved = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert unmoved.status == SWEEP_CURRENT
+
+    assert await repair_missing_graph_embeddings(runtime.client) == counted
+    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors()
+    # The very next pass takes them up, although the plane finished just now.
+    repaired = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+
+    assert (repaired.status, repaired.recovered, repaired.pending) == (SWEEP_COMPLETED, 3, 0)
+    assert len(provider.texts) == 3
+    after = {**await _rows(runtime, "entity"), **await _rows(runtime, "relates_to")}
+    filled = {uuid for uuid in after if after[uuid]["vector"] != before[uuid]["vector"]}
+    assert filled == {"lost", "edge-lost", "owed"}
+    assert all(after[uuid]["stamp"] == stamp for uuid in filled)
+    assert all(after[uuid] == before[uuid] for uuid in after.keys() - filled)
+
+    # A vector without a stamp is the sweep's to judge, not a missing one.
+    await _entity(runtime, "unstamped")
+    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors()
+
+
+async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
+    for index in range(5):
+        await _entity(runtime, f"lost-{index}", vector=False)
+
+    for dry_run in (True, False):
+        found = await sweep_module.repair_missing_vectors(
+            plane=GRAPH_EMBEDDING_PLANE,
+            organization_id=runtime.client.group_id,
+            execute=runtime.client.execute_query,
+            tables=[entity_sweep_table(EMBEDDING_DIM)],
+            dry_run=dry_run,
+            page_size=2,
+        )
+        assert found == MissingVectors(owed=5)
+    assert all(row["stamp"] for row in (await _rows(runtime, "entity")).values())
+
+
+async def test_a_repair_leaves_search_by_meaning_on(runtime) -> None:
+    from sibyl_core.services.embedding_lane_readiness import (
+        LANE_READY_COMPLETE,
+        reset_lane_readiness_cache,
+        vector_lane_readiness,
+    )
+
+    previous = CountingProvider("previous")
+    current = CountingProvider("current")
+    await _entity(runtime, "switched", stamp=previous_release_stamp(previous.metadata.to_dict()))
+    await _entity(runtime, "legacy")
+    await upgrade_graph_to_sweep(runtime.client)
+    await sweep_graph_embeddings(runtime, embedding_provider=current)
+    await _entity(runtime, "lost", vector=False)
+
+    async def state_and_lane():
+        reset_lane_readiness_cache()
+        state = await read_embedding_sweep_state(
+            GRAPH_EMBEDDING_PLANE, runtime.client.group_id, runtime.client.execute_query
+        )
+        lane = await vector_lane_readiness(
+            plane=GRAPH_EMBEDDING_PLANE,
+            organization_id=runtime.client.group_id,
+            execute=runtime.client.execute_query,
+            query_stamp=current.metadata.to_dict(),
+        )
+        return state, (lane.run, lane.reason)
+
+    # A plane that once switched models: its lanes stand aside whenever its
+    # state no longer says a pass finished for the model it has now.
+    state, lane = await state_and_lane()
+    assert state["legacy_decision"] == LegacyVectorDecision.REEMBED.value
+    assert lane == (True, LANE_READY_COMPLETE)
+
+    assert await repair_missing_graph_embeddings(runtime.client) == MissingVectors(owed=1)
+    reopened, lane = await state_and_lane()
+    assert lane == (True, LANE_READY_COMPLETE)
+    moved = {key for key in state.keys() | reopened.keys() if state.get(key) != reopened.get(key)}
+    assert moved == {"complete_at", "complete_age_seconds", "generation", "updated_at"}
+
+    # A pass that ran out of time before it reached the row.
+    unfinished = await sweep_graph_embeddings(runtime, embedding_provider=current, budget_seconds=0)
+    assert (unfinished.status, unfinished.pending) == (SWEEP_PARTIAL, 1)
+    assert (await state_and_lane())[1] == (True, LANE_READY_COMPLETE)
+
+    assert (await sweep_graph_embeddings(runtime, embedding_provider=current)).recovered == 1
+    assert (await state_and_lane())[1] == (True, LANE_READY_COMPLETE)
+
+
+async def test_a_repair_during_a_pass_is_finished_by_the_next_one(runtime) -> None:
+    provider = CountingProvider("current")
+    previous = CountingProvider("previous").metadata.to_dict()
+    await _entity(runtime, "a", stamp=previous)
+    await _entity(runtime, "lost", vector=False)
+    await _relationship(runtime, "edge", "a", "lost", stamp=previous)
+    embed = provider.embed_texts
+
+    async def repair_meanwhile(texts, *, input_kind="document"):
+        if "a relates to lost" in texts:
+            # The pass has finished with the entities and still has this edge.
+            assert (await repair_missing_graph_embeddings(runtime.client)).owed == 1
+        return await embed(texts, input_kind=input_kind)
+
+    provider.embed_texts = repair_meanwhile  # type: ignore[method-assign]
+    first = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    provider.embed_texts = embed  # type: ignore[method-assign]
+    assert first.recovered == 2
+
+    following = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+
+    assert (following.status, following.recovered) == (SWEEP_COMPLETED, 1)
+    assert (await _rows(runtime, "entity"))["lost"]["vector"] is not None
 
 
 @pytest.mark.parametrize("bulk", [True, False], ids=["bulk", "single"])
