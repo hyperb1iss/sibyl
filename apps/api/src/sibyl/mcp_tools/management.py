@@ -68,28 +68,49 @@ def _target_not_found(entity_id: str) -> ToolRefusedError:
     return ToolRefusedError(f"Entity not found: {entity_id}")
 
 
-async def _mcp_entity_write_target(
-    *, organization_id: str, entity_id: str
-) -> tuple[str | None, dict[str, Any]]:
-    """The project a manage target is addressed by, and its own scope metadata.
+async def _readable_target(ctx: mcp_context.McpContext, entity_id: str) -> Any:
+    """The row a manage action names, once the caller is known to be able to read it.
 
-    Resolving only the project made every entity-targeted action a project
-    write, so a contributor could mutate another principal's private row that
-    happened to live in a shared project. The scope travels with it so the
-    caller's authorization can answer to the row it is actually touching.
+    The rule is the one every read tool applies, and it runs before any write
+    check, whose refusal would tell the caller about a row it cannot see.
     """
     from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.tools.helpers import _project_id_for_policy
+    from sibyl_core.tools.helpers import memory_scope_guard
 
-    runtime = await get_surreal_graph_runtime(organization_id)
+    runtime = await get_surreal_graph_runtime(ctx.org_id)
     try:
         entity = await runtime.entity_manager.get(entity_id)
     except (EntityNotFoundError, KeyError):
         entity = None
-    if entity is None:
+    grants = ctx.api_key_memory_scope_keys
+    readable = memory_scope_guard(
+        principal_id=ctx.user_id,
+        accessible_projects=await mcp_context.get_accessible_projects(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+        allowed_memory_scope_keys=set(grants) if grants is not None else None,
+        surface="manage",
+    )
+    if entity is None or not readable(entity):
         raise _target_not_found(entity_id)
-    metadata = getattr(entity, "metadata", None)
-    return _project_id_for_policy(entity), dict(metadata) if isinstance(metadata, dict) else {}
+    return entity
+
+
+def _write_scope(entity: Any) -> tuple[str, str | None]:
+    """The scope a manage action needs to write: the row's project, or its own scope.
+
+    A private row answers to its owner wherever it lives. Any other row in a
+    project is changed by that project's contributors, as it is over REST.
+    """
+    from sibyl_core.tools.helpers import _project_id_for_policy
+
+    memory_scope = str(entity.metadata.get("memory_scope") or "")
+    project_id = _project_id_for_policy(entity)
+    if memory_scope == MemoryScope.PRIVATE.value:
+        return memory_scope, None
+    if memory_scope and not project_id:
+        return memory_scope, entity.metadata.get("scope_key")
+    return MemoryScope.PROJECT.value, project_id
 
 
 async def _require_correction_project_write(ctx: mcp_context.McpContext, project_id: str) -> None:
@@ -148,6 +169,7 @@ async def _authorize_mcp_manage_action(
             accessible_projects=await mcp_context.get_accessible_projects(ctx),
             accessible_teams=accessible_teams,
             accessible_delegations=ctx.accessible_delegations,
+            allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         ).allowed:
             raise _target_not_found(entity_id)
         if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
@@ -161,43 +183,19 @@ async def _authorize_mcp_manage_action(
             accessible_teams=accessible_teams,
         )
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
-        project_id = entity_id
+        memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
         if not entity_id:
             return None
-        project_id, target_metadata = await _mcp_entity_write_target(
-            organization_id=ctx.org_id,
-            entity_id=entity_id,
-        )
-        target_scope = str(target_metadata.get("memory_scope") or "").strip()
-        if target_scope == MemoryScope.PRIVATE.value:
-            # A private row answers to its owner, never to project membership.
-            # The write policy authorizes a principal for their own private
-            # space, so the owner comparison has to happen here: the target is
-            # someone else's space, not the caller's.
-            owner = str(
-                target_metadata.get("principal_id") or target_metadata.get("scope_key") or ""
-            )
-            if not owner or not ctx.user_id or owner != str(ctx.user_id):
-                raise _target_not_found(entity_id)
-            return await mcp_policy.authorize_memory_request(
-                ctx=ctx,
-                write=normalized_action not in ANALYSIS_ACTIONS,
-                memory_scope=MemoryScope.PRIVATE.value,
-                scope_key=None,
-                surface="mcp_manage",
-            )
-        readable = await mcp_context.get_accessible_projects(ctx)
-        if project_id and readable is not None and project_id not in readable:
-            raise _target_not_found(entity_id)
+        memory_scope, scope_key = _write_scope(await _readable_target(ctx, entity_id))
     else:
         return None
 
     return await mcp_policy.authorize_memory_request(
         ctx=ctx,
         write=normalized_action not in ANALYSIS_ACTIONS,
-        memory_scope="project",
-        scope_key=project_id,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
         surface="mcp_manage",
     )
 

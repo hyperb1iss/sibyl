@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -17,7 +18,7 @@ from sibyl.locks import LockAcquisitionError
 from sibyl.main import create_combined_app
 from sibyl.mcp_tools import management
 from sibyl.server import create_mcp_server
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.observability import telemetry_registry
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tools.responses import ExploreResponse
@@ -135,66 +136,206 @@ async def test_an_unexpected_failure_stays_hidden(
     assert text == f"{MASKED} explore"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["complete_task", "estimate"])
-async def test_a_hidden_entry_reads_exactly_like_a_missing_one(
-    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch, action: str
-) -> None:
-    rows = {
-        "task_elsewhere": {"project_id": "project-hidden"},
-        "task_private": {
-            "project_id": "project-open",
-            "memory_scope": "private",
-            "principal_id": "someone-else",
-        },
-    }
+OTHER = "someone-else"
+# Every way a row can be out of the caller's reach. An entity and a raw memory
+# carry the same scope fields, so one table serves both.
+HIDDEN_ROWS: dict[str, dict[str, str]] = {
+    "private": {"memory_scope": "private", "principal_id": OTHER},
+    "private_in_open_project": {
+        "memory_scope": "private",
+        "principal_id": OTHER,
+        "project_id": "project-open",
+    },
+    "team": {"memory_scope": "team", "scope_key": "team-x", "principal_id": OTHER},
+    "team_in_open_project": {
+        "memory_scope": "team",
+        "scope_key": "team-x",
+        "principal_id": OTHER,
+        "project_id": "project-open",
+    },
+    "delegated": {"memory_scope": "delegated", "scope_key": "agent-x", "principal_id": OTHER},
+    "hidden_project_scope": {
+        "memory_scope": "project",
+        "scope_key": "project-hidden",
+        "principal_id": OTHER,
+    },
+    "shared_scope": {"memory_scope": "shared", "principal_id": OTHER},
+}
+ENTITY_ACTIONS = sorted(management.MCP_ENTITY_PROJECT_POLICY_ACTIONS)
+
+
+def _install_entities(
+    monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, str]]
+) -> list[str]:
+    """Store `rows` as tasks, and list every action that gets past authorization."""
+    ran: list[str] = []
 
     async def get(entity_id: str) -> SimpleNamespace:
+        if entity_id not in rows:
+            raise EntityNotFoundError("Entity", entity_id)
         return SimpleNamespace(
-            id=entity_id,
-            entity_type=SimpleNamespace(value="task"),
-            project_id=rows[entity_id]["project_id"],
-            metadata=rows[entity_id],
+            id=entity_id, entity_type=SimpleNamespace(value="task"), metadata=rows[entity_id]
         )
+
+    async def run(*, action: str, **_: object) -> dict[str, object]:
+        ran.append(action)
+        return {"success": True, "action": action, "data": {}}
 
     runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=get))
     monkeypatch.setattr(
         "sibyl_core.services.graph.get_surreal_graph_runtime", AsyncMock(return_value=runtime)
     )
+    monkeypatch.setattr("sibyl_core.tools.manage.manage", run)
+    monkeypatch.setattr(management, "_manage_workflow_transition", run)
+    return ran
 
-    for entity_id in ("task_missing", *rows):
+
+def _install_raw_memories(
+    monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, str]]
+) -> list[str]:
+    """Store `rows` as raw memories, and list every correction that gets past authorization."""
+    corrected: list[str] = []
+
+    async def get_raw_memory(*, organization_id: str, memory_id: str) -> SimpleNamespace | None:
+        row = rows.get(memory_id)
+        return row and SimpleNamespace(
+            memory_scope=MemoryScope(row["memory_scope"]),
+            principal_id=row["principal_id"],
+            scope_key=row.get("scope_key"),
+        )
+
+    async def correct(*, entity_id: str, **_: object) -> dict[str, object]:
+        corrected.append(entity_id)
+        return {"success": True, "action": "correct_memory", "data": {}}
+
+    monkeypatch.setattr(management, "get_raw_memory", get_raw_memory)
+    monkeypatch.setattr(management, "get_raw_memory_by_source_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        management, "resolve_accessible_team_scope_keys", AsyncMock(return_value={"team-mine"})
+    )
+    monkeypatch.setattr(management, "_manage_memory_correction", correct)
+    return corrected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ENTITY_ACTIONS)
+async def test_a_hidden_entry_reads_exactly_like_a_missing_one(
+    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    rows = {**HIDDEN_ROWS, "hidden_project": {"project_id": "project-hidden"}}
+    ran = _install_entities(monkeypatch, rows)
+
+    for entity_id in ("missing", *rows):
         assert await call("manage", action=action, entity_id=entity_id) == (
             True,
             f"{MASKED} manage: Entity not found: {entity_id}",
         )
+    assert ran == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", sorted(management.MCP_PROJECT_ID_POLICY_ACTIONS))
+async def test_a_hidden_project_reads_exactly_like_a_missing_one(
+    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    ran = _install_entities(monkeypatch, HIDDEN_ROWS)
+
+    missing = await call("manage", action=action, entity_id="project-missing")
+    assert missing[0]
+    for entity_id in ("project-hidden", *HIDDEN_ROWS):
+        assert await call("manage", action=action, entity_id=entity_id) == missing
+    assert ran == []
 
 
 @pytest.mark.asyncio
 async def test_a_hidden_memory_reads_exactly_like_a_missing_one(
     caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rows = {
-        "raw_private": SimpleNamespace(
-            memory_scope=MemoryScope.PRIVATE, principal_id="someone-else", scope_key=None
-        ),
-        "raw_elsewhere": SimpleNamespace(
-            memory_scope=MemoryScope.PROJECT, principal_id="someone-else", scope_key="project-x"
-        ),
-    }
+    corrected = _install_raw_memories(monkeypatch, HIDDEN_ROWS)
 
-    async def get_raw_memory(*, organization_id: str, memory_id: str) -> SimpleNamespace | None:
-        return rows.get(memory_id)
-
-    monkeypatch.setattr(management, "get_raw_memory", get_raw_memory)
-    monkeypatch.setattr(management, "get_raw_memory_by_source_id", AsyncMock(return_value=None))
-
-    for memory_id in ("raw_missing", *rows):
+    for memory_id in ("missing", *HIDDEN_ROWS):
         assert await call(
             "manage",
             action="correct_memory",
             entity_id=memory_id,
             data={"action": "wrong", "reason": "It never happened."},
         ) == (True, f"{MASKED} manage: Entity not found: {memory_id}")
+    assert corrected == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", [*ENTITY_ACTIONS, "correct_memory"])
+async def test_a_key_reads_a_row_outside_its_memory_grants_like_a_missing_one(
+    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """The key's owner may read all of these; the key itself was granted one project."""
+    key = replace(
+        caller,
+        is_api_key=True,
+        accessible_teams=frozenset({"team-mine"}),
+        accessible_delegations=frozenset({"agent-mine"}),
+        api_key_memory_scope_keys=["project:project-open"],
+    )
+    monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=key))
+    rows = {
+        "my_private": {"memory_scope": "private", "principal_id": str(caller.user_id)},
+        "my_team": {"memory_scope": "team", "scope_key": "team-mine", "principal_id": OTHER},
+        "my_agent": {
+            "memory_scope": "delegated",
+            "scope_key": "agent-mine",
+            "principal_id": OTHER,
+        },
+    }
+    ran = _install_entities(monkeypatch, rows)
+    corrected = _install_raw_memories(monkeypatch, rows)
+
+    for entity_id in ("missing", *rows):
+        assert await call(
+            "manage",
+            action=action,
+            entity_id=entity_id,
+            data={"action": "wrong", "reason": "It never happened."},
+        ) == (True, f"{MASKED} manage: Entity not found: {entity_id}")
+    assert ran == corrected == []
+
+
+@pytest.mark.asyncio
+async def test_a_readable_row_is_changed_by_whoever_may_write_its_scope(
+    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = replace(caller, accessible_teams=frozenset({"team-mine"}))
+    monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=member))
+    monkeypatch.setattr(
+        mcp_context,
+        "get_accessible_projects",
+        AsyncMock(return_value={"project-open", "project-view-only"}),
+    )
+    team = {"memory_scope": "team", "scope_key": "team-mine", "principal_id": OTHER}
+    rows = {
+        "mine": {"memory_scope": "private", "principal_id": str(caller.user_id)},
+        "team": team,
+        "team_in_open_project": {**team, "project_id": "project-open"},
+        "project_scope": {
+            "memory_scope": "project",
+            "scope_key": "project-open",
+            "principal_id": OTHER,
+        },
+        "work_item": {"project_id": "project-open"},
+        "view_only": {"project_id": "project-view-only"},
+        "team_in_view_only_project": {**team, "project_id": "project-view-only"},
+    }
+    _install_entities(monkeypatch, rows)
+
+    refused = {
+        entity_id: text
+        for entity_id in rows
+        if (answer := await call("manage", action="archive_task", entity_id=entity_id))[0]
+        and (text := answer[1])
+    }
+
+    assert set(refused) == {"view_only", "team_in_view_only_project"}
+    for text in refused.values():
+        assert "project writes require contributor access" in text
 
 
 @pytest.mark.asyncio
