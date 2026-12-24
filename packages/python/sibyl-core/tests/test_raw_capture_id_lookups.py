@@ -39,6 +39,7 @@ from sibyl_core.services.content_raw_persistence import (
 )
 from sibyl_core.services.memory_derivations import unavailable_raw_derivation_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES
 from tests.test_reflection_identity import content_store as content_store
 
 ORG = "org-a"
@@ -432,3 +433,32 @@ async def test_lineage_links_no_document_of_another_org(content_store) -> None:
             "SELECT in.uuid AS chunk, out.uuid AS doc FROM chunk_of;"
         )
     assert linked == [{"chunk": "chunk-of-our-document", "doc": "our-document"}]
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_save_lands_beside_a_write_that_edits_nothing(content_store, write) -> None:
+    draft, source = await _remember(ORG, "draft"), await _remember(ORG, "source")
+    async with content_client.surreal_content_client() as client:
+        await write(client, ORG, source.id)
+    saved = await save_raw_memory(
+        replace(draft, title="published"),
+        embedding_provider=None,
+        expected_revision=draft.revision,
+        source_observations=[source],
+    )
+    assert saved.title == "published"
+
+
+async def test_save_refuses_an_observed_source_that_was_edited(content_store) -> None:
+    draft, source = await _remember(ORG, "draft"), await _remember(ORG, "source")
+    async with content_client.surreal_content_client() as client:
+        await client.execute_query(
+            "UPDATE raw_captures SET metadata.note='edited' WHERE uuid=$id;", id=source.id
+        )
+    with pytest.raises(Exception, match="publication source changed before commit"):
+        await save_raw_memory(
+            replace(draft, title="published"),
+            embedding_provider=None,
+            expected_revision=draft.revision,
+            source_observations=[source],
+        )

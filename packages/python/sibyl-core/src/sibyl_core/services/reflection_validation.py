@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.reflection import ReflectionCandidate, claim_records_from_metadata
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.content_models import (
     RawMemory,
     raw_memory_capture_sidecar,
@@ -43,13 +44,13 @@ from sibyl_core.tasks.procedure_review import review_digest
 if TYPE_CHECKING:
     from sibyl_core.services.graph_read_validation import GraphReadValidation
 
-ORDINARY_SNAPSHOT = """
-LET $snapshot = {
-    captures: (SELECT * FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid),
+ORDINARY_SNAPSHOT = f"""
+LET $snapshot = {{
+    captures: (SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid),
     states: (SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id=$org AND source_kind='raw_capture' AND source_id IN $source_ids ORDER BY source_id),
     checkpoint: (SELECT uuid, organization_id, source_id, request_json, candidate_fingerprints[$validated_parent] AS fingerprint FROM dream_source_checkpoints WHERE organization_id=$org AND candidate_fingerprints[$validated_parent] != NONE),
     derivations: (SELECT * FROM memory_derivations WHERE organization_id=$org AND target_kind='raw_capture' AND target_id IN $source_ids ORDER BY target_id)
-};
+}};
 LET $snapshot_digest = crypto::sha256(type::string($snapshot));
 """
 

@@ -45,6 +45,11 @@ from sibyl_core.models.reflection import (
 from sibyl_core.services import content_client
 from sibyl_core.services import content_lineage as lineage
 from sibyl_core.services import content_models as models
+from sibyl_core.services.bookkeeping import (
+    CAPTURE_BOOKKEEPING,
+    EDITED_CAPTURE_FIELDS,
+    without_bookkeeping,
+)
 from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
 
@@ -1085,6 +1090,19 @@ async def list_raw_memories_for_promotion(
     ][:limit]
 
 
+def _observed_source(source: RawMemory) -> dict[str, object]:
+    """What a publication compares a source with, in both stored metadata shapes."""
+    record = models.raw_memory_record(source)
+    legacy = expand_memory_quality_storage_metadata(source.metadata)
+    return {
+        **record,
+        "metadata": without_bookkeeping(
+            models.coerce_dict(record["metadata"]), CAPTURE_BOOKKEEPING
+        ),
+        "legacy_metadata": without_bookkeeping(legacy, CAPTURE_BOOKKEEPING),
+    }
+
+
 async def save_raw_memory(
     memory: RawMemory,
     *,
@@ -1175,7 +1193,7 @@ async def save_raw_memory(
                 }
             observed_ids = list(dict.fromkeys(source.id for source in source_observations))
             observed_rows, observed_clumps = clumped(
-                "SELECT * FROM raw_captures WHERE uuid IN $observed_ids",
+                f"SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE uuid IN $observed_ids",
                 "observed_ids",
                 observed_ids,
             )
@@ -1324,13 +1342,7 @@ async def save_raw_memory(
                         for identity in observed_ids
                     ],
                     source_observations=[
-                        {
-                            **models.raw_memory_record(source),
-                            "legacy_metadata": expand_memory_quality_storage_metadata(
-                                source.metadata
-                            ),
-                        }
-                        for source in source_observations
+                        _observed_source(source) for source in source_observations
                     ],
                 )
             except Exception as exc:

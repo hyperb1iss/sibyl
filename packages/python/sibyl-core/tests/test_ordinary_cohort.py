@@ -24,6 +24,7 @@ from sibyl_core.services.reflection_validation import (
 )
 from sibyl_core.services.source_observations import SourceUnavailableError
 from sibyl_core.tasks.memory_validation import CriticOutput
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES
 from tests.test_eval_publication_promotion import runtime as runtime
 from tests.validation_policy import memory_model_factory, offline_policy
 
@@ -204,6 +205,41 @@ async def test_ordinary_cohort_source_change_fences_returned_usage(
     assert not await content_store.execute_query(
         "SELECT * FROM raw_captures WHERE capture_surface='reflection_candidate';"
     )
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_paid_proposal_survives_a_write_that_edits_nothing(
+    cohort_sources, monkeypatch, content_store, write
+):
+    install_proposal(monkeypatch, cohort_sources)
+    extract = Extractor.extract_with_usage
+
+    async def written_meanwhile(self, prompt):
+        result = await extract(self, prompt)
+        await write(content_store, "org", cohort_sources[0].id)
+        return result
+
+    monkeypatch.setattr(Extractor, "extract_with_usage", written_meanwhile)
+    resolver = AsyncMock(return_value=SourceReadAuthority("owner"))
+    draft, _ = await service.propose_stored_cohort(
+        "org", "owner", [s.id for s in cohort_sources], resolver, authorize=AsyncMock()
+    )
+    assert draft is not None and draft.review_state == "pending"
+    # The critique of that draft is paid for too, and reads the same sources.
+    critic = Extractor(
+        CriticOutput,
+        agent=Agent(TestModel(custom_output_args={"findings": []}), output_type=CriticOutput),
+    )
+    monkeypatch.setattr(
+        procedure_validation,
+        "validation_extractor",
+        AsyncMock(side_effect=lambda *_: (critic, offline_policy())),
+    )
+    parent = await prepare_stored_reflection("org", "owner", draft.id, resolver)
+    verdict = await validate_reflection_stage(parent, resolver)
+    assert verdict["status"] == "no_findings"
+    stages = await content_store.execute_query("SELECT * FROM memory_validation_executions;")
+    assert [stage["state"] for stage in stages] == ["returned", "returned"]
 
 
 async def test_ordinary_cohort_foreign_authority_no_stage(

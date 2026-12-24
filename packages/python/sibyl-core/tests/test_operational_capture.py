@@ -11,6 +11,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.experience import OperationalExperience
 from sibyl_core.services.content_raw_persistence import remember_raw_memory, save_raw_memory
 from sibyl_core.services.operational_capture import OperationalSourceWrite, canonical_experience
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES, recall_capture
 
 
 @pytest.fixture
@@ -274,6 +275,23 @@ async def test_source_fence_survives_async_embedding(store, monkeypatch):
         await capture(outcome="late", expected=first.revision)
     rows = await store.execute_query("SELECT * FROM raw_captures WHERE uuid=$id;", id=first.id)
     assert rows[0]["raw_content"] == "during embedding"
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_an_update_lands_beside_a_write_that_edits_nothing(store, monkeypatch, write):
+    from sibyl_core.services import content_raw_persistence as owner
+
+    first = await capture()
+
+    async def interleave(memory, provider, *, timeout_seconds=None):
+        await write(store, "org", first.id)
+        return memory
+
+    monkeypatch.setattr(owner, "_raw_memory_with_embedding", interleave)
+    changed = await capture(outcome="late", expected=first.revision)
+    assert changed.revision == first.revision + 1
+    [row] = await store.execute_query("SELECT * FROM raw_captures WHERE uuid=$id;", id=first.id)
+    assert row["retrieval_count"] == (3 if write is recall_capture else 0)
 
 
 async def test_actual_embedding_provider_is_not_called_for_replay_or_refusal(store):

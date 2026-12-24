@@ -21,6 +21,7 @@ from sibyl_core.backends.surreal.id_lookups import RAW_CAPTURE_STATE_FOR_KEY, ro
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.embeddings.provenance import vector_identity
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.content_models import RawMemory, raw_memory_capture_sidecar
 from sibyl_core.services.content_raw_persistence import (
     get_raw_memory,
@@ -60,11 +61,11 @@ from sibyl_core.tasks.procedure_review import review_digest
 if TYPE_CHECKING:
     from sibyl_core.services.graph_read_validation import GraphReadValidation
 
-COHORT_SNAPSHOT = """
-LET $captures=(SELECT * OMIT embedding, retrieval_count, citation_count, misled_count, last_recalled_at, last_used_at, metadata.embedding_metadata FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid);
+COHORT_SNAPSHOT = f"""
+LET $captures=(SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid);
 LET $states=(SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id=$org
     AND source_kind='raw_capture' AND source_id IN $source_ids ORDER BY source_id);
-LET $snapshot={captures:$captures,states:$states};
+LET $snapshot={{captures:$captures,states:$states}};
 LET $snapshot_digest=crypto::sha256(type::string($snapshot));
 """
 COHORT_AFFINITY = (

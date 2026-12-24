@@ -17,6 +17,7 @@ from sibyl_core.services.content_raw_persistence import (
     save_raw_memory,
 )
 from sibyl_core.services.memory_source_validation import SourceAuthorityResolver
+from sibyl_core.services.ordinary_evidence_origin import made_from
 from sibyl_core.services.reflection_supersession import correction_parent_id
 from sibyl_core.services.reflection_validation import (
     ORDINARY_SNAPSHOT,
@@ -276,7 +277,7 @@ async def _reflection_root(org: str, principal: str, candidate_id: str, resolver
         if correction.status != "corrected" or correction.content != current.memory.raw_content:
             raise SourceUnavailableError()
         parent = await prepare_stored_reflection(org, principal, row["parent_id"], resolver)
-        if correction.parent_candidate_sha256 != parent.snapshot_sha256:
+        if not await made_from(correction.parent_candidate_sha256, parent):
             raise SourceUnavailableError()
         if current.observations != parent.observations:
             raise SourceUnavailableError()
