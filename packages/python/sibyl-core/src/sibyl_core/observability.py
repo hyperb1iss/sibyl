@@ -280,6 +280,12 @@ class TelemetryRegistry:
             self.observe("sibyl_search_operation_results", result_count, labels=labels)
         self.record_event("search", status=status, duration_ms=duration_ms, labels=labels)
 
+    def record_tool_call(self, *, tool: str, status: str, duration_ms: float) -> None:
+        labels = {"tool": tool, "status": status}
+        self.increment("sibyl_mcp_tool_calls_total", labels=labels)
+        self.observe("sibyl_mcp_tool_call_duration_ms", duration_ms, labels=labels)
+        self.record_event("mcp", status=status, duration_ms=duration_ms, labels=labels)
+
     def record_job_enqueued(self, *, function: str, created: bool) -> None:
         labels = {"function": function, "status": "created" if created else "duplicate"}
         self.increment("sibyl_jobs_enqueued_total", labels=labels)
@@ -625,6 +631,7 @@ def _summaries(events: list[TelemetryEvent]) -> dict[str, dict[str, float | int]
         by_category[event.category].append(event)
     categories = (
         "api",
+        "mcp",
         "surreal",
         "memory",
         "search",

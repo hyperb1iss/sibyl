@@ -1,4 +1,4 @@
-"""What an MCP client reads when a call fails."""
+"""What an MCP client reads when a call fails, and what the server counts."""
 
 from __future__ import annotations
 
@@ -6,16 +6,21 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx2
 import pytest
 from mcp import Client
 
 import sibyl.mcp_tools.context as mcp_context
+from sibyl.api import access_log
 from sibyl.config import settings
 from sibyl.locks import LockAcquisitionError
+from sibyl.main import create_combined_app
 from sibyl.mcp_tools import management
 from sibyl.server import create_mcp_server
 from sibyl_core.errors import RevisionConflictError
+from sibyl_core.observability import telemetry_registry
 from sibyl_core.services.surreal_content import MemoryScope
+from sibyl_core.tools.responses import ExploreResponse
 
 MASKED = "Error executing tool"
 
@@ -190,3 +195,104 @@ async def test_a_hidden_memory_reads_exactly_like_a_missing_one(
             entity_id=memory_id,
             data={"action": "wrong", "reason": "It never happened."},
         ) == (True, f"{MASKED} manage: Entity not found: {memory_id}")
+
+
+@pytest.mark.asyncio
+async def test_tool_calls_are_counted_by_name_and_outcome(
+    caller: mcp_context.McpContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = telemetry_registry()
+    registry.reset()
+    explore = AsyncMock(return_value=ExploreResponse("list", entities=[], total=0, filters={}))
+    monkeypatch.setattr("sibyl_core.tools.core.explore", explore)
+
+    await call("explore", mode="list", project="project-open")
+    await call("search", query="auth")
+    await call("manage", action="complete_task")
+    explore.side_effect = RuntimeError("connection lost")
+    await call("explore", mode="list", project="project-open")
+    await call("no_such_tool")
+
+    snapshot = registry.snapshot()
+    counts = {
+        (metric["labels"]["tool"], metric["labels"]["status"]): metric["value"]
+        for metric in snapshot["metrics"]
+        if metric["name"] == "sibyl_mcp_tool_calls_total"
+    }
+    assert counts == {
+        ("explore", "ok"): 1,
+        ("search", "refused"): 1,
+        ("manage", "refused"): 1,
+        ("explore", "error"): 1,
+        ("unknown", "refused"): 1,
+    }
+    assert snapshot["summaries"]["mcp"]["count"] == 5
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_mount_is_in_the_access_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "mcp_auth_mode", "off")
+    monkeypatch.setattr(settings, "server_url", "http://127.0.0.1:3334")
+    persisted: list[bool] = []
+    monkeypatch.setattr(
+        access_log, "schedule_runtime_rollup_persist", lambda: persisted.append(True)
+    )
+    registry = telemetry_registry()
+    registry.reset()
+    mcp = create_mcp_server()
+    monkeypatch.setattr("sibyl.server.create_mcp_server", lambda: mcp)
+    app = create_combined_app(host="127.0.0.1", port=3334)
+
+    async with (
+        mcp.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url=settings.server_url
+        ) as client,
+    ):
+        served = await client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "mcp-protocol-version": "2025-06-18",
+            },
+        )
+        await client.get("/mcp")
+        await client.get("/wp-login.php")
+
+    assert served.status_code == 200
+    requests = {
+        (metric["labels"]["method"], metric["labels"]["route"], metric["labels"]["status"])
+        for metric in registry.snapshot()["metrics"]
+        if metric["name"] == "sibyl_api_requests_total"
+    }
+    assert requests == {
+        ("POST", "/mcp", "200"),
+        ("GET", "/mcp", "405"),
+        ("GET", "/unmatched", "404"),
+    }
+    assert len(persisted) == 3
+
+
+@pytest.mark.asyncio
+async def test_the_access_log_times_a_stream_to_its_end_and_passes_it_through() -> None:
+    registry = telemetry_registry()
+    registry.reset()
+    sent: list[str] = []
+    counted_before_the_end: list[int] = []
+
+    async def stream(scope, receive, send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"a", "more_body": True})
+        counted_before_the_end.append(registry.snapshot()["summaries"]["api"]["count"])
+        await send({"type": "http.response.body", "body": b"b", "more_body": False})
+
+    async def send(message) -> None:
+        sent.append(message["type"])
+
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": [], "query_string": b""}
+    await access_log.McpAccessLog(stream)(scope, AsyncMock(), send)
+
+    assert sent == ["http.response.start", "http.response.body", "http.response.body"]
+    assert counted_before_the_end == [0]
+    assert registry.snapshot()["summaries"]["api"]["count"] == 1

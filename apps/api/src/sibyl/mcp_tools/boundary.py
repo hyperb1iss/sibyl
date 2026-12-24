@@ -1,9 +1,10 @@
-"""Where MCP tool calls enter, and what a caller may read when one fails."""
+"""Where MCP tool calls enter: what a caller may read, and what is counted."""
 
+import time
 from typing import Any
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 from sibyl.auth.memory_targets import RelatedTargetNotFoundError
 from sibyl.locks import LockAcquisitionError
@@ -16,6 +17,7 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
+from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.services.source_observations import SourceUnavailableError
 
 # Raised below the tools, each with a message written for the person asking.
@@ -40,15 +42,42 @@ def refusal_reason(error: BaseException | None) -> str | None:
     return None
 
 
+def _outcome(result: Any) -> str:
+    """Tools that answer `success: false` did not do what was asked."""
+    answer = getattr(result, "structured_content", None)
+    if not isinstance(answer, dict) or answer.get("success") is not False:
+        return "ok"
+    return "error" if answer.get("failure") == "unfinished" else "refused"
+
+
 class SibylMCPServer(MCPServer):
-    """An MCP server that explains its refusals."""
+    """An MCP server that explains its refusals and counts its tool calls."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        started_at = time.perf_counter()
+        outcome = "cancelled"
         try:
-            return await super().call_tool(name, arguments, context)
+            result = await super().call_tool(name, arguments, context)
+            outcome = _outcome(result)
+            return result
         except UnexpectedToolError as exc:
             reason = refusal_reason(exc.__cause__)
+            outcome = "error" if reason is None else "refused"
             if reason is None:
                 raise
             # `exc` names the tool, as the SDK does for a refusal of its own.
             raise ToolRefusedError(f"{exc}: {reason}") from exc.__cause__
+        except ToolError:
+            outcome = "refused"
+            raise
+        except Exception:
+            outcome = "error"
+            raise
+        finally:
+            # The name comes from the caller, so an unknown one is not a label.
+            known = self._tool_manager.get_tool(name) is not None
+            telemetry_registry().record_tool_call(
+                tool=name if known else "unknown",
+                status=outcome,
+                duration_ms=elapsed_ms(started_at),
+            )

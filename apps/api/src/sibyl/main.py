@@ -177,6 +177,7 @@ def create_combined_app(host: str | None = None, port: int | None = None) -> Sta
     Returns:
         Combined Starlette application
     """
+    from sibyl.api.access_log import McpAccessLog
     from sibyl.api.app import create_api_app
     from sibyl.server import create_mcp_server
 
@@ -190,7 +191,7 @@ def create_combined_app(host: str | None = None, port: int | None = None) -> Sta
     # Create MCP server
     mcp = create_mcp_server()
 
-    mcp_app = mcp_http_app(mcp, host, port)
+    mcp_app = McpAccessLog(mcp_http_app(mcp, host, port))
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> "AsyncGenerator[None]":

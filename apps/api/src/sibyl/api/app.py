@@ -18,6 +18,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import WebSocketRoute
 
+from sibyl.api.access_log import record_request
 from sibyl.api.errors import (
     REQUEST_ID_HEADER,
     generate_request_id,
@@ -73,8 +74,6 @@ from sibyl.auth.middleware import AuthMiddleware
 from sibyl.config import settings
 from sibyl.runtime_provenance import get_runtime_provenance
 from sibyl.runtime_services import RuntimeServices
-from sibyl.services.telemetry import schedule_runtime_rollup_persist
-from sibyl_core.observability import telemetry_registry
 from sibyl_core.version_contract import MIN_CLIENT_HEADER, SERVER_VERSION_HEADER
 
 log = structlog.get_logger()
@@ -91,22 +90,13 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         duration_ms = (time.perf_counter() - start) * 1000
         response.headers[REQUEST_ID_HEADER] = request_id
 
-        log.info(
-            "request",
-            request_id=request_id,
-            method=request.method,
-            path=request.url.path,
-            status=response.status_code,
-            duration_ms=round(duration_ms, 2),
-            client=request.client.host if request.client else None,
-        )
-        telemetry_registry().record_api_request(
-            method=request.method,
+        record_request(
+            request,
             route=_route_label(request),
             status_code=response.status_code,
             duration_ms=duration_ms,
+            request_id=request_id,
         )
-        schedule_runtime_rollup_persist()
         return response
 
 
