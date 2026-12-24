@@ -48,6 +48,7 @@ from sibyl_core.services.content_raw_persistence import (
     _raw_memories_with_embeddings,
     _raw_memory_without_embedding,
 )
+from sibyl_core.services.content_raw_recall import _not_a_capture_sidecar
 from sibyl_core.services.embedding_sweep import (
     STATE_PROJECTION,
     page_after_cursor,
@@ -165,6 +166,9 @@ def _raw_owed_predicate(expected_metadata: Mapping[str, object]) -> str:
     The same rows, for the stamp ``$expected_metadata`` is bound to (see
     ``vector_identity_differs_from``). The reads below use it; the progress
     count decodes every row whatever its predicate and keeps the other.
+
+    A capture sidecar is never owed a vector. No search reads one, and its
+    text goes on saying what a correction has since hidden or deleted.
     """
     return (
         "(embedding = NONE OR metadata.embedding_metadata IN [NONE, NULL] "
@@ -172,7 +176,7 @@ def _raw_owed_predicate(expected_metadata: Mapping[str, object]) -> str:
         + vector_identity_differs_from(
             "metadata.embedding_metadata", "expected_metadata", expected_metadata
         )
-        + ")"
+        + f") AND {_not_a_capture_sidecar()}"
     )
 
 
@@ -209,15 +213,19 @@ _RAW_EMBEDDING_FETCH_QUERY = (
     "review_state, deleted_at, title, raw_content, embedding, metadata "
     "FROM $records WHERE organization_id = $organization_id;"
 )
+
+
 # How far a converting organization has come, for the raw lane's readiness:
 # one read, only after a pass that did not reach every row.
-_RAW_EMBEDDING_PROGRESS_QUERY = (
-    "SELECT count(embedding != NONE AND "
-    + vector_space_predicate("metadata.embedding_metadata", "expected_metadata")
-    + f") AS in_model, count({_RAW_EMBEDDING_OWED_PREDICATE}) AS owed "
-    "FROM raw_captures WHERE organization_id = $organization_id AND deleted_at = NONE "
-    "GROUP ALL;"
-)
+def _raw_progress_query() -> str:
+    return (
+        "SELECT count(embedding != NONE AND "
+        + vector_space_predicate("metadata.embedding_metadata", "expected_metadata")
+        + f") AS in_model, count({_RAW_EMBEDDING_OWED_PREDICATE}) AS owed "
+        "FROM raw_captures WHERE organization_id = $organization_id AND deleted_at = NONE "
+        f"AND {_not_a_capture_sidecar()} GROUP ALL;"
+    )
+
 
 # Only the vector and its provenance move. A full-row upsert would bump the
 # revision, and revision is what sealed readers compare against their snapshots.
@@ -770,7 +778,7 @@ async def _release_lease(
     try:
         if not complete:
             progress = await run.rows(
-                _RAW_EMBEDDING_PROGRESS_QUERY,
+                _raw_progress_query(),
                 organization_id=run.organization_id,
                 expected_metadata=run.expected_metadata,
             )
