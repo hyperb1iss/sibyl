@@ -388,6 +388,7 @@ async def test_members_post_and_every_reader_sees_it(org: SimpleNamespace) -> No
         "user_id": org.ada,
         "name": "Ada",
         "email": email(org, "Ada"),
+        "handle": "ada",
         "agent": "claude-code",
         "session": "session-1",
     }
@@ -406,6 +407,61 @@ async def test_members_post_and_every_reader_sees_it(org: SimpleNamespace) -> No
     elsewhere = await feed(org, org.ozzy, organization=org.other_org)
     assert elsewhere.status_code == 200
     assert elsewhere.json()["messages"] == []
+
+
+@pytest.mark.parametrize(
+    "params", [{}, {"since": NetCursor(created_ns=0, uuid="").encode()}], ids=["newest", "since"]
+)
+async def test_a_message_says_where_to_answer_its_author(
+    org: SimpleNamespace, params: dict[str, str]
+) -> None:
+    """The handle is the author's in this organization, and is gone once they leave it."""
+    await org.auth.execute_query(
+        "CREATE organization_members CONTENT $record;",
+        record={
+            "uuid": str(uuid4()),
+            "organization_id": org.other_org,
+            "user_id": org.ada,
+            "role": "member",
+            "handle": "ada-elsewhere",
+        },
+    )
+    for author in (org.ada, org.grace):
+        posted = await post(org, author, channel="@owen", body="ready for you")
+        assert posted.status_code == 201, posted.text
+    await settle(org)
+
+    async def authors() -> list[tuple[str, str | None]]:
+        read = await feed(org, org.owen, channel="@owen", **params)
+        assert read.status_code == 200, read.text
+        return [(m["author"]["name"], m["author"]["handle"]) for m in read.json()["messages"]]
+
+    assert sorted(await authors()) == [("Ada", "ada"), ("Grace", "grace")]
+
+    await org.auth.execute_query(
+        "DELETE organization_members WHERE organization_id = $org AND user_id = $user;",
+        org=org.id,
+        user=org.ada,
+    )
+
+    assert sorted(await authors()) == [("Ada", None), ("Grace", "grace")]
+
+
+async def test_a_failed_handle_lookup_still_delivers_the_messages(
+    org: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unavailable(**_: object) -> dict[str, str]:
+        raise RuntimeError("auth storage is down")
+
+    monkeypatch.setattr(net_routes, "get_member_handles", unavailable)
+
+    posted = await post(org, org.ada, channel="#reviews", body="still here")
+    await settle(org)
+    read = await feed(org, org.grace)
+
+    assert posted.status_code == 201, posted.text
+    (message,) = read.json()["messages"]
+    assert (message["author"]["name"], message["author"]["handle"]) == ("Ada", None)
 
 
 async def test_viewers_cannot_post(org: SimpleNamespace) -> None:

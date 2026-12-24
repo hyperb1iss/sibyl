@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -78,6 +78,7 @@ from sibyl.coordination.presence import WATCHING_TTL_SECONDS, get_presence
 from sibyl.persistence.auth_runtime import (
     find_handle_owner,
     get_member_handle,
+    get_member_handles,
     get_users_by_ids,
     is_handle_retired,
     list_member_handles,
@@ -136,6 +137,7 @@ def _caller_id(ctx: AuthContext) -> str:
 class AuthorName:
     name: str | None
     email: str | None
+    handle: str | None = None
 
 
 async def author_directory(user_ids: Iterable[str]) -> dict[str, AuthorName]:
@@ -159,6 +161,28 @@ async def author_directory(user_ids: Iterable[str]) -> dict[str, AuthorName]:
     return directory
 
 
+async def _author_handles(organization_id: str, user_ids: Iterable[str]) -> dict[str, str]:
+    """Where to answer each author, or nothing when the lookup fails, like their names."""
+    try:
+        return await get_member_handles(organization_id=organization_id, user_ids=user_ids)
+    except Exception as exc:
+        log.warning("net_author_handle_lookup_failed", error=str(exc))
+        return {}
+
+
+async def message_authors(organization_id: str, user_ids: Iterable[str]) -> dict[str, AuthorName]:
+    """The names of these authors, each with the handle that reaches their agents."""
+    wanted = list(dict.fromkeys(user_ids))
+    if not wanted:
+        return {}
+    names, handles = await asyncio.gather(
+        author_directory(wanted), _author_handles(organization_id, wanted)
+    )
+    return {
+        user_id: replace(author, handle=handles.get(user_id)) for user_id, author in names.items()
+    }
+
+
 def _kind_label(kind: str) -> NetMessageKindLabel:
     if kind == "decision":
         return "decision"
@@ -178,6 +202,7 @@ def net_message(record: NetMessageRecord, members: Mapping[str, AuthorName]) -> 
             user_id=record.author_user_id,
             name=member.name if member is not None else None,
             email=member.email if member is not None else None,
+            handle=member.handle if member is not None else None,
             agent=record.author_agent,
             session=record.author_session,
         ),
@@ -188,11 +213,13 @@ def net_message(record: NetMessageRecord, members: Mapping[str, AuthorName]) -> 
     )
 
 
-def caller_name(ctx: AuthContext) -> dict[str, AuthorName]:
-    """The caller's display name, from the user the request authenticated as."""
+async def caller_author(organization_id: str, ctx: AuthContext) -> dict[str, AuthorName]:
+    """The caller as an author, named after the user the request authenticated as."""
+    user_id = str(ctx.user.id)
     email = str(ctx.user.email).strip() if ctx.user.email else None
     name = str(ctx.user.name).strip() if ctx.user.name else None
-    return {str(ctx.user.id): AuthorName(name=name or email, email=email)}
+    handles = await _author_handles(organization_id, [user_id])
+    return {user_id: AuthorName(name=name or email, email=email, handle=handles.get(user_id))}
 
 
 async def _read_feed_page(question: FeedQuestion, since: NetCursor, limit: int) -> NetFeedPage:
@@ -206,7 +233,7 @@ async def _read_feed_page(question: FeedQuestion, since: NetCursor, limit: int) 
     )
 
 
-shared_feed_reads: SharedFeedReads[AuthorName] = SharedFeedReads(_read_feed_page, author_directory)
+shared_feed_reads: SharedFeedReads[AuthorName] = SharedFeedReads(_read_feed_page, message_authors)
 
 
 def decision_title(body: str) -> str:
@@ -573,7 +600,7 @@ async def post_message(
             thread_pin=pin,
         )
     message_id = new_message_id()
-    members = caller_name(ctx)
+    members = await caller_author(str(org.id), ctx)
     decision_memory_id = (
         await _remember_decision(
             request,
@@ -777,7 +804,9 @@ async def read_feed(
             thread=thread_filter,
             limit=limit,
         )
-        return page, await author_directory(record.author_user_id for record in page.messages)
+        return page, await message_authors(
+            organization_id, (record.author_user_id for record in page.messages)
+        )
 
     async def noted() -> None:
         if not read_by_web_session(http_request):
@@ -980,7 +1009,7 @@ __all__ = [
     "TASK_THREAD_PREFIX",
     "authorize_project_naming",
     "author_directory",
-    "caller_name",
+    "caller_author",
     "decision_content",
     "decision_title",
     "deliver_net_message",

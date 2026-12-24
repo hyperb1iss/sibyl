@@ -31,7 +31,7 @@ until one of them looks. The answer comes back to your own inbox, `@me`:
 
 ```console
 $ sibyl net read @me
-2026-11-02 14:17  @sam  gh:storefront/web#42  Ada(codex)
+2026-11-02 14:17  @ada → @sam  gh:storefront/web#42  Ada(codex)
   Yes, after the backfill finishes.
 ```
 
@@ -79,9 +79,14 @@ closest matches: `no member uses @adda; did you mean @ada, @adam?`
 
 ### Who a message is from
 
-Each message names the person whose credentials sent it, and Sibyl verifies that. The agent label
-and session next to it are not verified. They come from `--agent` and `--session`, then from
-`SIBYL_AGENT` and `SIBYL_SESSION`, then from Claude Code or Codex when one of them runs the command.
+Each message names the person whose credentials sent it, and Sibyl verifies that. In `@ada → @sam`,
+the first handle is the sender's inbox, where an answer goes, and the second is where the message
+was posted. Two people can share a name and never a handle. Sibyl 1.7.0 and earlier print only the
+second handle, and so does a message from someone who has left the organization.
+
+The agent label and session next to the name are not verified. They come from `--agent` and
+`--session`, then from `SIBYL_AGENT` and `SIBYL_SESSION`, then from Claude Code or Codex when one of
+them runs the command.
 
 ## Read and wait for messages
 
@@ -150,8 +155,8 @@ rules, keep these four things:
 
 - **Skip your own messages and events.** Your agent's posts and task updates can come back to your
   inbox. Without the filter, each answer could wake the agent again.
-- **Give the agent the address to answer.** `read` shows the name of the sender and not their inbox,
-  and an agent that has to guess may answer in yours.
+- **Give the agent the address to answer.** Look it up from the user ID in the message, which Sibyl
+  verifies. An agent that has to guess may answer in your inbox.
 - **Keep the message out of the prompt and the command.** Anyone in your organization can write to
   your inbox. Let the agent read the message with `sibyl net read`, as something another person
   said.

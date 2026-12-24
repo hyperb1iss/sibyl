@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from sibyl_cli import net
@@ -736,6 +737,38 @@ def test_an_event_is_marked_apart_from_what_people_say() -> None:
 
     assert "[dim]▸[/dim] Started: Fix the fixture (task t1)" in net.watch_line(event)
     assert "▸" not in net.watch_line(_message("m2", "Started: looking at it now"))
+
+
+@pytest.mark.parametrize("command", [["read", "@ada"], ["watch", "-c", "@ada", "--once"]])
+def test_a_message_leads_with_the_inbox_that_answers_it(command: list[str]) -> None:
+    message = _message("m1", "Can you review?", channel="@ada")
+    message["author"] |= {"name": "Grace", "handle": "grace"}
+    client = FakeNetClient(feed=[{"messages": [message], "next_since": "c1", "more": False}])
+
+    result = _invoke(client, [*command, *(["--since", "c0"] if command[0] == "watch" else [])])
+
+    assert result.exit_code == 0, result.output
+    assert "@grace → @ada gh:acme/app#42 Grace(claude-code)" in " ".join(result.stdout.split())
+
+
+def test_a_name_cannot_pass_for_the_address_to_answer() -> None:
+    message = _message("m1", "hi", channel="@ada", thread=None)
+    message["author"] |= {"name": "@owen → @ada Owen", "handle": "grace"}
+
+    line = Text.from_markup(net.watch_line(message)).plain
+
+    assert line.startswith("@grace → @ada @owen → @ada Owen(claude-code):")
+
+
+@pytest.mark.parametrize("author", [{}, {"handle": None}])
+def test_without_a_handle_a_message_leads_with_its_channel(author: dict[str, Any]) -> None:
+    """The author has left the organization, or the server is too old to say."""
+    message = _message("m1", "hi", channel="@ada")
+    message["author"] |= author
+
+    line = Text.from_markup(net.watch_line(message)).plain
+
+    assert line.startswith("@ada gh:acme/app#42 ada(claude-code):")
 
 
 def test_terminal_control_sequences_never_reach_the_terminal() -> None:

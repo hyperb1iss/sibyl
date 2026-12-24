@@ -252,7 +252,16 @@ def _who(message: Mapping[str, Any]) -> str:
 
 
 def _where(message: Mapping[str, Any]) -> list[str]:
+    """`<@sender> → <channel>` and the thread.
+
+    The sender's handle leads because it is the address to answer, and the
+    server gives it out: a display name further on cannot pass for it. An
+    author who has left has none, and nor has any on an older server.
+    """
     parts = [f"[bold {ELECTRIC_PURPLE}]{escape(_one_line(message.get('channel')))}[/]"]
+    author = message.get("author")
+    if handle := author.get("handle") if isinstance(author, Mapping) else None:
+        parts[0] = f"[bold {NEON_CYAN}]@{escape(_one_line(handle))}[/] [dim]→[/dim] {parts[0]}"
     if thread := message.get("thread"):
         parts.append(f"[{CORAL}]{escape(_one_line(thread))}[/{CORAL}]")
     return parts
@@ -265,7 +274,7 @@ def _first_line(body: object) -> str:
 
 
 def watch_line(message: Mapping[str, Any]) -> str:
-    """`<channel> <thread?> <author>(<agent>): <first line>` as Rich markup."""
+    """`<@sender> → <channel> <thread?> <author>(<agent>): <first line>` as Rich markup."""
     marker = ""
     if message.get("kind") == "decision":
         marker = f"[{ELECTRIC_YELLOW}]◆[/{ELECTRIC_YELLOW}] "

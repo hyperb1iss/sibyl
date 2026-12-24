@@ -74,7 +74,7 @@ class SharedFeedReads[A]:
     def __init__(
         self,
         read_page: Callable[[FeedQuestion, NetCursor, int], Awaitable[NetFeedPage]],
-        authors: Callable[[Iterable[str]], Awaitable[Mapping[str, A]]],
+        authors: Callable[[str, Iterable[str]], Awaitable[Mapping[str, A]]],
     ) -> None:
         self._read_page = read_page
         self._authors = authors
@@ -103,7 +103,7 @@ class SharedFeedReads[A]:
         if answer is not None:
             return answer
         page = await self._read_page(question, since, limit)
-        return page, await self._authors(_author_ids(page.messages))
+        return page, await self._authors(question[0], _author_ids(page.messages))
 
     def in_flight(self) -> int:
         return len(self._flights)
@@ -127,7 +127,8 @@ class SharedFeedReads[A]:
             shared = await self._read_page(question, since, max(ask.limit for ask in asks))
             pages = [page_after(shared, ask.since, ask.limit) for ask in asks]
             authors = await self._authors(
-                _author_ids(message for page in pages if page for message in page.messages)
+                question[0],
+                _author_ids(message for page in pages if page for message in page.messages),
             )
         except BaseException as exc:
             for ask in asks:
