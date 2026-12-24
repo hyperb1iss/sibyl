@@ -17,7 +17,7 @@ from sibyl.persistence.organization_common import InvitationAcceptance, Invitati
 from sibyl.persistence.surreal import content, member_handles, organization_runtime
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common, projects
 from sibyl.persistence.surreal.auth_runtime.sessions import validate_access_session
-from sibyl.persistence.surreal.member_handles import handle_retired
+from sibyl.persistence.surreal.member_handles import handle_retired, member_handle
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.backends.surreal import SurrealAuthClient
 from sibyl_core.backends.surreal.records import normalize_records
@@ -230,20 +230,25 @@ async def test_a_revoked_invitation_lets_nobody_in(
     assert query_number, "the two never overlapped"
 
 
-@pytest.mark.asyncio
-@AT_EVERY_QUERY
-@pytest.mark.parametrize("second", [USER, UUID(int=0xCC)], ids=["same_person", "another_person"])
-async def test_one_invitation_lets_one_person_in_once(
-    invitations: SurrealAuthClient, second: UUID, before: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Two people can hold the invited address in turn, and one can click twice."""
+@pytest.fixture
+def unlocked_handles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whoever joins inside another's join can't wait for the lock the other holds."""
 
     @asynccontextmanager
     async def unlocked(_organization_id: str):
         yield
 
-    # The second runs inside the first, so it can't wait for the first's lock.
     monkeypatch.setattr(member_handles, "handles_locked", unlocked)
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.usefixtures("unlocked_handles")
+@pytest.mark.parametrize("second", [USER, UUID(int=0xCC)], ids=["same_person", "another_person"])
+async def test_one_invitation_lets_one_person_in_once(
+    invitations: SurrealAuthClient, second: UUID, before: bool
+) -> None:
+    """Two people can hold the invited address in turn, and one can click twice."""
     for query_number in count():
         organization = await _organization(invitations)
         invitation = await _invite_ada(organization, "member")
@@ -258,6 +263,92 @@ async def test_one_invitation_lets_one_person_in_once(
             break
         assert (first_answer is None) != (second_answer is None), query_number
         assert len(await _roles(invitations, organization)) == 2, query_number
+    assert query_number, "the two never overlapped"
+
+
+async def _remove(organization: UUID, user: UUID) -> None:
+    await organization_runtime.remove_org_member(
+        slug=organization.hex, actor_id=SOMEONE_ELSE, target_user_id=user, request=REQUEST
+    )
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+async def test_an_invitation_still_counts_for_a_member_removed_meanwhile(
+    invitations: SurrealAuthClient, before: bool
+) -> None:
+    orders = set()
+    for query_number in count():
+        organization = await _organization(invitations)
+        await _member(invitations, organization, USER, "viewer", "ada-2")
+        invitation = await _invite_ada(organization, "admin")
+        accepted, _, overlapped = await _run_with(
+            invitations,
+            partial(_accept, invitation),
+            partial(_remove, organization, USER),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        used = await _invitation(invitations, invitation)
+        assert used is not None
+        assert accepted is not None, query_number
+        assert used.get("accepted_by_user_id") == str(USER), query_number
+        role = (await _roles(invitations, organization)).get(str(USER))
+        handle = await member_handle(
+            invitations, organization_id=str(organization), user_id=str(USER)
+        )
+        assert (role, handle) in {("admin", "ada-2"), (None, None)}, query_number
+        orders.add(role)
+    assert orders == {"admin", None}, "she was never removed on both sides of joining"
+
+
+async def _add_ada(organization: UUID) -> bool:
+    """Whether the owner could add her as a member, rather than hear she already is one."""
+    try:
+        await organization_runtime.add_org_member(
+            slug=organization.hex,
+            actor_id=SOMEONE_ELSE,
+            target_user_id=USER,
+            role=OrganizationRole.MEMBER,
+            request=REQUEST,
+        )
+    except HTTPException as refused:
+        if refused.status_code != 409:
+            raise
+        return False
+    return True
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.usefixtures("unlocked_handles")
+@pytest.mark.parametrize("outer", ["accepts", "is_added"])
+@pytest.mark.parametrize("inner", ["accepts", "is_added"])
+async def test_a_person_who_joins_twice_at_once_joins(
+    invitations: SurrealAuthClient, outer: str, inner: str, before: bool
+) -> None:
+    for query_number in count():
+        organization = await _organization(invitations)
+        invited = [await _invite_ada(organization, role) for role in ("viewer", "admin")]
+        steps = [
+            partial(_accept, invitation) if step == "accepts" else partial(_add_ada, organization)
+            for step, invitation in zip((outer, inner), invited, strict=True)
+        ]
+        *answers, overlapped = await _run_with(
+            invitations, *steps, query_number=query_number, before=before
+        )
+        if not overlapped:
+            break
+        assert any(answers), query_number
+        for step, invitation, answer in zip((outer, inner), invited, answers, strict=True):
+            used = await _invitation(invitations, invitation)
+            assert used is not None
+            if step == "accepts":
+                assert answer is not None, query_number
+            assert ("accepted_at" in used) == (step == "accepts"), query_number
+        assert str(USER) in await _roles(invitations, organization), query_number
     assert query_number, "the two never overlapped"
 
 

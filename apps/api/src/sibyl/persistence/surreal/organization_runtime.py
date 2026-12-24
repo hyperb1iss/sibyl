@@ -49,6 +49,7 @@ from sibyl.persistence.surreal.auth_runtime.projects import verify_entity_projec
 from sibyl.persistence.surreal.auth_runtime.sessions import resolve_auth_context
 from sibyl.persistence.surreal.member_handles import (
     JOIN,
+    MEMBERSHIP,
     create_membership,
     first_member_handle,
     retire_member_handles,
@@ -542,9 +543,7 @@ async def _load_invitation_accept_records(
     client: QueryClient,
     *,
     token: str,
-    user_id: UUID,
 ) -> tuple[
-    SurrealRecord | None,
     SurrealRecord | None,
     SurrealRecord | None,
     SurrealRecord | None,
@@ -566,16 +565,6 @@ async def _load_invitation_accept_records(
                     )
                     LIMIT 1
                 )[0],
-                membership: (
-                    SELECT * FROM organization_members
-                    WHERE organization_id IN (
-                        SELECT VALUE organization_id FROM organization_invitations
-                        WHERE token_hash = $token_hash OR token = $invitation_token
-                        LIMIT 1
-                    )
-                        AND user_id = $user_id
-                    LIMIT 1
-                )[0],
                 creator_membership: (
                     SELECT * FROM organization_members
                     WHERE organization_id IN (
@@ -594,13 +583,11 @@ async def _load_invitation_accept_records(
         """,
         invitation_token=token,
         token_hash=_hash_invitation_token(token),
-        user_id=str(user_id),
     )
     payload = _record_payload(payload)
     return (
         _normalize_record(payload.get("invitation")),
         _normalize_record(payload.get("organization")),
-        _normalize_record(payload.get("membership")),
         _normalize_record(payload.get("creator_membership")),
     )
 
@@ -1224,24 +1211,27 @@ async def add_org_member(
                 updated_at=now,
             )
         else:
-            write_result = await create_membership(
-                client,
-                {
-                    "uuid": str(uuid4()),
-                    "organization_id": str(organization_id),
-                    "user_id": str(target_user_id),
-                    "role": role.value,
-                    "created_at": now,
-                    "updated_at": now,
-                },
-            )
+            try:
+                write_result = await create_membership(
+                    client,
+                    {
+                        "uuid": str(uuid4()),
+                        "organization_id": str(organization_id),
+                        "user_id": str(target_user_id),
+                        "role": role.value,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                )
+            except Exception as exc:
+                if _is_uniqueness_error(str(exc)):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="User is already a member",
+                    ) from exc
+                raise
         error = _query_error(write_result)
         if error is not None:
-            if _is_uniqueness_error(error):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="User is already a member",
-                )
             raise RuntimeError(error)
         written = _normalize_records(write_result)
         if not written:
@@ -1558,17 +1548,21 @@ async def delete_org_invitation(
 # does deleting its organization.
 _SPEND_INVITATION = (
     "UPDATE organization_invitations "
-    "SET accepted_at = $now, accepted_by_user_id = $user_id, updated_at = $now "
+    "SET accepted_at = $now, accepted_by_user_id = $record.user_id, updated_at = $now "
     "WHERE uuid = $invitation_id AND accepted_at = NONE "
     "AND (expires_at = NONE OR expires_at > $now)"
 )
 # An invitation gives access and never takes any: an owner whom an admin invites
-# as a member stays an owner.
-_RAISE_ROLE = """{
+# as a member stays an owner. A new member comes in as a viewer and is raised
+# from there. Whether someone is a member yet is asked in here, because they can
+# be removed, or join in another way, while they accept.
+_JOIN_WITH_ROLE = f"""{{
+    IF array::is_empty(({MEMBERSHIP})) {{ {JOIN} }};
     UPDATE organization_members SET role = $role, updated_at = $now
-        WHERE uuid = $membership_id AND role IN $lower_roles;
-    RETURN SELECT * FROM organization_members WHERE uuid = $membership_id;
-}"""
+        WHERE organization_id = $record.organization_id AND user_id = $record.user_id
+            AND role IN $lower_roles;
+    RETURN {MEMBERSHIP};
+}}"""  # noqa: S608
 
 
 async def accept_org_invitation(
@@ -1582,13 +1576,8 @@ async def accept_org_invitation(
         (
             invite,
             organization,
-            membership,
             creator_membership,
-        ) = await _load_invitation_accept_records(
-            client,
-            token=token,
-            user_id=user.id,
-        )
+        ) = await _load_invitation_accept_records(client, token=token)
         _require_usable_invitation(invite, email=user.email)
         assert invite is not None
 
@@ -1610,35 +1599,26 @@ async def accept_org_invitation(
             )
         invitation_id = _coerce_uuid(invite.get("uuid"), field_name="organization_invitations.uuid")
         now = _utcnow()
-        spending = {"invitation_id": str(invitation_id), "user_id": str(user.id), "now": now}
-        if membership is None:
-            joined = await create_membership(
-                client,
-                {
-                    "uuid": str(uuid4()),
-                    "organization_id": str(organization_id),
-                    "user_id": str(user.id),
-                    "role": role.value,
-                    "created_at": now,
-                    "updated_at": now,
-                },
-                query=only_while(_SPEND_INVITATION, JOIN),
-                **spending,
-            )
-        else:
-            joined = await client.execute_query(
-                only_while(_SPEND_INVITATION, _RAISE_ROLE),
-                membership_id=str(
-                    _coerce_uuid(membership.get("uuid"), field_name="membership.uuid")
-                ),
-                role=role.value,
-                lower_roles=[
-                    lower.value
-                    for lower in OrganizationRole
-                    if _ORG_ROLE_RANK[lower] < _ORG_ROLE_RANK[role]
-                ],
-                **spending,
-            )
+        joined = await create_membership(
+            client,
+            {
+                "uuid": str(uuid4()),
+                "organization_id": str(organization_id),
+                "user_id": str(user.id),
+                "role": OrganizationRole.VIEWER.value,
+                "created_at": now,
+                "updated_at": now,
+            },
+            query=only_while(_SPEND_INVITATION, _JOIN_WITH_ROLE),
+            invitation_id=str(invitation_id),
+            now=now,
+            role=role.value,
+            lower_roles=[
+                lower.value
+                for lower in OrganizationRole
+                if _ORG_ROLE_RANK[lower] < _ORG_ROLE_RANK[role]
+            ],
+        )
         if not _normalize_records(joined):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
