@@ -91,6 +91,18 @@ def _pending_upsert_entries(key: str) -> str:
     """.replace("@key@", key)
 
 
+def _promoted_column(key: str) -> str:
+    """Move a promoted column the way the upsert moves its attribute.
+
+    A key the write leaves out keeps the stored value, and one written as None
+    clears it. Lists filter on the column and reads show the attribute, so a
+    column that blanked while its attribute stayed put hid the row from lists.
+    """
+    return f"""{key} = $input.{key} ?? (
+        IF '{key}' IN object::keys($input.attributes) {{ NONE }} ELSE {{ {key} }}
+    )"""
+
+
 # `uuid IN $ids ORDER BY uuid` makes the 3.x planner walk the whole uuid index
 # in order and filter it (every entity of the namespace for a handful of ids).
 # Sorting the union lookup in an outer select keeps the point lookups and
@@ -146,7 +158,7 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     retrieval_count = $input.retrieval_count ?? retrieval_count ?? 0,
     citation_count = $input.citation_count ?? citation_count ?? 0,
     misled_count = $input.misled_count ?? misled_count ?? 0,
-    project_id = $input.project_id,
+    {_promoted_column("project_id")},
     -- Absent means "this write does not speak to scope", which is the common
     -- case: a write is a full replace and most callers rebuild an Entity
     -- without carrying the scope forward. Overwriting on absence let any
@@ -159,14 +171,14 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     -- the keys must not strip the writer's exact-match declaration off the row.
     retrieval_keys = $input.retrieval_keys ?? retrieval_keys,
     retrieval_keys_normalized = $input.retrieval_keys_normalized ?? retrieval_keys_normalized,
-    epic_id = $input.epic_id,
-    parent_task_id = $input.parent_task_id,
-    task_id = $input.task_id,
-    status = $input.status,
-    priority = $input.priority,
-    complexity = $input.complexity,
-    feature = $input.feature,
-    tags = $input.tags,
+    {_promoted_column("epic_id")},
+    {_promoted_column("parent_task_id")},
+    {_promoted_column("task_id")},
+    {_promoted_column("status")},
+    {_promoted_column("priority")},
+    {_promoted_column("complexity")},
+    {_promoted_column("feature")},
+    {_promoted_column("tags")},
     name_embedding = $input.name_embedding;
 """
 
