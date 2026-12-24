@@ -314,18 +314,22 @@ def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:
 def test_live_parts_together_run_every_live_test() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["live-ingestion"]
-    parts = {
-        entry["part"]: (entry["task"], entry["select"])
-        for entry in job["strategy"]["matrix"]["include"]
+    shards: dict[tuple[str, str], list[str]] = {}
+    for entry in job["strategy"]["matrix"]["include"]:
+        shards.setdefault((entry["task"], entry["select"]), []).append(entry["shard"])
+    split = "raw_repair_writes_stay_flat"
+    assert set(shards) == {
+        ("api:test-live", split),
+        ("api:test-live", f"not {split}"),
+        ("core:test-live", ""),
     }
-    split = parts["scale"][1]
-    assert parts == {
-        "scale": ("api:test-live", split),
-        "runtime": ("api:test-live", f"not {split}"),
-        "core": ("core:test-live", ""),
-    }
+    for slices in shards.values():
+        assert slices == [f"{index}/{len(slices)}" for index in range(1, len(slices) + 1)]
     run = next(step for step in job["steps"] if step.get("name") == "Run live ingestion primitives")
     assert run["run"] == "moon run ${{ matrix.task }}"
+    options = run["env"]["PYTEST_ADDOPTS"]
+    assert "-p sibyl_core.pytest_shard --shard ${{ matrix.shard }}" in options
+    assert '-k "${{ matrix.select }}"' in options
     live_tests = (REPO_ROOT / "apps/api/tests/test_surreal_live_runtime.py").read_text()
     assert f"def test_live_{split}" in live_tests
 

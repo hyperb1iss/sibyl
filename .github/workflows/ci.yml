@@ -703,19 +703,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One test seeds 21,000 captures and takes as long as all the others
-        # together, so it runs beside them. When a part outgrows the budget,
-        # split it again rather than raising timeout-minutes.
+        # One test seeds 21,000 captures and takes minutes by itself, so it runs
+        # beside the others, which split by hash as the core suite above does.
+        # When a part outgrows the budget, add a shard rather than raising
+        # timeout-minutes.
         include:
           - part: scale
             task: api:test-live
             select: raw_repair_writes_stay_flat
-          - part: runtime
+            shard: 1/1
+          - part: runtime 1/2
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-          - part: core
+            shard: 1/2
+          - part: runtime 2/2
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 2/2
+          - part: core 1/2
             task: core:test-live
             select: ""
+            shard: 1/2
+          - part: core 2/2
+            task: core:test-live
+            select: ""
+            shard: 2/2
     env:
       SIBYL_ENVIRONMENT: production
       SIBYL_JWT_SECRET: not-a-real-secret-not-a-real-secret
@@ -782,13 +794,15 @@ jobs:
 
       - name: Run live ingestion primitives
         env:
-          PYTEST_ADDOPTS: -k "${{ matrix.select }}"
+          PYTEST_ADDOPTS: >-
+            -p sibyl_core.pytest_shard --shard ${{ matrix.shard }}
+            -k "${{ matrix.select }}"
           SIBYL_LIVE_REDIS_HOST: 127.0.0.1
           SIBYL_LIVE_REDIS_PORT: "6381"
         run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
-        if: matrix.part == 'runtime'
+        if: matrix.part == 'runtime 1/2'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x
