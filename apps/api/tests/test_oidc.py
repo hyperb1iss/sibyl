@@ -197,28 +197,46 @@ def _provider_answers(monkeypatch: pytest.MonkeyPatch, **answer: object) -> None
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "code"),
+    ("answer", "code", "reason"),
     [
-        ({"return_value": {"userinfo": {"sub": "subject"}}}, "oidc_missing_role"),
+        (
+            {"return_value": {"userinfo": {"sub": "subject"}}},
+            "oidc_missing_role",
+            "missing a Sibyl role",
+        ),
         # The sign-in was left open too long, or finished twice.
-        ({"side_effect": OAuthError("mismatching_state")}, "authentication_failed"),
-        ({"side_effect": httpx2.ConnectError("refused")}, "authentication_failed"),
+        (
+            {"side_effect": OAuthError("mismatching_state")},
+            "authentication_failed",
+            "mismatching_state",
+        ),
+        (
+            {"side_effect": httpx2.ConnectError("no route")},
+            "authentication_failed",
+            "ConnectError('no route')",
+        ),
     ],
     ids=["no_role", "stale", "provider_down"],
 )
 async def test_a_refused_provider_sign_in_ends_on_the_login_page(
-    monkeypatch: pytest.MonkeyPatch, answer: dict[str, object], code: str
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, object], code: str, reason: str
 ) -> None:
+    """The person sees a code; whoever runs the server finds the reason in the log."""
     _install_provider(monkeypatch)
     _provider_answers(monkeypatch, **answer)
     provision = AsyncMock()
     monkeypatch.setattr(auth_routes, "provision_oidc_user", provision)
     monkeypatch.setattr(config_module.settings, "frontend_url", "https://sibyl.example.com/")
 
-    response = await auth_routes.oidc_callback(
-        request=FakeRequest(query_params={"code": "auth-code"}), provider_name="entra"
-    )
+    with capture_logs() as logs:
+        response = await auth_routes.oidc_callback(
+            request=FakeRequest(query_params={"code": "auth-code"}), provider_name="entra"
+        )
 
+    (line,) = logs
+    assert (line["event"], line["log_level"]) == ("provider_sign_in_refused", "warning")
+    assert line["error"] == code
+    assert reason in line["reason"]
     assert response.status_code == 302
     assert response.headers["location"] == f"https://sibyl.example.com/login?error={code}"
     assert _set_cookie_headers(response) == []

@@ -225,6 +225,16 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('incident reason')).toHaveAttribute('name', 'break_glass_reason');
   });
 
+  it.each([
+    ['break_glass_expired', 'Break-glass access has ended.'],
+    ['break_glass_ip_denied', 'Break-glass access is not open to your address.'],
+  ])('says why break-glass login was refused for %s', (error, message) => {
+    searchParams = new URLSearchParams({ error });
+    render(<LoginPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
   it('says what went wrong and never what the server sent', () => {
     searchParams = new URLSearchParams({ error: 'invalid_credentials' });
     const { unmount } = render(<LoginPage />);

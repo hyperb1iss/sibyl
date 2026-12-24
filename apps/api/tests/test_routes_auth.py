@@ -520,6 +520,22 @@ async def test_local_login_rejects_invalid_credentials(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+async def test_the_login_form_goes_back_to_its_page_after_a_wrong_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    form = {"email": "nova@example.com", "password": "wrong", "redirect": "/projects"}
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(auth_routes, "login_local_user", AsyncMock(return_value=None))
+
+    response = await _call_route(auth_routes.local_login, request=FakeRequest(form_data=form))
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=invalid_credentials")
+
+
+@pytest.mark.asyncio
 async def test_local_login_respects_enterprise_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     request = FakeRequest(
         json_data={
