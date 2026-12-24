@@ -730,6 +730,33 @@ def test_db_init_reads_a_fresh_store_through_the_record_existence_check() -> Non
         assert all("record::exists(schema_version:" in s for s in reads)
 
 
+def test_db_init_json_stays_parseable_when_the_bootstrap_logs() -> None:
+    import structlog
+
+    from sibyl_core.backends.surreal.auth_schema import AUTH_SCHEMA_CURRENT_VERSION
+    from sibyl_core.backends.surreal.content_schema import CONTENT_SCHEMA_CURRENT_VERSION
+    from sibyl_core.logging import configure_logging
+
+    async def noisy_bootstrap(_client: object) -> None:
+        structlog.get_logger().warning("surreal_schema_unique_index_skipped")
+
+    previous = structlog.get_config()
+    configure_logging(service_name="api", level="INFO")
+    try:
+        result = _run_db_init(
+            _StubSchemaClient(version=AUTH_SCHEMA_CURRENT_VERSION),
+            _StubSchemaClient(version=CONTENT_SCHEMA_CURRENT_VERSION),
+            args=["--json"],
+            auth_bootstrap=noisy_bootstrap,
+        )
+    finally:
+        structlog.configure(**previous)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["ok"] is True
+    assert "surreal_schema_unique_index_skipped" in result.stderr
+
+
 def test_db_init_succeeds_when_both_planes_reach_their_target() -> None:
     from sibyl_core.backends.surreal.auth_schema import AUTH_SCHEMA_CURRENT_VERSION
     from sibyl_core.backends.surreal.content_schema import CONTENT_SCHEMA_CURRENT_VERSION

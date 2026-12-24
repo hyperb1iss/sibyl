@@ -29,8 +29,8 @@ from tests.validation_policy import memory_model_factory, offline_policy
 
 
 @pytest.fixture
-async def content_store(monkeypatch):
-    client = SurrealContentClient(url="memory://")
+async def content_store(monkeypatch, store_connection):
+    client = SurrealContentClient(**store_connection.content)
     try:
         await bootstrap_content_schema(client, reset=True)
 
@@ -231,13 +231,8 @@ async def test_ordinary_cohort_metadata_cannot_grant_confidence_policy():
 
 @pytest.mark.parametrize("raced", [False, True])
 async def test_ordinary_cohort_native_candidate_source_race(
-    cohort_sources, content_store, monkeypatch, raced
+    live_namespace, cohort_sources, content_store, monkeypatch, raced
 ):
-    import asyncio
-    import os
-
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("native multi-connection transaction control")
     install_proposal(monkeypatch, cohort_sources)
     execute = content_store.execute_query
     mutated = False

@@ -11,7 +11,7 @@ from sibyl_core.backends.surreal import dedicated_client as dedicated_client_mod
 from sibyl_core.backends.surreal.content_client import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.dedicated_client import _can_replay_query
-from sibyl_core.backends.surreal.schema_derivations import STORE_RAW_DERIVATIONS
+from sibyl_core.backends.surreal.schema_derivations import store_raw_derivations
 from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import (
     _RAW_MEMORY_BULK_RETURN,
@@ -62,13 +62,12 @@ def test_raw_memory_bulk_upsert_is_one_replayable_unit() -> None:
 
 
 def test_raw_memory_bulk_upsert_with_derivations_is_one_replayable_unit() -> None:
+    stored, _ = store_raw_derivations([f"target-{index}" for index in range(40)])
     with_derivations = _RAW_MEMORY_BULK_UPSERT_QUERY.replace(
-        _RAW_MEMORY_BULK_RETURN, STORE_RAW_DERIVATIONS + _RAW_MEMORY_BULK_RETURN
+        _RAW_MEMORY_BULK_RETURN, stored + _RAW_MEMORY_BULK_RETURN
     )
-    assert STORE_RAW_DERIVATIONS.strip() in with_derivations
-    assert with_derivations.index(STORE_RAW_DERIVATIONS.strip()) < with_derivations.index(
-        _RAW_MEMORY_BULK_RETURN
-    )
+    assert stored.strip() in with_derivations
+    assert with_derivations.index(stored.strip()) < with_derivations.index(_RAW_MEMORY_BULK_RETURN)
     assert _is_one_block_statement(with_derivations)
     assert _can_replay_query(with_derivations) is True, "replayable by text"
 

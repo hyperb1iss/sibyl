@@ -9,9 +9,12 @@ moved into Python rather than disappearing.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -25,13 +28,18 @@ from sibyl_core.backends.surreal.content_schema import (
 from sibyl_core.backends.surreal.schema_helpers import is_duplicate_unique_index_error
 from sibyl_core.backends.surreal.schema_version import SchemaMigration, apply_schema_migrations
 from sibyl_core.services import content_client, eval_publication_guards
+from sibyl_core.services.content_lineage import materialize_content_lineage
 from sibyl_core.services.content_models import raw_memory_from_record
 from sibyl_core.services.content_raw_persistence import (
     list_raw_memories_for_promotion,
+    remember_raw_memory,
+    replace_raw_memory_records_bulk,
     resolve_raw_memory_prefix,
+    save_raw_memory,
 )
 from sibyl_core.services.memory_derivations import unavailable_raw_derivation_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
+from tests.test_reflection_identity import content_store as content_store
 
 ORG = "org-a"
 FOREIGN_ORG = "org-b"
@@ -333,3 +341,94 @@ async def test_rebuilt_uuid_index_serves_the_oldest_rows_on_a_live_server(
     finally:
         await client.execute_query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
         await client.close()
+
+
+async def _rows(*tables: str) -> list[object]:
+    async with content_client.surreal_content_client() as client:
+        return [
+            await client.execute_query(f"SELECT * FROM {table} ORDER BY id;") for table in tables
+        ]
+
+
+async def _remember(organization_id: str, text: str) -> Any:
+    return await remember_raw_memory(
+        organization_id=organization_id,
+        principal_id="owner",
+        source_id=f"source-{text}",
+        raw_content=text,
+        embedding_provider=None,
+    )
+
+
+async def test_save_refuses_an_observed_source_of_another_org(content_store) -> None:
+    ours, theirs = await _remember(ORG, "ours"), await _remember(FOREIGN_ORG, "theirs")
+    stored = await _rows("raw_captures", "source_states")
+    with pytest.raises(Exception, match="publication source changed before commit"):
+        await save_raw_memory(
+            replace(ours, title="published"),
+            embedding_provider=None,
+            expected_revision=ours.revision,
+            source_observations=[replace(theirs, organization_id=ORG)],
+        )
+    assert await _rows("raw_captures", "source_states") == stored
+
+
+async def test_an_association_refuses_a_target_of_another_org(content_store) -> None:
+    theirs = await _remember(FOREIGN_ORG, "theirs")
+    stored = await _rows("raw_captures", "source_states", "memory_derivations")
+    async with content_client.surreal_content_client() as client:
+        with pytest.raises(Exception, match="derivation target changed before association"):
+            await replace_raw_memory_records_bulk(
+                client,
+                [_capture("ours", captured_at=datetime.now(UTC), created_at=datetime.now(UTC))],
+                derivations=[
+                    {
+                        "organization_id": ORG,
+                        "target_kind": "raw_capture",
+                        "target_id": theirs.id,
+                        "body_sha256": hashlib.sha256(b"theirs").hexdigest(),
+                        "principal_id": "owner",
+                        "authority_ceiling": {},
+                        "observations": [{"source": {}}],
+                        "active": True,
+                    }
+                ],
+            )
+    assert await _rows("raw_captures", "source_states", "memory_derivations") == stored
+
+
+async def test_lineage_links_no_document_of_another_org(content_store) -> None:
+    now = datetime.now(UTC)
+    async with content_client.surreal_content_client() as client:
+        for owner, document in ((ORG, "our-document"), (FOREIGN_ORG, "their-document")):
+            await client.execute_query(
+                "CREATE crawled_documents CONTENT $row;",
+                row={
+                    "uuid": document,
+                    "organization_id": owner,
+                    "source_id": "site",
+                    "url": f"https://example.com/{document}",
+                    "title": document,
+                    "crawled_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+            await client.execute_query(
+                "CREATE document_chunks CONTENT $row;",
+                row={
+                    "uuid": f"chunk-of-{document}",
+                    "organization_id": ORG,
+                    "source_id": "site",
+                    "document_id": document,
+                    "chunk_index": 0,
+                    "content": document,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+        await materialize_content_lineage(client, organization_id=ORG)
+        linked = await client.execute_query(
+            "SELECT in.uuid AS chunk, out.uuid AS doc FROM chunk_of;"
+        )
+    assert linked == [{"chunk": "chunk-of-our-document", "doc": "our-document"}]

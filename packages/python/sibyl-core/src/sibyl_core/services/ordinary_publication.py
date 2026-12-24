@@ -132,9 +132,7 @@ class OrdinaryValidatedPromotion(ValidatedPromotion):
             + "LET $source_states_to_fence=$snapshot.states;"
             + SOURCE_STATE_WRITE_WITNESS,
             {
-                # Callers embed this guard in a block, where SurrealDB 4 refuses
-                # LET $parent, so the snapshot reads it as a query variable.
-                "parent": self.candidate_id,
+                "validated_parent": self.candidate_id,
                 "ordinary_snapshot": current.snapshot_sha256,
                 "ordinary_source_ids": current.source_ids,
             },

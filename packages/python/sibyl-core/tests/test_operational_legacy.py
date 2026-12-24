@@ -2,6 +2,7 @@
 
 import pytest
 
+from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.config import core_config
 from sibyl_core.projection.experience import persist_operational_experience
 from sibyl_core.services.operational_legacy import legacy_adoption_proof
@@ -11,6 +12,7 @@ from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
 from tests.test_operational_projection import content_store as content_store
 from tests.test_operational_projection import runtime as runtime
+from tests.test_operational_snapshot_plans import scanning_id_lists
 
 
 async def legacy(runtime, source):
@@ -32,6 +34,29 @@ async def test_exact_complete_legacy_inventory_is_adoptable(runtime, content_sto
     assert {key for key, _ in proof.relationship_rows} == set(
         result.projection.manifest.relationship_ids
     )
+
+
+async def test_adopting_a_large_source_never_outgrows_an_index_lookup(
+    runtime, content_store, authority
+):
+    _, source = await capture(runtime, authority, observations=40)
+    result = await legacy(runtime, source)
+    assert len(result.projection.manifest.entity_ids) > 32
+    assert len(result.projection.manifest.relationship_ids) > 32
+    sent = []
+
+    async def record(query, params):
+        sent.append((query, params))
+
+    with guard_native_query_requests(record):
+        projection = await runtime.entity_manager.publish_operational_entities(source)
+        await runtime.relationship_manager.publish_operational_relationships(source)
+
+    assert scanning_id_lists(sent) == []
+    rows = await runtime.client.execute_query(
+        "SELECT target_id FROM memory_derivations WHERE active = true;"
+    )
+    assert {row["target_id"] for row in rows} == set(projection.manifest.entity_ids)
 
 
 @pytest.mark.parametrize("mutation", ["entity", "edge", "manifest", "missing"])
@@ -133,13 +158,10 @@ async def test_legacy_adoption_rejects_supporting_edge_changed_after_proof(
 
 
 async def test_legacy_adoption_conflicts_with_edge_edit_during_transaction(
-    runtime, content_store, authority, monkeypatch
+    live_namespace, runtime, content_store, authority, monkeypatch
 ):
     import asyncio
-    import os
 
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("requires independent native pooled transactions")
     _, source = await capture(runtime, authority)
     result = await legacy(runtime, source)
     edge_id = result.projection.relationships[0].id

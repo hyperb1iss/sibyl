@@ -173,13 +173,10 @@ async def test_promoted_embedding_disabled_keeps_lexical_publication(
 
 @pytest.mark.parametrize("phase", ["unchanged", "before_write", "during_transaction"])
 async def test_promoted_embedding_native_association_write_fence(
-    publication, runtime, monkeypatch, phase
+    live_namespace, publication, runtime, monkeypatch, phase
 ):
     import asyncio
-    import os
 
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("native concurrent transaction control")
     kwargs, provider, _ = publication
     result = await promote_reflection_candidate_review(**kwargs)
     assert result.success

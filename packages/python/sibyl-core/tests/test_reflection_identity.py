@@ -37,11 +37,14 @@ from sibyl_core.services.surreal_content import (
 )
 from sibyl_core.tools.reflect import reflect_memory
 from sibyl_core.tools.search import graph_entity_to_search_result
+from tests.conftest import StoreConnection
 
 
 @pytest.fixture
-async def runtime(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[GraphRuntime]:
-    client = SurrealGraphClient(group_id=f"identity-{uuid4().hex}", url="memory://")
+async def runtime(
+    monkeypatch: pytest.MonkeyPatch, store_connection: StoreConnection
+) -> AsyncIterator[GraphRuntime]:
+    client = SurrealGraphClient(group_id=f"identity-{uuid4().hex}", **store_connection.graph)
     try:
         await prepare_graph_schema(client)
         runtime = GraphRuntime(
@@ -71,8 +74,10 @@ async def runtime(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[GraphRuntime
 
 
 @pytest.fixture
-async def content_store(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
-    client = SurrealContentClient(url="memory://")
+async def content_store(
+    monkeypatch: pytest.MonkeyPatch, store_connection: StoreConnection
+) -> AsyncIterator[None]:
+    client = SurrealContentClient(**store_connection.content)
     try:
         await bootstrap_content_schema(client, reset=True)
 

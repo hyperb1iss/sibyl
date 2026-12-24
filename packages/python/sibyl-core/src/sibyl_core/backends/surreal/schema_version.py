@@ -211,16 +211,6 @@ async def apply_schema_migrations(
     return applied
 
 
-async def rebuild_index_concurrently(
-    execute_query: SurrealExecute,
-    definition: ConcurrentIndexDefinition,
-) -> None:
-    _validate_identifier(definition.name)
-    _validate_identifier(definition.table)
-    await execute_query(f"REMOVE INDEX IF EXISTS {definition.name} ON TABLE {definition.table};")
-    await execute_query(_with_concurrently(definition.definition))
-
-
 async def get_index_build_status(
     execute_query: SurrealExecute,
     *,
@@ -398,7 +388,6 @@ __all__ = [
     "get_schema_embedding_dimension",
     "get_schema_version",
     "pin_schema_compatibility_level",
-    "rebuild_index_concurrently",
     "record_schema_version",
     "schema_version_record_id",
     "schema_version_record_query",

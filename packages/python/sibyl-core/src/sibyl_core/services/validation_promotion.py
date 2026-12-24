@@ -246,9 +246,10 @@ class ValidatedPromotion:
             + "LET $org=$organization_id;"
             + _SNAPSHOT
             + "IF $snapshot_digest!=$validation_snapshot { THROW 'publication_source_observation_changed'; };",
-            # Callers embed this guard in a block, where SurrealDB 4 refuses
-            # LET $parent, so the snapshot reads it as a query variable.
-            {"parent": self.candidate_id, "validation_snapshot": current.snapshot_sha256},
+            {
+                "validated_parent": self.candidate_id,
+                "validation_snapshot": current.snapshot_sha256,
+            },
         )
 
 
@@ -306,11 +307,10 @@ IF $validation_binding != NONE {
             AND $association.validation_binding_json!=$validation_binding_json) {
             THROW 'publication_source_observation_changed';
         };
-        UPDATE memory_derivations SET validation_binding_json=$validation_binding_json, validation_entity_id=$validation_entity_id
-            WHERE id=$association.id;
+        UPDATE $association.id SET validation_binding_json=$validation_binding_json,
+            validation_entity_id=$validation_entity_id;
     };
-    UPDATE memory_validation_executions SET promotion_write_witness=(promotion_write_witness ?? 0)+1
-        WHERE id=$stage.id;
+    UPDATE $stage.id SET promotion_write_witness=(promotion_write_witness ?? 0)+1;
 };
 """
 
