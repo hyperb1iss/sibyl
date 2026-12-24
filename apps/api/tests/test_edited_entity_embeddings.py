@@ -7,12 +7,22 @@ from uuid import uuid4
 
 import pytest
 
+import sibyl.mcp_tools.context as mcp_context
 from sibyl.jobs import entities as jobs
+from sibyl.mcp_tools.context import McpContext
+from sibyl.mcp_tools.management import _manage_mcp_action
+from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import memory_embedding
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
+from tests.test_routes_entities_unfinished import (
+    client_for,
+    live_namespace as live_namespace,  # noqa: PLC0414
+    org as org,  # noqa: PLC0414
+    world as world,  # noqa: PLC0414
+)
 
 
 @asynccontextmanager
@@ -20,18 +30,22 @@ async def unlocked(*_args, **_kwargs):
     yield "owned-test-lock"
 
 
-@pytest.fixture
-async def graph(monkeypatch):
-    org = "edited-" + uuid4().hex
-    provider = DeterministicEmbeddingProvider(
+def offline_provider() -> DeterministicEmbeddingProvider:
+    return DeterministicEmbeddingProvider(
         EmbeddingMetadata(
             provider="deterministic",
             model="offline",
             dimensions=1024,
-            cache_namespace=org,
+            cache_namespace="edited-" + uuid4().hex,
             tokenizer_estimate_method="utf8-byte-length",
         )
     )
+
+
+@pytest.fixture
+async def graph(monkeypatch):
+    org = "edited-" + uuid4().hex
+    provider = offline_provider()
     client = SurrealGraphClient(group_id=org, url="memory://")
     runtime = SimpleNamespace(
         client=client,
@@ -100,3 +114,43 @@ async def test_a_lost_queue_does_not_fail_the_edit(graph):
     edited = await graph.manager.get("row")
     assert edited.name == "New name"
     assert edited.metadata["embedding_metadata"]
+
+
+@pytest.mark.parametrize("through", ["http", "manage"])
+@pytest.mark.parametrize("guarded", [False, True])
+async def test_a_task_edited_while_its_caller_waits_queues_the_vector_too(
+    world, monkeypatch, through, guarded
+):
+    client = (await get_entity_graph_runtime(world.id)).client
+    manager = EntityManager(client, group_id=world.id, embedding_provider=offline_provider())
+    await manager.create(
+        Entity(
+            id="row",
+            entity_type=EntityType.TASK,
+            name="Old name",
+            metadata={"project_id": world.shared, "status": "todo"},
+        )
+    )
+    queue = AsyncMock()
+    monkeypatch.setattr(memory_embedding, "get_queue_port", lambda: queue)
+    edits: dict[str, object] = {"title": "the kiln fires at cone six"}
+    if guarded:
+        edits["expected_revision"] = (await manager.get("row")).revision
+
+    if through == "http":
+        async with client_for(world, world.ada) as http:
+            # A guarded update always runs inline, so it needs no ``sync``.
+            answer = await http.patch(
+                "/api/tasks/row", params={} if guarded else {"sync": "true"}, json=edits
+            )
+        assert answer.status_code == 200, answer.text
+    else:
+        caller = McpContext(org_id=world.id, user_id=world.ada, scopes=["mcp"])
+        monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=caller))
+        answer = await _manage_mcp_action(action="update_task", entity_id="row", data=edits)
+        assert answer["success"], answer
+
+    queue.enqueue_entity_embedding_backfill.assert_awaited_once()
+    job = queue.enqueue_entity_embedding_backfill.await_args.kwargs
+    assert job["group_id"] == world.id
+    assert [row["name"] for row in job["entities_data"]] == [edits["title"]]
