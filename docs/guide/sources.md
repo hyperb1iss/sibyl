@@ -60,9 +60,11 @@ sibyl crawl add "https://nextjs.org/docs" --name "Next.js Docs" --include "/docs
 ### What Happens During a Crawl
 
 1. Sibyl looks for a page list, such as `llms.txt` or `llms-full.txt`. If the site has a usable one,
-   Sibyl reads that and the pages it links to. Your patterns and `--depth` do not apply then.
-2. Otherwise it follows links from the start page, within the same site. It loads pages in a
-   headless browser, so pages built with JavaScript work.
+   Sibyl reads that and the pages it links to, and `--depth` does not apply. Each part of
+   `llms-full.txt` counts as a page. Your patterns decide about the list by its own address, such as
+   `/llms-full.txt`, and about every page in it.
+2. Otherwise, or when your patterns leave nothing of the list, it follows links from the start page,
+   within the same site. It loads pages in a headless browser, so pages built with JavaScript work.
 3. It cuts each page into parts, and embeds each part with your
    [embedding provider](../deployment/environment.md#embeddings).
 
