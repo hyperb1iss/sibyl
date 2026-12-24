@@ -1291,11 +1291,6 @@ async def _hand_off(
     """
     entity = await _verify_task_access(task_id, org, auth)
     project_id = _project_id_for_policy(entity)
-    if project_id is not None:
-        await authorize_project_naming(auth, project_id)
-    elif auth.api_key_project_ids is not None:
-        raise HTTPException(status_code=403, detail="api_key_project_denied")
-
     group_id = str(org.id)
     channel = await resolve_inbox(group_id, auth, channel)
     if require_inbox:

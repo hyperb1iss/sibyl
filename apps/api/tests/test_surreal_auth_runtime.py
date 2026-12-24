@@ -2497,6 +2497,7 @@ async def test_verify_entity_project_access_batches_project_grants(
         organization=SimpleNamespace(id=org_id),
         user=SimpleNamespace(id=user_id),
         org_role="member",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(
@@ -2534,6 +2535,7 @@ async def test_verify_entity_project_access_admin_skips_project_lookup(
         organization=SimpleNamespace(id=uuid4()),
         user=SimpleNamespace(id=uuid4()),
         org_role="admin",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(
@@ -2568,6 +2570,7 @@ async def test_verify_entity_project_access_can_require_existing_project(
         organization=SimpleNamespace(id=org_id),
         user=SimpleNamespace(id=user_id),
         org_role="member",
+        api_key_project_ids=None,
     )
 
     monkeypatch.setattr(

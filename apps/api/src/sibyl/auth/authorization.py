@@ -121,6 +121,18 @@ class ProjectAuthorizationError(HTTPException):
         super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
+class ApiKeyProjectScopeError(ProjectAuthorizationError):
+    """403 for an API key used outside the projects it is bound to.
+
+    The message is the same whether the project exists or not.
+    """
+
+    def __init__(self) -> None:
+        HTTPException.__init__(
+            self, status_code=status.HTTP_403_FORBIDDEN, detail="project_scope_denied"
+        )
+
+
 def require_project_role(
     *allowed_roles: ProjectRole,
     project_id_param: str = "project_id",
@@ -286,10 +298,7 @@ async def verify_api_key_project_scope(ctx: AuthContext, project_id: str | None)
         return
     graph_project_id = await resolve_graph_project_id(ctx, project_id)
     if graph_project_id is None or graph_project_id not in allowed:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="project_scope_denied",
-        )
+        raise ApiKeyProjectScopeError
 
 
 async def verify_api_key_project_memory_grant(ctx: AuthContext, project_id: str | None) -> None:
@@ -373,6 +382,7 @@ async def verify_entity_project_access(
         The effective role if access granted, None otherwise
 
     Raises:
+        ApiKeyProjectScopeError: If the API key is bound to other projects
         ProjectAuthorizationError: If user lacks required access
     """
     del session

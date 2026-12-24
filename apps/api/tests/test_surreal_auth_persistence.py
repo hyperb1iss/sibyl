@@ -807,6 +807,7 @@ async def test_surreal_accessible_projects_batch_query_runs_against_memory_backe
             organization=SimpleNamespace(id=organization_id),
             user=SimpleNamespace(id=user_id),
             org_role=OrganizationRole.MEMBER,
+            api_key_project_ids=None,
         ),
         entity_project_id="project_team",
         required_role=ProjectRole.CONTRIBUTOR,

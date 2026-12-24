@@ -1655,6 +1655,17 @@ async def verify_entity_project_access(
             required_role=required_role,
             actual_role=None,
         )
+    key_projects = ctx.api_key_project_ids
+    if key_projects is not None and (
+        entity_project_id not in key_projects
+        if entity_project_id is not None
+        else required_role != ProjectRole.VIEWER
+    ):
+        # Work without a project stays readable, but changing it is an
+        # administrator's job, and a bound key does no administration.
+        from sibyl.auth.authorization import ApiKeyProjectScopeError
+
+        raise ApiKeyProjectScopeError
     if entity_project_id is None:
         if _role_value(ctx.org_role) in _ORG_ADMIN_ROLE_VALUES:
             return ProjectRole.OWNER

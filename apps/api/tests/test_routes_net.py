@@ -488,7 +488,7 @@ async def test_a_restricted_key_cannot_tag_a_project_outside_its_grants(
     unscoped = await post(org, org.ada, token=secret, channel="#reviews", body="no project")
 
     assert outside.status_code == 403, outside.text
-    assert outside.json()["detail"] == "api_key_project_denied"
+    assert outside.json()["detail"] == "project_scope_denied"
     assert inside.status_code == 201, inside.text
     assert inside.json()["message"]["api_key_id"]
     assert unscoped.status_code == 201, unscoped.text

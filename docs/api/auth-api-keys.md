@@ -70,6 +70,7 @@ Binding also limits administration, even when the key's owner is an admin or own
 | Add or remove a team member, or delete a team                               | Every project linked to the team. If the key is bound to memory spaces, also each project's memory space and the team's own |
 | Manage organization members, roles, invitations, or the organization itself | Not possible                                                                                                                |
 | Create or revoke API keys, manage bots, or change account details           | Not possible                                                                                                                |
+| Change or delete work that belongs to no project                            | Not possible                                                                                                                |
 | Run backups, restores, and organization-wide repairs                        | Not possible                                                                                                                |
 
 Deleting a bound project or memory space removes it from the key, and the key stays restricted. A
