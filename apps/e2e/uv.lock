@@ -777,19 +777,17 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "google-genai", marker = "extra == 'embeddings'", specifier = ">=2.23.0" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "networkx", marker = "extra == 'graphrag'", specifier = ">=3.0" },
     { name = "packaging", specifier = ">=26.0" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openai"], marker = "extra == 'llm'", specifier = ">=2.68.0,<2.69" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyjwt", specifier = ">=2.10" },
-    { name = "python-louvain", marker = "extra == 'graphrag'", specifier = ">=0.16" },
     { name = "sentence-transformers", marker = "extra == 'reranking'", specifier = ">=5.6.1" },
     { name = "snowballstemmer", specifier = ">=2.2,<3" },
     { name = "structlog", specifier = ">=24.0" },
     { name = "surrealdb", marker = "extra == 'graph'", specifier = ">=2.0.0,<3.0" },
 ]
-provides-extras = ["bedrock", "embeddings", "graph", "graphrag", "llm", "reranking", "s3"]
+provides-extras = ["bedrock", "embeddings", "graph", "llm", "reranking", "s3"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -797,13 +795,11 @@ dev = [
     { name = "boto3", specifier = ">=1.35.2,<2" },
     { name = "cbor2", specifier = ">=6.1.5,<7" },
     { name = "httpx2", specifier = ">=2.5.0,<3" },
-    { name = "networkx", specifier = ">=3.0" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openai"], specifier = ">=2.68.0,<2.69" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "python-louvain", specifier = ">=0.16" },
     { name = "ruff" },
     { name = "surrealdb", specifier = ">=2.0.0,<3.0" },
     { name = "ty", specifier = ">=0.0.91" },

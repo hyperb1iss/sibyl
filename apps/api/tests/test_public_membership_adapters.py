@@ -28,6 +28,7 @@ from sibyl.auth.dependencies import _api_key_claims
 from sibyl.auth.jwt import create_access_token, verify_access_token
 from sibyl.mcp_tools import context as mcp_context, retrieval as mcp_retrieval
 from sibyl.persistence.auth_runtime import authenticate_api_key
+from sibyl.persistence.surreal import organization_runtime
 from sibyl.persistence.surreal.auth import SurrealAuthContextResolver
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common
 from sibyl.persistence.surreal.auth_runtime.api_keys import create_api_key_for_user
@@ -208,6 +209,7 @@ async def public_membership_runtime(monkeypatch, tmp_path):
         return content
 
     monkeypatch.setattr(auth_common, "surreal_auth_client_scope", auth_scope)
+    monkeypatch.setattr(organization_runtime, "surreal_auth_client_scope", auth_scope)
     monkeypatch.setattr(content_client, "get_shared_surreal_content_client", content_scope)
     monkeypatch.setattr(usage_exposure, "get_shared_surreal_content_client", content_scope)
     monkeypatch.setattr(settings, "jwt_secret", SecretStr("isolated-public-membership-proof-" * 3))

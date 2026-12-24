@@ -27,11 +27,9 @@ it without a cycle.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from typing import Final
 
 _generations: dict[str, int] = {}
-_listeners: list[Callable[[str], None]] = []
 _pending_announcements: set[str] = set()
 
 # Statements that can change a row: the row-changing subset of the connection
@@ -70,8 +68,6 @@ def invalidate_graph_caches(organization_id: str, *, announce: bool = True) -> N
     flush; a retirement caused by an announcement passes announce=False.
     """
     _generations[organization_id] = _generations.get(organization_id, 0) + 1
-    for listener in list(_listeners):
-        listener(organization_id)
     if announce:
         _pending_announcements.add(organization_id)
 
@@ -101,12 +97,6 @@ async def announce_graph_updates(organization_id: str | None = None) -> frozense
         _pending_announcements.discard(pending)
         await announcer(pending)
     return frozenset(due)
-
-
-def register_invalidation_listener(listener: Callable[[str], None]) -> None:
-    """Have a cache drop its entries for an organization whenever it is invalidated."""
-    if listener not in _listeners:
-        _listeners.append(listener)
 
 
 def query_mutates_graph(query: str, *, label: str | None = None) -> bool:

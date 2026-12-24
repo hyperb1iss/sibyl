@@ -200,8 +200,7 @@ def _associations(kind: SourceKind) -> str:
     )
 
 
-# Rows carry the timestamps they are listed by, newest first, so a cap keeps
-# the same rows an ordered page would.
+# Rows carry the timestamps they are listed by, most recently changed first.
 _GRAPH_LISTINGS = {
     "entities": (
         f"SELECT VALUE [uuid, {_digest('entity')}, {_nanos('updated_at')},"
@@ -296,14 +295,8 @@ class ProvenGraph:
     authorities: Mapping[str, Any] = field(default_factory=dict)
     unpublished: frozenset[str] = frozenset()
 
-    def reader_view(
-        self,
-        visible: Callable[[Any], bool],
-        *,
-        max_entities: int | None = None,
-        max_relationships: int | None = None,
-    ) -> GraphSnapshot:
-        """The newest nodes and edges a reader may see, up to the caps.
+    def reader_view(self, visible: Callable[[Any], bool]) -> GraphSnapshot:
+        """The nodes and edges a reader may see, most recently changed first.
 
         A row is drawn when it, every row it descends from and every capture
         it stands on are recallable and visible to this reader. An edge needs
@@ -343,7 +336,7 @@ class ProvenGraph:
         )
         entities = [
             allowed[identifier] for identifier in self.digests.entities if identifier in allowed
-        ][:max_entities]
+        ]
         nodes = {row.id: row for row in entities}
         relationships = [
             edge
@@ -353,7 +346,7 @@ class ProvenGraph:
             and edge.target_id in nodes
             and (edge.operational_source_binding is None or identifier in self.backed_relationships)
             and visible(edge)
-        ][:max_relationships]
+        ]
         fingerprint = hashlib.sha256()
         for rows, digests in (
             (entities, self.digests.entities),

@@ -864,39 +864,6 @@ class GraphQueryAdapter:
             limit=limit,
         )
 
-    async def get_hierarchical_graph(
-        self,
-        *,
-        project_ids: list[str] | None = None,
-        entity_types: list[str] | None = None,
-        max_nodes: int = 1000,
-        max_edges: int = 5000,
-        resolution: str = "detail",
-        cluster_id: str | None = None,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
-        accessible_teams: set[str] | None = None,
-        accessible_delegations: set[str] | None = None,
-    ) -> Any:
-        from sibyl_core.services.graph_communities import get_hierarchical_graph
-
-        return await get_hierarchical_graph(
-            self._client,
-            self._group_id,
-            project_ids=project_ids,
-            entity_types=entity_types,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            resolution=resolution,
-            cluster_id=cluster_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
-
 
 async def get_knowledge_read_adapter(group_id: str) -> GraphReadServiceAdapter:
     runtime = await _get_graph_runtime(group_id)

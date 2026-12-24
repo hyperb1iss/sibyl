@@ -42,7 +42,7 @@ RECENT_LIMIT: Final = 100
 # and count one memory several times over:
 #   topic      mention nodes the memory projection mints for each name it sees
 #   passage    spans the passage projection cuts from a longer memory
-#   community  clusters written by community detection
+#   community  clusters of other rows; the server writes none today
 #   document   pages the crawler ingested from a documentation source
 # Learning episodes and procedures written from task learnings carry no author,
 # so they credit nobody without being listed here.

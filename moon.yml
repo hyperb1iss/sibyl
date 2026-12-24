@@ -960,7 +960,7 @@ tasks:
           "sibyl_dev-*.whl": (expected_core, set()),
           "sibyld-*.whl": (
               expected_core,
-              {"bedrock", "embeddings", "graph", "graphrag", "llm", "s3"},
+              {"bedrock", "embeddings", "graph", "llm", "s3"},
           ),
       }
       core_requirement = re.compile(
