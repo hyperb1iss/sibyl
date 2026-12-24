@@ -961,6 +961,39 @@ def test_an_upgrade_sends_clients_to_sign_in_where_the_api_answers(
     assert deployment.service("api")["environment"].get("SIBYL_SERVER_URL") == after
 
 
+@pytest.mark.parametrize(
+    ("ports", "after"),
+    [
+        (["9999:9999", "127.0.0.1:4334:3334"], "4334"),
+        (["4334:3334/tcp"], "4334"),
+        (["[::1]:4334:3334"], "4334"),
+        ([{"target": 3334, "published": "4334"}], "4334"),
+        ([{"target": 9999, "published": 9999}, {"target": 3334, "published": 4334}], "4334"),
+        # Compose fills in the variable in both places.
+        (["127.0.0.1:${SIBYL_API_PORT:-3334}:3334"], "${SIBYL_API_PORT:-3334}"),
+        ([{"target": 3334, "published": "${API_PORT-4334}"}], "${API_PORT-4334}"),
+        # The file does not say which port, or not surely that this is one.
+        (["${SIBYL_API_BIND:-127.0.0.1:4334}:3334"], None),
+        (["${SIBYL_API_PORT}:3334"], None),
+        (["127.0.0.1::3334"], None),
+        (["3334"], None),
+        (["4334-4335:3334-3335"], None),
+        (["5353:3334/udp"], None),
+        ([{"target": 3334}], None),
+        ([], None),
+    ],
+)
+def test_an_upgrade_names_the_port_that_reaches_the_api(
+    docker: FakeDocker, ports: list[Any], after: str | None
+) -> None:
+    deployment = install(docker)
+    rewrite(deployment, "api", ports=ports)
+
+    assert sibyl("docker", "upgrade").exit_code == 0
+    written = deployment.service("api")["environment"].get("SIBYL_SERVER_URL")
+    assert written == (after and f"http://localhost:{after}")
+
+
 def test_an_upgrade_adds_no_sign_in_settings_beside_an_env_file(docker: FakeDocker) -> None:
     """Whatever the file sets, under any name, the compose file would override it."""
     deployment = install(docker)

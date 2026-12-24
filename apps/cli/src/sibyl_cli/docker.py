@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -65,13 +66,25 @@ API_IMAGE = "ghcr.io/hyperb1iss/sibyl-api"
 WEB_IMAGE = "ghcr.io/hyperb1iss/sibyl-web"
 
 
-def published_url(service: dict[str, Any], default_port: int) -> str:
-    ports = service.get("ports") or []
-    try:
-        port = int(str(ports[0]).split(":")[-2])
-    except (IndexError, ValueError):
-        port = default_port
-    return f"http://localhost:{port}"
+# A number, or a variable whose default is one: `${SIBYL_API_PORT:-3334}`.
+_HOST_PORT = re.compile(r"(?:^|:)([1-9]\d*|\$\{\w+:?-\d+\})$")
+
+
+def published_port(service: dict[str, Any], container_port: int) -> str | None:
+    """The host port that reaches this port of the container, as the file writes it.
+
+    None when the file does not say: nothing publishes the port, Docker picks
+    one, or the entry is a range.
+    """
+    for entry in service.get("ports") or []:
+        if isinstance(entry, dict):
+            host = str(entry.get("published"))
+            target = f"{entry.get('target')}/{entry.get('protocol', 'tcp')}"
+        else:
+            host, _, target = str(entry).rpartition(":")
+        if target.removesuffix("/tcp") == str(container_port) and (port := _HOST_PORT.search(host)):
+            return port[1]
+    return None
 
 
 @dataclass(frozen=True)
@@ -151,7 +164,9 @@ class Deployment:
 
     def url(self, service: str) -> str:
         """Where this machine reaches a service, from the host port it publishes."""
-        return published_url(self.service(service), {"api": 3334, "web": 3337}[service])
+        default = {"api": 3334, "web": 3337}[service]
+        port = published_port(self.service(service), default) or ""
+        return f"http://localhost:{port if port.isdigit() else default}"
 
     def wait_until_ready(self, timeout: int = 120) -> bool:
         return containers.wait_until_ready(f"{self.url('api')}/api/health/ready", timeout)
@@ -547,10 +562,12 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
             environment.setdefault(key, value)
         # A sign-in provider returns people only to the address it was given, and
         # a server with a public address of its own is not on localhost.
-        if named.isdisjoint(GITHUB_SIGN_IN_ENV) and str(
-            environment.get("SIBYL_PUBLIC_URL")
-        ).startswith("http://localhost:"):
-            environment.setdefault("SIBYL_SERVER_URL", published_url(service, 3334))
+        if (
+            named.isdisjoint(GITHUB_SIGN_IN_ENV)
+            and str(environment.get("SIBYL_PUBLIC_URL")).startswith("http://localhost:")
+            and (port := published_port(service, 3334))
+        ):
+            environment.setdefault("SIBYL_SERVER_URL", f"http://localhost:{port}")
     probe = (service.get("healthcheck") or {}).get("test") or [""]
     if "localhost:3334/api/health" in str(probe[-1]):
         ours = deepcopy(API_HEALTHCHECK)
