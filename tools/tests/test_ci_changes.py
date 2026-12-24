@@ -362,7 +362,7 @@ def test_e2e_ci_tasks_are_finite_tasks() -> None:
         assert options.get("persistent", False) is False
 
 
-def test_test_suites_use_independent_runners_without_losing_coverage() -> None:
+def test_test_suites_use_independent_runners_and_miss_none() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["test-suites"]
     assert job["needs"] == "changes"
@@ -378,15 +378,6 @@ def test_test_suites_use_independent_runners_without_losing_coverage() -> None:
         ("eval", None): "moon run bench-gate && moon run bench-gate-test",
     }
     assert len(suites) == 6  # noqa: PLR2004 - a duplicate entry would hide in the dict
-    assert {entry["coverage"] for entry in suites if entry["coverage"]} == {
-        "apps/api/coverage.xml",
-        "apps/cli/coverage.xml",
-        "packages/python/sibyl-core/coverage.xml",
-        "apps/web/coverage.xml",
-    }
-    upload = next(step for step in job["steps"] if step.get("name") == "Upload coverage")
-    assert upload["with"]["files"] == "${{ matrix.coverage }}"
-    assert upload["if"] == "matrix.coverage != ''"
 
 
 def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:

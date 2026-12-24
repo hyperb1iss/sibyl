@@ -470,28 +470,21 @@ jobs:
         include:
           - suite: api
             command: moon run api:test-cov
-            coverage: apps/api/coverage.xml
           - suite: cli
             command: moon run cli:test-cov
-            coverage: apps/cli/coverage.xml
           # Core is CPU-bound, so it runs as hash shards that each use every
           # runner core through xdist. When it outgrows the budget, add a
-          # shard here rather than raising timeout-minutes. Codecov merges
-          # the per-shard coverage uploads for the commit.
+          # shard here rather than raising timeout-minutes.
           - suite: core
             shard: 1/2
             command: moon run core:test-cov
-            coverage: packages/python/sibyl-core/coverage.xml
           - suite: core
             shard: 2/2
             command: moon run core:test-cov
-            coverage: packages/python/sibyl-core/coverage.xml
           - suite: web
             command: moon run web:test-cov
-            coverage: apps/web/coverage.xml
           - suite: eval
             command: moon run bench-gate && moon run bench-gate-test
-            coverage: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -583,13 +576,6 @@ jobs:
             -p sibyl_core.pytest_shard --shard "$CORE_SHARD" \
             -n logical --dist worksteal \
             --durations=40 --durations-min=0.05 -o faulthandler_timeout=120
-
-      - name: Upload coverage
-        if: matrix.coverage != ''
-        uses: codecov/codecov-action@v7
-        with:
-          files: ${{ matrix.coverage }}
-          fail_ci_if_error: false
 
   tests:
     name: Package Tests
