@@ -695,6 +695,39 @@ async def test_a_deleted_account_cannot_be_reset(auth: SurrealAuthClient) -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", [_change, _reset, _sign_out_elsewhere, _delete_account])
+async def test_a_lockout_outlasts_whoever_keeps_writing_the_account(
+    auth: SurrealAuthClient,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+) -> None:
+    """A stolen session writes the account so fast that the whole lockout loses every time."""
+    monkeypatch.setattr(
+        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(auth_users, "log_memory_audit_event", AsyncMock())
+    execute = auth.execute_query
+    refused: list[str] = []
+
+    async def lose_to_the_thief(query: str, **params: object) -> object:
+        if "LET $ended" in query and await execute(
+            "SELECT uuid FROM user_sessions WHERE device_name = 'thief' AND revoked_at = NONE;"
+        ):
+            refused.append(query)
+            msg = "Transaction conflict: Write conflict. This transaction can be retried"
+            raise RuntimeError(msg)
+        return await execute(query, **params)
+
+    monkeypatch.setattr(auth, "execute_query", lose_to_the_thief)
+    async with _signed_in(auth) as client:
+        response = await change(client)
+
+    assert response.is_success, response.text
+    assert refused, "the thief never won"
+    assert await _signed_in_devices(USER) <= {"here"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", [_change, _reset, _delete_account])
 async def test_a_lockout_that_cannot_end_the_sessions_changes_nothing(
     auth: SurrealAuthClient,

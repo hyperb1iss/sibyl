@@ -12,7 +12,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Awaitable, Mapping
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -49,6 +50,7 @@ from sibyl_core.auth import (
 from sibyl_core.auth.models import coerce_principal_kind
 from sibyl_core.backends.surreal import SurrealAuthClient
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
+from sibyl_core.backends.surreal.dedicated_client import is_retryable_transaction_conflict
 from sibyl_core.backends.surreal.records import (
     coerce_datetime as _coerce_datetime,
     coerce_uuid as _coerce_uuid,
@@ -596,6 +598,33 @@ async def _execute_raw_statement_records(
     return _normalize_raw_statement_records(result, statement_index=statement_index)
 
 
+_CONFLICT_PATIENCE_SECONDS = 60.0
+
+
+async def _until_committed(
+    client: QueryClient,
+    query: str,
+    params: SurrealRecord,
+    *,
+    after_refusal: Callable[[], Awaitable[None]] | None = None,
+) -> object:
+    """Run one transaction until it commits, whoever else writes the same rows.
+
+    When transactions overlap on a row, SurrealDB refuses all but one of them.
+    A refused one wrote nothing, so it can run again. The client tries a few
+    times itself, but someone who writes the row without pause outlasts that.
+    """
+    give_up_at = time.monotonic() + _CONFLICT_PATIENCE_SECONDS
+    while True:
+        try:
+            return await client.execute_query(query, **params)
+        except Exception as exc:
+            if not is_retryable_transaction_conflict(exc) or time.monotonic() >= give_up_at:
+                raise
+        if after_refusal is not None:
+            await after_refusal()
+
+
 def only_while(condition: str, action: str) -> str:
     """One transaction that runs ``action`` only if ``condition`` still writes a row.
 
@@ -719,10 +748,10 @@ class SurrealSessionRepository(_SurrealRepository):
         # cached as valid.
         generation = access_session_cache.generation
         created = _normalize_records(
-            await self._client.execute_query(
+            await _until_committed(
+                self._client,
                 only_while(grant.condition, create) if grant else f"{create};",
-                record=record,
-                **(grant.params if grant else {}),
+                {"record": record, **(grant.params if grant else {})},
             )
         )
         if not created:
@@ -958,7 +987,7 @@ class SurrealSessionRepository(_SurrealRepository):
         ended = await self._end_all_sessions(
             f"RETURN {{ {_END_ALL_SESSIONS} RETURN $ended; }};",
             user_id,
-            exclude_session_id=_uuid_str(exclude_session_id),
+            exclude_session_id=exclude_session_id,
         )
         return len(ended)
 
@@ -972,12 +1001,12 @@ class SurrealSessionRepository(_SurrealRepository):
         exclude_session_id: UUID | None = None,
         **params: object,
     ) -> AccountChange | None:
-        """Write ``changes`` to an account and end its sessions, both or neither.
+        """Write ``changes`` to an account, never without ending its sessions.
 
         ``only_if`` is what must still be true of the account, such as the password
         a person just proved. ``alongside`` is one more statement of the same
         transaction, such as spending the link that allowed the change. None means
-        the account is gone or ``only_if`` is no longer true, and nothing was written.
+        the account is gone or ``only_if`` is no longer true, and it was not written.
         """
         changed = await self._end_all_sessions(
             only_while(
@@ -988,7 +1017,7 @@ class SurrealSessionRepository(_SurrealRepository):
             ),
             user_id,
             changes=changes,
-            exclude_session_id=_uuid_str(exclude_session_id),
+            exclude_session_id=exclude_session_id,
             **params,
         )
         if not changed:
@@ -1000,9 +1029,35 @@ class SurrealSessionRepository(_SurrealRepository):
         )
 
     async def _end_all_sessions(
-        self, query: str, user_id: UUID, **params: object
+        self, query: str, user_id: UUID, *, exclude_session_id: UUID | None, **params: object
     ) -> list[SurrealRecord]:
-        records = await self.select_many(query, user_id=str(user_id), now=_utcnow(), **params)
+        async def end_each() -> None:
+            # A stolen session that saves its profile in a loop writes faster than
+            # this transaction runs, and so wins every time. Ending one session is
+            # a write short enough to win, and the loop stops with its session.
+            for session in await self.select_many(
+                "SELECT uuid FROM user_sessions WHERE user_id = $user_id "
+                "AND revoked_at = NONE AND uuid != $exclude_session_id;",
+                user_id=str(user_id),
+                exclude_session_id=_uuid_str(exclude_session_id),
+            ):
+                await self.revoke_session(
+                    _coerce_uuid(session["uuid"], field_name="session.uuid"), user_id
+                )
+
+        records = _normalize_records(
+            await _until_committed(
+                self._client,
+                query,
+                {
+                    "user_id": str(user_id),
+                    "exclude_session_id": _uuid_str(exclude_session_id),
+                    "now": _utcnow(),
+                    **params,
+                },
+                after_refusal=end_each,
+            )
+        )
         access_session_cache.invalidate_user(user_id)
         await announce_sessions_invalidated(user_ids=[user_id])
         return records
