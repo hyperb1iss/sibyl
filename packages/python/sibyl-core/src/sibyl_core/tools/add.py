@@ -627,8 +627,7 @@ async def resolve_write_id(
         if existing is None:
             return candidate
         author = _row_author(existing)
-        row_project = _row_project(existing)
-        moves = bool(project and row_project and row_project != project)
+        moves = _row_project(existing) != project
         foreign = bool(principal_id and author and author != principal_id)
         if not moves and not foreign:
             return candidate

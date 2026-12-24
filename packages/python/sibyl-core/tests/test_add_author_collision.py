@@ -222,6 +222,23 @@ async def test_a_write_in_another_project_never_moves_an_existing_row(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("first", "second"), [("project_p", None), (None, "project_p")])
+async def test_an_author_reusing_a_title_never_moves_it_in_or_out_of_a_project(
+    runtime: GraphRuntime, first: str | None, second: str | None
+) -> None:
+    """The write proved access to its own project, never to the one the row is in."""
+    kept = await _write("Rotate the keys", "first", principal=ALICE, project=first)
+    written = await _write("Rotate the keys", "second", principal=ALICE, project=second)
+    again = await _write("Rotate the keys", "third", principal=ALICE, project=second)
+
+    assert written.success and written.id != kept.id
+    assert again.id == written.id
+    original = await runtime.entity_manager.get(str(kept.id))
+    assert original.content == "first"
+    assert original.metadata.get("project_id") == first
+
+
+@pytest.mark.asyncio
 async def test_same_named_epics_live_in_different_projects_but_not_twice_in_one(
     runtime: GraphRuntime,
 ) -> None:

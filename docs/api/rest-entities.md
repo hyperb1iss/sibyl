@@ -237,6 +237,11 @@ It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `m
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
 manages are left alone.
 
+Sending another `metadata.project_id` moves the entity. You need `project_contributor` in both
+projects, and a key bound to projects or memory spaces needs both of them. A project memory is then
+read by the people in its new project. Only an organization admin can move an entity out of every
+project, and not with a bound key.
+
 A raw memory, whose ID starts with `raw_memory:`, gets `422` here. Use a
 [correction](./rest-memory.md#correct-a-memory).
 

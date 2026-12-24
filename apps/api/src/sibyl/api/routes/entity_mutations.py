@@ -68,6 +68,7 @@ from sibyl_core.projection import (
     restamp_entity_passages,
     retire_entity_passages,
 )
+from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.completion import completion_updates
 
 log = structlog.get_logger()
@@ -614,6 +615,79 @@ async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
     return existing
 
 
+async def _authorize_move(
+    content_session: Any, ctx: AuthContext, existing: Any, metadata: dict[str, Any]
+) -> dict[str, Any]:
+    """The project fields a patch leaves on a row, once its caller may write there.
+
+    Naming another project moves the row, so the destination takes what the
+    current project already took: contributor there, inside the key's projects.
+    A project memory is read through its scope key, which moves with it. Left
+    behind, one project would edit the row and another would read it.
+    """
+    if "project_id" not in metadata:
+        return {}
+    destination = str(metadata["project_id"] or "") or None
+    if destination == row_project(existing):
+        return {}
+    await verify_entity_project_access(
+        content_session,
+        ctx,
+        destination,
+        required_role=ProjectRole.CONTRIBUTOR,
+        require_existing_project=True,
+    )
+    moved: dict[str, Any] = {"project_id": destination}
+    if destination and (existing.metadata or {}).get("memory_scope") == "project":
+        moved["scope_key"] = await policy.authorized_graph_scope_key(
+            ctx,
+            metadata={"memory_scope": "project"},
+            verified_project_id=destination,
+            surface="entities_move",
+        )
+    return moved
+
+
+def _patched_metadata(
+    existing: Any,
+    patch: dict[str, Any],
+    *,
+    moved: dict[str, Any],
+    actor_id: str | None,
+) -> dict[str, Any]:
+    """Merge a patch into a row's metadata, keeping what only the server writes.
+
+    Reassigning the stored owner channels would hand the row to a different
+    principal or project. Capture provenance is kept for the same reason,
+    because the correction write-through retires rows by querying it, so a
+    patch that could rewrite it could nominate this row to be retired later by
+    a correction on an unrelated capture. The structure keys go the same way,
+    so a forwarded body cannot plant a plan the server never validated.
+    """
+    stored = getattr(existing, "metadata", {}) or {}
+    merged = {
+        **stored,
+        **{
+            key: value
+            for key, value in strip_structure_metadata(patch).items()
+            if key not in SERVER_OWNED_METADATA_KEYS
+        },
+        **moved,
+    }
+    if existing.entity_type == EntityType.TASK and "status" in patch:
+        # The caller read the row under its lock, so its status decides the
+        # completion record the way the complete transition does: stamped into
+        # done, kept on done, cleared on reopen.
+        merged.update(
+            completion_updates(
+                stored.get("status") or getattr(existing, "status", None),
+                patch.get("status"),
+                actor_id=actor_id,
+            )
+        )
+    return merged
+
+
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
@@ -677,34 +751,12 @@ async def update_entity(
             if update.tags is not None:
                 update_data["tags"] = update.tags
             if update.metadata is not None:
-                # Merge metadata, keeping the stored owner channels: reassigning
-                # them would hand the row to a different principal or project.
-                # Capture provenance is kept for the same reason, because the
-                # correction write-through retires rows by querying it, so a
-                # patch that could rewrite it could nominate this row to be
-                # retired later by a correction on an unrelated capture. The
-                # structure keys go the same way, so a forwarded body cannot
-                # plant a plan the server never validated.
-                existing_meta = getattr(existing, "metadata", {}) or {}
-                update_data["metadata"] = {
-                    **existing_meta,
-                    **{
-                        key: value
-                        for key, value in strip_structure_metadata(update.metadata).items()
-                        if key not in SERVER_OWNED_METADATA_KEYS
-                    },
-                }
-                if existing.entity_type == EntityType.TASK and "status" in update.metadata:
-                    # The row was read under this lock, so its status decides
-                    # the completion record the way the complete transition
-                    # does: stamped into done, kept on done, cleared on reopen.
-                    update_data["metadata"].update(
-                        completion_updates(
-                            existing_meta.get("status") or getattr(existing, "status", None),
-                            update.metadata.get("status"),
-                            actor_id=str(ctx.user.id) if ctx.user is not None else None,
-                        )
-                    )
+                update_data["metadata"] = _patched_metadata(
+                    existing,
+                    update.metadata,
+                    moved=await _authorize_move(content_session, ctx, existing, update.metadata),
+                    actor_id=str(ctx.user.id) if ctx.user is not None else None,
+                )
 
             structure_metadata_changed = (
                 update.spans is not None or update.atomic is not None or update.content is not None

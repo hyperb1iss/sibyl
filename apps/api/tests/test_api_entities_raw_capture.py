@@ -65,8 +65,7 @@ async def test_quick_capture_creates_raw_archive_record(
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context()
 
     entity = EntityCreate(
         name="Quick memory",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager, nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -1711,7 +1711,7 @@ async def test_create_entity_binds_scoped_metadata_to_authenticated_principal() 
 @pytest.mark.asyncio
 async def test_create_entity_drops_scope_principal_without_authenticated_user() -> None:
     org = _org()
-    ctx = SimpleNamespace(user=None)
+    ctx = SimpleNamespace(user=None, api_key_memory_scope_keys=None)
     entity = EntityCreate(
         name="Private capture",
         content="Capture this.",
@@ -1989,6 +1989,41 @@ async def test_create_entity_refuses_a_declared_scope_the_raw_route_refuses(
     assert exc.value.detail == reason
     add_mock.assert_not_awaited()
     archive.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["project", "private"])
+@pytest.mark.parametrize("granted", [True, False])
+async def test_create_entity_holds_a_key_to_its_memory_spaces(scope: str, granted: bool) -> None:
+    """The project check knows a key's projects, never the memory spaces it is bound to."""
+    owner = str(_ctx().user.id)
+    space = "project\x1fproject_cwd" if scope == "project" else f"private\x1f{owner}"
+    ctx = stub_auth_context(api_key_memory_scope_keys={space if granted else "team\x1fother"})
+    add_mock = _added()
+
+    with (
+        patch(
+            "sibyl.api.routes.memory_auth.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_cwd"}),
+        ),
+        nullcontext() if granted else pytest.raises(HTTPException) as exc,
+    ):
+        await _create_with_scope(
+            _team_remember("project_elsewhere", scope=scope),
+            ctx=ctx,
+            teams=set(),
+            add_mock=add_mock,
+            archive=AsyncMock(),
+        )
+
+    if granted:
+        stored = add_mock.await_args.kwargs["metadata"]
+        assert stored["memory_scope"] == scope
+        assert stored.get("scope_key") == ("project_cwd" if scope == "project" else None)
+    else:
+        assert exc.value.status_code == 403
+        assert exc.value.detail == "api_key_memory_space_denied"
+        add_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -3032,6 +3067,110 @@ async def test_update_entity_restamps_spans_when_only_the_scope_changed() -> Non
     reproject.assert_not_awaited()
     restamp.assert_awaited_once()
     assert restamp.await_args.kwargs["source"] is updated
+
+
+def _project_memory_entity(entity_type: EntityType = EntityType.DECISION) -> SimpleNamespace:
+    entity = _private_memory_entity(owner=str(_ctx_for_completion.user.id))
+    entity.entity_type = entity_type
+    entity.metadata = {
+        "memory_scope": "project",
+        "scope_key": "project_mine",
+        "project_id": "project_mine",
+    }
+    return entity
+
+
+async def _move(
+    existing: SimpleNamespace,
+    destination: object,
+    *,
+    refused: frozenset[object] = frozenset(),
+    ctx: AuthContext = _ctx_for_completion,
+) -> dict[str, object]:
+    """Patch the row's project and return the metadata that was stored."""
+    from sibyl.auth.authorization import ProjectAuthorizationError
+
+    async def verify(_session, _ctx, project_id, **required) -> None:
+        assert required == {
+            "required_role": ProjectRole.CONTRIBUTOR,
+            "require_existing_project": True,
+        }
+        if project_id in refused:
+            raise ProjectAuthorizationError(
+                project_id=str(project_id), required_role=ProjectRole.CONTRIBUTOR, actual_role=None
+            )
+
+    async def update(_entity_id, patch_data):
+        return SimpleNamespace(**{**vars(existing), **patch_data})
+
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(
+            get=AsyncMock(return_value=existing), update=AsyncMock(side_effect=update)
+        ),
+        relationship_manager=SimpleNamespace(),
+    )
+    with (
+        _update_patches(runtime),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify),
+        patch(
+            "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_mine"}),
+        ),
+    ):
+        await update_entity(
+            entity_id=existing.id,
+            update=EntityUpdate(metadata={"project_id": destination, "note": "kept"}),
+            request=_request(),
+            org=_org(),
+            ctx=ctx,
+            content_session=None,
+        )
+    return runtime.entity_manager.update.await_args.args[1]["metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["project_theirs", None, ""])
+async def test_a_row_cannot_be_moved_where_its_mover_may_not_write(destination: object) -> None:
+    from sibyl.auth.authorization import ProjectAuthorizationError
+
+    existing = _project_memory_entity()
+    with pytest.raises(ProjectAuthorizationError) as refusal:
+        await _move(existing, destination, refused=frozenset({"project_theirs", None}))
+    assert refusal.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_moving_a_project_memory_moves_the_people_who_read_it() -> None:
+    merged = await _move(_project_memory_entity(), "project_ours")
+
+    assert merged["project_id"] == merged["scope_key"] == "project_ours"
+    assert merged["note"] == "kept"
+
+
+@pytest.mark.asyncio
+async def test_a_key_cannot_move_a_memory_out_of_its_memory_spaces() -> None:
+    ctx = stub_auth_context(api_key_memory_scope_keys={"project\x1fproject_mine"})
+    with (
+        patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()),
+        patch(
+            "sibyl.api.routes.memory_auth.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project_mine", "project_ours"}),
+        ),
+        pytest.raises(HTTPException) as refusal,
+    ):
+        await _move(_project_memory_entity(), "project_ours", ctx=ctx)
+    assert refusal.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_private_memory_stays_private_when_its_project_changes() -> None:
+    existing = _private_memory_entity(owner=str(_ctx_for_completion.user.id))
+    existing.metadata["project_id"] = "project_mine"
+    merged = await _move(existing, "project_ours")
+
+    assert merged["project_id"] == "project_ours"
+    assert merged["memory_scope"] == "private"
+    assert "scope_key" not in merged
 
 
 @pytest.mark.asyncio
