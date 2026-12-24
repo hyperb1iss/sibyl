@@ -320,6 +320,30 @@ def test_helm_bedrock_render_needs_irsa_and_a_region_not_provider_keys() -> None
 
 
 @requires_helm
+def test_helm_probes_wait_out_a_short_stall() -> None:
+    """Kubernetes gives a probe one second by default, and a busy server that
+    misses three in a row is restarted in the middle of its work."""
+    result = _helm_template("--set", "backend.existingSecret=sibyl-secrets")
+    assert result.returncode == 0, result.stderr
+    timeouts = {
+        (doc["metadata"]["name"], kind): container[kind].get("timeoutSeconds")
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc and doc["kind"] == "Deployment"
+        for container in doc["spec"]["template"]["spec"]["containers"]
+        for kind in ("startupProbe", "livenessProbe", "readinessProbe")
+        if "httpGet" in container.get(kind, {})
+    }
+
+    assert timeouts == {
+        ("sibyl-backend", "startupProbe"): 5,
+        ("sibyl-backend", "livenessProbe"): 5,
+        ("sibyl-backend", "readinessProbe"): 5,
+        ("sibyl-frontend", "livenessProbe"): 5,
+        ("sibyl-frontend", "readinessProbe"): 5,
+    }
+
+
+@requires_helm
 def test_helm_frontend_never_shares_the_backend_cloud_role() -> None:
     """The web tier calls only the Sibyl API, so an IRSA role bound to the
     backend (Bedrock, S3 receipts) must not reach frontend pods."""

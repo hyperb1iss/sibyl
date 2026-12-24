@@ -190,6 +190,7 @@ backend:
       path: /api/health
       port: http
     periodSeconds: 10
+    timeoutSeconds: 5
     failureThreshold: 60
 
   # -- Liveness probe configuration
@@ -199,6 +200,7 @@ backend:
       port: http
     initialDelaySeconds: 60
     periodSeconds: 30
+    timeoutSeconds: 5
 
   # -- Readiness probe configuration
   # Readiness gates traffic on serving dependencies (SurrealDB reachability),
@@ -210,6 +212,7 @@ backend:
       port: http
     initialDelaySeconds: 5
     periodSeconds: 10
+    timeoutSeconds: 5
 
   # -- Environment variables (non-secret). SIBYL_SERVER_HOST is the address
   # the API binds; set it to "::" on an IPv6-only cluster.
@@ -415,6 +418,7 @@ frontend:
       port: http
     initialDelaySeconds: 10
     periodSeconds: 30
+    timeoutSeconds: 5
 
   # -- Readiness probe configuration
   readinessProbe:
@@ -423,6 +427,7 @@ frontend:
       port: http
     initialDelaySeconds: 5
     periodSeconds: 10
+    timeoutSeconds: 5
 
   # -- Environment variables. HOSTNAME is the address the web server binds
   # and defaults to "0.0.0.0"; set it to "::" on an IPv6-only cluster, where
