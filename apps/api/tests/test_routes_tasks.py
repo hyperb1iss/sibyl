@@ -118,6 +118,7 @@ async def test_create_task_writes_all_relationships_in_one_bulk_call() -> None:
 
     with (
         patch("sibyl.api.routes.tasks.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
         patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
         patch("sibyl.api.routes.tasks.broadcast_event", AsyncMock()),
     ):
@@ -160,6 +161,7 @@ async def test_create_task_reports_a_dependency_the_bulk_write_could_not_resolve
 
     with (
         patch("sibyl.api.routes.tasks.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
         patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
         patch("sibyl.api.routes.tasks.broadcast_event", AsyncMock()),
         pytest.raises(HTTPException) as exc,

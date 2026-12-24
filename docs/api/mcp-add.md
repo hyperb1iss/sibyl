@@ -18,7 +18,7 @@ be corrected and audited.
 }
 ```
 
-`metadata.epic_id` puts a task in an epic. Leave it out for a task on its own. Every call needs a
+`metadata.epic_id` puts a task in an epic of its project. Leave it out for a task on its own. Every call needs a
 `project`, even one that creates another project. Find the ID with
 `explore(mode="list", types=["project"])`. Viewers cannot add anything.
 

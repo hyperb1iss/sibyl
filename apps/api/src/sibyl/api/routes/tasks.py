@@ -52,6 +52,7 @@ from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.services.work_item_workflow import (
     WorkItemAction,
     WorkItemTransition,
+    epic_refusal,
     status_edit_completion,
     transition_work_item,
 )
@@ -150,6 +151,18 @@ async def _verify_task_access(
     ):
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
     return entity
+
+
+async def _verify_dependencies(
+    depends_on: list[str], org: AuthOrganization, auth: AuthContext
+) -> None:
+    """Refuse a task that would wait for one the caller cannot read.
+
+    Runs before the write, because the edges are written after the task and a
+    refusal at that point would leave the task behind.
+    """
+    for dep_id in dict.fromkeys(depends_on):
+        await _verify_task_access(dep_id, org, auth, required_role=ProjectRole.VIEWER)
 
 
 router = APIRouter(
@@ -300,6 +313,7 @@ async def create_task(
     if replayed is not None:
         return replayed
 
+    await _verify_dependencies(request.depends_on, org, auth)
     runtime = await get_task_graph_runtime(str(org.id))
     task_id, task = await _create_task_under_epic(runtime, request, user)
 
@@ -364,7 +378,7 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
     from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
 
     if request.epic_id:
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+        await _verify_epic(runtime.entity_manager, request.epic_id, request.project_id)
 
     # Create task entity with actor attribution
     task = Task(
@@ -422,13 +436,21 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
 
 
 async def _write_task_update(
-    runtime: Any, task_id: str, request: Any, update_data: dict[str, Any]
+    runtime: Any,
+    task_id: str,
+    request: Any,
+    update_data: dict[str, Any],
+    *,
+    project_id: str | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """Write a task update and its edges, under an epic that exists right now."""
+    """Write a task update and its edges, under an epic that exists right now.
+
+    ``project_id`` is the task's project, which a new epic has to share.
+    """
     from sibyl_core.models.entities import Relationship, RelationshipType
 
     if request.epic_id:
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+        await _verify_epic(runtime.entity_manager, request.epic_id, project_id)
     if "status" in update_data:
         update_data.update(
             await status_edit_completion(
@@ -493,14 +515,12 @@ async def _write_task_update(
     return updated, epic_started
 
 
-async def _verify_epic_exists(entity_manager: Any, epic_id: str) -> None:
-    """Confirm an epic exists before linking a task to it.
+async def _verify_epic(entity_manager: Any, epic_id: str, project_id: str | None) -> None:
+    """Confirm an epic exists, in the task's project, before linking the task to it.
 
-    Prevents creating ghost-epic references. Raises HTTPException 404 if missing.
+    Raises HTTPException 404 for a missing epic and 400 for one a task of
+    ``project_id`` cannot belong to.
     """
-    from sibyl_core.errors import EntityNotFoundError
-    from sibyl_core.models.entities import EntityType
-
     try:
         epic = await entity_manager.get(epic_id)
     except (EntityNotFoundError, KeyError) as exc:
@@ -508,11 +528,8 @@ async def _verify_epic_exists(entity_manager: Any, epic_id: str) -> None:
             status_code=404,
             detail=f"Epic not found: {epic_id}",
         ) from exc
-    if not epic or epic.entity_type != EntityType.EPIC:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Entity {epic_id} is not an epic",
-        )
+    if refusal := epic_refusal(epic, epic_id, project_id):
+        raise HTTPException(status_code=400, detail=refusal)
 
 
 def _task_principal_id(auth: AuthContext) -> str:
@@ -921,7 +938,8 @@ async def update_task(
     """
     from sibyl.jobs.queue import enqueue_update_task as enqueue_update_task_async
 
-    await _verify_task_access(task_id, org, auth)
+    task = await _verify_task_access(task_id, org, auth)
+    project_id = _project_id_for_policy(task)
 
     group_id = str(org.id)
     # A status change's completion record is decided under the entity lock,
@@ -962,9 +980,10 @@ async def update_task(
     if len(update_data) <= 1 and not has_dep_changes:  # only modified_by
         raise HTTPException(status_code=400, detail="No fields to update")
 
+    await _verify_dependencies(request.add_depends_on, org, auth)
     if request.epic_id:
         runtime = await get_task_graph_runtime(group_id)
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+        await _verify_epic(runtime.entity_manager, request.epic_id, project_id)
 
     # --- Async fast path (default) ---
     if not sync and request.expected_revision is None:
@@ -1005,7 +1024,9 @@ async def update_task(
 
     # --- Inline path (?sync=true, or a guarded update) ---
     async with _locked_task_write(group_id, task_id) as runtime:
-        updated, epic_started = await _write_task_update(runtime, task_id, request, update_data)
+        updated, epic_started = await _write_task_update(
+            runtime, task_id, request, update_data, project_id=project_id
+        )
 
         await _broadcast_task_update(
             task_id,

@@ -34,6 +34,7 @@ from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.workflow import TaskWorkflowEngine
+from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
 
@@ -98,6 +99,20 @@ class WorkItemTransition:
         """Status plus transition fields, the shape route responses expose."""
         revision = {"revision": self.revision} if self.revision is not None else {}
         return {"status": self.status, **revision, **self.fields}
+
+
+def epic_refusal(epic: Any, epic_id: str, project_id: str | None) -> str | None:
+    """Why a task of ``project_id`` cannot belong to ``epic``, or None when it can.
+
+    Progress counts, project filters and access all follow the project, so a
+    task whose epic lives elsewhere would be missing from one of two boards.
+    """
+    if not epic or epic.entity_type != EntityType.EPIC:
+        return f"Entity {epic_id} is not an epic"
+    epic_project = _project_id_for_policy(epic)
+    if epic_project and project_id and epic_project != project_id:
+        return f"Epic {epic_id} belongs to another project"
+    return None
 
 
 def _broadcast_entity_type(entity_type: EntityType) -> str:

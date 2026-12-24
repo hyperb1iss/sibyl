@@ -511,6 +511,9 @@ async def _add_mcp_entity(
         related_to=related_to,
         accessible_projects=accessible_projects,
     )
+    epic_id = (metadata or {}).get("epic_id")
+    if normalized_entity_type == "task" and epic_id:
+        await mcp_policy.validate_task_epic(ctx=ctx, epic_id=str(epic_id), project=project)
 
     authorized_scope = None if normalized_entity_type in _UNSCOPED_ENTITY_TYPES else memory_scope
     full_metadata = stamp_memory_scope_metadata(

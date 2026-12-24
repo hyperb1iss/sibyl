@@ -46,6 +46,7 @@ from sibyl_core.models.context import (
     ContextPack,
     ContextSection,
 )
+from sibyl_core.models.entities import EntityType
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
 from sibyl_core.services.surreal_content import MemoryScope
 from tests.harness.auth import stub_auth_context
@@ -873,6 +874,73 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         accessible_projects={"project-a"},
         allowed_memory_scope_keys=None,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("epic", "refusal"),
+    [
+        (KeyError("epic-1"), "Epic not found: epic-1"),
+        (("task", "project-a"), "Entity epic-1 is not an epic"),
+        (("epic", "project-b"), "Epic epic-1 belongs to another project"),
+        (("epic", "project-a"), None),
+    ],
+)
+async def test_add_mcp_entity_checks_the_epic_a_task_names(
+    monkeypatch, epic: KeyError | tuple[str, str], refusal: str | None
+) -> None:
+    monkeypatch.setattr(
+        mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
+    )
+    stored = (
+        AsyncMock(side_effect=epic)
+        if isinstance(epic, KeyError)
+        else AsyncMock(
+            return_value=SimpleNamespace(
+                id="epic-1", entity_type=EntityType(epic[0]), metadata={"project_id": epic[1]}
+            )
+        )
+    )
+    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=stored))
+    add = AsyncMock(return_value={"success": True, "id": "task_123"})
+    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+
+    async def add_task() -> dict[str, Any]:
+        return await _add_mcp_entity(
+            title="Retry the payment",
+            content="Retry once, then alert.",
+            entity_type="task",
+            category=None,
+            languages=None,
+            tags=None,
+            related_to=None,
+            metadata={"epic_id": "epic-1"},
+            project="project-a",
+            priority=None,
+            assignees=None,
+            due_date=None,
+            technologies=None,
+            depends_on=None,
+            repository_url=None,
+        )
+
+    with (
+        patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
+        patch(
+            "sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value={"project-a"})
+        ),
+        patch(
+            "sibyl_core.services.graph.get_surreal_graph_runtime", AsyncMock(return_value=runtime)
+        ),
+        patch("sibyl_core.tools.core.add", add),
+    ):
+        if refusal is None:
+            assert (await add_task())["success"] is True
+        else:
+            with pytest.raises(ValueError, match=refusal):
+                await add_task()
+
+    assert add.await_count == (1 if refusal is None else 0)
 
 
 @pytest.mark.asyncio

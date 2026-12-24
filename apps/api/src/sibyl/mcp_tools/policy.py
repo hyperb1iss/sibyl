@@ -14,6 +14,7 @@ from sibyl_core.auth.memory_policy import (
     authorize_memory_write,
     resolve_default_write_scope,
 )
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.services.surreal_content import MemoryScope
 
 log = structlog.get_logger()
@@ -233,6 +234,22 @@ async def resolve_capture_links(
         return links
 
     return append_unique_ids(links, [str(task_id)])
+
+
+async def validate_task_epic(
+    *, ctx: mcp_context.McpContext, epic_id: str, project: str | None
+) -> None:
+    """Refuse a task whose epic is missing or belongs to another project."""
+    from sibyl.services.work_item_workflow import epic_refusal
+    from sibyl_core.services.graph import get_surreal_graph_runtime
+
+    runtime = await get_surreal_graph_runtime(ctx.org_id)
+    try:
+        epic = await runtime.entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError):
+        raise ValueError(f"Epic not found: {epic_id}") from None
+    if refusal := epic_refusal(epic, epic_id, project):
+        raise ValueError(refusal)
 
 
 async def validate_relationship_targets_for_caller(

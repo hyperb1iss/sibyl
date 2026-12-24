@@ -104,8 +104,8 @@ POST /api/tasks
 ```
 
 Every change on this page returns a `mutation_receipt` like this one. The other examples leave it
-out. A project, epic, or dependency that does not exist gets `404`, and an `epic_id` that is not an
-epic gets `400`.
+out. A project, epic, or dependency that does not exist gets `404`. An `epic_id` that is not an epic,
+or is an epic of another project, gets `400`. Nothing is saved in either case.
 
 ## Change the Status
 
