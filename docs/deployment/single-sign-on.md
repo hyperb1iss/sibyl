@@ -227,7 +227,7 @@ API's log has the reason, as `provider_sign_in_refused`.
   `<publicUrl>/api/auth/oidc/<name>/callback`, character by character. `redirect_uri_base` replaces
   the first part when the server has another address.
 - **The code is `authentication_failed`:** the sign-in was left open too long, or the server could
-  not reach the provider. The log says which.
+  not reach the provider or read its answer. The log says which.
 - **The code is not in this table:** the provider sent it. Look it up in the provider's
   documentation.
 - **"Local sign-in is disabled for this instance.":** password sign-in is off, as it should be. Use
