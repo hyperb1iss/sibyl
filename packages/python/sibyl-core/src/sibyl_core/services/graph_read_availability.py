@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from sibyl_core.models.entities import Entity, Relationship
 from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
-from sibyl_core.services.graph_read_validation import GraphReadValidation
+from sibyl_core.services.graph_read_validation import GraphReadValidation, entity_read_evidence
 from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.source_observations import SourceUnavailableError
 
@@ -419,16 +419,6 @@ async def _load_available_graph_relationships(
     )
 
 
-def _endpoint_evidence(entity: Entity) -> tuple[Any, ...]:
-    # Vectors are storage, not evidence: entity_read_evidence leaves them
-    # out, and neither side was read with them.
-    return (
-        entity.model_dump(mode="json", exclude={"embedding"}),
-        entity.derivation_required,
-        entity.observed_revision,
-    )
-
-
 type _EdgeCandidate = tuple[
     dict[str, Any],
     Relationship,
@@ -456,13 +446,13 @@ def _edge_candidates(
 
     candidates: list[_EdgeCandidate | BaseException] = []
     # Each side is decoded once per snapshot, however many edges share it.
-    current_evidence: dict[str, tuple[Any, ...]] = {}
+    current_evidence: dict[str, dict[str, Any]] = {}
 
     def unchanged(endpoint: str, targets, stored_evidence) -> bool:
         if endpoint not in current_evidence:
-            current_evidence[endpoint] = _endpoint_evidence(current[endpoint])
+            current_evidence[endpoint] = entity_read_evidence(current[endpoint])
         if endpoint not in stored_evidence:
-            stored_evidence[endpoint] = _endpoint_evidence(
+            stored_evidence[endpoint] = entity_read_evidence(
                 entity_from_surreal_row(targets[endpoint])
             )
         return current_evidence[endpoint] == stored_evidence[endpoint]
@@ -472,7 +462,7 @@ def _edge_candidates(
             targets = {r["uuid"]: r for r in snapshot["targets"]}
             states = {r["source_id"]: r for r in snapshot["states"]}
             associations = {r["target_id"]: r for r in snapshot["associations"]}
-            stored_evidence: dict[str, tuple[Any, ...]] = {}
+            stored_evidence: dict[str, dict[str, Any]] = {}
             for row in snapshot["relationships"]:
                 if any(
                     row.get(key) not in current or row.get(key) not in targets
