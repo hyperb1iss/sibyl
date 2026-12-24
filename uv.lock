@@ -3016,16 +3016,6 @@ wheels = [
 ]
 
 [[package]]
-name = "python-louvain"
-version = "0.16"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "networkx" },
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/0d/8787b021d52eb8764c0bb18ab95f720cf554902044c6a5cb1865daf45763/python-louvain-0.16.tar.gz", hash = "sha256:b7ba2df5002fd28d3ee789a49532baad11fe648e4f2117cf0798e7520a1da56b", size = 204641, upload-time = "2022-01-29T15:53:03.532Z" }
-
-[[package]]
 name = "python-multipart"
 version = "0.0.32"
 source = { registry = "https://pypi.org/simple" }
@@ -3598,10 +3588,6 @@ embeddings = [
 graph = [
     { name = "surrealdb" },
 ]
-graphrag = [
-    { name = "networkx" },
-    { name = "python-louvain" },
-]
 llm = [
     { name = "anthropic" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "openai"] },
@@ -3620,13 +3606,11 @@ dev = [
     { name = "boto3" },
     { name = "cbor2" },
     { name = "httpx2" },
-    { name = "networkx" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "openai"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
-    { name = "python-louvain" },
     { name = "ruff" },
     { name = "surrealdb" },
     { name = "ty" },
@@ -3643,19 +3627,17 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "google-genai", marker = "extra == 'embeddings'", specifier = ">=2.23.0" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "networkx", marker = "extra == 'graphrag'", specifier = ">=3.0" },
     { name = "packaging", specifier = ">=26.0" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openai"], marker = "extra == 'llm'", specifier = ">=2.68.0,<2.69" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyjwt", specifier = ">=2.10" },
-    { name = "python-louvain", marker = "extra == 'graphrag'", specifier = ">=0.16" },
     { name = "sentence-transformers", marker = "extra == 'reranking'", specifier = ">=5.6.1" },
     { name = "snowballstemmer", specifier = ">=2.2,<3" },
     { name = "structlog", specifier = ">=24.0" },
     { name = "surrealdb", marker = "extra == 'graph'", specifier = ">=2.0.0,<3.0" },
 ]
-provides-extras = ["bedrock", "embeddings", "graph", "graphrag", "llm", "reranking", "s3"]
+provides-extras = ["bedrock", "embeddings", "graph", "llm", "reranking", "s3"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3663,13 +3645,11 @@ dev = [
     { name = "boto3", specifier = ">=1.35.2,<2" },
     { name = "cbor2", specifier = ">=6.1.5,<7" },
     { name = "httpx2", specifier = ">=2.5.0,<3" },
-    { name = "networkx", specifier = ">=3.0" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openai"], specifier = ">=2.68.0,<2.69" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "python-louvain", specifier = ">=0.16" },
     { name = "ruff" },
     { name = "surrealdb", specifier = ">=2.0.0,<3.0" },
     { name = "ty", specifier = ">=0.0.91" },
@@ -3740,7 +3720,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "resend" },
     { name = "rich" },
-    { name = "sibyl-core", extra = ["bedrock", "embeddings", "graph", "graphrag", "llm", "s3"] },
+    { name = "sibyl-core", extra = ["bedrock", "embeddings", "graph", "llm", "s3"] },
     { name = "slowapi" },
     { name = "starlette" },
     { name = "surrealdb" },
@@ -3780,7 +3760,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "resend", specifier = ">=2.47.0,<3" },
     { name = "rich", specifier = ">=13.0" },
-    { name = "sibyl-core", extras = ["bedrock", "embeddings", "graph", "graphrag", "llm", "s3"], editable = "packages/python/sibyl-core" },
+    { name = "sibyl-core", extras = ["bedrock", "embeddings", "graph", "llm", "s3"], editable = "packages/python/sibyl-core" },
     { name = "slowapi", specifier = ">=0.1.9" },
     { name = "starlette", specifier = ">=1.4.1" },
     { name = "surrealdb", specifier = ">=2.0.0,<3.0" },
