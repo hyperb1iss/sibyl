@@ -117,5 +117,6 @@ Removing a bot through the member list, instead of deleting it, also suspends it
 ## Delete a Bot
 
 `sibyl bot delete oncall` revokes all its keys at once and removes it from the organization and its
-projects. Its private memories are deleted for good after 30 days, as with any deleted account. The
-project memories it saved stay.
+projects. As with any deleted account, its private memories leave the server after 30 days, and
+[leave its backups](../admin/backup-restore.md#deleted-memories) when those expire. The project
+memories it saved stay.
