@@ -408,12 +408,17 @@ class EntityManager(_EntityWorkItemManager):
         return entity_id in await self.delete_many([entity_id])
 
     async def delete_many(self, entity_ids: Sequence[str]) -> set[str]:
-        """Delete several entities and their edges in one transaction.
+        """Delete several entities and their links in one transaction.
 
-        Returns the ids that existed. The edges and rows are looked up by index
+        Returns the ids that existed. The links and rows are looked up by index
         first, in clumps the planner serves (see `in_clumps`), and deleted by
         record id. A filter that joins the group to `source_id = x OR target_id
         = x` reads every edge of the organization for each id instead.
+
+        The database drops the links of a deleted record itself, `mentions`
+        among them. Only the embedded engine needs the lookup of `relates_to`:
+        it stops at a link that already went in the same transaction, and
+        leaves the record's other ones.
         """
         wanted = [entity_id for entity_id in dict.fromkeys(entity_ids) if entity_id]
         if not wanted:
@@ -434,12 +439,8 @@ class EntityManager(_EntityWorkItemManager):
             LET $edges = array::union(
                 {ids_from("relates_to", "source_id")},
                 {ids_from("relates_to", "target_id")});
-            LET $mentions = array::union(
-                {ids_from("mentions", "source_id")},
-                {ids_from("mentions", "target_id")});
             LET $entities = {ids_from("entity", "uuid")};
             DELETE $edges WHERE group_id = $group_id;
-            DELETE $mentions WHERE group_id = $group_id;
             DELETE $entities WHERE group_id = $group_id RETURN BEFORE;
             COMMIT TRANSACTION;
             """,

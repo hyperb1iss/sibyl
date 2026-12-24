@@ -1873,8 +1873,8 @@ async def test_native_entity_delete_runs_raw_transaction() -> None:
     assert len(client.calls) == 1
     query, params = client.calls[0]
     assert "BEGIN TRANSACTION;" in query
-    assert query.count("DELETE $") == 3
-    assert query.count("WHERE group_id = $group_id") == 3
+    assert query.count("DELETE $") == 2
+    assert query.count("WHERE group_id = $group_id") == 2
     assert "COMMIT TRANSACTION;" in query
     assert params == {"group_id": client.group_id, "ids_0": ["entity_delete"]}
 
