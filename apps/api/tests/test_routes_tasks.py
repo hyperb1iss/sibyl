@@ -23,11 +23,18 @@ from sibyl.api.routes.tasks import (
     list_notes,
     update_task,
 )
+from sibyl.auth.context import AuthContext
 from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl.services.work_item_workflow import WorkItemAction, WorkItemTransition
-from sibyl_core.auth import MemoryPolicyContext, OrganizationRole, ProjectRole
+from sibyl_core.auth import (
+    AuthOrganization,
+    AuthUser,
+    MemoryPolicyContext,
+    OrganizationRole,
+    ProjectRole,
+)
 from sibyl_core.models.entities import EntityType
-from sibyl_core.models.tasks import Task, TaskStatus
+from sibyl_core.models.tasks import Note, Task, TaskStatus
 
 
 def _request(*, idempotency_key: str | None = None) -> MagicMock:
@@ -1018,26 +1025,50 @@ class TestNotesRoute:
         assert saved.response_body["content"] == "Save me"
 
     @pytest.mark.asyncio
-    async def test_list_notes_reuses_access_guard_instead_of_reloading_task(self) -> None:
+    async def test_list_notes_shows_each_reader_only_what_they_may_read(self) -> None:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-        auth = SimpleNamespace()
+        ada, ben = str(UUID(int=1)), str(UUID(int=2))
+        task = Task(id="task-123", title="Rotate the keys", project_id="project_a")
+        private = {"memory_scope": "private", "principal_id": ada, "project_id": "project_a"}
         manager = MagicMock()
         manager.get = AsyncMock()
-        manager.get_notes_for_task = AsyncMock(return_value=[])
+        manager.get_notes_for_task = AsyncMock(
+            return_value=[
+                Note(id=text, name=text, task_id=task.id, content=text, metadata=audience)
+                for text, audience in [
+                    ("only for Ada", private),
+                    ("newest", {"project_id": "project_a"}),
+                    ("in a project neither is in", {"project_id": "project_b"}),
+                    ("oldest", {"project_id": "project_a"}),
+                ]
+            ]
+        )
         runtime = SimpleNamespace(entity_manager=manager)
 
-        with (
-            patch(
-                "sibyl.api.routes.tasks._verify_task_access",
-                AsyncMock(return_value=SimpleNamespace(id="task-123")),
-            ),
-            patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
-        ):
-            response = await list_notes("task-123", org=org, auth=auth)
+        async def listed(user_id: str, limit: int = 50) -> list[str]:
+            auth = AuthContext(
+                user=AuthUser(id=UUID(user_id), email="someone@example.com"),
+                organization=AuthOrganization(id=org.id, name="Org", slug="org"),
+                org_role=OrganizationRole.MEMBER,
+                scopes=frozenset(),
+            )
+            response = await list_notes(task.id, limit=limit, org=org, auth=auth)
+            assert response.count == len(response.notes)
+            return [note.content for note in response.notes]
 
-        assert response.count == 0
+        with (
+            patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock(return_value=task)),
+            patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
+            patch(
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+                AsyncMock(return_value={"project_a"}),
+            ),
+        ):
+            assert await listed(ada) == ["only for Ada", "newest", "oldest"]
+            assert await listed(ben) == ["newest", "oldest"]
+            assert await listed(ben, limit=1) == ["newest"]
+
         manager.get.assert_not_awaited()
-        manager.get_notes_for_task.assert_awaited_once_with("task-123", limit=50)
 
 
 @pytest.mark.asyncio

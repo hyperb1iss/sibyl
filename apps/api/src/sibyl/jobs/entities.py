@@ -30,6 +30,7 @@ from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_wi
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.notes import shared_task_note_contents
 
 log = structlog.get_logger()
 
@@ -1203,21 +1204,9 @@ async def create_learning_procedure(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        notes_getter = getattr(entity_manager, "get_notes_for_task", None)
-        note_contents: list[str] = []
-        if callable(notes_getter):
-            try:
-                notes = await notes_getter(task.id, limit=20)
-                note_contents = [
-                    note.content for note in notes if getattr(note, "content", "").strip()
-                ]
-            except Exception as exc:
-                log.debug(
-                    "create_learning_procedure_notes_failed",
-                    task_id=task.id,
-                    error=str(exc),
-                )
-
+        note_contents = await shared_task_note_contents(
+            task, entity_manager=entity_manager, group_id=group_id
+        )
         procedure = build_learning_procedure(task, note_contents)
         if procedure is None:
             result = {

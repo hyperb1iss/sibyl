@@ -169,7 +169,8 @@ POST /api/tasks/{task_id}/complete
 ```
 
 - `learnings`: what you found out. Sibyl saves it on the task and turns it into an `episode` and a
-  `procedure` in the background, so later work can find it.
+  `procedure` in the background, so later work can find it. The procedure also draws on the task's
+  notes, but only on those that everyone who can read the project may read.
 - `cited_ids`: memories that helped. Sibyl uses this when it ranks memories later.
 
 ### Status
@@ -354,7 +355,8 @@ To list a task's notes, 50 unless you say otherwise:
 GET /api/tasks/{task_id}/notes?limit=50
 ```
 
-It returns them in `notes`, in the same form, with a `count`.
+It returns the newest ones you may read in `notes`, in the same form. `limit` and `count` leave out
+any note you may not read.
 
 ## Changes at the Same Time
 

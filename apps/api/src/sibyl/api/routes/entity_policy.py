@@ -1,7 +1,7 @@
 """Canonical policy ownership for entity routes."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -296,6 +296,18 @@ async def resolve_entity_list_project_filter(
     return effective_project_ids, sorted(accessible_projects), True
 
 
+def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[Any], bool]:
+    """The read rule for graph rows, bound to one caller."""
+    return partial(
+        entity_visible_to_reader,
+        reader_user_id=reader_user_id(ctx),
+        accessible_projects=accessible_projects,
+        allowed_memory_scope_keys=reader_memory_grants(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+    )
+
+
 async def require_entity_scope_visible(
     ctx: AuthContext,
     entity: Any,
@@ -305,27 +317,11 @@ async def require_entity_scope_visible(
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
-    reader_user_id = str(getattr(getattr(ctx, "user", None), "id", None) or "") or None
-    if not entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
-    ):
+    visible = reader_filter(ctx, accessible_projects)
+    if not visible(entity):
         raise HTTPException(status_code=404, detail="Entity not found")
     if entity.id not in await available_capture_projection_rows(
-        str(ctx.organization_id),
-        {entity.id: entity},
-        source_visible=partial(
-            entity_visible_to_reader,
-            reader_user_id=reader_user_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=reader_memory_grants(ctx),
-            accessible_teams=set(ctx.accessible_teams),
-            accessible_delegations=set(ctx.accessible_delegations),
-        ),
+        str(ctx.organization_id), {entity.id: entity}, source_visible=visible
     ):
         raise HTTPException(status_code=404, detail="Entity not found")
     return accessible_projects

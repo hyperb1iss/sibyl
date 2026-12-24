@@ -11,7 +11,11 @@ import pytest
 from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
 from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.projection.passages import PASSAGE_MIN_SOURCE_CHARS
-from sibyl_core.tasks.notes import readdress_task_notes, write_task_note
+from sibyl_core.tasks.notes import (
+    readdress_task_notes,
+    shared_task_note_contents,
+    write_task_note,
+)
 
 
 @pytest.mark.asyncio
@@ -103,7 +107,7 @@ async def test_notes_go_where_their_task_goes(monkeypatch: pytest.MonkeyPatch) -
     )
 
     assert failed == []
-    manager.get_notes_for_task.assert_awaited_once_with("task_1", limit=None)
+    manager.get_notes_for_task.assert_awaited_once_with("task_1")
     assert {call.args[0]: call.args[1]["metadata"] for call in manager.update.await_args_list} == {
         note_id: {
             "project_id": "project_new",
@@ -125,3 +129,29 @@ async def test_one_note_that_cannot_be_moved_does_not_hold_back_the_others() -> 
 
     assert failed == ["note_a"]
     assert [call.args[0] for call in manager.update.await_args_list] == ["note_a", "note_b"]
+
+
+@pytest.mark.asyncio
+async def test_a_task_shares_only_the_notes_its_whole_project_may_read() -> None:
+    def note(name: str, **audience: Any) -> Note:
+        return Note(id=name, name=name, task_id="task_1", content=name, metadata=audience)
+
+    private = {"memory_scope": "private", "principal_id": "ada"}
+    manager = AsyncMock()
+    manager.get_notes_for_task.return_value = [
+        *(note(f"private {index}", **private) for index in range(20)),
+        note("team", memory_scope="team", scope_key="platform", principal_id="ada"),
+        note("other project", project_id="project_b"),
+        note("other project scope", memory_scope="project", scope_key="project_b"),
+        note("redacted", project_id="project_a", lifecycle_flags=["redacted"]),
+        note("project", project_id="project_a"),
+        note("project scope", memory_scope="project", scope_key="project_a", principal_id="ada"),
+    ]
+
+    shared = await shared_task_note_contents(
+        Task(id="task_1", title="Rotate the keys", project_id="project_a"),
+        entity_manager=manager,
+        group_id="org",
+    )
+
+    assert shared == ["project", "project scope"]

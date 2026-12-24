@@ -24,6 +24,7 @@ from sibyl.api.idempotency import (
     save_idempotent_response,
     serialize_idempotent_request,
 )
+from sibyl.api.routes import entity_policy as policy
 from sibyl.api.routes.net import (
     TASK_THREAD_PREFIX,
     authorize_project_naming,
@@ -69,7 +70,7 @@ from sibyl_core.services.net import (
     normalize_body,
     normalize_channel,
 )
-from sibyl_core.tasks.notes import task_note_audience, write_task_note
+from sibyl_core.tasks.notes import readable_task_notes, task_note_audience, write_task_note
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -1789,15 +1790,22 @@ async def list_notes(
     org: AuthOrganization = Depends(get_current_organization),
     auth: AuthContext = Depends(get_auth_context),
 ) -> NotesListResponse:
-    """List all notes for a task."""
+    """List the notes on a task that the caller may read, newest first."""
     # Read access is sufficient for listing notes
-    await _verify_task_access(task_id, org, auth, required_role=ProjectRole.VIEWER)
+    task = await _verify_task_access(task_id, org, auth, required_role=ProjectRole.VIEWER)
+    projects = await policy.accessible_project_ids_for_read(auth)
+    if project_id := _project_id_for_policy(task):
+        projects.add(project_id)
 
     group_id = str(org.id)
     runtime = await get_task_graph_runtime(group_id)
-
-    # Get notes for task
-    notes_entities = await runtime.entity_manager.get_notes_for_task(task_id, limit=limit)
+    notes_entities = await readable_task_notes(
+        task_id,
+        entity_manager=runtime.entity_manager,
+        group_id=group_id,
+        visible=policy.reader_filter(auth, projects),
+        limit=limit,
+    )
 
     notes = []
     for entity in notes_entities:

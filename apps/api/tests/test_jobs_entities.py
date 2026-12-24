@@ -25,7 +25,7 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
-from sibyl_core.models.tasks import Task, TaskStatus
+from sibyl_core.models.tasks import Note, Task, TaskStatus
 
 
 @asynccontextmanager
@@ -854,7 +854,27 @@ class TestCreateLearningProcedureJob:
         entity_manager.create_direct = AsyncMock(return_value="procedure-task-123")
         entity_manager.get_notes_for_task = AsyncMock(
             return_value=[
-                SimpleNamespace(content="4. Document the workaround"),
+                Note(
+                    id=f"note-{index}",
+                    name=content,
+                    task_id=task.id,
+                    content=content,
+                    metadata=audience,
+                )
+                for index, (content, audience) in enumerate(
+                    [
+                        ("4. Document the workaround", {"project_id": "proj-1"}),
+                        (
+                            "5. Ask Ada's lawyer",
+                            {
+                                "project_id": "proj-1",
+                                "memory_scope": "private",
+                                # The person who completes the task wrote it.
+                                "principal_id": "user-1",
+                            },
+                        ),
+                    ]
+                )
             ]
         )
         relationship_manager = MagicMock()
@@ -895,6 +915,8 @@ class TestCreateLearningProcedureJob:
         assert isinstance(created_procedure, Procedure)
         assert created_procedure.steps
         assert created_procedure.steps[0].title == "Inspect the failing logs"
+        assert "Document the workaround" in created_procedure.content
+        assert "lawyer" not in created_procedure.model_dump_json()
         assert created_procedure.metadata["task_id"] == "task-123"
         assert created_procedure.metadata["policy_reason"] == "same_scope_write_allowed"
         audit.assert_awaited_once()

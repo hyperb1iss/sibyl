@@ -12,6 +12,7 @@ from sibyl_core.models.entities import EntityType, Relationship, RelationshipTyp
 from sibyl_core.models.tasks import EpicStatus, Task, TaskStatus
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.notes import shared_task_note_contents
 
 log = structlog.get_logger()
 
@@ -616,7 +617,9 @@ class TaskWorkflowEngine:
         """Convert completed task learnings into a reusable procedure."""
         log.info("Creating learning procedure from task", task_id=task.id)
 
-        note_contents = await self._get_task_note_contents(task.id)
+        note_contents = await shared_task_note_contents(
+            task, entity_manager=self._entity_manager, group_id=self._organization_id
+        )
         procedure = build_learning_procedure(task, note_contents)
         if procedure is None:
             log.info("Learning procedure skipped", task_id=task.id)
@@ -644,23 +647,6 @@ class TaskWorkflowEngine:
 
         log.info("Learning procedure created", procedure_id=procedure_id, task_id=task.id)
         return procedure_id
-
-    async def _get_task_note_contents(self, task_id: str) -> list[str]:
-        get_notes = getattr(self._entity_manager, "get_notes_for_task", None)
-        if not callable(get_notes):
-            return []
-
-        try:
-            notes = await get_notes(task_id, limit=20)
-        except Exception as exc:
-            log.debug(
-                "Failed to load task notes for distillation",
-                task_id=task_id,
-                error=str(exc),
-            )
-            return []
-
-        return [note.content for note in notes if getattr(note, "content", "").strip()]
 
     async def _inherited_knowledge_links(
         self,
