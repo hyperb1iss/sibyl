@@ -15,6 +15,7 @@ from fastapi import FastAPI
 
 from sibyl.api.routes import auth as auth_routes, users as user_routes
 from sibyl.auth.dependencies import get_auth_context
+from sibyl.auth.jwt import create_access_token
 from sibyl.auth.passwords import hash_password
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common
 from sibyl.persistence.surreal.auth_runtime.password_reset import _hash_reset_token
@@ -25,6 +26,7 @@ from sibyl_core.backends.surreal.records import utcnow
 
 USER = UUID("00000000-0000-0000-0000-0000000000aa")
 SOMEONE_ELSE = UUID("00000000-0000-0000-0000-0000000000bb")
+HERE = UUID("00000000-0000-0000-0000-0000000000cc")
 
 
 @pytest.fixture
@@ -51,17 +53,29 @@ async def auth(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SurrealAuthClie
             },
         )
     sessions = auth_common.SurrealSessionRepository.from_client(client)
-    for user, token in ((USER, "here"), (USER, "phone"), (USER, "thief"), (SOMEONE_ELSE, "other")):
+    for user, device in (
+        (USER, "here"),
+        (USER, "phone"),
+        (USER, "thief"),
+        (SOMEONE_ELSE, "other"),
+    ):
+        session_id = HERE if device == "here" else uuid4()
         await sessions.create_session(
             user_id=user,
-            token=token,
+            token=create_access_token(user_id=user, session_id=session_id),
             expires_at=utcnow() + timedelta(hours=1),
-            device_name=token,
+            session_id=session_id,
+            device_name=device,
         )
     try:
         yield client
     finally:
         await client.close()
+
+
+def _token_from_before_a_refresh() -> str:
+    """Still valid, but no longer the one its session stores."""
+    return create_access_token(user_id=USER, session_id=HERE, expires_in=timedelta(minutes=1))
 
 
 @asynccontextmanager
@@ -79,7 +93,7 @@ async def _signed_in(auth: SurrealAuthClient) -> AsyncIterator[httpx.AsyncClient
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
-        headers={"Authorization": "Bearer here"},
+        headers={"Authorization": f"Bearer {_token_from_before_a_refresh()}"},
     ) as client:
         yield client
 
@@ -113,6 +127,19 @@ async def test_a_password_change_keeps_only_the_session_that_made_it(
     assert response.is_success, response.text
     assert await _signed_in_devices(USER) == {"here"}
     assert await _signed_in_devices(SOMEONE_ELSE) == {"other"}
+
+
+@pytest.mark.asyncio
+async def test_signing_out_everywhere_else_keeps_the_session_that_asked(
+    auth: SurrealAuthClient,
+) -> None:
+    async with _signed_in(auth) as client:
+        before = await client.get("/users/me/sessions")
+        response = await client.delete("/users/me/sessions")
+
+    assert [s["id"] for s in before.json() if s["is_current"]] == [str(HERE)]
+    assert response.json() == {"revoked": 2}
+    assert await _signed_in_devices(USER) == {"here"}
 
 
 @pytest.mark.asyncio

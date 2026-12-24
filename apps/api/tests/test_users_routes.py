@@ -1,4 +1,3 @@
-import hashlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from sibyl.api.routes import users as user_routes
+from sibyl.auth.jwt import create_access_token
 from sibyl_core.auth import AuthUser
 
 
@@ -188,14 +188,16 @@ async def test_revoke_all_sessions_returns_revoked_count(
     auth = _auth()
     revoke_all = AsyncMock(return_value=2)
     monkeypatch.setattr(user_routes, "revoke_all_user_sessions", revoke_all)
-    request = SimpleNamespace(headers={"authorization": "Bearer keep-token"}, cookies={})
+    kept = uuid4()
+    token = create_access_token(user_id=auth.user.id, session_id=kept)
+    request = SimpleNamespace(headers={"authorization": f"Bearer {token}"}, cookies={})
 
     response = await user_routes.revoke_all_sessions(request=request, auth=auth)
 
     assert response.revoked == 2
     revoke_all.assert_awaited_once_with(
         user_id=auth.user.id,
-        exclude_token_hash=hashlib.sha256(b"keep-token").hexdigest(),
+        exclude_session_id=kept,
     )
 
 

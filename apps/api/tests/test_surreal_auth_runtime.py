@@ -1564,7 +1564,8 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     client = _RecordingAuthClient(revoked)
     repo = surreal_auth_runtime.SurrealSessionRepository(client)
 
-    count = await repo.revoke_all_sessions(user_id, exclude_token_hash="keep-this-session")
+    kept = uuid4()
+    count = await repo.revoke_all_sessions(user_id, exclude_session_id=kept)
 
     assert count == 2
     assert len(client.calls) == 1
@@ -1573,7 +1574,7 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     assert "SELECT * FROM user_sessions" not in query
     assert "UPSERT user_sessions" not in query
     assert params["user_id"] == str(user_id)
-    assert params["exclude_token_hash"] == "keep-this-session"
+    assert params["exclude_session_id"] == str(kept)
 
 
 @pytest.mark.asyncio

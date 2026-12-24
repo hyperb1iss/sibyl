@@ -251,8 +251,8 @@ class FakeSessionRepository:
     async def revoke_session(self, session_id, user_id) -> bool:
         return self.session.id == session_id and self.session.user_id == user_id
 
-    async def revoke_all_sessions(self, user_id, *, exclude_token_hash: str | None = None) -> int:
-        del exclude_token_hash
+    async def revoke_all_sessions(self, user_id, *, exclude_session_id=None) -> int:
+        del exclude_session_id
         return 1 if self.session.user_id == user_id else 0
 
 

@@ -317,11 +317,11 @@ async def list_user_sessions(
 async def revoke_all_user_sessions(
     *,
     user_id: UUID,
-    exclude_token_hash: str | None = None,
+    exclude_session_id: UUID | None = None,
 ) -> int:
     async with _auth_client_scope() as client:
         sessions = SurrealSessionRepository.from_client(client)
-        return await sessions.revoke_all_sessions(user_id, exclude_token_hash=exclude_token_hash)
+        return await sessions.revoke_all_sessions(user_id, exclude_session_id=exclude_session_id)
 
 
 async def revoke_user_session(

@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sibyl.api.rate_limit import limiter, signed_in_account
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context
-from sibyl.auth.http import request_token_hash
+from sibyl.auth.http import request_session_id
 from sibyl.persistence.auth_runtime import (
     UserNotFoundError,
     confirm_password_reset as confirm_password_reset_token,
@@ -265,7 +265,7 @@ async def list_sessions(
     """List current user's active sessions."""
     sessions = await list_user_sessions(user_id=auth.user.id)
 
-    current_token_hash = request_token_hash(request)
+    current_session_id = request_session_id(request)
     return [
         SessionResponse(
             id=s.id,
@@ -274,7 +274,7 @@ async def list_sessions(
             created_at=s.created_at,
             expires_at=s.expires_at,
             last_used_at=s.last_active_at,
-            is_current=s.token_hash == current_token_hash,
+            is_current=s.id == current_session_id,
         )
         for s in sessions
     ]
@@ -288,7 +288,7 @@ async def revoke_all_sessions(
     """Revoke all sessions except current."""
     count = await revoke_all_user_sessions(
         user_id=auth.user.id,
-        exclude_token_hash=request_token_hash(request),
+        exclude_session_id=request_session_id(request),
     )
     log.info("sessions_revoked", user_id=str(auth.user.id), count=count)
     return RevokeSessionsResponse(revoked=count)

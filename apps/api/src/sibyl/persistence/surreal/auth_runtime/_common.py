@@ -883,7 +883,7 @@ class SurrealSessionRepository(_SurrealRepository):
         return bool(_normalize_records(result))
 
     async def revoke_all_sessions(
-        self, user_id: UUID, *, exclude_token_hash: str | None = None
+        self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int:
         now = _utcnow()
         params: SurrealRecord = {
@@ -896,9 +896,9 @@ class SurrealSessionRepository(_SurrealRepository):
             "revocation_announced_at = $revoked_at "
             "WHERE user_id = $user_id AND revoked_at = NONE"
         )
-        if exclude_token_hash:
-            query += " AND token_hash != $exclude_token_hash"
-            params["exclude_token_hash"] = exclude_token_hash
+        if exclude_session_id:
+            query += " AND uuid != $exclude_session_id"
+            params["exclude_session_id"] = str(exclude_session_id)
         result = await self._client.execute_query(query + ";", **params)
         error = _query_error(result)
         if error is not None:

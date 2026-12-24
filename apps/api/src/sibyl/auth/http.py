@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
+from uuid import UUID
 
 from starlette.requests import Request
+
+from sibyl_core.auth.jwt import decode_token_unverified
 
 
 def extract_bearer_token(authorization: str | None) -> str | None:
@@ -27,10 +29,19 @@ def select_access_token(*, authorization: str | None, cookie_token: str | None) 
     return None
 
 
-def request_token_hash(request: Request) -> str | None:
-    """The hash that names the session this request came from, as sessions store it."""
+def request_session_id(request: Request) -> UUID | None:
+    """The session a signed-in request came from.
+
+    A refresh replaces the token a session stores, and the one before it works
+    until it expires, so only the session ID in the token names the session.
+    The request has to be authenticated already: nothing is verified here.
+    """
     token = select_access_token(
         authorization=request.headers.get("authorization"),
         cookie_token=request.cookies.get("sibyl_access_token"),
     )
-    return hashlib.sha256(token.encode()).hexdigest() if token else None
+    sid = decode_token_unverified(token).get("sid") if token else None
+    try:
+        return UUID(str(sid))
+    except ValueError:
+        return None

@@ -159,5 +159,5 @@ class SessionRepository(Protocol):
     async def revoke_session(self, session_id: UUID, user_id: UUID) -> bool: ...
 
     async def revoke_all_sessions(
-        self, user_id: UUID, *, exclude_token_hash: str | None = None
+        self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int: ...

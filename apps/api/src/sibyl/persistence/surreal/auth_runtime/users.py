@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from sibyl import config as config_module
-from sibyl.auth.http import request_token_hash
+from sibyl.auth.http import request_session_id
 from sibyl.auth.passwords import (
     PasswordError,
     hash_password,
@@ -390,7 +390,7 @@ async def update_auth_user(
             )
         if "password" in changes:
             await SurrealSessionRepository.from_client(client).revoke_all_sessions(
-                user_id, exclude_token_hash=request_token_hash(request) if request else None
+                user_id, exclude_session_id=request_session_id(request) if request else None
             )
             await _log_audit_event(
                 client,
