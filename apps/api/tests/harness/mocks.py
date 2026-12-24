@@ -234,6 +234,8 @@ class MockRelationshipManager:
         relationship_types: list[RelationshipType] | None = None,
         max_depth: int = 1,
         limit: int = 50,
+        *,
+        include_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
         """Get entities related to a given entity.
 

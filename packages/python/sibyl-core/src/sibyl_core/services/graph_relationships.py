@@ -329,12 +329,15 @@ class RelationshipManager:
         relationship_types: Sequence[RelationshipType] | None = None,
         max_depth: int = 1,
         limit: int = 50,
+        *,
+        include_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
         del max_depth
         related_by_seed = await self.get_related_entities_batch(
             [entity_id],
             relationship_types=relationship_types,
             limit_per_entity=limit,
+            include_passages=include_passages,
         )
         return related_by_seed.get(entity_id, [])
 
@@ -343,7 +346,15 @@ class RelationshipManager:
         entity_ids: Sequence[str],
         relationship_types: Sequence[RelationshipType] | None = None,
         limit_per_entity: int = 50,
+        *,
+        include_passages: bool = True,
     ) -> dict[str, list[tuple[Entity, Relationship]]]:
+        """The entities linked to each seed, at most ``limit_per_entity`` of them.
+
+        A long memory has up to 64 passages, all linked to it. A caller that
+        wants the memory's links to other things leaves them out here, before
+        the limit, or its own passages fill the whole answer.
+        """
         seed_ids = list(dict.fromkeys(str(entity_id) for entity_id in entity_ids if entity_id))
         if not seed_ids:
             return {}
@@ -356,6 +367,7 @@ class RelationshipManager:
             type_clause=type_clause,
             type_values=type_values,
             limit=per_seed_limit,
+            include_passages=include_passages,
         )
 
         results: dict[str, list[tuple[Entity, Relationship]]] = {
@@ -389,7 +401,13 @@ class RelationshipManager:
         type_clause: str,
         type_values: Sequence[str],
         limit: int,
+        include_passages: bool,
     ) -> list[SurrealRecord]:
+        def side_clause(related_side: str) -> str:
+            if include_passages:
+                return type_clause
+            return f"{type_clause} AND {related_side}.entity_type != 'passage'"
+
         outgoing_rows, incoming_rows = await asyncio.gather(
             self._get_native_related_entity_direction_rows(
                 seed_ids,
@@ -397,7 +415,7 @@ class RelationshipManager:
                 endpoint_alias="source_uuid",
                 related_side="out",
                 direction="outgoing",
-                type_clause=type_clause,
+                type_clause=side_clause("out"),
                 type_values=type_values,
                 limit=limit,
             ),
@@ -407,7 +425,7 @@ class RelationshipManager:
                 endpoint_alias="target_uuid",
                 related_side="in",
                 direction="incoming",
-                type_clause=type_clause,
+                type_clause=side_clause("in"),
                 type_values=type_values,
                 limit=limit,
             ),

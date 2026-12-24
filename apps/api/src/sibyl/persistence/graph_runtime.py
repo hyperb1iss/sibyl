@@ -342,11 +342,13 @@ class GraphRelationshipStore(RelationshipStore):
         *,
         relationship_types: list[RelationshipType] | None = None,
         limit: int = 50,
+        include_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
         return await self._manager.get_related_entities(
             entity_id=entity_id,
             relationship_types=relationship_types,
             limit=limit,
+            include_passages=include_passages,
         )
 
     async def find_between(
@@ -527,7 +529,7 @@ class GraphReadServiceAdapter(KnowledgeReadService):
         relationship_store: Any = self._store.relationships
         get_related_entities = getattr(relationship_store, "get_related_entities", None)
         if callable(get_related_entities):
-            related_pairs = await get_related_entities(entity_id, limit=50)
+            related_pairs = await get_related_entities(entity_id, limit=50, include_passages=False)
             return EntityBundle(
                 entity=entity,
                 relationships=[relationship for _entity, relationship in related_pairs],

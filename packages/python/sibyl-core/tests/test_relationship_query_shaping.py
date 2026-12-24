@@ -257,3 +257,53 @@ async def test_query_capacity_reports_embedded_clamp() -> None:
         assert client.pool_size == 1
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_a_long_memorys_passages_do_not_crowd_out_its_links() -> None:
+    client = SurrealGraphClient(group_id="org-passages-and-links", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        entities = EntityManager(client, group_id=client.group_id)
+        manager = RelationshipManager(client, group_id=client.group_id)
+        passages = [f"passage_{index}" for index in range(6)]
+        for identity, kind in [
+            ("decision_1", EntityType.DECISION),
+            ("task_1", EntityType.TASK),
+            *((passage, EntityType.PASSAGE) for passage in passages),
+        ]:
+            await entities.create_direct(
+                Entity(id=identity, entity_type=kind, name=identity), generate_embedding=False
+            )
+        older, newer = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+        assert await manager.create_bulk(
+            [
+                Relationship(
+                    id="edge_link",
+                    source_id="task_1",
+                    target_id="decision_1",
+                    relationship_type=RelationshipType.REFERENCES,
+                    created_at=older,
+                ),
+                *(
+                    Relationship(
+                        id=f"edge_{passage}",
+                        source_id=passage,
+                        target_id="decision_1",
+                        relationship_type=RelationshipType.PART_OF,
+                        created_at=newer,
+                    )
+                    for passage in passages
+                ),
+            ]
+        ) == (7, 0)
+
+        everything = await manager.get_related_entities("decision_1", limit=5)
+        links = await manager.get_related_entities("decision_1", limit=5, include_passages=False)
+        parent = await manager.get_related_entities("passage_0", limit=5, include_passages=False)
+
+        assert {entity.id for entity, _edge in everything} <= set(passages)
+        assert [entity.id for entity, _edge in links] == ["task_1"]
+        assert [entity.id for entity, _edge in parent] == ["decision_1"]
+    finally:
+        await client.close()

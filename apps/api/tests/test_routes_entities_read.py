@@ -772,6 +772,9 @@ async def test_get_entity_graph_mode_filters_fetched_related_entities() -> None:
         "project-visible",
         required_role=ProjectRole.VIEWER,
     )
+    relationship_manager.get_related_entities.assert_awaited_once_with(
+        entity_id="task-visible", limit=5, include_passages=False
+    )
     assert response.related is not None
     assert [related.id for related in response.related] == [
         "project-visible",
