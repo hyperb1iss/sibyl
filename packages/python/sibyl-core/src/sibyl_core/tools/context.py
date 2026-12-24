@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
@@ -49,6 +50,7 @@ from sibyl_core.services.eval_publication_guards import (
 from sibyl_core.services.graph_entity_store import _CONTENT_MIRRORS_DESCRIPTION_TYPES
 from sibyl_core.services.graph_read_availability import GraphReadMemo
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.memory_expiry import capture_expiry_stamp
 from sibyl_core.services.surreal_content import (
     MemoryScope,
     RawMemory,
@@ -747,6 +749,11 @@ def _lean_item_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         if value is None or value == "" or value == [] or value == {}:
             continue
         lean[key] = value
+    # The sweep clears a handled capture's deadline, but copies on graph rows
+    # keep it. One that has passed describes a notice somebody restored.
+    deadline = lean.get("expires_at")
+    if deadline is not None and str(deadline) <= capture_expiry_stamp(datetime.now(UTC)):
+        del lean["expires_at"]
     return lean
 
 
