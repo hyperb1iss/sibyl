@@ -789,7 +789,6 @@ async def _existing_container(
             "project": target_project_id,
             "limit": 200,
             "offset": 0,
-            "depth": 1,
         },
         _buffer_pending=False,
     )

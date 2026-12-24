@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -475,6 +475,37 @@ class TestWorkflowEngine:
         assert result.started_at is not None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("assigned", "starter", "expected"),
+        [
+            ([], None, []),
+            (["ada"], None, ["ada"]),
+            (["ada"], "grace", ["ada", "grace"]),
+            (["ada"], "ada", ["ada"]),
+            (["@ada"], "ada", ["@ada"]),
+            (["ada"], "@ada", ["ada", "@ada"]),
+        ],
+    )
+    async def test_start_task_adds_only_a_name_that_is_new(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        assigned: list[str],
+        starter: str | None,
+        expected: list[str],
+    ) -> None:
+        task = make_task(status=TaskStatus.TODO)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": TaskStatus.TODO, "assignees": assigned},
+        )
+
+        result = await workflow_engine.start_task(task.id, starter)
+
+        assert result.assignees == expected
+
+    @pytest.mark.asyncio
     async def test_start_task_generates_branch_name(
         self,
         workflow_engine: TaskWorkflowEngine,
@@ -519,6 +550,47 @@ class TestWorkflowEngine:
         result = await workflow_engine.start_task(task.id, "alice@test.com")
 
         assert result.status == TaskStatus.DOING
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("move", "from_status"),
+        [("start_task", TaskStatus.TODO), ("archive_task", TaskStatus.DOING)],
+    )
+    async def test_a_saved_transition_succeeds_when_its_project_and_epic_cannot_follow(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        monkeypatch: pytest.MonkeyPatch,
+        move: str,
+        from_status: TaskStatus,
+    ) -> None:
+        links = {"epic_id": "epic_1", "project_id": "project_1"}
+        task = make_task(status=from_status, **links)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": from_status, "assignees": [], **links},
+        )
+        update = mock_entity_manager.update
+
+        async def update_only_the_task(entity_id: str, *args: Any, **kwargs: Any) -> Any:
+            if entity_id != task.id:
+                raise ConnectionError("database is gone")
+            return await update(entity_id, *args, **kwargs)
+
+        monkeypatch.setattr(mock_entity_manager, "update", update_only_the_task)
+        monkeypatch.setattr(
+            mock_entity_manager,
+            "write_bookkeeping",
+            AsyncMock(side_effect=ConnectionError("database is gone")),
+        )
+        mock_entity_manager.entities["epic_1"] = make_entity(
+            entity_id="epic_1", name="Epic", metadata={"status": "planning"}
+        )
+
+        result = await getattr(workflow_engine, move)(task.id, "alice@test.com")
+
+        assert result.status != from_status
 
     def test_entity_to_task_flattens_nested_json_metadata(
         self, workflow_engine: TaskWorkflowEngine
@@ -978,6 +1050,17 @@ class TestBranchNameGeneration:
         assert branch.startswith("task/")
         assert "abcd1234" in branch
         assert "add-login-form" in branch
+
+    def test_generate_branch_name_leaves_out_the_id_prefix(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+    ) -> None:
+        """Eight characters of the ID itself, not of ``task_``."""
+        task = make_task(task_id="task_72ce6db8bb63", title="Add login form")
+
+        branch = workflow_engine._generate_branch_name(task)
+
+        assert branch == "task/72ce6db8-add-login-form"
 
     def test_generate_branch_name_with_feature(
         self,

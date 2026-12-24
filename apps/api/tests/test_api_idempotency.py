@@ -240,6 +240,10 @@ async def test_interrupted_reservation_is_taken_over_and_completed_on_retry() ->
                 content_session=None,
             )
         assert completion_error.value.status_code == 503
+        # What the retry below does, in the words a caller reads. `sibyl migrate`
+        # looks for the first sentence.
+        assert "saved, but its receipt is still pending" in completion_error.value.detail
+        assert "with the same idempotency key" in completion_error.value.detail
 
         retry_request = _request("remember-1")
         retried = await replay_idempotent_response(retry_request, **replay_kwargs())

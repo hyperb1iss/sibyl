@@ -1020,7 +1020,6 @@ async def test_queued_status_edit_stamps_the_editor_under_the_lock(
         patch("sibyl.locks.entity_lock", lock),
         patch.object(entity_jobs, "get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
         patch.object(entity_jobs, "_safe_broadcast", AsyncMock()),
-        patch.object(entity_jobs, "_maybe_start_epic_bg", AsyncMock()),
     ):
         await entity_jobs.update_task(
             {},

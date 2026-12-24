@@ -212,7 +212,6 @@ class _FakeRelationshipManager:
         self,
         entity_id: str,
         relationship_types: Any = None,
-        max_depth: int = 1,
         limit: int = 50,
     ) -> list[tuple[Entity, Relationship]]:
         self.calls.append(

@@ -40,7 +40,8 @@ interface ManageInput {
 Two more things can go in `data`:
 
 - `idempotency_key`, up to 255 characters, for every action that changes something. Send the same
-  key when you retry, and the change happens once.
+  key when you retry, and the change happens once. A refused call is not kept, so after
+  `is locked by another writer`, retry with the same key.
 - `expected_revision`, for the actions that change a task (except `add_note`) and for
   `correct_memory`. If the record has changed since that revision, the call is refused. The epic
   actions ignore it.
@@ -70,7 +71,7 @@ These need `project_contributor` on the task's project. `entity_id` is the task.
 
 | Action          | New status | `data`                                                                                     |
 | --------------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `start_task`    | `doing`    | `assignee`. Without one, `system` is added to the task's assignees                         |
+| `start_task`    | `doing`    | `assignee`. Without one, your own handle is added to the task's assignees                  |
 | `block_task`    | `blocked`  | `reason`                                                                                   |
 | `unblock_task`  | `doing`    | -                                                                                          |
 | `submit_review` | `review`   | `pr_url`, `commit_shas`                                                                    |
@@ -105,7 +106,7 @@ technologies, branch_name, pr_url, task_order
 ```
 
 It waits for the write. Set `data.sync` to `false` to queue the change and return at once with a
-`job_id`. To move a task to another epic, use
+`job_id`. A change with `expected_revision` always waits. To move a task to another epic, use
 [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#update-task).
 
 ## Epic Workflow Actions
@@ -223,9 +224,9 @@ Most problems come back with `success: false` and one of these in `message`:
 | `... is locked by another writer; retry shortly` | Retry                                                         |
 | `Memory correction denied: ...`                  | The rest of the message is the reason                         |
 
-Two others reach the client only as `Error executing tool manage`:
+Two others come back as [errors](./index.md#errors-over-mcp), without `success`:
 
-| [Reason](./index.md#errors-over-mcp) | What to do                                            |
-| ------------------------------------ | ----------------------------------------------------- |
-| `KeyError: '<id>'`                   | No entry has this `entity_id`, or you may not read it |
-| `organization_write_forbidden`       | You are a viewer in this organization                 |
+| Reason                         | What to do                                            |
+| ------------------------------ | ----------------------------------------------------- |
+| `Entity not found: <id>`       | No entry has this `entity_id`, or you may not read it |
+| `organization_write_forbidden` | You are a viewer in this organization                 |

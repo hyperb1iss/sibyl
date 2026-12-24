@@ -25,7 +25,7 @@ from typing import Any
 import structlog
 
 from sibyl_core.auth.memory_policy import CAPTURE_EXPIRES_AT_METADATA_KEY
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import RevisionConflictError, ValidationError
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.reflection import MemoryLifecycleState, memory_lifecycle_from_metadata
 from sibyl_core.services import content_client
@@ -64,12 +64,12 @@ def parse_capture_ttl(text: str) -> timedelta:
     compact = text.strip().lower().replace(" ", "")
     if not _TTL_SHAPE.fullmatch(compact):
         msg = f"expiry {text!r} is not a duration; use forms like 30m, 2h, 1d or 1h30m"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     seconds = sum(int(amount) * _TTL_UNITS[unit] for amount, unit in _TTL_PART.findall(compact))
     try:
         return timedelta(seconds=seconds)
     except OverflowError as exc:
-        raise ValueError("expiry can be at most 30 days out") from exc
+        raise ValidationError("expiry can be at most 30 days out") from exc
 
 
 def resolve_capture_expiry(
@@ -80,21 +80,21 @@ def resolve_capture_expiry(
 ) -> datetime | None:
     """Turn a requested duration or instant into the instant the server stamps."""
     if expires_in is not None and expires_at is not None:
-        raise ValueError("give either expires_in or expires_at, not both")
+        raise ValidationError("give either expires_in or expires_at, not both")
     current = now or datetime.now(UTC)
     if expires_in is not None:
         target = current + parse_capture_ttl(expires_in)
     elif expires_at is not None:
         if expires_at.tzinfo is None:
-            raise ValueError("expires_at needs a timezone offset")
+            raise ValidationError("expires_at needs a timezone offset")
         target = expires_at
     else:
         return None
     remaining = target - current
     if remaining < MIN_CAPTURE_TTL:
-        raise ValueError("expiry must be at least one minute in the future")
+        raise ValidationError("expiry must be at least one minute in the future")
     if remaining > MAX_CAPTURE_TTL:
-        raise ValueError("expiry can be at most 30 days out")
+        raise ValidationError("expiry can be at most 30 days out")
     return target.astimezone(UTC).replace(microsecond=0)
 
 

@@ -26,7 +26,7 @@ from sibyl_core.observability import elapsed_ms, telemetry_registry
 log = structlog.get_logger()
 
 
-async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str | None) -> None:
+async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Broadcast event via Redis pub/sub (worker runs in separate process)."""
     try:
         from sibyl.api.pubsub import publish_event

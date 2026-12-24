@@ -279,7 +279,7 @@ async def delete_document(
 
     await broadcast_event(
         WSEvent.ENTITY_DELETED,
-        {"type": "crawled_document", "id": document_id},
+        {"entity_type": "crawled_document", "id": document_id},
         org_id=str(org.id),
     )
     return {"deleted": document_id, "chunks_deleted": chunks_deleted}
@@ -386,7 +386,7 @@ async def create_source(
 
     await broadcast_event(
         WSEvent.ENTITY_CREATED,
-        {"type": "crawl_source", "id": str(source.id)},
+        {"entity_type": "crawl_source", "id": str(source.id)},
         org_id=str(org.id),
     )
     return response
@@ -481,7 +481,7 @@ async def update_source(
 
     await broadcast_event(
         WSEvent.ENTITY_UPDATED,
-        {"type": "crawl_source", "id": str(source.id)},
+        {"entity_type": "crawl_source", "id": str(source.id)},
         org_id=str(org.id),
     )
     return response
@@ -506,7 +506,7 @@ async def delete_source(
 
     await broadcast_event(
         WSEvent.ENTITY_DELETED,
-        {"type": "crawl_source", "id": source_id},
+        {"entity_type": "crawl_source", "id": source_id},
         org_id=str(org.id),
     )
     return {"deleted": True, "id": source_id}
@@ -658,7 +658,7 @@ async def cancel_crawl(
 
         await broadcast_event(
             WSEvent.ENTITY_UPDATED,
-            {"type": "crawl_source", "id": source_id},
+            {"entity_type": "crawl_source", "id": source_id},
             org_id=str(org.id),
         )
 
@@ -762,7 +762,7 @@ async def sync_source(
 
     await broadcast_event(
         WSEvent.ENTITY_UPDATED,
-        {"type": "crawl_source", "id": source_id},
+        {"entity_type": "crawl_source", "id": source_id},
         org_id=str(org.id),
     )
 

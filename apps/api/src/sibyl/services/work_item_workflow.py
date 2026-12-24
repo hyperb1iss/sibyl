@@ -14,16 +14,20 @@ imports this module.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 import structlog
+from pydantic import TypeAdapter
 
 from sibyl.api.event_types import WSEvent
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.idempotency import idempotent_progress, note_saved_progress
+from sibyl.api.websocket import broadcast_event
 from sibyl.locks import entity_lock
+from sibyl.persistence.auth_runtime import get_member_handle
 from sibyl.persistence.graph_runtime import (
     get_task_graph_runtime,
     touch_graph_entity_bookkeeping,
@@ -33,6 +37,7 @@ from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.workflow import TaskWorkflowEngine
+from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
 
@@ -76,8 +81,7 @@ class WorkItemTransition:
 
     ``status`` is the entity's status after the transition. ``fields`` carries
     the transition-specific values a caller surfaces in its response (branch
-    name, pr url, learnings); ``broadcast_data`` is the payload that was sent on
-    the WebSocket so callers can mirror it without recomputing.
+    name, pr url, learnings).
     """
 
     action: WorkItemAction
@@ -87,7 +91,6 @@ class WorkItemTransition:
     name: str
     revision: int | None = None
     fields: dict[str, Any] = field(default_factory=dict)
-    broadcast_data: dict[str, Any] = field(default_factory=dict)
     task_data: dict[str, Any] = field(default_factory=dict)
     """JSON dump of the transitioned task; empty for epic transitions. Used by
     callers that enqueue follow-up jobs (learning capture)."""
@@ -99,6 +102,23 @@ class WorkItemTransition:
         return {"status": self.status, **revision, **self.fields}
 
 
+_TRANSITION = TypeAdapter(WorkItemTransition)
+
+
+def epic_refusal(epic: Any, epic_id: str, project_id: str | None) -> str | None:
+    """Why a task of ``project_id`` cannot belong to ``epic``, or None when it can.
+
+    Progress counts, project filters and access all follow the project, so a
+    task whose epic lives elsewhere would be missing from one of two boards.
+    """
+    if not epic or epic.entity_type != EntityType.EPIC:
+        return f"Entity {epic_id} is not an epic"
+    epic_project = _project_id_for_policy(epic)
+    if epic_project and project_id and epic_project != project_id:
+        return f"Epic {epic_id} belongs to another project"
+    return None
+
+
 def _broadcast_entity_type(entity_type: EntityType) -> str:
     return "epic" if entity_type == EntityType.EPIC else "task"
 
@@ -107,33 +127,29 @@ async def _broadcast(
     item_id: str,
     action: WorkItemAction,
     entity_type: EntityType,
-    data: dict[str, Any],
+    status: str,
     *,
     group_id: str,
-) -> dict[str, Any]:
-    payload = entity_change_payload(
-        item_id,
-        _broadcast_entity_type(entity_type),
-        action=action.value,
-        **data,
+) -> None:
+    await broadcast_event(
+        WSEvent.ENTITY_UPDATED,
+        {
+            "id": item_id,
+            "entity_type": _broadcast_entity_type(entity_type),
+            "action": action.value,
+            "status": status,
+        },
+        org_id=group_id,
     )
-    await broadcast_event(WSEvent.ENTITY_UPDATED, payload, org_id=group_id)
-    return payload
 
 
 @dataclass(frozen=True, slots=True)
 class _TransitionOutcome:
-    """Internal per-action result before the wrapper assembles the response.
-
-    ``response_fields`` and ``broadcast_fields`` are kept distinct because the
-    REST surface intentionally diverges on a couple of actions (block exposes
-    ``reason`` in the response but ``blocker`` on the wire).
-    """
+    """Internal per-action result before the wrapper assembles the response."""
 
     status: str
     name: str
     response_fields: dict[str, Any]
-    broadcast_fields: dict[str, Any]
     task: Any | None = None
 
     @property
@@ -161,11 +177,11 @@ async def _run_task_transition(
     if action == WorkItemAction.START_TASK:
         task = await workflow.start_task(
             item_id,
-            payload.get("assignee") or "system",
+            payload.get("assignee"),
             **revision_kwargs,
         )
         fields = {"branch_name": task.branch_name}
-        return _TransitionOutcome(task.status.value, task.name, fields, fields, task)
+        return _TransitionOutcome(task.status.value, task.name, fields, task)
 
     if action == WorkItemAction.BLOCK_TASK:
         reason = payload.get("reason", "No reason provided")
@@ -174,13 +190,11 @@ async def _run_task_transition(
             reason,
             **revision_kwargs,
         )
-        return _TransitionOutcome(
-            task.status.value, task.name, {"reason": reason}, {"blocker": reason}, task
-        )
+        return _TransitionOutcome(task.status.value, task.name, {"reason": reason}, task)
 
     if action == WorkItemAction.UNBLOCK_TASK:
         task = await workflow.unblock_task(item_id, **revision_kwargs)
-        return _TransitionOutcome(task.status.value, task.name, {}, {}, task)
+        return _TransitionOutcome(task.status.value, task.name, {}, task)
 
     if action == WorkItemAction.SUBMIT_REVIEW:
         commit_shas = payload.get("commit_shas") or []
@@ -192,7 +206,7 @@ async def _run_task_transition(
             **revision_kwargs,
         )
         fields = {"pr_url": task.pr_url}
-        return _TransitionOutcome(task.status.value, task.name, fields, fields, task)
+        return _TransitionOutcome(task.status.value, task.name, fields, task)
 
     if action == WorkItemAction.COMPLETE_TASK:
         # create_episode stays False: learning artifacts are enqueued as
@@ -206,7 +220,7 @@ async def _run_task_transition(
             **revision_kwargs,
         )
         fields = {"learnings": payload.get("learnings")}
-        return _TransitionOutcome(task.status.value, task.name, fields, fields, task)
+        return _TransitionOutcome(task.status.value, task.name, fields, task)
 
     # ARCHIVE_TASK
     task = await workflow.archive_task(
@@ -214,7 +228,7 @@ async def _run_task_transition(
         payload.get("reason") or "",
         **revision_kwargs,
     )
-    return _TransitionOutcome(task.status.value, task.name, {}, {}, task)
+    return _TransitionOutcome(task.status.value, task.name, {}, task)
 
 
 async def _run_epic_transition(
@@ -233,7 +247,7 @@ async def _run_epic_transition(
 
     if action == WorkItemAction.START_EPIC:
         await update_graph_entity(group_id, item_id, {"status": "in_progress"})
-        return _TransitionOutcome("in_progress", name, {}, {})
+        return _TransitionOutcome("in_progress", name, {})
 
     if action == WorkItemAction.COMPLETE_EPIC:
         learnings = payload.get("learnings")
@@ -245,11 +259,11 @@ async def _run_epic_transition(
             updates["learnings"] = learnings
         await update_graph_entity(group_id, item_id, updates)
         fields = {"learnings": learnings or ""}
-        return _TransitionOutcome("completed", name, fields, fields)
+        return _TransitionOutcome("completed", name, fields)
 
     # ARCHIVE_EPIC
     await update_graph_entity(group_id, item_id, {"status": "archived"})
-    return _TransitionOutcome("archived", name, {}, {})
+    return _TransitionOutcome("archived", name, {})
 
 
 async def status_edit_completion(
@@ -308,6 +322,21 @@ async def _touch_project_activity(group_id: str, entity: Any) -> None:
         )
 
 
+async def transition_once(
+    request: object, run: Callable[..., Awaitable[WorkItemTransition]], *args: Any, **kwargs: Any
+) -> WorkItemTransition:
+    """Run a transition, or return the one an interrupted run of ``request`` made.
+
+    Running it again would meet the revision the first run made, and refuse
+    the caller's own write as somebody else's.
+    """
+    if made := idempotent_progress(request).get("transition"):
+        return _TRANSITION.validate_python(made)
+    result = await run(*args, **kwargs)
+    await note_saved_progress(request, {"transition": _TRANSITION.dump_python(result, mode="json")})
+    return result
+
+
 async def transition_work_item(
     group_id: str,
     item_id: str,
@@ -334,8 +363,9 @@ async def transition_work_item(
             avoid a redundant read and to source the epic's project_id.
         broadcast: Whether to emit the WebSocket event (default True).
         actor_id: Authenticated user performing the transition. A completion
-            records it, so the row says who finished the task. It comes from
-            the caller's credentials, never from ``payload``.
+            records it, so the row says who finished the task, and a start
+            without an assignee assigns the user's handle. It comes from the
+            caller's credentials, never from ``payload``.
 
     Returns:
         The canonical transition result.
@@ -346,6 +376,9 @@ async def transition_work_item(
         EntityNotFoundError: If a task transition targets a missing entity.
     """
     payload = payload or {}
+    if action == WorkItemAction.START_TASK and actor_id and not payload.get("assignee"):
+        handle = await get_member_handle(organization_id=group_id, user_id=actor_id)
+        payload = {**payload, "assignee": handle}
 
     async with entity_lock(group_id, item_id, blocking=True) as lock_token:
         if not lock_token:
@@ -375,9 +408,8 @@ async def transition_work_item(
             entity_type = EntityType.EPIC
             await _touch_project_activity(group_id, entity)
 
-    broadcast_data = {"status": outcome.status, "name": outcome.name, **outcome.broadcast_fields}
     if broadcast:
-        await _broadcast(item_id, action, entity_type, broadcast_data, group_id=group_id)
+        await _broadcast(item_id, action, entity_type, outcome.status, group_id=group_id)
 
     log.info(
         "work_item_transition",
@@ -399,6 +431,5 @@ async def transition_work_item(
         name=outcome.name,
         revision=outcome.revision,
         fields=outcome.response_fields,
-        broadcast_data=broadcast_data,
         task_data=task_data,
     )

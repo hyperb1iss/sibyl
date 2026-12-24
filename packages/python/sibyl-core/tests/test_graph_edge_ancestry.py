@@ -64,7 +64,6 @@ async def related(runtime, seed, monkeypatch, principal="user_a"):
     return await explore_module._explore_related(
         entity_id=seed,
         relationship_types=["RELATED_TO"],
-        depth=4,
         limit=50,
         filters={},
         mode="related",

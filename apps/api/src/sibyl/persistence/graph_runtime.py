@@ -342,11 +342,13 @@ class GraphRelationshipStore(RelationshipStore):
         *,
         relationship_types: list[RelationshipType] | None = None,
         limit: int = 50,
+        include_own_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
         return await self._manager.get_related_entities(
             entity_id=entity_id,
             relationship_types=relationship_types,
             limit=limit,
+            include_own_passages=include_own_passages,
         )
 
     async def find_between(
@@ -527,7 +529,9 @@ class GraphReadServiceAdapter(KnowledgeReadService):
         relationship_store: Any = self._store.relationships
         get_related_entities = getattr(relationship_store, "get_related_entities", None)
         if callable(get_related_entities):
-            related_pairs = await get_related_entities(entity_id, limit=50)
+            related_pairs = await get_related_entities(
+                entity_id, limit=50, include_own_passages=False
+            )
             return EntityBundle(
                 entity=entity,
                 relationships=[relationship for _entity, relationship in related_pairs],
@@ -839,13 +843,11 @@ class GraphQueryAdapter:
         *,
         entity_id: str,
         relationship_types: list[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
     ) -> list[tuple[Entity, Relationship]]:
         return await self._relationships.get_related_entities(
             entity_id=entity_id,
             relationship_types=relationship_types,
-            max_depth=max_depth,
             limit=limit,
         )
 
@@ -860,52 +862,6 @@ class GraphQueryAdapter:
             query=query,
             entity_types=entity_types,
             limit=limit,
-        )
-
-    async def get_clusters_for_visualization(
-        self,
-        *,
-        force_refresh: bool = False,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
-        accessible_teams: set[str] | None = None,
-        accessible_delegations: set[str] | None = None,
-    ) -> list[Any]:
-        from sibyl_core.services.graph_communities import get_clusters_for_visualization
-
-        return await get_clusters_for_visualization(
-            self._client,
-            self._group_id,
-            force_refresh=force_refresh,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
-
-    async def get_cluster_nodes(
-        self,
-        cluster_id: str,
-        *,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
-        accessible_teams: set[str] | None = None,
-        accessible_delegations: set[str] | None = None,
-    ) -> dict[str, Any]:
-        from sibyl_core.services.graph_communities import get_cluster_nodes
-
-        return await get_cluster_nodes(
-            self._client,
-            self._group_id,
-            cluster_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
         )
 
     async def get_hierarchical_graph(

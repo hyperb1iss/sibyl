@@ -16,6 +16,7 @@ from sibyl.api.schemas import (
     OperationalExperienceCaptureRequest,
     OperationalExperienceCaptureResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -46,7 +47,7 @@ _WRITE_ROLES = (
 router = APIRouter(
     prefix="/memory",
     tags=["memory"],
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 
 

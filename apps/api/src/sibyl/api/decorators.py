@@ -20,9 +20,14 @@ from typing import ParamSpec, TypeVar
 import structlog
 from fastapi import HTTPException
 
-from sibyl.api.errors import entity_locked
+from sibyl.api.errors import entity_locked, revision_conflict
 from sibyl.coordination.locks import LockAcquisitionError
-from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError, RevisionConflictError
+from sibyl_core.errors import (
+    EntityNotFoundError,
+    InvalidTransitionError,
+    RevisionConflictError,
+    WriteRefusedError,
+)
 
 log = structlog.get_logger()
 
@@ -40,6 +45,7 @@ def handle_workflow_errors(
     - EntityNotFoundError → 404 Not Found
     - InvalidTransitionError → 400 Bad Request
     - LockAcquisitionError → 409 Conflict (entity locked by another writer)
+    - WriteRefusedError → left to the application, which answers 400
     - Other exceptions → 500 with logging
 
     Args:
@@ -75,9 +81,9 @@ def handle_workflow_errors(
                 raise entity_locked() from e
 
             except RevisionConflictError as e:
-                raise HTTPException(status_code=409, detail=e.details) from e
+                raise revision_conflict(e) from e
 
-            except HTTPException:
+            except (HTTPException, WriteRefusedError):
                 raise
 
             except Exception as e:

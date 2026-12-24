@@ -93,7 +93,7 @@ def tail(
     ] = 50,
     service: Annotated[
         str | None,
-        typer.Option("--service", "-s", help="Filter by service (api, worker)"),
+        typer.Option("--service", "-s", help="Filter by the service that wrote the entry"),
     ] = None,
     level: Annotated[
         str | None,
@@ -112,11 +112,11 @@ def tail(
 
     Shows the most recent log entries from the server's ring buffer.
     Use --follow to stream logs in real-time via WebSocket.
+    A worker that runs as its own process keeps its own log, on its host.
 
     Examples:
         sibyl logs tail                    # Last 50 entries
         sibyl logs tail -n 100             # Last 100 entries
-        sibyl logs tail -s worker          # Worker logs only
         sibyl logs tail -l error           # Errors only
         sibyl logs tail -f                 # Stream in real-time
     """

@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from sibyl.api.errors import outcome_label
 from sibyl.api.idempotency import (
     mutation_receipt,
     replay_idempotent_response,
@@ -26,6 +27,7 @@ from sibyl.api.schemas import (
     RawMemoryRememberRequest,
     RawMemoryResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -86,7 +88,7 @@ def _capture_expiry(request: RawMemoryRememberRequest) -> dict[str, Any]:
 @router.post(
     "/raw",
     response_model=RawMemoryResponse,
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 @serialize_idempotent_request
 async def remember_raw(
@@ -264,6 +266,7 @@ async def remember_raw(
             response=response,
             status_code=200,
             content_session=None,
+            repeatable=False,
         )
         telemetry_registry().record_memory_operation(
             operation="remember_raw",
@@ -275,14 +278,14 @@ async def remember_raw(
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="remember_raw",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="remember_raw",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -430,7 +433,7 @@ async def recall_raw(
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="recall_raw",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -447,10 +450,10 @@ async def recall_raw(
                 "max_concurrent": e.max_concurrent,
             },
         ) from e
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="recall_raw",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -530,6 +533,10 @@ async def cite_memory(
         principal_id=principal_id,
         project_id=request.project_id,
         source_surface=request.source_surface,
+        accessible_projects=await memory_auth.list_accessible_project_graph_ids(ctx),
+        accessible_teams=ctx.accessible_teams,
+        accessible_delegations=ctx.accessible_delegations,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         request_metadata={
             "route": "memory_cite",
             "metadata": request.metadata,

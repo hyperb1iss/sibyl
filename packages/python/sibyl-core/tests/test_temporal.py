@@ -597,6 +597,7 @@ class TestGetEntityHistory:
         )
         assert response.total == 0
         assert "Query failed" in (response.message or "")
+        assert "DB error" not in (response.message or "")
 
     @pytest.mark.asyncio
     async def test_history_queries_native_edges(self) -> None:
@@ -798,6 +799,7 @@ class TestFindConflicts:
         )
         assert response.total == 0
         assert "Query failed" in (response.message or "")
+        assert "DB error" not in (response.message or "")
 
     @pytest.mark.asyncio
     async def test_conflicts_global_search(self) -> None:

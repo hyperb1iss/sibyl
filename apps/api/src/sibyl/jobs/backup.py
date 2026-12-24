@@ -271,7 +271,7 @@ async def _estimated_backup_bytes(organization_id: str) -> int:
     return 0
 
 
-async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str | None) -> None:
+async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Broadcast event via Redis pub/sub."""
     try:
         from sibyl.api.pubsub import publish_event

@@ -12,8 +12,9 @@ from uuid import UUID
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from surrealdb.errors import SurrealError
 
 from sibyl import config as config_module
@@ -361,6 +362,21 @@ async def _read_auth_payload(request: Request) -> dict[str, str]:
         return {str(k): str(v) for k, v in dict(form).items() if v is not None}
     except Exception:
         return {}
+
+
+async def _read_auth_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
+    """Validate a JSON or form body, answering a bad field with the usual 422.
+
+    These routes take both encodings, so FastAPI cannot parse the body for
+    them, and a pydantic error raised inside a route reads as a server failure.
+    """
+    try:
+        return model.model_validate(await _read_auth_payload(request))
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in errors]
+        ) from None
 
 
 def _require_jwt_secret() -> str:
@@ -841,8 +857,7 @@ async def github_callback(request: Request) -> Response:
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
     await require_local_auth_allowed(request)
-    data = await _read_auth_payload(request)
-    body = LocalSignupRequest.model_validate(data)
+    body = await _read_auth_body(request, LocalSignupRequest)
     invite_token = _auth_payload_invite_token(body.invite_token)
     has_redirect = _auth_payload_has_redirect(body.redirect, request)
 
@@ -919,8 +934,7 @@ async def local_signup(request: Request, response: Response):
 async def local_login(request: Request, response: Response):
     _ = _require_jwt_secret()
     await require_local_auth_allowed(request)
-    data = await _read_auth_payload(request)
-    body = LocalLoginRequest.model_validate(data)
+    body = await _read_auth_body(request, LocalLoginRequest)
     break_glass_reason = require_break_glass_reason(body.break_glass_reason)
     invite_token = _auth_payload_invite_token(body.invite_token)
     has_redirect = _auth_payload_has_redirect(body.redirect, request)
@@ -1010,8 +1024,7 @@ async def local_login(request: Request, response: Response):
 async def device_start(request: Request) -> dict[str, object]:
     """Start a device authorization request (for CLI login)."""
     _ = _require_jwt_secret()
-    data = await _read_auth_payload(request)
-    body = DeviceStartRequest.model_validate(data)
+    body = await _read_auth_body(request, DeviceStartRequest)
 
     req, device_code = await start_device_authorization(
         client_name=body.client_name,
@@ -1036,8 +1049,7 @@ async def device_start(request: Request) -> dict[str, object]:
 async def device_token(request: Request) -> Response:
     """Poll the device token endpoint until approved."""
     _ = _require_jwt_secret()
-    data = await _read_auth_payload(request)
-    body = DeviceTokenRequest.model_validate(data)
+    body = await _read_auth_body(request, DeviceTokenRequest)
     if body.grant_type and body.grant_type != "urn:ietf:params:oauth:grant-type:device_code":
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,

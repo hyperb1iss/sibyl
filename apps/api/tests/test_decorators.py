@@ -122,3 +122,21 @@ async def test_workflow_lock_contention_has_retryable_error_code() -> None:
         await update(task_id="task-1")
     assert exc.value.status_code == 409
     assert http_exception_payload(exc.value, "request-1")["error"] == "entity_locked"
+
+
+@pytest.mark.asyncio
+async def test_workflow_revision_conflict_says_what_happened() -> None:
+    from sibyl.api.errors import http_exception_payload
+    from sibyl_core.errors import RevisionConflictError
+
+    @handle_workflow_errors("start_task")
+    async def start(task_id: str):
+        raise RevisionConflictError(task_id, 2, 5)
+
+    with pytest.raises(HTTPException) as exc:
+        await start(task_id="task-1")
+    assert exc.value.status_code == 409
+    payload = http_exception_payload(exc.value, "request-1")
+    assert payload["error"] == "revision_conflict"
+    assert payload["message"] == "It changed since revision 2 and is now at revision 5."
+    assert payload["details"] == {"expected": "2", "actual": "5"}

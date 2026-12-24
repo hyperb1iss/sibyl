@@ -1122,6 +1122,30 @@ async def test_share_preview_redacts_unauthorized_sources_for_team_target(
 
 
 @pytest.mark.asyncio
+async def test_share_preview_refuses_when_one_source_would_be_left_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    own = _raw_import_memory(id="own-source")
+    someone_elses = _raw_import_memory(id="private-source", principal_id="other-user")
+    monkeypatch.setattr(
+        sharing_module, "get_raw_memory", AsyncMock(side_effect=[own, someone_elses])
+    )
+
+    result = await preview_memory_share(
+        source_ids=["own-source", "private-source"],
+        organization_id="org-1",
+        principal_id="user-1",
+        target_scope="team",
+        target_scope_key="team_123",
+        accessible_teams={"team_123"},
+    )
+
+    assert not result.allowed
+    assert result.visible_source_ids == ["own-source"]
+    assert result.denied_source_ids == ["private-source"]
+
+
+@pytest.mark.asyncio
 async def test_share_memory_promotes_same_org_visible_sources_without_marking_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1158,6 +1182,7 @@ async def test_share_memory_promotes_same_org_visible_sources_without_marking_so
 
     assert result.applied is True
     assert result.reason == "shared"
+    assert result.preview.allowed is True
     assert result.preview.reason == "scope_crossing_requires_promotion"
     assert result.preview.visible_source_ids == ["source-1"]
     assert result.promotions[0].success is True
@@ -1213,6 +1238,7 @@ async def test_share_memory_promotes_visible_source_into_verified_team_scope(
 
     assert result.applied is True
     assert result.reason == "shared"
+    assert result.preview.allowed is True
     assert result.preview.reason == "scope_crossing_requires_promotion"
     assert result.preview.visible_source_ids == ["source-1"]
     assert result.promotions[0].success is True

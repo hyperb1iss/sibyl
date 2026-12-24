@@ -206,7 +206,11 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
         and metadata.get("record_id") is None
     ):
         metadata["record_id"] = record_id
-    return normalize_memory_quality_metadata(decode_audit_metadata(metadata))
+    metadata = normalize_memory_quality_metadata(decode_audit_metadata(metadata))
+    # Older writes stored a copy that later ones left behind. The row's own
+    # revision, on the entity, is the only one a guarded write compares with.
+    metadata.pop("revision", None)
+    return metadata
 
 
 def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
@@ -822,6 +826,7 @@ def _entity_metadata(entity: Entity) -> dict[str, object]:
             "created_by",
             "modified_by",
             "metadata",
+            "revision",
             "created_at",
             "updated_at",
             "source_file",

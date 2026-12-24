@@ -457,6 +457,23 @@ async def test_memory_urls_keep_one_store_per_connection(monkeypatch) -> None:
         await asyncio.gather(first.close(), second.close())
 
 
+@pytest.mark.parametrize("url", ["memory://", "surrealkv://{dir}"])
+async def test_the_engine_keeps_a_nul_it_cannot_return(tmp_path, url) -> None:
+    # The API refuses such text because of this. When the last read here stops
+    # failing, the refusal in sibyl.api.stored_text can go.
+    client = _client(url.format(dir=tmp_path / "store"), "one")
+    try:
+        await client.execute_query(
+            "CREATE note:one SET value = $value RETURN NONE;", value="a\x00b"
+        )
+        encoded = "RETURN encoding::base64::encode(<bytes>(SELECT VALUE value FROM ONLY note:one));"
+        assert await client.execute_query(encoded) == "YQBi"
+        with pytest.raises(RuntimeError, match="null byte"):
+            await client.execute_query("SELECT * FROM note;")
+    finally:
+        await client.close()
+
+
 async def test_a_failed_open_releases_its_lease(monkeypatch, tmp_path) -> None:
     engines = _install_counting_surreal(monkeypatch)
     import surrealdb

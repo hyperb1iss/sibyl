@@ -37,11 +37,7 @@ from sibyl_core.config import settings
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.experience import OperationalExperience
-from sibyl_core.services import (
-    content_client,
-    graph_community_clusters,
-    operational_projection,
-)
+from sibyl_core.services import content_client, operational_projection
 from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, normalize_records
@@ -207,22 +203,6 @@ async def test_denormalized_field_backfill_scans_the_organization(graph, monkeyp
         )
     )
     assert rows == [{"project_id": "project-backfill"}]
-
-
-async def test_type_clusters_sample_members_on_the_native_path(graph) -> None:
-    older = await _create_entity(graph, entity_type=EntityType.PATTERN, name="older")
-    newer = await _create_entity(graph, entity_type=EntityType.PATTERN, name="newer")
-    await graph.client.execute_query(
-        "UPDATE entity SET updated_at = time::now() - 1h WHERE uuid = $uuid;", uuid=older
-    )
-
-    clusters = await graph_community_clusters._native_type_based_clusters(
-        graph.client, graph.group_id
-    )
-
-    assert clusters is not None
-    by_type = {cluster.dominant_type: cluster for cluster in clusters}
-    assert by_type[EntityType.PATTERN.value].member_ids == [newer, older]
 
 
 async def test_entity_publication_finds_the_rows_it_replaces_by_index(graph) -> None:

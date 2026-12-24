@@ -87,12 +87,11 @@ def daemon_command(host: str, port: int) -> list[str]:
         executable,
         "serve",
         "--embedded",
-        "--host",
-        host,
+        # The installer looks for the port with a space after it, so it is not last.
         "--port",
         str(port),
-        "--transport",
-        "streamable-http",
+        "--host",
+        host,
     ]
 
 

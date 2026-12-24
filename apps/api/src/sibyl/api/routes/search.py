@@ -13,6 +13,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
 from sibyl.api.decorators import handle_workflow_errors
+from sibyl.api.errors import outcome_label
 from sibyl.api.schemas import (
     ExpandNeighborsRequest,
     ExpandNeighborsResponse,
@@ -260,10 +261,10 @@ async def search(
         )
         return response
 
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_search_operation(
             surface="search",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -334,7 +335,6 @@ async def explore(
             types=request.types,
             entity_id=request.entity_id,
             relationship_types=request.relationship_types,
-            depth=request.depth,
             language=request.language,
             category=request.category,
             project=request.project if request.mode == "dependencies" else None,
@@ -387,10 +387,10 @@ async def explore(
         )
         return response
 
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_search_operation(
             surface=f"explore_{request.mode}",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -467,10 +467,10 @@ async def expand_neighbors(
         )
         return response
 
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_search_operation(
             surface="expand_neighbors",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -478,7 +478,7 @@ async def expand_neighbors(
         # Malformed input rather than an out-of-range budget, which is clamped.
         telemetry_registry().record_search_operation(
             surface="expand_neighbors",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -528,10 +528,10 @@ async def fetch_slice(
         )
         return response
 
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_search_operation(
             surface="fetch_slice",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
@@ -540,7 +540,7 @@ async def fetch_slice(
         # confirms a row the caller has no right to know exists.
         telemetry_registry().record_search_operation(
             surface="fetch_slice",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=404, detail="Entity not found") from e
@@ -548,7 +548,7 @@ async def fetch_slice(
         # Malformed input rather than an out-of-range window, which is clamped.
         telemetry_registry().record_search_operation(
             surface="fetch_slice",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e

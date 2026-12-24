@@ -3792,3 +3792,42 @@ async def test_a_synchronous_create_refuses_a_missing_epic(sync: bool) -> None:
             await call
 
     assert add.await_count == (0 if sync else 1)
+
+
+@pytest.mark.asyncio
+async def test_a_synchronous_create_refuses_an_epic_of_another_project() -> None:
+    epic = SimpleNamespace(
+        id="epic-2", entity_type=EntityType.EPIC, metadata={"project_id": "project-2"}
+    )
+    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock(return_value=epic)))
+
+    with (
+        patch("sibyl_core.tools.core.add", AsyncMock()) as add,
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project-1", "project-2"}),
+        ),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entity(
+            request=_request(),
+            entity=EntityCreate(
+                name="Filed under a stranger",
+                content="c",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-1", "epic_id": "epic-2"},
+            ),
+            org=_org(),
+            ctx=_ctx(),
+            content_session=None,
+            sync=True,
+        )
+
+    assert refused.value.status_code == 400
+    assert refused.value.detail == "Epic epic-2 belongs to another project"
+    add.assert_not_awaited()

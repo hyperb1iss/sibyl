@@ -3,7 +3,6 @@
 from unittest.mock import AsyncMock
 
 from sibyl_core.models.entities import Relationship, RelationshipType
-from sibyl_core.services import graph_community_clusters as clusters
 from sibyl_core.services import graph_community_hierarchy as hierarchy
 from sibyl_core.services import graph_community_snapshot as snapshots
 from sibyl_core.services.memory_correction import apply_memory_correction
@@ -62,7 +61,6 @@ async def test_warm_community_views_retire_actual_protected_source(
         )
     )
     snapshots.GRAPH_SNAPSHOT_CACHE.clear()
-    clusters.CLUSTER_CACHE.clear()
     hierarchy.HIERARCHICAL_CACHE.clear()
     hierarchy.GRAPH_LOD_CACHE.clear()
     reader = dict(principal_id="user_b", accessible_projects={"project_a"})
@@ -70,8 +68,6 @@ async def test_warm_community_views_retire_actual_protected_source(
     assert set(targets) <= set(before.entity_by_id)
     assert any(edge.id == "protected-edge" for edge in before.relationships)
     assert all(edge.id != "private-edge" for edge in before.relationships)
-    cluster_before = await clusters.get_clusters_for_visualization(runtime.client, org, **reader)
-    assert set(targets) <= {member for cluster in cluster_before for member in cluster.member_ids}
     hierarchy_before = await hierarchy.get_hierarchical_graph(runtime.client, org, **reader)
     assert set(targets) <= {node["id"] for node in hierarchy_before.nodes}
     await apply_memory_correction(
@@ -81,8 +77,6 @@ async def test_warm_community_views_retire_actual_protected_source(
     assert targets[0] not in after.entity_by_id
     assert targets[1] in after.entity_by_id
     assert all(targets[0] not in (edge.source_id, edge.target_id) for edge in after.relationships)
-    cluster_after = await clusters.get_clusters_for_visualization(runtime.client, org, **reader)
-    assert targets[0] not in {member for cluster in cluster_after for member in cluster.member_ids}
     hierarchy_after = await hierarchy.get_hierarchical_graph(runtime.client, org, **reader)
     assert targets[0] not in {node["id"] for node in hierarchy_after.nodes}
     assert all(targets[0] not in (edge["source"], edge["target"]) for edge in hierarchy_after.edges)

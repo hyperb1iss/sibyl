@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceObservation
 from sibyl_core.models.context import (
     ContextFacet,
     ContextIntent,
@@ -17,6 +18,7 @@ from sibyl_core.models.context import (
     ContextPack,
     ContextSection,
 )
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.synthesis import (
     SynthesisArtifactFormat,
     SynthesisOutputType,
@@ -25,8 +27,10 @@ from sibyl_core.models.synthesis import (
     SynthesisSourceReference,
     SynthesisVerificationStatus,
 )
+from sibyl_core.services.source_observations import GraphSourceSnapshot
 from sibyl_core.services.synthesis import (
     _sources_from_explore,
+    apply_synthesis_verification,
     default_context_pack,
     default_search,
     draft_synthesis_artifact,
@@ -284,9 +288,63 @@ async def test_plan_synthesis_can_cite_the_types_its_section_hints_name() -> Non
 
 
 @pytest.mark.asyncio
-async def test_plan_synthesis_reports_missing_required_sources_once() -> None:
+@pytest.mark.parametrize(
+    "found_id", ["decision_pool", "graph_entity:decision_pool", "source:notes"]
+)
+async def test_a_required_source_is_missing_only_when_its_section_lacks_it(
+    monkeypatch: pytest.MonkeyPatch, found_id: str
+) -> None:
+    monkeypatch.setattr(
+        "sibyl_core.services.graph_derivations.graph_derivation_current",
+        AsyncMock(return_value=True),
+    )
+
     async def fake_search(**kwargs: Any) -> SearchResponse:
         return SearchResponse(results=[], total=0, query=kwargs["query"], filters={})
+
+    async def fake_context(**kwargs: Any) -> ContextPack:
+        return ContextPack(
+            goal=kwargs["goal"],
+            intent=ContextIntent.RESEARCH,
+            query=kwargs["goal"],
+            domain=None,
+            project=None,
+            sections=[
+                ContextSection(
+                    facet=ContextFacet.DECISIONS,
+                    title="Decisions",
+                    items=[
+                        ContextItem(
+                            id="decision_pool",
+                            type="decision",
+                            name="Open the pool once",
+                            content="One pool per request ran us out of connections.",
+                            score=0.9,
+                            facet=ContextFacet.DECISIONS,
+                            reason="found by the search",
+                            quality=ContextItemQualityMetadata(updated_at="2026-05-14T12:00:00Z"),
+                            metadata={"source_id": "source:notes"},
+                        )
+                    ],
+                )
+            ],
+            total_items=1,
+        )
+
+    async def fake_loader(
+        identity: SourceIdentity, _authority: Any, **_kwargs: Any
+    ) -> GraphSourceSnapshot:
+        return GraphSourceSnapshot(
+            entity=Entity(
+                id=identity.id,
+                entity_type=EntityType.DECISION,
+                name="Open the pool once",
+                content="One pool per request ran us out of connections.",
+            ),
+            observation=SourceObservation(
+                source=identity, generation=0, content_sha256="0" * 64, revision=1, durable=True
+            ),
+        )
 
     run = await plan_synthesis(
         SynthesisRequest(
@@ -294,7 +352,7 @@ async def test_plan_synthesis_reports_missing_required_sources_once() -> None:
             required_sections=[
                 SynthesisSectionRequest(
                     title="Verification",
-                    required_source_ids=["artifact:missing"],
+                    required_source_ids=[found_id, "artifact:missing"],
                 )
             ],
         ),
@@ -302,6 +360,15 @@ async def test_plan_synthesis_reports_missing_required_sources_once() -> None:
         search_fn=fake_search,
         related_fn=_empty_related,
     )
+    run = await materialize_synthesis_section_packs(
+        run,
+        organization_id="org-123",
+        principal_id="user-123",
+        context_fn=fake_context,
+        allowed_memory_scope_keys=None,
+        source_loader=fake_loader,
+    )
+    run = apply_synthesis_verification(run)
 
     assert run.verification.gap_count == 1
     assert run.verification.gaps[0].reason == "required_source_ids_not_found"

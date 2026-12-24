@@ -231,13 +231,13 @@ Autoscaling the API or the worker needs Redis, and storage that every replica ca
 
 ### Health Probes
 
-| Probe                     | Path                | Start after | Every | Gives up after           |
-| ------------------------- | ------------------- | ----------- | ----- | ------------------------ |
-| `backend.startupProbe`    | `/api/health`       | At once     | 10 s  | 60 failures (10 minutes) |
-| `backend.livenessProbe`   | `/api/health`       | 60 s        | 30 s  | The Kubernetes default   |
-| `backend.readinessProbe`  | `/api/health/ready` | 5 s         | 10 s  | The Kubernetes default   |
-| `frontend.livenessProbe`  | `/`                 | 10 s        | 30 s  | The Kubernetes default   |
-| `frontend.readinessProbe` | `/`                 | 5 s         | 10 s  | The Kubernetes default   |
+| Probe                     | Path                | Start after | Every | Timeout | Gives up after           |
+| ------------------------- | ------------------- | ----------- | ----- | ------- | ------------------------ |
+| `backend.startupProbe`    | `/api/health`       | At once     | 10 s  | 5 s     | 60 failures (10 minutes) |
+| `backend.livenessProbe`   | `/api/health`       | 60 s        | 30 s  | 5 s     | The Kubernetes default   |
+| `backend.readinessProbe`  | `/api/health/ready` | 5 s         | 10 s  | 5 s     | The Kubernetes default   |
+| `frontend.livenessProbe`  | `/`                 | 10 s        | 30 s  | 5 s     | The Kubernetes default   |
+| `frontend.readinessProbe` | `/`                 | 5 s         | 10 s  | 5 s     | The Kubernetes default   |
 
 Keep the readiness probe on `/api/health/ready`. It checks SurrealDB, the coordination backend, and
 the schemas, and answers `503` when one of them is not ready. `/api/health` shows only that the

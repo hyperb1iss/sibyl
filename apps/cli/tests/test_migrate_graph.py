@@ -1459,8 +1459,9 @@ class _IdempotentStatusTarget(_IdempotentTarget):
             self.pending_claims.add(key)
             raise _ApiError(
                 503,
-                message="Mutation applied, but its receipt is still pending. "
-                "Retrying this idempotency key will not execute it again.",
+                message="The change was saved, but its receipt is still pending. A retry with "
+                "this idempotency key runs the request again and may save a second "
+                "copy, so look for the first one before you retry.",
             )
         self.status_responses[key] = result
         if self.lose_status_ack:

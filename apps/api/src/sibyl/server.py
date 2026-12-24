@@ -4,6 +4,7 @@ from mcp.server import MCPServer
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.config import settings
+from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.registration import register_tools
 
 
@@ -46,7 +47,7 @@ def create_mcp_server() -> MCPServer:
         # and a token_verifier at the same time. Our OAuth provider implements
         # access token validation via `load_access_token()`, so we rely on it.
 
-    mcp = MCPServer(
+    mcp = SibylMCPServer(
         settings.server_name,
         auth=auth_settings,
         auth_server_provider=auth_server_provider,

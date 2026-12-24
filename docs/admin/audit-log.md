@@ -27,10 +27,10 @@ The API is `GET /api/admin/audit`. It takes `action`, `user_id`, `resource`, `st
 
 ## Export Events
 
-**download CSV** and **download JSON** export the newest 50 events that match the filters.
-`GET /api/admin/audit/export?format=csv` (or `format=json`) returns at most 200, even when `limit`
-asks for more. A CSV file does not say that events are missing. A JSON file does: check `has_more`
-and `total` in it.
+**download CSV** and **download JSON** export the newest 5,000 events that match the filters.
+`GET /api/admin/audit/export?format=csv` (or `format=json`) returns 1,000, or as many as `limit`
+asks for, up to 5,000. A CSV file does not say that older events are missing. A JSON file does:
+check `has_more` and `total` in it.
 
 ::: warning Export a complete record through the paged API
 

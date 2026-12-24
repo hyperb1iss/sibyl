@@ -19,7 +19,7 @@ Example usage:
 
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from fastapi import HTTPException, Request, status
@@ -73,6 +73,14 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
 # =============================================================================
 # Factory Functions (return HTTPException for inline `raise`)
 # =============================================================================
+def outcome_label(exc: HTTPException) -> Literal["refused", "error"]:
+    """How telemetry counts a request that ended in ``exc``.
+
+    A 4xx tells the caller what to change; only a 5xx is the server failing.
+    """
+    return "error" if exc.status_code >= 500 else "refused"
+
+
 def not_found(resource: str, resource_id: str | None = None) -> HTTPException:
     """Create a 404 exception for a missing resource.
 
@@ -209,11 +217,8 @@ def revision_conflict(exc: RevisionConflictError) -> HTTPException:
         status_code=status.HTTP_409_CONFLICT,
         detail=safe_error_payload(
             error="revision_conflict",
-            message=(
-                f"The memory changed since revision {expected} and is now at revision "
-                f"{actual}; rerun to see the current state."
-            ),
-            remediation="Rerun the command to preview the current state, then apply again.",
+            message=f"It changed since revision {expected} and is now at revision {actual}.",
+            remediation="Read it again, then decide whether your change still applies.",
             details={"expected": expected, "actual": actual},
         ),
     )

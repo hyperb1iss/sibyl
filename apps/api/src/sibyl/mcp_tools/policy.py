@@ -4,7 +4,12 @@ import structlog
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.auth.api_key_common import api_key_memory_scope_key
-from sibyl.auth.memory_targets import RelationshipReaderScope, validate_relationship_targets
+from sibyl.auth.memory_targets import (
+    RelationshipReaderScope,
+    relationship_target_visible,
+    validate_relationship_targets,
+)
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import get_project_default_memory_scope
 from sibyl_core.auth.memory_policy import (
     DefaultWriteScope,
@@ -14,6 +19,7 @@ from sibyl_core.auth.memory_policy import (
     authorize_memory_write,
     resolve_default_write_scope,
 )
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.services.surreal_content import MemoryScope
 
 log = structlog.get_logger()
@@ -99,7 +105,7 @@ def deny_api_key_memory_scope(
         scope_key=scope_key,
     )
     log_policy_decision(ctx=ctx, decision=decision, surface=surface)
-    raise ValueError(decision.reason)
+    raise ToolRefusedError(decision.reason)
 
 
 async def resolve_capture_default_scope(
@@ -166,12 +172,12 @@ async def authorize_memory_request(
     log_policy_decision(ctx=ctx, decision=decision, surface=surface)
     if not decision.allowed:
         if write and memory_scope == "project" and decision.reason == "unverified_membership":
-            raise ValueError(
+            raise ToolRefusedError(
                 "unverified_membership: project writes require contributor access; "
                 "ask a project owner or organization admin to grant it. "
                 "API-key project restrictions also apply."
             )
-        raise ValueError(decision.reason)
+        raise ToolRefusedError(decision.reason)
     if not memory_scope_allowed(ctx, memory_scope=memory_scope, scope_key=scope_key):
         deny_api_key_memory_scope(
             ctx=ctx,
@@ -233,6 +239,32 @@ async def resolve_capture_links(
         return links
 
     return append_unique_ids(links, [str(task_id)])
+
+
+async def validate_task_epic(
+    *, ctx: mcp_context.McpContext, epic_id: str, project: str | None
+) -> None:
+    """Refuse a task whose epic is missing or belongs to another project.
+
+    An epic the caller may not read is answered as a missing one.
+    """
+    from sibyl.services.work_item_workflow import epic_refusal
+    from sibyl_core.services.graph import get_surreal_graph_runtime
+
+    runtime = await get_surreal_graph_runtime(ctx.org_id)
+    try:
+        epic = await runtime.entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError):
+        epic = None
+    scope = RelationshipReaderScope.from_values(
+        user_id=ctx.user_id,
+        accessible_projects=await mcp_context.get_accessible_projects(ctx),
+        memory_grants=ctx.api_key_memory_scope_keys,
+    )
+    if epic is None or not relationship_target_visible(epic, scope=scope):
+        raise ToolRefusedError(f"Epic not found: {epic_id}")
+    if refusal := epic_refusal(epic, epic_id, project):
+        raise ToolRefusedError(refusal)
 
 
 async def validate_relationship_targets_for_caller(

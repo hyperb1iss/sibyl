@@ -503,8 +503,8 @@ in front of its ID. Set `misled` to `true` when they led you wrong.
 }
 ```
 
-An ID that Sibyl cannot find is not an error. It is listed in `exclusions` with the reason
-`stamp_target_missing`.
+An ID that Sibyl cannot find is not an error, and neither is one you may not read. Both are listed
+in `exclusions` with the reason `stamp_target_missing`, and neither is counted.
 
 ## Share Memories
 
@@ -540,8 +540,9 @@ Copies memories into a wider scope. The originals stay as they are.
 ```
 
 `promoted_ids` has the IDs of the shared copies. `POST /api/memory/share/preview` takes the same
-body and changes nothing. Read its `visible_source_ids`, `denied_source_ids`, and
-`missing_source_ids`. Its `allowed` is `false` even for a share that will work.
+body and changes nothing. Its `allowed` is `true` when every memory would be shared. When it is
+`false`, `reason` says why the target is refused, and `denied_source_ids` and `missing_source_ids`
+list the memories that would be left out.
 
 ## Inspection and Audit
 

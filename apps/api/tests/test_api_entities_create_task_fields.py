@@ -97,6 +97,67 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
 
 
 @pytest.mark.asyncio
+async def test_entities_create_keeps_the_description_beside_the_content() -> None:
+    org = MagicMock(id=uuid4())
+    add_result = MagicMock(success=True, id="decision_new", message="ok", revision=1)
+    entity = EntityCreate(
+        name="Open the pool once",
+        description="How the pool is opened",
+        content="One pool per request ran us out of connections.",
+        entity_type=EntityType.DECISION,
+    )
+
+    with (
+        patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
+        patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+    ):
+        resp = await create_entity(
+            request=MagicMock(headers={}, cookies={}),
+            entity=entity,
+            org=org,
+            ctx=MagicMock(),
+            content_session=AsyncMock(),
+            sync=False,
+        )
+
+    assert add.call_args.kwargs["description"] == "How the pool is opened"
+    assert resp.description == "How the pool is opened"
+    assert resp.content == "One pool per request ran us out of connections."
+
+
+@pytest.mark.asyncio
+async def test_entities_create_answers_422_for_an_unknown_status() -> None:
+    with (
+        patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()) as broadcast,
+        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl_core.tools.add.get_graph_runtime", AsyncMock()),
+        patch("sibyl_core.tools.add.get_project_tags", AsyncMock(return_value=[])),
+        patch("sibyl_core.tools.add.resolve_write_id", AsyncMock(return_value="task_new")),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entity(
+            request=MagicMock(headers={}, cookies={}),
+            entity=EntityCreate(
+                name="Test task",
+                content="do it",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project_123", "status": "bogus"},
+            ),
+            org=MagicMock(id=uuid4()),
+            ctx=MagicMock(),
+            content_session=AsyncMock(),
+            sync=False,
+        )
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail["details"]["field"] == "status"
+    assert "doing" in refused.value.detail["message"]
+    broadcast.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_entities_create_rejects_missing_related_to_target() -> None:
     org = MagicMock()
     org.id = uuid4()

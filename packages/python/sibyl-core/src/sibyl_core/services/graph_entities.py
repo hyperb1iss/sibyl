@@ -85,8 +85,11 @@ class EntityManager(_EntityWorkItemManager):
         *,
         derivation: Mapping[str, object] | None = None,
         execute_query: SurrealExecute | None = None,
+        generate_embedding: bool = False,
     ) -> tuple[Entity, bool]:
         """Insert once, returning the stored row and whether this call created it."""
+        if generate_embedding:
+            entity = await self._prepared(entity, generate_embedding=True)
         row, created = await _insert_entity_if_absent(
             self._client,
             entity,

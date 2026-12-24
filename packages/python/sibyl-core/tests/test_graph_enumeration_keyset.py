@@ -150,14 +150,14 @@ async def test_relationship_walk_reads_legacy_metadata_once(enumerated_graph) ->
 async def test_relationship_walk_decodes_edges_as_the_validation_snapshot_does(
     enumerated_graph, content_store
 ) -> None:
-    from sibyl_core.services.graph_community_snapshot import _current_graph_relationships
+    from sibyl_core.services.graph_read_availability import available_graph_relationships
     from sibyl_core.services.graph_view_availability import _edge_evidence
 
     runtime, _entities, _edges, _statements = enumerated_graph
     org = runtime.client.group_id
 
     walked = await _list_all_relationships(runtime.client, org, batch_size=PAGE, max_items=5)
-    refreshed = await _current_graph_relationships(runtime.client, org, [e.id for e in walked])
+    refreshed = await available_graph_relationships(org, [e.id for e in walked], runtime=runtime)
 
     assert [_edge_evidence(edge) for edge in walked] == [
         _edge_evidence(refreshed[edge.id]) for edge in walked

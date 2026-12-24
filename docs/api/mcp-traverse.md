@@ -147,8 +147,8 @@ A `depth`, `limit`, or `window` outside its range is moved to the nearest allowe
 response reports the value it used.
 
 An ID that does not exist and an ID you may not read look the same. `expand_neighbors` lists both in
-`unresolved`. `fetch_slice` fails, and the [reason in the log](./index.md#errors-over-mcp) is
-`KeyError` with the ID. A memory that was marked out of date is treated the same way.
+`unresolved`. `fetch_slice` fails with [`Entity not found: <id>`](./index.md#errors-over-mcp). A
+memory that was marked out of date is treated the same way.
 
 [`POST /api/search/expand`](./rest-search.md#expand-neighbors) and
 [`POST /api/search/slice`](./rest-search.md#fetch-slice) do the same over REST.

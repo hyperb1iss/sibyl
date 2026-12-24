@@ -190,7 +190,6 @@ Answers without a query. `mode` picks the question:
 | `include_archived`                         | boolean  | false   | Include archived entries                                                       |
 | `limit`                                    | integer  | 50      | 1 to 1000                                                                      |
 | `offset`                                   | integer  | 0       | Entries to skip                                                                |
-| `depth`                                    | integer  | 1       | Accepted, 1 to 3, but it changes no mode's results                             |
 
 **Response** (`200`):
 
@@ -209,7 +208,8 @@ Answers without a query. `mode` picks the question:
         "project_id": "project_ff36e7926972",
         "assignees": ["ada"],
         ...
-      }
+      },
+      "revision": 3
     }
   ],
   "total": 1,

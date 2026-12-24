@@ -258,6 +258,7 @@ The main metrics. Durations are in milliseconds, with `quantile` labels `0.5`, `
 | Area       | Metrics                                                                                                                                               |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Requests   | `sibyl_api_requests_total`, `sibyl_api_request_duration_ms` (labels `method`, `route`, `status`, `status_family`)                                     |
+| MCP tools  | `sibyl_mcp_tool_calls_total`, `sibyl_mcp_tool_call_duration_ms` (labels `tool` and `status`: `ok`, `refused`, `error`, or `cancelled`)                |
 | SurrealDB  | `sibyl_surreal_queries_total`, `sibyl_surreal_query_duration_ms`, `sibyl_surreal_pool_wait_ms`, `sibyl_surreal_query_retries_total`                   |
 | Memory     | `sibyl_memory_operations_total`, `sibyl_memory_operation_duration_ms`, `sibyl_memory_operation_results`                                               |
 | Search     | `sibyl_search_operations_total`, `sibyl_search_operation_duration_ms`, `sibyl_search_operation_results`                                               |
@@ -266,6 +267,12 @@ The main metrics. Durations are in milliseconds, with `quantile` labels `0.5`, `
 | Models     | `sibyl_llm_calls_total`, `sibyl_llm_call_duration_ms`, `sibyl_llm_input_tokens_total`, `sibyl_llm_output_tokens_total`                                |
 | WebSockets | `sibyl_websocket_active_connections`, `sibyl_websocket_broadcasts_total`                                                                              |
 | Process    | `sibyl_build_info`, and gauges that start with `sibyl_process_`                                                                                       |
+
+In `status`, `refused` means that the caller was told why, such as a missing project. `error` means
+that the server failed. The web app does not count refusals or 4xx answers as failures.
+
+A request to `/mcp` is also counted under Requests, usually with status `200`, because MCP puts a
+tool's failure inside the answer.
 
 ### Project Metrics
 

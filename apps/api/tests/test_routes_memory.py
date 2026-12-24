@@ -331,6 +331,10 @@ async def test_cite_memory_records_usage_and_audit() -> None:
         principal_id="user-123",
         project_id="project-123",
         source_surface="cli_cite",
+        accessible_projects=set(),
+        accessible_teams=ctx.accessible_teams,
+        accessible_delegations=ctx.accessible_delegations,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         request_metadata={
             "metadata": {"command": "sibyl cite"},
             "route": "memory_cite",
@@ -370,6 +374,10 @@ async def test_cite_memory_records_misleading_feedback_and_audit() -> None:
         principal_id="user-123",
         project_id=None,
         source_surface="cli_cite",
+        accessible_projects=set(),
+        accessible_teams=ctx.accessible_teams,
+        accessible_delegations=ctx.accessible_delegations,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         request_metadata={"metadata": {}, "route": "memory_cite"},
         misled=True,
     )

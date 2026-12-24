@@ -19,6 +19,7 @@ from sibyl_core.backends.surreal.knn import knn_overfetch_pool, knn_search_effor
 from sibyl_core.config import settings
 from sibyl_core.embeddings.provenance import VECTOR_SPACE_FIELDS, vector_space_predicate
 from sibyl_core.embeddings.providers import EmbeddingProvider
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.query_anchors import (
     explicit_query_anchor_proximity_score,
@@ -154,7 +155,7 @@ class _EntitySearchManager:
             uuid=entity_id,
         )
         if row is None:
-            raise KeyError(entity_id)
+            raise EntityNotFoundError("Entity", entity_id)
         return _entity_from_row(row)
 
     # Readers that compare or render rows may skip the vector columns; the

@@ -19,6 +19,7 @@ from sibyl.api.schemas import (
     EntityBulkCreateRequest,
     EntityBulkCreateResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -30,6 +31,7 @@ from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
+from sibyl_core.errors import EntityExistsError
 from sibyl_core.models.entities import Entity, EntityType, Relationship
 from sibyl_core.projection import (
     MANIFEST_STATE_COMPLETE,
@@ -173,7 +175,7 @@ async def _authorize_bulk_entries(
     "/bulk",
     response_model=EntityBulkCreateResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 async def create_entities_bulk(
     batch: EntityBulkCreateRequest,
@@ -224,7 +226,7 @@ async def create_entities_bulk(
                 principal_id=principal_id,
                 project=str(built.metadata.get("project_id") or "") or None,
             )
-        except ValueError as exc:
+        except EntityExistsError as exc:
             raise constraint_violation(
                 "duplicate entity name in scope",
                 remediation="Use a different title or update the existing entity.",

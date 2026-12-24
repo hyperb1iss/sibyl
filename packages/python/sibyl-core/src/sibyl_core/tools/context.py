@@ -20,6 +20,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.backends.surreal.fulltext import build_fulltext_terms, fulltext_tokens
 from sibyl_core.embeddings.providers import configured_embedding_provider
+from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.lifecycle import (
     GRAPH_RECALL_EXCLUSION_KEYS,
     RECONCILE_PENDING_KEY,
@@ -471,7 +472,6 @@ async def _default_related_items(
     runtime = await get_graph_runtime(organization_id)
     raw_results = await runtime.relationship_manager.get_related_entities(
         entity_id=entity_id,
-        max_depth=1,
         limit=limit,
     )
     candidate_ids = list(
@@ -574,7 +574,6 @@ async def _default_related_items_batch(
         raw_by_seed = {
             entity_id: await relationship_manager.get_related_entities(
                 entity_id=entity_id,
-                max_depth=1,
                 limit=limit,
             )
             for entity_id in ids
@@ -1578,7 +1577,7 @@ async def compile_context(
     goal = goal.strip()
     if not goal:
         msg = "goal is required"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     if organization_id is None:
         msg = "organization_id is required"
         raise ValueError(msg)

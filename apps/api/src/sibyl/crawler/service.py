@@ -391,6 +391,7 @@ class CrawlerService:
                     "current_url": result.url,
                     "percentage": min(100, int((crawled_count / max_pages) * 100)),
                 },
+                org_id=str(source.organization_id),
             )
 
             return doc
@@ -884,6 +885,7 @@ class CrawlerService:
                                 int((crawled / min(len(links), max_pages)) * 100),
                             ),
                         },
+                        org_id=str(source.organization_id),
                     )
 
                     yield doc

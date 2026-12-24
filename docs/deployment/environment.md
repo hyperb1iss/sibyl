@@ -860,7 +860,7 @@ settings affect only indexes built after the change.
 | `SIBYL_RERANK_ENABLED`                 | `false`                                | Let a second model reorder the best results                           |
 | `SIBYL_RERANK_MODEL`                   | `cross-encoder/ms-marco-MiniLM-L-6-v2` | The model that reorders them                                          |
 | `SIBYL_RERANK_TOP_K`                   | `20`                                   | How many results it reorders (1-100)                                  |
-| `SIBYL_TEMPORAL_DECAY_DAYS`            | `365`                                  | Age in days at which the bonus for recent memories is halved          |
+| `SIBYL_TEMPORAL_DECAY_DAYS`            | `365`                                  | Age in days at which the bonus for recent memories has fallen to 37%  |
 | `SIBYL_RECALL_MAX_CONCURRENT_PER_USER` | `3`                                    | Recalls one person can run at once. Organization owners have no limit |
 | `SIBYL_RECALL_QUEUE_TIMEOUT_SECONDS`   | `30`                                   | Longest a recall waits for its turn                                   |
 

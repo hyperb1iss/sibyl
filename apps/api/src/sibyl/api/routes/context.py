@@ -14,6 +14,12 @@ from sibyl.api.context_audit import (
     log_denied_render_audit,
     log_reflection_audit,
 )
+from sibyl.api.errors import outcome_label
+from sibyl.api.idempotency import (
+    replay_idempotent_response,
+    save_idempotent_response,
+    serialize_idempotent_request,
+)
 from sibyl.api.routes import memory_auth
 from sibyl.api.schemas import (
     ContextPackRequest,
@@ -23,6 +29,7 @@ from sibyl.api.schemas import (
     SearchRequest,
     SearchResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import ProjectAuthorizationError, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -325,6 +332,7 @@ async def _resolve_accessible_context_projects(
             ctx,
             project,
             required_role=required_project_role,
+            require_existing_project=True,
         )
         return {str(project)}
     accessible_projects = await list_accessible_project_graph_ids(ctx)
@@ -615,7 +623,7 @@ async def context_pack(
     except (ProjectAccessDeniedError, ProjectAuthorizationError) as exc:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         await log_denied_render_audit(
@@ -629,17 +637,17 @@ async def context_pack(
             reason=exc,
         )
         raise
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="context_pack",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -656,7 +664,8 @@ async def context_pack(
         ) from e
 
 
-@router.post("/reflect", response_model=ReflectionResponse)
+@router.post("/reflect", response_model=ReflectionResponse, dependencies=[Depends(readable_body)])
+@serialize_idempotent_request
 async def reflect_context(
     request: ReflectionRequest,
     http_request: Request = _REQUEST_AUTO_INJECT_SENTINEL,
@@ -680,6 +689,20 @@ async def reflect_context(
                 ProjectRole.CONTRIBUTOR if request.persist else ProjectRole.VIEWER
             ),
         )
+        receipt = {
+            "organization_id": org.id,
+            "principal_id": str(ctx.user_id),
+            "method": "POST",
+            "path": "/context/reflect",
+            "payload": request.model_dump(mode="json"),
+            "content_session": None,
+        }
+        if request.persist:
+            replayed = await replay_idempotent_response(
+                http_request, response_model=ReflectionResponse, **receipt
+            )
+            if replayed is not None:
+                return replayed
         related_to = await _resolve_reflection_links(
             org_id=str(org.id),
             project=request.project,
@@ -733,6 +756,10 @@ async def reflect_context(
                     principal_id=getattr(ctx, "user_id", None),
                     project_id=request.project,
                     source_surface="context_reflect",
+                    accessible_projects=await list_accessible_project_graph_ids(ctx),
+                    accessible_teams=ctx.accessible_teams,
+                    accessible_delegations=ctx.accessible_delegations,
+                    allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                     request_metadata={
                         "source_title": request.source_title,
                         "intent": request.intent.value,
@@ -762,6 +789,10 @@ async def reflect_context(
             task_ids=request.task_ids,
             limit=request.limit,
         )
+        if request.persist:
+            await save_idempotent_response(
+                http_request, response=response, status_code=200, repeatable=False, **receipt
+            )
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
             status="ok",
@@ -773,7 +804,7 @@ async def reflect_context(
     except (ProjectAccessDeniedError, ProjectAuthorizationError) as exc:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         await log_denied_render_audit(
@@ -787,17 +818,17 @@ async def reflect_context(
             reason=exc,
         )
         raise
-    except HTTPException:
+    except HTTPException as exc:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status=outcome_label(exc),
             duration_ms=elapsed_ms(started_at),
         )
         raise
     except ValueError as e:
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
-            status="error",
+            status="refused",
             duration_ms=elapsed_ms(started_at),
         )
         raise HTTPException(status_code=400, detail=str(e)) from e

@@ -35,6 +35,7 @@ from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.workflow import start_planned_epic
 
 log = structlog.get_logger()
 
@@ -180,7 +181,7 @@ async def _retry_surreal_write_conflict[T](
     raise RuntimeError(msg)
 
 
-async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str | None) -> None:
+async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Broadcast event via Redis pub/sub (worker runs in separate process)."""
     try:
         from sibyl.api.pubsub import publish_event
@@ -878,7 +879,6 @@ async def create_entity(  # noqa: PLR0915
             {
                 "id": created_id,
                 "entity_type": entity_type,
-                "name": entity_data.get("name"),
             },
             org_id=group_id,
         )
@@ -1207,8 +1207,6 @@ async def create_learning_episode(
             {
                 "id": episode_id,
                 "entity_type": "episode",
-                "name": episode.name,
-                "derived_from": task.id,
             },
             org_id=group_id,
         )
@@ -1335,8 +1333,6 @@ async def create_learning_procedure(
             {
                 "id": procedure_id,
                 "entity_type": "procedure",
-                "name": procedure.name,
-                "derived_from": task.id,
             },
             org_id=group_id,
         )
@@ -1371,7 +1367,6 @@ async def update_task(
     new_status: str | None = None,
     add_depends_on: list[str] | None = None,
     remove_depends_on: list[str] | None = None,
-    expected_revision: int | None = None,
 ) -> dict[str, Any]:
     """Update a task asynchronously with epic relationship and auto-start logic.
 
@@ -1437,14 +1432,7 @@ async def update_task(
                 }
 
             # Perform the entity field update (skip if only dep changes)
-            if expected_revision is None:
-                updated = await entity_manager.update(task_id, updates)
-            else:
-                updated = await entity_manager.update(
-                    task_id,
-                    updates,
-                    expected_revision=expected_revision,
-                )
+            updated = await entity_manager.update(task_id, updates)
             if not updated:
                 log.warning("update_task_no_changes", task_id=task_id)
                 return {"task_id": task_id, "success": False, "message": "No changes made"}
@@ -1485,19 +1473,19 @@ async def update_task(
                 resolved_epic = epic_id or (
                     task_entity.metadata.get("epic_id") if task_entity else None
                 )
-                if resolved_epic:
-                    await _maybe_start_epic_bg(entity_manager, task_id, resolved_epic, new_status)
+                await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
 
         # Broadcast outside the lock
-        broadcast_data: dict[str, Any] = {
-            "id": task_id,
-            "entity_type": "task",
-            "action": "update_task",
-            **updates,
-        }
-        if updated:
-            broadcast_data["name"] = updated.name
-        await _safe_broadcast(WSEvent.ENTITY_UPDATED, broadcast_data, org_id=group_id)
+        await _safe_broadcast(
+            WSEvent.ENTITY_UPDATED,
+            {
+                "id": task_id,
+                "entity_type": "task",
+                "action": "update_task",
+                "fields": list(updates.keys()),
+            },
+            org_id=group_id,
+        )
 
         log.info("update_task_completed", task_id=task_id, fields=list(updates.keys()))
         return {
@@ -1519,40 +1507,6 @@ async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):
         return False
-
-
-async def _maybe_start_epic_bg(
-    entity_manager: Any,
-    task_id: str,
-    epic_id: str,
-    task_status: str,
-) -> bool:
-    """Auto-start epic if task moves to forward-progress state (background job variant).
-
-    Same logic as tasks.py:_maybe_start_epic but lives here so the background
-    job doesn't import from the route module.
-    """
-    from datetime import UTC, datetime
-
-    from sibyl_core.models.tasks import EpicStatus
-
-    forward_progress_states = {"doing", "review", "blocked"}
-    if task_status not in forward_progress_states:
-        return False
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except KeyError:
-        return False
-    if not epic or epic.metadata.get("status") != "planning":
-        return False
-
-    await entity_manager.update(
-        epic_id,
-        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
-    )
-    log.info("Epic auto-started (bg)", epic_id=epic_id, task_id=task_id, task_status=task_status)
-    return True
 
 
 async def update_entity(

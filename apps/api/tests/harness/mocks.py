@@ -91,6 +91,15 @@ class MockEntityManager:
         _ = generate_embedding
         return await self.create(entity)
 
+    async def create_direct_if_absent(
+        self, entity: Entity, *, generate_embedding: bool = False
+    ) -> tuple[Entity, bool]:
+        """Keep the stored row if there is one, and say whether this call wrote it."""
+        created = entity.id not in self._entities
+        if created:
+            await self.create_direct(entity, generate_embedding=generate_embedding)
+        return await self.get(entity.id), created
+
     async def get(self, entity_id: str) -> Entity:
         """Get entity by ID."""
         if entity_id not in self._entities:
@@ -232,8 +241,9 @@ class MockRelationshipManager:
         self,
         entity_id: str,
         relationship_types: list[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
+        *,
+        include_own_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
         """Get entities related to a given entity.
 

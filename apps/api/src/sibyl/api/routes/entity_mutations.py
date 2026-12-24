@@ -36,7 +36,8 @@ from sibyl.api.schemas import (
     EntityResponse,
     EntityUpdate,
 )
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.stored_text import readable_body
+from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -59,7 +60,12 @@ from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import (
+    EntityCreationError,
+    RevisionConflictError,
+    ValidationError,
+    WriteRefusedError,
+)
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
@@ -70,6 +76,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
+from sibyl_core.tools.add import stored_description
 
 log = structlog.get_logger()
 
@@ -81,7 +88,7 @@ router = APIRouter(
 
 
 async def _add_with_structure(**kwargs: Any) -> Any:
-    """Call the graph writer, turning a refused cut plan into a 422.
+    """Call the graph writer, turning a refused field or cut plan into a 422.
 
     The message reaches the caller intact on purpose. A writing agent that got
     its offsets wrong has to know which span was out of bounds or where the gap
@@ -97,6 +104,12 @@ async def _add_with_structure(**kwargs: Any) -> Any:
             str(exc),
             field=exc.field,
             remediation="Recompute the declared structure against the stored content.",
+        ) from exc
+    except ValidationError as exc:
+        raise unprocessable_entity(
+            exc.message,
+            field=str(exc.details.get("field")),
+            remediation="Send one of the values the message names.",
         ) from exc
 
 
@@ -189,8 +202,7 @@ def _resolved_update_structure(
 def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
     if result.success and result.id:
         return
-    message = sanitize_error_text(str(result.message or "Entity creation failed"))
-    if "duplicate" in message.lower() or "already exists" in message.lower():
+    if result.failure == "name_taken":
         raise constraint_violation(
             "duplicate entity name in scope",
             remediation="Use a different title or update the existing entity.",
@@ -199,7 +211,12 @@ def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
                 "entity_type": entity.entity_type.value,
             },
         )
-    raise HTTPException(status_code=400, detail=message)
+    message = str(result.message or "Entity creation failed")
+    if result.failure == "refused":
+        raise HTTPException(status_code=400, detail=sanitize_error_text(message))
+    # Whether the row landed is not known. A 5xx keeps the caller's copy, and
+    # sending it again with the same idempotency key writes the same row.
+    raise EntityCreationError(message)
 
 
 async def _write_capture_backed_entity(
@@ -281,7 +298,7 @@ async def _write_capture_backed_entity(
     "",
     response_model=EntityResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 @handle_workflow_errors("create_entity")
 @serialize_idempotent_request
@@ -345,6 +362,7 @@ async def create_entity(
 
     # Use description as content fallback (frontend sends description, add() needs content)
     content = entity.content or entity.description or entity.name
+    description = stored_description(entity.entity_type.value, content, entity.description)
     # The stamp is the server's to write; neither storage nor the response
     # repeats one the client sent.
     request_metadata: dict[str, object] = without_client_embedding_stamp(entity.metadata)
@@ -403,8 +421,7 @@ async def create_entity(
     is_sync = entity.entity_type.value == "project" or sync or bool(entity.probes)
     if epic and is_sync:
         # Refuse to file a row under an epic that is not there.
-        runtime = await policy.get_entity_graph_runtime(group_id)
-        await _existing_entity_or_404(runtime.entity_manager, epic)
+        await policy.verify_epic(ctx, runtime.entity_manager, epic, project)
 
     result = await _write_capture_backed_entity(
         content_session,
@@ -421,6 +438,7 @@ async def create_entity(
             _add_with_structure,
             title=entity.name,
             content=content,
+            description=description,
             entity_type=entity.entity_type.value,
             category=entity.category,
             languages=entity.languages,
@@ -464,7 +482,7 @@ async def create_entity(
             id=result.id,
             entity_type=entity.entity_type,
             name=entity.name,
-            description=entity.description or "",
+            description=description,
             content=content,
             category=entity.category,
             languages=entity.languages or [],
@@ -478,7 +496,7 @@ async def create_entity(
         # Broadcast pending creation event
         await broadcast_event(
             WSEvent.ENTITY_PENDING,
-            entity_change_payload(result.id, entity.entity_type.value),
+            {"id": result.id, "entity_type": entity.entity_type.value},
             org_id=str(org.id),
         )
         if ctx.user is not None:
@@ -501,7 +519,7 @@ async def create_entity(
         revision=getattr(result, "revision", None),
         entity_type=entity.entity_type,
         name=entity.name,
-        description=entity.description or "",
+        description=description,
         content=content,
         category=entity.category,
         languages=entity.languages or [],
@@ -517,7 +535,7 @@ async def create_entity(
     # Broadcast creation event (scoped to org)
     await broadcast_event(
         WSEvent.ENTITY_CREATED,
-        entity_change_payload(result.id, entity.entity_type.value),
+        {"id": result.id, "entity_type": entity.entity_type.value},
         org_id=str(org.id),
     )
 
@@ -527,7 +545,7 @@ async def create_entity(
             owner_user_id=ctx.user.id,
             graph_project_id=result.id,
             name=entity.name,
-            description=content,
+            description=description,
         )
         await log_audit_event(
             action="project.create",
@@ -618,7 +636,7 @@ async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 async def update_entity(
     entity_id: str,
@@ -796,7 +814,7 @@ async def update_entity(
             # Broadcast update event (scoped to org)
             await broadcast_event(
                 WSEvent.ENTITY_UPDATED,
-                entity_change_payload(response.id, response.entity_type.value),
+                {"id": response.id, "entity_type": response.entity_type.value},
                 org_id=str(org.id),
             )
 
@@ -819,7 +837,7 @@ async def update_entity(
 
     except LockAcquisitionError as e:
         raise entity_locked() from e
-    except HTTPException:
+    except (HTTPException, WriteRefusedError):
         raise
     except Exception as e:
         log.exception("update_entity_failed", entity_id=entity_id, error=str(e))
@@ -1079,7 +1097,7 @@ async def delete_entity(
             # Broadcast deletion event (scoped to org)
             await broadcast_event(
                 WSEvent.ENTITY_DELETED,
-                entity_change_payload(entity_id, existing.entity_type.value),
+                {"id": entity_id, "entity_type": existing.entity_type.value},
                 org_id=str(org.id),
             )
 

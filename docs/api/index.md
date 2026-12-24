@@ -66,14 +66,14 @@ curl -s "$SERVER/mcp" \
 Both work on the same data, with the same accounts, roles, and project access. Use REST when your
 own code decides what to call, and MCP when a model does.
 
-|                       | REST, under `/api`                                         | MCP, at `/mcp`                                                |
-| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
-| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                                      |
-| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from          |
-| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                             |
-| A refused call        | A status code, an error code, and the reason               | `isError: true`, often [without the reason](#errors-over-mcp) |
-| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                         |
-| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                         |
+|                       | REST, under `/api`                                         | MCP, at `/mcp`                                       |
+| --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
+| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
+| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from |
+| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                    |
+| A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
+| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
+| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                |
 
 ### MCP Tools
 
@@ -120,7 +120,7 @@ These have no page here. Read about them at `/api/docs` on your server:
 | `/api/continuity`, `/api/artifacts`         | Why work is waiting and what settles it, and reports used as evidence  |
 | `/api/sources`, `/api/rag`                  | Crawl [documentation sites](../guide/sources.md), and read their pages |
 | `/api/ingestion`                            | Import mail archives and documents                                     |
-| `/api/graph`                                | Nodes, edges, and clusters for drawing the knowledge graph             |
+| `/api/graph`                                | Nodes, edges, and counts for drawing the graph, grouped into clusters  |
 | `/api/session/bundle`                       | The starting context the CLI gives an agent                            |
 | `/api/resolve/{prefix}`                     | Turn a shortened ID into a full one                                    |
 | `/api/metrics`, `/api/activity/team`        | Project, organization, and team activity                               |
@@ -199,17 +199,20 @@ Three answers do not have this shape. A path that does not exist and a refused
 
 ### Errors Over MCP
 
-A tool that cannot do what you asked returns `isError: true`, and most often only this text:
+A tool that cannot do what you asked returns `isError: true` and the reason:
 
 ```text
-Error executing tool search
+Error executing tool search: Project access denied: project_ff36e7926972
 ```
 
-The reason is in the server's log, not in the answer. Each tool's page lists the reasons, so check
-your call against that list. An administrator of the server can also read the log, with
-`sibyl logs tail` or the [`logs`](./mcp-logs.md) tool. You do get the reason when an argument is
-missing or has the wrong type, and from `manage`, which usually answers with `success: false` and a
-`message`.
+Each tool's page lists the reasons it gives. `add`, `remember`, and `manage` can also answer with
+`success: false` and a `message`.
+
+An entry that you may not read has the same answer as one that does not exist.
+
+When the text ends at the tool's name, as in `Error executing tool search`, the server itself
+failed. The cause is only in its log, which an administrator of the server can read with
+`sibyl logs tail` or the [`logs`](./mcp-logs.md) tool.
 
 ## Retries
 
@@ -219,6 +222,7 @@ without writing twice: the same key returns the first response again. These writ
 - creating entities
 - creating and changing tasks
 - saving and correcting raw memories
+- saving what `reflect` proposes, or a synthesis
 - recording an agent's run
 - publishing artifacts
 - posting sibylnet messages
@@ -226,13 +230,22 @@ without writing twice: the same key returns the first response again. These writ
 The server keeps keys apart by organization, caller, method, and path. Three answers, all 409, tell
 you more:
 
-| `error`                               | Meaning                                                                                                                             |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `idempotency_in_progress`             | The first request is still running                                                                                                  |
-| `conflict`                            | The key was already used with a different body                                                                                      |
-| `idempotency_reconciliation_required` | The first request was cut off, and you sent `?replay_interrupted=false`. Look for the entry before you retry, and keep the same key |
+| `error`                               | Meaning                                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `idempotency_in_progress`             | The first request is still running                                                         |
+| `conflict`                            | The key was already used with a different body                                             |
+| `idempotency_reconciliation_required` | The write may already be saved. Look for the entry before you retry, and keep the same key |
 
-Without `replay_interrupted=false`, a retry after a request that was cut off runs the write again.
+A retry after a request that was cut off runs the write again, unless you send
+`?replay_interrupted=false`. Then it gets `idempotency_reconciliation_required`. A retry after a
+`5xx` answer runs again too. A `5xx` does not say whether the write was saved, so keep your copy and
+send it again with the same key.
+
+What the second run finds depends on the write. For entities, tasks, and task notes, it finishes
+what the first run saved. A raw memory, a reflection, a synthesis, or a sibylnet message can be
+saved twice, so look for the first copy before you retry one of those. When the server knows that it
+saved one of these four but could not store the answer, it returns
+`idempotency_reconciliation_required` at once, and `sibyl` does not send the write again by itself.
 
 ## Limits
 
@@ -274,8 +287,8 @@ ws.onmessage = (message) => {
 ```
 
 The server sends a `heartbeat` every 30 seconds and drops a client that does not answer with `pong`
-within 10. Events carry IDs and types but no titles or content, because every connection in the
-organization receives them.
+within 10. Events carry IDs, types, and the names of changed fields, but no titles or content,
+because every connection in the organization receives them.
 
 To receive only some events, send `{"type": "subscribe", "topics": ["entity_updated"]}`. The topics
 are:

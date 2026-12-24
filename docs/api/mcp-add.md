@@ -18,8 +18,8 @@ be corrected and audited.
 }
 ```
 
-`metadata.epic_id` puts a task in an epic. Leave it out for a task on its own. Every call needs a
-`project`, even one that creates another project. Find the ID with
+`metadata.epic_id` puts a task in an epic of its project. Leave it out for a task on its own. Every
+call needs a `project`, except one that creates a project. Find the ID with
 `explore(mode="list", types=["project"])`. Viewers cannot add anything.
 
 ## Arguments
@@ -28,7 +28,7 @@ be corrected and audited.
 interface AddInput {
   title: string; // Up to 200 characters
   content: string; // Up to 50,000 characters
-  project: string; // Project ID. The schema marks it optional, but calls without it are refused
+  project?: string; // Project ID. Calls without it are refused, unless entity_type is "project"
 
   // For any entity
   entity_type?: string; // Default "episode"
@@ -55,13 +55,9 @@ interface AddInput {
 }
 ```
 
-::: warning Mistakes that are not errors
-
-An `entity_type` that Sibyl does not know is saved as `episode`. An invalid `priority` becomes
-`medium`, and a `due_date` that cannot be read is dropped.
-[Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
-
-:::
+`metadata` can hold a `status` for a task, epic, or project, and a `complexity` for a task. An
+`entity_type`, `status`, `priority`, `complexity`, or `due_date` that Sibyl cannot read is an error,
+and nothing is saved. [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
 ### Links
 
@@ -106,7 +102,8 @@ one.
 ```typescript
 interface AddResponse {
   success: boolean;
-  id: string | null;
+  id: string | null; // null when success is false
+  failure: "refused" | "name_taken" | "unfinished" | null; // Why success is false
   message: string; // "Queued: Handle the OAuth callback (processing in background)"
   timestamp: string;
   conflicts: ConflictWarning[]; // Existing knowledge that looks similar
@@ -125,6 +122,11 @@ interface ConflictWarning {
   explanation: string;
 }
 ```
+
+`refused` and `name_taken` mean that nothing was saved and the same call would be turned down again.
+`message` says why. `unfinished` means that something broke, such as the connection to the database,
+and the entity may or may not be there. Send the same call again: it writes the same entity, not a
+second one.
 
 The ID is final, but the entity can be read and searched only a moment later, once the job finishes.
 A project is stored before the call returns. To wait for any other entity, use REST with
@@ -148,9 +150,9 @@ A project is stored before the call returns. To wait for any other entity, use R
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                              |
-| -------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential        |
-| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                          |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                              |
-| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project |
+| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                                        |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. An API key limited to projects needs one even to create a project |
+| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                                                    |
+| `organization_write_forbidden`                                 | You are a viewer in this organization                                                        |
+| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |

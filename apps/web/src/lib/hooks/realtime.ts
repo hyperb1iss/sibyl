@@ -51,32 +51,28 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
 
     // Entity created - smart invalidation based on entity type
     const unsubCreate = wsClient.on('entity_created', data => {
-      const entityType = data.entity_type || data.type;
-      invalidateByEntityType(invalidate, entityType, data.id, { includeStats: true });
+      invalidateByEntityType(invalidate, data.entity_type, data.id, { includeStats: true });
     });
 
     const unsubPending = wsClient.on('entity_pending', data => {
-      const entityType = data.entity_type || data.type;
-      invalidateByEntityType(invalidate, entityType, data.id, { includeStats: true });
+      invalidateByEntityType(invalidate, data.entity_type, data.id, { includeStats: true });
     });
 
     // Entity updated - smart invalidation based on entity type
     const unsubUpdate = wsClient.on('entity_updated', data => {
-      const entityType = data.entity_type || data.type;
       // Also invalidate related entities explorer
       invalidate(queryKeys.explore.related(data.id));
-      invalidateByEntityType(invalidate, entityType, data.id);
+      invalidateByEntityType(invalidate, data.entity_type, data.id);
     });
 
     // Entity deleted - remove from cache + smart invalidation
     const unsubDelete = wsClient.on('entity_deleted', data => {
-      const entityType = data.entity_type || data.type;
       // Remove from cache before invalidation
       queryClient.removeQueries({ queryKey: queryKeys.entities.detail(data.id) });
       queryClient.removeQueries({ queryKey: queryKeys.tasks.detail(data.id) });
       queryClient.removeQueries({ queryKey: queryKeys.projects.detail(data.id) });
       queryClient.removeQueries({ queryKey: queryKeys.sources.detail(data.id) });
-      invalidateByEntityType(invalidate, entityType, data.id, {
+      invalidateByEntityType(invalidate, data.entity_type, data.id, {
         includeStats: true,
         deleted: true,
       });
@@ -126,7 +122,6 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       const merged: CrawlProgressData = {
         ...existing,
         source_id,
-        source_name: data.source_name ?? existing?.source_name,
         pages_crawled: data.pages_crawled ?? existing?.pages_crawled ?? 0,
         max_pages: data.max_pages ?? existing?.max_pages ?? 0,
         current_url: data.current_url ?? existing?.current_url ?? '',

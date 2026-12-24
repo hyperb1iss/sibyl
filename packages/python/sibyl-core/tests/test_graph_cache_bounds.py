@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import graph_community_clusters as clusters
 from sibyl_core.services import graph_community_hierarchy as hierarchy
 from sibyl_core.services import graph_community_managers as managers
 from sibyl_core.services import graph_community_snapshot as snapshots
@@ -51,7 +50,6 @@ def test_cache_sweeps_expired_entries_on_write_and_refuses_them_on_read(monkeypa
         (snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE, snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE_SIZE),
         (hierarchy.HIERARCHICAL_CACHE, hierarchy.HIERARCHICAL_CACHE_SIZE),
         (hierarchy.GRAPH_LOD_CACHE, hierarchy.GRAPH_LOD_CACHE_SIZE),
-        (clusters.CLUSTER_CACHE, clusters.CLUSTER_CACHE_SIZE),
     ],
 )
 def test_module_caches_are_bounded(cache, size) -> None:

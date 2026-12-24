@@ -1,5 +1,6 @@
 """MCP write authorization resolves roles independently of readable evidence."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -67,8 +68,8 @@ async def test_manage_analysis_remains_available_to_project_readers(
     monkeypatch.setattr(context, "get_writable_projects", writes)
     monkeypatch.setattr(
         management,
-        "_mcp_entity_write_target",
-        AsyncMock(return_value=("project-a", {"project_id": "project-a"})),
+        "_readable_target",
+        AsyncMock(return_value=SimpleNamespace(metadata={"project_id": "project-a"})),
     )
     monkeypatch.setattr("sibyl_core.tools.manage.manage", manage)
     result = await management._manage_mcp_action(

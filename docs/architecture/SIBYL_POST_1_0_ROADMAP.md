@@ -72,7 +72,7 @@ management work.
   FalkorDB / PostgreSQL removal), W14 (Epic → task-tree), OIDC, Argon2id, Helm, and Ansible all
   shipped.
 - **Forgetting/decay is partial, uneven — and blind.** The hybrid search path applies temporal decay
-  by default (`apply_temporal=True`, 365-day half-life); the context/recall path does not
+  by default (`apply_temporal=True`, 365-day decay); the context/recall path does not
   (`temporal_target=None`). `jobs/consolidation.py::priority_decay` archives low-importance/stale
   entities reversibly. It is not yet uniform, tuned, or benchmarked. Worse (verified 2026-07-03):
   `priority_decay` reads `last_recalled_at` / `last_accessed_at` / `last_used_at`, but **nothing in

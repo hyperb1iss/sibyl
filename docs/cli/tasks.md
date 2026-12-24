@@ -40,7 +40,7 @@ fewer tasks than exist. The last line says when there is another page.
 
 | Command                                      | Status     | What it records                                              |
 | -------------------------------------------- | ---------- | ------------------------------------------------------------ |
-| `sibyl task start <id>`                      | `doing`    | A suggested branch name. No branch is created                |
+| `sibyl task start <id>`                      | `doing`    | You as an assignee, and a branch name. No branch is created  |
 | `sibyl task block <id> --reason "<why>"`     | `blocked`  | The reason                                                   |
 | `sibyl task unblock <id>`                    | `doing`    |                                                              |
 | `sibyl task review <id> --pr <url>`          | `review`   | The pull request and `--commits`                             |
@@ -56,8 +56,7 @@ When someone was [handed the task](#hand-over), each of these commands except `u
 to them.
 
 **Two people, one task.** Every change raises the task's revision. Pass `--expected-revision <n>`,
-and the change is refused if somebody else got there first. With `task update` the check runs after
-the command returns, so read the task again to be sure.
+and the change is refused if somebody else got there first.
 
 **Many at once.** `sibyl task archive --stdin --yes` archives every ID it reads:
 

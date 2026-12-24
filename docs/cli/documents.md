@@ -33,7 +33,8 @@ a gap means.
   `release_notes`, `audit_packet`, `handbook` or `custom`.
 - **`--section "Title::Prompt::source-id,source-id"`** sets your own sections. Separate them with
   `|`. A source named here is either used or listed as a gap.
-- **`--from`** names memories or tasks to start from, though a section can still leave one out.
+- **`--from`** lets the search use a document you saved before, which it otherwise skips. It takes
+  the ID that `--save` prints.
 - **`--save`** also stores the result, private unless you add `--scope`. `--scope project` needs a
   linked project or `--project`.
 - **`--strict`** exits with code 1 when there is a gap.

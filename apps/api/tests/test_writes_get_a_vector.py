@@ -60,9 +60,12 @@ async def test_a_task_made_over_http_gets_a_vector(bound) -> None:
     runtime = await bound.bind(bound.org, embedding_provider=bound.manager._embedding_provider)
     request = tasks.CreateTaskRequest(title="Ship it", project_id="project")
 
-    task_id, _ = await tasks._create_task_under_epic(runtime, request, SimpleNamespace(id=uuid4()))
+    person = SimpleNamespace(id=uuid4())
+    await tasks._create_task_under_epic(
+        runtime, request, person, SimpleNamespace(), task_id="task", interrupted=False
+    )
 
-    assert (await bound.manager.get(task_id)).embedding
+    assert (await bound.manager.get("task")).embedding
 
 
 @pytest.mark.parametrize("kind", [EntityType.EPISODE, EntityType.PROCEDURE])

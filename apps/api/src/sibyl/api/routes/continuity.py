@@ -11,6 +11,7 @@ from pydantic import AfterValidator, AnyHttpUrl, BaseModel, ConfigDict, StringCo
 
 from sibyl.api.net_events import NetWakeups
 from sibyl.api.routes import entity_contracts as contracts
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import resolve_graph_project_id, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -22,7 +23,7 @@ router = APIRouter(
     tags=["continuity"],
     dependencies=[Depends(require_org_role(*contracts.READ_ROLES))],
 )
-_WRITE = [Depends(require_org_role(*contracts.WRITE_ROLES))]
+_WRITE = [Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)]
 _changes = NetWakeups()
 Principal = Annotated[AuthContext, Depends(get_auth_context)]
 Organization = Annotated[AuthOrganization, Depends(get_current_organization)]

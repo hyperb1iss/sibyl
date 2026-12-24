@@ -18,11 +18,12 @@ Task and epic workflow actions are soft-deprecated in favor of the RESTful
 analysis actions have no REST equivalent and are not deprecated.
 """
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, cast, get_args
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import structlog
 
@@ -32,7 +33,13 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
-from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.errors import (
+    EntityNotFoundError,
+    InvalidTransitionError,
+    RevisionConflictError,
+    ValidationError,
+    WriteRefusedError,
+)
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
@@ -350,6 +357,10 @@ async def _record_task_completion_citations(
         principal_id=principal_id or (policy_context.actor_user_id if policy_context else None),
         project_id=task_project_id or policy_project_id,
         source_surface="manage_complete_task",
+        accessible_projects=policy_context.accessible_projects if policy_context else None,
+        accessible_teams=policy_context.accessible_teams if policy_context else None,
+        accessible_delegations=policy_context.accessible_delegations if policy_context else None,
+        allowed_memory_scope_keys=None,
         request_metadata={
             "action": "complete_task",
             "actual_hours": actual_hours,
@@ -563,13 +574,27 @@ async def manage(
             accessible_delegations=accessible_delegations,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
+    except (
+        EntityNotFoundError,
+        InvalidTransitionError,
+        RevisionConflictError,
+        ValidationError,
+        WriteRefusedError,
+    ) as e:
+        return ManageResponse(
+            success=False,
+            action=valid_action,
+            entity_id=entity_id,
+            message=f"Action failed: {e}",
+        )
     except Exception as e:
         log.exception("manage_failed", action=valid_action, error=str(e))
         return ManageResponse(
             success=False,
             action=valid_action,
             entity_id=entity_id,
-            message=f"Action failed: {e}",
+            message="The action did not finish. It may already have changed something, so look "
+            "before you repeat it.",
         )
 
     if deprecation is not None:
@@ -668,7 +693,6 @@ async def _handle_task_action(
     relationship_manager = runtime.relationship_manager
 
     # Use workflow engine for state-validated transitions
-    from sibyl_core.errors import InvalidTransitionError
     from sibyl_core.tasks.workflow import TaskWorkflowEngine
 
     workflow = TaskWorkflowEngine(entity_manager, relationship_manager, client, organization_id)
@@ -702,8 +726,7 @@ async def _handle_task_action(
     try:
         if action == "start_task":
             assert entity_id is not None  # validated above
-            assignee = data.get("assignee", "system")
-            task = await workflow.start_task(entity_id, assignee, **revision_kwargs)
+            task = await workflow.start_task(entity_id, data.get("assignee"), **revision_kwargs)
             return ManageResponse(
                 success=True,
                 action=action,
@@ -914,7 +937,9 @@ async def _update_task(
         entity_manager: task entity manager
         entity_id: Task ID to update
         data: Dict containing fields to update plus optional control flags:
-            - sync: If False, queue update via arq worker (default: True)
+            - sync: If False, queue update via arq worker (default: True). An
+              update that names expected_revision always runs here, so its
+              caller hears about a conflict
             - All other fields are update values
         organization_id: Organization ID (required for async mode)
     """
@@ -986,7 +1011,7 @@ async def _update_task(
         updates["modified_by"] = principal_id
 
     # Async mode: queue via arq worker
-    if not sync:
+    if not sync and expected_revision is None:
         if not organization_id:
             return ManageResponse(
                 success=False,
@@ -995,12 +1020,7 @@ async def _update_task(
                 message="organization_id required for async update",
             )
 
-        job_id = await get_queue_port().enqueue_update_task(
-            entity_id,
-            updates,
-            organization_id,
-            expected_revision=expected_revision,
-        )
+        job_id = await get_queue_port().enqueue_update_task(entity_id, updates, organization_id)
         return ManageResponse(
             success=True,
             action="update_task",
@@ -1084,6 +1104,15 @@ async def _update_task(
     )
 
 
+def _note_id(task_id: str, data: Mapping[str, Any]) -> str:
+    """A new note's ID; the same one each time a keyed request is sent again."""
+    key = data.get("idempotency_key")
+    if not key:
+        return f"note_{uuid4()}"
+    request = [data.get("user_id"), task_id, key, data.get("content")]
+    return f"note_{uuid5(NAMESPACE_OID, json.dumps(request, default=str))}"
+
+
 async def _add_note(
     entity_manager: Any,
     relationship_manager: Any,
@@ -1130,7 +1159,7 @@ async def _add_note(
                 entity_id=task_id,
                 message=f"Task not found: {task_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action="add_note",
@@ -1148,8 +1177,7 @@ async def _add_note(
     author_name = data.get("author_name", "")
 
     # Create note entity
-    note_id = f"note_{uuid4()}"
-    created_at = datetime.now(UTC)
+    note_id = _note_id(task_id, data)
 
     # A note carries free-text body and no memory scope, so without the
     # project its parent task is addressed by it would have neither audience
@@ -1165,12 +1193,12 @@ async def _add_note(
         content=content,
         author_type=author_type,
         author_name=author_name,
-        created_at=created_at,
+        created_at=datetime.now(UTC),
         metadata=note_metadata,
     )
 
-    # Create in graph
-    await entity_manager.create_direct(note)
+    # A retry keeps the note its first run saved, and writes only the edge again.
+    stored, _created = await entity_manager.create_direct_if_absent(note, generate_embedding=True)
 
     # Create BELONGS_TO relationship with task
     belongs_to = Relationship(
@@ -1198,12 +1226,12 @@ async def _add_note(
             "task_id": task_id,
             "author_type": author_type.value,
             "author_name": author_name,
-            "created_at": created_at.isoformat(),
-            "revision": note.revision,
+            "created_at": stored.created_at.isoformat(),
+            "revision": stored.revision,
             "mutation_receipt": _manage_mutation_receipt(
                 data,
                 applied=True,
-                revision=note.revision,
+                revision=stored.revision,
                 affected_records=[f"entity:{note_id}"],
             ),
         },
@@ -1260,7 +1288,7 @@ async def _handle_epic_action(
                 entity_id=entity_id,
                 message=f"Entity is not an epic: {entity_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action=action,
@@ -1830,11 +1858,11 @@ async def _task_to_search_with(entity_manager: Any, task_manager: Any, task_id: 
     """
     try:
         entity = await entity_manager.get(task_id)
-        if not graph_metadata_recallable(entity.metadata):
-            return None
-        return task_manager._entity_to_task(entity)
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return None
+    if not graph_metadata_recallable(entity.metadata):
+        return None
+    return task_manager._entity_to_task(entity)
 
 
 async def _estimate_effort(

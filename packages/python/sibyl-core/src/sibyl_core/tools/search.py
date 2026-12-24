@@ -17,6 +17,7 @@ from sibyl_core.auth.memory_policy import (
     private_scope_granted_for,
 )
 from sibyl_core.embeddings.providers import configured_embedding_provider
+from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.lifecycle import current_graph_memory_recallable
 from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure
 from sibyl_core.models.entities import EntityType
@@ -294,7 +295,9 @@ def parse_since(value: str | None, *, now: datetime | None = None) -> datetime |
             pass
     elif parsed := _normalize_temporal_datetime(text):
         return parsed
-    raise ValueError(f"since must be a date such as 2026-03-15, or an age such as 7d, not {text!r}")
+    raise ValidationError(
+        f"since must be a date such as 2026-03-15, or an age such as 7d, not {text!r}"
+    )
 
 
 def _matches_as_of(entity: Any, as_of: datetime | None) -> bool:

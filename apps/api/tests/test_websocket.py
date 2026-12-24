@@ -13,7 +13,6 @@ from sibyl.api.websocket import (
     Connection,
     ConnectionManager,
     _extract_org_from_token,
-    entity_change_payload,
 )
 from sibyl.auth.jwt import create_access_token
 from sibyl.config import Settings
@@ -42,74 +41,6 @@ class TestConnection:
         ws = MagicMock()
         conn = Connection(websocket=ws)
         assert conn.org_id is None
-
-
-class TestEntityBroadcastPayload:
-    """A broadcast fans out to an organization, not to a reader.
-
-    A connection authenticates as an org and carries no principal, so there
-    is no identity here to run the scope rule against. The channel therefore
-    carries no memory: clients learn a row changed and refetch it through the
-    REST endpoint, which authorizes them individually.
-    """
-
-    def test_entity_change_payload_carries_identifiers_only(self) -> None:
-        payload = entity_change_payload("decision_private", "episode")
-
-        assert payload == {"id": "decision_private", "entity_type": "episode"}
-        for content_field in ("content", "description", "name", "metadata"):
-            assert content_field not in payload
-
-    def test_entity_change_payload_drops_prose_but_keeps_workflow_signals(self) -> None:
-        """Task and epic events pass a field bag straight through.
-
-        Those rows are reachable only by project members at REST but their
-        events fan out to the whole org, so the title and body have to be
-        dropped here rather than at each call site.
-        """
-        payload = entity_change_payload(
-            "task-1",
-            "task",
-            action="update_task",
-            status="doing",
-            name="Acquisition target is Initech",
-            title="Acquisition target is Initech",
-            description="board voted 5-2, do not disclose",
-            summary="do not disclose",
-            content="do not disclose",
-            metadata={"memory_scope": "private"},
-        )
-
-        assert payload == {
-            "id": "task-1",
-            "entity_type": "task",
-            "action": "update_task",
-            "status": "doing",
-        }
-        assert "do not disclose" not in str(payload)
-        assert "Acquisition" not in str(payload)
-
-    @pytest.mark.asyncio
-    async def test_broadcast_reaches_every_connection_in_the_org(self) -> None:
-        """Which is exactly why the payload may not carry memory."""
-        manager = ConnectionManager()
-        sockets = [MagicMock(), MagicMock()]
-        for socket in sockets:
-            socket.accept = AsyncMock()
-            socket.send_json = AsyncMock()
-            await manager.connect(socket, org_id="org-1")
-
-        await manager.broadcast(
-            "entity_created",
-            entity_change_payload("decision_private", "episode"),
-            org_id="org-1",
-        )
-        await manager.flush()
-
-        for socket in sockets:
-            sent = socket.send_json.await_args.args[0]
-            assert sent["data"] == {"id": "decision_private", "entity_type": "episode"}
-            assert "do not disclose" not in str(sent)
 
 
 class TestConnectionManagerOrgScoping:
@@ -152,8 +83,11 @@ class TestConnectionManagerOrgScoping:
         assert not ws2.send_json.called
 
     @pytest.mark.asyncio
-    async def test_broadcast_without_org_reaches_all(self, manager: ConnectionManager) -> None:
-        """Broadcast without org_id should reach all connections."""
+    async def test_an_event_that_names_no_organization_reaches_nobody(
+        self, manager: ConnectionManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Another pod can still put one on the bus while a release rolls out."""
+        monkeypatch.setattr(websocket_module, "_manager", manager)
         ws1 = MagicMock()
         ws1.send_json = AsyncMock()
         ws2 = MagicMock()
@@ -164,12 +98,11 @@ class TestConnectionManagerOrgScoping:
             Connection(websocket=ws2, org_id="org_b"),
         ]
 
-        # Broadcast to all (system event)
-        await manager.broadcast("health_update", {"status": "ok"}, org_id=None)
+        await websocket_module.local_broadcast("crawl_progress", {"current_url": "x"}, None)
         await manager.flush()
 
-        assert ws1.send_json.called
-        assert ws2.send_json.called
+        assert not ws1.send_json.called
+        assert not ws2.send_json.called
 
     @pytest.mark.asyncio
     async def test_broadcast_starts_all_recipient_sends_concurrently(

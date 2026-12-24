@@ -99,7 +99,7 @@ class TestCrawlSourceRoutes:
         )
         broadcast.assert_awaited_once_with(
             WSEvent.ENTITY_CREATED,
-            {"type": "crawl_source", "id": str(source.id)},
+            {"entity_type": "crawl_source", "id": str(source.id)},
             org_id=str(org.id),
         )
         assert response.model_dump() == {

@@ -534,6 +534,9 @@ async def test_correction_mcp_entry_rejects_readable_project_without_write_role(
     root = correction_disclosure_rows
     ctx = McpContext(org_id=root.organization_id, user_id="owner", scopes=["mcp"])
     monkeypatch.setattr(management, "get_raw_memory", AsyncMock(return_value=root))
+    monkeypatch.setattr(
+        management.mcp_context, "get_accessible_projects", AsyncMock(return_value={"project-a"})
+    )
     role = AsyncMock(side_effect=ValueError("project_write_not_allowed"))
     monkeypatch.setattr(management, "_require_correction_project_write", role)
     with pytest.raises(ValueError, match="project_write_not_allowed"):

@@ -101,35 +101,6 @@ async def test_get_preferences_uses_auth_context_user() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_preferences_merges_and_uses_runtime_patch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    auth = _auth()
-    auth.organization = SimpleNamespace(id=uuid4())
-    auth.user.preferences = {"theme": "light"}
-    patch_user = AsyncMock(
-        return_value=SimpleNamespace(
-            id=auth.user.id,
-            preferences={"theme": "light", "compact": True},
-        )
-    )
-    monkeypatch.setattr(user_routes, "patch_auth_user", patch_user)
-
-    response = await user_routes.update_preferences(
-        data=user_routes.PreferencesUpdateRequest(preferences={"compact": True}),
-        auth=auth,
-    )
-
-    patch_user.assert_awaited_once_with(
-        user_id=auth.user.id,
-        updates={"preferences": {"theme": "light", "compact": True}},
-        organization_id=auth.organization.id,
-        request=None,
-    )
-    assert response.preferences == {"theme": "light", "compact": True}
-
-
-@pytest.mark.asyncio
 async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.MonkeyPatch) -> None:
     auth = _auth()
     auth.organization = SimpleNamespace(id=uuid4())

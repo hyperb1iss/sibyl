@@ -79,9 +79,10 @@ def entity_matches_list_filters(
     if parent_task_id and metadata_scalar(entity, "parent_task_id") != parent_task_id:
         return False
     entity_status = metadata_scalar(entity, "status")
-    if status_values and str(entity_status or "").lower() not in status_values:
-        return False
-    if not include_archived and str(entity_status or "").lower() == "archived":
+    if status_values:
+        if str(entity_status or "").lower() not in status_values:
+            return False
+    elif not include_archived and str(entity_status or "").lower() == "archived":
         return False
     if (
         priority_values

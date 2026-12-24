@@ -24,7 +24,7 @@ import structlog
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from sibyl import config as config_module
-from sibyl.api.event_types import WSEvent
+from sibyl.api.event_types import WSEvent, client_payload
 from sibyl.auth.websocket import resolve_active_websocket_claims
 from sibyl.persistence.read_memo import invalidate_org_read_memos
 from sibyl_core.observability import telemetry_registry
@@ -194,16 +194,19 @@ class ConnectionManager:
             connections = list(self.active_connections)
         await asyncio.gather(*(conn.outbox.join() for conn in connections))
 
-    async def broadcast(self, event: str, data: dict[str, Any], org_id: str | None = None) -> None:
+    async def broadcast(self, event: str, data: dict[str, Any], org_id: str) -> None:
         """Queue an event for the clients in the same organization and return.
+
+        Every event passes here on its way to a browser, whether a route, a job
+        or another pod announced it, so here is where its data is cut down to
+        the fields the event may carry.
 
         Args:
             event: Event type name.
             data: Event payload.
-            org_id: If provided, only broadcast to clients in this org.
-                   If None, broadcast to all clients (system events).
+            org_id: The organization whose clients receive the event.
         """
-        if org_id and event in READ_MEMO_INVALIDATING_EVENTS:
+        if event in READ_MEMO_INVALIDATING_EVENTS:
             invalidate_org_read_memos(org_id)
 
         if not self.active_connections:
@@ -211,22 +214,17 @@ class ConnectionManager:
 
         message = {
             "event": event,
-            "data": data,
+            "data": client_payload(event, data),
             "timestamp": datetime.now(UTC).isoformat(),
         }
 
         # Filter connections by org
         async with self._lock:
-            if org_id:
-                connections = [
-                    c
-                    for c in self.active_connections
-                    if c.org_id == org_id and _connection_accepts_event(c, event)
-                ]
-            else:
-                connections = [
-                    c for c in self.active_connections if _connection_accepts_event(c, event)
-                ]
+            connections = [
+                c
+                for c in self.active_connections
+                if c.org_id == org_id and _connection_accepts_event(c, event)
+            ]
 
         # A full outbox means the client has stopped reading; it is dropped
         # rather than allowed to pile up messages or stall anyone else.
@@ -374,8 +372,8 @@ def get_manager() -> ConnectionManager:
     return _manager
 
 
-async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | None = None) -> None:
-    """Broadcast an event to connected WebSocket clients.
+async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str) -> None:
+    """Broadcast an event to an organization's connected WebSocket clients.
 
     This is the main interface for other modules to send realtime updates.
 
@@ -383,10 +381,13 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
     and each pod forwards them to local connections. Otherwise, broadcasts directly
     to local connections only.
 
+    The change it announces is already saved, so a failure to announce it is
+    logged and never raised.
+
     Args:
         event: Event type name.
         data: Event payload.
-        org_id: Organization to broadcast to. If None, broadcasts to all clients.
+        org_id: The organization whose clients receive the event.
 
     Events:
         - entity_created: New entity added
@@ -395,45 +396,19 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
         - search_complete: Search finished (for async searches)
         - ingest_progress: Ingestion progress update
         - ingest_complete: Ingestion finished
-        - health_update: Server health changed (system-wide, no org filter)
     """
-    if _pubsub_enabled:
-        # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
-        from sibyl.api.pubsub import publish_event
+    try:
+        if _pubsub_enabled:
+            # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
+            from sibyl.api.pubsub import publish_event
 
-        await publish_event(event, data, org_id=org_id)
-    else:
-        # Single-pod mode: broadcast directly to local connections
-        manager = get_manager()
-        await manager.broadcast(event, data, org_id=org_id)
-
-
-# An entity's own prose. A broadcast reaches connections that may not be
-# authorized for the row, so none of these may ride along with the notification.
-ENTITY_CONTENT_FIELDS = frozenset(
-    {"name", "title", "description", "content", "summary", "metadata"}
-)
-
-
-def entity_change_payload(entity_id: str, entity_type: str, **fields: Any) -> dict[str, Any]:
-    """Reduce an entity change to what a broadcast may carry.
-
-    A broadcast fans out to every connection in the organization, and a
-    connection is authenticated as an org, not as a reader, so there is no
-    identity here to run the scope rule against. Rather than reimplement
-    authorization for the fan-out, the channel stops carrying memory: clients
-    receive that a row changed and refetch it through the REST endpoint, which
-    authorizes them individually.
-
-    Workflow signals a caller passes through (action, status, revision) are
-    kept — they are not the entity's prose — while its own text is dropped
-    here rather than at each call site.
-    """
-    payload: dict[str, Any] = {"id": entity_id, "entity_type": entity_type}
-    payload.update(
-        {key: value for key, value in fields.items() if key not in ENTITY_CONTENT_FIELDS}
-    )
-    return payload
+            await publish_event(event, data, org_id=org_id)
+        else:
+            # Single-pod mode: broadcast directly to local connections
+            manager = get_manager()
+            await manager.broadcast(event, data, org_id=org_id)
+    except Exception as exc:
+        log.warning("broadcast_failed", ws_event=event, error=str(exc))
 
 
 async def local_broadcast(event: str, data: dict[str, Any], org_id: str | None) -> None:
@@ -445,8 +420,11 @@ async def local_broadcast(event: str, data: dict[str, Any], org_id: str | None) 
     Args:
         event: Event type name.
         data: Event payload.
-        org_id: Organization to broadcast to.
+        org_id: The organization whose clients receive the event.
     """
+    if org_id is None:
+        log.warning("event_without_organization_dropped", ws_event=event)
+        return
     manager = get_manager()
     await manager.broadcast(event, data, org_id=org_id)
 

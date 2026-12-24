@@ -98,3 +98,13 @@ def test_level_defaults_from_the_environment(monkeypatch, capsys) -> None:
     output = capsys.readouterr().err
     assert "quiet" not in output
     assert "loud" in output
+
+
+def test_an_exception_passed_as_exc_info_is_printed(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    configure_logging(service_name="api", level="INFO")
+
+    get_logger().error("job_failed", exc_info=ValueError("disk is full"))
+
+    captured = capsys.readouterr()
+    assert "ValueError: disk is full" in captured.out + captured.err

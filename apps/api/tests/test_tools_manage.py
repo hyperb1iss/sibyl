@@ -1080,6 +1080,31 @@ class TestUpdateTaskCompletion:
         assert updates == {"status": "done", "modified_by": "user-7"}
 
     @pytest.mark.asyncio
+    async def test_a_guarded_update_answers_a_conflict_instead_of_queueing(self) -> None:
+        from sibyl_core.errors import RevisionConflictError
+        from sibyl_core.tools.manage import _update_task
+
+        queue = MagicMock()
+        queue.enqueue_update_task = AsyncMock(return_value="job-1")
+        manager = self._manager({"status": "doing"})
+        manager.update = AsyncMock(side_effect=RevisionConflictError("task_1", 1, 4))
+        install_queue_port(queue)
+        try:
+            result = await _update_task(
+                manager,
+                "task_1",
+                {"priority": "high", "sync": False, "expected_revision": 1},
+                organization_id="org-1",
+                principal_id="user-7",
+            )
+        finally:
+            reset_runtime_ports()
+
+        assert result.success is False
+        assert result.data["actual_revision"] == 4
+        queue.enqueue_update_task.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_a_missing_task_still_answers_failed_to_update(self) -> None:
         from sibyl_core.tools.manage import _update_task
 

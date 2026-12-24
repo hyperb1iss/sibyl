@@ -1535,7 +1535,7 @@ def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> 
     mock_client = MagicMock()
     mock_client.synthesis_plan = AsyncMock(return_value={})
     mock_get_client.return_value = _FakeClientContext(mock_client)
-    sources = "decision_1,task_2,artifact_3,artifact:abc:0123456789ab,6f1d2c3b,pattern_4"
+    sources = "decision_1,task_2,artifact_3,artifact:abc:0123456789ab,raw_memory:6f1d,pattern_4"
 
     result = CliRunner().invoke(
         app, ["synthesis", "draft", "Goal", "--outline", "--all", "--from", sources]
@@ -1545,8 +1545,12 @@ def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> 
     request = mock_client.synthesis_plan.await_args.kwargs
     assert request["decision_ids"] == ["decision_1"]
     assert request["task_ids"] == ["task_2"]
-    assert request["artifact_ids"] == ["artifact_3", "artifact:abc:0123456789ab"]
-    assert request["entity_ids"] == ["6f1d2c3b", "pattern_4"]
+    assert request["artifact_ids"] == [
+        "artifact_3",
+        "artifact:abc:0123456789ab",
+        "raw_memory:6f1d",
+    ]
+    assert request["entity_ids"] == ["pattern_4"]
 
 
 @patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value="project_123")

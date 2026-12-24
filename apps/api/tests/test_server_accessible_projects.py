@@ -46,6 +46,7 @@ from sibyl_core.models.context import (
     ContextPack,
     ContextSection,
 )
+from sibyl_core.models.entities import EntityType
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
 from sibyl_core.services.surreal_content import MemoryScope
 from tests.harness.auth import stub_auth_context
@@ -876,13 +877,88 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_add_mcp_entity_creates_project_record_for_projects() -> None:
+@pytest.mark.parametrize(
+    ("epic", "refusal"),
+    [
+        (KeyError("epic-1"), "Epic not found: epic-1"),
+        (("task", "project-a"), "Entity epic-1 is not an epic"),
+        (("epic", "project-b"), "Epic epic-1 belongs to another project"),
+        (("epic", "project-hidden"), "Epic not found: epic-1"),
+        (("task", "project-hidden"), "Epic not found: epic-1"),
+        (("epic", "project-a"), None),
+    ],
+)
+async def test_add_mcp_entity_checks_the_epic_a_task_names(
+    monkeypatch, epic: KeyError | tuple[str, str], refusal: str | None
+) -> None:
+    monkeypatch.setattr(
+        mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
+    )
+    stored = (
+        AsyncMock(side_effect=epic)
+        if isinstance(epic, KeyError)
+        else AsyncMock(
+            return_value=SimpleNamespace(
+                id="epic-1", entity_type=EntityType(epic[0]), metadata={"project_id": epic[1]}
+            )
+        )
+    )
+    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=stored))
+    add = AsyncMock(return_value={"success": True, "id": "task_123"})
+    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+
+    async def add_task() -> dict[str, Any]:
+        return await _add_mcp_entity(
+            title="Retry the payment",
+            content="Retry once, then alert.",
+            entity_type="task",
+            category=None,
+            languages=None,
+            tags=None,
+            related_to=None,
+            metadata={"epic_id": "epic-1"},
+            project="project-a",
+            priority=None,
+            assignees=None,
+            due_date=None,
+            technologies=None,
+            depends_on=None,
+            repository_url=None,
+        )
+
+    with (
+        patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
+        patch(
+            "sibyl.mcp_tools.context.get_accessible_projects",
+            AsyncMock(return_value={"project-a", "project-b"}),
+        ),
+        patch(
+            "sibyl_core.services.graph.get_surreal_graph_runtime", AsyncMock(return_value=runtime)
+        ),
+        patch("sibyl_core.tools.core.add", add),
+    ):
+        if refusal is None:
+            assert (await add_task())["success"] is True
+        else:
+            with pytest.raises(ValueError, match=refusal):
+                await add_task()
+
+    assert add.await_count == (1 if refusal is None else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("accessible", [None, set(), {"project-a"}])
+async def test_add_mcp_entity_creates_project_record_for_projects(
+    accessible: set[str] | None,
+) -> None:
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     add = AsyncMock(return_value={"success": True, "id": "project_123"})
 
     with (
         patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
-        patch("sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=None)),
+        patch(
+            "sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=accessible)
+        ),
         patch("sibyl_core.tools.core.add", add),
         patch("sibyl.mcp_tools.memory.create_project_record", AsyncMock()) as create_project,
     ):
@@ -917,8 +993,18 @@ async def test_add_mcp_entity_creates_project_record_for_projects() -> None:
 
 
 @pytest.mark.asyncio
-async def test_add_mcp_entity_requires_project_for_restricted_credentials() -> None:
-    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+@pytest.mark.parametrize(
+    ("entity_type", "key_projects"), [("decision", None), ("project", ["project-a"])]
+)
+async def test_add_mcp_entity_requires_project_for_restricted_credentials(
+    entity_type: str, key_projects: list[str] | None
+) -> None:
+    ctx = McpContext(
+        org_id=str(uuid4()),
+        user_id=str(uuid4()),
+        scopes=["mcp"],
+        api_key_project_ids=key_projects,
+    )
     add = AsyncMock()
 
     with (
@@ -932,7 +1018,7 @@ async def test_add_mcp_entity_requires_project_for_restricted_credentials() -> N
         await _add_mcp_entity(
             title="Unscoped add",
             content="Restricted credentials should not create org-wide graph memory.",
-            entity_type="decision",
+            entity_type=entity_type,
             category=None,
             languages=None,
             tags=None,
@@ -1139,8 +1225,8 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     # Deprecation pointer is preserved for MCP clients.
     assert result["data"]["deprecation"]["use_instead"] == "POST /tasks/{id}/complete"
 
-    assert save_idempotency.await_count == 1
-    saved_record = save_idempotency.await_args.kwargs["record"]
+    noted, saved_record = [call.kwargs["record"] for call in save_idempotency.await_args_list]
+    assert noted.response_body["transition"]["revision"] == 2
     transition.reset_mock()
 
     with (
@@ -1304,6 +1390,10 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
         principal_id=ctx.user_id,
         project_id="project-a",
         source_surface="mcp_manage_complete_task",
+        accessible_projects={"project-a"},
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        allowed_memory_scope_keys=None,
         request_metadata={
             "action": "complete_task",
             "has_learnings": False,
@@ -1397,7 +1487,7 @@ async def test_manage_mcp_action_denies_inaccessible_task_project(monkeypatch) -
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(project_id="project-b", metadata={}))
+        get=AsyncMock(return_value=SimpleNamespace(metadata={"project_id": "project-b"}))
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
 
@@ -1411,7 +1501,7 @@ async def test_manage_mcp_action_denies_inaccessible_task_project(monkeypatch) -
             AsyncMock(return_value=runtime),
         ),
         patch("sibyl_core.tools.manage.manage", manage),
-        pytest.raises(ValueError, match="unverified_membership"),
+        pytest.raises(ValueError, match=r"^Entity not found: task-1$"),
     ):
         await _manage_mcp_action(
             action="complete_task",
@@ -1711,6 +1801,10 @@ async def test_reflect_mcp_memory_records_cited_memories() -> None:
         principal_id=ctx.user_id,
         project_id="project-a",
         source_surface="mcp_reflect",
+        accessible_projects={"project-a"},
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        allowed_memory_scope_keys=None,
         request_metadata={
             "active_task": True,
             "intent": "general",
@@ -2112,9 +2206,8 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
     project write. A contributor on a shared project could complete, block or
     archive another principal's private task by id.
     """
-    monkeypatch.setattr(
-        mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-shared"})
-    )
+    for grant in ("get_accessible_projects", "get_writable_projects"):
+        monkeypatch.setattr(mcp_context_module, grant, AsyncMock(return_value={"project-shared"}))
     bob = str(uuid4())
     ctx = McpContext(org_id=str(uuid4()), user_id=bob, scopes=["mcp"])
 
@@ -2146,9 +2239,8 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
                 entity_id="task_target",
             )
 
-    others_private = await _decide(_target("private", "alice"))
-    assert others_private.allowed is False
-    assert others_private.reason == "private_target_not_owned"
+    with pytest.raises(ValueError, match=r"^Entity not found: task_target$"):
+        await _decide(_target("private", "alice"))
 
     own_private = await _decide(_target("private", bob))
     assert own_private.allowed is True
@@ -2160,14 +2252,7 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
 
 @pytest.mark.asyncio
 async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypatch) -> None:
-    """Asserts the effect, not the decision.
-
-    The previous test called the resolver directly and checked what it
-    returned. The dispatcher computed that decision and then ignored it —
-    twenty-one references to policy_decision and not one read .allowed — so
-    the mutation ran anyway and the response merely carried a policy_reason
-    explaining why it should not have. A test that asserts a returned decision
-    cannot see that.
+    """Asserts the effect, not the refusal.
 
     This drives the dispatcher and asserts three effects: no workflow
     transition ran, no idempotency reservation was taken, and the owner is
@@ -2234,7 +2319,7 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
         return "executed"
 
     outcome = await _dispatch(_target("private", "alice"), bob, idempotency_key="key-1")
-    assert outcome == "private_target_not_owned"
+    assert outcome == "Entity not found: task_target"
     # The effect: nothing ran and nothing was reserved.
     assert transitions == []
     assert reservations == []

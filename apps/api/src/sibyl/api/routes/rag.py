@@ -31,6 +31,7 @@ from sibyl.api.schemas import (
     RAGSearchResponse,
     SourcePagesResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, require_org_role
 from sibyl.auth.errors import NoOrgContextError
@@ -577,7 +578,11 @@ def _estimate_token_count(content: str) -> int:
     return len(content) // 4
 
 
-@router.patch("/pages/{document_id}", response_model=FullPageResponse)
+@router.patch(
+    "/pages/{document_id}",
+    response_model=FullPageResponse,
+    dependencies=[Depends(readable_body)],
+)
 async def update_document(
     document_id: str,
     request: DocumentUpdateRequest,

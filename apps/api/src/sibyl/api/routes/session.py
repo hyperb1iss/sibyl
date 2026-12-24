@@ -183,7 +183,6 @@ async def get_session_bundle(
             types=["task"],
             entity_id=None,
             relationship_types=None,
-            depth=1,
             language=None,
             category=None,
             project=None,

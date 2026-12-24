@@ -89,7 +89,7 @@ async def list_audit_events(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[SurrealRecord], int]:
-    bounded_limit = max(1, min(limit, 200))
+    bounded_limit = max(1, limit)
     bounded_offset = max(0, offset)
     where_clause, params = _audit_where_clause(
         organization_id=organization_id,

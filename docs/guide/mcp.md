@@ -156,7 +156,7 @@ When something took effort to find out, save it with `remember`.
 | [`search`](../api/mcp-search.md)              | Finds memories and imported documents by meaning                    | Required, or `all_projects`      |
 | [`remember`](../api/mcp-remember.md)          | Saves one memory                                                    | Required                         |
 | [`reflect`](../api/mcp-reflect.md)            | Finds what is worth keeping in raw notes                            | Required to save, with `persist` |
-| [`add`](../api/mcp-add.md)                    | Creates a task, an epic or another kind of entry                    | Required                         |
+| [`add`](../api/mcp-add.md)                    | Creates a task, an epic or another kind of entry                    | Required, except to create one   |
 | [`manage`](../api/mcp-manage.md)              | Starts, blocks and completes tasks, corrects memories, crawls sites | Not needed; names an entry by ID |
 | [`explore`](../api/mcp-explore.md)            | Lists entries, or follows the links between them                    | Optional                         |
 | [`expand_neighbors`](../api/mcp-traverse.md)  | Fetches what is linked to entries you already have                  | Optional                         |
@@ -166,19 +166,17 @@ When something took effort to find out, save it with `remember`.
 | [`synthesis_verify`](../api/mcp-synthesis.md) | The same as the outline, with a check for missing sources           | Optional                         |
 | [`logs`](../api/mcp-logs.md)                  | Shows recent server logs, to server administrators only             | Not needed                       |
 
-A project is named by its ID, which `explore(mode="list", types=["project"])` lists. Create the
-first project with `sibyl project create` or in the web app, because `add` itself needs one. What an
-agent saves over MCP is private to you, unless the
-[project shares new memories](./sharing-memory.md).
+A project is named by its ID, which `explore(mode="list", types=["project"])` lists. To create one,
+ask the agent, or use `sibyl project create` or the web app. What an agent saves over MCP is private
+to you, unless the [project shares new memories](./sharing-memory.md).
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the size of the
 graph.
 
 ## If the client reports an error
 
-When a tool call fails, the agent usually sees only `Error executing tool`, and the server's log has
-the reason. The messages in quotation marks below appear there, unless they come from the connection
-itself.
+When a tool call is refused, the agent sees the reason after `Error executing tool`. If there is no
+reason, the server itself failed, and its log says why.
 
 | Message                                                          | What to do                                                                                         |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -268,13 +266,13 @@ session affinity. All instances need the same SurrealDB server, and Redis or Val
 
 ### Problems on the server side
 
-| Message                                                                 | Cause                                                                                                                                               |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The sign-in page answers 404                                            | The proxy does not send every [path above](#proxy) to the API                                                                                       |
-| "Organization context required. Authenticate with an org-scoped token." | The request had no credential: `SIBYL_MCP_AUTH_MODE` is `off`, or the server was started with `sibyld serve -t stdio`, which cannot serve the tools |
-| "Password sign-in is disabled on this server. Use single sign-on."      | The server accepts only single sign-on                                                                                                              |
-| "This server has no sign-in method for MCP clients."                    | Neither passwords nor single sign-on are set up. See [Authentication](../deployment/environment.md#authentication)                                  |
-| "Invalid or expired login request."                                     | The sign-in took longer than 10 minutes. Start it again from the client                                                                             |
-| "Bot accounts cannot authorize MCP clients."                            | Give the client the bot's key                                                                                                                       |
+| Message                                                                 | Cause                                                                                                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The sign-in page answers 404                                            | The proxy does not send every [path above](#proxy) to the API                                                      |
+| "Organization context required. Authenticate with an org-scoped token." | The request had no credential, because `SIBYL_MCP_AUTH_MODE` is `off`                                              |
+| "Password sign-in is disabled on this server. Use single sign-on."      | The server accepts only single sign-on                                                                             |
+| "This server has no sign-in method for MCP clients."                    | Neither passwords nor single sign-on are set up. See [Authentication](../deployment/environment.md#authentication) |
+| "Invalid or expired login request."                                     | The sign-in took longer than 10 minutes. Start it again from the client                                            |
+| "Bot accounts cannot authorize MCP clients."                            | Give the client the bot's key                                                                                      |
 
 For health checks and metrics, see [Monitoring](../deployment/monitoring.md).

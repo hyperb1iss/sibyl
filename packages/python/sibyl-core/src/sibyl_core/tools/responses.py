@@ -48,6 +48,7 @@ class EntitySummary:
     name: str
     description: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    revision: int | None = None
 
 
 @dataclass
@@ -166,6 +167,9 @@ class ConflictWarning:
     explanation: str | None = None
 
 
+AddFailure = Literal["refused", "name_taken", "unfinished"]
+
+
 @dataclass
 class AddResponse:
     """Response from add operation."""
@@ -179,6 +183,9 @@ class AddResponse:
     # Per-probe rank-or-absent, present only when the write carried probes.
     probe_rehearsal: dict[str, Any] | None = None
     revision: int | None = None
+    # Why there is no success. "unfinished" is the one a caller may send again:
+    # something broke, and the row may or may not be there.
+    failure: AddFailure | None = None
 
 
 @dataclass

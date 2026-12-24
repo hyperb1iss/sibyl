@@ -217,7 +217,7 @@ async def test_legacy_related_summary_preserves_private_parent_audience(legacy_s
         related_limit=10,
     )
     ids = {row.id for row in result.related or []}
-    assert ("legacy-projection" in ids) is (reader == "owner")
+    assert ids == ({"legacy-projection"} if reader == "owner" else set())
 
 
 async def test_private_owner_without_private_credential_grant_cannot_read_projection(legacy_store):
