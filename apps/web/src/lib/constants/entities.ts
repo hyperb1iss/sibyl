@@ -192,14 +192,6 @@ export function getEntityFill(type: string): string {
   return HUE_FILL[entityHue(type)];
 }
 
-/**
- * The kind's color as text, an icon or a thin mark, tuned per theme.
- * For a solid block with text on it use `getEntityFill`.
- */
-export function getEntityColorVar(type: string): string {
-  return `var(--sc-${entityHue(type)})`;
-}
-
 /** The page for one thing in the graph. A `source` here is a memory, not a crawled site. */
 export function entityHref(id: string, type: string): string {
   if (type === 'task') return `/tasks/${id}`;

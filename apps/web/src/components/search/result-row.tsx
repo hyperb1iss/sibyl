@@ -46,8 +46,14 @@ export function ResultRow({
       <HexIcon icon={icon} fill={fill} label={label} />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1">
         <div className="min-w-0 flex-[3_1_20rem]">
-          <h2 className="line-clamp-2 text-lg leading-snug font-semibold font-wide [overflow-wrap:anywhere]">
-            <Link href={href} className="after:absolute after:inset-0">
+          <h2
+            title={title}
+            className="text-lg leading-snug font-semibold font-wide [overflow-wrap:anywhere]"
+          >
+            <Link
+              href={href}
+              className="line-clamp-2 outline-offset-0 after:absolute after:inset-0"
+            >
               {title}
             </Link>
           </h2>

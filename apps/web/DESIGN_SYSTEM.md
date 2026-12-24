@@ -61,9 +61,8 @@ both themes. `sc-fg-subtle` is for marks and disabled controls.
 
 Take these from code instead of picking a hue by hand.
 
-- **Kinds of memory:** `getEntityFill(kind)` for a block, `getEntityColorVar(kind)` for a mark,
-  `getEntityLabel(kind)` for its name on screen (an `error_pattern` reads "gotcha"). They live in
-  `@/lib/constants/entities`.
+- **Kinds of memory:** `getEntityFill(kind)` for a block and `getEntityLabel(kind)` for its name on
+  screen (an `error_pattern` reads "gotcha"). They live in `@/lib/constants/entities`.
 - **Task status:** `TASK_STATUS_CONFIG` in `@/lib/constants/tasks`. Backlog slate, todo sky, doing
   cyan, blocked coral, review yellow, done violet.
 - **Priority** is weight, not a hue. "high" is bold; only critical gets a color, red.
@@ -137,7 +136,8 @@ Selected, it takes the fill of its kind, or magenta when it has none.
 ## Interaction
 
 - **Focus** is a 3px cyan outline set once in `globals.css`. Do not write focus classes. Rows that
-  touch the edge of their container add `-outline-offset-3` so it is not cut off.
+  touch the edge of their container add `-outline-offset-3` so it is not cut off. To clamp a name,
+  clamp the link and not the heading around it, which would cut the outline.
 - **Targets** are at least 44px tall on anything you tap.
 - **Motion** answers an action or marks one arrival. Hover changes color in 100ms and moves nothing.
   Lists do not fade or slide in. Everything stops under `prefers-reduced-motion`.

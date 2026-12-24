@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { countOf } from '@/components/home/home-format';
 import { usePeople, useProjectNames } from '@/components/memory/use-people';
 import { CodeResult } from '@/components/search/code-result';
@@ -51,6 +52,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
   const mode = parseSearchMode(params.get('mode'));
   const filtersOn = countFilters(params, MODE_FILTERS[mode]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLUListElement>(null);
   const filtersId = useId();
 
   const [draft, setDraft] = useState(query);
@@ -164,6 +166,11 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
     (!inProjects || found.data?.filters.document_scope === 'organization') && everyonesDocs,
   ].filter(Boolean);
 
+  // The button goes away with the click, so focus moves to what took its place.
+  const showRest = () => {
+    flushSync(() => setUnfolded(asking));
+    resultsRef.current?.children[RESULTS_FIRST]?.querySelector('a')?.focus();
+  };
   const clearSearch = () => {
     setDraft('');
     updateAddress({ q: '' });
@@ -334,7 +341,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
               </ul>
             </section>
           ) : (
-            <ul className="flex flex-col gap-1">
+            <ul ref={resultsRef} className="flex flex-col gap-1">
               {inProjects
                 ? found.data?.results.slice(0, shown).map(result => (
                     <li key={result.id}>
@@ -360,7 +367,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
                 <li>
                   <button
                     type="button"
-                    onClick={() => setUnfolded(asking)}
+                    onClick={showRest}
                     className="min-h-14 w-full bg-sc-bg-elevated px-4.5 text-left text-lg font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
                   >
                     show {more} more

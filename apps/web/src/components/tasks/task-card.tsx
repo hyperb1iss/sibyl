@@ -36,9 +36,13 @@ export const TaskCard = memo(function TaskCard({
         draggable ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
-      <h4 className="line-clamp-2 leading-tight font-semibold break-words" title={task.name}>
+      <h4 className="leading-tight font-semibold break-words" title={task.name}>
         {/* The whole card is the link; the project filter sits above it. */}
-        <Link href={`/tasks/${task.id}`} draggable={false} className="after:absolute after:inset-0">
+        <Link
+          href={`/tasks/${task.id}`}
+          draggable={false}
+          className="line-clamp-2 after:absolute after:inset-0"
+        >
           {task.name}
         </Link>
       </h4>
