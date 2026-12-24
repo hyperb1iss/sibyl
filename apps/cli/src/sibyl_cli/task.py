@@ -325,9 +325,7 @@ ContentFileOption = Annotated[
 
 def _read_description(description: str | None, content_file: str | None) -> str | None:
     try:
-        return resolve_content_input(
-            description, content_file=content_file, read_stdin_when_missing=False
-        )
+        return resolve_content_input(description, content_file=content_file, required=False)
     except ValueError as exc:
         error(escape(str(exc)))
         raise typer.Exit(1) from exc
@@ -699,7 +697,12 @@ def complete_task(
     hours: Annotated[float | None, typer.Option("--hours", help="Hours spent")] = None,
     learnings: Annotated[
         str | None,
-        typer.Option("--learnings", "-l", "--note", help="What you learned; saved as a memory"),
+        typer.Option(
+            "--learnings",
+            "-l",
+            "--note",
+            help="What you learned, or '-' to read stdin; saved as a memory",
+        ),
     ] = None,
     learnings_file: Annotated[
         str | None,
@@ -727,6 +730,7 @@ def complete_task(
             resolved_learnings = resolve_content_input(
                 learnings,
                 content_file=learnings_file,
+                required=False,
             )
             resolved_learnings = (resolved_learnings or "").strip() or None
             resolved_id = await _resolve_task_id(client, task_id)
@@ -1308,6 +1312,7 @@ def add_note(
                 resolve_content_input(
                     content,
                     content_file=content_file,
+                    required=True,
                 )
                 or ""
             ).strip()

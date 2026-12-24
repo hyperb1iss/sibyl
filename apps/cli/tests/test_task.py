@@ -1,9 +1,13 @@
 """Tests for task CLI commands."""
 
 import json
+import os
+import sys
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from sibyl_cli import task
@@ -175,6 +179,58 @@ def test_task_complete_reads_learnings_file(
         None,
         "File-based lesson",
     )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["complete", "task_123456789abc"],
+        ["create", "--title", "A task", "--project", "project_1"],
+        ["update", "task_123456789abc", "--priority", "high"],
+    ],
+)
+def test_an_optional_text_left_out_never_waits_on_an_open_stdin(
+    args: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agents and background shells run commands on a pipe nobody ever closes."""
+    client = MagicMock()
+    for method in ("complete_task", "create_task", "update_task"):
+        setattr(client, method, AsyncMock(return_value={"success": True, "id": "task_1"}))
+    monkeypatch.setattr(task, "get_client", lambda: client)
+    read_end, write_end = os.pipe()
+    finished: list[int] = []
+
+    def run() -> None:
+        try:
+            task.app(args)
+        except SystemExit as stopped:
+            finished.append(stopped.code)
+
+    with os.fdopen(read_end, encoding="utf-8") as open_stdin:
+        monkeypatch.setattr(sys, "stdin", open_stdin)
+        command = threading.Thread(target=run, daemon=True)
+        command.start()
+        command.join(10)
+        still_waiting = command.is_alive()
+        os.close(write_end)
+        command.join(10)
+
+    assert not still_waiting, "the command waited for a stdin that never ends"
+    assert finished == [0]
+
+
+@patch("sibyl_cli.task.get_client")
+def test_task_complete_reads_learnings_from_stdin_when_asked(mock_get_client: MagicMock) -> None:
+    mock_client = MagicMock()
+    mock_client.complete_task = AsyncMock(return_value={"success": True})
+    mock_get_client.return_value = mock_client
+
+    result = CliRunner().invoke(
+        task.app, ["complete", "task_123456789abc", "--learnings", "-"], input="Piped lesson\n"
+    )
+
+    assert result.exit_code == 0
+    mock_client.complete_task.assert_awaited_once_with("task_123456789abc", None, "Piped lesson")
 
 
 @patch("sibyl_cli.task.get_client")
