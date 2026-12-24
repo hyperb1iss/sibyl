@@ -505,11 +505,7 @@ class Settings(BaseSettings):
     # Rate limiting configuration
     rate_limit_enabled: bool = Field(
         default=True,
-        description="Enable rate limiting on API endpoints",
-    )
-    rate_limit_default: str = Field(
-        default="100/minute",
-        description="Default rate limit for API endpoints (e.g., '100/minute', '1000/hour')",
+        description="Limit how often one client can call the sign-in and password endpoints",
     )
     rate_limit_storage: str = Field(
         default="memory://",

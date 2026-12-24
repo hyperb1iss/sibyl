@@ -35,8 +35,8 @@ async def test_request_password_reset_uses_runtime_helper(
     request_reset = AsyncMock()
     monkeypatch.setattr(user_routes, "request_password_reset_token", request_reset)
 
-    response = await user_routes.request_password_reset(
-        user_routes.PasswordResetRequest(email="person@example.com")
+    response = await user_routes.request_password_reset.__wrapped__(
+        SimpleNamespace(), user_routes.PasswordResetRequest(email="person@example.com")
     )
 
     assert response["message"].startswith("If an account exists")
@@ -50,11 +50,12 @@ async def test_confirm_password_reset_uses_runtime_helper(
     confirm_reset = AsyncMock()
     monkeypatch.setattr(user_routes, "confirm_password_reset_token", confirm_reset)
 
-    await user_routes.confirm_password_reset(
+    await user_routes.confirm_password_reset.__wrapped__(
+        SimpleNamespace(),
         user_routes.PasswordResetConfirmRequest(
             token="reset-token",
             new_password="new-password-123",
-        )
+        ),
     )
 
     confirm_reset.assert_awaited_once_with("reset-token", "new-password-123")
@@ -137,7 +138,7 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
     monkeypatch.setattr(user_routes, "update_auth_user", update_user)
 
     request = SimpleNamespace(headers={}, cookies={})
-    await user_routes.change_password(
+    await user_routes.change_password.__wrapped__(
         request=request,
         data=user_routes.PasswordChangeRequest(
             current_password="old-password",

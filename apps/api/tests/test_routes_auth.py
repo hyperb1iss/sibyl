@@ -1515,7 +1515,8 @@ async def test_update_me_uses_runtime_helper(monkeypatch: pytest.MonkeyPatch) ->
     update_user = AsyncMock(return_value=updated_user)
     monkeypatch.setattr(auth_routes, "update_auth_user", update_user)
 
-    response = await auth_routes.update_me(
+    response = await _call_route(
+        auth_routes.update_me,
         request=request,
         body=auth_routes.MeUpdateRequest(name="Updated Nova"),
         ctx=ctx,

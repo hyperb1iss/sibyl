@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from surrealdb.errors import SurrealError
 
 from sibyl import config as config_module
-from sibyl.api.rate_limit import limiter
+from sibyl.api.rate_limit import limiter, signed_in_account
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     bot_forbidden,
@@ -837,6 +837,7 @@ async def github_callback(request: Request) -> Response:
 
 
 @router.post("/local/signup", response_model=None)
+@limiter.limit("10/minute")
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
     await require_local_auth_allowed(request)
@@ -1301,7 +1302,7 @@ async def device_verify_post(request: Request) -> Response:
 
 
 @router.post("/refresh", response_model=None)
-@limiter.limit("30/minute")
+@limiter.limit("30/minute", key_func=signed_in_account)
 async def refresh_tokens(request: Request):
     """Exchange a refresh token for new access + refresh tokens (token rotation).
 
@@ -1591,6 +1592,7 @@ async def me(
 
 
 @router.patch("/me", dependencies=[Depends(require_unbound_credential("Changing your account"))])
+@limiter.limit("10/minute", key_func=signed_in_account)  # It checks the current password
 async def update_me(
     request: Request,
     body: MeUpdateRequest,

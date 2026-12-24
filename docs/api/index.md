@@ -236,18 +236,21 @@ Without `replay_interrupted=false`, a retry after a request that was cut off run
 
 ## Limits
 
-Only the sign-in endpoints limit how often you call them:
+Only the sign-in and password endpoints limit how often you call them:
 
 | Endpoint                                                                      | Limit     |
 | ----------------------------------------------------------------------------- | --------- |
-| `POST /api/auth/local/login`                                                  | 5/minute  |
+| `POST /api/auth/local/login`, `POST /api/users/password/reset`                | 5/minute  |
+| `POST /api/auth/local/signup`, `POST /api/users/password/reset/confirm`       | 10/minute |
 | `POST /api/auth/device`, `POST /api/auth/device/verify`, `POST /_oauth/login` | 10/minute |
+| `POST /api/users/me/password`, `PATCH /api/auth/me`                           | 10/minute |
 | `GET /api/auth/device/verify`, `POST /api/auth/refresh`                       | 30/minute |
 | `POST /api/auth/device/token`                                                 | 60/minute |
 
-The server counts per signed-in user, or per IP address when nobody is signed in. The answer to a
-request over the limit is 429 `rate_limited`, with no header that says when to retry, so wait a
-minute. An operator can turn the limits off with `SIBYL_RATE_LIMIT_ENABLED=false`.
+The server counts per IP address, whatever token the request carries. Password changes and refreshes
+come from someone with a session, so those count per account. The answer to a request over the limit
+is 429 `rate_limited`, with no header that says when to retry, so wait a minute. An operator can
+turn the limits off with `SIBYL_RATE_LIMIT_ENABLED=false`.
 
 Search has no request limit, but recall and context requests that run at the same time do. Over that
 limit you get 429 `recall_concurrency_limit_exceeded`. See [Memory](./rest-memory.md#limits).

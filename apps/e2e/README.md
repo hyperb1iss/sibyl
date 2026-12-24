@@ -93,3 +93,6 @@ moon run e2e:test-perf
 `SIBYL_PERF_MAX_P95_MS` fails the run when 95th-percentile latency is above the value. Leave it
 unset, or set it to `0`, to record latency without a limit. `SIBYL_PERF_MAX_ERROR_RATE` defaults to
 `0`, so any failed request fails the run.
+
+Each user signs up from your address, and the API takes ten sign-ups a minute from one address. For
+more users than that, start the API with `SIBYL_RATE_LIMIT_ENABLED=false`.

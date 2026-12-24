@@ -10,6 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
+from sibyl.api.rate_limit import limiter, signed_in_account
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context
 from sibyl.auth.http import request_token_hash
@@ -210,6 +211,7 @@ async def update_preferences(
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute", key_func=signed_in_account)  # It checks the current password
 async def change_password(
     request: Request,
     data: PasswordChangeRequest,
@@ -229,7 +231,9 @@ async def change_password(
 
 
 @router.post("/password/reset", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("5/minute")  # Each request can send an email
 async def request_password_reset(
+    request: Request,  # noqa: ARG001 - the rate limit reads it
     data: PasswordResetRequest,
 ) -> dict[str, str]:
     """Request a password reset email."""
@@ -239,7 +243,9 @@ async def request_password_reset(
 
 
 @router.post("/password/reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute")
 async def confirm_password_reset(
+    request: Request,  # noqa: ARG001 - the rate limit reads it
     data: PasswordResetConfirmRequest,
 ) -> None:
     """Set a new password from an emailed link and end every session."""
