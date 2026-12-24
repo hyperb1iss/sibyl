@@ -446,8 +446,12 @@ def test_live_task_picks_up_every_file_that_can_run_live(project: str) -> None:
     }
     live = re.compile(r"os\.(environ|getenv)[^\n]*SIBYL_(LIVE|ARCHIVE_TEST)_(SURREAL|REDIS)_")
     readers = {path for path in tests.rglob("*.py") if live.search(path.read_text())}
-    assert readers
-    assert readers <= selected
+    # A test reaches the server that conftest.py reads through this fixture.
+    shared = {path for path in readers if path.name == "conftest.py"}
+    assert all("def live_namespace(" in path.read_text() for path in shared)
+    assert "live_namespace" in pattern[1]
+    assert readers - shared
+    assert readers - shared <= selected
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "nightly-regression.yml"])
