@@ -404,8 +404,8 @@ def _settled_verdicts(
                     continue
             if expected_entities is not None:
                 expected = expected_entities.get(target_id)
-                # The snapshot rows above carry no vectors, and a recall may
-                # have been counted since; neither makes this another row.
+                # The snapshot rows above carry no vectors, and bookkeeping may
+                # have landed since; neither makes this another row.
                 if (
                     expected is None
                     or entity is None

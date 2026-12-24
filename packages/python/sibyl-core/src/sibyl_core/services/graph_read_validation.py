@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.services.bookkeeping import CAPTURE_BOOKKEEPING, ENTITY_BOOKKEEPING
 from sibyl_core.services.memory_source_validation import (
     SourceAuthorityResolver,
     SourceReadAuthority,
 )
 from sibyl_core.services.source_observations import SourceUnavailableError
-from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_publication_fence import _PublicationCollector
@@ -480,28 +480,29 @@ class GraphReadValidation:
         )
 
 
-_STORAGE_METADATA = USAGE_STAMP_FIELDS | {
-    "record_id",
-    "embedding",
-    "name_embedding",
-    "fact_embedding",
-    "embedding_metadata",
-    "operational_write_witness",
-    "validation_write_witness",
-}
+_STORAGE_METADATA = frozenset(
+    {
+        "record_id",
+        "embedding",
+        "fact_embedding",
+        "operational_write_witness",
+        "validation_write_witness",
+    }
+)
 
 
-def _semantic_metadata(metadata):
-    return {key: value for key, value in metadata.items() if key not in _STORAGE_METADATA}
+def _semantic_metadata(metadata, bookkeeping):
+    storage = _STORAGE_METADATA | bookkeeping
+    return {key: value for key, value in metadata.items() if key not in storage}
 
 
 def entity_read_evidence(entity, *, ancestry: bool = False):
     """Compare audience and lifecycle for ancestors without omitted prose."""
-    body = entity.model_dump(mode="json", exclude={"embedding", "metadata"})
+    body = entity.model_dump(mode="json", exclude={"embedding", "metadata", *ENTITY_BOOKKEEPING})
     if ancestry:
         for key in ("name", "description", "content"):
             body.pop(key, None)
-    body["metadata"] = _semantic_metadata(entity.metadata)
+    body["metadata"] = _semantic_metadata(entity.metadata, ENTITY_BOOKKEEPING)
     if ancestry:
         body["metadata"].pop("content", None)
     body["derivation_required"] = entity.derivation_required
@@ -512,9 +513,9 @@ def entity_read_evidence(entity, *, ancestry: bool = False):
 def capture_read_evidence(memory):
     """Canonical stored policy and lifecycle, without fetching source prose."""
     body = asdict(memory)
-    for key in ("raw_content", "embedding", "score", "snippet", *USAGE_STAMP_FIELDS):
+    for key in ("raw_content", "score", "snippet", *CAPTURE_BOOKKEEPING):
         body.pop(key, None)
-    body["metadata"] = _semantic_metadata(memory.metadata)
+    body["metadata"] = _semantic_metadata(memory.metadata, CAPTURE_BOOKKEEPING)
     return body
 
 

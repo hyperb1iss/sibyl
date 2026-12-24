@@ -7,10 +7,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.memory_pipeline.rehearsal import store_probe_receipt
+from sibyl_core.memory_pipeline.structure import (
+    PROBE_LAST_REPLAY_METADATA_KEY,
+    PROBE_REHEARSAL_METADATA_KEY,
+)
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import content_client, graph_derivations
 from sibyl_core.services import graph_view_availability as view
-from sibyl_core.services.graph_read_availability import available_graph_relationships
+from sibyl_core.services.graph_entity_store import _update_entity_embeddings_if_current
+from sibyl_core.services.graph_read_availability import (
+    available_graph_entities,
+    available_graph_relationships,
+)
 from sibyl_core.services.graph_read_validation import GraphReadValidation
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.surreal_content import remember_raw_memory, save_raw_memory
@@ -146,6 +155,124 @@ async def test_a_recall_stored_during_the_read_withholds_nothing(
     assert (await runtime.entity_manager.get("seed")).metadata["retrieval_count"] == 1
     assert set(nodes) == set(ids)
     assert set(kept) == {edge.id}
+
+
+async def _project_activity(runtime):
+    await runtime.entity_manager.write_bookkeeping(
+        "project_a",
+        {
+            "total_tasks": 3,
+            "completed_tasks": 1,
+            "in_progress_tasks": 1,
+            "last_activity_at": datetime.now(UTC).isoformat(),
+        },
+    )
+
+
+async def _probe_receipts(runtime):
+    for key in (PROBE_REHEARSAL_METADATA_KEY, PROBE_LAST_REPLAY_METADATA_KEY):
+        assert await store_probe_receipt(
+            runtime.client,
+            "project_a",
+            {"retrievable": 1},
+            key=key,
+            group_id=runtime.client.group_id,
+            revision=1,
+        )
+
+
+async def _vector(runtime):
+    owed = Entity(
+        id="project_a",
+        entity_type=EntityType.PROJECT,
+        name="project_a",
+        embedding=[0.5] * 1024,
+        metadata={"embedding_metadata": {"model": "arrived"}},
+    )
+    assert await _update_entity_embeddings_if_current(
+        runtime.client, [owed], group_id=runtime.client.group_id
+    ) == {"project_a"}
+
+
+async def _renamed(runtime):
+    assert await runtime.entity_manager.update("project_a", {"name": "Another name"})
+
+
+async def _archived_without_a_revision(runtime):
+    await runtime.client.execute_query(
+        "UPDATE entity SET attributes.lifecycle_state='archived' WHERE uuid='project_a';"
+    )
+
+
+async def _moved_scope_without_a_revision(runtime):
+    await runtime.client.execute_query(
+        "UPDATE entity SET attributes.memory_scope='private', attributes.principal_id='user_b' "
+        "WHERE uuid='project_a';"
+    )
+
+
+BOOKKEEPING = [_project_activity, _probe_receipts, _vector]
+EDITS = [_renamed, _archived_without_a_revision, _moved_scope_without_a_revision]
+
+
+async def _linked_project(runtime):
+    await _ordinary(runtime, "peer")
+    edge = Relationship(
+        id="project-peer",
+        source_id="project_a",
+        target_id="peer",
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+    await runtime.relationship_manager.create_direct_bulk([edge], generate_embeddings=False)
+    return await available_graph_relationships(runtime.client.group_id, [edge.id], runtime=runtime)
+
+
+@pytest.mark.parametrize(
+    ("module", "reads"),
+    [(graph_derivations, "_graph_derivation_verdicts"), (view, "_snapshot")],
+    ids=["before_the_proof", "before_the_final_view"],
+)
+@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS])
+async def test_a_view_withholds_an_edited_row_and_not_a_row_it_kept_books_on(
+    runtime, content_store, monkeypatch, module, reads, write
+):
+    edges = await _linked_project(runtime)
+    read = getattr(module, reads)
+    written = 0
+
+    async def write_before_the_read(*args, **kwargs):
+        nonlocal written
+        written += 1
+        if written == 1:
+            await write(runtime)
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(module, reads, write_before_the_read)
+    nodes, kept = await view.available_graph_view(
+        runtime.client.group_id, ["project_a", "peer"], edges, runtime=runtime
+    )
+
+    assert written
+    if write in BOOKKEEPING:
+        assert (set(nodes), set(kept)) == ({"project_a", "peer"}, {"project-peer"})
+    else:
+        assert (set(nodes), set(kept)) == ({"peer"}, set())
+
+
+@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS])
+async def test_a_link_stands_on_the_endpoints_its_reader_proved(runtime, content_store, write):
+    await _linked_project(runtime)
+    org = runtime.client.group_id
+    proven = await available_graph_entities(
+        org, ["project_a", "peer"], runtime=runtime, include_embeddings=False
+    )
+
+    await write(runtime)
+    kept = await available_graph_relationships(
+        org, ["project-peer"], runtime=runtime, proven_endpoints=proven
+    )
+
+    assert set(kept) == ({"project-peer"} if write in BOOKKEEPING else set())
 
 
 async def test_final_view_retired_transitive_capture_does_not_deny_a_healthy_peer(

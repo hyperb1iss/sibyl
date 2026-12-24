@@ -12,6 +12,7 @@ from sibyl_core.embeddings.provenance import same_vector_identity
 from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity
+from sibyl_core.services.bookkeeping import ACTIVITY_FIELDS
 from sibyl_core.services.graph_common import (
     execute_graph_transaction as _execute_graph_transaction,
 )
@@ -562,7 +563,10 @@ class EntityManager(_EntityWorkItemManager):
         ending in revision += 1 on a row every task in the project contends
         for, and that bump fenced out whoever was editing the project itself.
         One MERGE lands the values and updated_at and leaves revision alone.
+        Readers know these fields by name, so any other would pass unnoticed.
         """
+        if unlisted := fields.keys() - ACTIVITY_FIELDS:
+            raise ValueError(f"not bookkeeping: {', '.join(sorted(unlisted))}")
         if not fields:
             return
         now = datetime.now(UTC)
