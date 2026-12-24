@@ -177,12 +177,12 @@ example of each. The fields that need an explanation:
 
 Each gap names its section and a `reason`. One section can have several:
 
-| `reason`                                                                                | Meaning                                                                                               |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `no_source_supports_requested_section`, `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                                                                     |
-| `required_source_ids_not_found`                                                         | The section does not use an ID you required. The search did not find it, or you may not read it       |
-| `missing_freshness_metadata`                                                            | A source has no date                                                                                  |
-| `unresolved_claim`                                                                      | A source contains a statement nobody has confirmed                                                    |
+| `reason`                                                                                | Meaning                                                                                         |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `no_source_supports_requested_section`, `no_materialized_sources`, `no_citable_sources` | Nothing was found for the section                                                               |
+| `required_source_ids_not_found`                                                         | The section does not use an ID you required. The search did not find it, or you may not read it |
+| `missing_freshness_metadata`                                                            | A source has no date                                                                            |
+| `unresolved_claim`                                                                      | A source contains a statement nobody has confirmed                                              |
 
 ## Errors
 

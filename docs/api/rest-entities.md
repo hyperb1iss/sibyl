@@ -148,37 +148,37 @@ POST /api/entities
 }
 ```
 
-| Field              | Type     | Default   | Description                                                                            |
-| ------------------ | -------- | --------- | -------------------------------------------------------------------------------------- |
-| `name`             | string   | Required  | Up to 200 characters                                                                   |
-| `entity_type`      | string   | `episode` | A [type](#entity-types)                                                                |
-| `content`          | string   | `""`      | Up to 50,000 characters. Empty content becomes the description, or the name            |
-| `description`      | string   | `""`      | A short description. Without one, it is taken from the content                         |
-| `category`         | string   | -         |                                                                                        |
-| `languages`        | string[] | `[]`      | Programming languages                                                                  |
-| `tags`             | string[] | `[]`      | For browsing. Tags do not affect search ranking                                        |
-| `metadata`         | object   | `{}`      | Your own data, and the keys below                                                      |
-| `related_to`       | string[] | -         | IDs to link, with or without [a word for the link](./mcp-add.md#links)                 |
-| `retrieval_keys`   | string[] | -         | Up to 16 exact strings that should find this entity (200 characters each)              |
-| `probes`           | string[] | -         | Up to 5 questions to test against search. The result is in `probe_rehearsal`           |
-| `spans`            | object[] | -         | Up to 64 sections to search separately                                                 |
-| `atomic`           | boolean  | false     | Never split this entity into passages                                                  |
-| `skip_conflicts`   | boolean  | false     | Do not look for similar entities                                                       |
-| `defer_embeddings` | boolean  | false     | Return before search by meaning is ready. Search by word works at once                 |
+| Field              | Type     | Default   | Description                                                                  |
+| ------------------ | -------- | --------- | ---------------------------------------------------------------------------- |
+| `name`             | string   | Required  | Up to 200 characters                                                         |
+| `entity_type`      | string   | `episode` | A [type](#entity-types)                                                      |
+| `content`          | string   | `""`      | Up to 50,000 characters. Empty content becomes the description, or the name  |
+| `description`      | string   | `""`      | A short description. Without one, it is taken from the content               |
+| `category`         | string   | -         |                                                                              |
+| `languages`        | string[] | `[]`      | Programming languages                                                        |
+| `tags`             | string[] | `[]`      | For browsing. Tags do not affect search ranking                              |
+| `metadata`         | object   | `{}`      | Your own data, and the keys below                                            |
+| `related_to`       | string[] | -         | IDs to link, with or without [a word for the link](./mcp-add.md#links)       |
+| `retrieval_keys`   | string[] | -         | Up to 16 exact strings that should find this entity (200 characters each)    |
+| `probes`           | string[] | -         | Up to 5 questions to test against search. The result is in `probe_rehearsal` |
+| `spans`            | object[] | -         | Up to 64 sections to search separately                                       |
+| `atomic`           | boolean  | false     | Never split this entity into passages                                        |
+| `skip_conflicts`   | boolean  | false     | Do not look for similar entities                                             |
+| `defer_embeddings` | boolean  | false     | Return before search by meaning is ready. Search by word works at once       |
 
 [The remember page](./mcp-remember.md#options) explains retrieval keys, probes, spans, and atomic.
 
 These `metadata` keys have a meaning:
 
-| Key                                                   | Meaning                                                          |
-| ----------------------------------------------------- | ---------------------------------------------------------------- |
-| `project_id`                                          | The project it belongs to                                        |
-| `memory_scope`                                        | `private` or `project`. The project's default applies without it |
-| `epic_id`                                             | The epic a task belongs to                                       |
-| `status`, `priority`                                  | Task, epic, and project fields. An unknown value answers `422`   |
-| `complexity`                                          | A task field. An unknown value answers `422`                     |
-| `assignees`, `technologies`, `depends_on`             | Task fields                                                      |
-| `tech_stack`                                          | What a project is built with. Without it, `languages` is used    |
+| Key                                       | Meaning                                                          |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| `project_id`                              | The project it belongs to                                        |
+| `memory_scope`                            | `private` or `project`. The project's default applies without it |
+| `epic_id`                                 | The epic a task belongs to                                       |
+| `status`, `priority`                      | Task, epic, and project fields. An unknown value answers `422`   |
+| `complexity`                              | A task field. An unknown value answers `422`                     |
+| `assignees`, `technologies`, `depends_on` | Task fields                                                      |
+| `tech_stack`                              | What a project is built with. Without it, `languages` is used    |
 
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
