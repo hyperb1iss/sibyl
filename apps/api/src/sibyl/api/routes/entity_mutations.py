@@ -60,7 +60,12 @@ from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
-from sibyl_core.errors import EntityCreationError, RevisionConflictError, ValidationError
+from sibyl_core.errors import (
+    EntityCreationError,
+    RevisionConflictError,
+    ValidationError,
+    WriteRefusedError,
+)
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
@@ -835,7 +840,7 @@ async def update_entity(
 
     except LockAcquisitionError as e:
         raise entity_locked() from e
-    except HTTPException:
+    except (HTTPException, WriteRefusedError):
         raise
     except Exception as e:
         log.exception("update_entity_failed", entity_id=entity_id, error=str(e))

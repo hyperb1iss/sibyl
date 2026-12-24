@@ -18,6 +18,7 @@ from websockets.exceptions import ConnectionClosedError
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.api import idempotency
+from sibyl.api.app import create_api_app
 from sibyl.api.routes import (
     entities as entity_routes,
     epics as epic_routes,
@@ -31,6 +32,7 @@ from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import _remember_mcp_memory
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl.services import work_item_workflow
+from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -53,6 +55,9 @@ async def world(org: SimpleNamespace) -> SimpleNamespace:
     org.app.include_router(memory_routes.router, prefix="/api")
     org.app.include_router(task_routes.router, prefix="/api")
     org.app.dependency_overrides[get_current_user] = _signed_in_user
+    org.app.exception_handlers[WriteRefusedError] = create_api_app().exception_handlers[
+        WriteRefusedError
+    ]
     runtime = await get_entity_graph_runtime(org.id)
     await runtime.entity_manager.create_direct(
         Entity(id=org.shared, entity_type=EntityType.PROJECT, name="Shared"),
@@ -185,6 +190,38 @@ async def test_names_that_are_not_text_are_a_client_error(
 
     assert refused.status_code == 400, refused.text
     assert refused.json()["detail"] == f"{field} must be a list of strings"
+
+
+@pytest.mark.parametrize("org", ["embedded"], indirect=True)
+async def test_text_the_embedded_engine_cannot_hold_is_a_client_error(
+    world: SimpleNamespace,
+) -> None:
+    await _task(world, "task_1")
+    pattern = {"name": "Pool", "entity_type": "pattern", "skip_conflicts": True}
+    writes = {
+        "/entities?sync=true": pattern | {"content": "a\x00"},
+        "/entities/bulk": {"entities": [pattern | {"content": "a\x00"}]},
+        "PATCH /entities/task_1?sync=true": {"content": "a\x00"},
+        "/tasks": {"title": "a\x00", "project_id": world.shared},
+        "PATCH /tasks/task_1?sync=true": {"title": "a\x00"},
+        "/tasks/task_1/notes": {"content": "a\x00"},
+        "/tasks/task_1/complete": {"learnings": "a\x00"},
+        "/memory/raw": {"title": "Pool", "raw_content": "a\x00"},
+    }
+
+    answers = {}
+    async with client_for(world, world.ada) as client:
+        for route, body in writes.items():
+            method, _, url = route.rpartition(" ")
+            answers[route] = await client.request(method or "POST", f"/api{url}", json=body)
+
+    assert {route: answer.status_code for route, answer in answers.items()} == dict.fromkeys(
+        writes, 400
+    )
+    assert all("NUL character" in answer.text for answer in answers.values())
+    # Nothing was saved that a later list could not read back.
+    assert await _patterns(world) == []
+    assert [task.name for task in await _stored(world, EntityType.TASK)] == ["task_1"]
 
 
 async def test_a_lost_connection_is_not_a_missing_epic_or_a_taken_name(

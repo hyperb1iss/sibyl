@@ -44,6 +44,7 @@ from sibyl_core.backends.surreal.url_schemes import (
     split_surreal_url,
     surreal_url_scheme,
 )
+from sibyl_core.errors import WriteRefusedError
 
 if TYPE_CHECKING:
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
@@ -656,6 +657,14 @@ class _PooledConnection:
                 )
 
 
+def _holds_nul(value: object) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_holds_nul(key) or _holds_nul(item) for key, item in value.items())
+    return isinstance(value, list | tuple) and any(_holds_nul(item) for item in value)
+
+
 class DedicatedSurrealClient:
     def __init__(
         self,
@@ -1013,6 +1022,13 @@ class DedicatedSurrealClient:
         query_label: str | None,
         query_origin: str | None,
     ) -> object:
+        # The embedded engine saves a NUL character but fails every read that
+        # returns one, so a row that held it would break each list it is in.
+        if is_embedded_surreal_url(self._url) and _holds_nul(params):
+            raise WriteRefusedError(
+                "The embedded database cannot hold a NUL character (U+0000). "
+                "Remove it from the text and send it again."
+            )
         connection_retry_count = 0
         transaction_retry_count = 0
         result: object = None

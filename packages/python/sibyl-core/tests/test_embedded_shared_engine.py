@@ -16,6 +16,7 @@ import pytest
 
 from sibyl_core.backends.surreal import dedicated_client as dedicated_client_module
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
+from sibyl_core.errors import WriteRefusedError
 
 pytest.importorskip("surrealdb")
 
@@ -455,6 +456,19 @@ async def test_memory_urls_keep_one_store_per_connection(monkeypatch) -> None:
         assert [engine.used for engine in engines] == [[("one", "db")], [("two", "db")]]
     finally:
         await asyncio.gather(first.close(), second.close())
+
+
+@pytest.mark.parametrize("value", ["a\x00", {"text": ["a\x00"]}, {"a\x00": 1}])
+@pytest.mark.parametrize("url", ["memory://", "surrealkv://{dir}"])
+async def test_text_the_engine_could_not_read_back_is_never_saved(tmp_path, url, value) -> None:
+    client = _client(url.format(dir=tmp_path / "store"), "one")
+    try:
+        await client.execute_query("CREATE note:kept SET value = 'a';")
+        with pytest.raises(WriteRefusedError, match="NUL character"):
+            await client.execute_query("CREATE note SET value = $value RETURN NONE;", value=value)
+        assert await client.execute_query("SELECT VALUE value FROM note;") == ["a"]
+    finally:
+        await client.close()
 
 
 async def test_a_failed_open_releases_its_lease(monkeypatch, tmp_path) -> None:

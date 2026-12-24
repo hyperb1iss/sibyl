@@ -74,6 +74,7 @@ from sibyl.auth.middleware import AuthMiddleware
 from sibyl.config import settings
 from sibyl.runtime_provenance import get_runtime_provenance
 from sibyl.runtime_services import RuntimeServices
+from sibyl_core.errors import WriteRefusedError
 from sibyl_core.version_contract import MIN_CLIENT_HEADER, SERVER_VERSION_HEADER
 
 log = structlog.get_logger()
@@ -222,6 +223,12 @@ def create_api_app() -> FastAPI:  # noqa: PLR0915
         )
         # Headers are part of some answers, such as Content-Range on a 416.
         return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
+
+    @app.exception_handler(WriteRefusedError)
+    async def write_refused_handler(request: Request, exc: WriteRefusedError) -> JSONResponse:
+        return await http_exception_handler(
+            request, HTTPException(status_code=400, detail=str(exc))
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

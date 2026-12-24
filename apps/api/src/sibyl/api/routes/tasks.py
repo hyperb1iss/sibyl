@@ -63,7 +63,7 @@ from sibyl_core.auth.memory_policy import (
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
-from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError, WriteRefusedError
 from sibyl_core.models.tasks import AuthorType, Note, TaskComplexity, TaskPriority, TaskStatus
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -1137,7 +1137,7 @@ async def _locked_task_write(group_id: str, task_id: str) -> AsyncGenerator[Any]
             yield await get_task_graph_runtime(group_id)
     except LockAcquisitionError as e:
         raise entity_locked() from e
-    except HTTPException:
+    except (HTTPException, WriteRefusedError):
         raise
     except RevisionConflictError as e:
         raise revision_conflict(e) from e
