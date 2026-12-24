@@ -18,18 +18,34 @@ from tests.test_public_membership_adapters import (
     public_membership_runtime as public_membership_runtime,  # noqa: PLC0414
 )
 
+# Both answer from the one proven graph; the map leaves passages out, so the
+# counts are what shows that a passage is gone.
+WHOLE_GRAPH = ("map", "stats")
+
+
+def assert_whole_graph(runtime, surface, data, *, source: bool, link: bool):
+    """Whether the memory with its passage is drawn, and the anchor's link to it."""
+    if surface == "stats":
+        edges = 2 + link if source else 0
+        assert (data["total_nodes"], data["total_edges"]) == (3 if source else 1, edges)
+        return
+    assert set(data["ids"]) == {runtime.anchor_id, *([runtime.parent_id] if source else [])}
+    ends = {data["ids"][index] for index in data["links"]}
+    assert ends == ({runtime.anchor_id, runtime.parent_id} if source and link else set())
+
 
 def discovery_boundary(surface):
     return {
         "nodes": (GraphQueryAdapter, "get_connection_counts"),
         "full": (GraphQueryAdapter, "list_relationships_for_entities"),
         "subgraph": (RelationshipManager, "get_related_entities_batch"),
-        "hierarchical": (graph_proof, "_publication_verdicts"),
+        "map": (graph_proof, "_publication_verdicts"),
+        "stats": (graph_proof, "_publication_verdicts"),
         "debug": (RelationshipManager, "list_all"),
     }[surface]
 
 
-@pytest.mark.parametrize("surface", ["nodes", "full", "subgraph", "hierarchical", "debug"])
+@pytest.mark.parametrize("surface", ["nodes", "full", "subgraph", "map", "stats", "debug"])
 async def test_graph_response_rechecks_source_after_discovery(
     membership_entities, monkeypatch, surface
 ):
@@ -52,7 +68,7 @@ async def test_graph_response_rechecks_source_after_discovery(
         async def read():
             if surface == "subgraph":
                 return await client.post(path, json=body)
-            if surface == "hierarchical":
+            if surface in WHOLE_GRAPH:
                 # The proven graph is kept; only a first build discovers every row.
                 GRAPH_PROOF_CACHE.clear()
             return await client.get(path)
@@ -62,6 +78,8 @@ async def test_graph_response_rechecks_source_after_discovery(
         data = baseline.json()
         if surface == "debug":
             assert data["node_count"] == 3
+        elif surface in WHOLE_GRAPH:
+            assert_whole_graph(runtime, surface, data, source=True, link=True)
         else:
             rows = data if surface == "nodes" else data["nodes"]
             assert target_ids <= {row["id"] for row in rows}, baseline.text
@@ -105,17 +123,18 @@ async def test_graph_response_rechecks_source_after_discovery(
             assert data["node_count"] == 1
             assert data["edge_count"] == 0
             assert data["sample_nodes"] == [runtime.anchor_id]
+        elif surface in WHOLE_GRAPH:
+            assert_whole_graph(runtime, surface, data, source=False, link=False)
         else:
             rows = data if surface == "nodes" else data["nodes"]
             ids = {row["id"] for row in rows}
             assert not (target_ids & ids), response.text
-            # The map draws connected rows only, and the anchor has lost its links.
-            assert (runtime.anchor_id in ids) is (surface != "hierarchical"), response.text
+            assert runtime.anchor_id in ids, response.text
             if surface != "nodes":
                 assert data["edges"] == []
 
 
-@pytest.mark.parametrize("surface", ["full", "subgraph", "hierarchical", "edges", "debug"])
+@pytest.mark.parametrize("surface", ["full", "subgraph", "map", "stats", "edges", "debug"])
 async def test_graph_response_drops_edge_removed_during_final_node_loading(
     membership_entities, monkeypatch, surface
 ):
@@ -147,7 +166,7 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
                 return await client.post(
                     path, json={"entity_id": runtime.anchor_id, "depth": 2, "max_nodes": 20}
                 )
-            if surface == "hierarchical":
+            if surface in WHOLE_GRAPH:
                 GRAPH_PROOF_CACHE.clear()
             return await client.get(path)
 
@@ -156,7 +175,7 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
         # The whole graph is read before any of it is proven.
         owner, method = (
             (graph_proof, "_publication_verdicts")
-            if surface == "hierarchical"
+            if surface in WHOLE_GRAPH
             else (graph_view_availability, "available_graph_entities")
         )
         load_nodes = getattr(owner, method)
@@ -165,7 +184,7 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
         async def remove_during_node_loading(*args, **kwargs):
             nonlocal changed
             nodes = await load_nodes(*args, **kwargs)
-            if not changed and (surface == "hierarchical" or wanted <= set(nodes)):
+            if not changed and (surface in WHOLE_GRAPH or wanted <= set(nodes)):
                 assert await native.relationship_manager.delete(removed.id)
                 changed = True
             return nodes
@@ -183,6 +202,8 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
         if surface == "debug":
             assert data["node_count"] == 3
             assert data["edge_count"] == 2
+        elif surface in WHOLE_GRAPH:
+            assert_whole_graph(runtime, surface, data, source=True, link=False)
         else:
             rows = data if surface == "edges" else data["edges"]
             assert len(rows) == 2

@@ -1,79 +1,40 @@
-"""Reader caches must track the current authorized graph input."""
-
-from unittest.mock import AsyncMock, Mock
-
-import pytest
+"""A view's fingerprint names what the reader sees, whatever its order."""
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import graph_community_hierarchy as hierarchy
-from sibyl_core.services.graph_community_models import GraphSnapshot
-from sibyl_core.services.graph_community_snapshot import _snapshot_fingerprint
+from sibyl_core.services.graph_proof import GraphDigests, ProvenGraph
 
 
-def snapshot(name: str = "original") -> GraphSnapshot:
-    entities = [
-        Entity(id="one", name=name, entity_type=EntityType.TASK),
-        Entity(id="two", name="second", entity_type=EntityType.TASK),
-    ]
+def fingerprint(order: tuple[str, ...] = ("one", "two"), *, hidden: str = "", **moved: str) -> str:
+    """Draw the same two linked rows, listed in an order and at some digest."""
+    entities = {key: Entity(id=key, name=key, entity_type=EntityType.TASK) for key in order}
     edge = Relationship(
         id="edge",
         source_id="one",
         target_id="two",
         relationship_type=RelationshipType.RELATED_TO,
     )
-    return GraphSnapshot(entities, [edge], {entity.id: entity for entity in entities})
-
-
-def test_snapshot_fingerprint_ignores_order_but_tracks_content() -> None:
-    initial = snapshot()
-    reordered = GraphSnapshot(
-        list(reversed(initial.entities)), initial.relationships, initial.entity_by_id
+    graph = ProvenGraph(
+        "org-fingerprint",
+        digests=GraphDigests(
+            entities={key: moved.get(key, "stored") for key in order},
+            relationships={"edge": moved.get("edge", "stored")},
+        ),
+        entities=entities,
+        relationships={"edge": edge},
     )
-    assert _snapshot_fingerprint(initial) == _snapshot_fingerprint(reordered)
-    changed = GraphSnapshot(
-        [initial.entities[0].model_copy(update={"name": "replacement"}), initial.entities[1]],
-        initial.relationships,
-        initial.entity_by_id,
-    )
-    assert _snapshot_fingerprint(initial) != _snapshot_fingerprint(changed)
+    return graph.reader_view(lambda row: row.id != hidden).fingerprint
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("networkx_available", [True, False])
-async def test_derived_cache_reuses_only_current_visible_input(
-    monkeypatch, networkx_available
-) -> None:
-    hierarchy.GRAPH_LOD_CACHE.clear()
-    hierarchy.HIERARCHICAL_CACHE.clear()
-    initial = snapshot()
-    replacement = GraphSnapshot(
-        [initial.entities[0].model_copy(update={"name": "replacement"}), initial.entities[1]],
-        initial.relationships,
-        initial.entity_by_id,
-    )
-    empty = GraphSnapshot([], [], {})
-    visible = AsyncMock(side_effect=[initial, initial, replacement, empty])
-    detect = Mock(return_value=[])
-    convert = Mock(return_value=object())
-    if not networkx_available:
-        convert.side_effect = ImportError("NetworkX is optional")
-    monkeypatch.setattr(hierarchy, "_get_visible_graph_snapshot", visible)
-    monkeypatch.setattr(hierarchy, "_detect_communities_from_graph", detect)
-    monkeypatch.setattr(hierarchy, "_snapshot_to_networkx", convert)
-    call = hierarchy.get_hierarchical_graph
-    first = await call(object(), "org-cache")
-    assert await call(object(), "org-cache") is first
-    assert convert.call_count == 1
-    assert detect.call_count == (1 if networkx_available else 0)
-    updated = await call(object(), "org-cache")
-    assert updated is not first
-    assert next(node for node in updated.nodes if node["id"] == "one")["name"] == "replacement"
-    assert convert.call_count == 2
-    assert detect.call_count == (2 if networkx_available else 0)
-    retired = await call(object(), "org-cache")
-    assert convert.call_count == 3
-    assert detect.call_count == (3 if networkx_available else 0)
-    assert not retired.nodes
-    assert not retired.edges
-    assert retired.total_nodes == 0
-    assert visible.await_count == 4
+def test_view_fingerprint_ignores_order_but_tracks_content() -> None:
+    initial = fingerprint()
+
+    assert fingerprint(("two", "one")) == initial
+    changed = {
+        fingerprint(one="replaced"),
+        fingerprint(two="replaced"),
+        fingerprint(edge="replaced"),
+        fingerprint(hidden="edge"),
+        fingerprint(hidden="two"),
+    }
+    assert len(changed) == 5
+    assert initial not in changed

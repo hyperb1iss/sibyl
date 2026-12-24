@@ -2,10 +2,10 @@
 
 The build's queries stay on the loop with the async SDK; its decoding,
 proving and comparing run on compute threads. The store here answers from
-memory without decoding anything, so the lag a ticker measures beside the
-build is the build's own CPU on the loop. The rows are genuine stored shapes
-read back from a real embedded store and cloned, so every proof step
-decodes what it decodes in production.
+memory without decoding anything, so what the loop's thread computes between
+two ticks of a ticker beside the build is the build's own work. The rows are
+genuine stored shapes read back from a real embedded store and cloned, so
+every proof step decodes what it decodes in production.
 """
 
 from __future__ import annotations
@@ -15,16 +15,15 @@ import copy
 import gc
 import time
 from collections.abc import AsyncIterator
-from dataclasses import asdict
 from typing import Any
 
 import pytest
 from surrealdb import RecordID
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import graph_communities as communities
 from sibyl_core.services import graph_community_snapshot as snapshots
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
+from sibyl_core.services.graph_community_models import GraphSnapshot
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_proof import _ENTITY_ROWS, _GRAPH_LISTINGS, _RELATIONSHIP_ROWS
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -41,14 +40,12 @@ ENTITIES = 1200
 # the build's per-row work is measurable at a size CI runs in seconds.
 WIDTH = 10
 TICK = 0.005
-# The loop's worst stall during the build, as a share of the build's own
-# wall time. Run on the loop, the build's longest step grows with the graph
-# and so does the build, so main stalls for 15 to 33 percent of it whatever
-# the runner's speed. Off the loop what is left is a GIL handoff of a few
-# switch intervals, a shrinking share on a slower or busier runner.
-LAG_SHARE = 0.08
-# Below this a stall is GIL and scheduler noise on any machine.
-LAG_FLOOR = 0.05
+# The most the loop's thread computes between two ticks, as a share of all the
+# CPU the build takes. Counting CPU rather than waiting leaves out how long the
+# loop queues for the GIL, which on a graph this small is as long as the build
+# itself would hold it. Handing out batches takes about 0.1 of the build,
+# drawing the view on the loop 0.3, and running every step there 0.6.
+LOOP_SHARE = 0.2
 
 
 class _MemoryGraphClient(SurrealGraphClient):
@@ -187,73 +184,64 @@ def _clear_graph_caches() -> None:
     for cache in (
         snapshots.GRAPH_PROOF_CACHE,
         snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE,
-        communities.HIERARCHICAL_CACHE,
-        communities.GRAPH_LOD_CACHE,
     ):
         cache.clear()
 
 
-async def _measured_build(client: _MemoryGraphClient) -> tuple[Any, float, float]:
-    """Build cold beside a ticker; the graph, its wall time and the worst lag."""
+async def _measured_build(client: _MemoryGraphClient) -> tuple[GraphSnapshot, float, float]:
+    """Build cold beside a ticker; the graph, its CPU time and the most between two ticks."""
     done = asyncio.Event()
     worst = 0.0
 
     async def ticker() -> None:
         nonlocal worst
         while not done.is_set():
-            started = time.perf_counter()
+            started = time.thread_time()
             await asyncio.sleep(TICK)
-            worst = max(worst, time.perf_counter() - started - TICK)
+            worst = max(worst, time.thread_time() - started)
 
-    # A full collection stops every thread, whichever one triggers it, so it
-    # stalls the loop wherever the build runs; it is held off here so the
-    # ticker measures where the build's own work runs.
+    # A full collection runs on whichever thread happens to trigger it; it is
+    # held off here so the ticker measures where the build's own work runs.
     gc.collect()
     gc.disable()
     ticking = asyncio.create_task(ticker())
     await asyncio.sleep(TICK)
-    started = time.perf_counter()
+    started = time.process_time()
     try:
-        data = await communities.get_hierarchical_graph(client, ORG, **READER)
+        view = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
     finally:
-        elapsed = time.perf_counter() - started
+        spent = time.process_time() - started
         done.set()
         await ticking
         gc.enable()
-    return data, elapsed, worst
-
-
-def _rendered(data) -> dict[str, Any]:
-    return asdict(data)
+    return view, spent, worst
 
 
 async def test_cold_build_keeps_the_event_loop_answering(memory_graph) -> None:
-    data, elapsed, worst = await _measured_build(memory_graph)
+    view, spent, worst = await _measured_build(memory_graph)
 
     # The whole graph was proven: every node and edge survives the proof.
-    assert data.total_nodes == ENTITIES
-    assert data.total_edges == len(memory_graph.edge_rows)
-    assert data.displayed_nodes == 1000
-    limit = max(LAG_FLOOR, LAG_SHARE * elapsed)
-    assert worst < limit, (
-        f"the event loop stalled {worst * 1000:.0f} ms during a {elapsed:.2f} s cold build"
-        f" (limit {limit * 1000:.0f} ms)"
+    assert len(view.entities) == ENTITIES
+    assert len(view.relationships) == len(memory_graph.edge_rows)
+    assert worst < LOOP_SHARE * spent, (
+        f"the event loop computed for {worst * 1000:.0f} ms without a break"
+        f" in a build that took {spent * 1000:.0f} ms of CPU"
     )
 
 
-async def test_off_loop_build_renders_exactly_what_an_inline_build_does(
+async def test_off_loop_build_draws_exactly_what_an_inline_build_does(
     memory_graph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from sibyl_core.services import graph_compute
 
-    builds: list[dict[str, Any]] = []
+    builds: list[GraphSnapshot] = []
     for inline_limit in (0, ENTITIES * 10):
         monkeypatch.setattr(graph_compute, "INLINE_ROW_LIMIT", inline_limit)
         _clear_graph_caches()
-        data = await communities.get_hierarchical_graph(memory_graph, ORG, **READER)
-        builds.append(_rendered(data))
+        builds.append(await snapshots._get_visible_graph_snapshot(memory_graph, ORG, **READER))
 
     off_loop, inline = builds
+    assert off_loop is not inline
     assert off_loop == inline
-    assert off_loop["total_nodes"] == ENTITIES
-    assert off_loop["total_edges"] == len(memory_graph.edge_rows)
+    assert len(off_loop.entities) == ENTITIES
+    assert len(off_loop.relationships) == len(memory_graph.edge_rows)

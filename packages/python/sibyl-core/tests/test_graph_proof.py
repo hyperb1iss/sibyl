@@ -493,7 +493,7 @@ async def test_each_reader_draws_only_their_own_rows(runtime, content_store) -> 
     assert edges and not outsider_edges
 
 
-async def test_caps_keep_the_newest_rows_a_reader_may_see(runtime, content_store) -> None:
+async def test_a_view_lists_the_rows_most_recently_changed_first(runtime, content_store) -> None:
     graph = await store_graph(runtime)
     for number, name in enumerate(("oldest", "older", "newer", "newest")):
         await runtime.entity_manager.create_direct(
@@ -515,14 +515,11 @@ async def test_caps_keep_the_newest_rows_a_reader_may_see(runtime, content_store
         " attributes.principal_id = 'user_b' WHERE uuid = 'newest';"
     )
     held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
-    capped = held.reader_view(
-        partial(graph_row_read_allowed, allowed_memory_scope_keys=None, **READER),
-        max_entities=2,
-        max_relationships=0,
+    view = held.reader_view(
+        partial(graph_row_read_allowed, allowed_memory_scope_keys=None, **READER)
     )
-    assert [row.id for row in capped.entities] == ["newer", "older"]
-    assert set(capped.entity_by_id) == {"newer", "older"}
-    assert capped.relationships == []
+    assert [row.id for row in view.entities][:3] == ["newer", "older", "oldest"]
+    assert "newest" not in view.entity_by_id
 
 
 async def test_first_load_leaves_out_what_was_hidden_while_it_ran(

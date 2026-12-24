@@ -265,6 +265,40 @@ def test_each_reader_gets_their_own_map(world: World) -> None:
     assert {"open-task", "old-note"} in _links(ben.json())
 
 
+def test_naming_someone_elses_project_opens_nothing(world: World) -> None:
+    """The map takes no filter, and a project in the query is no grant."""
+    named = world.client.get("/graph/map?projects=closed&project_ids=closed")
+
+    assert named.status_code == 200
+    assert "closed" not in named.text
+    assert named.json() == world.get().json()
+
+
+def test_an_unscoped_item_without_a_project_is_open_to_the_organization(world: World) -> None:
+    world.items = [_item("loose", EntityType.NOTE, created_by=BEN)]
+
+    assert world.reader == ADA
+    assert _rows(world.get().json())["loose"]["person"] == "Ben"
+
+
+def test_stats_count_the_view_the_map_was_drawn_from(world: World) -> None:
+    drawn = len(world.get().json()["ids"])
+    counted = world.client.get("/graph/stats")
+
+    assert counted.status_code == 200
+    # Everything on Ada's map, and the passage it leaves out.
+    assert counted.json() == {
+        "total_nodes": drawn + 1,
+        "total_edges": 5,
+        "by_type": {"project": 1, "task": 2, "note": 2, "topic": 1, "passage": 1},
+    }
+    assert len(snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE) == 1
+
+    world.reader = BEN
+    others = world.client.get("/graph/stats").json()
+    assert others["by_type"] == {"project": 2, "task": 2, "note": 2, "passage": 1}
+
+
 def test_passages_are_left_out_with_their_links(world: World) -> None:
     body = world.get().json()
 

@@ -38,7 +38,7 @@ class EntityType(StrEnum):
     PROCEDURE = "procedure"  # Step-by-step workflow or process
 
     # Graph-RAG types
-    COMMUNITY = "community"  # Entity cluster from community detection
+    COMMUNITY = "community"  # Cluster of connected entities; the server writes none
 
     # Collaboration types
     NOTE = "note"  # Timestamped note on a task

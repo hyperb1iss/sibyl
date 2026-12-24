@@ -25,10 +25,6 @@ from sibyl.persistence import organization_runtime
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services.graph_community_selection import (
-    DETECTION_MAX_ENTITIES,
-    DETECTION_MAX_RELATIONSHIPS,
-)
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_availability import (
     available_graph_entities,
@@ -89,38 +85,6 @@ async def get_graph_query_adapter(group_id: str):
     from sibyl.persistence.graph_runtime import get_graph_query_adapter as service
 
     return await service(group_id)
-
-
-async def get_hierarchical_graph(
-    _client: object,
-    group_id: str,
-    *,
-    project_ids: list[str] | None = None,
-    entity_types: list[str] | None = None,
-    max_nodes: int = 1000,
-    max_edges: int = 5000,
-    resolution: str = "detail",
-    cluster_id: str | None = None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-):
-    adapter = await get_graph_query_adapter(group_id)
-    return await adapter.get_hierarchical_graph(
-        project_ids=project_ids,
-        entity_types=entity_types,
-        max_nodes=max_nodes,
-        max_edges=max_edges,
-        resolution=resolution,
-        cluster_id=cluster_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
 
 
 router = APIRouter(
@@ -320,26 +284,6 @@ async def _graph_scope_reader(
         set(ctx.accessible_teams),
         set(ctx.accessible_delegations),
     )
-
-
-_UNASSIGNED_PROJECT_FOCUS = "__unassigned__"
-
-
-def _authorized_project_focus(
-    requested: list[str] | None,
-    accessible_projects: set[str],
-) -> list[str] | None:
-    """Narrow a caller's project filter to the projects they actually hold."""
-    if not isinstance(requested, list) or not requested:
-        return None
-    allowed = [
-        project_id
-        for project_id in requested
-        if project_id == _UNASSIGNED_PROJECT_FOCUS or project_id in accessible_projects
-    ]
-    # Everything the caller named was refused; focus on nothing rather than
-    # falling back to the unfocused graph.
-    return allowed or [_UNASSIGNED_PROJECT_FOCUS]
 
 
 async def _list_graph_entities(
@@ -937,111 +881,6 @@ async def get_subgraph(
     )
 
 
-@router.get("/hierarchical")
-@handle_workflow_errors("get_hierarchical_graph")
-async def get_hierarchical_graph_data(
-    org: AuthOrganization = Depends(get_current_organization),
-    ctx: AuthContext = Depends(get_auth_context),
-    projects: list[str] | None = Query(default=None, description="Filter by project IDs"),
-    types: list[EntityType] | None = Query(default=None, description="Filter by entity types"),
-    max_nodes: int = Query(default=1000, ge=100, le=2000, description="Maximum nodes"),
-    max_edges: int = Query(default=5000, ge=500, le=10000, description="Maximum edges"),
-    resolution: str = Query(
-        default="detail",
-        pattern="^(overview|detail)$",
-        description="Graph detail level",
-    ),
-    cluster_id: str | None = Query(default=None, description="Focus a specific cluster"),
-    request: Request = REQUEST_AUTO_INJECT_SENTINEL,
-) -> dict:
-    """Get hierarchical graph data with cluster assignments.
-
-    Returns actual nodes and edges (not aggregated bubbles) with each node
-    assigned to a cluster based on Louvain community detection.
-
-    This endpoint is designed for rich graph visualization:
-    - Up to 2000 nodes with real edges
-    - Each node has cluster_id for coloring
-    - Cluster metadata for legends
-    - Inter-cluster edges for summary views
-    """
-    group_id = str(org.id)
-    runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
-
-    # A caller-named project is a narrowing filter, never a grant: without
-    # this intersection an ordinary member could name a project they do not
-    # belong to and receive its task names and structure.
-    focused_projects = _authorized_project_focus(projects, accessible_projects)
-
-    data = await _unless_disconnected(
-        request,
-        get_hierarchical_graph(
-            runtime.client,
-            group_id,
-            project_ids=focused_projects,
-            entity_types=[t.value for t in types] if types else None,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            resolution=resolution,
-            cluster_id=cluster_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        ),
-    )
-
-    # Guard against focused-mode totals undercounting. If filtered data exists,
-    # don't surface 0 totals in the UI.
-    has_focus_filters = bool(projects or types)
-    if has_focus_filters and data.total_nodes == 0 and data.displayed_nodes > 0:
-        data.total_nodes = data.displayed_nodes
-    if has_focus_filters and data.total_edges == 0 and data.displayed_edges > 0:
-        data.total_edges = data.displayed_edges
-
-    def decorate(node: dict) -> dict:
-        entity_type_str = node.get("type", "episode")
-        try:
-            entity_type = EntityType(entity_type_str)
-        except ValueError:
-            entity_type = EntityType.EPISODE
-        return {
-            **node,
-            "label": (node.get("name") or node["id"][:20])[:50],
-            "color": get_entity_color(entity_type),
-        }
-
-    overview = None
-    if data.overview is not None:
-        overview = {
-            "nodes": [decorate(node) for node in data.overview.nodes],
-            "edges": data.overview.edges,
-            "clusters": data.overview.clusters,
-        }
-
-    return {
-        "nodes": [decorate(node) for node in data.nodes],
-        "edges": data.edges,
-        "clusters": data.clusters,
-        "cluster_edges": data.cluster_edges,
-        "total_nodes": data.total_nodes,
-        "total_edges": data.total_edges,
-        "displayed_nodes": data.displayed_nodes,
-        "displayed_edges": data.displayed_edges,
-        "resolution": data.resolution,
-        "recommended_resolution": data.recommended_resolution,
-        "overview": overview,
-    }
-
-
 @router.get(
     "/map",
     response_model=GraphMap,
@@ -1120,8 +959,7 @@ async def get_graph_stats(
         accessible_teams,
         accessible_delegations,
     ) = await _graph_scope_reader(ctx)
-    # Same snapshot key as the hierarchical and cluster views, so an
-    # organization holds one whole-graph snapshot rather than one per caller.
+    # The same cached view the map draws, so asking for both draws it once.
     snapshot = await _unless_disconnected(
         request,
         _get_visible_graph_snapshot(
@@ -1132,8 +970,6 @@ async def get_graph_stats(
             allowed_memory_scope_keys=memory_grants,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
-            max_entities=DETECTION_MAX_ENTITIES,
-            max_relationships=DETECTION_MAX_RELATIONSHIPS,
         ),
     )
     return {

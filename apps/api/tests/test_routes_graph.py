@@ -16,7 +16,7 @@ from tests.harness.auth import stub_auth_context
 
 
 def _org() -> SimpleNamespace:
-    return SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
+    return SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"), slug="example")
 
 
 def _ctx() -> AuthContext:
@@ -440,69 +440,9 @@ class TestGraphRoutes:
             assert current.await_args.args[1] == [row.id for row in live]
 
     @pytest.mark.asyncio
-    async def test_get_hierarchical_graph_data_uses_runtime_client(self) -> None:
-        runtime = SimpleNamespace(client=object())
-        data = SimpleNamespace(
-            nodes=[{"id": "task-1", "type": "task", "name": "Task One"}],
-            edges=[{"source": "task-1", "target": "task-2", "type": "RELATED_TO"}],
-            clusters=[{"id": "cluster-1"}],
-            cluster_edges=[],
-            total_nodes=0,
-            total_edges=0,
-            displayed_nodes=1,
-            displayed_edges=1,
-            resolution="overview",
-            recommended_resolution="detail",
-            overview=None,
-        )
-
-        with (
-            patch(
-                "sibyl.api.routes.graph.get_entity_graph_runtime",
-                AsyncMock(return_value=runtime),
-            ),
-            patch(
-                "sibyl.api.routes.graph.get_hierarchical_graph",
-                AsyncMock(return_value=data),
-            ) as get_hierarchical_graph,
-            _accessible_projects("proj-1"),
-        ):
-            result = await graph_routes.get_hierarchical_graph_data(
-                org=_org(),
-                ctx=_ctx(),
-                projects=["proj-1"],
-                types=[EntityType.TASK],
-                max_nodes=200,
-                max_edges=300,
-                resolution="overview",
-                cluster_id="cluster-1",
-            )
-
-        assert result["total_nodes"] == 1
-        assert result["total_edges"] == 1
-        assert result["nodes"][0]["label"] == "Task One"
-        assert result["nodes"][0]["color"] == graph_routes.get_entity_color(EntityType.TASK)
-        assert result["resolution"] == "overview"
-        assert result["overview"] is None
-        get_hierarchical_graph.assert_awaited_once_with(
-            runtime.client,
-            str(_org().id),
-            project_ids=["proj-1"],
-            entity_types=["task"],
-            max_nodes=200,
-            max_edges=300,
-            resolution="overview",
-            cluster_id="cluster-1",
-            principal_id=str(_ctx().user.id),
-            accessible_projects={"proj-1"},
-            allowed_memory_scope_keys=None,
-            accessible_teams=set(),
-            accessible_delegations=set(),
-        )
-
-    @pytest.mark.asyncio
-    async def test_hierarchical_graph_stops_when_the_client_disconnects(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("route", [graph_routes.get_graph_map, graph_routes.get_graph_stats])
+    async def test_whole_graph_work_stops_when_the_client_disconnects(
+        self, monkeypatch: pytest.MonkeyPatch, route
     ) -> None:
         runtime = SimpleNamespace(client=object())
         started = asyncio.Event()
@@ -518,71 +458,30 @@ class TestGraphRoutes:
             raise AssertionError("graph work should have been cancelled")
 
         request = SimpleNamespace(is_disconnected=AsyncMock(return_value=True))
+        ctx = _ctx()
+        members = {"user": ctx.user} if route is graph_routes.get_graph_map else {}
         monkeypatch.setattr(graph_routes, "_DISCONNECT_POLL_SECONDS", 0.01)
         with (
             patch(
                 "sibyl.api.routes.graph.get_entity_graph_runtime",
                 AsyncMock(return_value=runtime),
             ),
-            patch("sibyl.api.routes.graph.get_hierarchical_graph", abandoned_graph),
+            patch(
+                "sibyl.api.routes.graph.organization_runtime.list_org_members",
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                "sibyl_core.services.graph_community_snapshot._get_visible_graph_snapshot",
+                abandoned_graph,
+            ),
             _accessible_projects(),
             pytest.raises(HTTPException) as excinfo,
         ):
-            await graph_routes.get_hierarchical_graph_data(
-                org=_org(),
-                ctx=_ctx(),
-                projects=None,
-                types=None,
-                max_nodes=1000,
-                max_edges=5000,
-                resolution="detail",
-                cluster_id=None,
-                request=request,
-            )
+            await route(org=_org(), ctx=ctx, request=request, **members)
 
         assert excinfo.value.status_code == 499
         assert started.is_set()
         assert cancelled.is_set()
-
-    @pytest.mark.asyncio
-    async def test_get_hierarchical_graph_data_uses_type_filter_fallback_totals(self) -> None:
-        runtime = SimpleNamespace(client=object())
-        data = SimpleNamespace(
-            nodes=[{"id": "topic-1", "type": "topic", "name": "Topic One"}],
-            edges=[{"source": "topic-1", "target": "topic-2", "type": "RELATED_TO"}],
-            clusters=[],
-            cluster_edges=[],
-            total_nodes=0,
-            total_edges=0,
-            displayed_nodes=1,
-            displayed_edges=1,
-            resolution="detail",
-            recommended_resolution="detail",
-            overview=None,
-        )
-
-        with (
-            patch(
-                "sibyl.api.routes.graph.get_entity_graph_runtime",
-                AsyncMock(return_value=runtime),
-            ),
-            patch(
-                "sibyl.api.routes.graph.get_hierarchical_graph",
-                AsyncMock(return_value=data),
-            ),
-            _accessible_projects(),
-        ):
-            result = await graph_routes.get_hierarchical_graph_data(
-                org=_org(),
-                ctx=_ctx(),
-                types=[EntityType.TOPIC],
-                max_nodes=200,
-                max_edges=300,
-            )
-
-        assert result["total_nodes"] == 1
-        assert result["total_edges"] == 1
-        assert result["resolution"] == "detail"
 
     @pytest.mark.asyncio
     async def test_nodes_hide_a_co_members_private_memory(self) -> None:
@@ -632,50 +531,6 @@ class TestGraphRoutes:
             )
 
         assert [node.id for node in nodes] == ["episode_shared"]
-
-    @pytest.mark.asyncio
-    async def test_the_hierarchical_route_authorizes_as_the_reader(self) -> None:
-        """The hierarchy returns an entity's description, not just its id."""
-        runtime = SimpleNamespace(client=object())
-        reads: list[dict] = []
-
-        async def _hierarchical(_client, group_id, **kwargs):
-            reads.append({key: kwargs[key] for key in ("principal_id", "accessible_projects")})
-            return SimpleNamespace(
-                nodes=[],
-                edges=[],
-                clusters=[],
-                cluster_edges=[],
-                total_nodes=0,
-                total_edges=0,
-                displayed_nodes=0,
-                displayed_edges=0,
-                resolution="detail",
-                recommended_resolution="detail",
-                overview=None,
-            )
-
-        with (
-            patch(
-                "sibyl.api.routes.graph.get_entity_graph_runtime",
-                AsyncMock(return_value=runtime),
-            ),
-            patch("sibyl.api.routes.graph.get_hierarchical_graph", _hierarchical),
-            _accessible_projects("proj-1"),
-        ):
-            await graph_routes.get_hierarchical_graph_data(
-                org=_org(),
-                ctx=_ctx(),
-                projects=None,
-                types=None,
-                max_nodes=1000,
-                max_edges=5000,
-                resolution="detail",
-                cluster_id=None,
-            )
-
-        reader = str(_ctx().user.id)
-        assert reads == [{"principal_id": reader, "accessible_projects": {"proj-1"}}]
 
     @pytest.mark.asyncio
     async def test_edges_drop_an_edge_naming_a_private_endpoint(self) -> None:
