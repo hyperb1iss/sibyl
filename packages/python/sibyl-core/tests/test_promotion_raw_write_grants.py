@@ -42,21 +42,28 @@ def correction_runtime(runtime, monkeypatch):
     return runtime
 
 
-async def _project_entity(runtime, *, owner: str, entity_id: str) -> Entity:
+async def _project_entity(runtime, *, owner: str, entity_id: str, **metadata) -> Entity:
     entity = Entity(
         id=entity_id,
         entity_type=EntityType.DECISION,
         name="Prior project decision",
         content="Use the original project convention.",
         created_by=owner,
-        metadata={"memory_scope": "project", "scope_key": _PROJECT, "project_id": _PROJECT},
+        metadata={
+            "memory_scope": "project",
+            "scope_key": _PROJECT,
+            "project_id": _PROJECT,
+            **metadata,
+        },
     )
     await runtime.entity_manager.create_direct(entity)
     return entity
 
 
-async def _project_capture(runtime, *, author: str, promoted_entity_id: str | None = None):
-    metadata = {"project_id": _PROJECT}
+async def _project_capture(
+    runtime, *, author: str, promoted_entity_id: str | None = None, **metadata
+):
+    metadata = {"project_id": _PROJECT, **metadata}
     if promoted_entity_id:
         metadata["promoted_entity_id"] = promoted_entity_id
     return await remember_raw_memory(
@@ -330,6 +337,73 @@ async def test_a_correction_retires_a_named_entity_under_the_correction_rule(
     stored = await runtime.entity_manager.get(named.id)
     assert ("correction_blockers" in stored.metadata) is retired
     assert result.refused_entity_ids == ([] if retired else [named.id])
+
+
+@pytest.mark.parametrize("sources", [{"a": 1}, [1, 2], ["ok", None]])
+@pytest.mark.parametrize("entity_author", ["source-author", "someone-else"])
+async def test_a_row_with_unreadable_sources_is_judged_alone(
+    correction_runtime, content_store, sources, entity_author
+):
+    """An unreadable source list is no claim: the row answers to the correction rule."""
+    runtime = correction_runtime
+    broken = await _project_entity(
+        runtime, owner=entity_author, entity_id="decision_broken", raw_source_ids=sources
+    )
+    sound = await _project_entity(runtime, owner="source-author", entity_id="decision_sound")
+    source = await _project_capture(
+        runtime, author="source-author", promoted_ids=[broken.id, sound.id]
+    )
+
+    result = await apply_memory_correction(
+        organization_id=source.organization_id,
+        source_id=source.id,
+        principal_id="source-author",
+        action="redact",
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+    )
+
+    assert result.applied
+    retired = entity_author == "source-author"
+    assert result.propagation_complete is retired
+    assert result.refused_entity_ids == ([] if retired else [broken.id])
+    stored = {row: await runtime.entity_manager.get(row) for row in (broken.id, sound.id)}
+    assert "correction_blockers" in stored[sound.id].metadata
+    assert ("correction_blockers" in stored[broken.id].metadata) is retired
+
+
+async def test_a_row_that_cannot_be_read_does_not_shield_the_others(
+    correction_runtime, content_store, monkeypatch
+):
+    runtime = correction_runtime
+    for entity_id in ("decision_failing", "decision_sound"):
+        await _project_entity(runtime, owner="source-author", entity_id=entity_id)
+    source = await _project_capture(
+        runtime, author="source-author", promoted_ids=["decision_failing", "decision_sound"]
+    )
+
+    def fail_one(*, entity, **_grants):
+        if entity.id == "decision_failing":
+            raise TypeError("unreadable owner")
+        return True
+
+    monkeypatch.setattr(
+        "sibyl_core.services.memory_lifecycle._promoted_entity_retirement_allowed", fail_one
+    )
+    result = await apply_memory_correction(
+        organization_id=source.organization_id,
+        source_id=source.id,
+        principal_id="source-author",
+        action="mark_wrong",
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+    )
+
+    assert result.applied
+    assert not result.propagation_complete
+    assert result.refused_entity_ids == ["decision_failing"]
+    sound = await runtime.entity_manager.get("decision_sound")
+    assert "correction_blockers" in sound.metadata
 
 
 async def test_an_authors_correction_reaches_the_copy_someone_else_promoted(

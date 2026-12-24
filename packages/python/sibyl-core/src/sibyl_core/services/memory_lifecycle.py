@@ -191,6 +191,14 @@ class _CorrectionGraphTargets:
         return [*self.direct, *self.projections]
 
 
+def _lists_source(metadata: Mapping[str, Any] | None, memory_id: str) -> bool:
+    """Whether a row names this capture as a source. An unreadable list names none."""
+    try:
+        return memory_id in declared_source_ids(metadata)
+    except ValueError:
+        return False
+
+
 async def _correction_graph_entity_ids(
     runtime: Any,
     *,
@@ -313,29 +321,33 @@ async def _correction_graph_entity_ids(
     authorized: list[str] = list(projected)
     for entity_id in dict.fromkeys(declared):
         allowed = False
+        error_type = None
         try:
             target = await runtime.entity_manager.get(entity_id)
-        except Exception:
-            target = None
-        if target is not None:
             # A row that lists this capture as its source is one the lineage
             # walk retires whoever promoted it. Any other row is only the
             # caller's claim, and answers to the correction rule in its own right.
-            allowed = memory.id in declared_source_ids(
-                target.metadata
-            ) or _promoted_entity_retirement_allowed(
-                entity=target,
-                principal_id=principal_id,
-                writable_projects=writable_projects,
-                maintained_projects=maintained_projects,
+            allowed = target is not None and (
+                _lists_source(target.metadata, memory.id)
+                or _promoted_entity_retirement_allowed(
+                    entity=target,
+                    principal_id=principal_id,
+                    writable_projects=writable_projects,
+                    maintained_projects=maintained_projects,
+                )
             )
-        if allowed and allowed_memory_scope_keys is not None:
-            allowed = suppression_target_visible(
-                target,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            )
+            if allowed and allowed_memory_scope_keys is not None:
+                allowed = suppression_target_visible(
+                    target,
+                    principal_id=principal_id,
+                    accessible_projects=accessible_projects,
+                    allowed_memory_scope_keys=allowed_memory_scope_keys,
+                )
+        except Exception as exc:
+            # One row nobody can decide on is refused by itself. It must not
+            # keep the rows around it in recall.
+            allowed = False
+            error_type = type(exc).__name__
         if allowed:
             authorized.append(entity_id)
             continue
@@ -343,6 +355,7 @@ async def _correction_graph_entity_ids(
             "memory_correction_graph_target_refused",
             source_id=memory.id,
             entity_id=entity_id,
+            error_type=error_type,
         )
         refused.append(entity_id)
 
@@ -461,9 +474,9 @@ async def _correction_projected_row_ids(
     at all, which is the narrowing the passage-only version got from its
     entity-type filter. It is not the security boundary: the parents are rows
     this correction was already authorized against, and each projected row is
-    re-checked for readability exactly like a provenance row, because neither
-    lineage nor `projection_kind` is server-owned and naming a parent must not
-    be enough to have somebody else's row retired.
+    re-checked for readability exactly like a provenance row, because rows
+    written before lineage became server-owned can carry a planted parent, and
+    naming one must not be enough to have somebody else's row retired.
     """
 
     parents = [str(parent_id) for parent_id in dict.fromkeys(parent_ids) if parent_id]
