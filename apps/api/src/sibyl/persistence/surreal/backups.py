@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from sibyl.config import settings as app_settings
 from sibyl.persistence.backups_common import (
     BackupListResult,
     BackupRecord,
@@ -60,24 +59,17 @@ async def _count_query(query: str, **params: object) -> int:
 
 
 def _database_dump_supported() -> bool:
-    return resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
-    ).database_dump_supported
+    return resolve_backup_runtime_options().database_dump_supported
 
 
 def _effective_include_database_dump(requested: bool | None = None) -> bool:
     return resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_database_dump=requested,
     ).include_database_dump
 
 
 def _effective_include_graph(requested: bool | None = None) -> bool:
     return resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_graph=requested,
     ).include_graph
 
@@ -96,8 +88,6 @@ def _backup_settings_from_record(record: dict[str, object]) -> BackupSettingsRec
     now = _utcnow()
     include_database_dump = _record_include_database_dump(record)
     options = resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_database_dump=include_database_dump,
         include_graph=_coerce_bool(record.get("include_graph"), default=True),
     )
@@ -121,8 +111,6 @@ def _backup_settings_from_record(record: dict[str, object]) -> BackupSettingsRec
 
 def _backup_settings_record(settings: BackupSettingsRecord) -> dict[str, object]:
     options = resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_database_dump=settings.include_database_dump,
         include_graph=settings.include_graph,
     )
@@ -145,8 +133,6 @@ def _backup_from_record(record: dict[str, object]) -> BackupRecord:
     now = _utcnow()
     include_database_dump = _record_include_database_dump(record)
     options = resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_database_dump=include_database_dump,
         include_graph=_coerce_bool(record.get("include_graph"), default=True),
     )
@@ -178,8 +164,6 @@ def _backup_from_record(record: dict[str, object]) -> BackupRecord:
 
 def _backup_record(backup: BackupRecord) -> dict[str, object]:
     options = resolve_backup_runtime_options(
-        store=app_settings.store,
-        auth_store=app_settings.auth_store,
         include_database_dump=backup.include_database_dump,
         include_graph=backup.include_graph,
     )

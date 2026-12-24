@@ -29,7 +29,6 @@ from sibyl.backup_archives import (
     backup_archives_shared,
 )
 from sibyl.backup_ids import generate_backup_id
-from sibyl.config import settings
 from sibyl.persistence.backups_common import (
     BackupRuntimeOptions,
     resolve_backup_runtime_options,
@@ -62,8 +61,6 @@ def _backup_runtime_options(
     include_graph: bool | None,
 ) -> BackupRuntimeOptions:
     return resolve_backup_runtime_options(
-        store=settings.store,
-        auth_store=settings.auth_store,
         include_database_dump=include_database_dump,
         include_graph=include_graph,
     )
