@@ -1494,7 +1494,7 @@ async def test_manage_mcp_action_denies_inaccessible_task_project(monkeypatch) -
             AsyncMock(return_value=runtime),
         ),
         patch("sibyl_core.tools.manage.manage", manage),
-        pytest.raises(ValueError, match="unverified_membership"),
+        pytest.raises(ValueError, match=r"^Entity not found: task-1$"),
     ):
         await _manage_mcp_action(
             action="complete_task",
@@ -2195,9 +2195,8 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
     project write. A contributor on a shared project could complete, block or
     archive another principal's private task by id.
     """
-    monkeypatch.setattr(
-        mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-shared"})
-    )
+    for grant in ("get_accessible_projects", "get_writable_projects"):
+        monkeypatch.setattr(mcp_context_module, grant, AsyncMock(return_value={"project-shared"}))
     bob = str(uuid4())
     ctx = McpContext(org_id=str(uuid4()), user_id=bob, scopes=["mcp"])
 
@@ -2229,9 +2228,8 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
                 entity_id="task_target",
             )
 
-    others_private = await _decide(_target("private", "alice"))
-    assert others_private.allowed is False
-    assert others_private.reason == "private_target_not_owned"
+    with pytest.raises(ValueError, match=r"^Entity not found: task_target$"):
+        await _decide(_target("private", "alice"))
 
     own_private = await _decide(_target("private", bob))
     assert own_private.allowed is True
@@ -2243,14 +2241,7 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
 
 @pytest.mark.asyncio
 async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypatch) -> None:
-    """Asserts the effect, not the decision.
-
-    The previous test called the resolver directly and checked what it
-    returned. The dispatcher computed that decision and then ignored it —
-    twenty-one references to policy_decision and not one read .allowed — so
-    the mutation ran anyway and the response merely carried a policy_reason
-    explaining why it should not have. A test that asserts a returned decision
-    cannot see that.
+    """Asserts the effect, not the refusal.
 
     This drives the dispatcher and asserts three effects: no workflow
     transition ran, no idempotency reservation was taken, and the owner is
@@ -2317,7 +2308,7 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
         return "executed"
 
     outcome = await _dispatch(_target("private", "alice"), bob, idempotency_key="key-1")
-    assert outcome == "private_target_not_owned"
+    assert outcome == "Entity not found: task_target"
     # The effect: nothing ran and nothing was reserved.
     assert transitions == []
     assert reservations == []

@@ -3,7 +3,7 @@
 from dataclasses import asdict
 
 import pytest
-from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from tests.test_entity_membership_reads import (
     membership_entities as membership_entities,  # noqa: PLC0414
@@ -56,9 +56,8 @@ async def test_registered_traversal_checks_retained_source_audience(membership_e
         result = await runtime.mcp.call_tool("fetch_slice", {"entity_id": runtime.passage_id})
         assert not result.is_error, result
     else:
-        with pytest.raises(UnexpectedToolError) as denied:
+        with pytest.raises(ToolError, match=f"Entity not found: {runtime.passage_id}"):
             await runtime.mcp.call_tool("fetch_slice", {"entity_id": runtime.passage_id})
-        assert isinstance(denied.value.__cause__, KeyError)
     assert before == await graph.client.execute_query("SELECT * FROM entity ORDER BY uuid;")
 
 
@@ -292,9 +291,8 @@ async def test_modern_traversal_fresh_authority_and_retirement(
     assert not seed.is_error, seed
     assert not seed.structured_content["origins"]
     assert target.id in seed.structured_content["unresolved"]
-    with pytest.raises(UnexpectedToolError) as denied:
+    with pytest.raises(ToolError, match=f"Entity not found: {target.id}"):
         await runtime.mcp.call_tool("fetch_slice", {"entity_id": target.id})
-    assert isinstance(denied.value.__cause__, KeyError)
     await runtime.auth.execute_query(
         "CREATE organization_members CONTENT $record;",
         record={
@@ -330,9 +328,8 @@ async def test_modern_traversal_fresh_authority_and_retirement(
     assert not expected & await registered_neighbors(
         runtime, anchor.id, relationship="RELATED_TO", depth=2
     )
-    with pytest.raises(UnexpectedToolError) as denied:
+    with pytest.raises(ToolError, match=f"Entity not found: {target.id}"):
         await runtime.mcp.call_tool("fetch_slice", {"entity_id": target.id})
-    assert isinstance(denied.value.__cause__, KeyError)
     assert before == await runtime.graph.client.execute_query("SELECT * FROM entity ORDER BY uuid;")
     assert (await runtime.graph.entity_manager.get(target.id)).content == target.content
 
@@ -385,9 +382,8 @@ async def test_fetch_slice_refreshes_source_after_discovery(operational_traversa
         return rows
 
     monkeypatch.setattr(relationship_type, "get_related_entities", discovery)
-    with pytest.raises(UnexpectedToolError) as denied:
+    with pytest.raises(ToolError, match=f"Entity not found: {target.id}"):
         await runtime.mcp.call_tool("fetch_slice", {"entity_id": target.id})
-    assert isinstance(denied.value.__cause__, KeyError)
     assert len(corrected_after_discovery) == 1
     assert (await runtime.graph.entity_manager.get(target.id)).content == target.content
 

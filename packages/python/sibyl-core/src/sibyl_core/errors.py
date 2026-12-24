@@ -54,8 +54,8 @@ class SourceObservationConflictError(SibylError):
     """A source observation changed before a derived publication committed."""
 
 
-class ValidationError(SibylError):
-    """Raised when input validation fails."""
+class ValidationError(SibylError, ValueError):
+    """Input that is missing, or that cannot be read. The message says which."""
 
 
 class WriteRefusedError(SibylError, ValueError):

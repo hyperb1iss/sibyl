@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, replace
 from typing import Any
 
+from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.models.context import ContextIntent, ContextLayer, ContextPack
@@ -1147,7 +1148,7 @@ async def plan_synthesis(
 ) -> SynthesisRun:
     goal = " ".join(request.goal.strip().split())
     if not goal:
-        raise ValueError("goal is required")
+        raise ValidationError("goal is required")
     if not organization_id:
         raise ValueError("organization_id is required")
 

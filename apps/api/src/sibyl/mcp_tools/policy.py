@@ -5,6 +5,7 @@ import structlog
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.memory_targets import RelationshipReaderScope, validate_relationship_targets
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import get_project_default_memory_scope
 from sibyl_core.auth.memory_policy import (
     DefaultWriteScope,
@@ -100,7 +101,7 @@ def deny_api_key_memory_scope(
         scope_key=scope_key,
     )
     log_policy_decision(ctx=ctx, decision=decision, surface=surface)
-    raise ValueError(decision.reason)
+    raise ToolRefusedError(decision.reason)
 
 
 async def resolve_capture_default_scope(
@@ -167,12 +168,12 @@ async def authorize_memory_request(
     log_policy_decision(ctx=ctx, decision=decision, surface=surface)
     if not decision.allowed:
         if write and memory_scope == "project" and decision.reason == "unverified_membership":
-            raise ValueError(
+            raise ToolRefusedError(
                 "unverified_membership: project writes require contributor access; "
                 "ask a project owner or organization admin to grant it. "
                 "API-key project restrictions also apply."
             )
-        raise ValueError(decision.reason)
+        raise ToolRefusedError(decision.reason)
     if not memory_scope_allowed(ctx, memory_scope=memory_scope, scope_key=scope_key):
         deny_api_key_memory_scope(
             ctx=ctx,
@@ -247,9 +248,9 @@ async def validate_task_epic(
     try:
         epic = await runtime.entity_manager.get(epic_id)
     except (EntityNotFoundError, KeyError):
-        raise ValueError(f"Epic not found: {epic_id}") from None
+        raise ToolRefusedError(f"Epic not found: {epic_id}") from None
     if refusal := epic_refusal(epic, epic_id, project):
-        raise ValueError(refusal)
+        raise ToolRefusedError(refusal)
 
 
 async def validate_relationship_targets_for_caller(

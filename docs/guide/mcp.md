@@ -175,9 +175,8 @@ graph.
 
 ## If the client reports an error
 
-When a tool call fails, the agent usually sees only `Error executing tool`, and the server's log has
-the reason. The messages in quotation marks below appear there, unless they come from the connection
-itself.
+When a tool call is refused, the agent sees the reason after `Error executing tool`. If there is no
+reason, the server itself failed, and its log says why.
 
 | Message                                                          | What to do                                                                                         |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |

@@ -223,9 +223,9 @@ Most problems come back with `success: false` and one of these in `message`:
 | `... is locked by another writer; retry shortly` | Retry                                                         |
 | `Memory correction denied: ...`                  | The rest of the message is the reason                         |
 
-Two others reach the client only as `Error executing tool manage`:
+Two others come back as [errors](./index.md#errors-over-mcp), without `success`:
 
-| [Reason](./index.md#errors-over-mcp) | What to do                                            |
-| ------------------------------------ | ----------------------------------------------------- |
-| `KeyError: '<id>'`                   | No entry has this `entity_id`, or you may not read it |
-| `organization_write_forbidden`       | You are a viewer in this organization                 |
+| Reason                         | What to do                                            |
+| ------------------------------ | ----------------------------------------------------- |
+| `Entity not found: <id>`       | No entry has this `entity_id`, or you may not read it |
+| `organization_write_forbidden` | You are a viewer in this organization                 |

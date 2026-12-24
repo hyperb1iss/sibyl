@@ -22,7 +22,7 @@ from sibyl.api.idempotency import (
 )
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
-from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind
+from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind, ToolRefusedError
 from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
@@ -58,7 +58,7 @@ async def _claim_remember_idempotency(
     if claimed:
         return record, None
     if record.request_hash != idempotency_request_hash(payload):
-        raise ValueError("idempotency_key was already used for a different request")
+        raise ToolRefusedError("idempotency_key was already used for a different request")
     if idempotency_record_pending(record):
         # The request serializer holds this key's lock, so no executor is
         # live. Adopt the interrupted reservation and complete its receipt.
@@ -109,7 +109,7 @@ def _normalized_idempotency_key(idempotency_key: str | None) -> str | None:
         return None
     key = idempotency_key.strip()
     if not key or len(key) > 255:
-        raise ValueError("idempotency_key must be a non-empty string up to 255 characters")
+        raise ToolRefusedError("idempotency_key must be a non-empty string up to 255 characters")
     return key
 
 
@@ -144,7 +144,7 @@ async def _remember_mcp_memory(
         require_project_when_restricted=True,
     )
     if not ctx.user_id:
-        raise ValueError("User context required to remember raw source material.")
+        raise ToolRefusedError("User context required to remember raw source material.")
     principal_id = ctx.user_id
     idempotency_key = _normalized_idempotency_key(idempotency_key)
     expires_at = resolve_capture_expiry(expires_in=expires)
@@ -512,7 +512,7 @@ async def _add_mcp_entity(
         and ctx.authority.is_service
     ):
         # A project's creator owns it, and a bot never owns a project.
-        raise ValueError("bot_forbidden: bots cannot create projects")
+        raise ToolRefusedError("bot_forbidden: bots cannot create projects")
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,
@@ -592,7 +592,7 @@ async def _add_mcp_entity(
     payload = serialization.to_dict(result)
     if normalized_entity_type == "project" and payload.get("success") and payload.get("id"):
         if not ctx.user_id:
-            raise ValueError("user_context_required")
+            raise ToolRefusedError("user_context_required")
         await create_project_record(
             organization_id=UUID(ctx.org_id),
             owner_user_id=UUID(ctx.user_id),

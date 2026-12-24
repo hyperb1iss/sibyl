@@ -66,14 +66,14 @@ curl -s "$SERVER/mcp" \
 Both work on the same data, with the same accounts, roles, and project access. Use REST when your
 own code decides what to call, and MCP when a model does.
 
-|                       | REST, under `/api`                                         | MCP, at `/mcp`                                                |
-| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
-| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                                      |
-| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from          |
-| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                             |
-| A refused call        | A status code, an error code, and the reason               | `isError: true`, often [without the reason](#errors-over-mcp) |
-| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                         |
-| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                         |
+|                       | REST, under `/api`                                         | MCP, at `/mcp`                                       |
+| --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
+| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
+| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from |
+| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                    |
+| A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
+| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
+| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                |
 
 ### MCP Tools
 
@@ -199,17 +199,20 @@ Three answers do not have this shape. A path that does not exist and a refused
 
 ### Errors Over MCP
 
-A tool that cannot do what you asked returns `isError: true`, and most often only this text:
+A tool that cannot do what you asked returns `isError: true` and the reason:
 
 ```text
-Error executing tool search
+Error executing tool search: Project access denied: project_ff36e7926972
 ```
 
-The reason is in the server's log, not in the answer. Each tool's page lists the reasons, so check
-your call against that list. An administrator of the server can also read the log, with
-`sibyl logs tail` or the [`logs`](./mcp-logs.md) tool. You do get the reason when an argument is
-missing or has the wrong type, and from `manage`, which usually answers with `success: false` and a
-`message`.
+Each tool's page lists the reasons it gives. `add`, `remember`, and `manage` can also answer with
+`success: false` and a `message`.
+
+An entry that you may not read has the same answer as one that does not exist.
+
+When the text ends at the tool's name, as in `Error executing tool search`, the server itself
+failed. The cause is only in its log, which an administrator of the server can read with
+`sibyl logs tail` or the [`logs`](./mcp-logs.md) tool.
 
 ## Retries
 

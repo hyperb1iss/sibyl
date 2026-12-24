@@ -10,6 +10,7 @@ import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.api.context_audit import log_context_pack_audit
 from sibyl.mcp_tools import serialization
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.services.recall_limits import (
     RecallConcurrencyLimitExceededError,
     recall_concurrency_slot,
@@ -58,7 +59,7 @@ async def compile_context_pack(
     # from the scope rule. A pack then reads one project unless every project
     # was asked for by name.
     if project is None and not all_projects:
-        raise ValueError(PROJECT_SCOPE_REQUIRED)
+        raise ToolRefusedError(PROJECT_SCOPE_REQUIRED)
     accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
     memory_scope = "project" if project else "private"
     scope_key = project
@@ -75,7 +76,7 @@ async def compile_context_pack(
             surface="mcp_context",
         )
     if ctx.user_id is None:
-        raise ValueError("User context required for recall.")
+        raise ToolRefusedError("User context required for recall.")
     try:
         async with recall_concurrency_slot(
             organization_id=ctx.org_id,
@@ -103,7 +104,7 @@ async def compile_context_pack(
                 else None,
             )
     except RecallConcurrencyLimitExceededError as exc:
-        raise ValueError("recall_concurrency_limit_exceeded") from exc
+        raise ToolRefusedError("recall_concurrency_limit_exceeded") from exc
     payload = context_pack_to_dict(pack)
     rendered = render_context_pack(pack, token_budget=markdown_token_budget)
     payload["markdown"] = rendered.markdown
@@ -211,9 +212,9 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         # Get full context from authenticated MCP session
         ctx = await mcp_context.require_context()
         if not project and not all_projects:
-            raise ValueError(PROJECT_SCOPE_REQUIRED)
+            raise ToolRefusedError(PROJECT_SCOPE_REQUIRED)
         if project is not None and all_projects:
-            raise ValueError("Choose project or all_projects, not both.")
+            raise ToolRefusedError("Choose project or all_projects, not both.")
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
 
@@ -526,17 +527,23 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         ctx = await mcp_context.require_context()
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
-        result = await _fetch_slice(
-            entity_id,
-            organization_id=ctx.org_id,
-            window=window,
-            content_max_chars=content_max_chars,
-            principal_id=getattr(ctx, "user_id", None),
-            accessible_projects=accessible_projects,
-            accessible_teams=set(ctx.accessible_teams),
-            accessible_delegations=set(ctx.accessible_delegations),
-            allowed_memory_scope_keys=(
-                set(api_key_memory_scope_keys) if api_key_memory_scope_keys is not None else None
-            ),
-        )
+        try:
+            result = await _fetch_slice(
+                entity_id,
+                organization_id=ctx.org_id,
+                window=window,
+                content_max_chars=content_max_chars,
+                principal_id=getattr(ctx, "user_id", None),
+                accessible_projects=accessible_projects,
+                accessible_teams=set(ctx.accessible_teams),
+                accessible_delegations=set(ctx.accessible_delegations),
+                allowed_memory_scope_keys=(
+                    set(api_key_memory_scope_keys)
+                    if api_key_memory_scope_keys is not None
+                    else None
+                ),
+            )
+        except KeyError as exc:
+            # Missing and unreadable memories raise the same error on purpose.
+            raise ToolRefusedError(f"Entity not found: {entity_id}") from exc
         return serialization.to_dict(result)

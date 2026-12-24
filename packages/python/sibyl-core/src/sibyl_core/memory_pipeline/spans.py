@@ -31,6 +31,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from sibyl_core.errors import ValidationError
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -77,7 +79,7 @@ AGENT_SPANS_METADATA_KEY = "agent_spans"
 AGENT_ATOMIC_METADATA_KEY = "agent_atomic"
 
 
-class MemoryStructureError(ValueError):
+class MemoryStructureError(ValidationError):
     """An agent-supplied cut plan the server will not accept.
 
     Carries the field it faults so a surface can render a 422 that names what to

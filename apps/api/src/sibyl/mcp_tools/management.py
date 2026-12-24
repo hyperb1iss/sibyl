@@ -19,6 +19,7 @@ from sibyl.api.idempotency import (
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
     resolve_accessible_team_scope_keys,
@@ -29,7 +30,9 @@ from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl.services.memory_correction_disclosure import filter_correction_disclosure
 from sibyl.services.work_item_workflow import WorkItemAction
 from sibyl_core.auth import ProjectRole
-from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
+from sibyl_core.auth.memory_policy import MemoryPolicyDecision
+from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
     get_raw_memory,
@@ -57,6 +60,14 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
 MCP_PROJECT_ID_POLICY_ACTIONS = {"detect_cycles", "prioritize"}
 
 
+def _target_not_found(entity_id: str) -> ToolRefusedError:
+    """The one answer for an entry that is missing and for one the caller may not read.
+
+    Any other refusal would tell the caller that the entry exists.
+    """
+    return ToolRefusedError(f"Entity not found: {entity_id}")
+
+
 async def _mcp_entity_write_target(
     *, organization_id: str, entity_id: str
 ) -> tuple[str | None, dict[str, Any]]:
@@ -71,9 +82,12 @@ async def _mcp_entity_write_target(
     from sibyl_core.tools.helpers import _project_id_for_policy
 
     runtime = await get_surreal_graph_runtime(organization_id)
-    entity = await runtime.entity_manager.get(entity_id)
+    try:
+        entity = await runtime.entity_manager.get(entity_id)
+    except (EntityNotFoundError, KeyError):
+        entity = None
     if entity is None:
-        return None, {}
+        raise _target_not_found(entity_id)
     metadata = getattr(entity, "metadata", None)
     return _project_id_for_policy(entity), dict(metadata) if isinstance(metadata, dict) else {}
 
@@ -81,7 +95,7 @@ async def _mcp_entity_write_target(
 async def _require_correction_project_write(ctx: mcp_context.McpContext, project_id: str) -> None:
     """Resolve the real project role before treating visibility as write authority."""
     if ctx.api_key_project_ids is not None and project_id not in ctx.api_key_project_ids:
-        raise ValueError("project_write_not_allowed")
+        raise ToolRefusedError("project_write_not_allowed")
     auth_ctx = await resolve_auth_context(
         claims={"sub": ctx.user_id, "org": ctx.org_id, "scopes": list(ctx.scopes or [])}
     )
@@ -93,7 +107,7 @@ async def _require_correction_project_write(ctx: mcp_context.McpContext, project
             require_existing_project=True,
         )
     except ProjectAuthorizationError as exc:
-        raise ValueError("project_write_not_allowed") from exc
+        raise ToolRefusedError("project_write_not_allowed") from exc
 
 
 async def _authorize_mcp_manage_action(
@@ -118,11 +132,7 @@ async def _authorize_mcp_manage_action(
                 source_id=entity_id,
             )
         if memory is None:
-            return None
-        if memory.memory_scope is MemoryScope.PRIVATE and memory.principal_id != ctx.user_id:
-            raise ValueError("principal_mismatch")
-        if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
-            await _require_correction_project_write(ctx, memory.scope_key)
+            raise _target_not_found(entity_id)
         accessible_teams = (
             await resolve_accessible_team_scope_keys(
                 user_id=ctx.user_id,
@@ -132,6 +142,16 @@ async def _authorize_mcp_manage_action(
             if memory.memory_scope is MemoryScope.TEAM and ctx.user_id
             else None
         )
+        if not _authorize_share_source_read(
+            memory=memory,
+            principal_id=ctx.user_id,
+            accessible_projects=await mcp_context.get_accessible_projects(ctx),
+            accessible_teams=accessible_teams,
+            accessible_delegations=ctx.accessible_delegations,
+        ).allowed:
+            raise _target_not_found(entity_id)
+        if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
+            await _require_correction_project_write(ctx, memory.scope_key)
         return await mcp_policy.authorize_memory_request(
             ctx=ctx,
             write=normalized_action not in ANALYSIS_ACTIONS,
@@ -159,17 +179,7 @@ async def _authorize_mcp_manage_action(
                 target_metadata.get("principal_id") or target_metadata.get("scope_key") or ""
             )
             if not owner or not ctx.user_id or owner != str(ctx.user_id):
-                return MemoryPolicyDecision(
-                    action=(
-                        MemoryPolicyAction.READ
-                        if normalized_action in ANALYSIS_ACTIONS
-                        else MemoryPolicyAction.WRITE
-                    ),
-                    allowed=False,
-                    reason="private_target_not_owned",
-                    memory_scope=MemoryScope.PRIVATE,
-                    scope_key=owner or None,
-                )
+                raise _target_not_found(entity_id)
             return await mcp_policy.authorize_memory_request(
                 ctx=ctx,
                 write=normalized_action not in ANALYSIS_ACTIONS,
@@ -177,6 +187,9 @@ async def _authorize_mcp_manage_action(
                 scope_key=None,
                 surface="mcp_manage",
             )
+        readable = await mcp_context.get_accessible_projects(ctx)
+        if project_id and readable is not None and project_id not in readable:
+            raise _target_not_found(entity_id)
     else:
         return None
 
@@ -245,7 +258,7 @@ async def _manage_workflow_transition(
     """
     from sibyl.locks import LockAcquisitionError
     from sibyl.services.work_item_workflow import EPIC_TRANSITIONS, transition_work_item
-    from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError, RevisionConflictError
+    from sibyl_core.errors import InvalidTransitionError, RevisionConflictError
     from sibyl_core.tools.manage import _deprecation_notice
 
     def _response(
@@ -280,7 +293,7 @@ async def _manage_workflow_transition(
         runtime = await get_surreal_graph_runtime(ctx.org_id)
         try:
             entity = await runtime.entity_manager.get(entity_id)
-        except EntityNotFoundError:
+        except (EntityNotFoundError, KeyError):
             entity = None
         if not entity:
             return _response(success=False, message=f"Epic not found: {entity_id}")
@@ -566,7 +579,7 @@ async def _manage_mcp_action(
     # the idempotency reservation deliberately: a refused action must not
     # strand a reservation row that a later legitimate retry would replay.
     if policy_decision is not None and not policy_decision.allowed:
-        raise ValueError(policy_decision.reason)
+        raise ToolRefusedError(policy_decision.reason)
 
     normalized_action = action.lower().strip()
     request_data = dict(data or {})

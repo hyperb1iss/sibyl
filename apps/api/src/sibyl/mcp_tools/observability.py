@@ -5,6 +5,7 @@ from typing import Any
 from mcp.server import MCPServer
 
 import sibyl.mcp_tools.context as mcp_context
+from sibyl.mcp_tools.contracts import ToolRefusedError
 
 
 def require_server_admin(ctx: mcp_context.McpContext) -> None:
@@ -14,7 +15,7 @@ def require_server_admin(ctx: mcp_context.McpContext) -> None:
     personal organization, so an organization role gates nothing here.
     """
     if ctx.authority is None or ctx.authority.user.is_admin is not True:
-        raise ValueError("Server administrator required for log access")
+        raise ToolRefusedError("Server administrator required for log access")
 
 
 def register_observability_tools(mcp: MCPServer) -> None:

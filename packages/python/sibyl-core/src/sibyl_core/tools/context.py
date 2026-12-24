@@ -19,6 +19,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.backends.surreal.fulltext import build_fulltext_terms, fulltext_tokens
 from sibyl_core.embeddings.providers import configured_embedding_provider
+from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.lifecycle import (
     GRAPH_RECALL_EXCLUSION_KEYS,
     RECONCILE_PENDING_KEY,
@@ -1560,7 +1561,7 @@ async def compile_context(
     goal = goal.strip()
     if not goal:
         msg = "goal is required"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     if organization_id is None:
         msg = "organization_id is required"
         raise ValueError(msg)
