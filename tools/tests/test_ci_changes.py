@@ -385,25 +385,32 @@ def test_test_suites_use_independent_runners_and_miss_none() -> None:
     assert job["if"] == "needs.changes.outputs.run_tests == 'true'"
     assert job["strategy"]["fail-fast"] is False
     suites = job["strategy"]["matrix"]["include"]
+    api = 'moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"'
     assert {(entry["suite"], entry.get("shard")): entry["command"] for entry in suites} == {
-        ("api", None): "moon run api:test-cov",
+        ("api", "1/2"): api,
+        ("api", "2/2"): api,
         ("cli", None): "moon run cli:test-cov",
         ("core", "1/2"): "moon run core:test-cov",
         ("core", "2/2"): "moon run core:test-cov",
         ("web", None): "moon run web:test-cov",
         ("eval", None): "moon run bench-gate && moon run bench-gate-test",
     }
-    assert len(suites) == 6  # noqa: PLR2004 - a duplicate entry would hide in the dict
+    assert len(suites) == 7  # noqa: PLR2004 - a duplicate entry would hide in the dict
+    run = next(step for step in job["steps"] if step.get("name") == "Run test suite")
+    assert run["run"] == "${{ matrix.command }}"
+    assert run["env"] == {"SHARD": "${{ matrix.shard }}"}
 
 
-def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:
+def test_suite_shards_cover_every_slice_and_get_distinct_names() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["test-suites"]
-    shards = [entry["shard"] for entry in job["strategy"]["matrix"]["include"] if "shard" in entry]
-    totals = {int(shard.split("/")[1]) for shard in shards}
-    assert len(totals) == 1
-    (total,) = totals
-    assert sorted(int(shard.split("/")[0]) for shard in shards) == list(range(1, total + 1))
+    shards: dict[str, list[str]] = {}
+    for entry in job["strategy"]["matrix"]["include"]:
+        if "shard" in entry:
+            shards.setdefault(entry["suite"], []).append(entry["shard"])
+    assert set(shards) == {"api", "core"}
+    for slices in shards.values():
+        assert slices == [f"{index}/{len(slices)}" for index in range(1, len(slices) + 1)]
     assert job["name"] == (
         "Test Suite (${{ matrix.shard && format('{0} {1}', matrix.suite, matrix.shard)"
         " || matrix.suite }})"
