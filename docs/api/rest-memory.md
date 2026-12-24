@@ -718,7 +718,8 @@ A job that does not exist, or that belongs to another organization, has the stat
 ## Memory Space Administration
 
 A memory space is a record of a scope, with a name and a list of members. Administrators use spaces
-to see and limit what a person or an agent can recall. They need the owner or admin role.
+to see and limit what a person or an agent can recall. They need the owner or admin role, and a
+signed-in session or an API key with no bindings.
 
 | Method | Path                                            | Does                                                                                  |
 | ------ | ----------------------------------------------- | ------------------------------------------------------------------------------------- |

@@ -71,7 +71,11 @@ Binding also limits administration, even when the key's owner is an admin or own
 | Manage organization members, roles, invitations, or the organization itself | Not possible                                                                                                                |
 | Create or revoke API keys, manage bots, or change account details           | Not possible                                                                                                                |
 | Change or delete work that belongs to no project                            | Not possible                                                                                                                |
-| Run backups, restores, and organization-wide repairs                        | Not possible                                                                                                                |
+| Manage memory spaces, or preview what they show a person                    | Not possible                                                                                                                |
+| Add, change, crawl, or delete documentation sources and their pages         | Not possible                                                                                                                |
+| Read the audit log                                                          | Not possible                                                                                                                |
+| Run backups, restores, organization-wide repairs, jobs, or debug queries    | Not possible                                                                                                                |
+| Change server settings, or read server logs and telemetry                   | Not possible                                                                                                                |
 
 Deleting a bound project or memory space removes it from the key, and the key stays restricted. A
 key whose last bound project was deleted reaches no projects at all.

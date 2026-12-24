@@ -10,7 +10,7 @@ from fastapi import HTTPException, status
 from starlette.requests import Request
 
 from sibyl import config as config_module
-from sibyl.auth.dependencies import build_auth_context
+from sibyl.auth.dependencies import build_auth_context, refuse_bound_key
 from sibyl.auth.http import select_access_token
 from sibyl.auth.jwt import JwtError, verify_access_token
 from sibyl.persistence.setup_common import SetupStatus
@@ -23,6 +23,7 @@ from sibyl.persistence.surreal.auth import (
 from sibyl_core.auth import AuthUser, OrganizationRole
 
 _ADMIN_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN)
+_SERVER_ADMINISTRATION = "Server administration"
 _SETUP_COMPLETE_DETAIL = {
     "code": "setup_already_initialized",
     "message": "Setup is complete. Sign in with an owner or admin account.",
@@ -159,6 +160,7 @@ async def require_settings_admin(request: Request) -> None:
     ctx = await build_auth_context(request, None)
     if ctx.organization is None or ctx.org_role not in _ADMIN_ROLES:
         raise HTTPException(status_code=403, detail="Admin or owner role required")
+    refuse_bound_key(ctx, _SERVER_ADMINISTRATION)
 
 
 async def require_settings_owner(request: Request) -> None:
@@ -174,6 +176,7 @@ async def require_settings_owner(request: Request) -> None:
     ctx = await build_auth_context(request, None)
     if ctx.user.is_admin is not True:
         raise HTTPException(status_code=403, detail="Global admin required")
+    refuse_bound_key(ctx, _SERVER_ADMINISTRATION)
 
 
 async def require_global_admin(request: Request) -> None:
@@ -181,6 +184,7 @@ async def require_global_admin(request: Request) -> None:
     ctx = await build_auth_context(request, None)
     if ctx.user.is_admin is not True:
         raise HTTPException(status_code=403, detail="Global admin required")
+    refuse_bound_key(ctx, _SERVER_ADMINISTRATION)
 
 
 __all__ = [

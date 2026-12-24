@@ -82,10 +82,12 @@ router = APIRouter(
 _READ_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER)
 _ADMIN_ROLES = (OrganizationRole.OWNER, OrganizationRole.ADMIN)
 
-# Backup, restore and the backfills act on every project in the organization at
-# once, so a key narrowed to some projects or memory spaces cannot run them.
+# These act on every project in the organization at once, or read across them,
+# so a key narrowed to some projects or memory spaces cannot run them.
 _UNBOUND_BACKUP = Depends(require_unbound_credential("Backup and restore"))
 _UNBOUND_BACKFILL = Depends(require_unbound_credential("An organization-wide backfill"))
+_UNBOUND_AUDIT = Depends(require_unbound_credential("Reading the audit log"))
+_UNBOUND_DEBUG = Depends(require_unbound_credential("Debugging the server"))
 
 
 def _audit_details(row: dict[str, object]) -> dict[str, object]:
@@ -509,7 +511,7 @@ async def stats(
 @router.get(
     "/audit",
     response_model=AdminAuditListResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_AUDIT],
 )
 async def list_admin_audit(
     org: AuthOrganization = Depends(get_current_organization),
@@ -542,7 +544,7 @@ async def list_admin_audit(
 
 @router.get(
     "/audit/export",
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[Depends(require_org_role(*_ADMIN_ROLES)), _UNBOUND_AUDIT],
 )
 async def export_admin_audit(
     org: AuthOrganization = Depends(get_current_organization),
@@ -1199,7 +1201,7 @@ def _is_supported_debug_dialect(query: str) -> bool:
 @router.post(
     "/debug/query",
     response_model=DebugQueryResponse,
-    dependencies=[Depends(require_org_role(*_OWNER_ONLY))],
+    dependencies=[Depends(require_org_role(*_OWNER_ONLY)), _UNBOUND_DEBUG],
 )
 async def debug_query(
     request: DebugQueryRequest,
@@ -1252,7 +1254,7 @@ async def debug_query(
 @router.get(
     "/dev-status",
     response_model=DevStatusResponse,
-    dependencies=[Depends(require_org_role(*_OWNER_ONLY))],
+    dependencies=[Depends(require_org_role(*_OWNER_ONLY)), _UNBOUND_DEBUG],
 )
 async def dev_status(
     org: AuthOrganization = Depends(get_current_organization),

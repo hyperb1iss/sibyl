@@ -154,7 +154,8 @@ search. To see the effect before you apply it, use the preview over REST.
 ## Source Operations
 
 A source is a documentation site that Sibyl crawls, so that search can quote it. See
-[Sources](../guide/sources.md).
+[Sources](../guide/sources.md). An API key bound to projects or memory spaces can only run
+`link_graph_status`.
 
 | Action              | `entity_id`                         | Does                                                                 |
 | ------------------- | ----------------------------------- | -------------------------------------------------------------------- |

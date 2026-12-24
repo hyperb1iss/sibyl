@@ -19,7 +19,12 @@ from sibyl.api.schemas import (
     MemorySpaceUpdateRequest,
 )
 from sibyl.auth.context import AuthContext
-from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
+from sibyl.auth.dependencies import (
+    get_auth_context,
+    get_current_organization,
+    require_org_role,
+    require_unbound_credential,
+)
 from sibyl.persistence.auth_runtime import (
     add_memory_space_member,
     create_memory_space,
@@ -55,7 +60,11 @@ _ARCHIVEABLE_REFLECTION_EXCEPTION_REASONS = frozenset(
 )
 
 
-router = APIRouter(prefix="/memory", tags=["memory"])
+router = APIRouter(
+    prefix="/memory",
+    tags=["memory"],
+    dependencies=[Depends(require_unbound_credential("Memory space administration"))],
+)
 
 
 @router.get(

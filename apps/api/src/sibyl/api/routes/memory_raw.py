@@ -28,7 +28,12 @@ from sibyl.api.schemas import (
 )
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
-from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
+from sibyl.auth.dependencies import (
+    get_auth_context,
+    get_current_organization,
+    require_org_role,
+    require_unbound_credential,
+)
 from sibyl.persistence.auth_runtime import (
     list_memory_audit_events,
 )
@@ -462,7 +467,10 @@ async def recall_raw(
 @router.get(
     "/audit",
     response_model=MemoryAuditListResponse,
-    dependencies=[Depends(require_org_role(*_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_org_role(*_ADMIN_ROLES)),
+        Depends(require_unbound_credential("Reading the audit log")),
+    ],
 )
 async def list_memory_audit(
     org: AuthOrganization = Depends(get_current_organization),

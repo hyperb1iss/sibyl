@@ -55,6 +55,8 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
     "update_task",
 }
 MCP_PROJECT_ID_POLICY_ACTIONS = {"detect_cycles", "prioritize"}
+# A crawl source belongs to the organization, and every project reads its pages.
+MCP_SOURCE_CHANGE_ACTIONS = {"crawl", "link_graph", "refresh", "sync"}
 
 
 async def _mcp_entity_write_target(
@@ -139,6 +141,12 @@ async def _authorize_mcp_manage_action(
             scope_key=memory.scope_key,
             surface="mcp_manage_correct_memory",
             accessible_teams=accessible_teams,
+        )
+    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS and (
+        ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None
+    ):
+        raise ValueError(
+            "Changing documentation sources needs a session or an unrestricted API key."
         )
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
         project_id = entity_id
