@@ -439,10 +439,14 @@ async def _device_approval(auth: SurrealAuthClient) -> SignIn:
     return approve, _collect_device
 
 
-async def _mcp_approval(auth: SurrealAuthClient) -> SignIn:
+async def _mcp_approval(auth: SurrealAuthClient, *, by_choosing: bool = False) -> SignIn:
     provider = SibylMcpOAuthProvider()
     session_id = await _browser(USER)
     request_id = await _mcp_request(provider)
+    if by_choosing:
+        await provider._authorizations.mark_authenticated(
+            request_id, user_id=USER, authenticated_expires_at=utcnow() + timedelta(minutes=5)
+        )
 
     async def approve() -> str | None:
         sent_back = await provider._issue_code(
@@ -450,11 +454,16 @@ async def _mcp_approval(auth: SurrealAuthClient) -> SignIn:
             user_id=USER,
             session_id=session_id,
             organization_id=uuid4(),
-            require_authenticated=False,
+            require_authenticated=by_choosing,
         )
         return httpx.URL(sent_back.headers.get("location", "")).params.get("code")
 
     return approve, _collect_mcp
+
+
+async def _mcp_organization_choice(auth: SurrealAuthClient) -> SignIn:
+    """Someone in several organizations signs in first, and picks one on the next page."""
+    return await _mcp_approval(auth, by_choosing=True)
 
 
 async def _run_with(
@@ -499,6 +508,7 @@ async def _run_with(
         (_mcp_exchange, _sign_out_everywhere),
         (_device_approval, _sign_out_everywhere),
         (_mcp_approval, _sign_out_everywhere),
+        (_mcp_organization_choice, _sign_out_everywhere),
     ],
 )
 async def test_no_sign_in_outlives_the_end_of_all_sessions_it_overlaps(

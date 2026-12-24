@@ -118,6 +118,20 @@ def _failing(execute: Callable[..., Awaitable[object]], text: str) -> Callable[.
 
 
 @EITHER_ACCOUNT
+async def test_a_deleted_account_has_no_key_that_works(
+    world: SimpleNamespace, kind: str, delete: Delete
+) -> None:
+    other = world.bot if kind == "person" else world.person
+    others = await _state(world, other)
+
+    await delete(world)
+
+    [key] = (await _state(world, getattr(world, kind)))["api_keys"]
+    assert key.get("revoked_at")
+    assert await _state(world, other) == others
+
+
+@EITHER_ACCOUNT
 async def test_a_deletion_that_fails_keeps_the_private_memories(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str, delete: Delete
 ) -> None:
