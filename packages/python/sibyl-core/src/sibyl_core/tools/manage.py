@@ -1110,7 +1110,7 @@ async def _add_note(
                 entity_id=task_id,
                 message=f"Task not found: {task_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action="add_note",
@@ -1240,7 +1240,7 @@ async def _handle_epic_action(
                 entity_id=entity_id,
                 message=f"Entity is not an epic: {entity_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action=action,
@@ -1820,7 +1820,7 @@ async def _estimate_effort(
     try:
         entity = await entity_manager.get(task_id)
         task = task_manager._entity_to_task(entity)
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action="estimate",
@@ -1987,7 +1987,7 @@ async def _suggest_knowledge(
     try:
         entity = await entity_manager.get(task_id)
         task = task_manager._entity_to_task(entity)
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action="suggest",

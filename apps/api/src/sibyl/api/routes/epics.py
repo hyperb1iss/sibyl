@@ -101,18 +101,12 @@ class UpdateEpicRequest(BaseModel):
 
 async def _get_epic(service: KnowledgeReadService, epic_id: str):
     """Get an epic by ID, raising HTTPException if not found or wrong type."""
-    try:
-        epic = await service.get_entity(epic_id)
-        if not epic:
-            raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-        if epic.entity_type != EntityType.EPIC:
-            raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
-        return epic
-    except HTTPException:
-        raise
-    except Exception as e:
-        log.exception("get_epic_failed", epic_id=epic_id, error=str(e))
-        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}") from e
+    epic = await service.get_entity(epic_id)
+    if not epic:
+        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    if epic.entity_type != EntityType.EPIC:
+        raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
+    return epic
 
 
 async def _verify_epic_access(

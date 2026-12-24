@@ -60,7 +60,7 @@ from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
-from sibyl_core.errors import RevisionConflictError, ValidationError
+from sibyl_core.errors import EntityCreationError, RevisionConflictError, ValidationError
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
@@ -196,8 +196,7 @@ def _resolved_update_structure(
 def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
     if result.success and result.id:
         return
-    message = sanitize_error_text(str(result.message or "Entity creation failed"))
-    if "duplicate" in message.lower() or "already exists" in message.lower():
+    if result.failure == "name_taken":
         raise constraint_violation(
             "duplicate entity name in scope",
             remediation="Use a different title or update the existing entity.",
@@ -206,7 +205,12 @@ def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
                 "entity_type": entity.entity_type.value,
             },
         )
-    raise HTTPException(status_code=400, detail=message)
+    message = str(result.message or "Entity creation failed")
+    if result.failure == "refused":
+        raise HTTPException(status_code=400, detail=sanitize_error_text(message))
+    # Whether the row landed is not known. A 5xx keeps the caller's copy, and
+    # sending it again with the same idempotency key writes the same row.
+    raise EntityCreationError(message)
 
 
 async def _write_capture_backed_entity(

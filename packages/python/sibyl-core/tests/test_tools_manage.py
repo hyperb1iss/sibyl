@@ -1189,6 +1189,37 @@ class TestEpicActions:
             assert "Superseded" in response.message
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("action", ["add_note", "start_epic", "estimate", "suggest"])
+    @pytest.mark.parametrize(
+        ("error", "message"),
+        [
+            (KeyError("item_1"), "not found: item_1"),
+            (ConnectionError("no close frame received"), "Action failed: no close frame received"),
+        ],
+        ids=["missing", "connection-lost"],
+    )
+    async def test_only_a_missing_item_is_called_not_found(
+        self, action: Any, error: Exception, message: str
+    ) -> None:
+        manager = AsyncMock()
+        manager.get = AsyncMock(side_effect=error)
+
+        with (
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch("sibyl_core.tools.manage._entity_manager_factory", return_value=manager),
+            patch("sibyl_core.tools.manage._relationship_manager_factory"),
+        ):
+            response = await manage(
+                action=action,
+                entity_id="item_1",
+                data={"content": "Note content"},
+                organization_id="org_123",
+            )
+
+        assert response.success is False
+        assert message in response.message
+
+    @pytest.mark.asyncio
     async def test_epic_not_found(self) -> None:
         """Epic action returns error when epic not found."""
         mock_client = AsyncMock()

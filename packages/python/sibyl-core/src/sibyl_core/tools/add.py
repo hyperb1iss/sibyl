@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 import structlog
+from pydantic import ValidationError as ModelValidationError
 
 from sibyl_core.auth.memory_policy import (
     server_provenance_metadata,
@@ -15,7 +16,12 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.embeddings.providers import configured_embedding_provider
-from sibyl_core.errors import EntityNotFoundError, ValidationError
+from sibyl_core.errors import (
+    EntityExistsError,
+    EntityNotFoundError,
+    ValidationError,
+    WriteRefusedError,
+)
 from sibyl_core.memory_pipeline.retrieval_keys import (
     coerce_retrieval_keys,
     normalize_retrieval_keys,
@@ -68,11 +74,21 @@ from sibyl_core.tools.helpers import (
     auto_tag_task,
     get_project_tags,
 )
-from sibyl_core.tools.responses import AddResponse, ConflictWarning
+from sibyl_core.tools.responses import AddFailure, AddResponse, ConflictWarning
 
 log = structlog.get_logger()
 
 __all__ = ["add"]
+
+
+def _failed(failure: AddFailure, message: str) -> AddResponse:
+    return AddResponse(
+        success=False,
+        id=None,
+        message=message,
+        timestamp=datetime.now(UTC),
+        failure=failure,
+    )
 
 
 async def get_graph_runtime(group_id: str):
@@ -254,7 +270,7 @@ async def _create_entity_record(
     create_direct = getattr(entity_manager, "create_direct", None)
     if protect_ownership:
         if not principal_id:
-            raise ValueError("Protected writes require an authenticated principal")
+            raise WriteRefusedError("Protected writes require an authenticated principal")
         created = await entity_manager.create_direct_authorized(
             entity,
             principal_id=principal_id,
@@ -638,10 +654,10 @@ async def resolve_write_id(
             qualifiers.append(f"project:{project}")
         elif foreign and f"author:{principal_id}" not in qualifiers:
             if entity_type in _NAMED_CONTAINER_TYPES:
-                raise ValueError(f"A {entity_type} named '{title}' already exists")
+                raise EntityExistsError(f"A {entity_type} named '{title}' already exists")
             qualifiers.append(f"author:{principal_id}")
         else:
-            raise ValueError(f"A {entity_type} named '{title}' already exists")
+            raise EntityExistsError(f"A {entity_type} named '{title}' already exists")
         candidate = _generate_id(entity_type, *base_parts, *qualifiers)
 
 
@@ -821,6 +837,8 @@ async def add(
 
     Returns:
         AddResponse with created entity ID, auto-discovered links, conflicts, and timestamp.
+        One without success says why in `failure`: "refused" and "name_taken" would be
+        turned down again, and "unfinished" broke off, perhaps with the row written.
 
     EXAMPLES:
         add("OAuth redirect bug", "Fixed issue where...", category="debugging", languages=["python"])
@@ -829,12 +847,7 @@ async def add(
         add("Connection pooling pattern", "Best practice for...", entity_type="pattern")
     """
     if protect_ownership and (not sync or not principal_id):
-        return AddResponse(
-            success=False,
-            id=None,
-            message="Protected writes require authenticated synchronous execution",
-            timestamp=datetime.now(UTC),
-        )
+        return _failed("refused", "Protected writes require authenticated synchronous execution")
 
     # Sanitize inputs
     title = title.strip()
@@ -843,36 +856,16 @@ async def add(
 
     # Validate
     if not title:
-        return AddResponse(
-            success=False,
-            id=None,
-            message="Title cannot be empty",
-            timestamp=datetime.now(UTC),
-        )
+        return _failed("refused", "Title cannot be empty")
 
     if len(title) > MAX_TITLE_LENGTH:
-        return AddResponse(
-            success=False,
-            id=None,
-            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
-            timestamp=datetime.now(UTC),
-        )
+        return _failed("refused", f"Title exceeds {MAX_TITLE_LENGTH} characters")
 
     if not content:
-        return AddResponse(
-            success=False,
-            id=None,
-            message="Content cannot be empty",
-            timestamp=datetime.now(UTC),
-        )
+        return _failed("refused", "Content cannot be empty")
 
     if len(content) > MAX_CONTENT_LENGTH:
-        return AddResponse(
-            success=False,
-            id=None,
-            message=f"Content exceeds {MAX_CONTENT_LENGTH} characters",
-            timestamp=datetime.now(UTC),
-        )
+        return _failed("refused", f"Content exceeds {MAX_CONTENT_LENGTH} characters")
 
     # The structure keys are server-owned. A surface that forwards a request body
     # cannot plant a span plan nothing validated, nor hand itself a rehearsal
@@ -910,7 +903,7 @@ async def add(
     try:
         org_id = (metadata or {}).get("organization_id") or (metadata or {}).get("group_id")
         if not org_id:
-            raise ValueError(
+            raise WriteRefusedError(
                 "organization_id is required in metadata - cannot create entity without org context"
             )
         org_id = str(org_id)
@@ -1027,11 +1020,9 @@ async def add(
         if entity_type == "task":
             # Validate project_id is provided for tasks
             if not project:
-                return AddResponse(
-                    success=False,
-                    id=None,
-                    message="Tasks require a project. Use explore(types=['project']) to find projects.",
-                    timestamp=datetime.now(UTC),
+                return _failed(
+                    "refused",
+                    "Tasks require a project. Use explore(types=['project']) to find projects.",
                 )
 
             # Get existing project tags for consistency (when project-scoped)
@@ -1110,11 +1101,9 @@ async def add(
         elif entity_type == "epic":
             # Validate project_id is provided for epics
             if not project:
-                return AddResponse(
-                    success=False,
-                    id=None,
-                    message="Epics require a project. Use explore(types=['project']) to find projects.",
-                    timestamp=datetime.now(UTC),
+                return _failed(
+                    "refused",
+                    "Epics require a project. Use explore(types=['project']) to find projects.",
                 )
 
             entity = Epic(
@@ -1410,11 +1399,14 @@ async def add(
 
     except ValidationError:
         raise
+    except EntityExistsError as e:
+        return _failed("name_taken", f"Failed: {e}")
+    except (WriteRefusedError, ModelValidationError) as e:
+        return _failed("refused", f"Failed: {e}")
     except Exception as e:
-        log.warning("add_failed", error=str(e))
-        return AddResponse(
-            success=False,
-            id=None,
-            message=f"Failed: {e}",
-            timestamp=datetime.now(UTC),
+        log.exception("add_failed", error=str(e))
+        return _failed(
+            "unfinished",
+            f"The write did not finish: {str(e) or type(e).__name__}. It may already be saved, "
+            "so look for it before adding it again.",
         )

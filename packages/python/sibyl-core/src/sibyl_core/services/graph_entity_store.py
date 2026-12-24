@@ -17,6 +17,7 @@ from sibyl_core.embeddings.provenance import (
     vector_identity_differs_predicate,
 )
 from sibyl_core.embeddings.providers import entity_embedding_text
+from sibyl_core.errors import WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_client import (
@@ -213,7 +214,7 @@ def _enforce_entity_content_limit(entities: Sequence[Entity]) -> None:
             f"limit: {', '.join(oversized)}. Split the body or store it as a "
             f"document rather than a single entity."
         )
-        raise ValueError(msg)
+        raise WriteRefusedError(msg)
 
 
 async def _replace_entity(

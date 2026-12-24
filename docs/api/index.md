@@ -233,6 +233,8 @@ you more:
 | `idempotency_reconciliation_required` | The first request was cut off, and you sent `?replay_interrupted=false`. Look for the entry before you retry, and keep the same key |
 
 Without `replay_interrupted=false`, a retry after a request that was cut off runs the write again.
+So does a retry after a `5xx` answer. A `5xx` does not say whether the write was saved, so keep your
+copy and send it again with the same key.
 
 ## Limits
 

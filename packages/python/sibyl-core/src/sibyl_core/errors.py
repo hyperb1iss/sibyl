@@ -58,6 +58,14 @@ class ValidationError(SibylError):
     """Raised when input validation fails."""
 
 
+class WriteRefusedError(SibylError, ValueError):
+    """A write that is turned down as asked, so sending it again changes nothing."""
+
+
+class EntityExistsError(WriteRefusedError):
+    """A write whose row would land on one that belongs to someone else."""
+
+
 class SearchError(SibylError):
     """Raised when a search operation fails."""
 

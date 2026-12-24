@@ -126,7 +126,9 @@ async def test_create_entity_duplicate_uses_constraint_envelope() -> None:
         content="same name",
         entity_type=EntityType.EPISODE,
     )
-    add_result = SimpleNamespace(success=False, id=None, message="duplicate entity name")
+    add_result = SimpleNamespace(
+        success=False, id=None, message="Failed: taken", failure="name_taken"
+    )
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
+from sibyl_core.errors import EntityExistsError, WriteRefusedError
 from sibyl_core.models.entities import Entity
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction
@@ -43,7 +44,7 @@ async def replace_authorized_entity(
 ) -> Entity:
     """Commit only while the exact row authorized by this request still exists."""
     if not principal_id:
-        raise ValueError("Protected entity writes require an authenticated principal")
+        raise WriteRefusedError("Protected entity writes require an authenticated principal")
     _enforce_entity_content_limit([entity])
     snapshots = await execute_graph_transaction(
         client,
@@ -60,21 +61,21 @@ async def replace_authorized_entity(
         raise RuntimeError("Protected entity write returned an invalid snapshot")
     fingerprint = snapshots[0].get("sha256")
     if not isinstance(fingerprint, str) or len(previous) > 1:
-        raise ValueError("Entity identity already exists with ambiguous ownership")
+        raise EntityExistsError("Entity identity already exists with ambiguous ownership")
     record = _entity_record(entity, group_id=group_id)
     if previous:
         row = previous[0]
         if not isinstance(row, dict) or row.get("group_id") != group_id:
-            raise ValueError("Entity identity already exists in another organization")
+            raise EntityExistsError("Entity identity already exists in another organization")
         stored = entity_from_surreal_row(row)
         owner, project = row_author(stored), row_project(stored)
         if (owner and owner != principal_id) or (project and project != project_id):
-            raise ValueError("Entity identity already exists under another owner or project")
+            raise EntityExistsError("Entity identity already exists under another owner or project")
         # Fold a legacy snapshot into the replacement, never mutate it before
         # the authority fence. The canonical upsert preserves flattened keys.
         attributes = row.get("attributes") or {}
         if not isinstance(attributes, dict):
-            raise ValueError("Entity identity already exists with invalid metadata")
+            raise EntityExistsError("Entity identity already exists with invalid metadata")
         snapshot = _parsed_metadata_snapshot(attributes.get("metadata"))
         if snapshot is not None:
             preserved = {
@@ -113,7 +114,7 @@ async def replace_authorized_entity(
         rows=[record],
     )
     if len(results) == 1 and results[0].get("error") == "changed write authority":
-        raise ValueError("Entity identity already exists with changed write authority")
+        raise EntityExistsError("Entity identity already exists with changed write authority")
     if len(results) != 1:
         raise RuntimeError("Protected entity write returned no transaction receipt")
     written_row = results[0].get("row")

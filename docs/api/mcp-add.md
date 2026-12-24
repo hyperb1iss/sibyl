@@ -102,7 +102,8 @@ one.
 ```typescript
 interface AddResponse {
   success: boolean;
-  id: string | null;
+  id: string | null; // null when success is false
+  failure: "refused" | "name_taken" | "unfinished" | null; // Why success is false
   message: string; // "Queued: Handle the OAuth callback (processing in background)"
   timestamp: string;
   conflicts: ConflictWarning[]; // Existing knowledge that looks similar
@@ -121,6 +122,11 @@ interface ConflictWarning {
   explanation: string;
 }
 ```
+
+`refused` and `name_taken` mean that nothing was saved and the same call would be turned down again.
+`message` says why. `unfinished` means that something broke, such as the connection to the database,
+and the entity may or may not be there. Send the same call again: it writes the same entity, not a
+second one.
 
 The ID is final, but the entity can be read and searched only a moment later, once the job finishes.
 A project is stored before the call returns. To wait for any other entity, use REST with
