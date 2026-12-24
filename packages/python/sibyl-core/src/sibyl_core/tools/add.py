@@ -82,8 +82,6 @@ async def get_graph_runtime(group_id: str):
 
 async def _rehearse_write(
     *,
-    entity_manager: Any,
-    entity: Entity,
     created_id: str,
     org_id: str,
     structure: MemoryStructure,
@@ -102,10 +100,19 @@ async def _rehearse_write(
     if not structure.probes:
         return None
 
-    from sibyl_core.memory_pipeline.rehearsal import rehearse_memory_probes
+    from sibyl_core.memory_pipeline.rehearsal import (
+        read_stored_memory,
+        rehearse_memory_probes,
+        store_probe_receipt,
+    )
 
     try:
+        client = (await get_graph_runtime(org_id)).client
+        stored = await read_stored_memory(client, created_id, group_id=org_id)
+        if stored is None:
+            return None
         receipt = await rehearse_memory_probes(
+            client,
             probes=structure.probes,
             organization_id=org_id,
             entity_id=created_id,
@@ -123,11 +130,17 @@ async def _rehearse_write(
             error_type=type(exc).__name__,
         )
         return None
+    if receipt is None:
+        return None
 
     try:
-        await entity_manager.update(
+        await store_probe_receipt(
+            client,
             created_id,
-            {"metadata": {**(entity.metadata or {}), PROBE_REHEARSAL_METADATA_KEY: receipt}},
+            receipt,
+            key=PROBE_REHEARSAL_METADATA_KEY,
+            group_id=org_id,
+            revision=stored.revision,
         )
     except Exception as exc:
         log.warning(
@@ -550,8 +563,6 @@ async def _persist_synchronously(
     projection_result, passage_result = await _project_synchronous_write(write, created_id)
 
     rehearsal_receipt = await _rehearse_write(
-        entity_manager=write.entity_manager,
-        entity=write.entity,
         created_id=created_id,
         org_id=write.organization_id,
         structure=write.structure,

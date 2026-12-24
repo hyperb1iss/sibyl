@@ -14,15 +14,25 @@ and counting it would inflate the usage signals that ranking and decay read.
 A rehearsal never fails a write. The memory is already durable when this runs;
 an unretrievable probe is a finding about retrieval, and a broken search is a
 finding about the search path. Both are recorded and neither is raised.
+
+Being durable also means anyone may correct or delete the memory while its
+probes run. A search sends the probe to the embedding provider, so the stored
+row is read again before each one, and the receipt lands only on the row that
+was asked about.
 """
 
 from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import structlog
+
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.memory_pipeline.structure import probes_from_metadata
+from sibyl_core.services.graph_records import entity_metadata_from_surreal_row
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -44,6 +54,70 @@ REHEARSAL_STATUS_ABSENT = "absent"
 REHEARSAL_STATUS_SKIPPED = "skipped"
 REHEARSAL_STATUS_ERROR = "error"
 
+_STORED_MEMORY_QUERY = """
+SELECT revision, attributes FROM entity
+WHERE group_id = $group_id AND uuid = $uuid LIMIT 1;
+"""
+
+# Only the receipt is written. It describes a memory and is not an edit of it,
+# so the revision and the timestamps stay as they are. Every edit moves the
+# revision, and a verdict on the text before an edit must not follow it.
+_RECEIPT_QUERY = """
+UPDATE (SELECT VALUE id FROM entity
+    WHERE group_id = $group_id AND uuid = $uuid AND revision = $revision)
+SET attributes.{key} = $receipt
+RETURN uuid;
+"""
+
+
+class StoredMemory(NamedTuple):
+    """The parts of a memory's row that decide whether its probes may be asked."""
+
+    revision: int
+    metadata: dict[str, object]
+
+    @property
+    def questions(self) -> tuple[str, ...]:
+        """The probes the row holds, or none once readers are not served the row."""
+        if not graph_metadata_recallable(self.metadata):
+            return ()
+        return probes_from_metadata(self.metadata)
+
+
+async def read_stored_memory(client: Any, entity_id: str, *, group_id: str) -> StoredMemory | None:
+    rows = normalize_records(
+        await client.execute_query(
+            _STORED_MEMORY_QUERY,
+            group_id=group_id,
+            uuid=entity_id,
+            _query_label="probes.stored_memory",
+        )
+    )
+    if not rows:
+        return None
+    return StoredMemory(cast("int", rows[0]["revision"]), entity_metadata_from_surreal_row(rows[0]))
+
+
+async def store_probe_receipt(
+    client: Any,
+    entity_id: str,
+    receipt: dict[str, Any],
+    *,
+    key: str,
+    group_id: str,
+    revision: int,
+) -> bool:
+    """Put a receipt on the row it describes, and say whether it still was that row."""
+    written = await client.execute_query(
+        _RECEIPT_QUERY.format(key=key),
+        group_id=group_id,
+        uuid=entity_id,
+        revision=revision,
+        receipt=receipt,
+        _query_label="probes.receipt",
+    )
+    return bool(normalize_records(written))
+
 
 async def _default_search(**kwargs: Any) -> Any:
     # Imported at call time: the search path imports the memory pipeline, so a
@@ -54,6 +128,7 @@ async def _default_search(**kwargs: Any) -> Any:
 
 
 async def rehearse_memory_probes(
+    client: Any,
     *,
     probes: Sequence[str],
     organization_id: str,
@@ -68,12 +143,16 @@ async def rehearse_memory_probes(
     budget_seconds: float = REHEARSAL_BUDGET_SECONDS,
     search_fn: Callable[..., Any] | None = None,
     surface: str = "write",
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """Run every probe against live retrieval and return the receipt.
 
     ``entity_id`` and ``passage_ids`` are the rows that count as a hit: a probe
     that surfaces one of the memory's own spans found the memory, since the
     reader can widen from a span to its parent in one lookup.
+
+    None means the memory stopped holding one of these probes on the way: it was
+    deleted, retired, or written again with other questions. Nothing more is
+    asked, and what was learned until then describes no stored memory.
     """
     passage_targets = {str(passage_id) for passage_id in passage_ids if passage_id}
     targets = {entity_id: "parent"} | dict.fromkeys(passage_targets, "passage")
@@ -94,6 +173,10 @@ async def rehearse_memory_probes(
                 }
             )
             continue
+        stored = await read_stored_memory(client, entity_id, group_id=organization_id)
+        if stored is None or probe not in stored.questions:
+            log.info("probe_rehearsal_withdrawn", entity_id=entity_id, surface=surface)
+            return None
         entries.append(
             await _rehearse_one(
                 probe=probe,
@@ -192,5 +275,8 @@ __all__ = [
     "REHEARSAL_STATUS_ERROR",
     "REHEARSAL_STATUS_RETRIEVABLE",
     "REHEARSAL_STATUS_SKIPPED",
+    "StoredMemory",
+    "read_stored_memory",
     "rehearse_memory_probes",
+    "store_probe_receipt",
 ]
