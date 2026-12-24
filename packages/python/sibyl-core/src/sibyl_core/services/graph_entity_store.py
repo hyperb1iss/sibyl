@@ -23,6 +23,7 @@ from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING
 from sibyl_core.services.graph_client import (
     SurrealGraphClient,
     mark_graph_schema_dirty,
@@ -96,6 +97,11 @@ def _pending_upsert_entries(key: str) -> str:
     """.replace("@key@", key)
 
 
+# What a write leaves as the row has it: its own copy comes from an earlier read,
+# or from none. updated_at is the edit's own, and a stamp goes with its vector.
+_KEPT_AS_STORED = sorted(ENTITY_BOOKKEEPING - {"embedding_metadata", "updated_at"})
+
+
 def _promoted_column(key: str) -> str:
     """Move a promoted column the way the upsert moves its attribute.
 
@@ -110,6 +116,16 @@ def _promoted_column(key: str) -> str:
 
 _ENTITY_BULK_UPSERT_QUERY = f"""
 INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
+    -- First, while the row still has its old text: a write that makes no vector
+    -- leaves the stored one for as long as it describes the text.
+    name_embedding = $input.name_embedding ?? (
+        IF entity_type = $input.entity_type AND name = $input.name
+            AND (description ?? '') = $input.description
+            AND (content ?? '') = $input.content
+            AND ('summary' NOT IN object::keys($input.attributes)
+                OR (attributes.summary ?? '') = ($input.attributes.summary ?? ''))
+        {{ name_embedding }} ELSE {{ NONE }}
+    ),
     uuid = $input.uuid,
     name = $input.name,
     entity_type = $input.entity_type,
@@ -127,30 +143,30 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     -- two writers touching disjoint keys both land whichever way they race.
     -- Removing a key is the update path's job, where writing it as NONE clears
     -- the slot and no later write puts it back.
+    -- Bookkeeping goes the other way: a write fills in only what the row lacks.
     attributes = object::from_entries(array::concat(
-        object::entries(attributes ?? {{}}),
         object::entries($input.attributes),
+        object::entries(attributes ?? {{}}),
+        object::entries($input.attributes).filter(|$entry| $entry[0] NOT IN {_KEPT_AS_STORED}),
+        IF $input.name_embedding = NONE AND name_embedding != NONE {{
+            [["embedding_metadata", attributes.embedding_metadata]]
+        }} ELSE {{ [] }},
         {_pending_upsert_entries("lifecycle_reconciliation_pending")},
         {_pending_upsert_entries("source_validation_pending")}
     )),
     attributes.memory_scope = IF $input.memory_scope = '{CLEAR_MEMORY_SCOPE}' {{ NONE }}
         ELSE {{ $input.memory_scope ?? memory_scope }},
-    attributes.last_recalled_at = $input.last_recalled_at ?? last_recalled_at,
-    attributes.last_used_at = $input.last_used_at ?? last_used_at,
-    attributes.retrieval_count = $input.retrieval_count ?? retrieval_count ?? 0,
-    attributes.citation_count = $input.citation_count ?? citation_count ?? 0,
-    attributes.misled_count = $input.misled_count ?? misled_count ?? 0,
+    attributes.last_recalled_at = last_recalled_at,
+    attributes.last_used_at = last_used_at,
+    attributes.retrieval_count = retrieval_count,
+    attributes.citation_count = citation_count,
+    attributes.misled_count = misled_count,
     group_id = $input.group_id,
     created_at = $input.created_at,
     updated_at = $input.updated_at,
     created_by = created_by ?? $input.created_by,
     modified_by = $input.modified_by ?? modified_by,
     revision = (revision ?? 0) + 1,
-    last_recalled_at = $input.last_recalled_at ?? last_recalled_at,
-    last_used_at = $input.last_used_at ?? last_used_at,
-    retrieval_count = $input.retrieval_count ?? retrieval_count ?? 0,
-    citation_count = $input.citation_count ?? citation_count ?? 0,
-    misled_count = $input.misled_count ?? misled_count ?? 0,
     {_promoted_column("project_id")},
     -- Absent means "this write does not speak to scope", which is the common
     -- case: a write is a full replace and most callers rebuild an Entity
@@ -171,8 +187,7 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     {_promoted_column("priority")},
     {_promoted_column("complexity")},
     {_promoted_column("feature")},
-    {_promoted_column("tags")},
-    name_embedding = $input.name_embedding;
+    {_promoted_column("tags")};
 """
 
 
@@ -1378,14 +1393,15 @@ async def _publish_operational_inventory(
                 ):
                     raise SourceUnavailableError()
                 desired_attributes[key] = sorted(set(retained).union(expected_ids))
-        same_vector = (
+        if (
             old is not None
             and isinstance(old_attributes, dict)
-            and record.get("name_embedding") is not None
             and old.get("name_embedding") == record.get("name_embedding")
             and old_attributes.get("embedding_metadata")
             == desired_attributes.get("embedding_metadata")
-        )
+        ):
+            # Taken over from the stored row, so this write makes no vector.
+            record["name_embedding"] = None
         replay = (
             association is not None
             and association.get("active") is True
@@ -1396,7 +1412,7 @@ async def _publish_operational_inventory(
             and previous is not None
             and previous.same_evidence(source.observation)
             and isinstance(old_attributes, dict)
-            and (record.get("name_embedding") is None or same_vector)
+            and record.get("name_embedding") is None
             and all(
                 old_attributes.get(key) == desired_attributes.get(key)
                 for key in ("operational_schema_version", "operational_content_hash")
@@ -1408,7 +1424,6 @@ async def _publish_operational_inventory(
                 "record": {**record, "derivation_required": True},
                 "association": desired,
                 "replay": replay,
-                "keeps_vector": same_vector,
                 "adopting": old is not None and association is None,
             }
         )
@@ -1448,12 +1463,6 @@ async def _publish_operational_inventory(
         + upsert
         + """);
                 UPDATE $written.id SET derivation_required=true WHERE group_id=$org;
-                -- The fingerprint lets a newer vector land, and it stays.
-                IF $entry.keeps_vector {
-                    LET $stored = $targets[WHERE uuid=$entry.uuid][0];
-                    UPDATE $written.id SET name_embedding=$stored.name_embedding,
-                        attributes.embedding_metadata=$stored.attributes.embedding_metadata;
-                };
                 LET $association = $associations[WHERE target_id=$entry.uuid][0];
                 IF $association = NONE {
                     CREATE memory_derivations CONTENT $entry.association;

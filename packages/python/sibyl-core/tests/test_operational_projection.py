@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.experience import OperationalExperience
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
@@ -18,7 +19,7 @@ from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.operational_capture import OperationalSourceWrite, canonical_experience
 from sibyl_core.services.operational_projection import load_operational_projection_source
 from sibyl_core.services.source_observations import SourceUnavailableError
-from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, recall_entity
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, entity_vector, recall_entity
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
@@ -308,6 +309,42 @@ async def test_operational_entities_are_published_beside_a_write_that_edits_noth
     assert row["revision"] > revision
     if write is recall_entity:
         assert row["retrieval_count"] == row["attributes"]["retrieval_count"] == 3
+
+
+@pytest.mark.parametrize(
+    ("change", "keeps_it"),
+    [({"metadata": {"encoding_revision": 2}}, True), ({"outcome": "unknown"}, False)],
+    ids=["same text", "new text"],
+)
+async def test_a_publication_keeps_a_vector_that_lands_while_its_text_stands(
+    runtime, content_store, authority, monkeypatch, change, keeps_it
+):
+    first, source = await capture(runtime, authority)
+    before = {
+        entity.id: entity_embedding_text(entity)
+        for entity in (await runtime.entity_manager.publish_operational_entities(source)).entities
+    }
+    _, changed = await capture(runtime, authority, revision=first.revision, **change)
+    targets = [
+        entity.id
+        for entity in (await changed.projection()).entities
+        if entity.id in before and (before[entity.id] == entity_embedding_text(entity)) is keeps_it
+    ]
+    assert targets
+
+    async def vectors():
+        for target in targets:
+            await entity_vector(runtime.client, target)
+
+    await _publish_after(runtime, monkeypatch, changed, vectors)
+    rows = await runtime.client.execute_query(
+        "SELECT * FROM entity WHERE uuid IN $ids;", ids=targets
+    )
+    assert {row["revision"] for row in rows} == {2}
+    kept = {(row.get("name_embedding") or [None])[0] for row in rows}
+    assert kept == {0.5 if keeps_it else None}
+    # Without a vector the stamp is what the embedding backfill looks for.
+    assert all(row["attributes"]["embedding_metadata"] == {"model": "arrived"} for row in rows)
 
 
 async def test_operational_publication_never_overwrites_an_edit(

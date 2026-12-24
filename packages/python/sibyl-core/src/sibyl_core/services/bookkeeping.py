@@ -11,6 +11,9 @@ columns and inside the row's metadata. An edit moves the revision, which every
 such comparison keeps. That is also why updated_at may be left out for an
 entity: activity moves it alone, and an edit never does. Captures take no
 activity, so theirs are the counts and the vector only.
+
+A write that replaces a row leaves them as the row has them, since it read the
+row earlier, or not at all.
 """
 
 from __future__ import annotations
