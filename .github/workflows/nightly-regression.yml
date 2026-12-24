@@ -207,13 +207,24 @@ jobs:
           docker compose --env-file /dev/null logs surrealdb || true
 
   live-graph:
-    name: Live Graph Regression (${{ matrix.project }})
+    name: Live Graph Regression (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        project: [api, core]
+        # When a part nears its time limit, add a shard. The release waits
+        # 50 minutes for this workflow.
+        include:
+          - part: api-1
+            project: api
+            shard: 1/2
+          - part: api-2
+            project: api
+            shard: 2/2
+          - part: core
+            project: core
+            shard: 1/1
     env:
       SIBYL_ENVIRONMENT: production
       SIBYL_JWT_SECRET: not-a-real-secret-not-a-real-secret
@@ -283,6 +294,7 @@ jobs:
 
       - name: Run live graph regression suite
         env:
+          PYTEST_ADDOPTS: -p sibyl_core.pytest_shard --shard ${{ matrix.shard }}
           SIBYL_LIVE_REDIS_HOST: 127.0.0.1
           SIBYL_LIVE_REDIS_PORT: "6381"
         run: moon run ${{ matrix.project }}:test-live
@@ -294,7 +306,7 @@ jobs:
           {
             echo "workflow=${GITHUB_WORKFLOW}"
             echo "job=live-graph"
-            echo "project=${{ matrix.project }}"
+            echo "part=${{ matrix.part }}"
             echo "candidate_sha=${GITHUB_SHA}"
             echo "ref=${GITHUB_REF_NAME}"
             echo "run_id=${GITHUB_RUN_ID}"
@@ -307,7 +319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: live-graph-receipt-${{ matrix.project }}-${{ github.sha }}
+          name: live-graph-receipt-${{ matrix.part }}-${{ github.sha }}
           path: .moon/cache/nightly/live-graph-receipt.txt
           if-no-files-found: error
 

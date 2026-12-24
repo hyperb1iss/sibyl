@@ -566,7 +566,7 @@ def test_nightly_regression_uploads_candidate_sha_receipts() -> None:
     workflow = (REPO_ROOT / ".github/workflows/nightly-regression.yml").read_text(encoding="utf-8")
 
     assert "baseline-parity-receipt-${{ github.sha }}" in workflow
-    assert "live-graph-receipt-${{ matrix.project }}-${{ github.sha }}" in workflow
+    assert "live-graph-receipt-${{ matrix.part }}-${{ github.sha }}" in workflow
     assert "restore-to-scratch-receipt-${{ github.sha }}" in workflow
     assert "backup-restore-gate-receipt-${{ github.sha }}" in workflow
     assert "candidate_sha=${GITHUB_SHA}" in workflow

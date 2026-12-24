@@ -288,13 +288,13 @@ tasks:
       - ~:typecheck
       - ~:test
 
-  # Every test file that can run against a live SurrealDB. A file qualifies by
-  # naming one of the two variables or the fixture that reads them, so a new one
-  # runs here without being listed. Needs a running server.
+  # Every test file that names one of these variables, or the fixture that reads
+  # them, so a new one runs here without being listed. Needs a running SurrealDB,
+  # and Valkey for the tests that partition it.
   test-live:
     script: >-
       SIBYL_LIVE_SURREAL_TESTS=1
-      uv run pytest $(grep -rlE 'SIBYL_LIVE_SURREAL_TESTS|SIBYL_ARCHIVE_TEST_SURREAL_URL|live_namespace'
+      uv run pytest $(grep -rlE 'SIBYL_LIVE_SURREAL_TESTS|SIBYL_LIVE_REDIS_HOST|SIBYL_ARCHIVE_TEST_SURREAL_URL|live_namespace'
       tests --include='test_*.py' | sort) --no-cov -v
     inputs:
       - "@group(sources)"

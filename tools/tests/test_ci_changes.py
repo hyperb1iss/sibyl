@@ -444,7 +444,7 @@ def test_live_task_picks_up_every_file_that_can_run_live(project: str) -> None:
     selected = {
         path for path in tests.rglob("test_*.py") if re.search(pattern[1], path.read_text())
     }
-    live = re.compile(r"os\.(environ|getenv)[^\n]*SIBYL_(LIVE|ARCHIVE_TEST)_SURREAL_")
+    live = re.compile(r"os\.(environ|getenv)[^\n]*SIBYL_(LIVE|ARCHIVE_TEST)_(SURREAL|REDIS)_")
     readers = {path for path in tests.rglob("*.py") if live.search(path.read_text())}
     assert readers
     assert readers <= selected

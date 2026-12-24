@@ -39,8 +39,8 @@ workflow waits for a CI run that is still going and stops on a failed one. CI ca
 hand, so if the commit has no passing run, the release stops too.
 
 **Nightly evidence.** A green nightly is not always enough. The daily run skips Restore To Scratch,
-and GitHub still shows it as a success, so it does not count. Baseline Parity, Live Graph
-Regression, and Restore To Scratch must all have succeeded on the candidate. That happens in the
+and GitHub still shows it as a success, so it does not count. Baseline Parity, every part of Live
+Graph Regression, and Restore To Scratch must all have succeeded on the candidate. That happens in the
 Monday run and in runs started by hand or by the release workflow. If a nightly failed on the
 candidate, the release stops. It does not try again until one passes.
 
@@ -107,8 +107,8 @@ Confirm each of these before reading the result as a pass:
 - the run's head SHA is the candidate (`gh run view <run-id> --json headSha`)
 - the Preflight, Image CVE gate, E2E gate, Nightly Regression evidence, CI evidence and Release jobs
   all passed, including all four image scans (`api` and `web` on `amd64` and `arm64`)
-- the Nightly Regression evidence summary names a run on the candidate with Baseline Parity, Live
-  Graph Regression and Restore To Scratch all `success`
+- the Nightly Regression evidence summary names a run on the candidate with Baseline Parity, every
+  part of Live Graph Regression and Restore To Scratch all `success`
 - the `Determine version` step reports the expected version change and no existing tag
 - the `Run RC gate bundle` step passed
 - the step summary says "No version commit, tag, release, or publish was created." and prints the

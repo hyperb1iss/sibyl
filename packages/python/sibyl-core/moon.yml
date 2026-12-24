@@ -42,8 +42,8 @@ tasks:
     inputs:
     - '@group(sources)'
     - '@group(tests)'
-  # Every test file that can run against a live SurrealDB, chosen the same way
-  # as api:test-live.
+  # The test files that name a live SurrealDB, chosen the same way as
+  # api:test-live.
   test-live:
     script: >-
       SIBYL_LIVE_SURREAL_TESTS=1
