@@ -661,7 +661,32 @@ async def test_expired_token_refresh_failure_keeps_pending_write(
     assert sent_requests == 0
     assert len(pending) == 1
     assert pending[0]["path"] == "/memory/raw"
-    assert exc.value.remediation == client_module.PENDING_WRITE_REMEDIATION
+    assert exc.value.remediation is not None
+    assert "Retry once Sibyl is healthy" in exc.value.remediation
+
+
+@pytest.mark.asyncio
+async def test_a_write_to_a_server_that_is_down_says_so_and_asks_for_no_login(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("All connection attempts failed")
+
+    client = SibylClient(base_url="http://testserver/api", auth_token="token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(refuse)
+    )
+
+    with pytest.raises(SibylClientError) as exc:
+        await client.post("/memory/raw", json={"title": "Keep me", "raw_content": "Body"})
+    await client.close()
+    with pytest.raises(typer.Exit):
+        handle_client_error(exc.value)
+
+    said = " ".join(capsys.readouterr().err.split())
+    assert "Cannot connect to Sibyl API at http://testserver/api" in said
+    assert "Sign in" not in said
+    assert len(pending_writes.list_pending_writes()) == 1
 
 
 @pytest.mark.asyncio
@@ -694,6 +719,9 @@ async def test_mutating_request_keeps_pending_write_on_auth_failure(
         (400, "validation_error"),
         (403, "forbidden"),
         (404, "not_found"),
+        (409, "conflict"),
+        (409, "constraint_violation"),
+        (409, "entity_shared"),
         (410, "gone"),
         (413, "payload_too_large"),
         (422, "validation_error"),
@@ -738,7 +766,6 @@ async def test_a_first_write_the_server_refuses_reports_it_and_is_not_queued(
         (409, "idempotency_reconciliation_required"),
         (409, "idempotency_in_progress"),
         (409, "entity_locked"),
-        (409, "conflict"),
         (429, "rate_limited"),
         (500, "internal_error"),
         (503, "unavailable"),
@@ -751,10 +778,10 @@ async def test_a_first_write_with_an_unsettled_outcome_stays_queued(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Auth, throttling, server errors and conflicts can all mean try again.
+    """Auth, throttling, server errors and a held lock can all mean try again.
 
-    A 409 can also say the write may have landed without its receipt, which
-    the queue exists to reconcile, so no conflict is dropped on sight.
+    One 409 says the write may have landed without its receipt, which the
+    queue exists to reconcile.
     """
     monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
     transport = httpx.MockTransport(

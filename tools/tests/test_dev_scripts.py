@@ -576,7 +576,7 @@ def test_compose_command_prefers_quiet_docker_compose_provider(tmp_path: Path) -
     assert bash is not None
 
     result = subprocess.run(  # noqa: S603
-        [bash, "-c", "source tools/dev/run-surreal-dev.sh; compose_command"],
+        [bash, "-c", "source tools/dev/compose.sh; compose_command"],
         cwd=REPO_ROOT,
         env=env,
         text=True,
@@ -668,6 +668,46 @@ main
 
     assert result.returncode == 0, result.stderr
     assert "extra_commands[@]: unbound variable" not in result.stderr
+
+
+def test_the_dev_api_reloads_for_its_own_code_and_for_sibyl_core() -> None:
+    env = {key: value for key, value in os.environ.items() if key != "SIBYL_DEV_API_COMMAND"}
+    env |= {
+        "SIBYL_COORDINATION_BACKEND": "local",
+        "SIBYL_SURREAL_URL": "ws://127.0.0.1:8000/rpc",
+        "SIBYL_DEV_WEB_COMMAND": "true",
+    }
+    script = """
+source tools/dev/run-surreal-dev.sh
+pid_file=/dev/null
+rm() { :; }
+sleep() { :; }
+launch_command() { printf 'launch %s\n' "$1"; child_pids+=("99999"); }
+wait_for_api_ready() { return 0; }
+wait_for_commands() { child_pids=(); return 0; }
+cleanup() { exit "${1:-0}"; }
+main
+"""
+
+    result = subprocess.run(  # noqa: S603
+        [str(which("bash")), "-c", script],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    (api,) = [
+        shlex.split(line) for line in result.stdout.splitlines() if "sibyl.main:create_dev" in line
+    ]
+    watched = [api[i + 1] for i, arg in enumerate(api) if arg == "--reload-dir"]
+    assert watched == [
+        str(REPO_ROOT / "apps/api/src"),
+        str(REPO_ROOT / "packages/python/sibyl-core/src"),
+    ]
+    assert all(Path(folder).is_dir() for folder in watched)
 
 
 def test_dev_main_only_touches_docker_to_start_services(tmp_path: Path) -> None:
@@ -812,7 +852,7 @@ def _stop_dev_sandbox(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     """
     root = tmp_path / "repo"
     (root / "tools/dev").mkdir(parents=True)
-    for name in ("stop-dev.sh", "process-tree.sh"):
+    for name in ("stop-dev.sh", "process-tree.sh", "compose.sh"):
         (root / "tools/dev" / name).write_bytes((REPO_ROOT / "tools/dev" / name).read_bytes())
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -944,6 +984,47 @@ def test_stop_dev_leaves_another_workspaces_dev_stack_alone(tmp_path: Path) -> N
         )
     finally:
         _reap_decoy(decoy)
+
+
+def test_stop_dev_leaves_a_reused_pid_from_the_pid_file_alone(tmp_path: Path) -> None:
+    """After a crash the pid file outlives its processes, and the system reuses pids."""
+    root, env, _docker_args = _stop_dev_sandbox(tmp_path)
+    ours, theirs = (
+        subprocess.Popen(  # noqa: S603
+            [str(which("sleep")), "300"], cwd=cwd, start_new_session=True
+        )
+        for cwd in (root, tmp_path)
+    )
+    pid_file = root / ".moon/cache/dev/processes.pid"
+    pid_file.parent.mkdir(parents=True)
+    pid_file.write_text(f"{ours.pid}\tapi\n{theirs.pid}\tweb\n", encoding="utf-8")
+    try:
+        result = _run_stop_dev(root, env)
+
+        assert result.returncode == 0, result.stderr
+        assert _wait_for_exit(ours, seconds=15) is not None
+        assert _wait_for_exit(theirs, seconds=2) is None, "stop-dev.sh killed a reused pid"
+    finally:
+        _reap_decoy(ours)
+        _reap_decoy(theirs)
+
+
+def test_stop_dev_stops_the_containers_podman_started(tmp_path: Path) -> None:
+    root, env, _docker_args = _stop_dev_sandbox(tmp_path)
+    bin_dir = tmp_path / "bin"
+    _write_podman_docker_stub(bin_dir)
+    podman_log = tmp_path / "podman.txt"
+    (bin_dir / "podman").write_text(
+        f'#!/usr/bin/env bash\nprintf "%s %s\\n" "$PODMAN_COMPOSE_PROVIDER" "$*" > {podman_log}\n',
+        encoding="utf-8",
+    )
+
+    result = _run_stop_dev(root, env)
+
+    assert result.returncode == 0, result.stderr
+    assert podman_log.read_text(encoding="utf-8") == (
+        f"{bin_dir / 'docker-compose'} compose --env-file /dev/null down\n"
+    )
 
 
 def test_launch_command_uses_separate_process_group() -> None:

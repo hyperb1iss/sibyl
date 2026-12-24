@@ -74,7 +74,7 @@ sibyl_surreal_username: root
 sibyl_proxy_interface: tailscale0
 
 # Docker apt repository architecture, derived from the host.
-sibyl_docker_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+sibyl_docker_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
 
 # Secrets — no defaults on purpose. Supply via host/group vars; homelab
 # maps these to ansible-vault values. The role asserts they are set:

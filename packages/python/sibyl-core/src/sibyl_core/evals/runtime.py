@@ -190,7 +190,12 @@ class EvalRunner:
         self, query: EvalQuery, search_type: SearchType
     ) -> tuple[str, dict[str, Any]]:
         if search_type == "unified":
-            return "/search", {"query": query.query, "limit": 20, "include_content": True}
+            return "/search", {
+                "query": query.query,
+                "limit": 20,
+                "include_content": True,
+                "record_exposure": False,
+            }
         if search_type == "code-examples":
             return "/rag/code-examples", {"query": query.query, "match_count": 20}
         if search_type == "hybrid":
@@ -307,6 +312,9 @@ class EvalRunner:
             "limit": case.limit,
             "include_related": case.include_related,
             "related_limit": case.related_limit,
+            # The API counts every returned memory as used unless told not to,
+            # and use decides what decays.
+            "record_exposure": False,
         }
         if case.domain:
             payload["domain"] = case.domain

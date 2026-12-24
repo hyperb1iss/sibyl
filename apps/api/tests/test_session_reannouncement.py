@@ -39,6 +39,7 @@ from sibyl.persistence.surreal.auth_runtime._common import (
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import utcnow
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from tests.live_namespaces import drop_namespace
 
 CREDENTIALS = {
     "username": os.environ.get("SIBYL_SURREAL_USERNAME", "root"),
@@ -83,15 +84,8 @@ async def replicas(
         for client in clients:
             await client.close()
         if request.param == "live":
-            from surrealdb import AsyncSurreal
-
             with suppress(Exception):
-                admin = AsyncSurreal(url)
-                await admin.signin(
-                    {"username": CREDENTIALS["username"], "password": CREDENTIALS["password"]}
-                )
-                await admin.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-                await admin.close()
+                await drop_namespace(url, namespace, **CREDENTIALS)
 
 
 async def _logout_many(token: str, times: int) -> None:

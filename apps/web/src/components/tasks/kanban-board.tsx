@@ -8,19 +8,17 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ArrowUpDown } from '@/components/ui/icons';
+import { ArrowUpDown, STATUS_ICONS } from '@/components/ui/icons';
 import type { TaskStatus, TaskSummary } from '@/lib/api/work-items';
 import { TASK_STATUS_CONFIG, TASK_STATUSES, type TaskStatusType } from '@/lib/constants/tasks';
 import { useProjectContext, useProjectFilter } from '@/lib/project-context';
 import { sortTasks, TASK_SORTS, type TaskSort } from '@/lib/task-sort';
 import { TaskCard } from './task-card';
 
-/**
- * Cards rendered per column before a "show more" row takes over. A board
- * that loads every active task can hold hundreds of todo cards, and
- * painting them all at once is what made the old 200-task cap feel needed.
- */
-const COLUMN_WINDOW = 40;
+/** Cards each column opens with. The number up top says how many there are. */
+const COLUMN_WINDOW = 12;
+/** Cards every "show more" adds. */
+const COLUMN_STEP = 40;
 
 const BOARD = 'flex items-stretch gap-1 overflow-x-auto pb-4';
 const COLUMN = 'min-w-41 flex-1';
@@ -70,6 +68,7 @@ const KanbanColumn = memo(function KanbanColumn({
   onDragLeave,
 }: KanbanColumnProps) {
   const { label, bgClass } = TASK_STATUS_CONFIG[status];
+  const Icon = STATUS_ICONS[status];
   const cardsRef = useRef<HTMLDivElement>(null);
   const sortedTasks = useMemo(() => sortTasks(tasks, sort), [tasks, sort]);
   const [visibleCount, setVisibleCount] = useState(COLUMN_WINDOW);
@@ -116,7 +115,10 @@ const KanbanColumn = memo(function KanbanColumn({
           <span className="block text-[2.875rem] leading-none font-extrabold font-widest">
             {tasks.length}
           </span>
-          {label}
+          <span className="mt-0.5 flex items-center gap-2">
+            <Icon width={20} height={20} strokeWidth={2.3} aria-hidden="true" />
+            {label}
+          </span>
         </h3>
         {tasks.length > 1 && (
           <DropdownMenu>
@@ -168,10 +170,10 @@ const KanbanColumn = memo(function KanbanColumn({
         {hiddenCount > 0 && (
           <button
             type="button"
-            onClick={() => setVisibleCount(count => count + COLUMN_WINDOW)}
+            onClick={() => setVisibleCount(count => count + COLUMN_STEP)}
             className="min-h-11 bg-sc-bg-elevated font-semibold transition-colors duration-100 hover:bg-sc-bg-surface"
           >
-            show {Math.min(COLUMN_WINDOW, hiddenCount)} more
+            show {Math.min(COLUMN_STEP, hiddenCount)} more
           </button>
         )}
 

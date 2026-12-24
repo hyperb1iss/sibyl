@@ -391,7 +391,7 @@ def post_message(
         sibyl net post '#reviews' --decision "Retries stay at the client"
         git log -1 --format=%B | sibyl net post '#reviews'
     """
-    text = (resolve_content_input(body) or "").strip()
+    text = (resolve_content_input(body, required=True) or "").strip()
     if not text:
         error("Provide a message body as an argument or on stdin.")
         raise typer.Exit(1)
@@ -441,7 +441,7 @@ def post_message(
         except SibylClientError as e:
             handle_client_error(e)
         except ValueError as e:
-            error(str(e))
+            error(escape(str(e)))
             raise typer.Exit(1) from e
 
     _run()

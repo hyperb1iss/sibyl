@@ -1,15 +1,72 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
+import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.release.homebrew_formula import PackageArtifact, fetch_package_artifact, pep440_version
+from tools.release.homebrew_formula import (
+    ROOT,
+    PackageArtifact,
+    fetch_package_artifact,
+    pep440_version,
+)
 
 PACKAGES = ("sibyl-dev", "sibyl-core")
+PYPROJECTS = (
+    ROOT / "apps/cli/pyproject.toml",
+    ROOT / "packages/python/sibyl-core/pyproject.toml",
+)
+
+#: What Arch calls each Python package the two projects need at runtime. Arch
+#: follows no rule that always holds, so a new dependency is looked up on
+#: archlinux.org and added here.
+ARCH_PACKAGES = {
+    "cryptography": "python-cryptography",
+    "httpx": "python-httpx",
+    "packaging": "python-packaging",
+    "pydantic": "python-pydantic",
+    "pydantic-settings": "python-pydantic-settings",
+    "pyjwt": "python-pyjwt",
+    "pyyaml": "python-yaml",
+    "rich": "python-rich",
+    "snowballstemmer": "python-snowballstemmer",
+    "structlog": "python-structlog",
+    "tomli-w": "python-tomli-w",
+    "typer": "python-typer",
+    "websockets": "python-websockets",
+}
+_REQUIREMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def declared_requirements() -> list[str]:
+    """Return the runtime requirements of the packages the PKGBUILD builds."""
+    return [
+        requirement
+        for path in PYPROJECTS
+        for requirement in tomllib.loads(path.read_text(encoding="utf-8"))["project"][
+            "dependencies"
+        ]
+    ]
+
+
+def arch_depends(requirements: Iterable[str]) -> list[str]:
+    """Name the Arch package for each requirement, except the two built here."""
+    names: set[str] = set()
+    for requirement in requirements:
+        match = _REQUIREMENT_NAME.match(requirement)
+        if match is None:
+            raise ValueError(f"cannot read a package name from {requirement!r}")
+        names.add(re.sub(r"[-_.]+", "-", match.group()).lower())
+    names.difference_update(PACKAGES)
+    if unknown := sorted(names - ARCH_PACKAGES.keys()):
+        raise ValueError(f"add the Arch package for {', '.join(unknown)} to ARCH_PACKAGES")
+    return sorted(ARCH_PACKAGES[name] for name in names)
 
 
 def render_pkgbuild(
@@ -19,6 +76,7 @@ def render_pkgbuild(
 ) -> str:
     cli = artifacts["sibyl-dev"]
     core = artifacts["sibyl-core"]
+    python_depends = "\n".join(f"    '{name}'" for name in arch_depends(declared_requirements()))
 
     return f"""# Maintainer: Stefanie Jane <stef@hyperbliss.tech>
 
@@ -35,18 +93,7 @@ depends=(
     'docker'
     'docker-compose'
     'python>=3.13'
-    'python-dotenv'
-    'python-httpx'
-    'python-passlib'
-    'python-pydantic'
-    'python-pydantic-settings'
-    'python-pyjwt'
-    'python-yaml'
-    'python-rich'
-    'python-structlog'
-    'python-tomli-w'
-    'python-typer'
-    'python-websockets'
+{python_depends}
 )
 makedepends=(
     'python-build'

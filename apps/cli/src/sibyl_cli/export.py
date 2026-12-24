@@ -24,6 +24,7 @@ from sibyl_cli.common import (
     info,
     run_async,
     success,
+    warn,
 )
 from sibyl_cli.config_store import resolve_project_from_cwd
 from sibyl_cli.project_refs import resolve_project_reference
@@ -253,8 +254,9 @@ def export_memory(
 ) -> None:
     """Write a project's memories to files an agent can grep.
 
-    Deterministic by construction: re-running against an unchanged graph
-    rewrites byte-identical files, so the directory is safe to commit.
+    Your own private memories of the project are included, so look through the
+    files before you commit or share them. An unchanged project writes the same
+    bytes again, so in git a diff shows only what changed.
     """
     note_types = tuple(dict.fromkeys(types)) if types else DEFAULT_NOTE_TYPES
 
@@ -297,6 +299,7 @@ def export_memory(
             "output": str(output),
             "notes": len(snapshot.notes),
             "tasks": len(snapshot.tasks),
+            "private": snapshot.private_count,
             "handbook": snapshot.handbook is not None,
             "files": len(bundle.files),
             "content_digest": bundle.content_digest,
@@ -312,6 +315,11 @@ def export_memory(
             f"{len(bundle.files)} files - {len(snapshot.notes)} memories, "
             f"{len(snapshot.tasks)} open tasks"
         )
+        if snapshot.private_count:
+            warn(
+                f"{snapshot.private_count} of these only you can read in Sibyl. Look through "
+                "the folder before you commit or share it."
+            )
         console.print(f"[{NEON_CYAN}]digest[/] {bundle.content_digest[:16]}")
         console.print(f"[{NEON_CYAN}]grep[/]   rg 'your term' {escape(str(output))}")
         console.print(f"[{NEON_CYAN}]verify[/] cat {escape(str(output / MANIFEST_PATH))}")

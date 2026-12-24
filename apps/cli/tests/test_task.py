@@ -1,13 +1,18 @@
 """Tests for task CLI commands."""
 
 import json
+import os
+import sys
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import task
-from sibyl_cli.client import SibylClientError
+from sibyl_cli import pending_writes, task
+from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.main import app
 
 
@@ -175,6 +180,105 @@ def test_task_complete_reads_learnings_file(
         None,
         "File-based lesson",
     )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["complete", "task_123456789abc"],
+        ["create", "--title", "A task", "--project", "project_1"],
+        ["update", "task_123456789abc", "--priority", "high"],
+    ],
+)
+def test_an_optional_text_left_out_never_waits_on_an_open_stdin(
+    args: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agents and background shells run commands on a pipe nobody ever closes."""
+    client = MagicMock()
+    for method in ("complete_task", "create_task", "update_task"):
+        setattr(client, method, AsyncMock(return_value={"success": True, "id": "task_1"}))
+    monkeypatch.setattr(task, "get_client", lambda: client)
+    read_end, write_end = os.pipe()
+    finished: list[int] = []
+
+    def run() -> None:
+        try:
+            task.app(args)
+        except SystemExit as stopped:
+            finished.append(stopped.code)
+
+    with os.fdopen(read_end, encoding="utf-8") as open_stdin:
+        monkeypatch.setattr(sys, "stdin", open_stdin)
+        command = threading.Thread(target=run, daemon=True)
+        command.start()
+        command.join(10)
+        still_waiting = command.is_alive()
+        os.close(write_end)
+        command.join(10)
+
+    assert not still_waiting, "the command waited for a stdin that never ends"
+    assert finished == [0]
+
+
+@patch("sibyl_cli.task.get_client")
+def test_task_complete_reads_learnings_from_stdin_when_asked(mock_get_client: MagicMock) -> None:
+    mock_client = MagicMock()
+    mock_client.complete_task = AsyncMock(return_value={"success": True})
+    mock_get_client.return_value = mock_client
+
+    result = CliRunner().invoke(
+        task.app, ["complete", "task_123456789abc", "--learnings", "-"], input="Piped lesson\n"
+    )
+
+    assert result.exit_code == 0
+    mock_client.complete_task.assert_awaited_once_with("task_123456789abc", None, "Piped lesson")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (
+            {"error": "conflict", "message": "The operation conflicts with the current state."},
+            "The task changed since revision 3. Nothing was written.",
+        ),
+        (
+            {
+                "error": "revision_conflict",
+                "message": "The memory changed.",
+                "details": {"expected": "3", "actual": "5"},
+            },
+            "The task changed since revision 3 and is now at revision 5. Nothing was written.",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "command", [["archive", "--yes"], ["complete"], ["update", "--title", "T"]]
+)
+def test_a_stale_revision_is_reported_and_never_queued(
+    command: list[str], answer: dict[str, object], said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server refused it for good, so a queued copy could only nag later commands."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/replay-identity":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        return httpx.Response(409, json=answer)
+
+    client = SibylClient(base_url="http://testserver/api", auth_token="token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(task, "get_client", lambda: client)
+    verb, *options = command
+
+    result = CliRunner().invoke(
+        task.app,
+        [verb, "13364346-8475-4664-8b52-eb963af2fda7", *options, "--expected-revision", "3"],
+    )
+
+    assert result.exit_code == 1
+    assert said in " ".join(result.output.split())
+    assert pending_writes.list_pending_writes() == []
 
 
 @patch("sibyl_cli.task.get_client")

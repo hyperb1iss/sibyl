@@ -650,6 +650,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "migration: reads a project-scoped memory's key as the project to file "
         "its private sidecar under; does not decide who may see either row"
     ),
+    "export/memory_files.py::memory_record_from_entity": (
+        "labels an exported file with the scope the server returned; only rows the "
+        "server already let this caller read reach it"
+    ),
     "memory_pipeline/capture.py::MemoryCaptureService.capture": (
         "write stamp: copies the scope the authorized raw write landed in onto its graph row"
     ),

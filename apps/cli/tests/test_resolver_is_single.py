@@ -32,7 +32,12 @@ ALLOWED_ACTIVE_CONTEXT_READERS = {
     ("client_transport.py", "ClientTransportMixin._get_insecure_from_context"),
     # The store defines the active-context accessors and its own selection order.
     ("config_store.py", "get_active_context"),
-    ("config_store.py", "resolve_context_name"),
+    ("config_store.py", "resolve_context_selection"),
+    # The accessor over the stored key, its schema check, and the delete that
+    # clears it.
+    ("config_store.py", "get_active_context_name"),
+    ("config_store.py", "_validate_config_schema"),
+    ("config_store.py", "delete_context.mutation"),
     # `sibyl config context ...` reports the stored configuration by design; an
     # effective-context view would hide exactly what these commands exist to show.
     ("context.py", "list_cmd"),
@@ -58,6 +63,7 @@ ALLOWED_ENV_READERS = {
 }
 
 ENV_KEY = "SIBYL_API_URL"
+ACTIVE_CONTEXT_KEY = "active_context"
 
 
 class _SiteFinder(ast.NodeVisitor):
@@ -94,6 +100,9 @@ class _SiteFinder(ast.NodeVisitor):
             first = node.args[0]
             if isinstance(first, ast.Constant) and first.value == ENV_KEY:
                 self.env_readers.add(self._qualname())
+            # config.get(KEY) reads the same setting without the accessor.
+            if isinstance(first, ast.Constant) and first.value == ACTIVE_CONTEXT_KEY:
+                self.raw_readers.add(self._qualname())
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:

@@ -47,6 +47,7 @@ from sibyl.persistence.surreal.auth_runtime.oauth_authorization import (
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import utcnow
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from tests.live_namespaces import drop_namespace
 
 ISSUER = "http://localhost:3334"
 REDIRECT_URI = "http://127.0.0.1:9911/callback"
@@ -70,19 +71,6 @@ def engine_url(engine: str) -> str:
     return url
 
 
-async def _drop_namespace(url: str, namespace: str) -> None:
-    from surrealdb import AsyncSurreal
-
-    client = AsyncSurreal(url)
-    try:
-        await client.signin(
-            {"username": CREDENTIALS["username"], "password": CREDENTIALS["password"]}
-        )
-        await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-    finally:
-        await client.close()
-
-
 @pytest.fixture(params=["embedded", "live"])
 async def store_clients(request: pytest.FixtureRequest) -> AsyncIterator[list[SurrealAuthClient]]:
     """One auth-store client per replica, all on one namespace.
@@ -103,7 +91,7 @@ async def store_clients(request: pytest.FixtureRequest) -> AsyncIterator[list[Su
             await client.close()
         if request.param == "live":
             with suppress(Exception):
-                await _drop_namespace(url, namespace)
+                await drop_namespace(url, namespace, **CREDENTIALS)
 
 
 @pytest.fixture(autouse=True)

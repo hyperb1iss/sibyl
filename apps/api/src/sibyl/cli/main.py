@@ -168,14 +168,23 @@ def _configure_embedded_environment(data_dir: Path | None = None) -> Path:
     return resolved_data_dir
 
 
+def _reload_dir_args() -> list[str]:
+    """Watch the server's own code and sibyl_core, which it runs in process."""
+    import sibyl
+    import sibyl_core
+
+    args: list[str] = []
+    for package in (sibyl, sibyl_core):
+        root = Path(str(package.__file__)).resolve().parent
+        args += ["--reload-dir", str(root.parent if root.parent.name == "src" else root)]
+    return args
+
+
 def _serve_with_reload(host: str, port: int) -> None:
     """Start server with hot reload using uvicorn."""
     import os
     import subprocess
     import sys
-
-    package_root = Path(__file__).resolve().parents[1]
-    reload_root = package_root.parent if package_root.parent.name == "src" else package_root
 
     console.print(f"[{ELECTRIC_PURPLE}]Starting Sibyl in dev mode...[/{ELECTRIC_PURPLE}]")
     console.print(f"[{NEON_CYAN}]Hot reload enabled - watching for changes[/{NEON_CYAN}]")
@@ -202,8 +211,7 @@ def _serve_with_reload(host: str, port: int) -> None:
             "--port",
             str(port),
             "--reload",
-            "--reload-dir",
-            str(reload_root),
+            *_reload_dir_args(),
             "--timeout-graceful-shutdown",
             "5",
             "--log-level",

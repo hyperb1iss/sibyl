@@ -38,6 +38,7 @@ from sibyl_cli.config_store import (
     list_contexts,
     remove_path_context,
     resolve_context_from_cwd,
+    resolve_context_selection,
     resolve_effective_context,
     resolve_project_from_cwd,
     set_active_context,
@@ -417,11 +418,13 @@ def list_cmd(
     """List all configured contexts."""
     contexts = list_contexts()
     active_name = get_active_context_name()
+    used_name, source = resolve_context_selection() or (None, None)
 
     if json_out:
         result = [_context_to_dict(ctx) for ctx in contexts]
         for item in result:
             item["active"] = item["name"] == active_name
+            item["effective"] = item["name"] == used_name
         print_json(result)
         return
 
@@ -434,9 +437,9 @@ def list_cmd(
 
     table = create_table("Contexts", "", "Name", "Server", "Org", "Project")
     for ctx in contexts:
-        is_active = ctx.name == active_name
-        marker = f"[{ELECTRIC_PURPLE}]*[/{ELECTRIC_PURPLE}]" if is_active else " "
-        name_style = f"bold {NEON_CYAN}" if is_active else ""
+        is_used = ctx.name == used_name
+        marker = f"[{ELECTRIC_PURPLE}]*[/{ELECTRIC_PURPLE}]" if is_used else " "
+        name_style = f"bold {NEON_CYAN}" if is_used else ""
 
         table.add_row(
             marker,
@@ -447,8 +450,10 @@ def list_cmd(
         )
 
     console.print(table)
-    if active_name:
-        console.print("\n[dim]* = active context[/dim]")
+    if used_name:
+        console.print(f"\n[dim]* = the context commands here use ({source})[/dim]")
+    if active_name and active_name != used_name:
+        console.print(f"[dim]Elsewhere, the active context is used: {escape(active_name)}[/dim]")
 
 
 @app.command("create")
@@ -478,7 +483,7 @@ def create_cmd(
             insecure=insecure,
         )
     except ValueError as e:
-        error(str(e))
+        error(escape(str(e)))
         raise typer.Exit(1) from None
 
     if json_out:
@@ -564,7 +569,7 @@ def update_cmd(
     try:
         ctx = update_context(name, **kwargs)
     except ValueError as e:
-        error(str(e))
+        error(escape(str(e)))
         raise typer.Exit(1) from None
 
     if json_out:

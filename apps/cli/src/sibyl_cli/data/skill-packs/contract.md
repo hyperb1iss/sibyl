@@ -52,6 +52,8 @@ sibyl net read @me
   BODY
   ```
 
+  An option such as `--learnings` or `--description` reads stdin only when you give it `-`.
+
 - Who can read it: usually only you, but a project or an API key can be set up to share by default.
   Pass `--scope private` when it must stay yours. `--scope project` shares it with the project, and
   `--scope team --scope-key <team-id>` with a team. The receipt says which one you got.

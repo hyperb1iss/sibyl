@@ -36,7 +36,7 @@ const FINDINGS: Record<string, string> = {
   claim: 'It states a fact',
   contradiction: 'It disagrees with another note',
   duplicate: 'It repeats another note',
-  exception: 'Sibyl got stuck on it',
+  exception: "Sibyl couldn't work it out",
   stale: 'It may be out of date',
   supersession: 'A newer note may replace it',
 };

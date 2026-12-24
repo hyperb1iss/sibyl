@@ -105,9 +105,8 @@ class Stack:
         return shlex.join(Deployment(self.compose_file.parent).compose_command([]))
 
     def files(self) -> dict[str, bytes]:
-        """What a refused move must leave alone; the lock beside it stays behind empty."""
-        folder = self.compose_file.parent.iterdir()
-        return {path.name: path.read_bytes() for path in folder if path.name != ".upgrade.lock"}
+        """What a refused move must leave alone."""
+        return {path.name: path.read_bytes() for path in self.compose_file.parent.iterdir()}
 
     def upgrade(self, *args: str, input: str | None = None):
         return CliRunner().invoke(app, ["docker", "upgrade", "--surreal-major", *args], input=input)
@@ -192,7 +191,7 @@ def test_the_move_converts_in_place_then_starts_sibyl_on_it(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     held_bytes = stack.compose_file.read_bytes()
-    docker = _docker(stack, monkeypatch, used=20 * GIB, free=50 * GIB)
+    docker = _docker(stack, monkeypatch, used=20 * GIB, free=60 * GIB)
 
     result = stack.upgrade("--yes")
 
@@ -256,7 +255,7 @@ def test_a_declined_move_changes_nothing(stack: Stack, monkeypatch: pytest.Monke
     assert result.exit_code == 1
     output = " ".join(result.output.split())
     assert "converts its data in place, one way" in output
-    assert "three times the store's size must be free" in output
+    assert "four times the store's size must be free" in output
     assert docker.calls == []
     assert stack.files() == before
 
@@ -419,7 +418,7 @@ def test_a_failed_disk_check_brings_the_held_stack_back(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     held_bytes = stack.compose_file.read_bytes()
-    docker = _docker(stack, monkeypatch, used=10 * GIB, free=15 * GIB)
+    docker = _docker(stack, monkeypatch, used=10 * GIB, free=25 * GIB)
 
     result = stack.upgrade("--yes")
 
@@ -427,7 +426,7 @@ def test_a_failed_disk_check_brings_the_held_stack_back(
     assert docker.calls == ["pull", f"stop {_writers(stack)} surrealdb", "copy", "measure", "up -d"]
     assert stack.compose_file.read_bytes() == held_bytes
     output = " ".join(result.output.split())
-    assert "needs about 20.0 GiB free beside it, and only 15.0 GiB is" in output
+    assert "needs about 30.0 GiB free beside it, and only 25.0 GiB is" in output
     assert "The store was not converted" in output and "Nothing changed" in output
     # The copy is kept and named, never deleted for the user.
     assert f"docker volume rm {SURREAL_BACKUP_VOLUME}" in output

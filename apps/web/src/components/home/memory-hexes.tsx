@@ -18,14 +18,12 @@ export interface ProjectHex {
   name: string;
   /** Kinds of its memories, newest first. */
   kinds: string[];
-  stuck: boolean;
 }
 
 /** Groups recent memories by project, busiest project first. */
 export function projectHexes(
   projects: { id: string; name: string }[],
-  memories: Entity[],
-  stuckIds: Set<string>
+  memories: Entity[]
 ): ProjectHex[] {
   const kinds = new Map<string, string[]>();
   for (const memory of memories) {
@@ -36,8 +34,8 @@ export function projectHexes(
     else kinds.set(id, [memory.entity_type]);
   }
   return projects
-    .map(({ id, name }) => ({ id, name, kinds: kinds.get(id) ?? [], stuck: stuckIds.has(id) }))
-    .sort((a, b) => Number(b.stuck) - Number(a.stuck) || b.kinds.length - a.kinds.length)
+    .map(({ id, name }) => ({ id, name, kinds: kinds.get(id) ?? [] }))
+    .sort((a, b) => b.kinds.length - a.kinds.length)
     .slice(0, HONEYCOMB_MAX);
 }
 
@@ -82,9 +80,11 @@ function Hexagon({
         <title>
           {project.name}: {project.kinds.length} recent{' '}
           {project.kinds.length === 1 ? 'memory' : 'memories'}
-          {project.stuck ? ', something is stuck' : ''}
         </title>
-        <polygon points={toPoints(hexCorners(RADIUS - 4))} className="fill-fill-ink" />
+        <polygon
+          points={toPoints(hexCorners(RADIUS - 4))}
+          className={kinds.length > 0 ? 'fill-fill-ink' : 'fill-fill-slate'}
+        />
         {rings.map((facets, ring) => {
           const lit = getEntityHex(kinds[ring]);
           const shade = getEntityShade(kinds[ring]);
@@ -114,11 +114,7 @@ function Hexagon({
           points={toPoints(hexCorners(RADIUS - 5))}
           fill="none"
           strokeWidth={6}
-          className={
-            project.stuck
-              ? 'stroke-sc-fg-primary'
-              : 'stroke-transparent group-hover/hex:stroke-fill-magenta group-focus-visible/hex:stroke-fill-magenta'
-          }
+          className="stroke-transparent group-hover/hex:stroke-fill-magenta group-focus-visible/hex:stroke-fill-magenta"
         />
         <text
           textAnchor="middle"
@@ -141,13 +137,18 @@ function Hexagon({
 }
 
 /** The team's projects as a honeycomb, one ring for each recent memory. */
-export function MemoryHexes({ projects }: { projects: ProjectHex[] }) {
+export function MemoryHexes({
+  projects,
+  caption,
+}: {
+  projects: ProjectHex[];
+  caption: string | null;
+}) {
   const cells = useMemo(() => honeycomb(projects.length), [projects.length]);
   if (cells.length === 0) return null;
 
   const halfWidth = (Math.max(...cells.map(cell => cell.x)) + Math.sqrt(3) / 2) * RADIUS + 4;
   const halfHeight = (Math.max(...cells.map(cell => cell.y)) + 1) * RADIUS + 4;
-  const stuck = projects.filter(project => project.stuck);
 
   return (
     <figure>
@@ -167,10 +168,7 @@ export function MemoryHexes({ projects }: { projects: ProjectHex[] }) {
           />
         ))}
       </svg>
-      <figcaption className="mt-3 text-center text-sc-fg-muted">
-        one ring for every memory.
-        {stuck.length === 1 && ` ${stuck[0].name} is the one that's stuck.`}
-      </figcaption>
+      {caption && <figcaption className="mt-3 text-center text-sc-fg-muted">{caption}</figcaption>}
     </figure>
   );
 }

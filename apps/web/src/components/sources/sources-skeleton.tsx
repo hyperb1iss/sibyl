@@ -2,10 +2,13 @@ export function SourceRowsSkeleton() {
   return (
     <div role="status" aria-label="Loading sources" className="flex animate-pulse flex-col gap-1">
       {[0, 1, 2].map(row => (
-        <div key={row} className="flex h-28 bg-sc-bg-elevated max-sm:h-40 max-sm:flex-col">
-          <div className="shrink-0 bg-sc-bg-surface max-sm:h-10 sm:w-32" />
-          <div className="flex-1 space-y-3 px-5.5 py-5">
-            <div className="h-6 w-2/5 bg-sc-bg-highlight" />
+        <div
+          key={row}
+          className="flex h-20 items-center gap-4.5 bg-sc-bg-elevated px-4.5 max-sm:h-32"
+        >
+          <div className="hex w-10 shrink-0 bg-sc-bg-surface" />
+          <div className="flex-1 space-y-2.5">
+            <div className="h-5 w-2/5 bg-sc-bg-highlight" />
             <div className="h-4 w-1/3 bg-sc-bg-highlight" />
           </div>
         </div>

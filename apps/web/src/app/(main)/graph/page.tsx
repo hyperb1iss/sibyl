@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { GraphCanvas } from '@/components/graph/graph-canvas';
 import { GraphEntityDetails } from '@/components/graph/graph-entity-details';
@@ -14,6 +15,7 @@ import type { KnowledgeGraphRef } from '@/components/graph/graph-types';
 import { useGraphPageState } from '@/components/graph/use-graph-page-state';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { Button } from '@/components/ui/button';
+import { failureReason } from '@/lib/api/failure-reason';
 import { useMediaQuery } from '@/lib/hooks';
 import { useTheme } from '@/lib/theme';
 
@@ -21,6 +23,22 @@ export type { KnowledgeGraphRef } from '@/components/graph/graph-types';
 
 /** How much of the window's height the memory sheet takes on a phone. */
 const SHEET_SHARE = 0.56;
+/** A map that takes longer than this says so, and offers somewhere to go meanwhile. */
+const SLOW_AFTER_MS = 6000;
+
+/** Turns true once `waiting` has lasted long enough to deserve a word. */
+function useSlow(waiting: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) {
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return slow;
+}
 
 function GraphPageContent() {
   const { theme } = useTheme();
@@ -30,6 +48,7 @@ function GraphPageContent() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const graph = useGraphPageState();
+  const slow = useSlow(graph.isLoading);
   const { selectedNodeId, closeNodeDetails, clearCluster, handleClusterClick } = graph;
 
   useEffect(() => {
@@ -77,7 +96,7 @@ function GraphPageContent() {
   return (
     <div ref={containerRef} className={`${GRAPH_PAGE} ${isFullscreen ? 'bg-sc-bg-dark p-6' : ''}`}>
       {graph.isLoading ? (
-        <h1 className="text-display">drawing it…</h1>
+        <h1 className="text-display">{slow ? 'still drawing it…' : 'drawing it…'}</h1>
       ) : (
         <h1 className="text-display break-words">
           {graph.graphError && isEmpty
@@ -102,20 +121,40 @@ function GraphPageContent() {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <section aria-label="Map" className="relative min-h-0 flex-1 overflow-hidden">
             {graph.isLoading ? (
-              <GraphMapSkeleton />
+              <div className="flex h-full flex-col">
+                {slow && (
+                  <p role="status" className="max-w-[34em] text-lg text-sc-fg-muted">
+                    There's a lot to lay out.{' '}
+                    <Link
+                      href="/entities"
+                      className="text-sc-fg-primary underline underline-offset-4"
+                    >
+                      Browse your memory
+                    </Link>{' '}
+                    in the meantime.
+                  </p>
+                )}
+                <GraphMapSkeleton />
+              </div>
             ) : isEmpty ? (
               <div className="max-w-[34em] text-lg">
                 <p>
                   {graph.graphError
-                    ? 'Check your connection, then reload the page.'
+                    ? failureReason(graph.graphError)
                     : isFiltered
                       ? 'Take a filter off to see the rest.'
                       : 'Every memory, task and project lands here as a hexagon, with a line to whatever it is about.'}
                 </p>
-                {!graph.graphError && !isFiltered && (
-                  <Button size="lg" className="mt-5" onClick={() => openCaptureMemory('graph')}>
-                    save a memory
+                {graph.graphError ? (
+                  <Button size="lg" className="mt-5" onClick={() => void graph.retry()}>
+                    try again
                   </Button>
+                ) : (
+                  !isFiltered && (
+                    <Button size="lg" className="mt-5" onClick={() => openCaptureMemory('graph')}>
+                      save a memory
+                    </Button>
+                  )
                 )}
               </div>
             ) : (

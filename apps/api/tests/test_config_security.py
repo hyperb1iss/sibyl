@@ -107,7 +107,7 @@ class TestProductionPasswordSecurity:
                 surreal_url="",
             )
 
-    def test_fully_surreal_production_construction(self) -> None:
+    def test_remote_surreal_is_accepted_in_production(self) -> None:
         settings = Settings(
             environment="production",
             store="surreal",
@@ -116,7 +116,7 @@ class TestProductionPasswordSecurity:
             jwt_secret="test-jwt-secret-0123456789abcdef0123456789abcdef",
         )
 
-        assert settings.fully_surreal is True
+        assert settings.resolved_surreal_url == "ws://surrealdb:8000/rpc"
 
     def test_default_surreal_credentials_forbidden_in_production(self) -> None:
         with pytest.raises(ValueError, match="Default SurrealDB credentials are forbidden"):

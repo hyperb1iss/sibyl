@@ -112,9 +112,14 @@ network.
 
 - **Logs:**
   `sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
+- **Reboots:** the stack starts by itself. If a start fails, for example because Tailscale has no
+  address yet, systemd tries again every 15 seconds. `journalctl -u sibyl` shows why it failed.
 - **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
   it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
-  again. [Back up](../admin/backup-restore.md) first.
+  again. [Back up](../admin/backup-restore.md) first. The run fails if the API, the web app, and
+  Caddy are not all healthy within about five minutes of the start. Once they are, the role removes
+  the API and web images of every version except the new one and the one before it. If an upgrade is
+  interrupted, run the playbook again to finish it.
 - **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
   conversion. Until then the new release refuses to start the database. Either follow the
   [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both
@@ -135,20 +140,21 @@ network.
 The systemd unit `sibyl.service` runs four containers. A fifth, `surreal-init`, checks and prepares
 the database volume before each start and then exits.
 
-| Container   | Source                                              | Purpose                        |
-| ----------- | --------------------------------------------------- | ------------------------------ |
-| `surrealdb` | `surrealdb/surrealdb:v4.0.1`                        | Graph, content, and auth store |
-| `backend`   | `ghcr.io/hyperb1iss/sibyl-api`                      | API and MCP server             |
-| `frontend`  | `ghcr.io/hyperb1iss/sibyl-web`                      | Web app                        |
-| `caddy`     | built from `caddy:2` with the Cloudflare DNS module | TLS + path routing             |
+| Container   | Source                                                   | Purpose                        |
+| ----------- | -------------------------------------------------------- | ------------------------------ |
+| `surrealdb` | `surrealdb/surrealdb:v4.0.1`                             | Graph, content, and auth store |
+| `backend`   | `ghcr.io/hyperb1iss/sibyl-api`                           | API and MCP server             |
+| `frontend`  | `ghcr.io/hyperb1iss/sibyl-web`                           | Web app                        |
+| `caddy`     | built from Caddy's image, with the Cloudflare DNS module | TLS + path routing             |
 
 Caddy proves to Let's Encrypt that you own the domain through a DNS record at Cloudflare (the DNS-01
 challenge). The server therefore needs no inbound HTTP or HTTPS from the public internet. Only
 devices on your Tailscale network reach it, and they still see a certificate that browsers trust.
 
-The `backend` and `frontend` images come from the registry. The Caddy image is built on the server,
-because the standard image has no Cloudflare module. The first start therefore takes longer and
-needs internet access.
+The `backend` and `frontend` images come from the registry. The role builds the Caddy image on the
+server, because the standard image has no Cloudflare module. It does so on the first run and when a
+release changes Caddy's version, which each release pins, so those runs take longer. If the build
+fails, the role stops before it changes the running stack. A reboot builds and downloads nothing.
 
 The role, `hyperb1iss.sibyl.sibyl`:
 

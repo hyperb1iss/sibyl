@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 import typer
 
@@ -18,6 +18,7 @@ from sibyl.cli.common import (
     SUCCESS_GREEN,
     console,
     error,
+    exit_on_db_error,
     info,
     print_db_hint,
     print_json,
@@ -540,25 +541,24 @@ def backup_db(
 
         from sibyl_core.tools.admin import create_backup
 
+        result = await create_backup(organization_id=org_id)
+        if not result.success or result.backup_data is None:
+            error(result.message)
+            print_db_hint()
+            raise typer.Exit(code=1)
+
         try:
-            result = await create_backup(organization_id=org_id)
-
-            if not result.success or result.backup_data is None:
-                error(f"Backup failed: {result.message}")
-                return
-
             # Write backup to file (sync I/O after async work is done)
             backup_dict = asdict(result.backup_data)
             with open(output, "w") as f:  # noqa: ASYNC230
                 json.dump(backup_dict, f, indent=2, default=str)
+        except OSError as e:
+            error(f"Backup failed: could not write {output}: {e}")
+            raise typer.Exit(code=1) from e
 
-            success(f"Backup created: {output}")
-            info(f"Entities: {result.entity_count}, Relationships: {result.relationship_count}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-        except Exception as e:
-            error(f"Backup failed: {e}")
-            print_db_hint()
+        success(f"Backup created: {output}")
+        info(f"Entities: {result.entity_count}, Relationships: {result.relationship_count}")
+        info(f"Duration: {result.duration_seconds:.2f}s")
 
     _backup()
 
@@ -664,9 +664,7 @@ def restore_db(
                     console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
 
         except Exception as e:
-            error(f"Restore failed: {e}")
-            print_db_hint()
-            raise typer.Exit(code=1) from e
+            exit_on_db_error(f"Restore failed: {e}", e)
 
         if not result.success:
             raise typer.Exit(code=1)
@@ -740,7 +738,6 @@ def db_init(
     Safe to run repeatedly: it never drops tables or deletes rows, and migrations
     already recorded in schema_version are skipped.
     """
-    from sibyl.config import settings
     from sibyl.persistence.surreal.auth import build_surreal_auth_client
     from sibyl.persistence.surreal.content import build_surreal_content_client
     from sibyl_core.backends.surreal import bootstrap_auth_schema, bootstrap_content_schema
@@ -765,19 +762,16 @@ def db_init(
                 schema_name=AUTH_SCHEMA_NAME,
                 target_version=AUTH_SCHEMA_CURRENT_VERSION,
                 invariant_plan=auth_schema_invariant_plan(),
-            )
+            ),
+            await _init_plane(
+                plane="content",
+                build_client=build_surreal_content_client,
+                bootstrap=bootstrap_content_schema,
+                schema_name=CONTENT_SCHEMA_NAME,
+                target_version=CONTENT_SCHEMA_CURRENT_VERSION,
+                invariant_plan=content_schema_invariant_plan(),
+            ),
         ]
-        if settings.store == "surreal":
-            results.append(
-                await _init_plane(
-                    plane="content",
-                    build_client=build_surreal_content_client,
-                    bootstrap=bootstrap_content_schema,
-                    schema_name=CONTENT_SCHEMA_NAME,
-                    target_version=CONTENT_SCHEMA_CURRENT_VERSION,
-                    invariant_plan=content_schema_invariant_plan(),
-                )
-            )
 
         failed = [entry for entry in results if entry.get("error")]
         if json_output:
@@ -929,7 +923,6 @@ def db_duplicates(
     Without --collapse this only reads. Collapsing deletes rows, so it stays an
     explicit operator decision and is never run as part of a migration.
     """
-    from sibyl.config import settings
     from sibyl.persistence.surreal.auth import build_surreal_auth_client
     from sibyl.persistence.surreal.content import build_surreal_content_client
     from sibyl_core.backends.surreal.auth_schema import auth_schema_invariant_plan
@@ -939,12 +932,9 @@ def db_duplicates(
     @run_async
     async def _duplicates() -> None:
         planes: list[tuple[str, Any, Any]] = [
-            ("auth", build_surreal_auth_client, auth_schema_invariant_plan())
+            ("auth", build_surreal_auth_client, auth_schema_invariant_plan()),
+            ("content", build_surreal_content_client, content_schema_invariant_plan()),
         ]
-        if settings.store == "surreal":
-            planes.append(
-                ("content", build_surreal_content_client, content_schema_invariant_plan())
-            )
 
         found: list[tuple[str, _DuplicateGroup]] = []
         for plane, build_client, plan in planes:
@@ -1082,8 +1072,7 @@ def clear_db(
             warn("All data has been deleted")
 
         except Exception as e:
-            error(f"Clear failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Clear failed: {e}", e)
 
     _clear()
 
@@ -1149,8 +1138,7 @@ def db_stats(
                         console.print(f"    {row_type}: {row_count}")
 
         except Exception as e:
-            error(f"Failed to get stats: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Failed to get stats: {e}", e)
 
     _stats()
 
@@ -1221,8 +1209,7 @@ def db_inventory(
                             f"{vector.get('dimension')}d"
                         )
         except Exception as e:
-            error(f"Inventory failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Inventory failed: {e}", e)
 
     _inventory()
 
@@ -1348,10 +1335,28 @@ def db_plan_probes(
                     if scan_operations:
                         console.print(f"      scans: {scan_operations}")
         except Exception as e:
-            error(f"Plan probes failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Plan probes failed: {e}", e)
 
     _plan_probes()
+
+
+class _BackfillOutcome(Protocol):
+    success: bool
+    duration_seconds: float
+    errors: list[str]
+
+
+def _finish_backfill(result: _BackfillOutcome) -> None:
+    """Report what a backfill could not do, and exit with code 1 if it failed."""
+    info(f"Duration: {result.duration_seconds:.2f}s")
+    if result.errors:
+        warn(f"Errors: {len(result.errors)}")
+        for err in result.errors[:5]:
+            console.print(f"  [dim]{err}[/dim]")
+        if len(result.errors) > 5:
+            console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
+    if not result.success:
+        raise typer.Exit(code=1)
 
 
 @app.command("backfill-task-relationships")
@@ -1399,18 +1404,9 @@ def backfill_task_relationships(
 
             info(f"Tasks without project_id: {result.tasks_without_project}")
             info(f"Tasks already linked: {result.tasks_already_linked}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1462,18 +1458,9 @@ def backfill_project_ids(
 
             info(f"Nodes already have project_id: {result.nodes_already_set}")
             info(f"Nodes without any project relationship: {result.nodes_without_project_rel}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1568,9 +1555,7 @@ def reembed_embeddings(
                 f"Dry run over {len(organizations)} organization(s): {summary}; nothing changed"
             )
         except Exception as exc:
-            error(f"Re-embed count failed: {exc}")
-            print_db_hint()
-            raise typer.Exit(code=1) from exc
+            exit_on_db_error(f"Re-embed count failed: {exc}", exc)
 
     @run_async
     async def _reembed() -> None:
@@ -1593,9 +1578,7 @@ def reembed_embeddings(
                     )
                 success(f"Documents: {marked} chunk vectors queued for re-embedding")
         except Exception as exc:
-            error(f"Re-embed marking failed: {exc}")
-            print_db_hint()
-            raise typer.Exit(code=1) from exc
+            exit_on_db_error(f"Re-embed marking failed: {exc}", exc)
 
     if dry_run:
         _count()
@@ -1651,18 +1634,9 @@ def backfill_denormalized_fields_cmd(
 
             info(f"Entities scanned: {result.entities_scanned}")
             info(f"Entities already denormalized: {result.entities_already_set}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1714,18 +1688,9 @@ def backfill_episode_relationships(
 
             info(f"Episodes already linked: {result.episodes_already_linked}")
             info(f"Episodes without valid task: {result.episodes_without_task}")
-            info(f"Duration: {result.duration_seconds:.2f}s")
-
-            if result.errors:
-                warn(f"Errors: {len(result.errors)}")
-                for err in result.errors[:5]:
-                    console.print(f"  [dim]{err}[/dim]")
-                if len(result.errors) > 5:
-                    console.print(f"  [dim]...and {len(result.errors) - 5} more[/dim]")
-
         except Exception as e:
-            error(f"Backfill failed: {e}")
-            print_db_hint()
+            exit_on_db_error(f"Backfill failed: {e}", e)
+        _finish_backfill(result)
 
     _backfill()
 
@@ -1760,361 +1725,3 @@ def _prepare_graph_runtime(org_id: str, *, clean: bool) -> None:
         await _prepare_graph_runtime_async(org_id, clean=clean)
 
     _prepare()
-
-
-# =============================================================================
-# API-Based Backup Management
-# =============================================================================
-
-
-def _get_api_url() -> str:
-    """Get API base URL from settings."""
-    from sibyl.config import settings
-
-    host = settings.server_host
-    if host in {"0.0.0.0", "::"}:  # noqa: S104
-        host = "localhost"
-    return f"http://{host}:{settings.server_port}"
-
-
-def _is_api_not_found(response: Any, message: str) -> bool:
-    """Recognize the API's own not-found envelope rather than any 404.
-
-    A reverse proxy, a stale route table and a server too old to serve the
-    path all answer 404 too. Reading those as "the record is gone" would turn
-    an unreachable API into a clean answer.
-    """
-    if response.status_code != 404:
-        return False
-
-    try:
-        body = response.json()
-    except ValueError:
-        return False
-
-    return (
-        isinstance(body, dict)
-        and body.get("error") == "not_found"
-        and body.get("message") == message
-    )
-
-
-def _api_request(
-    method: str,
-    path: str,
-    *,
-    json_data: dict | None = None,
-    stream: bool = False,
-    missing_message: str | None = None,
-) -> dict | bytes | None:
-    """Make an API request to the backup endpoints.
-
-    Note: This requires the API server to be running and assumes local access.
-    For production, you'd use proper auth headers.
-    """
-    import httpx
-
-    url = f"{_get_api_url()}{path}"
-
-    try:
-        with httpx.Client(timeout=300) as client:  # 5 min timeout for backups
-            if method == "GET":
-                if stream:
-                    response = client.get(url)
-                    response.raise_for_status()
-                    return response.content
-                response = client.get(url)
-            elif method == "POST":
-                response = client.post(url, json=json_data or {})
-            elif method == "DELETE":
-                response = client.delete(url)
-            else:
-                raise ValueError(f"Unsupported method: {method}")
-
-            response.raise_for_status()
-            return response.json()
-
-    except httpx.ConnectError:
-        error("Cannot connect to Sibyl API. Is 'sibyld serve' running?")
-        raise typer.Exit(code=1) from None
-    except httpx.HTTPStatusError as e:
-        if missing_message is not None and _is_api_not_found(e.response, missing_message):
-            return None
-        error(f"API error: {e.response.status_code} - {e.response.text}")
-        raise typer.Exit(code=1) from None
-
-
-@app.command("backup-create")
-def backup_create(
-    include_database_dump: Annotated[
-        bool,
-        typer.Option(
-            "--database-dump/--no-database-dump",
-            "--postgres/--no-postgres",
-            help="Deprecated compatibility flag; active backups ignore database dumps",
-        ),
-    ] = False,
-    include_graph: Annotated[
-        bool,
-        typer.Option("--graph/--no-graph", help="Include graph export"),
-    ] = True,
-    wait: Annotated[
-        bool,
-        typer.Option("--wait", "-w", help="Wait for backup to complete"),
-    ] = False,
-) -> None:
-    """Create a backup via the API (async job).
-
-    Triggers a backup job on the server that creates a compressed archive
-    containing Surreal runtime snapshots and graph data export.
-
-    Use --wait to block until the backup completes.
-
-    Example:
-        sibyld db backup-create              # Queue backup job
-        sibyld db backup-create --wait       # Wait for completion
-        sibyld db backup-create --no-graph   # Auth/content snapshots only
-    """
-    import time
-
-    info("Triggering backup job via API...")
-
-    result = _api_request(
-        "POST",
-        "/backups",
-        json_data={
-            "include_database_dump": include_database_dump,
-            "include_graph": include_graph,
-        },
-    )
-
-    if not isinstance(result, dict):
-        error("Unexpected response from API")
-        raise typer.Exit(code=1)
-
-    job_id = result.get("job_id", "unknown")
-    success(f"Backup job queued: {job_id}")
-
-    if wait:
-        info("Waiting for backup to complete...")
-        confirmed = False
-
-        # Poll for completion
-        while True:
-            status_result = _api_request(
-                "GET",
-                f"/backups/jobs/{job_id}",
-                missing_message=f"Job not found: {job_id}",
-            )
-            if status_result is None:
-                error("Job not found (may have been cleaned up)")
-                break
-            if not isinstance(status_result, dict):
-                error("Unexpected response from API")
-                break
-
-            status = status_result.get("status", "unknown")
-
-            if status == "complete":
-                job_result = status_result.get("result", {})
-                if job_result.get("success"):
-                    confirmed = True
-                    archive_path = job_result.get("archive_path", "unknown")
-                    size_kb = job_result.get("archive_size_bytes", 0) / 1024
-                    duration = job_result.get("duration_seconds", 0)
-                    entities = job_result.get("entity_count", 0)
-                    relationships = job_result.get("relationship_count", 0)
-
-                    console.print()
-                    success("Backup complete!")
-                    info(f"  Archive: {archive_path}")
-                    info(f"  Size: {size_kb:.1f} KB")
-                    info(f"  Entities: {entities}, Relationships: {relationships}")
-                    info(f"  Duration: {duration:.2f}s")
-                else:
-                    error(f"Backup failed: {job_result.get('error', 'unknown')}")
-                break
-
-            if status == "not_found":
-                error("Job not found (may have been cleaned up)")
-                break
-
-            if status == "cancelled":
-                error("Backup job was cancelled")
-                break
-
-            console.print(".", end="", style="dim")
-            time.sleep(2)
-
-        console.print()  # Newline after dots
-
-        # --wait promises the archive exists by the time it returns, so every
-        # way out of the loop except a confirmed success is a failed run.
-        if not confirmed:
-            raise typer.Exit(code=1)
-
-
-@app.command("backup-list")
-def backup_list(
-    json_output: Annotated[bool, typer.Option("--json", "-j", help="Output as JSON")] = False,
-) -> None:
-    """List all available backup archives.
-
-    Shows backups sorted by creation time (newest first).
-
-    Example:
-        sibyld db backup-list
-        sibyld db backup-list --json
-    """
-    result = _api_request("GET", "/backups")
-
-    if not isinstance(result, dict):
-        error("Unexpected response from API")
-        raise typer.Exit(code=1)
-
-    backups = result.get("backups", [])
-    backup_dir = result.get("backup_dir", "unknown")
-
-    if json_output:
-        import json as json_module
-
-        console.print(json_module.dumps(result, indent=2))
-        return
-
-    if not backups:
-        info(f"No backups found in {backup_dir}")
-        return
-
-    console.print(f"\n[{NEON_CYAN}]Available Backups[/{NEON_CYAN}] ({backup_dir})\n")
-
-    for b in backups:
-        backup_id = b.get("backup_id", "unknown")
-        size_kb = b.get("size_bytes", 0) / 1024
-        created = b.get("created_at", "unknown")
-        metadata = b.get("metadata", {})
-
-        entities = metadata.get("graph_entities", "?") if metadata else "?"
-        relationships = metadata.get("graph_relationships", "?") if metadata else "?"
-
-        console.print(f"  [{ELECTRIC_PURPLE}]{backup_id}[/{ELECTRIC_PURPLE}]")
-        console.print(f"    Created: {created}")
-        console.print(f"    Size: {size_kb:.1f} KB")
-        console.print(f"    Graph: {entities} entities, {relationships} relationships")
-        console.print()
-
-
-@app.command("backup-download")
-def backup_download(
-    backup_id: Annotated[str, typer.Argument(help="Backup ID to download")],
-    output: Annotated[Path | None, typer.Option("--output", "-o", help="Output file path")] = None,
-) -> None:
-    """Download a backup archive.
-
-    Example:
-        sibyld db backup-download backup_20260110_153045
-        sibyld db backup-download backup_20260110_153045 -o /tmp/backup.tar.gz
-    """
-    info(f"Downloading backup: {backup_id}...")
-
-    # First get backup details for filename
-    details = _api_request("GET", f"/backups/{backup_id}")
-    if not isinstance(details, dict):
-        error("Backup not found")
-        raise typer.Exit(code=1)
-
-    filename = details.get("filename", f"sibyl_{backup_id}.tar.gz")
-
-    # Download the archive
-    content = _api_request("GET", f"/backups/{backup_id}/download", stream=True)
-    if not isinstance(content, bytes):
-        error("Failed to download backup")
-        raise typer.Exit(code=1)
-
-    # Save to file
-    output_path = output or Path(filename)
-    output_path.write_bytes(content)
-
-    size_kb = len(content) / 1024
-    success(f"Downloaded: {output_path} ({size_kb:.1f} KB)")
-
-
-@app.command("backup-delete")
-def backup_delete(
-    backup_id: Annotated[str, typer.Argument(help="Backup ID to delete")],
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation")] = False,
-) -> None:
-    """Delete a backup archive.
-
-    This action cannot be undone.
-
-    Example:
-        sibyld db backup-delete backup_20260110_153045
-        sibyld db backup-delete backup_20260110_153045 -y
-    """
-    if not yes:
-        warn(f"This will permanently delete backup: {backup_id}")
-        if not typer.confirm("Continue?"):
-            info("Cancelled")
-            return
-
-    info(f"Deleting backup: {backup_id}...")
-
-    result = _api_request("DELETE", f"/backups/{backup_id}")
-
-    if isinstance(result, dict) and result.get("deleted"):
-        success(f"Backup deleted: {backup_id}")
-    else:
-        error("Failed to delete backup")
-        raise typer.Exit(code=1)
-
-
-@app.command("backup-cleanup")
-def backup_cleanup(
-    retention_days: Annotated[
-        int | None,
-        typer.Option("--retention", "-r", help="Override retention period (days)"),
-    ] = None,
-) -> None:
-    """Trigger backup cleanup job.
-
-    Removes backup archives older than the retention period.
-
-    Example:
-        sibyld db backup-cleanup                # Use default retention
-        sibyld db backup-cleanup --retention 7  # Keep only 7 days
-    """
-    info("Triggering backup cleanup job...")
-
-    json_data = {}
-    if retention_days is not None:
-        json_data["retention_days"] = retention_days
-
-    result = _api_request("POST", "/backups/cleanup", json_data=json_data)
-
-    if isinstance(result, dict):
-        job_id = result.get("job_id", "unknown")
-        success(f"Cleanup job queued: {job_id}")
-    else:
-        error("Failed to queue cleanup job")
-        raise typer.Exit(code=1)
-
-
-@app.command("backup-settings")
-def backup_settings() -> None:
-    """Show backup configuration settings.
-
-    Example:
-        sibyld db backup-settings
-    """
-    result = _api_request("GET", "/backups/settings")
-
-    if not isinstance(result, dict):
-        error("Failed to get backup settings")
-        raise typer.Exit(code=1)
-
-    console.print(f"\n[{NEON_CYAN}]Backup Settings[/{NEON_CYAN}]\n")
-    console.print(f"  Enabled: {result.get('backup_enabled', False)}")
-    console.print(f"  Schedule: {result.get('backup_schedule', 'unknown')}")
-    console.print(f"  Directory: {result.get('backup_dir', 'unknown')}")
-    console.print(f"  Retention: {result.get('retention_days', 'unknown')} days")
-    console.print()

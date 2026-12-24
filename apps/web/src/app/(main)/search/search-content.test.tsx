@@ -229,9 +229,65 @@ describe('SearchContent', () => {
     expect(
       screen.getByRole('link', { name: 'Late refunds reopen a closed month' })
     ).toHaveAttribute('href', '/entities/error_pattern_1');
-    expect(screen.getByText('gotcha')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'gotcha' })).toBeInTheDocument();
     expect(screen.getByText('Billing')).toBeInTheDocument();
-    expect(screen.getByText('Ada')).toBeInTheDocument();
+    expect(screen.getByRole('article')).toHaveTextContent('Billing, Ada');
+  });
+
+  describe('with more results than the first 12', () => {
+    const find = (query: string, total: number) =>
+      hooks.useSearch.mockReturnValue({
+        data: {
+          results: Array.from({ length: total }, (_, index) => ({
+            id: `${query}-${index + 1}`,
+            type: 'decision',
+            name: `${query} ${index + 1}`,
+            content: '',
+            score: 1,
+            source: null,
+            url: null,
+            result_origin: 'graph' as const,
+            metadata: {},
+          })),
+          total,
+          query,
+          filters: {},
+        },
+        isLoading: false,
+        error: null,
+      });
+
+    it('shows 12, then the rest, and moves focus to the first of them', async () => {
+      find('refund', 15);
+      const { user } = renderSearch('q=refund');
+      expect(screen.getAllByRole('article')).toHaveLength(12);
+
+      await user.click(screen.getByRole('button', { name: 'show 3 more' }));
+
+      expect(screen.getAllByRole('article')).toHaveLength(15);
+      expect(screen.queryByRole('button', { name: /more$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'refund 13' })).toHaveFocus();
+    });
+
+    it('folds again for a new question', async () => {
+      find('refund', 15);
+      const { user, rerender } = renderSearch('q=refund');
+      await user.click(screen.getByRole('button', { name: 'show 3 more' }));
+
+      find('invoice', 14);
+      hooks.searchParams = new URLSearchParams('q=invoice');
+      rerender(<SearchContent />);
+
+      expect(screen.getAllByRole('article')).toHaveLength(12);
+      expect(screen.getByRole('button', { name: 'show 2 more' })).toBeInTheDocument();
+    });
+
+    it('has no button when 12 is all there is', () => {
+      find('refund', 12);
+      renderSearch('q=refund');
+      expect(screen.getAllByRole('article')).toHaveLength(12);
+      expect(screen.queryByRole('button', { name: /more$/ })).not.toBeInTheDocument();
+    });
   });
 
   it('says what to try when nothing matches', () => {

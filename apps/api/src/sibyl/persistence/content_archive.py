@@ -768,6 +768,7 @@ class _AuxiliaryRow:
 
 async def _check_auxiliary_ownership(client, rows: list[_AuxiliaryRow], organization_id: str):
     """Refuse, before any write, an archive row whose identity another organization holds."""
+    from sibyl_core.backends.surreal.in_clumps import clumped
     from sibyl_core.services.source_archive_store import restore_batches
 
     by_table: dict[tuple[str, str], list[str]] = {}
@@ -775,13 +776,13 @@ async def _check_auxiliary_ownership(client, rows: list[_AuxiliaryRow], organiza
         by_table.setdefault((row.table, row.identity_field), []).append(row.identity)
     for (table, identity_field), identities in by_table.items():
         for batch in restore_batches(identities):
-            # Each probe carries its own value: the embedded engine does not
-            # bind query parameters inside a closure.
-            owners = await client.execute_query(
-                "RETURN array::flatten($probes.map(|$probe| (SELECT VALUE organization_id "  # noqa: S608
-                f"FROM {table} WHERE {identity_field} = $probe.identity)));",
-                probes=[{"identity": identity} for identity in batch],
+            lookup, parameters = clumped(
+                f"SELECT VALUE organization_id FROM {table} "  # noqa: S608
+                f"WHERE {identity_field} IN $identities",
+                "identities",
+                batch,
             )
+            owners = await client.execute_query(f"RETURN {lookup};", **parameters)
             if not isinstance(owners, list):
                 raise TypeError("archive auxiliary ownership read returned an invalid shape")
             if any(owner != organization_id for owner in owners):

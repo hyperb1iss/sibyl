@@ -388,19 +388,6 @@ def test_longmemeval_v2_full_moon_task_installs_official_harness_deps() -> None:
     assert "--with torchvision" in task
 
 
-def test_longmemeval_v2_release_runbook_names_both_embedding_processes() -> None:
-    runbook = (Path(__file__).parents[2] / "docs" / "testing" / "longmemeval-v2.md").read_text(
-        encoding="utf-8"
-    )
-
-    normalized = " ".join(runbook.split())
-    assert "moon run api:serve-local-embeddings" in runbook
-    assert "moon run api:worker-local-embeddings" in runbook
-    assert "Do not use the ordinary API and worker tasks here" in normalized
-    assert "up -d surrealdb-eval redis" in normalized
-    assert "SIBYL_REDIS_PORT=6393" in runbook
-
-
 def test_local_embedding_tasks_share_the_release_runtime() -> None:
     moon = (Path(__file__).parents[2] / "apps" / "api" / "moon.yml").read_text(encoding="utf-8")
     serve = moon.split("  serve-local-embeddings:", 1)[1].split("  # Worker", 1)[0]

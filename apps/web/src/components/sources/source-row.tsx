@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { HexIcon } from '@/components/ui/kind-hex';
 import type { SourceSummary } from '@/lib/api/sources';
 import type { CrawlProgressData } from '@/lib/hooks/sources';
 import { CrawlBar } from './crawl-bar';
@@ -51,26 +52,21 @@ export function SourceRow({
   const folder = isFolder(metadata.source_type);
   const pages = metadata.document_count ?? 0;
   const state = sourceState(metadata.crawl_status, pages, started);
-  const { label, fill } = SOURCE_STATES[state];
+  const { label, icon, fill } = SOURCE_STATES[state];
   const noun = folder ? 'files' : 'pages';
   const action = readAction(pages, folder, state);
 
   return (
-    <article className="relative flex flex-col bg-sc-bg-elevated transition-colors duration-100 hover:bg-sc-bg-surface sm:flex-row">
-      <span
-        className={`shrink-0 px-4.5 py-1.5 text-lg leading-tight font-bold font-wide sm:w-32 sm:py-5 ${fill}`}
-      >
-        {label}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-8 gap-y-4 px-5.5 py-4.5">
+    <article className="relative flex gap-4.5 bg-sc-bg-elevated px-4.5 py-3.5 transition-colors duration-100 hover:bg-sc-bg-surface">
+      <HexIcon icon={icon} fill={fill} label={label} className="sm:self-center max-sm:self-start" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-3">
         <div className="min-w-0 flex-[3_1_20rem]">
-          <h2 className="text-2xl leading-snug font-semibold font-wide [overflow-wrap:anywhere]">
+          <h2 className="text-lg leading-snug font-semibold font-wide [overflow-wrap:anywhere]">
             <Link href={`/sources/${source.id}`} className="after:absolute after:inset-0">
               {name}
             </Link>
           </h2>
-          <p className="mt-0.5 truncate text-sc-fg-muted">{sourcePlace(metadata.url ?? '')}</p>
-          {source.description && <p className="mt-2 line-clamp-2">{source.description}</p>}
+          <p className="truncate text-sc-fg-muted">{sourcePlace(metadata.url ?? '')}</p>
           {state === 'reading' && (
             <div className="mt-4">
               <CrawlBar progress={progress} folder={folder} name={name} />
@@ -82,7 +78,7 @@ export function SourceRow({
         </div>
         <div className="w-36 min-w-0 max-xl:empty:hidden">
           {pages > 0 && state !== 'reading' && (
-            <p className="text-lg font-semibold">{pagesIn(pages, folder)}</p>
+            <p className="font-semibold">{pagesIn(pages, folder)}</p>
           )}
           {metadata.last_crawled && state !== 'reading' && (
             <p className="text-sc-fg-muted">
