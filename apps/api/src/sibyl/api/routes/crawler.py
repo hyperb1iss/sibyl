@@ -96,7 +96,7 @@ async def _get_org_source(
     """
     source = await get_org_crawl_source(
         session,
-        source_id=UUID(source_id),
+        source_id=_row_id(source_id, "Source"),
         organization_id=org.id,
     )
     if not source:
@@ -117,6 +117,24 @@ router = APIRouter(
         ),
     ],
 )
+
+
+def _row_id(value: str, kind: str) -> UUID:
+    """The row an ID names. One that cannot be an ID names nothing, so it is not found."""
+    try:
+        return UUID(value)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"{kind} not found: {value}") from None
+
+
+def _crawl_status(value: str) -> CrawlStatus:
+    try:
+        return CrawlStatus(value)
+    except ValueError:
+        known = ", ".join(status.value for status in CrawlStatus)
+        raise HTTPException(
+            status_code=400, detail=f"Unknown status: {value}. Use one of: {known}"
+        ) from None
 
 
 def _source_to_response(source: CrawlSourceRecord) -> CrawlSourceResponse:
@@ -237,7 +255,7 @@ async def get_document(
     async with get_content_read_session() as session:
         doc = await get_crawled_document_for_org(
             session,
-            document_id=UUID(uuid_str),
+            document_id=_row_id(uuid_str, "Document"),
             organization_id=org.id,
         )
         if not doc:
@@ -264,7 +282,7 @@ async def delete_document(
     async with get_content_read_session() as session:
         deleted = await delete_crawled_document_record(
             session,
-            document_id=UUID(document_id),
+            document_id=_row_id(document_id, "Document"),
             organization_id=org.id,
         )
         if deleted is None:
@@ -403,7 +421,7 @@ async def list_sources(
         sources, total = await list_crawl_sources_for_org(
             session,
             organization_id=org.id,
-            status=CrawlStatus(status) if status else None,
+            status=_crawl_status(status) if status else None,
             limit=limit,
         )
 
@@ -496,7 +514,7 @@ async def delete_source(
     async with get_content_read_session() as session:
         source = await delete_crawl_source_record(
             session,
-            source_id=UUID(source_id),
+            source_id=_row_id(source_id, "Source"),
             organization_id=org.id,
         )
         if source is None:
@@ -815,6 +833,8 @@ async def _process_graph_linking(
     """Internal function to process graph linking for one or all sources."""
     from sibyl.crawler.graph_integration import create_graph_integration_service
 
+    source_uuid = _row_id(source_id, "Source") if source_id else None
+
     # Initialize integration service
     try:
         integration = await create_graph_integration_service(
@@ -838,7 +858,7 @@ async def _process_graph_linking(
         sources = await list_sources_for_graph_linking(
             session,
             organization_id=org_uuid,
-            source_id=UUID(source_id) if source_id else None,
+            source_id=source_uuid,
         )
         if source_id and not sources:
             raise HTTPException(status_code=404, detail=f"Source not found: {source_id}")
@@ -887,7 +907,7 @@ async def _process_graph_linking(
         chunks_remaining = await count_remaining_unlinked_chunks(
             session,
             organization_id=org_uuid,
-            source_id=UUID(source_id) if source_id else None,
+            source_id=source_uuid,
         )
 
     if request.dry_run:
