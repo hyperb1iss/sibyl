@@ -137,10 +137,14 @@ def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, objec
     }
 
 
-def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
+def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, object]:
+    """The metadata readers see on a row, without building the entity.
+
+    A stored row can hold a value its entity type refuses, such as a title over
+    the limit, and it still has a lifecycle.
+    """
     normalized_row = {str(key): value for key, value in row.items()}
-    attributes = _row_attributes(normalized_row)
-    metadata = dict(attributes)
+    metadata = dict(_row_attributes(normalized_row))
     raw_metadata = metadata.get("metadata", normalized_row.get("metadata"))
     if isinstance(raw_metadata, str):
         try:
@@ -195,14 +199,25 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     if row_retrieval_keys and metadata.get("retrieval_keys") is None:
         metadata["retrieval_keys"] = row_retrieval_keys
 
-    entity_id = _entity_id_from_row(normalized_row)
     record_id = _row_record_id(normalized_row)
-    if record_id and record_id != entity_id and metadata.get("record_id") is None:
+    if (
+        record_id
+        and record_id != _entity_id_from_row(normalized_row)
+        and metadata.get("record_id") is None
+    ):
         metadata["record_id"] = record_id
     metadata = normalize_memory_quality_metadata(decode_audit_metadata(metadata))
     # Older writes stored a copy that later ones left behind. The row's own
     # revision, on the entity, is the only one a guarded write compares with.
     metadata.pop("revision", None)
+    return metadata
+
+
+def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
+    normalized_row = {str(key): value for key, value in row.items()}
+    attributes = _row_attributes(normalized_row)
+    metadata = entity_metadata_from_surreal_row(normalized_row)
+    entity_id = _entity_id_from_row(normalized_row)
     name = _first_text(normalized_row.get("name"), normalized_row.get("title"), entity_id)
     identity = metadata.get("reflection_identity")
     stored_name = normalized_row.get("name")

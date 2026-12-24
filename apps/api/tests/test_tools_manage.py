@@ -1018,7 +1018,7 @@ class TestUpdateTaskCompletion:
     def _manager(stored: dict) -> SimpleNamespace:
         return SimpleNamespace(
             get=AsyncMock(return_value=SimpleNamespace(metadata=stored, revision=4)),
-            update=AsyncMock(return_value=SimpleNamespace(revision=5)),
+            update=AsyncMock(return_value=SimpleNamespace(metadata=stored, revision=5)),
         )
 
     @pytest.mark.asyncio

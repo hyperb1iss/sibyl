@@ -34,6 +34,7 @@ from sibyl_core.models.memory_extraction import (
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.projection import project_extracted_memory_entities
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph_embeddings import withheld_entity_ids
 
 log = structlog.get_logger()
 
@@ -209,6 +210,24 @@ async def extract_memory_entities(
         {"source_id": source.source_id, "reason": "low_signal"} for source in selection.low_signal
     ]
     no_op_sources = len(low_signal_sources)
+    withheld_sources: list[dict[str, str]] = []
+    projection_sources: dict[str, Any] = {}
+    if source_payloads:
+        source_payloads, projection_sources = await _capture_projection_payloads(
+            source_payloads, group_id=group_id, max_source_chars=max_source_chars
+        )
+        withheld = await _withheld_source_ids(
+            [
+                source.source_id
+                for source in source_payloads
+                if source.source_id not in projection_sources
+            ],
+            group_id=group_id,
+        )
+        source_payloads = [source for source in source_payloads if source.source_id not in withheld]
+        withheld_sources = [
+            {"source_id": source_id, "reason": "retired"} for source_id in sorted(withheld)
+        ]
     if not source_payloads:
         duration_ms = elapsed_ms(started_at)
         telemetry_registry().record_memory_extraction_run(
@@ -228,13 +247,11 @@ async def extract_memory_entities(
             "estimated_input_tokens": 0,
             "no_op_sources": no_op_sources,
             "low_signal_sources": low_signal_sources,
+            "withheld_sources": withheld_sources,
             "errors": [],
             "projection_errors": [],
             "extractions": [],
         }
-    source_payloads, projection_sources = await _capture_projection_payloads(
-        source_payloads, group_id=group_id, max_source_chars=max_source_chars
-    )
     prompt = build_memory_batch_entity_extraction_prompt(
         sources=[
             {
@@ -336,6 +353,7 @@ async def extract_memory_entities(
         "estimated_input_tokens": estimated_input_tokens,
         "no_op_sources": no_op_sources,
         "low_signal_sources": low_signal_sources,
+        "withheld_sources": withheld_sources,
         "errors": errors,
         "projection_errors": projection_errors,
         "extractions": extractions,
@@ -623,6 +641,18 @@ async def _capture_projection_payloads(
             )
         )
     return captured, sources
+
+
+async def _withheld_source_ids(source_ids: list[str], *, group_id: str) -> set[str]:
+    """Sources deleted or retired since the job was queued.
+
+    The payload carries its own copy of the text, so only the stored row
+    knows. A source with a protected snapshot was judged when that was taken.
+    """
+    if not source_ids:
+        return set()
+    runtime = await get_surreal_graph_runtime(group_id)
+    return await withheld_entity_ids(runtime.client, source_ids, group_id=group_id, projecting=True)
 
 
 async def _project_extracted_entities(

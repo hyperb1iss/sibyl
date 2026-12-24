@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
@@ -42,7 +43,7 @@ from sibyl_core.models.context import (
 )
 from sibyl_core.models.reflection import memory_lifecycle_from_metadata
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
-from sibyl_core.retrieval.candidates import RetrievalCandidate
+from sibyl_core.retrieval.candidates import UNTITLED_RAW_MEMORY, RetrievalCandidate
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
 from sibyl_core.services.eval_publication_guards import (
     unavailable_publication_ids,
@@ -50,6 +51,7 @@ from sibyl_core.services.eval_publication_guards import (
 from sibyl_core.services.graph_entity_store import _CONTENT_MIRRORS_DESCRIPTION_TYPES
 from sibyl_core.services.graph_read_availability import GraphReadMemo
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.memory_expiry import capture_expiry_stamp
 from sibyl_core.services.surreal_content import (
     MemoryScope,
     RawMemory,
@@ -717,6 +719,8 @@ _ITEM_METADATA_KEYS = (
     "unresolved_claims",
     "supported",
     "claim",
+    # Set only on a relationship, whose name is its predicate.
+    "relationship",
 )
 
 # Description is index text on memory-shaped rows: a blurb derived from the
@@ -744,6 +748,11 @@ def _lean_item_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         if value is None or value == "" or value == [] or value == {}:
             continue
         lean[key] = value
+    # The sweep clears a handled capture's deadline, but copies on graph rows
+    # keep it. One that has passed describes a notice somebody restored.
+    deadline = lean.get("expires_at")
+    if deadline is not None and str(deadline) <= capture_expiry_stamp(datetime.now(UTC)):
+        del lean["expires_at"]
     return lean
 
 
@@ -829,10 +838,17 @@ _PROCEDURE_NAME_PREFIX = "procedure: "
 
 
 def _lineage_key(item: ContextItem) -> str:
-    return _lineage_name_key(item.name)
+    return _lineage_name_key(item.name, item.metadata)
 
 
-def _lineage_name_key(raw_name: str | None) -> str:
+def _lineage_name_key(raw_name: str | None, metadata: Mapping[str, Any]) -> str:
+    """The name two shapes of one fact share, or empty for a row that has none.
+
+    An untitled note and a relationship are named after what they are, so a
+    match on that name says nothing about the fact they hold.
+    """
+    if raw_name == UNTITLED_RAW_MEMORY or metadata.get("relationship"):
+        return ""
     name = " ".join((raw_name or "").strip().lower().split())
     if name.startswith(_PROCEDURE_NAME_PREFIX):
         name = name[len(_PROCEDURE_NAME_PREFIX) :]
@@ -840,7 +856,7 @@ def _lineage_name_key(raw_name: str | None) -> str:
 
 
 def _candidate_lineage_key(candidate: RetrievalCandidate) -> str:
-    return _lineage_name_key(candidate.name)
+    return _lineage_name_key(candidate.name, candidate.metadata)
 
 
 def _lineage_rank(item: ContextItem) -> tuple[int, float]:

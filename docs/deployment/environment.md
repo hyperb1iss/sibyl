@@ -493,6 +493,10 @@ sibyld db reembed --dry-run                                  # how many rows thi
 sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the job does the rest
 ```
 
+The graph plane also gives a vector to entities that have none. Sibyl 1.7.0 and earlier left some
+behind, which search by meaning cannot find: an entity whose text was edited, and one saved while
+the provider refused the call. Later releases repair both on their own.
+
 **If people you do not trust could write to the server** while it ran 1.4.1 or earlier, use
 `SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for the upgrade. Those releases accepted a model record
 sent with a write, so a false one could make other organizations' vectors be made again. That costs
@@ -532,11 +536,16 @@ are converted. After that, search by meaning returns more with every pass and is
 job is.
 
 `/api/rag/search` and `/api/rag/code-examples` search only by meaning. They miss every chunk that
-has not been converted yet. `/api/rag/hybrid-search` still finds those by their words.
+has not been converted yet. `/api/rag/hybrid-search` still finds those by their words. When the
+embedding provider gives no answer, the first two return `503` and hybrid search uses the words
+alone.
 
 If the provider refuses a text, Sibyl does not send it again until the text or the model changes, an
 import touches it, or you run `sibyld db reembed`. The status counts these as refused by the
 provider.
+
+The text of a memory that was deleted, redacted or hidden is not sent either. If someone restores
+the memory, the job makes its vector then.
 
 These settings control the job. The defaults suit most installations:
 

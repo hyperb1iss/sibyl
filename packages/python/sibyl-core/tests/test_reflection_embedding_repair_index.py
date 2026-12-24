@@ -61,7 +61,11 @@ async def test_reflection_repair_index_advances_past_current_pages(indexed_clien
         )
         for i in range(520)
     ]
+    # The last one alone was never embedded; the one before it lost its vector
+    # to an edit, which the embedding sweep repairs.
     rows[-1].pop("name_embedding")
+    rows[-1]["attributes"] = {"reflection_identity": {"purpose": "candidate"}}
+    rows[-2].pop("name_embedding")
     rows.extend(
         [
             {

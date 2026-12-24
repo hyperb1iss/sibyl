@@ -383,7 +383,7 @@ async def _idle_outcomes(
             work = await probe_graph_work(
                 runtime.client,
                 graph_stamp=provider.metadata.to_dict() if provider is not None else None,
-                embedding_stamp=promoted.metadata.to_dict() if promoted is not None else None,
+                queues_embeddings=promoted is not None,
                 verify_interval=settings.embedding_sweep_verify_interval_seconds,
             )
     except Exception as exc:

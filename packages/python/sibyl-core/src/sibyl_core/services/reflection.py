@@ -125,6 +125,9 @@ _ARTIFACT_PATTERN = re.compile(
     r"(?i)(https?://\S+|(?:[\w.-]+/)+[\w.-]+\.\w+|[\w.-]+\.(?:md|py|ts|tsx|json|ya?ml|toml|rs))"
 )
 _SPLIT_PATTERN = re.compile(r"(?:\n+|(?<=[.!?])\s+)")
+# ``[<iso>] <author> (<agent>): ``, which opens each message of a rendered
+# sibylnet transcript. It says who spoke, not what they said.
+_TRANSCRIPT_ENTRY_PATTERN = re.compile(r"^\[\d{4}-\d{2}-\d{2}T[^\]\s]+\] .*?: ")
 _SENSITIVE_MARKERS = (
     "api key",
     "credential",
@@ -331,7 +334,7 @@ def _candidate_for_segment(
     source_ids: list[str],
     index: int,
 ) -> ReflectionCandidate | None:
-    lower = segment.lower()
+    lower = _TRANSCRIPT_ENTRY_PATTERN.sub("", segment).lower()
     kind = ""
     reason = ""
     confidence = 0.0
@@ -889,7 +892,8 @@ def _compact(value: str, max_chars: int = 500) -> str:
 
 
 def _derive_title(text: str, *, prefix: str | None = None, max_chars: int = 86) -> str:
-    title = _compact(re.sub(r"^[\-*#>\d.)\s]+", "", text), max_chars=max_chars)
+    said = _TRANSCRIPT_ENTRY_PATTERN.sub("", text)
+    title = _compact(re.sub(r"^[\-*#>\d.)\s]+", "", said), max_chars=max_chars)
     if prefix and not title.lower().startswith(prefix.lower()):
         return f"{prefix}: {title}"[:max_chars].rstrip()
     return title or "Reflected memory"

@@ -388,6 +388,18 @@ def provider_error_status(exc: BaseException) -> int | None:
     return None
 
 
+def provider_error_fields(exc: BaseException) -> dict[str, str | int | None]:
+    """What a log line says about a provider error.
+
+    The error's own message is left out, because it can quote part of a key.
+    """
+    return {
+        "error_type": type(exc).__name__,
+        "error_kind": provider_error_kind(exc),
+        "status_code": provider_error_status(exc),
+    }
+
+
 def _error_codes(exc: BaseException) -> list[str]:
     codes = [
         value
@@ -466,6 +478,7 @@ __all__ = [
     "is_transient_provider_error",
     "is_unverified_embedding_metadata",
     "mark_unverified_vector",
+    "provider_error_fields",
     "provider_error_kind",
     "provider_error_status",
     "same_vector_identity",

@@ -85,21 +85,9 @@ function PlumbingDetails({ source }: { source: MemorySourceInspectResponse }) {
   );
 }
 
-/** Uses that make a memory. The rest of a note's record is of being read next to other things. */
-const MAKES_A_MEMORY = /\.(promote|share\.apply|task_learning\.\w+)$/;
-
-function memoriesMadeFrom(source: MemorySourceInspectResponse): string[] {
-  const made = source.derived_records
-    .filter(record => MAKES_A_MEMORY.test(record.source_action))
-    .map(record => record.id);
-  const became = source.promotion_state.promoted_id;
-  if (typeof became === 'string' && became) made.unshift(became);
-  return [...new Set(made)].filter(id => id !== source.id && id !== source.source_id);
-}
-
 function CameOfIt({ source }: { source: MemorySourceInspectResponse }) {
   const findings = noteFindings(source);
-  const memories = memoriesMadeFrom(source);
+  const memories = source.derived_ids;
   if (findings.length === 0 && memories.length === 0) return null;
   return (
     <section aria-labelledby="came-of-it-heading">

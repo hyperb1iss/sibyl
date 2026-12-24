@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from structlog.testing import capture_logs
 
 import sibyl_core.embeddings.providers as embedding_providers
 from sibyl_core.config import settings
@@ -20,6 +21,7 @@ from sibyl_core.services.content_raw_persistence import (
     _raw_memories_with_embeddings,
     _raw_memory_with_embedding,
 )
+from sibyl_core.services.graph_embeddings import _embed_texts_for_write
 
 
 class _Provider:
@@ -87,6 +89,26 @@ async def test_a_refusing_provider_stores_raw_memories_without_a_vector() -> Non
     assert [memory.id for memory in [stored, *batch]] == ["raw-one", "raw-a", "raw-b"]
     assert all(memory.embedding is None for memory in [stored, *batch])
     assert "embedding_metadata" not in stored.metadata
+
+
+class _QuotaError(Exception):
+    status_code = 429
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plane", ["raw", "graph"])
+async def test_a_refused_write_logs_what_the_provider_answered(plane: str) -> None:
+    provider = _Provider(error=_QuotaError("quota used up"))
+
+    with capture_logs() as entries:
+        if plane == "raw":
+            await _raw_memory_with_embedding(_memory("raw-quota"), provider, timeout_seconds=1.0)
+        else:
+            await _embed_texts_for_write(provider, ["text"], operation="entity_create")
+
+    [failure] = [entry for entry in entries if entry["event"].endswith("_embedding_failed")]
+    assert (failure["status_code"], failure["error_kind"]) == (429, "transient")
+    assert failure["error_type"] == "_QuotaError"
 
 
 @pytest.mark.asyncio

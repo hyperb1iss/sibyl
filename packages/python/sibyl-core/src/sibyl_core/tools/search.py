@@ -23,6 +23,7 @@ from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure
 from sibyl_core.models.entities import EntityType
 from sibyl_core.retrieval import HybridConfig, hybrid_search, temporal_boost
 from sibyl_core.retrieval.candidates import (
+    UNTITLED_RAW_MEMORY,
     CandidateKind,
     CandidateScope,
     CandidateSignal,
@@ -645,7 +646,7 @@ def _raw_memory_search_result(
     return SearchResult(
         id=f"raw_memory:{memory.id}",
         type="raw_memory",
-        name=memory.title or "Untitled raw memory",
+        name=memory.title or UNTITLED_RAW_MEMORY,
         content=content,
         score=memory.score,
         source=source,

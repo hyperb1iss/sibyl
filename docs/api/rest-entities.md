@@ -341,5 +341,9 @@ unknown type gets `422`.
 ## Errors
 
 [Every endpoint](./index.md#errors) can answer `400`, `401`, `403`, `404`, and `422`. Particular to
-entities is `409` `entity_locked`: another request is writing the same entity, and yours waited too
-long. Send it again.
+entities are:
+
+- `400` `project_scope_key_mismatch`: `metadata` asks for `project` scope with a `scope_key` that is
+  not its `project_id`. Send the same project in both, or leave out `scope_key`.
+- `409` `entity_locked`: another request is writing the same entity, and yours waited too long. Send
+  it again.

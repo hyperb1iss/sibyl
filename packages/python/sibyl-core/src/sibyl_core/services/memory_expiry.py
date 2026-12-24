@@ -186,7 +186,10 @@ async def _retire_expiry_stamp(
 
 async def expire_capture(memory: RawMemory, *, now: datetime) -> ExpiredCapture | None:
     """Retire one due capture, or only clear its stamp when it is already retired."""
-    from sibyl_core.services.memory_correction import apply_memory_correction
+    from sibyl_core.services.memory_correction import (
+        SOURCE_REVISION_UNAVAILABLE_REASON,
+        apply_memory_correction,
+    )
 
     stamp = memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY)
     if not isinstance(stamp, str) or stamp > capture_expiry_stamp(now):
@@ -211,11 +214,14 @@ async def expire_capture(memory: RawMemory, *, now: datetime) -> ExpiredCapture 
         **_capture_authority(memory),
     )
     if not result.applied or result.updated_memory is None:
-        # A refusal is not transient, and leaving the stamp would keep the row
-        # at the head of every sweep. Say so and record why on the capture.
+        # A refused correction would be refused again, and leaving the stamp
+        # would keep the row at the head of every sweep, so the capture records
+        # why instead. A row the store has not given a revision yet is only
+        # early: its content migration fills one in, and the capture is still due.
         reason = result.preview.reason
         log.warning("capture_expiry_refused", source_id=memory.id, reason=reason)
-        await _retire_expiry_stamp(memory, refused_reason=reason)
+        if reason != SOURCE_REVISION_UNAVAILABLE_REASON:
+            await _retire_expiry_stamp(memory, refused_reason=reason)
         return ExpiredCapture(
             memory=memory, expires_at=stamp, corrected=False, refused_reason=reason
         )

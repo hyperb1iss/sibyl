@@ -220,6 +220,20 @@ def graph_metadata_recallable(metadata: Mapping[str, object] | None) -> bool:
     )
 
 
+def graph_metadata_retired(metadata: Mapping[str, object] | None) -> bool:
+    """Report whether a verdict, not unfinished work, keeps a graph row from readers.
+
+    A derived row is written with a hold that its own projection lifts a moment
+    later, so a writer that asked `graph_metadata_recallable` would treat every
+    new row as deleted. This asks the same question with the holds set aside.
+    """
+
+    holds = (RECONCILE_PENDING_KEY, SOURCE_VALIDATION_PENDING_KEY)
+    return not graph_metadata_recallable(
+        {key: value for key, value in (metadata or {}).items() if key not in holds}
+    )
+
+
 def current_graph_memory_recallable(value: object) -> bool:
     """Apply the graph lifecycle verdict to a row, model, or metadata bag."""
 

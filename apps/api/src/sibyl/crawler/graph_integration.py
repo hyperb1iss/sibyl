@@ -53,9 +53,12 @@ _EXTRACTED_TYPE_MAP: dict[str, EntityType] = {
 
 
 def _entity_manager(client: SurrealGraphClient, group_id: str) -> EntityManager:
+    from sibyl_core.embeddings.providers import configured_embedding_provider
     from sibyl_core.services.graph import EntityManager
 
-    return EntityManager(client, group_id=group_id)
+    return EntityManager(
+        client, group_id=group_id, embedding_provider=configured_embedding_provider()
+    )
 
 
 def _relationship_manager(client: SurrealGraphClient, group_id: str) -> RelationshipManager:
@@ -695,7 +698,10 @@ class GraphIntegrationService:
 
         for key, entity in entity_map.items():
             try:
-                created_ids[key] = await entity_manager.create_direct(entity)
+                # The embedding sweep makes these vectors in batches.
+                created_ids[key] = await entity_manager.create_direct(
+                    entity, generate_embedding=False
+                )
                 created_types.add(entity.entity_type.value)
             except Exception as e:
                 errors += 1

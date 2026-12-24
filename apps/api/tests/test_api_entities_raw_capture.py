@@ -590,7 +590,7 @@ _TEAM = "0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10"
     ("memory_scope", "scope_key"),
     [
         ("private", "project_forged"),
-        ("project", "project_forged"),
+        ("project", "project_abc"),
         # A team the writer belongs to: the graph row is keyed to it, the sidecar is not.
         ("team", _TEAM),
     ],

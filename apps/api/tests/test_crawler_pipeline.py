@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats, reingest_source
@@ -14,7 +15,19 @@ from sibyl.persistence.content_common import (
     CrawledDocumentRecord,
     CrawlSourceRecord,
 )
+from sibyl.persistence.surreal.content import _chunk_record
 from sibyl_core.models import SourceType
+
+QUOTED_KEY = "sk-abc***wxyz"
+
+
+class RefusedKeyError(Exception):
+    """What a provider raises for a key it does not know, quoting part of it."""
+
+    status_code = 401
+
+    def __init__(self) -> None:
+        super().__init__(f"Incorrect API key provided: {QUOTED_KEY}")
 
 
 @pytest.mark.asyncio
@@ -76,6 +89,58 @@ async def test_process_document_uses_runtime_persistence_helpers() -> None:
     assert len(saved_chunks) == 1
     assert saved_chunks[0].document_id == document.id
     assert stats.chunks_created == 1
+
+
+@pytest.mark.asyncio
+async def test_chunks_the_provider_refused_keep_the_stamp_the_sweep_looks_for() -> None:
+    org_id = uuid4()
+    source = SimpleNamespace(id=uuid4(), organization_id=org_id)
+    document = CrawledDocumentRecord(
+        source_id=source.id,
+        url="https://docs.example.com/guide",
+        title="Guide",
+        raw_content="Guide",
+        content="Guide",
+        content_hash="hash",
+    )
+    stamp = {"provider": "openai", "model": "text-embedding-3-small", "dimensions": 1024}
+    pipeline = IngestionPipeline(str(org_id), integrate_with_graph=False)
+    pipeline._chunker = MagicMock(
+        chunk_document=MagicMock(return_value=[Chunk(content="Alpha", chunk_index=0)])
+    )
+    pipeline._embedder = MagicMock(
+        embed_chunks_with_metadata=AsyncMock(side_effect=RefusedKeyError()),
+        chunk_embedding_metadata=AsyncMock(return_value=(stamp, True)),
+    )
+
+    @asynccontextmanager
+    async def mock_session():
+        yield None
+
+    with (
+        patch("sibyl.crawler.pipeline.get_content_read_session", mock_session),
+        patch("sibyl.crawler.pipeline.get_crawl_source_by_id", AsyncMock(return_value=source)),
+        patch("sibyl.crawler.pipeline.get_document_by_url_for_org", AsyncMock(return_value=None)),
+        patch(
+            "sibyl.crawler.pipeline.save_crawled_document_record",
+            AsyncMock(return_value=document),
+        ),
+        patch(
+            "sibyl.crawler.pipeline.save_document_chunks", AsyncMock(return_value=[])
+        ) as save_chunks,
+        capture_logs() as logs,
+    ):
+        await pipeline._process_document(
+            document, IngestionStats(source_id=source.id, source_name="Docs")
+        )
+
+    [failure] = [entry for entry in logs if entry["event"] == "Failed to generate embeddings"]
+    assert (failure["error_type"], failure["status_code"]) == ("RefusedKeyError", 401)
+    assert QUOTED_KEY not in str(logs)
+    (chunk,) = save_chunks.await_args.kwargs["chunks"]
+    record = _chunk_record(chunk)
+    assert record["embedding"] is None
+    assert record["embedding_metadata"] == stamp
 
 
 @pytest.mark.asyncio

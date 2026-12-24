@@ -100,6 +100,10 @@ POST /api/memory/raw
 | `provenance`      | object   | `{}`                        | Details of the source                                                                  |
 | `capture_surface` | string   | `api`                       | Which tool saved it                                                                    |
 
+A `project` memory belongs to one project. If `scope_key` names a different one than `project_id`,
+or than a `project_id` in `metadata`, the answer is `400` `project_scope_key_mismatch` and nothing
+is saved.
+
 Give `expires_in` or `expires_at`, not both. The time must be from 1 minute to 30 days away. When it
 passes, Sibyl marks the memory out of date with the reason `expired`. See
 [time-boxed notices](../guide/sharing-memory.md#time-boxed-team-notices).

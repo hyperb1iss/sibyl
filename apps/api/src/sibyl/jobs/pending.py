@@ -157,6 +157,7 @@ async def process_pending_operations(
     Returns:
         List of processed operations with their results
     """
+    from sibyl_core.embeddings.providers import configured_embedding_provider
     from sibyl_core.services.graph import get_surreal_graph_runtime
 
     ops = await get_pending_operations(entity_id)
@@ -165,7 +166,9 @@ async def process_pending_operations(
 
     log.info("process_pending_operations_start", entity_id=entity_id, count=len(ops))
 
-    runtime = await get_surreal_graph_runtime(group_id)
+    runtime = await get_surreal_graph_runtime(
+        group_id, embedding_provider=configured_embedding_provider()
+    )
     entity_manager = runtime.entity_manager
     relationship_manager = runtime.relationship_manager
 

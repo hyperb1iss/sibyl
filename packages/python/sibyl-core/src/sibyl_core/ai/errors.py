@@ -75,7 +75,8 @@ def provider_error_detail(exc: BaseException) -> dict[str, Any] | None:
     ``error.message`` survive, with the message truncated. Request and prompt
     text, and every other body field, are deliberately excluded: these receipts
     are stored alongside transport rows that stay body-free because bodies can
-    echo secrets. A failure the provider never answered falls back to the
+    echo secrets. A refused key loses its message too, because that message can
+    quote part of the key. A failure the provider never answered falls back to the
     classified exception type, and to its message only when the failure is a
     timeout, whose message is the client's own fixed text. Returns ``None``
     when the exception carries nothing usable.
@@ -87,6 +88,8 @@ def provider_error_detail(exc: BaseException) -> dict[str, Any] | None:
     if isinstance(status_code, bool) or not isinstance(status_code, int):
         status_code = None
     error_type, message = _provider_error_body(details.get("body"))
+    if status_code in (401, 403):
+        message = None
     if status_code is None and error_type is None and message is None:
         error_type, message = _provider_error_cause(exc, details)
     if status_code is None and error_type is None and message is None:

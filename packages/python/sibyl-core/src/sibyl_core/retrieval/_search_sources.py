@@ -17,7 +17,7 @@ from sibyl_core.backends.surreal.fulltext import (
 from sibyl_core.backends.surreal.in_clumps import IN_CLUMP, clumped
 from sibyl_core.backends.surreal.knn import knn_overfetch_pool, knn_search_effort
 from sibyl_core.config import core_config
-from sibyl_core.embeddings.provenance import vector_space_predicate
+from sibyl_core.embeddings.provenance import provider_error_fields, vector_space_predicate
 from sibyl_core.embeddings.providers import EmbeddingMetadata, EmbeddingProvider
 from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure, CandidateSourceResult
 from sibyl_core.models.context import ContextFacet
@@ -635,7 +635,7 @@ async def _vector_candidate_sources_detailed(
             "vector_embedding_failed",
             organization_id=plan.organization_id,
             query_length=len(plan.query),
-            error_type=type(exc).__name__,
+            **provider_error_fields(exc),
         )
         return VectorCandidateFetch(
             node_candidates=[],

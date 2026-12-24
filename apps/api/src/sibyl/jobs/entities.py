@@ -18,6 +18,10 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
+from sibyl_core.memory_pipeline.lifecycle import (
+    graph_metadata_recallable,
+    graph_metadata_retired,
+)
 from sibyl_core.projection import (
     project_entity_passages,
     project_memory_entities,
@@ -28,6 +32,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
 from sibyl_core.tasks.workflow import start_planned_epic
@@ -456,7 +461,14 @@ async def create_entity(  # noqa: PLR0915
         # but enrich the existing duplicate and log the match.
         dedup_target_id: str | None = None
         deduplicated = False
-        if entity_type not in ("task", "project", "epic"):
+        # The search embeds this text, so a capture retired while the job was
+        # queued is not looked up. The write below reads the verdict again.
+        queued_verdict, _ = await prewrite_capture_stamp(
+            organization_id=group_id, metadata=entity.metadata
+        )
+        if entity_type not in ("task", "project", "epic") and not graph_metadata_retired(
+            {**(entity.metadata or {}), **queued_verdict}
+        ):
             try:
                 from sibyl_core.tools.conflicts import find_similar_entities
 
@@ -1024,15 +1036,21 @@ async def _backfill_unbound_embeddings(
                 "partial entity embedding backfill; "
                 f"missing current entities: {', '.join(absent_ids)}"
             )
+        # A row retired since the job was queued keeps its text here; the sweep
+        # embeds it if it is restored.
+        withheld_ids = {
+            entity.id for entity in present if not graph_metadata_recallable(entity.metadata)
+        }
         log.warning(
             "entity_embedding_backfill_stale_expectations",
             entity_ids=stale_entity_ids,
+            withheld_ids=sorted(withheld_ids),
             group_id=group_id,
         )
         protected_ids = {entity.id for entity in entities if entity.derivation_required}
         protected_ids.update(entity.id for entity in present if entity.derivation_required)
         # A protected publication cannot adopt newer ancestry from an old queue item.
-        present = [entity for entity in present if entity.id not in protected_ids]
+        present = [entity for entity in present if entity.id not in protected_ids | withheld_ids]
         # Reconcile current evidence through the same text-fenced writer.
         # A second change leaves the manifest incomplete for a later drain.
         refreshed_ids = await _retry_surreal_write_conflict(
@@ -1040,7 +1058,7 @@ async def _backfill_unbound_embeddings(
             lambda: runtime.entity_manager.backfill_embeddings_if_current(present),
         )
         created_ids = list(dict.fromkeys([*created_ids, *refreshed_ids]))
-        if expected_entity_ids - set(created_ids) - protected_ids:
+        if expected_entity_ids - set(created_ids) - protected_ids - withheld_ids:
             raise RuntimeError("entity embedding evidence changed during reconciliation")
 
     relationship_ids: list[str] = []
@@ -1139,7 +1157,9 @@ async def create_learning_episode(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
@@ -1239,7 +1259,9 @@ async def create_learning_procedure(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
@@ -1414,6 +1436,7 @@ async def update_task(
             if not updated:
                 log.warning("update_task_no_changes", task_id=task_id)
                 return {"task_id": task_id, "success": False, "message": "No changes made"}
+            await enqueue_owed_embedding(updated, group_id)
 
             # Create relationship manager if any relationship changes needed
             needs_rel_mgr = epic_id is not None or add_depends_on or remove_depends_on
@@ -1521,6 +1544,8 @@ async def update_entity(
 
         # Perform the update
         result = await entity_manager.update(entity_id, updates)
+        if result is not None:
+            await enqueue_owed_embedding(result, group_id)
 
         if result is not None and "content" in updates:
             # A rewritten body invalidates every span cut from the old one, and

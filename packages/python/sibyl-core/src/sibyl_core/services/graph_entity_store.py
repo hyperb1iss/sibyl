@@ -585,13 +585,12 @@ def _parsed_metadata_snapshot(raw: object) -> dict[str, object] | None:
 _ENTITY_EMBEDDING_BACKFILL_TARGETS = (
     "SELECT VALUE id FROM entity WHERE group_id = $group_id AND uuid IN $uuids"
 )
+# Only the vector and its stamp move, as in the embedding sweep: a backfill is
+# not an edit, so it leaves the revision a client may be about to name.
 _ENTITY_EMBEDDING_BACKFILL_ASSIGNMENTS = f"""
 SET
     name_embedding = <array<float, {EMBEDDING_DIM}>>$rows_by_uuid[uuid].name_embedding,
-    attributes.embedding_metadata = $rows_by_uuid[uuid].embedding_metadata,
-    attributes.updated_at = $rows_by_uuid[uuid].updated_at,
-    updated_at = $rows_by_uuid[uuid].updated_at,
-    revision = (revision ?? 0) + 1
+    attributes.embedding_metadata = $rows_by_uuid[uuid].embedding_metadata
 WHERE group_id = $group_id
   AND entity_type = $rows_by_uuid[uuid].entity_type
   AND name = $rows_by_uuid[uuid].name
@@ -798,7 +797,6 @@ async def _update_entity_embeddings_if_current(
             "summary": str(entity.metadata.get("summary") or ""),
             "name_embedding": entity.embedding,
             "embedding_metadata": entity.metadata.get("embedding_metadata"),
-            "updated_at": datetime.now(UTC),
         }
         for entity in entities
         if entity.embedding
@@ -846,6 +844,34 @@ async def _update_entity_embeddings_if_current(
         )
     )
     return {str(row["uuid"]) for row in rows if str(row.get("uuid") or "")}
+
+
+async def _stamp_entities_owed_a_vector(
+    client: SurrealGraphClient, entities: Sequence[Entity], *, group_id: str
+) -> None:
+    """Name the model on rows that hold neither a vector nor a stamp."""
+    stamps = {
+        entity.id: stamp
+        for entity in entities
+        if (stamp := entity.metadata.get("embedding_metadata"))
+    }
+    if not stamps:
+        return
+    targets, lookups = clumped(
+        "SELECT VALUE id FROM entity WHERE uuid IN $uuids", "uuids", list(stamps)
+    )
+    await client.execute_query(
+        f"""
+        UPDATE {targets}
+            SET attributes.embedding_metadata = $stamps[uuid]
+            WHERE group_id = $group_id AND name_embedding = NONE
+                AND attributes.embedding_metadata IN [NONE, NULL]
+            RETURN NONE;
+        """,
+        group_id=group_id,
+        stamps=stamps,
+        **lookups,
+    )
 
 
 def _persisted_entity_embedding_text(entity: Entity) -> str:

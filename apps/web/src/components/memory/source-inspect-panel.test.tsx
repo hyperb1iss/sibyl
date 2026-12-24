@@ -299,18 +299,8 @@ describe('SourceInspectPanel', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
   });
 
-  it('lists only the memories it became, not what it was read next to', () => {
-    const record = (id: string, source_action: string) => ({ id, record_type: 'x', source_action });
-    setupInspect({
-      promotion_state: { state: 'promoted', promoted_id: 'became' },
-      derived_records: [
-        record('became', 'memory.inspect'),
-        record('neighbour', 'memory.context_pack'),
-        record('other-note', 'memory.recall'),
-        record('shared', 'memory.share.apply'),
-        record('try', 'memory.promote.preview'),
-      ],
-    });
+  it('links to every memory it became', () => {
+    setupInspect({ derived_ids: ['became', 'shared'] });
     render(<SourceInspectPanel sourceId="raw-1" />);
 
     const links = screen.getAllByRole('link', { name: /a memory it became/ });

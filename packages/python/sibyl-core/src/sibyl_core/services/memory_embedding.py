@@ -1,4 +1,4 @@
-"""Schedule configured indexing after a reflection publication has committed."""
+"""Schedule configured indexing after a graph write has committed."""
 
 import asyncio
 from collections.abc import Sequence
@@ -12,6 +12,8 @@ from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
     configured_embedding_provider,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.models.entities import Entity
 from sibyl_core.projection.repair import LifecycleRepairResult
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.graph_common import normalize_graph_records
@@ -24,6 +26,33 @@ log = structlog.get_logger()
 
 def _embedding_current(present: bool, metadata: object, provider: EmbeddingMetadata) -> bool:
     return present and same_vector_identity(metadata, provider.to_dict())
+
+
+async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
+    """Embed an edited entity now rather than at the embedding sweep's next walk.
+
+    An edit clears the vector of the old text and keeps its stamp, which is how
+    the sweep finds the row. A job that is lost here costs time and nothing else.
+    """
+    metadata = entity.metadata or {}
+    if (
+        not metadata.get("embedding_metadata")
+        or entity.embedding
+        or not graph_metadata_recallable(metadata)
+    ):
+        return
+    try:
+        await get_queue_port().enqueue_entity_embedding_backfill(
+            entities_data=[entity.model_dump(mode="json")],
+            group_id=organization_id,
+            relationships=None,
+        )
+    except Exception as exc:
+        log.warning(
+            "edited_entity_embedding_enqueue_failed",
+            entity_id=entity.id,
+            error_type=type(exc).__name__,
+        )
 
 
 async def enqueue_promoted_embedding(
@@ -64,10 +93,13 @@ async def enqueue_promoted_embedding(
 
 
 async def repair_promoted_embeddings(runtime: GraphRuntime) -> LifecycleRepairResult:
-    """Rediscover missing vectors after enqueue loss through the existing queue.
+    """Queue the candidates whose first embedding job was lost.
 
-    The graph row itself is durable pending work. Source validation is repeated
-    before enqueue and by the worker; operational projections retain their owner.
+    Such a row holds neither a vector nor a stamp, and the embedding sweep
+    looks for neither kind of absence. Every other row without a current vector
+    is the sweep's, which knows the texts the provider refused. Source
+    validation is repeated before enqueue and by the worker; operational
+    projections retain their owner.
     """
     provider = configured_embedding_provider()
     if provider is None:
@@ -96,11 +128,7 @@ async def repair_promoted_embeddings(runtime: GraphRuntime) -> LifecycleRepairRe
         ids = [
             str(row["uuid"])
             for row in rows
-            if not _embedding_current(
-                row.get("embedding_present") is True,
-                row.get("embedding_metadata"),
-                provider.metadata,
-            )
+            if row.get("embedding_present") is not True and not row.get("embedding_metadata")
         ]
         counts["checked"] += len(ids)
         current = (

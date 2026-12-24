@@ -166,6 +166,21 @@ def capture_project_hint(request: RawMemoryRememberRequest) -> str | None:
     return str(hinted) if isinstance(hinted, str) and hinted.strip() else None
 
 
+def refuse_project_scope_key_mismatch(
+    *, memory_scope: object, scope_key: object, project_id: str | None
+) -> None:
+    """Refuse a project write filed in one project and keyed to another.
+
+    The key names who may read the memory and the project says where it was
+    filed, so the two disagreeing leaves no reading of it that is safe to
+    guess. Every route that takes both asks here before it writes anything:
+    a capture is stored first and its graph row second, and a note stored by
+    the first and refused by the second is stored again by every retry.
+    """
+    if memory_scope == "project" and project_id and scope_key not in (None, "", project_id):
+        raise HTTPException(status_code=400, detail="project_scope_key_mismatch")
+
+
 async def resolve_capture_default_scope(
     *,
     ctx: AuthContext,

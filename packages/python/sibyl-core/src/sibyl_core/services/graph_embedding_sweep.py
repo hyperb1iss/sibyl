@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from sibyl_core.backends.surreal.in_clumps import clumped
+from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.schema_embedding_states import (
     GRAPH_EMBEDDING_STATE_PLANE,
@@ -28,6 +30,7 @@ from sibyl_core.embeddings.providers import (
     entity_embedding_text,
     relationship_embedding_text,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.services.embedding_evidence import classify_stamps, read_graph_snapshot
 from sibyl_core.services.embedding_sweep import (
     SWEEP_SKIPPED_NO_PROVIDER,
@@ -50,8 +53,13 @@ from sibyl_core.services.graph_client import (
     mark_graph_schema_dirty,
     remember_graph_schema_fact,
 )
-from sibyl_core.services.graph_embeddings import _embed_texts_with_timeout
+from sibyl_core.services.graph_embeddings import (
+    ENTITY_TYPES_WITHOUT_VECTOR,
+    _embed_texts_with_timeout,
+    withheld_entity_ids,
+)
 from sibyl_core.services.graph_records import (
+    _relationship_metadata,
     entity_from_surreal_row,
     relationship_from_surreal_row,
 )
@@ -124,6 +132,8 @@ def entity_sweep_table(dimensions: int) -> SweepTable:
         projection="entity_type, name, description, content, attributes.summary AS summary",
         fence=_ENTITY_FENCE,
         dimensions=dimensions,
+        text_column="name",
+        stranded=f"entity_type NOT IN {list(ENTITY_TYPES_WITHOUT_VECTOR)}",
     )
 
 
@@ -136,6 +146,7 @@ def relationship_sweep_table(dimensions: int) -> SweepTable:
         projection="name, fact, source_id, target_id, attributes.fact AS attribute_fact",
         fence=_RELATIONSHIP_FENCE,
         dimensions=dimensions,
+        text_column="fact",
     )
 
 
@@ -205,6 +216,32 @@ async def graph_embedding_plane(
         )
         return [[float(value) for value in vector] for vector in vectors], dict(stamp)
 
+    async def retired(table: SweepTable, rows: Sequence[SweepRow]) -> set[str]:
+        uuids = [str(row["uuid"]) for row in rows]
+        if table.name == "entity":
+            return await withheld_entity_ids(client, uuids, group_id=group_id)
+        # A correction stamps the entities and leaves their edges alone, so an
+        # edge is also judged by its endpoints.
+        lookup, clumps = clumped(
+            "SELECT uuid, attributes FROM relates_to WHERE uuid IN $uuids", "uuids", uuids
+        )
+        served = {
+            str(row["uuid"])
+            for row in normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps))
+            if graph_metadata_recallable(_relationship_metadata(row))
+        }
+        endpoints = {
+            str(row["uuid"]): (str(row["source_id"]), str(row["target_id"])) for row in rows
+        }
+        withheld = await withheld_entity_ids(
+            client, [uuid for pair in endpoints.values() for uuid in pair], group_id=group_id
+        )
+        return {
+            uuid
+            for uuid, pair in endpoints.items()
+            if uuid not in served or not withheld.isdisjoint(pair)
+        }
+
     async def own_evidence() -> LegacyEvidence:
         differs, matches = classify_stamps(
             await read_graph_snapshot(client.execute_query, group_id), stamp
@@ -221,6 +258,7 @@ async def graph_embedding_plane(
         provider_dimensions=provider.metadata.dimensions,
         schema_dimensions=dimensions,
         evidence=evidence or own_evidence,
+        retired=retired,
     )
 
 

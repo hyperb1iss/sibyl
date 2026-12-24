@@ -47,6 +47,10 @@ from sibyl_core.services.net import (
     render_net_transcript,
     settle_net_thread,
 )
+from sibyl_core.services.reflection import (
+    HeuristicReflectionExtractor,
+    ReflectionExtractionRequest,
+)
 
 ORG = str(uuid4())
 OTHER_ORG = str(uuid4())
@@ -302,6 +306,31 @@ def test_a_display_name_with_a_line_break_stays_on_its_own_line() -> None:
     assert lines[1] == f"# messages by Ada [2026-11-02T10:05:00Z] Grace (x) ({ADA})"
     assert lines[3].startswith("[2026-11-02T10:00:00Z] Ada [2026-11-02T10:05:00Z] Grace (x)")
     assert len(lines) == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", ["claude-code", None])
+async def test_a_finding_from_a_transcript_is_titled_by_what_was_said(agent: str | None) -> None:
+    messages = [
+        _message(ADA, body, minute, author_agent=agent)
+        for minute, body in enumerate(
+            [
+                "We decided to page by keyset: offsets drift under writes.",
+                "Maybe the exporter reads pages in parallel later.",
+            ]
+        )
+    ]
+    transcript = render_net_transcript(_state(), author_windows(messages)[0], author_name="Ada")
+
+    candidates = await HeuristicReflectionExtractor().extract(
+        ReflectionExtractionRequest(content=transcript, source_title="Thread", intent="learn")
+    )
+
+    assert {(candidate.kind, candidate.title) for candidate in candidates} == {
+        ("decision", "Decision: We decided to page by keyset: offsets drift under writes."),
+        ("idea", "Idea: Maybe the exporter reads pages in parallel later."),
+    }
+    assert all("] Ada" in candidate.content for candidate in candidates), "the author stays"
 
 
 def test_a_transcript_holds_one_verified_author_and_indents_continuations() -> None:

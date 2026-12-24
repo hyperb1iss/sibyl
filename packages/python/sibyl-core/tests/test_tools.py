@@ -4386,6 +4386,9 @@ class TestAddTool:
         candidate = Entity(id="pattern_1", name="Retry pattern", entity_type=EntityType.PATTERN)
         entity_manager = SimpleNamespace(
             has_entities_of_types=candidate_check,
+            get=AsyncMock(
+                return_value=Entity(id="task_1", name="Retry", entity_type=EntityType.TASK)
+            ),
             search=AsyncMock(return_value=[(candidate, 0.9)]),
         )
 
