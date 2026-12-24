@@ -441,7 +441,8 @@ async def _explore_list(
             complexity=None,
             feature=None,
             tags=None,
-            include_archived=include_archived,
+            # The database has already kept only the statuses asked for.
+            include_archived=include_archived or bool(status),
             scope_guard=scope_guard,
         )
 

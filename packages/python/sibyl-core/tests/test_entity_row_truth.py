@@ -60,6 +60,14 @@ async def _write(manager: EntityManager, metadata: dict[str, object]) -> None:
     )
 
 
+def _runtime(manager: EntityManager) -> GraphRuntime:
+    return GraphRuntime(
+        client=manager._client,
+        entity_manager=manager,
+        relationship_manager=RelationshipManager(manager._client, group_id=manager._group_id),
+    )
+
+
 async def _columns(manager: EntityManager) -> dict[str, object]:
     rows = await manager._client.execute_query(
         f"SELECT {', '.join(PROMOTED)} FROM entity WHERE uuid = 'task_1'"
@@ -95,13 +103,8 @@ async def test_a_rewrite_that_names_none_clears_the_column(manager: EntityManage
 async def test_a_listed_revision_is_the_one_a_guarded_update_expects(
     manager: EntityManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runtime = GraphRuntime(
-        client=manager._client,
-        entity_manager=manager,
-        relationship_manager=RelationshipManager(manager._client, group_id=manager._group_id),
-    )
     monkeypatch.setattr(
-        "sibyl_core.tools.explore.get_graph_runtime", AsyncMock(return_value=runtime)
+        "sibyl_core.tools.explore.get_graph_runtime", AsyncMock(return_value=_runtime(manager))
     )
     await _write(manager, dict(PROMOTED))
     # Rows written before the copy was dropped still carry one.
@@ -125,3 +128,41 @@ async def test_a_listed_revision_is_the_one_a_guarded_update_expects(
     assert "revision" not in entry.metadata
     assert "revision" not in shown.metadata
     assert await manager.update("task_1", {"priority": "high"}, expected_revision=entry.revision)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_type", [EntityType.TASK, EntityType.PROJECT])
+async def test_a_list_by_archived_status_returns_the_archived_rows(
+    manager: EntityManager, monkeypatch: pytest.MonkeyPatch, entity_type: EntityType
+) -> None:
+    monkeypatch.setattr(
+        "sibyl_core.tools.explore.get_graph_runtime", AsyncMock(return_value=_runtime(manager))
+    )
+    kind = entity_type.value
+    for name, status in (("open", "todo"), ("shelved", "archived")):
+        await manager.create_direct(
+            Entity(
+                id=f"{kind}_{name}",
+                entity_type=entity_type,
+                name=name,
+                metadata={"status": status, "tags": ["payments"]},
+            ),
+            generate_embedding=False,
+        )
+
+    async def listed(**filters: str) -> set[str]:
+        result = await explore(
+            mode="list",
+            types=[kind],
+            organization_id=manager._group_id,
+            accessible_projects={f"{kind}_open", f"{kind}_shelved"},
+            **filters,
+        )
+        return {entity.id for entity in result.entities}
+
+    assert await listed() == {f"{kind}_open"}
+    assert await listed(status="archived") == {f"{kind}_shelved"}
+    assert await listed(status="todo,archived") == {f"{kind}_open", f"{kind}_shelved"}
+    # Tags are matched in Python, after the page is read.
+    tagged = await manager.list_by_type(entity_type, status="archived", tags=["payments"])
+    assert [entity.id for entity in tagged] == [f"{kind}_shelved"]

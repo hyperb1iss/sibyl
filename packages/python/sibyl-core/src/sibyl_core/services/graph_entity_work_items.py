@@ -425,7 +425,8 @@ class _EntityWorkItemManager(_EntitySearchManager):
         if feature:
             where_clauses.append("feature = $feature")
             query_params["feature"] = feature.lower()
-        if not include_archived:
+        # A status filter already says whether archived rows are wanted.
+        if not include_archived and not status_values:
             where_clauses.append("(status IS NONE OR status = '' OR status != 'archived')")
         where_clauses.extend(
             _private_memory_clauses(

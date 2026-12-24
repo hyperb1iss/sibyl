@@ -67,9 +67,10 @@ async def test_project_task_list_uses_exact_predicates_and_real_offsets() -> Non
         "status IN $status_values",
         "priority IN $priority_values",
         "feature = $feature",
-        "(status IS NONE OR status = '' OR status != 'archived')",
     ):
         assert clause in query, clause
+    # The asked statuses already decide whether an archived row belongs.
+    assert "archived" not in query
     assert params["project_id"] == "project_a"
     assert params["status_values"] == ["doing", "blocked"]
     assert params["feature"] == "search"
@@ -82,7 +83,8 @@ async def test_tag_filters_still_restart_from_the_first_row() -> None:
 
     await manager.list_by_type(EntityType.TASK, tags=["sidequest"], offset=50, limit=50)
 
-    _, params = client.calls[0]
+    query, params = client.calls[0]
+    assert "(status IS NONE OR status = '' OR status != 'archived')" in query
     assert (params["offset"], params["limit"]) == (0, 100)
 
 
