@@ -56,14 +56,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{/*
 The account of the ops jobs. A release whose name holds "sibyl-surrealdb"
 gives the server's account, which the upstream chart creates, the same
-default name; only then does this one take a "-jobs" suffix, so a cloud role
-bound to the plain name elsewhere keeps working.
+default name, so this one takes a "-jobs" suffix. With annotations it keeps
+the plain name even then: they usually name a cloud role, and that role's
+trust policy names the account, so another name would lock the jobs out.
 */}}
 {{- define "sibyl-surrealdb.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
 {{- $name := include "sibyl-surrealdb.fullname" . }}
 {{- $server := .Values.surrealdb.serviceAccount }}
-{{- if and $server.create (eq $name (default (include "sibyl-surrealdb.upstreamFullname" .) $server.name)) }}
+{{- if and $server.create (not .Values.serviceAccount.annotations) (eq $name (default (include "sibyl-surrealdb.upstreamFullname" .) $server.name)) }}
 {{- $name = printf "%s-jobs" ($name | trunc 58 | trimSuffix "-") }}
 {{- end }}
 {{- default $name .Values.serviceAccount.name }}

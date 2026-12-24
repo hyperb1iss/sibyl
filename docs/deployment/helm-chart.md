@@ -881,8 +881,9 @@ The chart does not create a root user. Give the server `SURREAL_USER` and `SURRE
 ::: warning Charts up to 1.7.0 delete the database when you uninstall the release
 
 They have no `helm.sh/resource-policy: keep` by default, so set it in
-`surrealdb.persistence.annotations`, as the walkthrough does. Later charts keep the volume claim. To
-delete the data for good, also run `kubectl delete pvc <database service> -n sibyl`.
+`surrealdb.persistence.annotations`, as the walkthrough does. Later charts set it and keep the
+volume claim. To delete the data for good, also run
+`kubectl delete pvc <database service> -n sibyl`.
 
 :::
 
@@ -900,31 +901,36 @@ delete the data for good, also run `kubectl delete pvc <database service> -n sib
 
 ### Jobs
 
-| Value                                        | Default                                    | Description                                                                          |
-| -------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `opsImage.repository`, `.tag`, `.pullPolicy` | `alpine/k8s`, `1.34.1`, `IfNotPresent`     | Image of the setup, export, and drill jobs. Has a shell, curl, jq, and the AWS CLI   |
-| `serviceAccount.create`                      | `true`                                     | Create the jobs' account                                                             |
-| `serviceAccount.name`                        | `""`                                       | Its name. Empty uses the release's name, with `-jobs` if the server's account has it |
-| `serviceAccount.annotations`                 | `{}`                                       | Annotations, such as an IAM role                                                     |
-| `rbac.create`                                | `true`                                     | Let the snapshot job manage snapshots                                                |
-| `jobDefaults.podAnnotations`                 | `{}`                                       | Annotations of every job's pod                                                       |
-| `jobDefaults.resources`                      | `{}`                                       | Requests and limits                                                                  |
-| `jobDefaults.podSecurityContext`             | User, group, and `fsGroup` 1000            | Pod security                                                                         |
-| `jobDefaults.securityContext`                | Read-only root filesystem, no capabilities | Container security                                                                   |
-| `jobDefaults.http.connectTimeoutSeconds`     | `10`                                       | Time to connect to SurrealDB                                                         |
-| `jobDefaults.http.maxTimeSeconds`            | `3600`                                     | Limit for one request. It must cover the largest single export or import             |
-| `bootstrap.enabled`                          | `true`                                     | Create the `databases` after each install and upgrade                                |
-| `bootstrap.readyTimeoutSeconds`              | `1800`                                     | How long that job waits for the server                                               |
-| `bootstrap.backoffLimit`                     | `3`                                        | Attempts                                                                             |
-| `bootstrap.ttlSecondsAfterFinished`          | `600`                                      | When Kubernetes removes the finished job                                             |
-| `bootstrap.annotations`                      | `{}`                                       | Annotations of the job                                                               |
-| `global.imagePullSecrets`                    | `[]`                                       | Pull secrets for the jobs. The server has `surrealdb.imagePullSecrets`               |
+| Value                                        | Default                                    | Description                                                                                                     |
+| -------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `opsImage.repository`, `.tag`, `.pullPolicy` | `alpine/k8s`, `1.34.1`, `IfNotPresent`     | Image of the setup, export, and drill jobs. Has a shell, curl, jq, and the AWS CLI                              |
+| `serviceAccount.create`                      | `true`                                     | Create the jobs' account                                                                                        |
+| `serviceAccount.name`                        | `""`                                       | Its name. Empty uses the release's name, with `-jobs` if the server's account has it and `annotations` is empty |
+| `serviceAccount.annotations`                 | `{}`                                       | Annotations, such as an IAM role                                                                                |
+| `rbac.create`                                | `true`                                     | Let the snapshot job manage snapshots                                                                           |
+| `jobDefaults.podAnnotations`                 | `{}`                                       | Annotations of every job's pod                                                                                  |
+| `jobDefaults.resources`                      | `{}`                                       | Requests and limits                                                                                             |
+| `jobDefaults.podSecurityContext`             | User, group, and `fsGroup` 1000            | Pod security                                                                                                    |
+| `jobDefaults.securityContext`                | Read-only root filesystem, no capabilities | Container security                                                                                              |
+| `jobDefaults.http.connectTimeoutSeconds`     | `10`                                       | Time to connect to SurrealDB                                                                                    |
+| `jobDefaults.http.maxTimeSeconds`            | `3600`                                     | Limit for one request. It must cover the largest single export or import                                        |
+| `bootstrap.enabled`                          | `true`                                     | Create the `databases` after each install and upgrade                                                           |
+| `bootstrap.readyTimeoutSeconds`              | `1800`                                     | How long that job waits for the server                                                                          |
+| `bootstrap.backoffLimit`                     | `3`                                        | Attempts                                                                                                        |
+| `bootstrap.ttlSecondsAfterFinished`          | `600`                                      | When Kubernetes removes the finished job                                                                        |
+| `bootstrap.annotations`                      | `{}`                                       | Annotations of the job                                                                                          |
+| `global.imagePullSecrets`                    | `[]`                                       | Pull secrets for the jobs. The server has `surrealdb.imagePullSecrets`                                          |
 
 ::: tip Charts up to 1.7.0 need a name for the jobs' account
 
 With the release name `sibyl-surrealdb`, they give the server's account and the jobs' account the
 same name. Set `serviceAccount.name: sibyl-surrealdb-jobs`, as the walkthrough does. Later charts
-use that name by themselves.
+use that name by themselves, unless you set `serviceAccount.annotations`: a cloud role you name
+there may trust the plain name, so the chart keeps it, and a new install still needs
+`serviceAccount.name`.
+
+**If a cloud role trusts the plain name without an annotation,** as with EKS Pod Identity, set
+`serviceAccount.name: sibyl-surrealdb` before you upgrade, or the role refuses the backup jobs.
 
 :::
 

@@ -241,6 +241,9 @@ def _names(documents: list[dict[str, Any]], kind: str) -> list[str]:
     return [item["metadata"]["name"] for item in documents if item["kind"] == kind]
 
 
+CLOUD_ROLE = {"eks.amazonaws.com/role-arn": "arn:aws:iam::111122223333:role/backups"}
+
+
 def test_helm_uninstall_keeps_the_database_volume() -> None:
     documents = _render_chart("sibyl-surrealdb")
     (claim,) = [item for item in documents if item["kind"] == "PersistentVolumeClaim"]
@@ -271,6 +274,24 @@ def test_helm_uninstall_keeps_the_database_volume() -> None:
             "sibyl-surrealdb",
             "ops",
         ),
+        # A cloud role trusts the account by name, so annotations keep the name.
+        (
+            "sibyl-surrealdb",
+            ("--set-json", f"serviceAccount.annotations={json.dumps(CLOUD_ROLE)}"),
+            "sibyl-surrealdb",
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            (
+                "--set-json",
+                f"serviceAccount.annotations={json.dumps(CLOUD_ROLE)}",
+                "--set",
+                "serviceAccount.name=sibyl-surrealdb-jobs",
+            ),
+            "sibyl-surrealdb",
+            "sibyl-surrealdb-jobs",
+        ),
         # A name at the 63-character limit, which leaves the suffix no room.
         (
             "prod",
@@ -283,7 +304,7 @@ def test_helm_uninstall_keeps_the_database_volume() -> None:
         ),
     ],
 )
-def test_helm_jobs_and_server_never_share_an_account(
+def test_helm_jobs_account_moves_only_when_no_cloud_role_can_name_it(
     release: str, overrides: tuple[str, ...], server: str | None, jobs: str
 ) -> None:
     documents = _render_chart(release, *overrides)
