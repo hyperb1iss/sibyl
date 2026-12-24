@@ -62,8 +62,7 @@ export const queryKeys = {
   },
   graph: {
     all: ['graph'] as const,
-    hierarchical: (params?: { max_nodes?: number; max_edges?: number; refresh?: boolean }) =>
-      ['graph', 'hierarchical', params] as const,
+    map: ['graph', 'map'] as const,
   },
   admin: {
     health: ['admin', 'health'] as const,

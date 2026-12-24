@@ -1,10 +1,4 @@
-import type { BaseMetadata } from './shared';
 import { fetchApi, type RequestOptions } from './transport';
-
-export interface GraphNodeMetadata extends BaseMetadata {
-  entity_type?: string;
-  [key: string]: unknown; // Allow additional fields
-}
 
 export interface RelatedEntitySummary {
   id: string;
@@ -64,65 +58,25 @@ export interface EntityListResponse {
   has_more: boolean;
 }
 
-export type GraphResolution = 'overview' | 'detail';
-
-export interface HierarchicalNode {
-  id: string;
-  name: string;
-  type: string;
-  label: string;
-  color: string;
-  summary: string;
-  cluster_id: string;
-  aggregate?: boolean;
-  member_count?: number;
-}
-
-export interface HierarchicalEdge {
-  source: string;
-  target: string;
-  type: string;
-}
-
-export interface HierarchicalCluster {
-  id: string;
-  label?: string;
-  member_count: number;
-  displayed_member_count?: number;
-  level: number;
-  type_distribution: Record<string, number>;
-  displayed_type_distribution?: Record<string, number>;
-  dominant_type: string;
-  displayed_dominant_type?: string;
-}
-
-export interface ClusterEdge {
-  source: string;
-  target: string;
-  weight: number;
-}
-
-export interface HierarchicalGraphResponse {
-  nodes: HierarchicalNode[];
-  edges: HierarchicalEdge[];
-  clusters: HierarchicalCluster[];
-  cluster_edges: ClusterEdge[];
-  total_nodes: number;
-  total_edges: number;
-  displayed_nodes?: number;
-  displayed_edges?: number;
-  resolution?: GraphResolution;
-  recommended_resolution?: GraphResolution;
-  /**
-   * The domain map built from the same community run, present on a
-   * whole-graph detail response. Semantic zoom composes both levels from
-   * this one payload so their cluster ids always agree.
-   */
-  overview?: {
-    nodes: HierarchicalNode[];
-    edges: HierarchicalEdge[];
-    clusters: HierarchicalCluster[];
-  } | null;
+/**
+ * The whole graph a reader can see, one array per column. The columns of an
+ * item share a position; a project or person is an index into its list, or -1.
+ */
+export interface GraphMap {
+  ids: string[];
+  names: string[];
+  kinds: string[];
+  kind: number[];
+  projects: { id: string; name: string }[];
+  project: number[];
+  people: { id: string; name: string }[];
+  person: number[];
+  /** When each was saved, in seconds. */
+  born: number[];
+  /** How often agents have recalled each. */
+  recalled: number[];
+  /** Pairs of positions, flattened: from, to, from, to. */
+  links: number[];
 }
 
 export const entitiesApi = {
@@ -192,34 +146,5 @@ export const entitiesApi = {
 };
 
 export const graphApi = {
-  // Hierarchical graph with cluster assignments for rich visualization
-  hierarchical: (
-    params?: {
-      max_nodes?: number;
-      max_edges?: number;
-      projects?: string[];
-      types?: string[];
-      refresh?: boolean;
-      resolution?: GraphResolution;
-      cluster_id?: string;
-    },
-    options?: RequestOptions
-  ) => {
-    const searchParams = new URLSearchParams();
-    if (params?.max_nodes) searchParams.set('max_nodes', params.max_nodes.toString());
-    if (params?.max_edges) searchParams.set('max_edges', params.max_edges.toString());
-    if (params?.projects?.length) {
-      for (const p of params.projects) searchParams.append('projects', p);
-    }
-    if (params?.types?.length) {
-      for (const t of params.types) searchParams.append('types', t);
-    }
-    if (params?.refresh) searchParams.set('refresh', 'true');
-    if (params?.resolution) searchParams.set('resolution', params.resolution);
-    if (params?.cluster_id) searchParams.set('cluster_id', params.cluster_id);
-    const query = searchParams.toString();
-    return fetchApi<HierarchicalGraphResponse>(`/graph/hierarchical${query ? `?${query}` : ''}`, {
-      signal: options?.signal,
-    });
-  },
+  map: (options?: RequestOptions) => fetchApi<GraphMap>('/graph/map', { signal: options?.signal }),
 };

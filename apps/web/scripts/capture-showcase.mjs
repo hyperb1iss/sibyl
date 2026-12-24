@@ -38,7 +38,6 @@ const CAPTURES = [
     route: '/graph',
     output: 'docs/public/screenshots/web-graph.png',
     canvas: true,
-    graphArea: 'Hypercolor',
   },
   {
     route: '/tasks',
@@ -234,7 +233,7 @@ export function validateCorpusSnapshot(actual, manifest, forbiddenTerms) {
 }
 
 export function validateGraphPayload(payload, forbiddenTerms) {
-  if (!payload || !Array.isArray(payload.nodes)) {
+  if (!payload || !Array.isArray(payload.names)) {
     throw new Error('Showcase capture received an invalid graph payload.');
   }
   assertNoForbiddenTerms(payload, 'Graph payload', forbiddenTerms);
@@ -264,7 +263,7 @@ async function fetchJson(page, path, init) {
 function isGraphPayloadResponse(response) {
   const url = new URL(response.url());
   return (
-    response.request().method() === 'GET' && url.pathname === '/api/graph/hierarchical'
+    response.request().method() === 'GET' && url.pathname === '/api/graph/map'
   );
 }
 
@@ -356,13 +355,8 @@ async function waitForCaptureSurface(page, capture, forbiddenTerms) {
   await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
   await page.getByRole('main').waitFor({ state: 'visible', timeout: 20_000 });
   if (capture.canvas) {
-    await page.locator('canvas').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 20_000 });
     await page.waitForTimeout(3_000);
-    const areas = page.getByRole('region', { name: 'Areas', exact: true });
-    await page.getByRole('button', { name: 'more', exact: true }).click();
-    await areas.getByRole('button').filter({ hasText: capture.graphArea }).click();
-    await areas.waitFor({ state: 'hidden' });
-    await page.waitForTimeout(5_000);
   } else if (capture.search) {
     await page.getByRole('tab', { name: capture.searchTab, exact: true }).click();
     const form = page.getByRole('main').locator('form').first();

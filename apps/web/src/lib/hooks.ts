@@ -62,7 +62,7 @@ export {
   useDeleteEntity,
   useEntities,
   useEntity,
-  useHierarchicalGraph,
+  useGraphMap,
   useUpdateEntity,
 } from './hooks/graph';
 export {

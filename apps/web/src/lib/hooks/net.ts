@@ -51,6 +51,11 @@ export function createSettledInvalidationScheduler(
 
   const fire = (id: string, queryKey: QueryKey) => {
     const entry = pending.get(id);
+    if (entry && queryClient.isFetching({ queryKey }) > 0) {
+      // That read may have started before the change it would have to show.
+      entry.timer = setTimeout(() => fire(id, queryKey), delayMs);
+      return;
+    }
     pending.delete(id);
     invalidate(queryKey);
     const remaining = (entry?.dueAt ?? 0) - Date.now();

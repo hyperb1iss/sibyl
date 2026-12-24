@@ -7,8 +7,11 @@ import type { SourceImportStatusResponse } from '../api/memory';
 import { type ConnectionStatus, wsClient } from '../websocket';
 import { createSettledInvalidationScheduler, netQueriesForPost } from './net';
 import { queryKeys } from './query-keys';
-import { createInvalidationScheduler, invalidateByEntityType } from './shared';
+import { createInvalidationScheduler, type Invalidator, invalidateByEntityType } from './shared';
 import type { CrawlProgressData } from './sources';
+
+/** How long saves gather before the map asks for them. */
+const MAP_REFETCH_DELAY_MS = 2000;
 
 export function useWebSocketStatus(enabled = true): ConnectionStatus {
   const [status, setStatus] = useState<ConnectionStatus>(wsClient.status);
@@ -46,7 +49,11 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
     // Every broadcast in the org lands here, so invalidations are coalesced
     // per query key: a burst of events becomes one trailing refetch.
     const scheduler = createInvalidationScheduler(queryClient);
-    const invalidate = scheduler.schedule;
+    // The map is one big answer that every save changes. A busy team would
+    // cancel its refetch over and over, so that one is left to finish.
+    const mapScheduler = createSettledInvalidationScheduler(queryClient, MAP_REFETCH_DELAY_MS);
+    const invalidate: Invalidator = queryKey =>
+      (queryKey[0] === queryKeys.graph.all[0] ? mapScheduler : scheduler).schedule(queryKey);
     const netScheduler = createSettledInvalidationScheduler(queryClient);
 
     // Entity created - smart invalidation based on entity type
@@ -103,8 +110,9 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       // Also invalidate org data in case role affects what's visible
       invalidate(queryKeys.orgs.list);
       // Team activity lists members and counts only what the caller can read,
-      // so a membership or role change reshapes it.
+      // so a membership or role change reshapes it. So does the map.
       invalidate(queryKeys.activity.all);
+      invalidate(queryKeys.graph.all);
     });
 
     // Crawl started - refresh source to show crawling status
@@ -268,6 +276,7 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       unsubNetMessagePosted();
       scheduler.cancel();
       netScheduler.cancel();
+      mapScheduler.cancel();
       wsClient.disconnect();
     };
   }, [queryClient, isAuthenticated]);
