@@ -7,6 +7,7 @@ import pytest
 from sibyl.jobs import entities as jobs, memory_extraction
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.models.memory_extraction import ExtractedMemoryEntity, SourceMemoryExtraction
 from sibyl_core.projection.passages import project_entity_passages
 from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
 from tests.test_edited_entity_embeddings import graph as graph  # noqa: PLC0414
@@ -157,6 +158,49 @@ async def test_a_queued_extraction_does_not_prompt_with_a_note_that_is_gone(
     alone = await memory_extraction.extract_memory_entities({}, queued[:1], graph.org)
     assert alone["sources"] == 0
     assert len(prompts) == 1
+
+
+async def test_a_note_deleted_while_the_model_answers_leaves_nothing_behind(
+    graph, sent, monkeypatch
+) -> None:
+    """The answer quotes the note, and it arrives after the note is gone."""
+    await graph.manager.create_direct_bulk([_note(), _note("kept")], generate_embeddings=False)
+
+    async def extract_many(_batch, **_options):
+        await graph.manager.delete("note")
+        answers = {"note": "Backup in Lisbon", "kept": "Vault"}
+        return [
+            SimpleNamespace(
+                sources=[
+                    SourceMemoryExtraction(
+                        source_id=source_id,
+                        entities=[ExtractedMemoryEntity(name=name, summary=name, confidence=0.9)],
+                    )
+                    for source_id, name in answers.items()
+                ]
+            )
+        ]
+
+    monkeypatch.setattr(
+        memory_extraction,
+        "memory_batch_entity_extractor",
+        lambda **_: SimpleNamespace(extract_many=extract_many),
+    )
+    monkeypatch.setattr(
+        memory_extraction, "get_surreal_graph_runtime", jobs.get_surreal_graph_runtime
+    )
+    queued = [_note().model_dump(mode="json"), _note("kept").model_dump(mode="json")]
+
+    result = await memory_extraction.extract_memory_entities({}, queued, graph.org)
+
+    assert result["errors"] == []
+    client = graph.manager._client
+    names = normalize_records(await client.execute_query("SELECT name FROM entity;"))
+    assert {row["name"] for row in names} == {"kept", "Vault"}
+    edges = normalize_records(await client.execute_query("SELECT source_id FROM relates_to;"))
+    assert {row["source_id"] for row in edges} == {"kept"}
+    assert sent
+    assert not any("Lisbon" in text for text in sent)
 
 
 async def test_an_edit_to_a_retired_row_queues_nothing(graph) -> None:
