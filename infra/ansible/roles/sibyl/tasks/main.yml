@@ -64,13 +64,28 @@
     dest: /etc/apt/keyrings/docker.asc
     mode: "0644"
 
-- name: Add the Docker apt repository
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ sibyl_docker_arch }} signed-by=/etc/apt/keyrings/docker.asc]
-      https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
-    filename: docker
+- name: Install the library that writes apt source files
+  ansible.builtin.apt:
+    name: python3-debian
     state: present
+    update_cache: true
+
+- name: Add the Docker apt repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: [stable]
+    architectures: ["{{ sibyl_docker_arch }}"]
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+
+# Releases up to 1.7.0 wrote the same repository in the one-line format.
+- name: Remove the one-line Docker apt source
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
 
 - name: Install Docker Engine and the Compose plugin
   ansible.builtin.apt:
