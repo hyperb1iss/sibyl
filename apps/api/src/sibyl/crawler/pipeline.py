@@ -547,7 +547,7 @@ class IngestionPipeline:
             stored = await get_crawled_document_for_org(
                 session, document_id=document.id, organization_id=organization_id
             )
-            source = await get_crawl_source_by_id(session, source_id=document.source_id)
+            source = await get_crawl_source_by_id(session, source_id=UUID(str(document.source_id)))
             if stored is not None and source is not None:
                 return False
             await delete_crawled_document_record(
