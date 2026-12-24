@@ -48,6 +48,7 @@ vi.mock('@/lib/api', () => ({
 
 const setupStatus = {
   needs_setup: false,
+  sso_first_run: false,
   has_users: true,
   has_orgs: true,
   setup_complete: true,
@@ -137,6 +138,44 @@ describe('LoginPage', () => {
     expect(
       container.querySelector('form[action="/api/auth/local/signup"]')
     ).not.toBeInTheDocument();
+  });
+
+  it('sends the first person to setup, which makes the first account', () => {
+    vi.mocked(useSetupStatus).mockReturnValue({
+      data: { ...setupStatus, needs_setup: true },
+      isLoading: false,
+    } as ReturnType<typeof useSetupStatus>);
+
+    render(<LoginPage />);
+
+    expect(routerReplace).toHaveBeenCalledWith('/setup');
+    expect(screen.getByRole('status', { name: 'Opening setup' })).toBeInTheDocument();
+  });
+
+  it('lets the first person sign in through the company provider instead of setup', () => {
+    vi.mocked(useSetupStatus).mockReturnValue({
+      data: { ...setupStatus, needs_setup: true, sso_first_run: true },
+      isLoading: false,
+    } as ReturnType<typeof useSetupStatus>);
+    // Like the real hook, it has nothing to show unless the page asks.
+    vi.mocked(useAuthProviders).mockImplementation(options =>
+      authProvidersResult(
+        options?.enabled === false
+          ? undefined
+          : {
+              local_auth_enabled: false,
+              break_glass_enabled: false,
+              providers: [
+                { name: 'entra', label: 'Entra', login_url: '/api/auth/oidc/entra/login' },
+              ],
+            }
+      )
+    );
+
+    render(<LoginPage />);
+
+    expect(screen.getByRole('link', { name: 'continue with Entra' })).toBeInTheDocument();
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 
   it('preserves safe next redirects on OIDC links', () => {

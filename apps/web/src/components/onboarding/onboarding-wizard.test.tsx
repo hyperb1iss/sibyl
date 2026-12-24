@@ -28,6 +28,7 @@ import { OnboardingWizard, onboardingSteps } from './onboarding-wizard';
 function setupStatus(providersConfigured: boolean, providers: string[] = []): SetupStatus {
   return {
     needs_setup: false,
+    sso_first_run: false,
     has_users: true,
     has_orgs: true,
     setup_complete: true,

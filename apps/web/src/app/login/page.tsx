@@ -72,18 +72,19 @@ function LoginContent() {
   // Follows the person from one form to the next.
   const [email, setEmail] = useState('');
 
-  // Check if setup is needed (no users exist)
+  // A fresh server makes its first account in the setup wizard, unless people
+  // only sign in through a company provider. There, the first sign-in is the setup.
   const { data: setupStatus, isLoading: isCheckingSetup } = useSetupStatus();
+  const opensSetup = Boolean(setupStatus?.needs_setup && !setupStatus.sso_first_run);
   const { data: authProviders, isLoading: isCheckingProviders } = useAuthProviders({
-    enabled: setupStatus?.needs_setup !== true,
+    enabled: !opensSetup,
   });
 
-  // Redirect to /setup if this is a fresh install
   useEffect(() => {
-    if (setupStatus?.needs_setup) {
+    if (opensSetup) {
       router.replace('/setup');
     }
-  }, [setupStatus, router]);
+  }, [opensSetup, router]);
 
   const oidcProviders = authProviders?.providers ?? [];
   const localAuthEnabled = authProviders?.local_auth_enabled ?? true;
@@ -106,8 +107,8 @@ function LoginContent() {
     }
   }, [allowSignup, mode]);
 
-  if (isCheckingSetup || isCheckingProviders || setupStatus?.needs_setup) {
-    return <EntrySkeleton label={setupStatus?.needs_setup ? 'Opening setup' : 'Loading'} />;
+  if (isCheckingSetup || isCheckingProviders || opensSetup) {
+    return <EntrySkeleton label={opensSetup ? 'Opening setup' : 'Loading'} />;
   }
 
   if (mode === 'reset') {

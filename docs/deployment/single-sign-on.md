@@ -109,16 +109,8 @@ curl -s https://sibyl.example.com/api/auth/providers
 
 ### 5. Sign In as the First Owner
 
-Open the provider's sign-in address directly:
-
-```text
-https://sibyl.example.com/api/auth/oidc/entra/login
-```
-
-Use the address and not the web app's front page: until a server has an owner or admin, the web app
-opens the password setup wizard, which an SSO-only server refuses. The first sign-in with the
-`Sibyl.Owner` or `Sibyl.Admin` role completes the setup. After that, everyone gets the provider's
-button on the login page.
+Open `https://sibyl.example.com` and use the provider's button on the login page. The first sign-in
+with the `Sibyl.Owner` or `Sibyl.Admin` role completes the setup, so there is no setup wizard.
 
 **Check:** you arrive in the web app, and **Settings, Teams** lists you as owner of Storefront.
 `curl -s https://sibyl.example.com/api/setup/status` contains `"setup_complete":true`.
