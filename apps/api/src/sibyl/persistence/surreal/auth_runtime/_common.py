@@ -1064,8 +1064,7 @@ class SurrealSessionRepository(_SurrealRepository):
             if not is_retryable_transaction_conflict(exc):
                 raise
             # The person may find themselves signed out by a change that never
-            # happened, so the answer says both. The API withholds any message
-            # with the word "password" in it.
+            # happened, so the answer says both.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={

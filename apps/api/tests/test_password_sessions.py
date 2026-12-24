@@ -20,7 +20,7 @@ from mcp.server.auth.provider import AuthorizationParams, TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 
-from sibyl.api.errors import http_exception_payload
+from sibyl.api.errors import VALIDATION_ERROR, http_exception_payload, sanitize_error_text
 from sibyl.api.routes import auth as auth_routes, users as user_routes
 from sibyl.auth.dependencies import get_auth_context
 from sibyl.auth.jwt import create_access_token
@@ -190,6 +190,34 @@ async def test_a_refused_password_change_signs_nobody_out(auth: SurrealAuthClien
     assert refused.status_code == 400
     assert renamed.is_success, renamed.text
     assert await _signed_in_devices(USER) == {"here", "phone", "thief"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("account", "current_password", "status", "message"),
+    [
+        ("kind = 'user'", "a guess", 400, "Invalid current password"),
+        ("kind = 'user'", None, 400, "Current password is required"),
+        ("password_hash = NONE", "a guess", 400, "This account has no password to change"),
+        ("kind = 'service'", "a guess", 403, "A bot has no email or password."),
+    ],
+)
+async def test_a_refused_password_change_says_why(
+    auth: SurrealAuthClient,
+    account: str,
+    current_password: str | None,
+    status: int,
+    message: str,
+) -> None:
+    await auth.execute_query(f"UPDATE users SET {account} WHERE uuid = $user;", user=str(USER))  # noqa: S608
+    change = {"current_password": current_password, "new_password": "the new password"}
+    async with _signed_in(auth) as client:
+        refused = await client.patch("/auth/me", json=change)
+
+    assert refused.status_code == status
+    detail = refused.json()["detail"]
+    assert http_exception_payload(HTTPException(status, detail), "request")["message"] == message
+    assert sanitize_error_text(f"{message}: hunter2") == VALIDATION_ERROR
 
 
 async def _reset_link() -> str:
