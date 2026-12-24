@@ -15,36 +15,30 @@ still find themselves" a query over logs rather than a study.
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 
 from sibyl_core.memory_pipeline.rehearsal import rehearse_memory_probes
-from sibyl_core.memory_pipeline.structure import (
-    PROBE_LAST_REPLAY_METADATA_KEY,
-    probes_from_metadata,
-)
+from sibyl_core.memory_pipeline.structure import probes_from_metadata
 
 log = structlog.get_logger()
 
-# One replay is a search per probe, so the window and the cap are what bound the
-# job. A week covers every memory written since the last several runs, which
-# means a row missed to an outage is picked up rather than skipped forever.
-DEFAULT_REPLAY_WINDOW_HOURS = 168
+# One replay is a search per probe, so the cap is what bounds the job. Runs take
+# turns: a memory never asked comes first, then the one asked longest ago.
 DEFAULT_MAX_MEMORIES_PER_RUN = 200
 
-# Three column names are load-bearing and none of them is the obvious one. The
-# model's ``metadata`` is stored in the ``attributes`` column. The logical id an
-# entity is addressed by is ``uuid``; the ``id`` column holds a Surreal record id
-# that ``EntityManager.update`` (which matches ``WHERE uuid = $uuid``) and search
-# results do not speak. And ``created_at`` has to appear in a non-star projection
-# for 3.x to accept ordering on it.
+# Three column names here are easy to get wrong. The model's ``metadata`` is
+# stored in the ``attributes`` column. The logical id an entity is addressed by
+# is ``uuid``; the ``id`` column holds a Surreal record id that search results do
+# not speak. And the ordering fields have to appear in a non-star projection for
+# 3.x to accept them.
 _CANDIDATE_QUERY = """
-SELECT uuid, attributes, created_at FROM entity
+SELECT uuid, attributes, created_at,
+    attributes.probe_last_replay.checked_at AS checked_at
+FROM entity
 WHERE attributes.memory_probes != NONE
-  AND created_at > $since
-ORDER BY created_at DESC
+ORDER BY checked_at ASC, created_at DESC
 LIMIT $limit;
 """
 
@@ -53,6 +47,15 @@ LIMIT $limit;
 _PASSAGE_QUERY = """
 SELECT uuid, attributes.parent_entity_id AS parent_entity_id FROM entity
 WHERE attributes.parent_entity_id IN $parents;
+"""
+
+# Only the receipt is written. A replay describes a memory and is not an edit of
+# it, so the revision, the timestamps and whatever changed since the row was
+# read all stay as they are.
+_RECEIPT_QUERY = """
+UPDATE (SELECT VALUE id FROM entity WHERE uuid = $uuid)
+SET attributes.probe_last_replay = $receipt
+RETURN uuid;
 """
 
 
@@ -71,15 +74,13 @@ async def _list_organization_ids() -> list[str]:
 async def replay_memory_probes(
     ctx: dict[str, Any],  # noqa: ARG001
     group_id: str,
-    window_hours: int = DEFAULT_REPLAY_WINDOW_HOURS,
     max_memories: int = DEFAULT_MAX_MEMORIES_PER_RUN,
 ) -> dict[str, Any]:
-    """Re-run every probe on recently written memories in one org.
+    """Re-run every probe on the memories in one org that have waited longest.
 
     Args:
         ctx: arq context
         group_id: Organization ID whose memories are replayed
-        window_hours: How far back to look for probe-carrying memories
         max_memories: Safety cap on memories replayed per execution
 
     Returns:
@@ -88,17 +89,14 @@ async def replay_memory_probes(
     from sibyl_core.services.graph import normalize_records
 
     started_at = time.perf_counter()
-    log.info("probe_replay_started", group_id=group_id, window_hours=window_hours)
+    log.info("probe_replay_started", group_id=group_id)
 
     runtime = await _get_graph_runtime(group_id)
     client = runtime.client
-    entity_manager = runtime.entity_manager
 
-    since = datetime.now(UTC) - timedelta(hours=max(int(window_hours), 1))
     rows = normalize_records(
         await client.execute_query(
             _CANDIDATE_QUERY,
-            since=since,
             limit=max(int(max_memories), 1),
             _query_label="probes.replay.candidates",
         )
@@ -166,14 +164,18 @@ async def replay_memory_probes(
         probes_total += int(receipt.get("total") or 0)
         probes_retrievable += int(receipt.get("retrievable") or 0)
         try:
-            written = await entity_manager.update(
-                entity_id,
-                {"metadata": {**metadata, PROBE_LAST_REPLAY_METADATA_KEY: receipt}},
+            written = normalize_records(
+                await client.execute_query(
+                    _RECEIPT_QUERY,
+                    uuid=entity_id,
+                    receipt=receipt,
+                    _query_label="probes.replay.receipt",
+                )
             )
-            if written is None:
-                # The update matches on the logical id and returns None rather
-                # than raising when nothing matched, so an addressing mistake
-                # here would otherwise look like a clean run forever.
+            if not written:
+                # An update that matches nothing does not raise, so an
+                # addressing mistake here would otherwise look like a clean run
+                # forever.
                 failures += 1
                 log.warning(
                     "probe_replay_receipt_matched_no_row",
@@ -279,7 +281,6 @@ def _optional_str(value: object) -> str | None:
 
 __all__ = [
     "DEFAULT_MAX_MEMORIES_PER_RUN",
-    "DEFAULT_REPLAY_WINDOW_HOURS",
     "replay_memory_probes",
     "replay_memory_probes_all_orgs",
 ]
