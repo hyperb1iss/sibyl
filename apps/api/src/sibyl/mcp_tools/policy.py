@@ -4,7 +4,11 @@ import structlog
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.auth.api_key_common import api_key_memory_scope_key
-from sibyl.auth.memory_targets import RelationshipReaderScope, validate_relationship_targets
+from sibyl.auth.memory_targets import (
+    RelationshipReaderScope,
+    relationship_target_visible,
+    validate_relationship_targets,
+)
 from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import get_project_default_memory_scope
 from sibyl_core.auth.memory_policy import (
@@ -240,7 +244,10 @@ async def resolve_capture_links(
 async def validate_task_epic(
     *, ctx: mcp_context.McpContext, epic_id: str, project: str | None
 ) -> None:
-    """Refuse a task whose epic is missing or belongs to another project."""
+    """Refuse a task whose epic is missing or belongs to another project.
+
+    An epic the caller may not read is answered as a missing one.
+    """
     from sibyl.services.work_item_workflow import epic_refusal
     from sibyl_core.services.graph import get_surreal_graph_runtime
 
@@ -248,7 +255,14 @@ async def validate_task_epic(
     try:
         epic = await runtime.entity_manager.get(epic_id)
     except (EntityNotFoundError, KeyError):
-        raise ToolRefusedError(f"Epic not found: {epic_id}") from None
+        epic = None
+    scope = RelationshipReaderScope.from_values(
+        user_id=ctx.user_id,
+        accessible_projects=await mcp_context.get_accessible_projects(ctx),
+        memory_grants=ctx.api_key_memory_scope_keys,
+    )
+    if epic is None or not relationship_target_visible(epic, scope=scope):
+        raise ToolRefusedError(f"Epic not found: {epic_id}")
     if refusal := epic_refusal(epic, epic_id, project):
         raise ToolRefusedError(refusal)
 

@@ -883,6 +883,8 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         (KeyError("epic-1"), "Epic not found: epic-1"),
         (("task", "project-a"), "Entity epic-1 is not an epic"),
         (("epic", "project-b"), "Epic epic-1 belongs to another project"),
+        (("epic", "project-hidden"), "Epic not found: epic-1"),
+        (("task", "project-hidden"), "Epic not found: epic-1"),
         (("epic", "project-a"), None),
     ],
 )
@@ -927,7 +929,8 @@ async def test_add_mcp_entity_checks_the_epic_a_task_names(
     with (
         patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
         patch(
-            "sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value={"project-a"})
+            "sibyl.mcp_tools.context.get_accessible_projects",
+            AsyncMock(return_value={"project-a", "project-b"}),
         ),
         patch(
             "sibyl_core.services.graph.get_surreal_graph_runtime", AsyncMock(return_value=runtime)
