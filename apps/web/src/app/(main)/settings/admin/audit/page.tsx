@@ -28,6 +28,8 @@ import { formatDateTime } from '@/lib/constants/formatting';
 import { useAdminAudit, useMe, useOrgMembers } from '@/lib/hooks';
 
 const PAGE = 50;
+// The most one download can hold.
+const EXPORT_LIMIT = 5000;
 const ANY = 'any';
 
 const NO_FILTERS = { action: ANY, userId: ANY, resource: '', from: '', until: '' };
@@ -253,7 +255,12 @@ export default function AuditPage() {
   const download = async (format: AdminAuditExportFormat) => {
     try {
       setExporting(format);
-      const blob = await api.admin.audit.export({ ...params, offset: undefined, format });
+      const blob = await api.admin.audit.export({
+        ...params,
+        limit: EXPORT_LIMIT,
+        offset: undefined,
+        format,
+      });
       saveBlob(blob, `sibyl-audit.${format}`);
     } catch {
       toast.error(`Couldn't download the ${format.toUpperCase()}`);
