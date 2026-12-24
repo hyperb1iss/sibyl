@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -400,16 +401,22 @@ def test_every_project_keeps_its_newest_events_beside_a_busy_one() -> None:
     assert totals == {"busy": 150, "calm": 2, None: 1}
     assert summary.project_totals == newest.project_totals
 
+    # One member's totals go with one member's list.
+    bobs = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=3, actor_filter=BOB)
+    assert [(total.project_id, total.events) for total in bobs.project_totals] == [("calm", 2)]
+
     everything = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=150)
     assert (len(everything.recent), everything.truncated) == (153, False)
 
 
 def test_newest_of_every_project_has_a_ceiling() -> None:
+    # Thirty projects of fifty events, each one older than the project before it.
     feed = [
-        event("note", ALICE, 1 + number / 1000, project=f"p{number % 30}") for number in range(1500)
+        event("note", ALICE, 1 + number / 100, project=f"p{number // 50}") for number in range(1500)
     ]
     summary = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=50)
-    assert len(summary.recent) == rollup.PER_PROJECT_RECENT_LIMIT
+    assert len(summary.recent) <= rollup.PER_PROJECT_RECENT_LIMIT
+    assert Counter(item.project_id for item in summary.recent) == {f"p{n}": 33 for n in range(30)}
     assert summary.truncated is True
 
 

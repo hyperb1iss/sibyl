@@ -406,7 +406,9 @@ async def get_team_activity(
         ),
     ] = None,
     actor_id: str | None = Query(
-        default=None, min_length=1, description="Limit `recent` to this member's events"
+        default=None,
+        min_length=1,
+        description="Limit `recent` and `project_totals` to this member's events",
     ),
     per_project: int | None = Query(
         default=None,

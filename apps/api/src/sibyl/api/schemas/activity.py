@@ -111,6 +111,9 @@ class TeamActivityResponse(BaseModel):
     recent: list[TeamActivityItem]
     project_totals: list[ActivityProjectTotal] = Field(
         default_factory=list,
-        description="Every project with events in the window, listed in `recent` or not",
+        description=(
+            "Every project with events in the window, listed in `recent` or not;"
+            " with `actor_id`, that member's events"
+        ),
     )
     truncated: bool = Field(default=False, description="More events existed than `recent` holds")

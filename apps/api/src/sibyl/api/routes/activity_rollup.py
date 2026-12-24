@@ -419,8 +419,9 @@ def summarize(
 
     ``actor_filter`` narrows ``recent`` and ``project_totals`` to one member
     without touching the counts. ``per_project`` lists that many of each
-    project's events instead of the newest overall. ``project_names`` must hold only projects the caller can read; an
-    event in any other project carries no name.
+    project's events instead of the newest overall. ``project_names`` must
+    hold only projects the caller can read; an event in any other project
+    carries no name.
     """
     counts: dict[str, dict[str, int]] = {user_id: {} for user_id in members}
     last_active: dict[str, datetime] = {}
@@ -460,11 +461,15 @@ def summarize(
     if actor_filter is not None:
         ordered = [item for item in ordered if item.actor_id == actor_key]
     ordered.sort(key=lambda item: (item.at, item.kind, item.id), reverse=True)
+    totals = Counter(item.project_id for item in ordered)
     if per_project is None:
         listed = ordered[:RECENT_LIMIT]
     else:
-        listed = newest_per_project(ordered, per_project)[:PER_PROJECT_RECENT_LIMIT]
-    totals = Counter(item.project_id for item in ordered)
+        listed = newest_per_project(ordered, per_project)
+        if len(listed) > PER_PROJECT_RECENT_LIMIT:
+            # Each lists fewer, so that the project that moved longest ago stays.
+            each = max(1, PER_PROJECT_RECENT_LIMIT // len(totals))
+            listed = newest_per_project(ordered, each)[:PER_PROJECT_RECENT_LIMIT]
     names = project_names or {}
     requested = list(project_ids) if project_ids else None
     return TeamActivityResponse(

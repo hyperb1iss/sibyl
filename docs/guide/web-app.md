@@ -41,12 +41,12 @@ is on every page.
 
 ## Watch the Work
 
-The home page has a lane for each project and each conversation, and the one that moved last comes
-first. Every hexagon in a lane is something that happened, with the newest on the right: a memory
+The home page has a lane for each project and each conversation, and whatever moved last is at the
+top. Every hexagon in a lane is something that happened, with the newest on the right: a memory
 saved, a task opened or finished, a message sent. New ones arrive while you watch.
 
 Point at a hexagon to see what it is, or open it to do something about it. A task opens with its
-status, so you can move it. A memory opens to read or correct. The name of a lane opens everything
+status, so you can move it. A memory opens to read or correct. The name of a lane opens the latest
 in it, and in a conversation you can write to everyone there.
 
 When nothing has moved for a few hours, the lanes keep showing the latest work, and after an empty
@@ -55,9 +55,8 @@ day they reach back a week.
 ## Connect a Machine
 
 At the top of the home page, **connect an agent** has a line to paste into a terminal and a sentence
-to give to an agent. Both install the CLI and run `sibyl setup` against this
-server. [Working with AI Agents](./working-with-agents.md) describes what that changes on the
-machine.
+to give to an agent. Both install the CLI and run `sibyl setup` against this server.
+[Working with AI Agents](./working-with-agents.md) describes what that changes on the machine.
 
 ## Tasks
 
