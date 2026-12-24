@@ -30,6 +30,7 @@ SOURCE_ROOTS = [
 _SCHEMA = "an event or a migration, which only a new schema version can change"
 _ARCHIVE = "archive import, export and restore, which an operator runs"
 _EVAL = "the evaluation harness"
+_EVAL_READ = "the evaluation harness, and a recall read that 4.0.1 serves from the uuid index"
 _READ = "a read by uuid alone, which 4.0.1 serves from the index outside a writing block"
 _NATIVE = "native publication cuts, which no host runs"
 KNOWN = {
@@ -47,9 +48,8 @@ KNOWN = {
     "sibyl_core/services/archive_phase_store.py": (6, _ARCHIVE),
     "sibyl_core/services/archive_raw_compiler.py": (3, _ARCHIVE),
     "sibyl_core/services/source_archive_store.py": (1, _ARCHIVE),
-    "sibyl/persistence/content_archive.py": (1, _ARCHIVE),
     "sibyl_core/services/eval_publication.py": (2, _EVAL),
-    "sibyl_core/services/eval_publication_guards.py": (3, _EVAL),
+    "sibyl_core/services/eval_publication_guards.py": (3, _EVAL_READ),
     "sibyl_core/services/graph_publication_fence.py": (1, _NATIVE),
     "sibyl_core/services/source_state_store.py": (1, _NATIVE),
 }
