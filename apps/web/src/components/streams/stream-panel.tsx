@@ -2,14 +2,18 @@
 
 import Link from 'next/link';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { CaptureArticle } from '@/components/memory/capture-article';
 import { MemoryArticle } from '@/components/memory/memory-article';
 import { RelativeTime, SafeText } from '@/components/net/net-primitives';
 import { statusLook } from '@/components/tasks/task-state';
 import { X } from '@/components/ui/icons';
 import { StatusHex } from '@/components/ui/kind-hex';
+import { isNotFound } from '@/lib/api/errors';
+import { failureReason } from '@/lib/api/failure-reason';
 import type { TaskStatus } from '@/lib/api/work-items';
 import { entityHref } from '@/lib/constants/entities';
 import { useEntity, useTaskUpdateStatus } from '@/lib/hooks';
+import { useRawCapture } from '@/lib/hooks/memory';
 import { useSay } from '@/lib/hooks/net';
 import { HappeningHex } from './stream-lane';
 import type { Happening, Stream } from './streams';
@@ -67,12 +71,13 @@ function Say({
   const send = (event: FormEvent) => {
     event.preventDefault();
     const body = words.trim();
-    if (!body) return;
+    if (!body || say.isPending) return;
     say.mutate(
       { channel, thread: thread || null, body },
       {
         onSuccess: ({ message }) => {
-          setWords('');
+          // What was written since then is the next thing to say.
+          setWords(current => (current === words ? '' : current));
           onSaid({ id: message.id, words: body });
         },
       }
@@ -110,33 +115,47 @@ function Say({
 /** Everything in one stream, word for word, and a way to step in. */
 export function StreamPanel({
   stream,
+  pickedId,
   onPick,
   onClose,
 }: {
   stream: Stream;
+  /** The one to show first. Otherwise that is the newest. */
+  pickedId?: string;
   onPick: (happening: Happening) => void;
   onClose: () => void;
 }) {
-  const end = useRef<HTMLLIElement>(null);
+  const list = useRef<HTMLOListElement>(null);
   // The feed brings a new message a few seconds later. Until then this stands in for it.
   const [said, setSaid] = useState<{ id: string; words: string } | null>(null);
   const waiting = said && !stream.happenings.some(({ id }) => id === said.id) ? said : null;
   const count = stream.happenings.length + (waiting ? 1 : 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows what arrives
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' });
+    list.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
   }, [count]);
+  useEffect(() => {
+    if (pickedId)
+      list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [pickedId]);
   return (
     <Shell title={stream.name} onClose={onClose}>
-      <ol className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-sc-bg-elevated px-6 py-6">
+      <ol
+        ref={list}
+        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto bg-sc-bg-elevated px-3 py-4"
+      >
         {stream.earlier > 0 && (
-          <li className="text-sc-fg-muted">
+          <li className="px-3 py-2 text-sc-fg-muted">
             {stream.earlier.toLocaleString('en-US')} more came before{' '}
             {stream.happenings.length > 1 ? 'these' : 'this'}
           </li>
         )}
-        {stream.happenings.map((happening, index) => (
-          <li key={happening.id} ref={index === count - 1 ? end : undefined} className="flex gap-4">
+        {stream.happenings.map(happening => (
+          <li
+            key={happening.id}
+            aria-current={happening.id === pickedId || undefined}
+            className="flex gap-4 px-3 py-2 aria-[current=true]:bg-sc-bg-surface"
+          >
             <HappeningHex happening={happening} />
             <div className="min-w-0 flex-1">
               <p className="text-sc-fg-muted">
@@ -162,6 +181,13 @@ export function StreamPanel({
                 >
                   <SafeText text={happening.words} />
                 </button>
+              ) : happening.page ? (
+                <Link
+                  href={happening.page}
+                  className="mt-0.5 block text-lg leading-snug font-semibold break-words hover:underline"
+                >
+                  <SafeText text={happening.words} />
+                </Link>
               ) : (
                 <p className="mt-0.5 text-lg leading-snug break-words whitespace-pre-wrap">
                   <SafeText text={happening.words} />
@@ -171,7 +197,7 @@ export function StreamPanel({
           </li>
         ))}
         {waiting && (
-          <li ref={end} className="ml-14">
+          <li className="py-2 pr-3 pl-17">
             <p className="text-sc-fg-muted">you, just now</p>
             <p className="mt-0.5 text-lg leading-snug break-words whitespace-pre-wrap">
               {waiting.words}
@@ -185,9 +211,11 @@ export function StreamPanel({
 }
 
 function TaskBody({ id, name }: { id: string; name: string }) {
-  const { data: task } = useEntity(id);
+  const { data: task, dataUpdatedAt } = useEntity(id);
   const update = useTaskUpdateStatus();
-  const status = String(update.variables?.status ?? task?.metadata?.status ?? '');
+  // The one just picked stands until the task has been read again. From then on the task knows.
+  const isAhead = update.isPending || (update.isSuccess && dataUpdatedAt < update.submittedAt);
+  const status = String((isAhead ? update.variables.status : task?.metadata?.status) ?? '');
   return (
     <div className="flex flex-col gap-6 bg-sc-bg-elevated px-6 py-7">
       <h3 className="text-2xl leading-tight font-extrabold font-wider break-words">
@@ -224,37 +252,83 @@ function TaskBody({ id, name }: { id: string; name: string }) {
   );
 }
 
+function Opening({
+  what,
+  error,
+  onRetry,
+}: {
+  what: 'memory' | 'note';
+  error: Error | null;
+  onRetry: () => void;
+}) {
+  if (!error)
+    return <p className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">opening it…</p>;
+  return (
+    <div role="alert" className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">
+      {isNotFound(error) ? (
+        `That ${what} isn't here any more.`
+      ) : (
+        <>
+          <p>
+            That {what} didn't load. {failureReason(error)}
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 min-h-11 text-sc-fg-primary underline underline-offset-4"
+          >
+            try again
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface Opened {
+  happening: Happening & { opens: NonNullable<Happening['opens']> };
+  /** The project it belongs to. A conversation is not one. */
+  projectName?: string;
+  onClose: () => void;
+}
+
+function MemoryBody({ happening: { opens, doer }, projectName, onClose }: Opened) {
+  const { data: memory, error, refetch } = useEntity(opens.id);
+  if (!memory) return <Opening what="memory" error={error} onRetry={() => void refetch()} />;
+  return (
+    <MemoryArticle
+      narrow
+      memory={memory}
+      projectName={projectName}
+      authorName={doer.name}
+      detailHref={opens.href}
+      onDeleted={onClose}
+    />
+  );
+}
+
+function NoteBody({ happening: { opens, doer }, projectName }: Opened) {
+  const { data: note, error, refetch } = useRawCapture(opens.id);
+  if (!note) return <Opening what="note" error={error} onRetry={() => void refetch()} />;
+  return <CaptureArticle capture={note} authorName={doer.name} projectName={projectName} />;
+}
+
 /** One thing somebody saved or finished, open to be put right. */
 export function HappeningPanel({
-  happening,
   stream,
-  onClose,
-}: {
-  happening: Happening & { opens: NonNullable<Happening['opens']> };
-  stream: Stream;
-  onClose: () => void;
-}) {
-  const { opens, words, doer } = happening;
-  const isTask = opens.kind === 'task';
-  const { data: memory, isError } = useEntity(isTask ? '' : opens.id);
+  ...opened
+}: Omit<Opened, 'projectName'> & { stream: Stream }) {
+  const { opens, words } = opened.happening;
+  const projectName = stream.key.startsWith('project:') ? stream.name : undefined;
   return (
-    <Shell title={stream.name} onClose={onClose}>
+    <Shell title={stream.name} onClose={opened.onClose}>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {isTask ? (
+        {opens.kind === 'task' ? (
           <TaskBody id={opens.id} name={words} />
-        ) : memory ? (
-          <MemoryArticle
-            narrow
-            memory={memory}
-            projectName={stream.about ? undefined : stream.name}
-            authorName={doer.name}
-            detailHref={opens.href}
-            onDeleted={onClose}
-          />
+        ) : opens.kind === 'note' ? (
+          <NoteBody {...opened} projectName={projectName} />
         ) : (
-          <p className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">
-            {isError ? "That memory isn't here any more." : 'opening it…'}
-          </p>
+          <MemoryBody {...opened} projectName={projectName} />
         )}
       </div>
     </Shell>

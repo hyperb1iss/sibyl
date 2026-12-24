@@ -52,8 +52,9 @@ function Track({
     return () => watch.disconnect();
   }, []);
   // What just arrived takes its place quickly, so the others make room as quickly.
-  const [counted, setCounted] = useState({ count: happenings.length, at: 0 });
-  if (counted.count !== happenings.length) setCounted({ count: happenings.length, at: now });
+  const newest = happenings.at(-1)?.id;
+  const [arrival, setArrival] = useState({ id: newest, at: 0 });
+  if (arrival.id !== newest) setArrival({ id: newest, at: now });
   // A lane that changes its width puts its marks in place at once. Reading the layout
   // settles them there, before they are told to flow again.
   const [settled, setSettled] = useState(0);
@@ -106,7 +107,7 @@ function Track({
           title={`${happening.doer.name} ${happening.verb}: ${happening.words}`}
           style={{
             transform: `translateX(${x}px)`,
-            transitionDuration: settled !== width ? '0s' : counted.at === now ? '400ms' : undefined,
+            transitionDuration: settled !== width ? '0s' : arrival.at === now ? '400ms' : undefined,
           }}
           className="stream-hex absolute top-0 left-0 flex h-12 w-10 items-center justify-center"
         >

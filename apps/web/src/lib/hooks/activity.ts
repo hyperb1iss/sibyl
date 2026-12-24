@@ -61,7 +61,11 @@ export function teamActivityParams({
  */
 export function useTeamActivity(
   scope: TeamActivityScope,
-  options?: { enabled?: boolean }
+  options?: {
+    enabled?: boolean;
+    /** Ask again by itself this often, and when somebody comes back to the tab. */
+    refreshMs?: number;
+  }
 ): TeamActivityResult {
   const params = teamActivityParams(scope);
   // keepPreviousData reaches back to the last scope that had data, even past
@@ -77,6 +81,9 @@ export function useTeamActivity(
     // QueryClient.
     placeholderData: afterFailure ? undefined : keepPreviousData,
     enabled: options?.enabled ?? true,
+    ...(options?.refreshMs
+      ? { refetchInterval: options.refreshMs, refetchOnWindowFocus: true }
+      : {}),
   });
   const failedWithoutData = query.isError && query.data === undefined;
   const answered = query.data !== undefined && !query.isPlaceholderData;

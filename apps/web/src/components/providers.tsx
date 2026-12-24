@@ -6,6 +6,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
+import { MotionConfig } from 'motion/react';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -67,7 +68,9 @@ export function Providers({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <Suspense fallback={null}>
           <ProjectContextProvider>
-            <RealtimeProvider>{children}</RealtimeProvider>
+            <MotionConfig reducedMotion="user">
+              <RealtimeProvider>{children}</RealtimeProvider>
+            </MotionConfig>
           </ProjectContextProvider>
         </Suspense>
         <ThemedToaster />

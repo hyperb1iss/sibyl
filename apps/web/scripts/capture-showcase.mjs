@@ -27,7 +27,7 @@ const CAPTURES = [
   {
     route: '/',
     output: 'docs/public/screenshots/web-dashboard.png',
-    readyText: 'your team, right now',
+    readyText: 'connect an agent',
   },
   {
     route: '/projects',

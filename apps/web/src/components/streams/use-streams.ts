@@ -1,12 +1,27 @@
 import { useMemo } from 'react';
 import type { TeamActivityResponse } from '@/lib/api/activity';
+import { NET_DAY_LIMIT, NET_STREAM_LIMIT, type NetMessage } from '@/lib/api/net';
 import { useProjects } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
 import { useNetFeed } from '@/lib/hooks/net';
-import { HOUR, LIVE, lastAt, RESTING, type Scale, type Stream, streamsFrom, WEEK } from './streams';
+import {
+  DAY,
+  HOUR,
+  LIVE,
+  lastAt,
+  MINUTE,
+  messagesInView,
+  RESTING,
+  type Scale,
+  type Stream,
+  streamsFrom,
+  WEEK,
+} from './streams';
 
 /** This many of each project's newest are listed. The others are only counted. */
 const PER_PROJECT = 40;
+/** What nobody announces is picked up this often. */
+const REFRESH_MS = 5 * MINUTE;
 /** A stream that has been still this long steps back. */
 const QUIET_MS = 3 * HOUR;
 /** While nothing moves, this many of the latest stay up. */
@@ -24,42 +39,66 @@ export function laneUp(
   return { lanes: latest.slice(0, RESTING_LANES), earlier: latest.slice(RESTING_LANES), scale };
 }
 
+/** Every message since then, on a day with more of them than one page holds too. */
+function useMessages(since: number): { messages: NetMessage[]; isLoading: boolean } {
+  const { data, isLoading } = useNetFeed(null, null);
+  const newest = data?.messages;
+  const goesOn =
+    !!newest && newest.length >= NET_STREAM_LIMIT && Date.parse(newest[0].created_at) > since;
+  const { data: whole } = useNetFeed(null, null, { enabled: goesOn, limit: NET_DAY_LIMIT });
+  const messages = useMemo(() => {
+    if (!newest) return [];
+    const known = new Set(newest.map(({ id }) => id));
+    const before = goesOn ? (whole?.messages ?? []).filter(({ id }) => !known.has(id)) : [];
+    return [...before, ...newest];
+  }, [newest, whole, goesOn]);
+  return { messages, isLoading };
+}
+
 /** What went on in the projects in view: the last day, or the last week when the day was empty. */
 export function useStreams(projectIds: string[] | undefined, now: number) {
-  const { data: feed, isLoading: feedLoading } = useNetFeed(null, null);
+  // The day moves along by itself, also in a tab nobody has looked at since Friday.
+  const minute = Math.floor(now / MINUTE) * MINUTE;
+  const { messages, isLoading: feedLoading } = useMessages(minute - DAY);
   const { data: projects, isLoading: projectsLoading } = useProjects();
-  const day = useTeamActivity({ window: '24h', projectIds, perProject: PER_PROJECT });
+  const day = useTeamActivity(
+    { window: '24h', projectIds, perProject: PER_PROJECT },
+    { refreshMs: REFRESH_MS }
+  );
 
   const streamsIn = useMemo(() => {
     const names = new Map((projects?.entities ?? []).map(({ id, name }) => [id, name]));
-    const inView = ({ project_id }: { project_id?: string | null }) =>
+    const said = messagesInView(messages, projectIds);
+    const inView = ({ project_id }: { project_id: string | null }) =>
       !projectIds?.length || (!!project_id && projectIds.includes(project_id));
-    return ({ recent, project_totals, window }: TeamActivityResponse) => {
-      const since = Date.parse(window.since);
-      // The feed is the newest messages of any age.
-      const messages = (feed?.messages ?? []).filter(
-        message => inView(message) && Date.parse(message.created_at) >= since
-      );
-      return streamsFrom(recent.filter(inView), messages, names, project_totals);
-    };
-  }, [feed, projects, projectIds]);
+    return ({ recent, project_totals }: TeamActivityResponse, since: number) =>
+      streamsFrom(recent.filter(inView), said, names, project_totals.filter(inView), since);
+  }, [messages, projects, projectIds]);
 
-  const today = useMemo(() => (day.data ? streamsIn(day.data) : []), [day.data, streamsIn]);
-  const isSettled = !!day.data && !day.isPlaceholderData && !feedLoading && !projectsLoading;
-  const isDayEmpty = isSettled && today.length === 0;
+  const today = useMemo(
+    () => (day.data ? streamsIn(day.data, minute - DAY) : []),
+    [day.data, streamsIn, minute]
+  );
+  const isDayEmpty =
+    !!day.data && !day.isPlaceholderData && !feedLoading && !projectsLoading && today.length === 0;
   const week = useTeamActivity(
     { window: '7d', projectIds, perProject: PER_PROJECT },
-    { enabled: isDayEmpty }
+    { enabled: isDayEmpty, refreshMs: REFRESH_MS }
   );
   const thisWeek = useMemo(
-    () => (isDayEmpty && week.data ? streamsIn(week.data) : []),
-    [isDayEmpty, week.data, streamsIn]
+    () => (isDayEmpty && week.data ? streamsIn(week.data, minute - 7 * DAY) : []),
+    [isDayEmpty, week.data, streamsIn, minute]
   );
 
+  const sorted = laneUp(today, thisWeek, now);
+  // Until its own answer is in, an empty page says nothing about the projects just picked.
+  const asked = isDayEmpty ? week : day;
+  const isError = asked.isError && !asked.data;
+  const isWaiting = sorted.lanes.length === 0 && (!asked.data || asked.isPlaceholderData);
   return {
-    ...laneUp(today, thisWeek, now),
-    isLoading: !day.data || feedLoading || projectsLoading || (isDayEmpty && week.isLoading),
-    isError: day.isError && !day.data,
-    retry: day.refetch,
+    ...sorted,
+    isLoading: !isError && (!day.data || feedLoading || projectsLoading || isWaiting),
+    isError,
+    retry: asked.refetch,
   };
 }

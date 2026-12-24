@@ -13,6 +13,7 @@ import { LaneSkeletons } from './lane-skeletons';
 import { StreamLane } from './stream-lane';
 import { HappeningPanel, StreamPanel } from './stream-panel';
 import { ago, type Doer, type Happening, HOUR, type Scale, type Stream } from './streams';
+import { useLanes } from './use-lanes';
 import { useStreams } from './use-streams';
 
 /** The lanes move along this often. */
@@ -87,29 +88,11 @@ function Marks({ scale }: { scale: Scale }) {
   );
 }
 
-/** This many lanes at the top belong to whatever moved last. */
-const HOT = 4;
-
-/**
- * The lanes in the order they are shown. One that starts moving further down rises
- * to the top. The rest keep their places, and all of them do while `isHeld`.
- */
-function useLanes(moving: Stream[], isHeld: boolean): Stream[] {
-  const [order, setOrder] = useState<string[]>([]);
-  const hot = moving.slice(0, HOT).map(({ key }) => key);
-  const isNew = (key: string) => !order.includes(key);
-  const rising = hot.filter(key => isNew(key) || (!isHeld && order.indexOf(key) >= HOT));
-  const added = moving.map(({ key }) => key).filter(key => isNew(key) && !hot.includes(key));
-  if (rising.length + added.length > 0) {
-    const stay = order.filter(key => !rising.includes(key));
-    setOrder([
-      ...rising,
-      ...stay.filter(key => hot.includes(key)),
-      ...added,
-      ...stay.filter(key => !hot.includes(key)),
-    ]);
-  }
-  return order.flatMap(key => moving.find(stream => stream.key === key) ?? []);
+/** The first Escape leaves the field, so that what is written in it is not lost. */
+function leaveField({ target }: KeyboardEvent): boolean {
+  const field = (target as Element | null)?.closest<HTMLElement>('input, textarea');
+  field?.blur();
+  return !!field;
 }
 
 /** What is going on: every line of work as a lane, moving, and open to a hand. */
@@ -126,20 +109,15 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
   // Closing goes back to whatever on the page opened it.
   const opener = useRef<HTMLElement | null>(null);
   const goBack = () => opener.current?.focus({ preventScroll: true });
-  const show = (stream: Stream, happening: Happening | null) => {
-    opener.current = document.activeElement as HTMLElement | null;
+  const show = (stream: Stream, happening: Happening | null) =>
     setOpen({ stream, picked: happening });
-  };
   const close = () => {
     setOpen(null);
     goBack();
   };
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !open) return;
-    // The first one leaves the field, so that what is written in it is not lost.
-    const field = (event.target as Element | null)?.closest<HTMLElement>('input, textarea');
-    if (field) field.blur();
-    else close();
+    if (!leaveField(event)) close();
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => onEscape(event);
@@ -154,6 +132,12 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
   const onBlur = ({ currentTarget, relatedTarget }: FocusEvent) => {
     if (!currentTarget.contains(relatedTarget)) setIsFocused(false);
   };
+  const list = useRef<HTMLUListElement>(null);
+  // A mark that slides off its lane takes the focus with it, and says nothing.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looks again whenever the lanes move
+  useEffect(() => {
+    if (!list.current?.contains(document.activeElement)) setIsFocused(false);
+  }, [now]);
   const lanes = useLanes(moving, isPointed || isFocused || open !== null);
   const isSolo = new Set(streams.flatMap(({ doers }) => doers.map(({ id }) => id))).size < 2;
 
@@ -170,6 +154,7 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
       <StreamPanel
         key={openStream.key}
         stream={openStream}
+        pickedId={picked?.id}
         onPick={happening => setOpen({ stream: openStream, picked: happening })}
         onClose={close}
       />
@@ -179,7 +164,13 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
     <div
       className={`grid items-start gap-1 ${panel && isWide ? 'lg:grid-cols-[minmax(0,1fr)_25rem]' : ''}`}
     >
-      <div className="min-w-0">
+      <div
+        className="min-w-0"
+        // Not every browser moves the focus to a button that is clicked.
+        onClickCapture={({ target }) => {
+          opener.current = (target as Element).closest('button');
+        }}
+      >
         <div className="mb-7 flex flex-wrap items-center justify-between gap-x-10 gap-y-4">
           <h1 className="text-title">what's going on</h1>
           <Around streams={streams} now={now} />
@@ -207,6 +198,7 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
           <>
             <Marks scale={scale} />
             <ul
+              ref={list}
               onPointerEnter={() => setIsPointed(true)}
               onPointerLeave={() => setIsPointed(false)}
               onFocus={({ target }) => setIsFocused(target.matches(':focus-visible'))}
@@ -257,6 +249,7 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
             <DialogOverlay />
             <DialogPrimitive.Content
               aria-describedby={undefined}
+              onEscapeKeyDown={event => leaveField(event) && event.preventDefault()}
               onCloseAutoFocus={goBack}
               className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75dvh] flex-col bg-sc-bg-dark pt-1"
             >

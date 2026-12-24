@@ -1,10 +1,11 @@
-import { authorName } from '@/components/net/net-format';
+import { authorName, decisionMemoryHref } from '@/components/net/net-format';
 import { statusLook } from '@/components/tasks/task-state';
 import { type IconComponent, Plus, STATUS_ICONS } from '@/components/ui/icons';
 import { agentName } from '@/lib/agent-name';
 import type { TeamActivityItem, TeamActivityProjectTotal } from '@/lib/api/activity';
 import type { NetMessage } from '@/lib/api/net';
 import { activityLook } from '@/lib/constants/activity';
+import { isMemoryType } from '@/lib/constants/entities';
 import type { TaskStatusType } from '@/lib/constants/tasks';
 
 export interface Doer {
@@ -24,8 +25,10 @@ export interface Happening {
   words: string;
   /** The hexagon it gets. Something said shows who said it instead. */
   look: { icon: IconComponent; fill: string } | null;
-  /** What there is to open and put right. */
-  opens: { kind: 'task' | 'memory'; id: string; href: string } | null;
+  /** What there is to open and put right. A note is what was said, word for word. */
+  opens: { kind: 'task' | 'memory' | 'note'; id: string; href: string } | null;
+  /** The page of something that is looked after there: a project, a plan. */
+  page: string | null;
 }
 
 /** A line of work: one subject people talk about, or what lands in one project. */
@@ -44,6 +47,10 @@ export interface Stream {
   talk: { channel: string; thread: string } | null;
 }
 
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+
 const TASK_THREAD = 'task:';
 
 /** `gh:acme/shop#58` reads as "shop #58"; a thread named in words keeps them. */
@@ -59,16 +66,24 @@ export function openingWords(body: string): string {
   return sentence.length > 72 ? `${sentence.slice(0, 70).replace(/\s+\S*$/, '')}…` : sentence;
 }
 
+function kindOf({ kind, entity_type }: TeamActivityItem) {
+  if (kind === 'task_created' || kind === 'task_completed') return 'task';
+  if (kind === 'capture') return 'note';
+  // Deleting a project takes its work with it, so it never opens as a memory.
+  return isMemoryType(entity_type ?? kind) ? 'memory' : null;
+}
+
 function fromItem(item: TeamActivityItem): Happening {
   const { verb, noun, icon, fill } = activityLook(item);
-  const isTask = item.kind === 'task_created' || item.kind === 'task_completed';
+  const kind = kindOf(item);
   return {
     id: `${item.kind}:${item.id}`,
     at: Date.parse(item.at),
     verb: `${verb} ${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`,
     // A task's own icon has a check in it, which reads as done.
     look: { icon: item.kind === 'task_created' ? Plus : icon, fill },
-    opens: { kind: isTask ? 'task' : 'memory', id: item.id, href: item.href },
+    opens: kind && { kind, id: item.id, href: item.href },
+    page: kind ? null : item.href,
     words: item.title,
     doer: {
       id: item.actor_id,
@@ -91,6 +106,9 @@ const TASK_STEPS: Record<string, { verb: string; status: TaskStatusType }> = {
   Archived: { verb: 'archived', status: 'backlog' },
 };
 
+const isFinish = ({ thread, body }: NetMessage) =>
+  !!thread?.startsWith(TASK_THREAD) && body.startsWith('Completed: ');
+
 function fromMessage(message: NetMessage): Happening {
   const { author, body, thread } = message;
   const happening: Happening = {
@@ -99,6 +117,7 @@ function fromMessage(message: NetMessage): Happening {
     verb: 'said',
     look: null,
     opens: null,
+    page: null,
     words: body,
     doer: {
       id: author.user_id,
@@ -114,7 +133,7 @@ function fromMessage(message: NetMessage): Happening {
       ...happening,
       verb: 'decided',
       look: { icon, fill },
-      opens: id ? { kind: 'memory', id, href: `/entities/${id}` } : null,
+      opens: id ? { kind: 'note', id, href: decisionMemoryHref(id) } : null,
     };
   }
   if (!thread?.startsWith(TASK_THREAD)) return happening;
@@ -144,26 +163,69 @@ function projectHome(id: string | null | undefined, names: ReadonlyMap<string, s
 }
 
 /** Which stream a message belongs to, or null when it is a word in somebody's ear. */
-function messageHome(message: NetMessage, names: ReadonlyMap<string, string>): Home | null {
+function messageHome(
+  message: NetMessage,
+  names: ReadonlyMap<string, string>,
+  openings: ReadonlyMap<string, string>
+): Home | null {
   const { thread, channel } = message;
   if (thread?.startsWith(TASK_THREAD)) return projectHome(message.project_id, names);
   if (thread) {
     const subject = subjectName(thread);
     return subject === thread
       ? { key: `thread:${thread}`, name: thread, about: null }
-      : { key: `thread:${thread}`, name: openingWords(message.body), about: subject };
+      : {
+          key: `thread:${thread}`,
+          name: openingWords(openings.get(thread) ?? message.body),
+          about: subject,
+        };
   }
   return channel.startsWith('#')
     ? { key: `channel:${channel}`, name: channel.slice(1), about: null }
     : null;
 }
 
-/** Sorts everything that happened into streams, the one that moved last first. */
+/**
+ * What was said about the projects in view. Most messages name no project, so one
+ * goes by the rest of its conversation, and a conversation that names none is
+ * everybody's.
+ */
+export function messagesInView(
+  messages: NetMessage[],
+  projectIds: readonly string[] | undefined
+): NetMessage[] {
+  if (!projectIds?.length) return messages;
+  const named = new Map<string, boolean>();
+  for (const { thread, project_id } of messages)
+    if (thread && project_id)
+      named.set(thread, named.get(thread) || projectIds.includes(project_id));
+  return messages.filter(({ thread, project_id }) => {
+    if (project_id) return projectIds.includes(project_id);
+    if (!thread) return true;
+    return named.get(thread) ?? !thread.startsWith(TASK_THREAD);
+  });
+}
+
+/** The server tells everyone a step concerns, so the same one can be there several times. */
+function withoutRepeats(messages: NetMessage[]): NetMessage[] {
+  const told = new Map<string, number>();
+  return messages.filter(({ thread, author, body, created_at }) => {
+    if (!thread?.startsWith(TASK_THREAD)) return true;
+    const step = JSON.stringify([thread, author.user_id, body]);
+    const at = Date.parse(created_at);
+    const before = told.get(step);
+    told.set(step, at);
+    return before === undefined || at - before > MINUTE;
+  });
+}
+
+/** Sorts everything that happened since then into streams, the one that moved last first. */
 export function streamsFrom(
   items: TeamActivityItem[],
   messages: NetMessage[],
   projectNames: ReadonlyMap<string, string>,
-  totals: TeamActivityProjectTotal[] = []
+  totals: TeamActivityProjectTotal[] = [],
+  since = 0
 ): Stream[] {
   // Work names its own project, even one that is no longer in the list.
   const names = new Map(projectNames);
@@ -174,6 +236,11 @@ export function streamsFrom(
   const finished = new Set(
     items.filter(({ kind }) => kind === 'task_completed').map(({ id }) => `${TASK_THREAD}${id}`)
   );
+  // The first message names a conversation, even after it slides out of the day.
+  const said = [...messages].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const openings = new Map<string, string>();
+  for (const { thread, body } of said)
+    if (thread && !openings.has(thread)) openings.set(thread, body);
   const all: { happening: Happening; home: Home | null; talk: Stream['talk'] }[] = [
     ...items
       .filter(item => !decided.has(item.id))
@@ -182,22 +249,23 @@ export function streamsFrom(
         home: projectHome(item.project_id, names),
         talk: null,
       })),
-    ...messages
-      .filter(({ thread, body }) => !(finished.has(thread ?? '') && body.startsWith('Completed: ')))
+    ...withoutRepeats(said)
+      .filter(message => !(isFinish(message) && finished.has(message.thread ?? '')))
       .map(message => ({
         happening: fromMessage(message),
-        home: messageHome(message, names),
+        home: messageHome(message, names, openings),
         talk:
           message.channel.startsWith('#') && !message.thread?.startsWith(TASK_THREAD)
             ? { channel: message.channel, thread: message.thread ?? '' }
             : null,
       })),
-  ].sort((a, b) => a.happening.at - b.happening.at);
+  ]
+    .filter(({ happening }) => happening.at >= since)
+    .sort((a, b) => a.happening.at - b.happening.at);
 
   const streams = new Map<string, Stream>();
   for (const { happening, home, talk } of all) {
     if (!home) continue;
-    // The first message names a conversation.
     const stream = streams.get(home.key) ?? {
       ...home,
       happenings: [],
@@ -220,16 +288,22 @@ export function streamsFrom(
   }
   for (const { project_id, events } of totals) {
     const stream = streams.get(projectHome(project_id, names).key);
-    if (stream) stream.earlier += events - items.filter(i => i.project_id === project_id).length;
+    if (!stream) continue;
+    // A task that finished before the listed ones is counted, and its thread may show it.
+    const shown = said.filter(
+      message =>
+        isFinish(message) &&
+        message.project_id === project_id &&
+        !finished.has(message.thread ?? '') &&
+        Date.parse(message.created_at) >= since
+    ).length;
+    const listed = items.filter(item => item.project_id === project_id).length;
+    stream.earlier += Math.max(0, events - listed - shown);
   }
   return [...streams.values()].sort((a, b) => lastAt(b) - lastAt(a));
 }
 
 export const lastAt = (stream: Stream) => stream.happenings.at(-1)?.at ?? 0;
-
-const MINUTE = 60_000;
-export const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 /** How time runs along a track. */
 export interface Scale {

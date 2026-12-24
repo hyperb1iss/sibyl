@@ -1,7 +1,7 @@
-import { act, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamActivityItem } from '@/lib/api/activity';
-import type { NetMessage } from '@/lib/api/net';
+import { NET_STREAM_LIMIT, type NetMessage } from '@/lib/api/net';
 import { render, screen } from '@/test/utils';
 import { StreamsView } from './streams-view';
 
@@ -57,14 +57,14 @@ const activity = (label: '24h' | '7d', recent: TeamActivityItem[], events = rece
   truncated: false,
 });
 
-let day: () => Response;
-let week: TeamActivityItem[];
+let day: (url: URL) => Response | Promise<Response>;
+let week: () => Response;
 let messages: NetMessage[];
 let asked: URL[];
 
 beforeEach(() => {
   day = () => Response.json(activity('24h', [saved('d1', 60_000), saved('d2', 2 * HOUR)], 9));
-  week = [];
+  week = () => Response.json(activity('7d', []));
   messages = [];
   asked = [];
   vi.stubGlobal(
@@ -92,10 +92,12 @@ beforeEach(() => {
       const url = new URL(input, 'http://localhost');
       asked.push(url);
       if (url.pathname.endsWith('/activity/team'))
-        return url.searchParams.get('window') === '24h'
-          ? day()
-          : Response.json(activity('7d', week));
-      if (url.pathname.endsWith('/net/feed')) return Response.json({ messages, cursor: null });
+        return url.searchParams.get('window') === '24h' ? day(url) : week();
+      if (url.pathname.endsWith('/net/feed'))
+        return Response.json({
+          messages: messages.slice(-Number(url.searchParams.get('limit'))),
+          cursor: null,
+        });
       if (url.pathname.endsWith('/entities')) return Response.json({ entities: [], total: 0 });
       return Response.json({ detail: 'not here' }, { status: 404 });
     })
@@ -127,13 +129,13 @@ describe('StreamsView', () => {
 
   it('shows the week when the day was empty, and says so when that was too', async () => {
     day = () => Response.json(activity('24h', []));
-    week = [saved('w1', 60 * HOUR)];
+    week = () => Response.json(activity('7d', [saved('w1', 60 * HOUR)]));
     const { unmount } = render(<StreamsView />);
     expect(await lane('orders')).toBeVisible();
     expect(screen.getByText('a week')).toBeInTheDocument();
     unmount();
 
-    week = [];
+    week = () => Response.json(activity('7d', []));
     render(<StreamsView />);
     expect(await screen.findByText(/Nothing has moved this week/)).toBeVisible();
   });
@@ -146,6 +148,93 @@ describe('StreamsView', () => {
     day = () => Response.json(activity('24h', [saved('d1', 60_000)]));
     await user.click(again);
     expect(await lane('orders')).toBeVisible();
+  });
+
+  it('says nothing about the week when the week did not load', async () => {
+    day = () => Response.json(activity('24h', []));
+    week = () => Response.json({ detail: 'no' }, { status: 500 });
+    const { user } = render(<StreamsView />);
+    const again = await screen.findByRole('button', { name: 'try again' });
+    expect(screen.queryByText(/Nothing has moved/)).not.toBeInTheDocument();
+
+    week = () => Response.json(activity('7d', [saved('w1', 60 * HOUR)]));
+    await user.click(again);
+    expect(await lane('orders')).toBeVisible();
+  });
+
+  it('waits for the projects just picked before it calls them quiet', async () => {
+    const { rerender } = render(<StreamsView projectIds={['orders']} />);
+    await lane('orders');
+
+    let answer: (response: Response) => void = () => undefined;
+    day = () =>
+      new Promise<Response>(resolve => {
+        answer = resolve;
+      });
+    rerender(<StreamsView projectIds={['billing']} />);
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeVisible();
+    expect(screen.queryByText(/Nothing has moved/)).not.toBeInTheDocument();
+
+    answer(Response.json(activity('24h', [saved('b1', HOUR, 'billing')])));
+    expect(await lane('billing')).toBeVisible();
+    expect(screen.queryByRole('toolbar', { name: /^orders/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps every reply in a conversation about the project picked, and no other project', async () => {
+    messages = [
+      { ...said('m1', 3 * 60_000, 'the launch'), project_id: 'orders' },
+      { ...said('m2', 2 * 60_000, 'the launch'), body: 'on it' },
+      { ...said('m3', 60_000, 'the invoices'), project_id: 'billing' },
+    ];
+    const { user } = render(<StreamsView projectIds={['orders']} />);
+    await lane('the launch');
+    expect(screen.queryByRole('toolbar', { name: /^the invoices/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^the launch/ }));
+    const panel = within(screen.getByRole('region', { name: 'the launch' }));
+    expect(panel.getByText('about the launch')).toBeVisible();
+    expect(panel.getByText('on it')).toBeVisible();
+  });
+
+  it('reads on when one page of messages does not reach the start of the day', async () => {
+    messages = [
+      said('first', 5 * HOUR, 'the launch'),
+      ...Array.from({ length: NET_STREAM_LIMIT }, (_, n) =>
+        said(`n${n}`, 2 * HOUR - n * 1000, 'the build')
+      ),
+    ];
+    render(<StreamsView />);
+    expect(await lane('the build')).toBeVisible();
+    expect(await screen.findByText('the launch')).toBeVisible();
+  });
+
+  it('lets go of what is more than a day old, however old the answer is', async () => {
+    day = () => Response.json(activity('24h', [saved('friday', 62 * HOUR)]));
+    week = () => Response.json(activity('7d', [saved('friday', 62 * HOUR)]));
+    render(<StreamsView />);
+    expect(await lane('orders')).toBeVisible();
+    expect(screen.getByText('a week')).toBeInTheDocument();
+  });
+
+  it('opens a project on its page, with nothing to delete it by', async () => {
+    day = () =>
+      Response.json(
+        activity('24h', [
+          {
+            ...saved('p9', 60_000),
+            kind: 'entity',
+            entity_type: 'project',
+            href: '/projects?id=p9',
+          },
+        ])
+      );
+    const { user } = render(<StreamsView />);
+    await user.click(within(await lane('orders')).getByRole('button', { name: /^Ada/ }));
+    expect(screen.getByRole('link', { name: 'decision p9' })).toHaveAttribute(
+      'href',
+      '/projects?id=p9'
+    );
+    expect(screen.queryByRole('button', { name: /fix this memory/ })).not.toBeInTheDocument();
   });
 
   it('is one stop for the tab key, with the arrows going along the lane', async () => {
@@ -175,6 +264,13 @@ describe('StreamsView', () => {
     // Escape in the field keeps what is written in it.
     await user.type(within(panel).getByRole('textbox'), 'hold on{Escape}');
     expect(within(panel).getByRole('textbox')).toHaveValue('hold on');
+    // One that an open menu already answered is not for the panel.
+    const menu = document.body.appendChild(document.createElement('div'));
+    menu.addEventListener('keydown', event => event.preventDefault());
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    menu.remove();
+    expect(panel).toBeInTheDocument();
+
     await user.keyboard('{Escape}');
     await waitFor(() => expect(panel).not.toBeInTheDocument());
     expect(name).toHaveFocus();
@@ -200,6 +296,29 @@ describe('StreamsView', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(name).toHaveFocus();
+  });
+
+  it('keeps what is written in the dialog when Escape leaves the field', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((media: string) => ({
+        matches: false,
+        media,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    );
+    messages = [said('m1', 60_000, 'the launch')];
+    const { user } = render(<StreamsView />);
+    await lane('the launch');
+    await user.click(screen.getByRole('button', { name: /^the launch/ }));
+    const field = within(screen.getByRole('dialog')).getByRole('textbox');
+
+    await user.type(field, 'hold on{Escape}');
+    expect(field).toHaveValue('hold on');
+    expect(field).not.toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('lets one more agent in', async () => {

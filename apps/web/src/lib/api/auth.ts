@@ -195,8 +195,6 @@ export interface PasswordResetConfirmRequest {
   new_password: string;
 }
 
-// Onboarding checklist state
-
 // User Preferences (flexible dict stored on user)
 export interface UserPreferences {
   is_onboarded?: boolean; // Has user completed onboarding wizard

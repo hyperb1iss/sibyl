@@ -3,6 +3,8 @@ import { fetchApi, type RequestOptions } from './transport';
 /** Page size the stream reads; the API caps a page at 500. */
 export const NET_STREAM_LIMIT = 100;
 export const NET_THREAD_LIMIT = 500;
+/** For a whole day of messages, on a day with more than the stream reads. */
+export const NET_DAY_LIMIT = 500;
 
 /**
  * The feed holds back rows younger than this, so a read straight after a

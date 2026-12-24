@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { TeamActivityItem } from '@/lib/api/activity';
 import type { NetMessage } from '@/lib/api/net';
-import { ago, LIVE, openingWords, placeOnTrack, RESTING, streamsFrom, WEEK } from './streams';
+import {
+  ago,
+  LIVE,
+  messagesInView,
+  openingWords,
+  placeOnTrack,
+  RESTING,
+  streamsFrom,
+  WEEK,
+} from './streams';
 import { laneUp } from './use-streams';
 
 const NOW = Date.parse('2026-12-24T12:00:00Z');
@@ -43,6 +52,33 @@ function message(id: string, minutes: number, over: Partial<NetMessage> = {}): N
     ...over,
   };
 }
+
+describe('messagesInView', () => {
+  const ids = (messages: NetMessage[], projects?: string[]) =>
+    messagesInView(messages, projects).map(({ id }) => id);
+
+  it('takes a reply that names no project for part of its conversation', () => {
+    const messages = [
+      message('m1', 3, { project_id: 'p1' }),
+      message('m2', 2),
+      message('m3', 2, { thread: 'gh:acme/shop#7', project_id: 'p2' }),
+      message('m4', 1, { thread: 'gh:acme/shop#7' }),
+    ];
+    expect(ids(messages, ['p1'])).toEqual(['m1', 'm2']);
+    expect(ids(messages, ['p1', 'p2'])).toEqual(['m1', 'm2', 'm3', 'm4']);
+    expect(ids(messages)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('keeps a conversation about no project, and leaves a task of another one out', () => {
+    const messages = [
+      message('m1', 4),
+      message('m2', 3, { thread: null }),
+      message('m3', 2, { thread: 'task:t1' }),
+      message('m4', 1, { thread: null, project_id: 'p2' }),
+    ];
+    expect(ids(messages, ['p1'])).toEqual(['m1', 'm2']);
+  });
+});
 
 describe('streamsFrom', () => {
   it('gives each project and each conversation a stream, the one that moved last first', () => {
@@ -87,6 +123,104 @@ describe('streamsFrom', () => {
       opens: { kind: 'task', id: 't1' },
     });
     expect(stream.talk).toBeNull();
+  });
+
+  it('opens a memory, a task and a note to be put right, and a project on its page only', () => {
+    const [stream] = streamsFrom(
+      [
+        item('m1', 6),
+        item('t1', 5, { kind: 'task_created', entity_type: 'task', href: '/tasks/t1' }),
+        item('c1', 4, {
+          kind: 'capture',
+          entity_type: 'raw_memory',
+          href: '/memory/captures?id=c1',
+        }),
+        item('p9', 3, { kind: 'entity', entity_type: 'project', href: '/projects?id=p9' }),
+        item('e1', 2, { kind: 'entity', entity_type: 'epic', href: '/epics/e1' }),
+      ],
+      [],
+      NAMES
+    );
+    expect(stream.happenings.map(({ opens, page }) => [opens?.kind, opens?.href, page])).toEqual([
+      ['memory', '/entities/m1', null],
+      ['task', '/tasks/t1', null],
+      ['note', '/memory/captures?id=c1', null],
+      [undefined, undefined, '/projects?id=p9'],
+      [undefined, undefined, '/epics/e1'],
+    ]);
+  });
+
+  it('opens a decision made in a conversation as the note it is', () => {
+    const [stream] = streamsFrom(
+      [],
+      [message('m1', 1, { kind: 'decision', decision_memory_id: 'raw 1', body: 'two phases' })],
+      NAMES
+    );
+    expect(stream.happenings[0].opens).toEqual({
+      kind: 'note',
+      id: 'raw 1',
+      href: '/memory/captures?id=raw%201',
+    });
+  });
+
+  it('shows a step once, however many people the server told', () => {
+    const step = (id: string, minutes: number, channel: string) =>
+      message(id, minutes, {
+        channel,
+        thread: 'task:t1',
+        project_id: 'p1',
+        kind: 'event',
+        body: 'Blocked: Batch the queue (task t1)',
+      });
+    const [stream] = streamsFrom(
+      [],
+      [step('m1', 30, '@ada'), step('m2', 30, '@grace'), step('m3', 2, '@ada')],
+      NAMES
+    );
+    expect(stream.happenings.map(({ id }) => id)).toEqual(['m1', 'm3']);
+  });
+
+  it('keeps the name of a conversation that began before the day did', () => {
+    const [stream] = streamsFrom(
+      [item('d1', 5000)],
+      [message('m1', 5000), message('m2', 5, { body: 'signed off.' })],
+      NAMES,
+      [],
+      NOW - 24 * 60 * MINUTE
+    );
+    expect(stream.name).toBe('the rounding fix is ready');
+    expect(stream.happenings.map(({ id }) => id)).toEqual(['m2']);
+  });
+
+  it('counts what it does not list, a finished task on its thread included', () => {
+    const [stream] = streamsFrom(
+      [item('d1', 5)],
+      [
+        message('m1', 90, {
+          thread: 'task:t1',
+          project_id: 'p1',
+          kind: 'event',
+          body: 'Completed: Batch the queue (task t1)',
+        }),
+      ],
+      NAMES,
+      [{ project_id: 'p1', events: 9 }]
+    );
+    expect(stream.happenings).toHaveLength(2);
+    expect(stream.earlier).toBe(7);
+  });
+
+  it('adds up what it does not list of everything else', () => {
+    const streams = streamsFrom(
+      [item('n1', 1, { project_id: null, project_name: null })],
+      [],
+      NAMES,
+      [
+        { project_id: null, events: 4 },
+        { project_id: 'hidden', events: 2 },
+      ]
+    );
+    expect(streams.map(({ name, earlier }) => [name, earlier])).toEqual([['everything else', 5]]);
   });
 
   it('counts a finished task and a decision made in a conversation once', () => {

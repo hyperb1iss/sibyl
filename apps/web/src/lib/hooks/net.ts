@@ -127,18 +127,18 @@ export function useNetChannels() {
 export function useNetFeed(
   channel: string | null,
   thread: string | null,
-  options?: { enabled?: boolean }
+  options?: { enabled?: boolean; limit?: number }
 ) {
   const scopedThread = channel ? thread : null;
   return useQuery({
     enabled: options?.enabled ?? true,
-    queryKey: queryKeys.net.feed(channel, scopedThread),
+    queryKey: queryKeys.net.feed(channel, scopedThread, options?.limit),
     queryFn: ({ signal }) =>
       netApi.feed(
         {
           channel,
           thread: scopedThread,
-          limit: scopedThread ? NET_THREAD_LIMIT : NET_STREAM_LIMIT,
+          limit: options?.limit ?? (scopedThread ? NET_THREAD_LIMIT : NET_STREAM_LIMIT),
         },
         { signal }
       ),

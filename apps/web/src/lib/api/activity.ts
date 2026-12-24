@@ -81,6 +81,7 @@ export interface TeamActivityResponse {
    * newest `per_project` of every project.
    */
   recent: TeamActivityItem[];
+  /** One member's too, when `actor_id` is set. */
   project_totals: TeamActivityProjectTotal[];
   truncated: boolean;
 }
@@ -89,7 +90,7 @@ export interface TeamActivityParams {
   window: TeamActivityWindow;
   /** Activity in any of these projects. Omit for every project the viewer can read. */
   project_ids?: string[];
-  /** Narrow `recent` to one member; `people` still lists everyone. */
+  /** Narrow `recent` and `project_totals` to one member; `people` still lists everyone. */
   actor_id?: string;
   /** List this many of every project's events, not the newest overall. */
   per_project?: number;
