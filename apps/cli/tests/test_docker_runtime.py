@@ -931,9 +931,19 @@ def test_an_upgrade_restores_password_sign_in(
         ({"SIBYL_PUBLIC_URL": "https://sibyl.example.com"}, None),
         # The provider only sends people back to the address it was given.
         ({"SIBYL_OIDC__PROVIDERS": "[]"}, None),
+        ({"sibyl_oidc": "{}"}, None),
         ({"SIBYL_GITHUB_CLIENT_ID": "id"}, None),
+        ({"GITHUB_CLIENT_ID": "id"}, None),
     ],
-    ids=["as_written", "own_address", "public_server", "sso", "github"],
+    ids=[
+        "as_written",
+        "own_address",
+        "public_server",
+        "sso",
+        "sso_lowercase",
+        "github",
+        "github_short_name",
+    ],
 )
 def test_an_upgrade_sends_clients_to_sign_in_where_the_api_answers(
     docker: FakeDocker, written: dict[str, str], after: str | None
@@ -949,6 +959,17 @@ def test_an_upgrade_sends_clients_to_sign_in_where_the_api_answers(
 
     assert sibyl("docker", "upgrade").exit_code == 0
     assert deployment.service("api")["environment"].get("SIBYL_SERVER_URL") == after
+
+
+def test_an_upgrade_adds_no_sign_in_settings_beside_an_env_file(docker: FakeDocker) -> None:
+    """Whatever the file sets, under any name, the compose file would override it."""
+    deployment = install(docker)
+    (deployment.directory / "sign-in.env").write_text("GITHUB_CLIENT_ID=id\n")
+    rewrite(deployment, "api", env_file=["sign-in.env"])
+
+    assert sibyl("docker", "upgrade").exit_code == 0
+    environment = deployment.service("api")["environment"]
+    assert not {"SIBYL_LOCAL_AUTH_ENABLED", "SIBYL_SERVER_URL"} & set(environment)
 
 
 def test_a_worker_from_before_1_5_gets_what_it_was_missing(docker: FakeDocker) -> None:

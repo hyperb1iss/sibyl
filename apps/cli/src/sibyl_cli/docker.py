@@ -247,6 +247,8 @@ PROVIDER_ENV = {f"SIBYL_{key}": f"${{SIBYL_{key}:-}}" for key in PROVIDER_KEYS}
 # Password sign-in is off by default in production, and this deployment starts
 # with no other way to sign in.
 LOCAL_AUTH_ENV = {"SIBYL_LOCAL_AUTH_ENABLED": "true"}
+# Either name turns on sign-in with GitHub.
+GITHUB_SIGN_IN_ENV = ("SIBYL_GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID")
 # Where the API and worker find the bundled Valkey. Settings read the host and
 # port; there is no URL setting, so a URL here would leave both on localhost.
 VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
@@ -536,14 +538,16 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
         return
 
     environment.setdefault(*next(iter(SETTINGS_KEY_ENV.items())))
+    # The server reads its own settings in either case.
+    named = {key.upper() for key in environment}
     # With SSO added by hand, or settings kept in a file of their own, an unset
     # value may be how the operator keeps passwords off.
-    if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in environment):
+    if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in named):
         for key, value in LOCAL_AUTH_ENV.items():
             environment.setdefault(key, value)
         # A sign-in provider returns people only to the address it was given, and
         # a server with a public address of its own is not on localhost.
-        if "SIBYL_GITHUB_CLIENT_ID" not in environment and str(
+        if named.isdisjoint(GITHUB_SIGN_IN_ENV) and str(
             environment.get("SIBYL_PUBLIC_URL")
         ).startswith("http://localhost:"):
             environment.setdefault("SIBYL_SERVER_URL", published_url(service, 3334))
