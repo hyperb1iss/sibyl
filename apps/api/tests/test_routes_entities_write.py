@@ -3712,6 +3712,10 @@ async def test_a_synchronous_create_refuses_an_epic_of_another_project() -> None
             AsyncMock(return_value=runtime),
         ),
         patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project-1", "project-2"}),
+        ),
         pytest.raises(HTTPException) as refused,
     ):
         await create_entity(

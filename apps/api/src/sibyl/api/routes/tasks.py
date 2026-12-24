@@ -25,6 +25,7 @@ from sibyl.api.idempotency import (
     save_idempotent_response,
     serialize_idempotent_request,
 )
+from sibyl.api.routes.entity_policy import verify_epic
 from sibyl.api.routes.net import (
     TASK_THREAD_PREFIX,
     authorize_project_naming,
@@ -53,7 +54,6 @@ from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.services.work_item_workflow import (
     WorkItemAction,
     WorkItemTransition,
-    epic_refusal,
     status_edit_completion,
     transition_once,
     transition_work_item,
@@ -320,7 +320,7 @@ async def create_task(
     plan, interrupted = await _planned_write(http_request, {"task_id": str(uuid.uuid4())})
     task_id = plan["task_id"]
     task = await _create_task_under_epic(
-        runtime, request, user, task_id=task_id, interrupted=interrupted
+        runtime, request, user, auth, task_id=task_id, interrupted=interrupted
     )
 
     log.info(
@@ -408,14 +408,20 @@ async def _create_or_resume(entity_manager: Any, entity: Any, *, interrupted: bo
 
 
 async def _create_task_under_epic(
-    runtime: Any, request: Any, user: Any, *, task_id: str, interrupted: bool
+    runtime: Any,
+    request: Any,
+    user: AuthUser,
+    auth: AuthContext,
+    *,
+    task_id: str,
+    interrupted: bool,
 ) -> Any:
     """Write a task and its edges, under an epic that exists right now."""
     from sibyl_core.models.entities import Relationship, RelationshipType
     from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
 
     if request.epic_id:
-        await _verify_epic(runtime.entity_manager, request.epic_id, request.project_id)
+        await verify_epic(auth, runtime.entity_manager, request.epic_id, request.project_id)
 
     # Create task entity with actor attribution
     task = Task(
@@ -477,15 +483,8 @@ async def _write_task_row(
     task_id: str,
     request: Any,
     update_data: dict[str, Any],
-    *,
-    project_id: str | None = None,
 ) -> Any:
-    """Write a task's changed fields, under an epic that exists right now.
-
-    ``project_id`` is the task's project, which a new epic has to share.
-    """
-    if request.epic_id:
-        await _verify_epic(runtime.entity_manager, request.epic_id, project_id)
+    """Write a task's changed fields."""
     if "status" in update_data:
         update_data.update(
             await status_edit_completion(
@@ -559,23 +558,6 @@ async def _link_updated_task(
             # tracks its own writes needs that revision too.
             epic_started = {"epic_id": epic_id, "revision": started.revision}
     return epic_started
-
-
-async def _verify_epic(entity_manager: Any, epic_id: str, project_id: str | None) -> None:
-    """Confirm an epic exists, in the task's project, before linking the task to it.
-
-    Raises HTTPException 404 for a missing epic and 400 for one a task of
-    ``project_id`` cannot belong to.
-    """
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError) as exc:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Epic not found: {epic_id}",
-        ) from exc
-    if refusal := epic_refusal(epic, epic_id, project_id):
-        raise HTTPException(status_code=400, detail=refusal)
 
 
 def _task_principal_id(auth: AuthContext) -> str:
@@ -1037,7 +1019,7 @@ async def update_task(
     await _verify_dependencies(request.add_depends_on, org, auth)
     if request.epic_id:
         runtime = await get_task_graph_runtime(group_id)
-        await _verify_epic(runtime.entity_manager, request.epic_id, project_id)
+        await verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
 
     # --- Async fast path (default) ---
     if not sync and request.expected_revision is None:
@@ -1080,9 +1062,10 @@ async def update_task(
     async with _locked_task_write(group_id, task_id) as runtime:
         updated_revision = idempotent_progress(http_request).get("revision")
         if updated_revision is None:
-            updated = await _write_task_row(
-                runtime, task_id, request, update_data, project_id=project_id
-            )
+            if request.epic_id:
+                # Again under the lock: the epic has to exist as the task joins it.
+                await verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
+            updated = await _write_task_row(runtime, task_id, request, update_data)
             updated_revision = getattr(updated, "revision", 1)
             await note_saved_progress(http_request, {"revision": updated_revision})
         else:

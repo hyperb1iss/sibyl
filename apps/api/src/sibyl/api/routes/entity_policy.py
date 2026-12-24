@@ -23,6 +23,7 @@ from sibyl.persistence.auth_runtime import (
     list_accessible_project_graph_ids,
 )
 from sibyl.persistence.content_common import RawCaptureRecord
+from sibyl.services.work_item_workflow import epic_refusal
 from sibyl_core.auth import MemoryPolicyContext, ProjectRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyAction,
@@ -32,6 +33,7 @@ from sibyl_core.auth.memory_policy import (
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
 from sibyl_core.models.relations import (
@@ -294,6 +296,33 @@ async def resolve_entity_list_project_filter(
     accessible_projects = await accessible_project_ids_for_read(ctx)
     effective_project_ids = [*sorted(accessible_projects), unassigned_marker]
     return effective_project_ids, sorted(accessible_projects), True
+
+
+async def verify_epic(
+    ctx: AuthContext, entity_manager: Any, epic_id: str, project_id: str | None
+) -> None:
+    """Confirm that a row of ``project_id`` may be filed under an epic.
+
+    An epic the caller may not read gets the 404 of a missing one: naming the
+    project it lives in would say that it exists. A 400 is for a row the
+    caller can read, but that such a row cannot belong to.
+    """
+    missing = HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    try:
+        epic = await entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError) as exc:
+        raise missing from exc
+    if epic is None or not related_entity_visible(
+        epic,
+        reader_user_id=reader_user_id(ctx),
+        accessible_projects=await accessible_project_ids_for_read(ctx),
+        allowed_memory_scope_keys=reader_memory_grants(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+    ):
+        raise missing
+    if refusal := epic_refusal(epic, epic_id, project_id):
+        raise HTTPException(status_code=400, detail=refusal)
 
 
 async def require_entity_scope_visible(

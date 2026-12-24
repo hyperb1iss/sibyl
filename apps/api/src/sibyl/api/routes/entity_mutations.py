@@ -54,7 +54,6 @@ from sibyl.persistence.auth_runtime import (
 from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
-from sibyl.services.work_item_workflow import epic_refusal
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.auth.memory_policy import (
     SERVER_OWNED_METADATA_KEYS,
@@ -420,10 +419,7 @@ async def create_entity(
     is_sync = entity.entity_type.value == "project" or sync or bool(entity.probes)
     if epic and is_sync:
         # Refuse to file a row under an epic that is not there.
-        runtime = await policy.get_entity_graph_runtime(group_id)
-        found = await _existing_entity_or_404(runtime.entity_manager, epic)
-        if refusal := epic_refusal(found, epic, project):
-            raise HTTPException(status_code=400, detail=refusal)
+        await policy.verify_epic(ctx, runtime.entity_manager, epic, project)
 
     result = await _write_capture_backed_entity(
         content_session,
