@@ -352,6 +352,7 @@ class FakeServer:
         self.projects = ["project_1", "project_2", "project_3"]
         self.receipts: dict[tuple[str, str], tuple[str, str]] = {}
         self.refuse: set[str] = set()
+        self.partial: set[str] = set()
         # Keys a reservation holds without a record, or another import holds now.
         self.burned: set[str] = set()
         self.in_progress: set[str] = set()
@@ -476,7 +477,11 @@ class FakeServer:
             self.correct(row, **kwargs)
             if failure:
                 raise failure
-            return {"applied": True, "mutation_receipt": {"revision": row.revision}}
+            return {
+                "applied": True,
+                "mutation_receipt": {"revision": row.revision},
+                "recall_impact": {"propagation_complete": kwargs["action"] not in self.partial},
+            }
 
         async def explore(**_: Any) -> dict[str, Any]:
             # Any request but the listing first sends the writes that wait here.
@@ -1301,6 +1306,24 @@ class TestWrites:
         [failure] = _payload(result.output)["failures"]
         assert f"{action} on " in failure["error"]
         assert "not applied: refused" in failure["error"]
+
+    @pytest.mark.parametrize("action", ["revise", "supersede", "restore"])
+    def test_a_correction_that_leaves_entries_readable_is_a_failure(
+        self, machine: Machine, action: str
+    ) -> None:
+        machine.note("old")
+        for project in ("project_1", "project_2"):
+            machine.links[REPO] = project
+            machine.run()
+        machine.note("new")
+        if action != "revise":
+            machine.links[REPO] = "project_1"
+        machine.server.partial.add(action)
+        result = machine.invoke("--yes", "--json")
+        assert result.exit_code == 1
+        [failure] = _payload(result.output)["failures"]
+        assert f"{action} on " in failure["error"]
+        assert "may still be readable" in failure["error"]
 
 
 class TestRunStops:

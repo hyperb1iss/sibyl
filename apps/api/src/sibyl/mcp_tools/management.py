@@ -497,6 +497,7 @@ async def _manage_memory_correction(
     response_data = {
         "allowed": result.preview.allowed,
         "applied": result.applied,
+        "partially_applied": result.partially_applied,
         "correction_action": result.preview.action,
         "reason": result.preview.reason,
         "revision": revision,
@@ -530,14 +531,10 @@ async def _manage_memory_correction(
         },
     )
     payload = {
-        "success": result.applied,
+        "success": result.applied and not result.partially_applied,
         "action": "correct_memory",
         "entity_id": entity_id,
-        "message": (
-            f"Memory correction applied: {result.preview.action}"
-            if result.applied
-            else f"Memory correction denied: {result.preview.reason}"
-        ),
+        "message": result.summary,
         "data": response_data,
     }
     if policy_decision is not None:

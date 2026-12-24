@@ -1451,17 +1451,14 @@ async def _handle_source_action(
             else []
         )
         return ManageResponse(
-            success=result.applied,
+            success=result.applied and not result.partially_applied,
             action=action,
             entity_id=entity_id,
-            message=(
-                f"Memory correction applied: {result.preview.action}"
-                if result.applied
-                else f"Memory correction denied: {result.preview.reason}"
-            ),
+            message=result.summary,
             data={
                 "allowed": result.preview.allowed,
                 "applied": result.applied,
+                "partially_applied": result.partially_applied,
                 "correction_action": result.preview.action,
                 "reason": result.preview.reason,
                 "revision": revision,

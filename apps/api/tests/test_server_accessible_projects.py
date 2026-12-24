@@ -47,6 +47,7 @@ from sibyl_core.models.context import (
     ContextSection,
 )
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
+from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
 from sibyl_core.services.surreal_content import MemoryScope
 from tests.harness.auth import stub_auth_context
 
@@ -1187,8 +1188,9 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
         scope_key="project-a",
         project_id="project-a",
     )
-    preview = SimpleNamespace(
+    preview = MemoryCorrectionPreview(
         allowed=True,
+        source_id="raw-1",
         action="mark_wrong",
         reason="Incorrect",
         audit_action="memory.correction.mark_wrong",
@@ -1196,8 +1198,11 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
         affected_derived_ids=["decision-1"],
         target_lifecycle_state="contested",
         target_lifecycle_flags=[],
+        reversible=True,
+        recall_impact={},
+        synthesis_impact={},
     )
-    result = SimpleNamespace(
+    result = MemoryCorrectionResult(
         applied=True,
         preview=preview,
         updated_memory=SimpleNamespace(revision=2),

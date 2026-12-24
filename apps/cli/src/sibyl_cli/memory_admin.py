@@ -10,6 +10,7 @@ from rich.markup import escape
 
 from sibyl_cli import command_support, memory_review, memory_space
 from sibyl_cli.client import SibylClientError, get_client
+from sibyl_cli.client_memory import correction_partially_applied
 from sibyl_cli.common import (
     error,
     handle_client_error,
@@ -421,11 +422,7 @@ def correct_memory(
                 and isinstance(receipt, dict)
                 and receipt.get("applied") is True
             )
-            impact = data.get("recall_impact") or {}
-            partial = isinstance(impact, dict) and (
-                impact.get("partially_applied") is True
-                or impact.get("propagation_complete") is False
-            )
+            partial = correction_partially_applied(data)
             allowed = data.get("allowed") is True
             if json_output:
                 print_json(data)

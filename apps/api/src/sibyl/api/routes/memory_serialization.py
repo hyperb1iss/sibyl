@@ -480,17 +480,15 @@ def correction_result_response(
     recall_impact["graph_entity_ids"] = list(result.affected_entity_ids)
     recall_impact["derived_raw_memory_ids"] = list(result.affected_raw_memory_ids)
     recall_impact["propagation_complete"] = result.propagation_complete
-    if not result.propagation_complete:
+    if result.partially_applied:
         recall_impact["partially_applied"] = True
     if result.refused_entity_ids:
         recall_impact["refused_entity_ids"] = list(result.refused_entity_ids)
-        recall_impact["partially_applied"] = True
     if result.projection_walk_truncated:
         # The lineage walk stopped at its page ceiling, so rows projected from
         # this capture may still be servable. A caller told `applied: true`
         # with no qualifier has no other way to learn that.
         recall_impact["projection_walk_truncated"] = True
-        recall_impact["partially_applied"] = True
     return response.model_copy(update={"recall_impact": recall_impact})
 
 

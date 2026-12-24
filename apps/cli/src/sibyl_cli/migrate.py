@@ -29,6 +29,7 @@ from rich.markup import escape
 
 from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
+from sibyl_cli.client_memory import correction_partially_applied
 from sibyl_cli.common import error, handle_client_error, info, notice, run_async, success, warn
 from sibyl_cli.memory_display import raw_memory_lookup_value
 from sibyl_cli.project_refs import list_accessible_projects
@@ -1074,7 +1075,7 @@ async def _undo_raw(
             removed += 1
             continue
         try:
-            await target.correct_memory(
+            deleted = await target.correct_memory(
                 source_id,
                 action="delete",
                 reason="sibyl migrate to-team --undo",
@@ -1086,6 +1087,11 @@ async def _undo_raw(
             else:
                 failures.append(f"raw {origin}: {exc}")
             continue
+        if correction_partially_applied(deleted):
+            failures.append(
+                f"raw {origin}: deleted, but entries made from it may still be readable "
+                "on the team server"
+            )
         ledger.pop(origin, None)
         revisions.pop(origin, None)
         removed += 1

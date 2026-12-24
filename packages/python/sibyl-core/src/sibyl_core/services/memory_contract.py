@@ -139,6 +139,27 @@ class MemoryCorrectionResult:
     affected_raw_memory_ids: list[str] = field(default_factory=list)
     propagation_complete: bool = True
 
+    @property
+    def partially_applied(self) -> bool:
+        """The memory changed, but a row made from it may still be readable."""
+        return self.applied and (
+            not self.propagation_complete
+            or bool(self.refused_entity_ids)
+            or self.projection_walk_truncated
+        )
+
+    @property
+    def summary(self) -> str:
+        """The outcome in one line, for a caller that reads a message."""
+        if not self.applied:
+            return f"Memory correction denied: {self.preview.reason}"
+        if self.partially_applied:
+            return (
+                f"Memory correction only partly applied: {self.preview.action}. The memory "
+                "changed, but entries made from it may still be readable"
+            )
+        return f"Memory correction applied: {self.preview.action}"
+
 
 @dataclass(frozen=True, slots=True)
 class _ReflectionPromotionPlan:

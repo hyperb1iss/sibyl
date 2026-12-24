@@ -435,6 +435,9 @@ POST /api/memory/inspect/{source_id}/corrections
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.
 
+When the server could not take out every entry made from the memory, `recall_impact` has
+`"partially_applied": true`. The memory changed, but those entries can still turn up in search.
+
 Whoever saved the memory with the CLI has a private copy, which `redact` and `delete` do not reach.
 See [Captures](./rest-entities.md#captures).
 

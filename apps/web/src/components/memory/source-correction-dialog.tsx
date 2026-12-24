@@ -89,8 +89,16 @@ export function SourceCorrectionDialog({
   const handleApply = async () => {
     if (!choice || !preview?.allowed) return;
     try {
-      await applyCorrection.mutateAsync({ sourceId, request: requestFor(choice) });
-      toast.success(choice.done);
+      const result = await applyCorrection.mutateAsync({ sourceId, request: requestFor(choice) });
+      if (!result.applied) {
+        setPreview({ ...result, allowed: false });
+        return;
+      }
+      if (result.recall_impact.partially_applied) {
+        toast.warning(`${choice.done}, but things made from it may still turn up in search`);
+      } else {
+        toast.success(choice.done);
+      }
       setOpen(false);
       onApplied?.();
     } catch {

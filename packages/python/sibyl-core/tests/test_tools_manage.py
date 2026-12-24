@@ -20,6 +20,7 @@ import pytest
 from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.services.memory_contract import MemoryCorrectionResult
 from sibyl_core.tasks.dependencies import CycleResult
 from sibyl_core.tools.link_graph_status import (
     LinkGraphSourceStatusData,
@@ -1329,7 +1330,8 @@ class TestSourceActions:
         assert "entity_id" in response.message or "source ID" in response.message
 
     @pytest.mark.asyncio
-    async def test_correct_memory_returns_revision_aware_receipt(self) -> None:
+    @pytest.mark.parametrize("complete", [True, False])
+    async def test_correct_memory_returns_revision_aware_receipt(self, complete: bool) -> None:
         preview = SimpleNamespace(
             allowed=True,
             action="mark_wrong",
@@ -1337,10 +1339,11 @@ class TestSourceActions:
             affected_source_ids=["raw-1"],
             affected_derived_ids=["decision-1"],
         )
-        result = SimpleNamespace(
+        result = MemoryCorrectionResult(
             applied=True,
             preview=preview,
             updated_memory=SimpleNamespace(revision=3),
+            propagation_complete=complete,
         )
 
         with patch(
@@ -1361,7 +1364,8 @@ class TestSourceActions:
                 principal_id="user-1",
             )
 
-        assert response.success is True
+        assert response.success is complete
+        assert response.data["partially_applied"] is not complete
         assert response.data["revision"] == 3
         assert response.data["mutation_receipt"] == {
             "operation_id": "correct-1",
