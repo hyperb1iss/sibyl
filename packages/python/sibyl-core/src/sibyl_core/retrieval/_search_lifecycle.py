@@ -358,9 +358,7 @@ async def _available_edge_endpoints(
                 score=0,
                 source=None,
                 metadata=entity.metadata,
-                project_id=identifier
-                if entity.entity_type.value == "project"
-                else entity.metadata.get("project_id"),
+                project_id=entity.metadata.get("project_id"),
             )
             if _candidate_allowed(candidate, plan=plan, requested_types=set(), facet=None):
                 allowed.add(identifier)
@@ -572,7 +570,6 @@ def _merged_supersession_metadata(
 def _source_candidate_allowed(row, plan: RetrievalPlan) -> bool:
     raw_type = getattr(row, "entity_type", None)
     row_type = getattr(raw_type, "value", raw_type) or "raw_memory"
-    project_id = row.id if row_type == "project" else getattr(row, "project_id", None)
     candidate = RetrievalCandidate(
         id=row.id,
         type=row_type,
@@ -581,6 +578,6 @@ def _source_candidate_allowed(row, plan: RetrievalPlan) -> bool:
         score=0,
         source=None,
         metadata=row.metadata,
-        project_id=project_id or row.metadata.get("project_id"),
+        project_id=getattr(row, "project_id", None) or row.metadata.get("project_id"),
     )
     return _candidate_allowed(candidate, plan=plan, requested_types=set(), facet=None)

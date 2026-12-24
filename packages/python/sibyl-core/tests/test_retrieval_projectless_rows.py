@@ -32,9 +32,10 @@ from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.embeddings.providers import EmbeddingMetadata
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.models.context import ContextFacet
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.retrieval import _search_candidates as candidate_module
 from sibyl_core.retrieval import _search_expansion as expansion_module
+from sibyl_core.retrieval import _search_lifecycle as lifecycle_module
 from sibyl_core.retrieval import _search_sources as source_module
 from sibyl_core.retrieval._search_plan import (
     RetrievalPlan,
@@ -45,6 +46,7 @@ from sibyl_core.retrieval._search_plan import (
 from sibyl_core.retrieval.candidates import RetrievalCandidate
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.surreal_content import MemoryScope
 
 READER = "alice"
@@ -323,20 +325,26 @@ async def test_granting_a_key_a_project_keeps_its_project_less_rows(
     }
 
 
-@pytest.mark.parametrize("accessible_projects", [(), None], ids=["no-projects", "unresolved"])
+@pytest.mark.parametrize("carried", [None, "", PROJECT_P], ids=["absent", "empty", "foreign"])
+@pytest.mark.parametrize(
+    "accessible_projects",
+    [(), None, (PROJECT_P,)],
+    ids=["no-projects", "unresolved", "another-project"],
+)
 def test_a_project_row_is_read_through_its_own_project(
-    accessible_projects: tuple[str, ...] | None,
+    accessible_projects: tuple[str, ...] | None, carried: str | None
 ) -> None:
-    # A project row carries no project_id, so the rule addresses it by its own
-    # id. Read as project-less, every project's row reached a reader holding no
-    # project at all.
+    # The rule addresses a project row by its own id, whatever project_id it
+    # carries. Read as project-less, every project's row reached a reader
+    # holding no project at all.
     candidate = candidate_module._candidate_from_node_record(
         {
             "uuid": PROJECT_R,
             "name": "Project R",
             "entity_type": "project",
             "group_id": "org",
-            "attributes": {"entity_type": "project"},
+            "project_id": carried,
+            "attributes": {"entity_type": "project", "project_id": carried},
         },
         signal=RetrievalSignal.NODE_FULLTEXT,
         score=1.0,
@@ -362,3 +370,36 @@ def test_a_project_row_is_read_through_its_own_project(
 
     assert not _admitted([candidate], plan)
     assert _admitted([candidate], member_plan) == {PROJECT_R}
+
+
+@pytest.mark.asyncio
+async def test_an_edge_to_a_project_row_is_read_through_that_project(
+    graph: SurrealGraphClient,
+) -> None:
+    # The fact names the project and the note at its other end is readable, so
+    # only the project row can hold the edge back.
+    await RelationshipManager(graph, group_id=graph.group_id).create_direct_bulk(
+        [
+            Relationship(
+                id=f"note-about-{project}",
+                relationship_type=RelationshipType.RELATED_TO,
+                source_id="shared-in-p",
+                target_id=project,
+                metadata={"fact": f"The salary review covers {project}"},
+            )
+            for project in (PROJECT_P, PROJECT_R)
+        ]
+    )
+    plan = _plan(graph)
+    found = await source_module._edge_fulltext_candidates(
+        client=graph, plan=plan, search_filter=_search_filter_for_plan(plan), limit=50
+    )
+    gated, _receipt = await lifecycle_module._apply_supersession_gate(
+        client=graph,
+        group_id=graph.group_id,
+        source_lists=[(RetrievalSignal.EDGE_FULLTEXT, found)],
+        plan=plan,
+    )
+
+    assert {edge.id for edge in found} == {f"note-about-{PROJECT_P}", f"note-about-{PROJECT_R}"}
+    assert {edge.id for _signal, edges in gated for edge in edges} == {f"note-about-{PROJECT_P}"}
