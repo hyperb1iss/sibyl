@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import socket
 import sys
 import threading
@@ -472,14 +473,28 @@ def spinner(_description: str = "") -> Progress:
 
 
 class _CommandEventLoop(asyncio.EventLoop):
-    """An event loop whose name lookups cannot outlive the command.
+    """An event loop that ends when the command does, and as soon as it is told to.
 
     The stock loop resolves names on its default executor. A lookup that never
     answers cannot be cancelled, so after the request has timed out and the
     error is printed, asyncio.run still joins that thread for up to five
     minutes, and the interpreter joins it again on exit. Neither waits for a
     daemon thread, and nobody needs the answer to an abandoned lookup.
+
+    A Ctrl-C that arrives just before the stock Unix loop goes to sleep is not
+    seen until something else wakes it. The Windows loop has every signal write
+    to the socket it sleeps on, and so does this one.
     """
+
+    def __init__(self) -> None:
+        super().__init__()
+        if threading.current_thread() is threading.main_thread():
+            signal.set_wakeup_fd(self._csock.fileno())
+
+    def close(self) -> None:
+        if not self.is_closed() and threading.current_thread() is threading.main_thread():
+            signal.set_wakeup_fd(-1)
+        super().close()
 
     async def getaddrinfo(
         self,
