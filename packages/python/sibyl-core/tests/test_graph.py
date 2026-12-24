@@ -87,9 +87,9 @@ class _EmbeddingWriteClient:
             return [{"uuid": row["uuid"]} for row in rows]
         if "RELATE $src->$rel->$tgt" in query:
             return [{"uuid": params["uuid"], "fact_embedding": params["fact_embedding"]}]
-        if query.startswith("RETURN ") and "entity_type, name, attributes FROM entity" in query:
+        if query.startswith("RETURN ") and "group_id, attributes FROM entity" in query:
             return [
-                {"uuid": uuid, "group_id": self.group_id, "entity_type": "topic", "name": uuid}
+                {"uuid": uuid, "group_id": self.group_id}
                 for uuids in params.values()
                 for uuid in cast("list[str]", uuids)
             ]

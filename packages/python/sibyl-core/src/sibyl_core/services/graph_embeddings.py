@@ -34,7 +34,10 @@ from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_retired,
 )
 from sibyl_core.models.entities import Entity, Relationship
-from sibyl_core.services.graph_records import _metadata_float_list, entity_from_surreal_row
+from sibyl_core.services.graph_records import (
+    _metadata_float_list,
+    entity_metadata_from_surreal_row,
+)
 
 log = structlog.get_logger()
 
@@ -54,7 +57,7 @@ async def withheld_entity_ids(
     rows (see ``graph_metadata_retired``).
     """
     lookup, clumps = clumped(
-        "SELECT uuid, group_id, entity_type, name, attributes FROM entity WHERE uuid IN $uuids",
+        "SELECT uuid, group_id, attributes FROM entity WHERE uuid IN $uuids",
         "uuids",
         [entity_id for entity_id in entity_ids if entity_id],
     )
@@ -64,7 +67,7 @@ async def withheld_entity_ids(
     for row in normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps)):
         if row.get("group_id") != group_id:
             continue
-        metadata = entity_from_surreal_row(row).metadata
+        metadata = entity_metadata_from_surreal_row(row)
         if (
             not graph_metadata_retired(metadata)
             if projecting

@@ -20,6 +20,7 @@ from sibyl_core.services.graph_embedding_sweep import (
     mark_graph_embeddings_for_reembed,
     sweep_graph_embeddings,
 )
+from sibyl_core.services.graph_embeddings import withheld_entity_ids
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
@@ -358,3 +359,77 @@ async def test_an_analysis_of_a_retired_row_does_not_search_with_its_text(
 
     assert memory.sent() == []
     assert (refused.success, refused.message) == (False, "Task not found: note")
+
+
+# Values a write stores and the entity's own type then refuses to load.
+UNLOADABLE = {
+    "long title": (EntityType.TASK, "t" * 240, {}),
+    "step without an order": (EntityType.PROCEDURE, "Procedure", {"steps": [{"text": "do it"}]}),
+}
+
+
+@pytest.mark.parametrize("kind", UNLOADABLE)
+async def test_a_row_its_type_refuses_does_not_hold_up_its_batch(memory, kind) -> None:
+    entity_type, name, extra = UNLOADABLE[kind]
+    owed = {"embedding_metadata": memory.provider.metadata.to_dict()}
+    good = [
+        Entity(id=f"topic-{index}", name=f"Topic {index}", entity_type=EntityType.TOPIC)
+        for index in range(5)
+    ]
+    bad = Entity(id="bad", name=name, entity_type=entity_type, metadata=extra)
+    await memory.entities.create_direct_bulk(
+        [row.model_copy(update={"metadata": {**row.metadata, **owed}}) for row in [*good, bad]],
+        generate_embeddings=False,
+    )
+    with pytest.raises(ValueError):
+        await memory.entities.get("bad")
+
+    swept = await memory.sweep()
+
+    assert swept.status == SWEEP_COMPLETED
+    for row in good:
+        stored = await memory.entities.get(row.id)
+        assert stored.embedding
+
+
+async def test_an_edge_to_a_row_its_type_refuses_is_still_written(memory) -> None:
+    await memory.entities.create_direct_bulk(
+        [
+            Entity(id="topic", name="Topic", entity_type=EntityType.TOPIC),
+            Entity(id="bad", name="t" * 240, entity_type=EntityType.TASK),
+        ],
+        generate_embeddings=False,
+    )
+
+    written = await memory.relationships.create_direct_bulk(
+        [
+            Relationship(
+                id="edge",
+                relationship_type=RelationshipType.RELATED_TO,
+                source_id="topic",
+                target_id="bad",
+                metadata={"fact": "topic relates to it"},
+            )
+        ],
+        generate_embeddings=True,
+    )
+
+    assert written == ["edge"]
+    assert memory.provider.texts != []
+
+
+async def test_a_retired_row_its_type_refuses_is_still_withheld(memory) -> None:
+    owed = {"embedding_metadata": memory.provider.metadata.to_dict()}
+    note = memory.note(SECRET)
+    unloadable = note.model_copy(
+        update={
+            "name": "t" * 240,
+            "entity_type": EntityType.TASK,
+            "metadata": {**note.metadata, **owed, "lifecycle_flags": ["redacted"]},
+        }
+    )
+    await memory.entities.create_direct_bulk([unloadable], generate_embeddings=False)
+
+    assert await withheld_entity_ids(
+        memory.runtime.client, ["note"], group_id=memory.runtime.client.group_id
+    ) == {"note"}
