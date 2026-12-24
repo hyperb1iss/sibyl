@@ -71,6 +71,9 @@ which `?include_summary=false` leaves out:
 | `critical_tasks`   | Open tasks with critical priority |
 | `epics`            | Its epics                         |
 
+`actionable_tasks`, `critical_tasks` and `epics` name only what you can open. The numbers count
+every task, including ones you can't open.
+
 ## Update or Archive a Project
 
 ```http

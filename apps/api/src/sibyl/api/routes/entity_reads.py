@@ -1,5 +1,6 @@
 """Canonical reads ownership for entity routes."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any
@@ -27,7 +28,6 @@ from sibyl.persistence.content_runtime import (
     get_content_read_session,
 )
 from sibyl_core.auth import AuthOrganization
-from sibyl_core.auth.memory_policy import private_scope_granted_for
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import KnowledgeReadService
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
@@ -157,13 +157,8 @@ async def _list_entities_bounded(
     start = (page - 1) * page_size
     target = start + page_size + 1
     batch_size = BOUNDED_LIST_WINDOW_ROWS
-    private_granted = private_scope_granted_for(
-        allowed_memory_scope_keys, principal_id=reader_user_id
-    )
-    scope_kwargs: dict[str, Any] = (
-        {"private_memory_owner": reader_user_id}
-        if private_granted and reader_user_id is not None
-        else {"exclude_private_memory": True}
+    scope_kwargs = policy.private_row_narrowing(
+        reader_user_id=reader_user_id, allowed_memory_scope_keys=allowed_memory_scope_keys
     )
     matched: list[Any] = []
     offset = 0
@@ -230,6 +225,36 @@ async def _list_entities_bounded(
     return page_entities, total, has_more
 
 
+async def _rows_named_to_reader(
+    organization_id: str,
+    rows: Mapping[str, Any],
+    *,
+    accessible_projects: set[str],
+    reader_user_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
+    accessible_teams: set[str] | None,
+    accessible_delegations: set[str] | None,
+) -> dict[str, Any]:
+    """The rows, by id, whose names an answer about another entity may carry."""
+    reader: dict[str, Any] = {
+        "reader_user_id": reader_user_id,
+        "accessible_projects": accessible_projects,
+        "allowed_memory_scope_keys": allowed_memory_scope_keys,
+        "accessible_teams": accessible_teams,
+        "accessible_delegations": accessible_delegations,
+    }
+    current = await available_capture_projection_rows(
+        organization_id,
+        rows,
+        source_visible=partial(policy.entity_visible_to_reader, **reader),
+    )
+    return {
+        row_id: row
+        for row_id, row in rows.items()
+        if row_id in current and policy.related_entity_visible(row, **reader)
+    }
+
+
 async def _enrich_entity_with_related(
     entity: Any,
     entity_id: str,
@@ -251,11 +276,22 @@ async def _enrich_entity_with_related(
     """
     metadata = getattr(entity, "metadata", {}) or {}
     related = preloaded_related
+    reader: dict[str, Any] = {
+        "reader_user_id": reader_user_id,
+        "accessible_projects": accessible_projects,
+        "allowed_memory_scope_keys": allowed_memory_scope_keys,
+        "accessible_teams": accessible_teams,
+        "accessible_delegations": accessible_delegations,
+    }
 
     # Enrich projects with actionable task summary
     if entity.entity_type == "project":
         try:
-            summary = await entity_manager.get_project_summary(entity_id)
+            summary = await entity_manager.get_project_summary(
+                entity_id,
+                readable=partial(_rows_named_to_reader, organization_id, **reader),
+                **policy.reader_row_narrowing(**reader),
+            )
             metadata = {
                 **metadata,
                 "total_tasks": summary.get("total_tasks", 0),
@@ -302,12 +338,8 @@ async def _enrich_entity_with_related(
             relationship_manager,
             organization_id=organization_id,
             entity_id=entity_id,
-            accessible_projects=accessible_projects,
-            reader_user_id=reader_user_id,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
             limit=related_limit,
+            **reader,
         )
 
     return metadata, related
@@ -393,31 +425,19 @@ async def _fetch_related_entity_summaries(
         if not related_pairs:
             return None
 
-        current = await available_capture_projection_rows(
+        named = await _rows_named_to_reader(
             organization_id,
             {entity.id: entity for entity, _ in related_pairs},
-            source_visible=partial(
-                policy.entity_visible_to_reader,
-                reader_user_id=reader_user_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            ),
+            accessible_projects=accessible_projects,
+            reader_user_id=reader_user_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            accessible_teams=accessible_teams,
+            accessible_delegations=accessible_delegations,
         )
         seen_ids: set[str] = set()
         deduped: list[RelatedEntitySummary] = []
         for rel_entity, rel in related_pairs:
-            if rel_entity.id not in current or not policy.related_entity_visible(
-                rel_entity,
-                reader_user_id=reader_user_id,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-                accessible_projects=accessible_projects,
-            ):
-                continue
-            if rel_entity.id in seen_ids:
+            if rel_entity.id not in named or rel_entity.id in seen_ids:
                 continue
             seen_ids.add(rel_entity.id)
             deduped.append(

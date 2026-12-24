@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any
+
+import structlog
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import Epic
 from sibyl_core.services.graph_common import normalize_graph_records as normalize_records
 from sibyl_core.services.graph_entity_search import _EntitySearchManager
 from sibyl_core.services.graph_records import (
+    _RELATED_ENTITY_PROJECTION_FIELDS,
     _entity_from_row,
     _entity_select_fields,
     _entity_to_task,
@@ -28,6 +31,8 @@ from sibyl_core.services.graph_search import metadata_scalar as _metadata_scalar
 from sibyl_core.services.graph_search import new_task_progress as _new_task_progress
 from sibyl_core.services.graph_search import task_priority_rank as _task_priority_rank
 
+log = structlog.get_logger()
+
 
 def _private_memory_clauses(
     *,
@@ -41,7 +46,8 @@ def _private_memory_clauses(
     comes back; these predicates only remove rows it would deny anyway, so a
     list window arrives mostly visible instead of mostly filtered. Scope and
     owner coalesce ``attributes`` over the column, the way the entity reader
-    does. A private row with no stamped principal is left for the row rule.
+    does. The owner is the principal, or the scope key where no principal is
+    stamped, as in that rule. A private row with neither is left for it.
     """
     if exclude_private_memory:
         return ["(attributes.memory_scope ?? memory_scope) != 'private'"]
@@ -49,10 +55,31 @@ def _private_memory_clauses(
         params["private_memory_owner"] = private_memory_owner
         return [
             "NOT ((attributes.memory_scope ?? memory_scope) = 'private'"
-            " AND attributes.principal_id != NONE"
-            " AND attributes.principal_id != $private_memory_owner)"
+            " AND (attributes.principal_id ?: attributes.scope_key) != NONE"
+            " AND (attributes.principal_id ?: attributes.scope_key) != $private_memory_owner)"
         ]
     return []
+
+
+def _shared_memory_clauses(
+    shared_audiences: Collection[Sequence[str]] | None, params: dict[str, object]
+) -> list[str]:
+    """Drop rows kept for a team, a delegation or a project the reader isn't in.
+
+    ``shared_audiences`` lists the ``(scope, scope key)`` pairs the reader is
+    in, as the row-level rule answers for them. As with private rows, that rule
+    still decides about what comes back, and a row with no stamped key is left
+    for it.
+    """
+    if shared_audiences is None:
+        return []
+    params["shared_audiences"] = [list(audience) for audience in shared_audiences]
+    return [
+        "NOT ((attributes.memory_scope ?? memory_scope) IN ['project', 'team', 'delegated']"
+        " AND attributes.scope_key != NONE"
+        " AND [attributes.memory_scope ?? memory_scope, attributes.scope_key]"
+        " NOT IN $shared_audiences)"
+    ]
 
 
 def _summary_rows(value: object) -> list[Mapping[str, Any]]:
@@ -61,64 +88,58 @@ def _summary_rows(value: object) -> list[Mapping[str, Any]]:
     return [row for row in value if isinstance(row, Mapping)]
 
 
+# Takes rows by id and returns the ones a reader may see.
+RowsReadable = Callable[[Mapping[str, Entity]], Awaitable[Mapping[str, Entity]]]
+
 # Status is read as the entity reader reads it (attributes over the column)
 # where it is displayed or grouped, and as the plain column where it selects
 # rows, so each bucket stays on idx_entity_type_status_updated or
 # idx_entity_type_project_updated instead of filtering the whole project.
+# A bucket's rows carry what the read rule judges a row by.
 _SUMMARY_TASK_FIELDS = (
-    "uuid, name, attributes.status ?? status AS status, "
-    "attributes.priority ?? priority AS priority, updated_at"
+    ", ".join(f"{column} AS {alias}" for column, alias in _RELATED_ENTITY_PROJECTION_FIELDS)
+    + " OMIT attributes.content"
 )
 _SUMMARY_TASK_SCOPE = "group_id = $group_id AND entity_type = 'task' AND project_id = $project_id"
 _SUMMARY_OPEN = "(status IS NONE OR status NOT IN ['done', 'archived'])"
-_PROJECT_SUMMARY_STATEMENT = f"""
-RETURN {{
-    status_counts: (
-        SELECT attributes.status ?? status AS status, count() AS n
-        FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE}
-        GROUP BY status
+_SUMMARY_BUCKETS = {
+    "doing": ("status = 'doing'", "$actionable_limit"),
+    "blocked": ("status = 'blocked'", "$actionable_limit"),
+    "review": ("status = 'review'", "$actionable_limit"),
+    "recent": (
+        "(status IS NONE OR status NOT IN ['doing', 'blocked', 'review'])",
+        "$actionable_limit",
     ),
-    doing: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND status = 'doing'
-        ORDER BY updated_at DESC LIMIT $actionable_limit
+    "critical": (f"{_SUMMARY_OPEN} AND priority = 'critical'", "$critical_limit"),
+    "high": (f"{_SUMMARY_OPEN} AND priority = 'high'", "$critical_limit"),
+    "flagged": (
+        f"{_SUMMARY_OPEN} AND (priority IS NONE OR priority NOT IN ['critical', 'high'])"
+        " AND string::contains(string::uppercase(name), 'CRITICAL')",
+        "$critical_limit",
     ),
-    blocked: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND status = 'blocked'
-        ORDER BY updated_at DESC LIMIT $actionable_limit
-    ),
-    review: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND status = 'review'
-        ORDER BY updated_at DESC LIMIT $actionable_limit
-    ),
-    recent: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE}
-          AND (status IS NONE OR status NOT IN ['doing', 'blocked', 'review'])
-        ORDER BY updated_at DESC LIMIT $actionable_limit
-    ),
-    critical: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND {_SUMMARY_OPEN} AND priority = 'critical'
-        ORDER BY updated_at DESC LIMIT $critical_limit
-    ),
-    high: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND {_SUMMARY_OPEN} AND priority = 'high'
-        ORDER BY updated_at DESC LIMIT $critical_limit
-    ),
-    flagged: (
-        SELECT {_SUMMARY_TASK_FIELDS} FROM entity
-        WHERE {_SUMMARY_TASK_SCOPE} AND {_SUMMARY_OPEN}
-          AND (priority IS NONE OR priority NOT IN ['critical', 'high'])
-          AND string::contains(string::uppercase(name), 'CRITICAL')
-        ORDER BY updated_at DESC LIMIT $critical_limit
-    ),
-}};
-"""
+}
+_SUMMARY_STATUS_COUNTS = (
+    "SELECT attributes.status ?? status AS status, count() AS n FROM entity"
+    f" WHERE {_SUMMARY_TASK_SCOPE} GROUP BY status"
+)
+
+
+def _project_summary_selects(reader_clauses: Sequence[str]) -> dict[str, str]:
+    """The selects of a project summary, by the key each answers under.
+
+    ``reader_clauses`` narrow the buckets, which name tasks. The counts name
+    nothing and cover the whole project for every reader.
+    """
+    narrowed = "".join(f" AND {clause}" for clause in reader_clauses)
+    return {
+        "status_counts": _SUMMARY_STATUS_COUNTS,
+        **{
+            bucket: f"SELECT {_SUMMARY_TASK_FIELDS} FROM entity"
+            f" WHERE {_SUMMARY_TASK_SCOPE} AND {condition}{narrowed}"
+            f" ORDER BY updated_at DESC LIMIT {limit}"
+            for bucket, (condition, limit) in _SUMMARY_BUCKETS.items()
+        },
+    }
 
 
 class _EntityWorkItemManager(_EntitySearchManager):
@@ -128,6 +149,9 @@ class _EntityWorkItemManager(_EntitySearchManager):
         status: str | None = None,
         limit: int = 50,
         enrich_progress: bool = False,
+        exclude_private_memory: bool = False,
+        private_memory_owner: str | None = None,
+        shared_audiences: Collection[Sequence[str]] | None = None,
     ) -> list[Entity]:
         return await self.list_by_type(
             EntityType.EPIC,
@@ -135,6 +159,9 @@ class _EntityWorkItemManager(_EntitySearchManager):
             status=status,
             limit=limit,
             enrich_epic_progress=enrich_progress,
+            exclude_private_memory=exclude_private_memory,
+            private_memory_owner=private_memory_owner,
+            shared_audiences=shared_audiences,
         )
 
     async def get_epic_progress(self, epic_id: str) -> dict[str, Any]:
@@ -179,6 +206,10 @@ class _EntityWorkItemManager(_EntitySearchManager):
         self,
         project_id: str,
         *,
+        readable: RowsReadable,
+        exclude_private_memory: bool = False,
+        private_memory_owner: str | None = None,
+        shared_audiences: Collection[Sequence[str]] | None = None,
         actionable_limit: int = 5,
         critical_limit: int = 3,
         epic_limit: int = 3,
@@ -191,14 +222,32 @@ class _EntityWorkItemManager(_EntitySearchManager):
         index. This used to page every task of the project with SELECT *
         and reduce the rows in Python; the hub project paid 1,150 rows over
         three restarted pages to fill five slots.
+
+        A task or an epic is named only when ``readable`` returns it. The other
+        reader arguments narrow the statements as in ``list_by_type``, so that
+        rows the reader may not see take no slot from ones they may. Counts and
+        epic progress cover every task, whoever asks.
         """
+        params: dict[str, object] = {}
+        selects = _project_summary_selects(
+            [
+                *_private_memory_clauses(
+                    exclude_private_memory=exclude_private_memory,
+                    private_memory_owner=private_memory_owner,
+                    params=params,
+                ),
+                *_shared_memory_clauses(shared_audiences, params),
+            ]
+        )
+        statement = ", ".join(f"{key}: ({select})" for key, select in selects.items())
         rows = normalize_records(
             await self._client.execute_query(
-                _PROJECT_SUMMARY_STATEMENT,
+                f"RETURN {{ {statement} }};",
                 group_id=self._group_id,
                 project_id=project_id,
                 actionable_limit=max(int(actionable_limit), 1),
                 critical_limit=max(int(critical_limit), 1),
+                **params,
             )
         )
         payload: dict[str, Any] = rows[0] if rows else {}
@@ -213,47 +262,45 @@ class _EntityWorkItemManager(_EntitySearchManager):
                 row.get("n")
             )
 
-        def task_info(row: Mapping[str, Any]) -> dict[str, Any]:
-            return {
-                "id": str(row.get("uuid") or ""),
-                "name": str(row.get("name") or ""),
-                "status": str(row.get("status") or "todo"),
-                "priority": str(row.get("priority") or ""),
-            }
-
-        actionable: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for bucket in ("doing", "blocked", "review", "recent"):
-            for row in _summary_rows(payload.get(bucket)):
-                if len(actionable) >= actionable_limit:
-                    break
-                info = task_info(row)
-                if info["id"] in seen:
-                    continue
-                seen.add(info["id"])
-                actionable.append(info)
-            if len(actionable) >= actionable_limit:
-                break
-
-        critical_candidates = [
-            task_info(row)
-            for bucket in ("critical", "high", "flagged")
-            for row in _summary_rows(payload.get(bucket))
-        ]
-        critical_tasks = sorted(critical_candidates, key=_task_priority_rank)[:critical_limit]
-
-        epics: list[dict[str, Any]] = []
+        buckets = {name: self._summary_tasks(payload.get(name)) for name in _SUMMARY_BUCKETS}
         listed_epics = await self.list_epics_for_project(
             project_id,
             limit=epic_limit,
             enrich_progress=False,
+            exclude_private_memory=exclude_private_memory,
+            private_memory_owner=private_memory_owner,
+            shared_audiences=shared_audiences,
         )
+        named = [task for tasks in buckets.values() for task in tasks] + listed_epics
+        shown = await readable({entity.id: entity for entity in named}) if named else {}
+
+        def task_infos(*names: str) -> list[dict[str, Any]]:
+            """The buckets' tasks in order, each once."""
+            tasks = {
+                task.id: {
+                    "id": task.id,
+                    "name": task.name,
+                    "status": str(_metadata_scalar(task, "status") or "todo"),
+                    "priority": str(_metadata_scalar(task, "priority") or ""),
+                }
+                for name in names
+                for task in buckets[name]
+                if task.id in shown
+            }
+            return list(tasks.values())
+
+        actionable = task_infos("doing", "blocked", "review", "recent")[:actionable_limit]
+        critical_tasks = task_infos("critical", "high", "flagged")
+        critical_tasks.sort(key=_task_priority_rank)
+
+        epics: list[dict[str, Any]] = []
+        shown_epics = [epic for epic in listed_epics if epic.id in shown]
         epic_progress = (
-            await self._epic_progress_map({epic.id for epic in listed_epics}, project_id=project_id)
-            if listed_epics
+            await self._epic_progress_map({epic.id for epic in shown_epics}, project_id=project_id)
+            if shown_epics
             else {}
         )
-        for epic in listed_epics:
+        for epic in shown_epics:
             progress = epic_progress.get(epic.id, {})
             total_tasks = int(progress.get("total_tasks", 0))
             completed_tasks = int(progress.get("completed_tasks", 0))
@@ -277,9 +324,28 @@ class _EntityWorkItemManager(_EntitySearchManager):
             "total_tasks": total,
             "progress_pct": round((done / total * 100) if total > 0 else 0, 1),
             "actionable_tasks": actionable,
-            "critical_tasks": critical_tasks,
+            "critical_tasks": critical_tasks[:critical_limit],
             "epics": epics,
         }
+
+    def _summary_tasks(self, value: object) -> list[Entity]:
+        """A bucket's rows as entities, leaving out those that can't be decoded.
+
+        A stored task can hold a value its type refuses, such as a title over
+        the limit, and must not take the rest of the summary with it.
+        """
+        tasks: list[Entity] = []
+        for row in _summary_rows(value):
+            try:
+                tasks.append(_entity_from_row(dict(row)))
+            except ValueError as error:
+                log.warning(
+                    "project_summary_row_unreadable",
+                    group_id=self._group_id,
+                    entity_id=str(row.get("uuid") or ""),
+                    error_type=type(error).__name__,
+                )
+        return tasks
 
     async def count_by_status(
         self,
@@ -353,6 +419,7 @@ class _EntityWorkItemManager(_EntitySearchManager):
         exact_window: bool = False,
         exclude_private_memory: bool = False,
         private_memory_owner: str | None = None,
+        shared_audiences: Collection[Sequence[str]] | None = None,
     ) -> list[Entity]:
         """List one type newest-first, with ``offset`` counting visible rows.
 
@@ -364,7 +431,9 @@ class _EntityWorkItemManager(_EntitySearchManager):
         paging a large type reads O(limit) per page that way and runs the
         recheck on the rows it gets back. ``exclude_private_memory`` and
         ``private_memory_owner`` push the reader's private-scope rule into
-        the statement (see ``_private_memory_clauses``).
+        the statement (see ``_private_memory_clauses``), and
+        ``shared_audiences`` the scopes of teams, delegations and projects
+        (see ``_shared_memory_clauses``).
         """
         if limit <= 0:
             return []
@@ -435,6 +504,7 @@ class _EntityWorkItemManager(_EntitySearchManager):
                 params=query_params,
             )
         )
+        where_clauses.extend(_shared_memory_clauses(shared_audiences, query_params))
         select_fields = _entity_select_fields(include_content)
         statement = f"""
             SELECT {select_fields}

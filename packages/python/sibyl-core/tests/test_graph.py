@@ -2794,7 +2794,9 @@ async def test_native_project_summary_sorts_critical_tasks_by_priority() -> None
     entity_manager = EntityManager(cast(Any, _SummaryClient()), group_id="org-native-graph")
     entity_manager.list_epics_for_project = AsyncMock(return_value=[])  # type: ignore[method-assign]
 
-    summary = await entity_manager.get_project_summary("project_native")
+    summary = await entity_manager.get_project_summary(
+        "project_native", readable=AsyncMock(side_effect=lambda rows: rows)
+    )
 
     assert [task["id"] for task in summary["critical_tasks"]] == [
         "task-critical",
@@ -4661,7 +4663,9 @@ async def test_graph_writes_entities_and_relationships() -> None:
         )
         assert [epic.id for epic in planning_epics] == ["epic_native"]
 
-        summary = await entity_manager.get_project_summary("project_native", epic_limit=10)
+        summary = await entity_manager.get_project_summary(
+            "project_native", readable=AsyncMock(side_effect=lambda rows: rows), epic_limit=10
+        )
         summary_epics = {epic["id"]: epic for epic in summary["epics"]}
         assert summary_epics["epic_native"]["total_tasks"] == 3
         assert summary_epics["epic_native"]["progress_pct"] == 33.3

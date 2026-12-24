@@ -230,8 +230,10 @@ async def resolve_capture_links(
         log.warning("mcp_active_task_lookup_failed", project=project, error=str(exc))
         return links
 
+    # Rows this caller can't open shorten the answer, so one task is the only
+    # one in progress when nothing follows it.
     entities = getattr(response, "entities", [])
-    if len(entities) != 1:
+    if len(entities) != 1 or getattr(response, "has_more", False):
         return links
 
     task_id = getattr(entities[0], "id", None)

@@ -1269,6 +1269,7 @@ class TestReflectRoute:
             organization_id=str(org.id),
             principal_id=ctx.user_id,
             accessible_projects={"proj_1"},
+            allowed_memory_scope_keys=None,
         )
 
     @pytest.mark.asyncio
@@ -1425,6 +1426,7 @@ class TestReflectRoute:
 
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
         ctx = _ctx()
+        ctx.api_key_memory_scope_keys = frozenset({"project\x1fproj_1"})
         explore = AsyncMock(return_value=SimpleNamespace(entities=[SimpleNamespace(id="task_2")]))
 
         with (
@@ -1470,6 +1472,8 @@ class TestReflectRoute:
         assert reflect_memory.await_args.kwargs["memory_scope"] == "project"
         assert reflect_memory.await_args.kwargs["scope_key"] == "proj_1"
         explore.assert_awaited_once()
+        assert explore.await_args.kwargs["principal_id"] == "user-123"
+        assert explore.await_args.kwargs["allowed_memory_scope_keys"] == {"project\x1fproj_1"}
 
     @pytest.mark.asyncio
     async def test_reflect_can_request_review_queue_persistence(self) -> None:
