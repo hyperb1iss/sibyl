@@ -1,5 +1,6 @@
 """Canonical mutations ownership for entity routes."""
 
+import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -735,11 +736,14 @@ def _changed_keys(existing: Any, metadata: dict[str, Any]) -> dict[str, Any]:
     """The part of a row's new metadata that an edit has to write.
 
     A key sent back as it was read would undo a change made since, such as
-    a note's move with its task.
+    a note's move with its task. Compared as JSON, where 1 is not true.
     """
     stored = existing.metadata or {}
+    as_json = partial(json.dumps, sort_keys=True, default=str)
     return {
-        key: value for key, value in metadata.items() if key not in stored or stored[key] != value
+        key: value
+        for key, value in metadata.items()
+        if key not in stored or as_json(stored[key]) != as_json(value)
     }
 
 

@@ -820,8 +820,11 @@ class TaskWorkflowEngine:
             return False
         epic_id = epic.id
         current_status = str((epic.metadata or {}).get("status") or "planning")
+        # A task that left the epic's project, or never was in it, can't
+        # finish the epic, so it doesn't hold it open either.
         counts = await self._entity_manager.count_by_status(
             EntityType.TASK,
+            project_id=row_project(epic),
             epic_id=epic_id,
         )
         total = sum(counts.values())

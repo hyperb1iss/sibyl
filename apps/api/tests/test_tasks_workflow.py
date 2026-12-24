@@ -462,7 +462,7 @@ class _ProgressTrackingEntityManager:
             id=entity_id,
             entity_type=EntityType.EPIC,
             name="Epic",
-            metadata={"status": self.epic_status},
+            metadata={"status": self.epic_status, "project_id": "proj-001"},
         )
 
     async def count_by_status(self, entity_type, **kwargs) -> dict[str, int]:
@@ -574,7 +574,9 @@ async def test_maybe_complete_epic_counts_with_an_aggregate() -> None:
     )
 
     assert completed is True
-    assert entity_manager.count_calls == [(EntityType.TASK, {"epic_id": "epic-001"})]
+    assert entity_manager.count_calls == [
+        (EntityType.TASK, {"project_id": "proj-001", "epic_id": "epic-001"})
+    ]
     assert entity_manager.list_calls == []
     assert entity_manager.updates[0][0] == "epic-001"
     assert entity_manager.updates[0][1]["status"] == EpicStatus.COMPLETED

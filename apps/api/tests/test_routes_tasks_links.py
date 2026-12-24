@@ -239,6 +239,27 @@ async def test_work_on_a_task_changes_no_epic_of_another_project(
         assert (after.revision != before.revision) is changes, (named, after.metadata)
 
 
+async def test_a_task_that_moved_away_does_not_hold_its_old_epic_open(
+    world: SimpleNamespace,
+) -> None:
+    manager = (await get_task_graph_runtime(world.id)).entity_manager
+    await manager.update(world.epic, {"status": "in_progress"})
+    stays, moves = [
+        await _store(world, EntityType.TASK, world.shared, epic_id=world.epic, status="doing")
+        for _ in range(2)
+    ]
+    async with client_for(world, world.owen) as client:
+        moved = await client.patch(
+            f"/api/entities/{moves}", json={"metadata": {"project_id": world.other}}
+        )
+        assert moved.status_code == 200, moved.text
+        assert (await manager.get(world.epic)).metadata["status"] == "in_progress"
+        done = await client.post(f"/api/tasks/{stays}/complete", json={})
+
+    assert done.status_code == 200, done.text
+    assert (await manager.get(world.epic)).metadata["status"] == "completed"
+
+
 @pytest.mark.parametrize("home", ["shared", None], ids=["project-task", "task-without-project"])
 async def test_a_note_keyed_to_another_project_than_its_task_is_refused(
     world: SimpleNamespace, home: str | None

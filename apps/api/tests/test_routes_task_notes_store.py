@@ -182,6 +182,19 @@ async def test_editing_a_note_leaves_it_where_its_task_went_meanwhile(
     assert note.metadata["project_id"] == world.other
 
 
+async def test_an_edit_from_one_to_true_is_stored(world: SimpleNamespace) -> None:
+    """Python takes the two for equal, and an edit sends only what changed."""
+    task_id = await create_work_item(world, EntityType.TASK)
+    async with client_for(world, world.ada) as client:
+        for kept in (1, True, 0, False, {"on": 1}, {"on": True}):
+            edited = await client.patch(
+                f"/api/entities/{task_id}", json={"metadata": {"pinned": kept}}
+            )
+            assert edited.status_code == 200, edited.text
+            stored = (await world.graph.entity_manager.get(task_id)).metadata["pinned"]
+            assert repr(stored) == repr(kept)
+
+
 @pytest.mark.parametrize("entity_type", [EntityType.TASK, EntityType.EPIC])
 async def test_notes_go_with_the_task_they_are_on(
     world: SimpleNamespace, entity_type: EntityType
