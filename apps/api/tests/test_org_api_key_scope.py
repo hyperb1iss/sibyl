@@ -162,10 +162,10 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
         (crawler, "create_crawl_source_record"),
     ),
     ("PATCH", "/sources/{source_id}"): ({"name": "Docs"}, (crawler, "get_org_crawl_source")),
-    ("DELETE", "/sources/{source_id}"): (None, (crawler, "delete_crawl_source_record")),
+    ("DELETE", "/sources/{source_id}"): (None, (crawler, "get_org_crawl_source")),
     ("DELETE", "/sources/documents/{document_id}"): (
         None,
-        (crawler, "delete_crawled_document_record"),
+        (crawler, "get_crawled_document_for_org"),
     ),
     ("POST", "/sources/{source_id}/ingest"): ({}, (crawler, "get_org_crawl_source")),
     ("POST", "/sources/{source_id}/cancel"): (None, (crawler, "get_org_crawl_source")),
