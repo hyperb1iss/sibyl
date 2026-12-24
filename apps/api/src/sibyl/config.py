@@ -22,6 +22,7 @@ from sibyl_core.backends.surreal.url_schemes import (
     production_surreal_url_problem,
     unsupported_surreal_url_reason,
 )
+from sibyl_core.credentials import IssuedCredential, env_credential
 from sibyl_core.integration import is_clean_server_url
 
 _log = structlog.get_logger()
@@ -428,8 +429,10 @@ class Settings(BaseSettings):
         default=30, ge=1, le=365, description="Refresh token TTL (days, default 30 days)"
     )
 
-    github_client_id: SecretStr = Field(default=SecretStr(""), description="GitHub OAuth client id")
-    github_client_secret: SecretStr = Field(
+    github_client_id: IssuedCredential = Field(
+        default=SecretStr(""), description="GitHub OAuth client id"
+    )
+    github_client_secret: IssuedCredential = Field(
         default=SecretStr(""), description="GitHub OAuth client secret"
     )
 
@@ -534,20 +537,20 @@ class Settings(BaseSettings):
         # default factory has already applied FORWARDED_ALLOW_IPS when it is unset.
         return parse_forwarded_allow_ips(value) or list(LOOPBACK_FORWARDED_ALLOW_IPS)
 
-    metrics_scrape_token: SecretStr = Field(
+    metrics_scrape_token: IssuedCredential = Field(
         default=SecretStr(""),
         description="Bearer token required for the root /metrics scrape endpoint outside local dev",
     )
 
     # Email configuration
-    resend_api_key: SecretStr = Field(
+    resend_api_key: IssuedCredential = Field(
         default=SecretStr(""),
         description="Resend API key for transactional emails",
     )
     smtp_host: str = Field(default="", description="SMTP host for transactional emails")
     smtp_port: int = Field(default=587, ge=1, le=65535, description="SMTP port")
     smtp_username: str = Field(default="", description="SMTP authentication username")
-    smtp_password: SecretStr = Field(
+    smtp_password: IssuedCredential = Field(
         default=SecretStr(""),
         description="SMTP authentication password",
     )
@@ -599,7 +602,7 @@ class Settings(BaseSettings):
         default=SecretStr(""),
         description="SurrealDB password for remote runtimes",
     )
-    surreal_token: SecretStr = Field(
+    surreal_token: IssuedCredential = Field(
         default=SecretStr(""),
         description="SurrealDB bearer token for remote runtimes",
     )
@@ -675,18 +678,18 @@ class Settings(BaseSettings):
     )
 
     # Anthropic configuration (SIBYL_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY)
-    anthropic_api_key: SecretStr = Field(
+    anthropic_api_key: IssuedCredential = Field(
         default=SecretStr(""),
         description="Anthropic API key",
     )
 
     # OpenAI configuration (SIBYL_OPENAI_API_KEY or OPENAI_API_KEY)
-    openai_api_key: SecretStr = Field(
+    openai_api_key: IssuedCredential = Field(
         default=SecretStr(""), description="OpenAI API key for embeddings"
     )
 
     # Gemini configuration (SIBYL_GEMINI_API_KEY, GEMINI_API_KEY, or GOOGLE_API_KEY)
-    gemini_api_key: SecretStr = Field(
+    gemini_api_key: IssuedCredential = Field(
         default=SecretStr(""), description="Gemini API key for Google embeddings"
     )
 
@@ -698,30 +701,30 @@ class Settings(BaseSettings):
 
         # Anthropic: check ANTHROPIC_API_KEY if SIBYL_ANTHROPIC_API_KEY not set
         if not self.anthropic_api_key.get_secret_value():
-            fallback = os.environ.get("ANTHROPIC_API_KEY", "")
+            fallback = env_credential("ANTHROPIC_API_KEY")
             if fallback:
                 object.__setattr__(self, "anthropic_api_key", SecretStr(fallback))
 
         # OpenAI: check OPENAI_API_KEY if SIBYL_OPENAI_API_KEY not set
         if not self.openai_api_key.get_secret_value():
-            fallback = os.environ.get("OPENAI_API_KEY", "")
+            fallback = env_credential("OPENAI_API_KEY")
             if fallback:
                 object.__setattr__(self, "openai_api_key", SecretStr(fallback))
 
         # Gemini: check GEMINI_API_KEY then GOOGLE_API_KEY if SIBYL_GEMINI_API_KEY not set
         if not self.gemini_api_key.get_secret_value():
-            fallback = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+            fallback = env_credential("GEMINI_API_KEY", "GOOGLE_API_KEY")
             if fallback:
                 object.__setattr__(self, "gemini_api_key", SecretStr(fallback))
 
         # GitHub OAuth: fall back to non-prefixed env vars
         if not self.github_client_id.get_secret_value():
-            fallback = os.environ.get("GITHUB_CLIENT_ID", "")
+            fallback = env_credential("GITHUB_CLIENT_ID")
             if fallback:
                 object.__setattr__(self, "github_client_id", SecretStr(fallback))
 
         if not self.github_client_secret.get_secret_value():
-            fallback = os.environ.get("GITHUB_CLIENT_SECRET", "")
+            fallback = env_credential("GITHUB_CLIENT_SECRET")
             if fallback:
                 object.__setattr__(self, "github_client_secret", SecretStr(fallback))
 

@@ -28,6 +28,7 @@ from sibyl.services.settings import (
 from sibyl_core.ai.bedrock import COHERE_EMBED_V4_DIMENSIONS
 from sibyl_core.ai.llm.config import LLMProviderName
 from sibyl_core.ai.validation import KeyValidationResult, check_provider_key
+from sibyl_core.credentials import PastedCredential
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 log = structlog.get_logger()
@@ -104,9 +105,11 @@ class SettingsResponse(BaseModel):
 class UpdateSettingsRequest(BaseModel):
     """Request to update one or more settings."""
 
-    openai_api_key: str | None = Field(default=None, description="OpenAI API key")
-    anthropic_api_key: str | None = Field(default=None, description="Anthropic API key")
-    gemini_api_key: str | None = Field(default=None, description="Gemini API key")
+    openai_api_key: PastedCredential | None = Field(default=None, description="OpenAI API key")
+    anthropic_api_key: PastedCredential | None = Field(
+        default=None, description="Anthropic API key"
+    )
+    gemini_api_key: PastedCredential | None = Field(default=None, description="Gemini API key")
     embedding_provider: str | None = Field(
         default=None,
         pattern="^(openai|gemini|bedrock)$",

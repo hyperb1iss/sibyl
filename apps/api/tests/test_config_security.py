@@ -4,7 +4,22 @@ from pathlib import Path
 
 import pytest
 
+from sibyl.api.routes.settings import UpdateSettingsRequest
+from sibyl.api.routes.setup import ConfigUpdateRequest
 from sibyl.config import Settings
+
+_PROVIDER_KEY_VARIABLES = [
+    f"{prefix}{name}"
+    for prefix in ("SIBYL_", "")
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+    )
+]
 
 
 class TestDisableAuthSecurity:
@@ -477,3 +492,61 @@ def test_settings_errors_name_the_problem_but_never_a_secret(
         assert secret not in message, secret_field
         assert "input_value" not in message
         assert shown in message
+
+
+@pytest.mark.parametrize(
+    ("variable", "field"),
+    [
+        ("SIBYL_ANTHROPIC_API_KEY", "anthropic_api_key"),
+        ("ANTHROPIC_API_KEY", "anthropic_api_key"),
+        ("SIBYL_OPENAI_API_KEY", "openai_api_key"),
+        ("OPENAI_API_KEY", "openai_api_key"),
+        ("SIBYL_GEMINI_API_KEY", "gemini_api_key"),
+        ("GEMINI_API_KEY", "gemini_api_key"),
+        ("GOOGLE_API_KEY", "gemini_api_key"),
+        ("SIBYL_GITHUB_CLIENT_ID", "github_client_id"),
+        ("GITHUB_CLIENT_ID", "github_client_id"),
+        ("SIBYL_GITHUB_CLIENT_SECRET", "github_client_secret"),
+        ("GITHUB_CLIENT_SECRET", "github_client_secret"),
+        ("SIBYL_RESEND_API_KEY", "resend_api_key"),
+        ("SIBYL_SMTP_PASSWORD", "smtp_password"),
+        ("SIBYL_METRICS_SCRAPE_TOKEN", "metrics_scrape_token"),
+        ("SIBYL_SURREAL_TOKEN", "surreal_token"),
+    ],
+)
+def test_an_issued_credential_loses_the_newline_its_file_ended_with(
+    monkeypatch: pytest.MonkeyPatch, variable: str, field: str
+) -> None:
+    """In a header the newline is refused, by an error that quotes the credential."""
+    for name in (*_PROVIDER_KEY_VARIABLES, variable):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, " issued-credential\n")
+
+    loaded = getattr(Settings(_env_file=None), field)
+
+    assert loaded.get_secret_value() == "issued-credential"
+
+
+@pytest.mark.parametrize(
+    "field", ["jwt_secret", "password_pepper", "surreal_password", "redis_password"]
+)
+def test_a_secret_shared_with_what_it_already_protects_is_read_as_written(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Changing one of these signs everyone out, or locks the server out of its own data."""
+    written = "a-secret-that-is-long-enough-for-hs256\n"
+    monkeypatch.setenv(f"SIBYL_{field.upper()}", written)
+
+    assert getattr(Settings(_env_file=None), field).get_secret_value() == written
+
+
+@pytest.mark.parametrize(
+    "request_model", [ConfigUpdateRequest, UpdateSettingsRequest], ids=["setup", "settings"]
+)
+@pytest.mark.parametrize("field", ["openai_api_key", "anthropic_api_key", "gemini_api_key"])
+def test_a_pasted_key_loses_its_newline_before_it_is_tried_or_saved(
+    request_model: type[ConfigUpdateRequest | UpdateSettingsRequest], field: str
+) -> None:
+    body = request_model.model_validate({field: " pasted-key\n"})
+
+    assert getattr(body, field) == "pasted-key"
