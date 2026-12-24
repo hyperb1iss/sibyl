@@ -64,7 +64,7 @@ class _MemoryGraphClient(SurrealGraphClient):
         self.edge_rows = edge_rows
         self.listings = {
             _GRAPH_LISTINGS["entities"]: [
-                [key, f"digest-{key}", number, number] for number, key in enumerate(entity_rows)
+                [key, f"digest-{key}", number, number, 0] for number, key in enumerate(entity_rows)
             ],
             _GRAPH_LISTINGS["relationships"]: [
                 [key, f"digest-{key}", number] for number, key in enumerate(edge_rows)

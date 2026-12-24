@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -58,6 +59,8 @@ class GraphSnapshot:
     # Content fingerprint, bound once the rows are final; the derived caches
     # compare it on every request.
     fingerprint: str | None = field(default=None, compare=False, repr=False)
+    # How often each entity was recalled, for those that were.
+    recalled: Mapping[str, int] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass

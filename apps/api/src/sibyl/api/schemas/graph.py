@@ -40,6 +40,37 @@ class GraphData(BaseModel):
     edge_count: int
 
 
+class GraphMapName(BaseModel):
+    """A project or person that items of a map refer to by index."""
+
+    id: str
+    name: str
+
+
+class GraphMap(BaseModel):
+    """Every item a reader can see, one array per column.
+
+    ids, names, kind, project, person, born and recalled have one entry per
+    item, in the same order.
+    """
+
+    ids: list[str] = Field(..., description="Item IDs, most recently changed first")
+    names: list[str] = Field(..., description="Item names")
+    kinds: list[str] = Field(..., description="Entity types that occur in this map")
+    kind: list[int] = Field(..., description="Index into kinds")
+    projects: list[GraphMapName] = Field(..., description="Projects the reader can see")
+    project: list[int] = Field(..., description="Index into projects, -1 for none")
+    people: list[GraphMapName] = Field(..., description="Members who saved an item")
+    person: list[int] = Field(..., description="Index into people, -1 when unknown")
+    born: list[int] = Field(..., description="Creation time in epoch seconds")
+    recalled: list[int] = Field(
+        ..., description="Times recalled, as of the last time any item in the graph changed"
+    )
+    links: list[int] = Field(
+        ..., description="Pairs of item indexes, flattened, each linked pair of items once"
+    )
+
+
 class SubgraphRequest(BaseModel):
     """Request for subgraph around an entity."""
 

@@ -359,6 +359,13 @@ async def test_recall_counters_do_not_move_a_proof(runtime, content_store) -> No
     await graph.content_write(f"UPDATE raw_captures SET {counters};", now=datetime.now(UTC))
     assert await refresh_proven_graph(graph.client, held) is held
 
+    # The next change brings the counts along, for the rows a reader sees.
+    await graph.graph_write("DELETE entity WHERE uuid = 'task';")
+    moved = view(await refresh_proven_graph(graph.client, held))
+    assert moved.recalled == dict.fromkeys(moved.entity_by_id, 9)
+    outsider = view(await refresh_proven_graph(graph.client, held), principal_id="user_b")
+    assert outsider.recalled.keys() == outsider.entity_by_id.keys() < moved.recalled.keys()
+
 
 @pytest.mark.parametrize(
     "access", [None, SourceReadAuthority("user_a"), RuntimeError("auth store down")]

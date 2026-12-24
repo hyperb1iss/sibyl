@@ -205,7 +205,7 @@ def _associations(kind: SourceKind) -> str:
 _GRAPH_LISTINGS = {
     "entities": (
         f"SELECT VALUE [uuid, {_digest('entity')}, {_nanos('updated_at')},"
-        f" {_nanos('created_at')}] FROM entity WHERE group_id = $org"
+        f" {_nanos('created_at')}, retrieval_count ?? 0] FROM entity WHERE group_id = $org"
     ),
     "relationships": (
         f"SELECT VALUE [uuid, {_digest('relates_to')}, {_nanos('created_at')}]"
@@ -257,6 +257,9 @@ class GraphDigests:
     reviewed: frozenset[tuple[str, str]] = frozenset()
     # Every graph row and capture the publication ledger names.
     published: frozenset[str] = frozenset()
+    # How often each row was recalled when the digests were read. A recall
+    # alone does not move a graph, so these are as old as the last change.
+    recalled: Mapping[str, int] = field(default_factory=dict, compare=False)
 
 
 type _Capture = tuple[RawMemory, set[str]]
@@ -357,6 +360,11 @@ class ProvenGraph:
             relationships=relationships,
             entity_by_id=nodes,
             fingerprint=fingerprint.hexdigest(),
+            recalled={
+                identifier: count
+                for identifier in nodes
+                if (count := self.digests.recalled.get(identifier))
+            },
         )
 
 
@@ -480,8 +488,8 @@ def _indexed_digests(listings: Mapping[str, list[list[Any]]]) -> GraphDigests:
     def by_id(name: str) -> dict[str, str]:
         return {row[0]: row[1] for row in listings[name]}
 
-    def newest_first(name: str) -> dict[str, str]:
-        ordered = sorted(listings[name], key=lambda row: (*row[2:], row[0]), reverse=True)
+    def newest_first(name: str, dates: slice) -> dict[str, str]:
+        ordered = sorted(listings[name], key=lambda row: (*row[dates], row[0]), reverse=True)
         return {row[0]: row[1] for row in ordered}
 
     associations = listings["capture_associations"]
@@ -490,8 +498,8 @@ def _indexed_digests(listings: Mapping[str, list[list[Any]]]) -> GraphDigests:
         (entity, capture) for entity, capture in published
     ]
     return GraphDigests(
-        entities=newest_first("entities"),
-        relationships=newest_first("relationships"),
+        entities=newest_first("entities", slice(2, 4)),
+        relationships=newest_first("relationships", slice(2, 3)),
         entity_states=by_id("entity_states"),
         entity_associations=by_id("entity_associations"),
         captures=by_id("captures"),
@@ -500,6 +508,7 @@ def _indexed_digests(listings: Mapping[str, list[list[Any]]]) -> GraphDigests:
         validated=frozenset(row[0] for row in associations if row[3]),
         reviewed=frozenset((entity, capture) for entity, capture in reviewed if entity),
         published=frozenset(identifier for row in published for identifier in row if identifier),
+        recalled={row[0]: row[4] for row in listings["entities"] if row[4]},
     )
 
 
