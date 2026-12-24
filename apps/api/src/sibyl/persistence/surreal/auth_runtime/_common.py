@@ -882,10 +882,28 @@ class SurrealSessionRepository(_SurrealRepository):
             raise RuntimeError(error)
         return bool(_normalize_records(result))
 
+    async def _end_approved_sign_ins(self, user_id: UUID, *, now: datetime) -> None:
+        """End the device and MCP sign-ins this person approved and no tool has finished."""
+        for query in (
+            "UPDATE device_authorization_requests "
+            "SET status = 'denied', denied_at = $now, updated_at = $now "
+            "WHERE user_id = $user_id AND status = 'approved';",
+            "DELETE oauth_authorization_requests "
+            "WHERE user_id = $user_id AND status = 'code_issued';",
+        ):
+            error = _query_error(
+                await self._client.execute_query(query, user_id=str(user_id), now=now)
+            )
+            if error is not None:
+                raise RuntimeError(error)
+
     async def revoke_all_sessions(
         self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int:
+        """End a person's sessions, and the sign-ins that would still become one."""
         now = _utcnow()
+        # First, so a code redeemed meanwhile leaves a session for the next step to end.
+        await self._end_approved_sign_ins(user_id, now=now)
         params: SurrealRecord = {
             "user_id": str(user_id),
             "revoked_at": now,

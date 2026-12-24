@@ -242,7 +242,8 @@ cookies are replaced. An API key cannot switch, because it belongs to one organi
 ## Change or Reset a Password
 
 A change ends every session except the one that made it. A reset ends them all, so sign in again
-afterward. Neither one ends an API key: if someone else may have used the account, also
+afterward. Both also end a device or MCP sign-in that you approved and the tool has not finished.
+Neither one ends an API key: if someone else may have used the account, also
 [revoke its keys](./auth-api-keys.md#replace-or-revoke-a-key).
 
 When you are signed in and know the password:

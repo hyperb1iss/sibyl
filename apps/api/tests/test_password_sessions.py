@@ -1,4 +1,4 @@
-"""A new password ends the sessions the old one opened."""
+"""A new password ends the sessions and the sign-ins the old one opened."""
 
 from __future__ import annotations
 
@@ -7,17 +7,29 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from mcp.server.auth.provider import AuthorizationParams
+from mcp.shared.auth import OAuthClientInformationFull
+from pydantic import AnyUrl
 
 from sibyl.api.routes import auth as auth_routes, users as user_routes
 from sibyl.auth.dependencies import get_auth_context
 from sibyl.auth.jwt import create_access_token
+from sibyl.auth.mcp_oauth import SibylMcpOAuthProvider
 from sibyl.auth.passwords import hash_password
-from sibyl.persistence.surreal.auth_runtime import _common as auth_common
+from sibyl.auth.primitives import DeviceTokenError
+from sibyl.persistence.auth_runtime import request_user_deletion
+from sibyl.persistence.surreal.auth_runtime import _common as auth_common, users as auth_users
+from sibyl.persistence.surreal.auth_runtime.device_authorization import (
+    approve_device_authorization,
+    exchange_device_code,
+    start_device_authorization,
+)
 from sibyl.persistence.surreal.auth_runtime.password_reset import _hash_reset_token
 from sibyl.persistence.surreal.auth_runtime.sessions import list_user_sessions
 from sibyl_core.backends.surreal import SurrealAuthClient
@@ -156,29 +168,135 @@ async def test_a_refused_password_change_signs_nobody_out(auth: SurrealAuthClien
     assert await _signed_in_devices(USER) == {"here", "phone", "thief"}
 
 
-@pytest.mark.asyncio
-async def test_a_password_reset_ends_every_session(auth: SurrealAuthClient) -> None:
+async def _reset(client: httpx.AsyncClient) -> httpx.Response:
     token = secrets.token_urlsafe()
-    await auth.execute_query(
-        "CREATE password_reset_tokens CONTENT $record;",
-        record={
-            "uuid": str(uuid4()),
-            "user_id": str(USER),
-            "token_hash": _hash_reset_token(token),
-            "expires_at": utcnow() + timedelta(minutes=5),
-            "created_at": utcnow(),
-        },
+    async with auth_common.surreal_auth_client_scope() as auth:
+        await auth.execute_query(
+            "CREATE password_reset_tokens CONTENT $record;",
+            record={
+                "uuid": str(uuid4()),
+                "user_id": str(USER),
+                "token_hash": _hash_reset_token(token),
+                "expires_at": utcnow() + timedelta(minutes=5),
+                "created_at": utcnow(),
+            },
+        )
+    return await client.post(
+        "/users/password/reset/confirm",
+        json={"token": token, "new_password": "the new password"},
     )
 
+
+@pytest.mark.asyncio
+async def test_a_password_reset_ends_every_session(auth: SurrealAuthClient) -> None:
     async with _signed_in(auth) as client:
-        response = await client.post(
-            "/users/password/reset/confirm",
-            json={"token": token, "new_password": "the new password"},
-        )
+        response = await _reset(client)
 
     assert response.status_code == 204, response.text
     assert await _signed_in_devices(USER) == set()
     assert await _signed_in_devices(SOMEONE_ELSE) == {"other"}
+
+
+async def _sign_out_elsewhere(client: httpx.AsyncClient) -> httpx.Response:
+    return await client.delete("/users/me/sessions")
+
+
+async def _delete_account(client: httpx.AsyncClient) -> httpx.Response:
+    await request_user_deletion(user_id=USER, organization_id=None, request=None)
+    return httpx.Response(204)
+
+
+async def _approved_device(user: UUID) -> str:
+    """A device code its owner approved, before the device came back for its tokens."""
+    pending, device_code = await start_device_authorization(
+        client_name="a laptop",
+        scope="mcp",
+        expires_in=timedelta(minutes=10),
+        poll_interval_seconds=5,
+    )
+    assert await approve_device_authorization(
+        user_id=user, user_code=pending.user_code, request=None
+    )
+    return device_code
+
+
+MCP_CLIENT = OAuthClientInformationFull(
+    client_id="an-agent", redirect_uris=[AnyUrl("http://localhost:1455/callback")]
+)
+
+
+async def _approved_mcp_code(provider: SibylMcpOAuthProvider, user: UUID) -> str:
+    """An authorization code its owner approved, before the client exchanged it."""
+    login = await provider.authorize(
+        MCP_CLIENT,
+        AuthorizationParams(
+            state=None,
+            scopes=["mcp"],
+            code_challenge="challenge",
+            redirect_uri=AnyUrl("http://localhost:1455/callback"),
+            redirect_uri_provided_explicitly=True,
+        ),
+    )
+    sent_back = await provider._issue_code(
+        httpx.URL(login).params["req"],
+        user_id=user,
+        organization_id=uuid4(),
+        require_authenticated=False,
+    )
+    return httpx.URL(sent_back.headers["location"]).params["code"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "end", [_change, _update_account, _reset, _sign_out_elsewhere, _delete_account]
+)
+async def test_a_sign_in_approved_earlier_ends_with_the_sessions(
+    auth: SurrealAuthClient,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+) -> None:
+    """Whoever was let in a minute before the new password must not get in a minute after."""
+    monkeypatch.setattr(
+        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(auth_users, "log_memory_audit_event", AsyncMock())
+    provider = SibylMcpOAuthProvider()
+    device_code = await _approved_device(USER)
+    mcp_code = await _approved_mcp_code(provider, USER)
+    other_device_code = await _approved_device(SOMEONE_ELSE)
+    other_mcp_code = await _approved_mcp_code(provider, SOMEONE_ELSE)
+
+    async with _signed_in(auth) as client:
+        response = await end(client)
+    assert response.is_success, response.text
+
+    with pytest.raises(DeviceTokenError) as refused:
+        await exchange_device_code(device_code=device_code)
+    assert refused.value.error == "access_denied"
+    assert await provider.load_authorization_code(MCP_CLIENT, mcp_code) is None
+    assert await exchange_device_code(device_code=other_device_code)
+    assert await provider.load_authorization_code(MCP_CLIENT, other_mcp_code)
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_client_is_signed_out_with_the_other_sessions(
+    auth: SurrealAuthClient,
+) -> None:
+    provider = SibylMcpOAuthProvider()
+    code = await provider.load_authorization_code(
+        MCP_CLIENT, await _approved_mcp_code(provider, USER)
+    )
+    assert code is not None
+    tokens = await provider.exchange_authorization_code(MCP_CLIENT, code)
+    assert tokens.refresh_token is not None
+    assert await provider.load_access_token(tokens.access_token)
+    assert await provider.load_refresh_token(MCP_CLIENT, tokens.refresh_token)
+
+    async with _signed_in(auth) as client:
+        assert (await _change(client)).is_success
+
+    assert await provider.load_access_token(tokens.access_token) is None
+    assert await provider.load_refresh_token(MCP_CLIENT, tokens.refresh_token) is None
 
 
 @pytest.mark.asyncio

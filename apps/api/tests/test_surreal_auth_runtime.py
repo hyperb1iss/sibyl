@@ -863,6 +863,8 @@ async def test_request_user_deletion_schedules_private_memory_purge(
             [user_record],
             [{**user_record, "deleted_at": now}],
             [{"uuid": str(uuid4())}],
+            [],  # approved device codes
+            [],  # approved MCP codes
             [{"uuid": str(session.id)}, {"uuid": str(uuid4())}],
             [],
             [],
@@ -1568,8 +1570,7 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     count = await repo.revoke_all_sessions(user_id, exclude_session_id=kept)
 
     assert count == 2
-    assert len(client.calls) == 1
-    query, params = client.calls[0]
+    query, params = client.calls[-1]
     assert query.startswith("UPDATE user_sessions SET revoked_at = $revoked_at")
     assert "SELECT * FROM user_sessions" not in query
     assert "UPSERT user_sessions" not in query
@@ -1591,7 +1592,7 @@ async def test_update_auth_user_changes_password_without_repository_reload(
         "password_hash": password_state.hash_hex,
         "password_iterations": password_state.iterations,
     }
-    client = _SequenceAuthClient([[user_record], []])
+    client = _SequenceAuthClient([[user_record], [], [], []])
     written_record: dict[str, object] = {}
 
     async def replace_record(_self, table, *, uuid, record):
@@ -1628,9 +1629,9 @@ async def test_update_auth_user_changes_password_without_repository_reload(
     )
 
     assert updated.id == user_id
-    assert len(client.calls) == 2
     query, params = client.calls[0]
     assert "FROM users" in query
+    assert not any("FROM users" in later for later, _params in client.calls[1:])
     assert params == {"user_id": str(user_id)}
     assert written_record["password_hash"] != password_state.hash_hex
     assert written_record["password_salt"] != password_state.salt_hex
@@ -1933,6 +1934,8 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         [
             {"token": token_record, "user": user_record},
             {**user_record, "password_hash": "new-hash"},
+            [],  # approved device codes
+            [],  # approved MCP codes
             [],
             {**token_record, "used_at": now},
         ]
@@ -1953,7 +1956,7 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
 
     await surreal_auth_runtime.confirm_password_reset("reset-token", "new-password")
 
-    assert len(client.calls) == 4
+    assert client.responses == []
     read_query, read_params = client.calls[0]
     assert "RETURN" in read_query
     assert "FROM password_reset_tokens" in read_query
@@ -1968,8 +1971,8 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         hash_hex=str(reset_user["password_hash"]),
         iterations=int(reset_user["password_iterations"]),
     )
-    assert "UPDATE user_sessions SET revoked_at" in client.calls[2][0]
-    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[3][0]
+    assert "UPDATE user_sessions SET revoked_at" in client.calls[-2][0]
+    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[-1][0]
     login_history.assert_awaited_once()
 
 

@@ -18,8 +18,6 @@ from sibyl.auth.passwords import (
     verify_password,
     verify_password_timing_floor,
 )
-from sibyl.auth.session_cache import access_session_cache
-from sibyl.cache_invalidation import announce_sessions_invalidated
 from sibyl.persistence.auth_common import UserNotFoundError
 from sibyl.persistence.content_runtime import soft_delete_private_raw_captures_for_user
 from sibyl.persistence.surreal.auth import (
@@ -291,19 +289,9 @@ async def request_user_deletion(
             user_id=str(user_id),
             now=now,
         )
-        session_rows = await repo.select_many(
-            """
-                UPDATE user_sessions
-                SET revoked_at = $now,
-                    updated_at = $now
-                WHERE user_id = $user_id
-                    AND revoked_at = NONE;
-            """,
-            user_id=str(user_id),
-            now=now,
+        sessions_revoked = await SurrealSessionRepository.from_client(client).revoke_all_sessions(
+            user_id
         )
-        access_session_cache.invalidate_user(user_id)
-        await announce_sessions_invalidated(user_ids=[user_id])
         await _log_audit_event(
             client,
             action="auth.user.delete_requested",
@@ -314,7 +302,7 @@ async def request_user_deletion(
                 "purge_after": purge_after.isoformat(),
                 "private_memories_scheduled": private_memories_scheduled,
                 "api_keys_revoked": len(api_key_rows),
-                "sessions_revoked": len(session_rows),
+                "sessions_revoked": sessions_revoked,
             },
         )
 
@@ -337,7 +325,7 @@ async def request_user_deletion(
         purge_after=purge_after,
         private_memories_scheduled=private_memories_scheduled,
         api_keys_revoked=len(api_key_rows),
-        sessions_revoked=len(session_rows),
+        sessions_revoked=sessions_revoked,
     )
 
 
@@ -354,8 +342,9 @@ async def update_auth_user(
     """Write the given account fields.
 
     The email is not one of them: password resets go to it, so a borrowed
-    session that could change it could keep the account. A new password ends every session but the one ``request`` came from:
-    whoever else knew the old one stays signed in otherwise.
+    session that could change it could keep the account. A new password ends
+    every session but the one ``request`` came from: whoever else knew the old
+    one stays signed in otherwise.
     """
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
