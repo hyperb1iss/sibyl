@@ -42,6 +42,20 @@ tasks:
     inputs:
     - '@group(sources)'
     - '@group(tests)'
+  # Every test file that can run against a live SurrealDB, chosen the same way
+  # as api:test-live.
+  test-live:
+    script: >-
+      SIBYL_LIVE_SURREAL_TESTS=1
+      uv run pytest $(grep -rlE 'SIBYL_LIVE_SURREAL_TESTS|SIBYL_ARCHIVE_TEST_SURREAL_URL|live_namespace'
+      tests --include='test_*.py' | sort) -v
+    inputs:
+    - '@group(sources)'
+    - '@group(tests)'
+    options:
+      cache: false
+      runInCI: true
+      outputStyle: stream
   memory-trust-policy-test:
     command:
       uv run pytest tests/test_memory_policy.py tests/test_memory.py

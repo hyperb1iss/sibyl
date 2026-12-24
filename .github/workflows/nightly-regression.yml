@@ -219,6 +219,9 @@ jobs:
       SIBYL_SURREAL_URL: ws://localhost:8000/rpc
       SIBYL_SURREAL_USERNAME: sibyl_ci
       SIBYL_SURREAL_PASSWORD: sibyl_ci_password
+      SIBYL_ARCHIVE_TEST_SURREAL_URL: ws://localhost:8000/rpc
+      SIBYL_ARCHIVE_TEST_SURREAL_USERNAME: sibyl_ci
+      SIBYL_ARCHIVE_TEST_SURREAL_PASSWORD: sibyl_ci_password
       SIBYL_OPENAI_API_KEY: sk-test-key
       SIBYL_ANTHROPIC_API_KEY: sk-ant-test-key
       SIBYL_MOCK_LLM: true
@@ -278,7 +281,7 @@ jobs:
         env:
           SIBYL_LIVE_REDIS_HOST: 127.0.0.1
           SIBYL_LIVE_REDIS_PORT: "6381"
-        run: moon run api:test-live
+        run: moon run api:test-live core:test-live
 
       - name: Record live graph receipt
         if: always()

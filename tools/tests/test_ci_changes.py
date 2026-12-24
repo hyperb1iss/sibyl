@@ -232,7 +232,9 @@ def test_ci_runs_darwin_authority_on_the_supported_host() -> None:
     job = workflow["jobs"]["darwin-eval-authority"]
 
     assert job["runs-on"] == "macos-26"
-    assert any(step.get("run") == "moon run bench-gate-test --force" for step in job["steps"])
+    assert any(
+        step.get("run") == "moon run bench-gate-test --force" for step in job.get("steps", [])
+    )
     cache_inputs = [
         step.get("with", {}) for step in job["steps"] if "actions/cache@" in step.get("uses", "")
     ]
@@ -312,10 +314,54 @@ def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:
 def test_live_parts_together_run_every_live_test() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["live-ingestion"]
-    selected = {entry["part"]: entry["select"] for entry in job["strategy"]["matrix"]["include"]}
-    assert selected == {"scale": selected["scale"], "runtime": f"not {selected['scale']}"}
+    parts = {
+        entry["part"]: (entry["task"], entry["select"])
+        for entry in job["strategy"]["matrix"]["include"]
+    }
+    split = parts["scale"][1]
+    assert parts == {
+        "scale": ("api:test-live", split),
+        "runtime": ("api:test-live", f"not {split}"),
+        "core": ("core:test-live", ""),
+    }
+    run = next(step for step in job["steps"] if step.get("name") == "Run live ingestion primitives")
+    assert run["run"] == "moon run ${{ matrix.task }}"
     live_tests = (REPO_ROOT / "apps/api/tests/test_surreal_live_runtime.py").read_text()
-    assert f"def test_live_{selected['scale']}" in live_tests
+    assert f"def test_live_{split}" in live_tests
+
+
+@pytest.mark.parametrize("project", ["apps/api", "packages/python/sibyl-core"])
+def test_live_task_picks_up_every_file_that_can_run_live(project: str) -> None:
+    script = yaml.safe_load((REPO_ROOT / project / "moon.yml").read_text())["tasks"]["test-live"][
+        "script"
+    ]
+    pattern = re.search(r"grep -rlE '([^']+)'", script)
+    assert pattern is not None
+    tests = REPO_ROOT / project / "tests"
+    selected = {
+        path for path in tests.rglob("test_*.py") if re.search(pattern[1], path.read_text())
+    }
+    live = re.compile(r"os\.(environ|getenv)[^\n]*SIBYL_(LIVE|ARCHIVE_TEST)_SURREAL_")
+    readers = {path for path in tests.rglob("*.py") if live.search(path.read_text())}
+    assert readers
+    assert readers <= selected
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "nightly-regression.yml"])
+def test_live_jobs_give_archive_tests_a_server(workflow: str) -> None:
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow).read_text())["jobs"]
+    live = [
+        job
+        for job in jobs.values()
+        if any("test-live" in str(step.get("run")) for step in job.get("steps", []))
+    ]
+    assert live
+    for job in live:
+        for suffix in ("URL", "USERNAME", "PASSWORD"):
+            assert (
+                job["env"][f"SIBYL_ARCHIVE_TEST_SURREAL_{suffix}"]
+                == job["env"][f"SIBYL_SURREAL_{suffix}"]
+            )
 
 
 def test_core_diagnostics_preserve_test_policy_and_other_suites() -> None:

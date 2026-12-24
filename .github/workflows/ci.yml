@@ -708,9 +708,14 @@ jobs:
         # split it again rather than raising timeout-minutes.
         include:
           - part: scale
+            task: api:test-live
             select: raw_repair_writes_stay_flat
           - part: runtime
+            task: api:test-live
             select: not raw_repair_writes_stay_flat
+          - part: core
+            task: core:test-live
+            select: ""
     env:
       SIBYL_ENVIRONMENT: production
       SIBYL_JWT_SECRET: not-a-real-secret-not-a-real-secret
@@ -720,6 +725,9 @@ jobs:
       SIBYL_SURREAL_URL: ws://localhost:8000/rpc
       SIBYL_SURREAL_USERNAME: sibyl_ci
       SIBYL_SURREAL_PASSWORD: sibyl_ci_password
+      SIBYL_ARCHIVE_TEST_SURREAL_URL: ws://localhost:8000/rpc
+      SIBYL_ARCHIVE_TEST_SURREAL_USERNAME: sibyl_ci
+      SIBYL_ARCHIVE_TEST_SURREAL_PASSWORD: sibyl_ci_password
       SIBYL_OPENAI_API_KEY: sk-test-key
       SIBYL_ANTHROPIC_API_KEY: sk-ant-test-key
       SIBYL_MOCK_LLM: true
@@ -777,7 +785,7 @@ jobs:
           PYTEST_ADDOPTS: -k "${{ matrix.select }}"
           SIBYL_LIVE_REDIS_HOST: 127.0.0.1
           SIBYL_LIVE_REDIS_PORT: "6381"
-        run: moon run api:test-live
+        run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
         if: matrix.part == 'runtime'
