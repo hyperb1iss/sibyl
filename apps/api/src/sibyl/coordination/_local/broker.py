@@ -276,7 +276,7 @@ class LocalQueueBroker:
         *,
         organization_id: str | None = None,
         max_pages: int = 100,
-        max_depth: int = 3,
+        max_depth: int | None = None,
         generate_embeddings: bool = True,
         force: bool = False,
     ) -> str:

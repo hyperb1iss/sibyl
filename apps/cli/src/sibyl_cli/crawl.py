@@ -135,7 +135,10 @@ def ingest(
     max_pages: Annotated[
         int, typer.Option("--max-pages", "-p", help="Maximum pages to crawl")
     ] = 50,
-    max_depth: Annotated[int, typer.Option("--depth", "-d", help="Maximum link depth")] = 3,
+    max_depth: Annotated[
+        int | None,
+        typer.Option("--depth", "-d", help="Maximum link depth. Default: the one of the source"),
+    ] = None,
     no_embed: Annotated[bool, typer.Option("--no-embed", help="Skip embedding generation")] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:

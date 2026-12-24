@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from pydantic import SecretStr
 from starlette.requests import Request
 
 from sibyl.ai.llm import routes
 from sibyl.api.errors import http_exception_payload
+from sibyl.services.settings import SettingsService
 from sibyl_core.ai.llm.config import ConfigField, LLMSurface, ResolvedLLMConfig
 from sibyl_core.ai.validation import SurfaceTestResult
 
@@ -98,6 +100,36 @@ async def test_update_llm_surface_writes_db_settings(
     service.set_llm_setting.assert_any_await("crawler", "model", "claude-sonnet-4-6")
     service.set_llm_setting.assert_any_await("crawler", "temperature", 0.2)
     assert response.warning is None
+
+
+@pytest.mark.asyncio
+async def test_a_null_removes_the_saved_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings page sends null for a field that was emptied."""
+    removed = AsyncMock(return_value=True)
+    saved = AsyncMock()
+    service = SettingsService(session_factory=AsyncMock())
+    monkeypatch.setattr(service, "delete", removed)
+    monkeypatch.setattr(service, "set", saved)
+    monkeypatch.setattr(routes, "require_settings_owner", AsyncMock())
+    monkeypatch.setattr(routes, "get_config_source", lambda: FakeConfigSource(_resolved()))
+    monkeypatch.setattr(routes, "get_settings_service", lambda: service)
+    monkeypatch.setattr(routes, "invalidate_llm_runtime", AsyncMock())
+    app = FastAPI()
+    app.include_router(routes.router)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://settings.test"
+    ) as client:
+        answer = await client.put(
+            "/settings/ai/llm/crawler", json={"max_tokens": None, "temperature": None}
+        )
+
+    assert answer.status_code == 200, answer.text
+    assert {call.args[0] for call in removed.await_args_list} == {
+        "llm.crawler.max_tokens",
+        "llm.crawler.temperature",
+    }
+    saved.assert_not_awaited()
 
 
 @pytest.mark.asyncio

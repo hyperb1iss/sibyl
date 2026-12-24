@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.embeddings.provenance import same_vector_identity
 from sibyl_core.embeddings.providers import entity_embedding_text
@@ -404,62 +405,49 @@ class EntityManager(_EntityWorkItemManager):
         return await self.create_direct(entity)
 
     async def delete(self, entity_id: str) -> bool:
+        return entity_id in await self.delete_many([entity_id])
+
+    async def delete_many(self, entity_ids: Sequence[str]) -> set[str]:
+        """Delete several entities and their links in one transaction.
+
+        Returns the ids that existed. The links and rows are looked up by index
+        first, in clumps the planner serves (see `in_clumps`), and deleted by
+        record id. A filter that joins the group to `source_id = x OR target_id
+        = x` reads every edge of the organization for each id instead.
+
+        The database drops the links of a deleted record itself, `mentions`
+        among them. Only the embedded engine needs the lookup of `relates_to`:
+        it stops at a link that already went in the same transaction, and
+        leaves the record's other ones.
+        """
+        wanted = [entity_id for entity_id in dict.fromkeys(entity_ids) if entity_id]
+        if not wanted:
+            return set()
+        clumps: dict[str, list] = {}
+
+        def ids_from(table: str, column: str) -> str:
+            lookup, params = clumped(
+                f"SELECT VALUE id FROM {table} WHERE {column} IN $ids", "ids", wanted
+            )
+            clumps.update(params)
+            return lookup
+
         rows = await _execute_graph_transaction(
             self._client,
-            """
+            f"""
             BEGIN TRANSACTION;
-            DELETE FROM relates_to
-            WHERE group_id = $group_id
-              AND (source_id = $uuid OR target_id = $uuid)
-            RETURN BEFORE;
-            DELETE FROM mentions
-            WHERE group_id = $group_id
-              AND (source_id = $uuid OR target_id = $uuid)
-            RETURN BEFORE;
-            DELETE FROM entity
-            WHERE group_id = $group_id AND uuid = $uuid
-            RETURN BEFORE;
+            LET $edges = array::union(
+                {ids_from("relates_to", "source_id")},
+                {ids_from("relates_to", "target_id")});
+            LET $entities = {ids_from("entity", "uuid")};
+            DELETE $edges WHERE group_id = $group_id;
+            DELETE $entities WHERE group_id = $group_id RETURN BEFORE;
             COMMIT TRANSACTION;
             """,
             group_id=self._group_id,
-            uuid=entity_id,
+            **clumps,
         )
-        return any(row.get("uuid") == entity_id for row in rows)
-
-    async def delete_many(self, entity_ids: Sequence[str]) -> set[str]:
-        """Delete several entities and their edges in one transaction.
-
-        Returns the ids that existed. Each id gets the same statements a single
-        delete runs, compared with `=` so every one is served by an index:
-        `uuid IN $list` and `source_id IN $list` are not index-served on 3.x and
-        scan the whole table, which would make every delete grow with the graph.
-        One round trip still covers the whole set.
-        """
-        wanted = list(dict.fromkeys(entity_ids))
-        if not wanted:
-            return set()
-        statements: list[str] = []
-        params: dict[str, object] = {"group_id": self._group_id}
-        for index, entity_id in enumerate(wanted):
-            name = f"uuid_{index}"
-            params[name] = entity_id
-            statements.append(
-                f"""
-            DELETE FROM relates_to
-            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name})
-            RETURN BEFORE;
-            DELETE FROM mentions
-            WHERE group_id = $group_id AND (source_id = ${name} OR target_id = ${name})
-            RETURN BEFORE;
-            DELETE FROM entity WHERE group_id = $group_id AND uuid = ${name} RETURN BEFORE;"""
-            )
-        rows = await _execute_graph_transaction(
-            self._client,
-            "BEGIN TRANSACTION;" + "".join(statements) + "\nCOMMIT TRANSACTION;",
-            **params,
-        )
-        requested = set(wanted)
-        return {str(row["uuid"]) for row in rows if row.get("uuid") in requested}
+        return {str(row["uuid"]) for row in rows}
 
     async def update(
         self,

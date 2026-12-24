@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import pytest
@@ -73,10 +73,15 @@ async def test_process_document_uses_runtime_persistence_helpers() -> None:
             "sibyl.crawler.pipeline.save_document_chunks",
             AsyncMock(side_effect=passthrough_chunks),
         ) as save_chunks,
+        patch(
+            "sibyl.crawler.pipeline.get_crawled_document_for_org",
+            AsyncMock(return_value=document),
+        ),
     ):
         await pipeline._process_document(document, stats)
 
-    get_source_by_id.assert_awaited_once_with(None, source_id=source.id)
+    # Before the document is saved, and again after its last write.
+    assert get_source_by_id.await_args_list == [call(None, source_id=source.id)] * 2
     get_document.assert_awaited_once_with(
         None,
         url=document.url,

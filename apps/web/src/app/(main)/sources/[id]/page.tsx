@@ -119,7 +119,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
           ) : (
             <button
               type="button"
-              onClick={() => actions.read(id, source.name, source.crawl_depth)}
+              onClick={() => actions.read(id, source.name)}
               className={BLOCK_ACTION}
             >
               {readAction(source.document_count, folder, state)}

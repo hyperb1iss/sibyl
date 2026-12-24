@@ -1488,16 +1488,19 @@ async def save_crawl_source_record(
     _session: object,
     *,
     source: CrawlSource,
-) -> CrawlSource:
+) -> CrawlSource | None:
+    """Save a source that exists. One deleted since it was read stays deleted: None."""
     source.updated_at = _utcnow()
     async with surreal_content_client() as client:
-        record = await _replace_record(
+        record = await _select_one(
             client,
-            "crawl_sources",
-            uuid=source.id,
+            "UPDATE crawl_sources CONTENT $record "
+            "WHERE uuid = $uuid AND organization_id = $organization_id RETURN AFTER;",
+            uuid=str(source.id),
+            organization_id=str(source.organization_id),
             record=_source_record(source),
         )
-    return _source_from_record(record)
+    return _source_from_record(record) if record is not None else None
 
 
 _RESET_STUCK_CRAWL_SOURCE = """
@@ -1711,6 +1714,16 @@ async def list_source_documents(
         )
     documents = [_document_from_record(row) for row in rows]
     return sorted(documents, key=lambda doc: _sort_key(doc.crawled_at), reverse=True)
+
+
+async def list_source_document_ids(_session: object, *, source_id: UUID) -> list[UUID]:
+    async with surreal_content_client() as client:
+        rows = await _select_many(
+            client,
+            "SELECT uuid FROM crawled_documents WHERE source_id = $source_id;",
+            source_id=str(source_id),
+        )
+    return [UUID(str(row["uuid"])) for row in rows]
 
 
 async def get_link_graph_status_payload(
@@ -2695,17 +2708,6 @@ async def delete_crawled_document_record(
             return None
 
         document = _document_from_record(record)
-        source_record = await _select_one(
-            client,
-            "SELECT * FROM crawl_sources "
-            "WHERE uuid = $source_id AND organization_id = $organization_id LIMIT 1;",
-            source_id=str(document.source_id),
-            organization_id=str(organization_id),
-        )
-        if source_record is None:
-            return None
-
-        source = _source_from_record(source_record)
         chunk_rows = await _select_many(
             client,
             "SELECT * FROM document_chunks "
@@ -2728,14 +2730,17 @@ async def delete_crawled_document_record(
             organization_id=str(organization_id),
         )
 
-        source.document_count = max(0, source.document_count - 1)
-        source.chunk_count = max(0, source.chunk_count - chunks_deleted)
-        source.updated_at = _utcnow()
-        await _replace_record(
+        await _select_many(
             client,
-            "crawl_sources",
-            uuid=source.id,
-            record=_source_record(source),
+            "UPDATE crawl_sources SET "
+            "document_count = math::max([0, document_count - 1]), "
+            "chunk_count = math::max([0, chunk_count - $chunks_deleted]), "
+            "updated_at = $now "
+            "WHERE uuid = $source_id AND organization_id = $organization_id;",
+            source_id=str(document.source_id),
+            organization_id=str(organization_id),
+            chunks_deleted=chunks_deleted,
+            now=_utcnow(),
         )
 
     invalidate_document_chunk_counts(str(organization_id))
@@ -2747,7 +2752,8 @@ async def delete_crawl_source_record(
     *,
     source_id: UUID,
     organization_id: UUID,
-) -> CrawlSource | None:
+) -> tuple[CrawlSource, list[UUID]] | None:
+    """Delete a source with its documents and chunks, and say which documents went."""
     async with surreal_content_client() as client:
         source_record = await _select_one(
             client,
@@ -2760,23 +2766,32 @@ async def delete_crawl_source_record(
             return None
 
         source = _source_from_record(source_record)
-        await _execute_raw_transaction(
-            client,
-            "BEGIN TRANSACTION;\n"
-            "DELETE FROM document_chunks "
-            "WHERE source_id = $source_id AND organization_id = $organization_id;\n"
-            "DELETE FROM crawled_documents "
-            "WHERE source_id = $source_id AND organization_id = $organization_id;\n"
-            "DELETE FROM crawl_sources "
-            "WHERE uuid = $source_uuid AND organization_id = $organization_id;\n"
-            "COMMIT TRANSACTION;",
-            source_id=str(source_id),
-            source_uuid=str(source.id),
-            organization_id=str(organization_id),
-        )
+        document_ids: list[UUID] = []
+        # Twice: a transaction doesn't see what a running crawl saves while it
+        # runs, and the crawl still sees the source then, so it keeps its rows.
+        for _ in range(2):
+            rows = await _select_many_raw(
+                client,
+                # One block, which the client repeats when its commit loses a race.
+                "RETURN {\n"
+                "LET $documents = (SELECT uuid FROM crawled_documents "
+                "WHERE source_id = $source_id AND organization_id = $organization_id);\n"
+                "DELETE FROM document_chunks "
+                "WHERE source_id = $source_id AND organization_id = $organization_id;\n"
+                "DELETE FROM crawled_documents "
+                "WHERE source_id = $source_id AND organization_id = $organization_id;\n"
+                "DELETE FROM crawl_sources "
+                "WHERE uuid = $source_uuid AND organization_id = $organization_id;\n"
+                "RETURN $documents;\n"
+                "};",
+                source_id=str(source_id),
+                source_uuid=str(source.id),
+                organization_id=str(organization_id),
+            )
+            document_ids += [UUID(str(row["uuid"])) for row in rows]
 
     invalidate_document_chunk_counts(str(organization_id))
-    return source
+    return source, document_ids
 
 
 async def _load_search_scope(

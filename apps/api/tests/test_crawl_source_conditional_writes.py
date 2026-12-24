@@ -5,6 +5,8 @@ then write. A crawl on another process can start or end in that window, so
 the reset matches only a source still in progress under the job id that was
 read, and a sync of a settled source writes its counts and nothing else.
 
+A source can also be deleted in that window. No write brings it back.
+
 The embedded engine runs every case; with SIBYL_LIVE_SURREAL_TESTS=1 and a
 server SIBYL_SURREAL_URL the same cases run against a server.
 """
@@ -19,11 +21,15 @@ from uuid import uuid4
 
 import pytest
 
-from sibyl.persistence.content_common import CrawlSourceRecord
+from sibyl.persistence.content_common import (
+    CrawledDocumentRecord,
+    CrawlSourceRecord,
+    DocumentChunkRecord,
+)
 from sibyl.persistence.surreal import content as surreal_content
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
-from sibyl_core.models import CrawlStatus
+from sibyl_core.models import CrawlStatus, SourceType
 
 CREDENTIALS = {
     "username": os.environ.get("SIBYL_SURREAL_USERNAME", "root"),
@@ -66,12 +72,22 @@ async def content_store(
 
 
 async def _source(**fields: object) -> CrawlSourceRecord:
-    source = CrawlSourceRecord(
-        organization_id=uuid4(), name="Docs", url=f"https://{uuid4().hex}.example.com"
+    source = await surreal_content.create_crawl_source_record(
+        None,
+        name="Docs",
+        url=f"https://{uuid4().hex}.example.com",
+        organization_id=uuid4(),
+        source_type=SourceType.WEBSITE,
+        description=None,
+        crawl_depth=2,
+        include_patterns=[],
+        exclude_patterns=[],
     )
     for name, value in fields.items():
         setattr(source, name, value)
-    return await surreal_content.save_crawl_source_record(None, source=source)
+    saved = await surreal_content.save_crawl_source_record(None, source=source)
+    assert saved is not None
+    return saved
 
 
 async def _stored(source_id) -> CrawlSourceRecord:
@@ -167,6 +183,70 @@ async def test_a_count_update_leaves_status_and_job_alone(
     assert (stored.document_count, stored.chunk_count) == (7, 21)
     assert stored.crawl_status == CrawlStatus.IN_PROGRESS
     assert stored.current_job_id == "crawl:live"
+
+
+async def test_a_save_after_the_delete_does_not_bring_the_source_back(
+    content_store: SurrealContentClient,
+) -> None:
+    """Whoever saves a source read it first, and it can be deleted in between."""
+    read = await _source(crawl_status=CrawlStatus.IN_PROGRESS)
+    assert await surreal_content.delete_crawl_source_record(
+        None, source_id=read.id, organization_id=read.organization_id
+    )
+
+    assert await surreal_content.save_crawl_source_record(None, source=read) is None
+    assert (
+        await surreal_content.update_crawl_source_counts(
+            None, source_id=read.id, document_count=7, chunk_count=21
+        )
+        is None
+    )
+
+    assert await surreal_content.get_crawl_source_by_id(None, source_id=read.id) is None
+
+
+@pytest.mark.parametrize("source_goes", [False, True], ids=["source stays", "source goes"])
+async def test_a_document_delete_changes_the_counts_of_a_source_that_exists(
+    content_store: SurrealContentClient, monkeypatch: pytest.MonkeyPatch, source_goes: bool
+) -> None:
+    source = await _source(document_count=3, chunk_count=1)
+    document = await surreal_content.save_crawled_document_record(
+        None,
+        document=CrawledDocumentRecord(
+            source_id=source.id, organization_id=source.organization_id, url=f"{source.url}/a"
+        ),
+    )
+    await surreal_content.save_document_chunks(
+        None,
+        chunks=[
+            DocumentChunkRecord(document_id=document.id, chunk_index=index, content="Step")
+            for index in range(2)
+        ],
+    )
+    delete_rows = surreal_content._execute_raw_transaction
+
+    async def as_the_source_goes(client: SurrealContentClient, query: str, **params: object):
+        await delete_rows(client, query, **params)
+        if source_goes:
+            await surreal_content.delete_crawl_source_record(
+                None, source_id=source.id, organization_id=source.organization_id
+            )
+
+    monkeypatch.setattr(surreal_content, "_execute_raw_transaction", as_the_source_goes)
+
+    deleted = await surreal_content.delete_crawled_document_record(
+        None, document_id=document.id, organization_id=source.organization_id
+    )
+
+    assert deleted is not None
+    assert deleted[1] == 2
+    stored = await surreal_content.get_crawl_source_by_id(None, source_id=source.id)
+    if source_goes:
+        assert stored is None
+    else:
+        assert stored is not None
+        assert (stored.document_count, stored.chunk_count) == (2, 0)
+        assert (stored.name, stored.url) == (source.name, source.url)
 
 
 async def _with(source: CrawlSourceRecord, **fields: object) -> CrawlSourceRecord:

@@ -296,6 +296,9 @@ export interface NotesListResponse {
   count: number;
 }
 
+/** How many notes a task's page loads, newest first. */
+export const TASK_NOTES_LIMIT = 50;
+
 export interface CreateNoteRequest {
   content: string;
   author_type?: AuthorType;
@@ -343,7 +346,7 @@ export const tasksApi = {
 
   // Task Notes
   notes: {
-    list: (taskId: string, limit = 50, options?: RequestOptions) =>
+    list: (taskId: string, limit = TASK_NOTES_LIMIT, options?: RequestOptions) =>
       fetchApi<NotesListResponse>(`/tasks/${taskId}/notes?limit=${limit}`, {
         signal: options?.signal,
       }),
