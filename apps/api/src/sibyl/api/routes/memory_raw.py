@@ -526,6 +526,10 @@ async def cite_memory(
         principal_id=principal_id,
         project_id=request.project_id,
         source_surface=request.source_surface,
+        accessible_projects=await memory_auth.list_accessible_project_graph_ids(ctx),
+        accessible_teams=ctx.accessible_teams,
+        accessible_delegations=ctx.accessible_delegations,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         request_metadata={
             "route": "memory_cite",
             "metadata": request.metadata,

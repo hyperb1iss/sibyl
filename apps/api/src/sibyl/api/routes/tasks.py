@@ -852,6 +852,10 @@ async def complete_task(
             principal_id=principal_id,
             project_id=project_id,
             source_surface="task_complete",
+            accessible_projects=await list_accessible_project_graph_ids(auth),
+            accessible_teams=auth.accessible_teams,
+            accessible_delegations=auth.accessible_delegations,
+            allowed_memory_scope_keys=auth.api_key_memory_scope_keys,
             request_metadata={
                 "task_id": task_id,
                 "has_learnings": bool(learnings),

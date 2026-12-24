@@ -828,6 +828,22 @@ class TestAddResponse:
 # =============================================================================
 
 
+_READER: dict[str, Any] = {
+    "accessible_projects": {"project-123"},
+    "accessible_teams": None,
+    "accessible_delegations": None,
+    "allowed_memory_scope_keys": None,
+}
+
+
+def _reads_raw_memory(owner: str) -> Any:
+    """Every raw memory a citation names is the owner's own."""
+    from sibyl_core.services.surreal_content import MemoryScope
+
+    memory = SimpleNamespace(memory_scope=MemoryScope.PRIVATE, scope_key=None, principal_id=owner)
+    return patch("sibyl_core.tools.usage_citation.get_raw_memory", AsyncMock(return_value=memory))
+
+
 class TestSearchTool:
     """Test search tool function."""
 
@@ -1939,6 +1955,11 @@ class TestSearchTool:
         from sibyl_core.tools.usage_citation import record_cited_item_usages
 
         recorded_events: list[Any] = []
+        decision = SimpleNamespace(id="decision-1", metadata={"project_id": "project-123"})
+        runtime = SimpleNamespace(
+            client=object(),
+            entity_manager=SimpleNamespace(get_many=AsyncMock(return_value=[decision])),
+        )
 
         async def fake_record_memory_usage(
             content_client: object,
@@ -1964,9 +1985,10 @@ class TestSearchTool:
 
         with (
             patch("sibyl_core.tools.usage_citation.get_shared_surreal_content_client", AsyncMock()),
+            _reads_raw_memory("user-123"),
             patch(
-                "sibyl_core.tools.usage_citation.get_surreal_graph_client",
-                AsyncMock(return_value=object()),
+                "sibyl_core.tools.usage_citation.get_surreal_graph_runtime",
+                AsyncMock(return_value=runtime),
             ),
             patch(
                 "sibyl_core.tools.usage_citation.record_memory_usage",
@@ -1979,6 +2001,7 @@ class TestSearchTool:
                 principal_id="user-123",
                 project_id="project-123",
                 source_surface="test_cite",
+                **_READER,
             )
 
         assert summary["cited_count"] == 3
@@ -2021,8 +2044,9 @@ class TestSearchTool:
 
         with (
             patch("sibyl_core.tools.usage_citation.get_shared_surreal_content_client", AsyncMock()),
+            _reads_raw_memory("user-123"),
             patch(
-                "sibyl_core.tools.usage_citation.get_surreal_graph_client",
+                "sibyl_core.tools.usage_citation.get_surreal_graph_runtime",
                 AsyncMock(side_effect=RuntimeError("graph down")),
             ),
             patch(
@@ -2036,6 +2060,7 @@ class TestSearchTool:
                 principal_id="user-123",
                 project_id="project-123",
                 source_surface="test_cite",
+                **_READER,
             )
 
         assert summary["cited_count"] == 2
@@ -2083,6 +2108,7 @@ class TestSearchTool:
 
         with (
             patch("sibyl_core.tools.usage_citation.get_shared_surreal_content_client", AsyncMock()),
+            _reads_raw_memory("user-123"),
             patch(
                 "sibyl_core.tools.usage_citation.record_memory_usage",
                 AsyncMock(side_effect=fake_record_memory_usage),
@@ -2094,6 +2120,7 @@ class TestSearchTool:
                 principal_id="user-123",
                 project_id=None,
                 source_surface="test_misled",
+                **_READER,
                 misled=True,
             )
 

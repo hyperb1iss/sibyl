@@ -1390,6 +1390,10 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
         principal_id=ctx.user_id,
         project_id="project-a",
         source_surface="mcp_manage_complete_task",
+        accessible_projects={"project-a"},
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        allowed_memory_scope_keys=None,
         request_metadata={
             "action": "complete_task",
             "has_learnings": False,
@@ -1797,6 +1801,10 @@ async def test_reflect_mcp_memory_records_cited_memories() -> None:
         principal_id=ctx.user_id,
         project_id="project-a",
         source_surface="mcp_reflect",
+        accessible_projects={"project-a"},
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        allowed_memory_scope_keys=None,
         request_metadata={
             "active_task": True,
             "intent": "general",

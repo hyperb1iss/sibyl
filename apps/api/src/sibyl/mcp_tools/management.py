@@ -372,6 +372,10 @@ async def _manage_workflow_transition(
                 principal_id=ctx.user_id,
                 project_id=result.task_data.get("project_id") or policy_project_id,
                 source_surface="mcp_manage_complete_task",
+                accessible_projects=await mcp_context.get_accessible_projects(ctx),
+                accessible_teams=ctx.accessible_teams,
+                accessible_delegations=ctx.accessible_delegations,
+                allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                 request_metadata={
                     "action": action,
                     "has_learnings": bool(learnings),

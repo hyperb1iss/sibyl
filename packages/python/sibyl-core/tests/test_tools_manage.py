@@ -593,6 +593,10 @@ class TestTaskActions:
             principal_id="user-123",
             project_id="project-123",
             source_surface="manage_complete_task",
+            accessible_projects=None,
+            accessible_teams=None,
+            accessible_delegations=None,
+            allowed_memory_scope_keys=None,
             request_metadata={
                 "action": "complete_task",
                 "actual_hours": None,

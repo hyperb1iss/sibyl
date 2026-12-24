@@ -499,8 +499,8 @@ in front of its ID. Set `misled` to `true` when they led you wrong.
 }
 ```
 
-An ID that Sibyl cannot find is not an error. It is listed in `exclusions` with the reason
-`stamp_target_missing`.
+An ID that Sibyl cannot find is not an error, and neither is one you may not read. Both are listed
+in `exclusions` with the reason `stamp_target_missing`, and neither is counted.
 
 ## Share Memories
 

@@ -755,6 +755,10 @@ async def reflect_context(
                     principal_id=getattr(ctx, "user_id", None),
                     project_id=request.project,
                     source_surface="context_reflect",
+                    accessible_projects=await list_accessible_project_graph_ids(ctx),
+                    accessible_teams=ctx.accessible_teams,
+                    accessible_delegations=ctx.accessible_delegations,
+                    allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                     request_metadata={
                         "source_title": request.source_title,
                         "intent": request.intent.value,

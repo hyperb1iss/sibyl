@@ -442,6 +442,10 @@ async def _reflect_mcp_memory(
                 principal_id=ctx.user_id,
                 project_id=project,
                 source_surface="mcp_reflect",
+                accessible_projects=await mcp_context.get_accessible_projects(ctx),
+                accessible_teams=ctx.accessible_teams,
+                accessible_delegations=ctx.accessible_delegations,
+                allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                 request_metadata={
                     "active_task": active_task,
                     "intent": intent,

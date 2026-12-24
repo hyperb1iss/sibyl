@@ -349,6 +349,10 @@ async def _record_task_completion_citations(
         principal_id=principal_id or (policy_context.actor_user_id if policy_context else None),
         project_id=task_project_id or policy_project_id,
         source_surface="manage_complete_task",
+        accessible_projects=policy_context.accessible_projects if policy_context else None,
+        accessible_teams=policy_context.accessible_teams if policy_context else None,
+        accessible_delegations=policy_context.accessible_delegations if policy_context else None,
+        allowed_memory_scope_keys=None,
         request_metadata={
             "action": "complete_task",
             "actual_hours": actual_hours,

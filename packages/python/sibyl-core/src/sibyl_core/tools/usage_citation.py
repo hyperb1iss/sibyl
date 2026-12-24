@@ -10,8 +10,12 @@ from typing import Any
 
 import structlog
 
-from sibyl_core.services.graph_client import get_surreal_graph_client
-from sibyl_core.services.surreal_content import get_shared_surreal_content_client
+from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.memory_policy import _authorize_share_source_read
+from sibyl_core.services.surreal_content import (
+    get_raw_memory,
+    get_shared_surreal_content_client,
+)
 from sibyl_core.services.usage import (
     MemoryUsageEvent,
     MemoryUsageItemKind,
@@ -19,6 +23,7 @@ from sibyl_core.services.usage import (
     MemoryUsageStamp,
     record_memory_usage,
 )
+from sibyl_core.tools.helpers import memory_scope_guard
 
 log = structlog.get_logger()
 
@@ -48,10 +53,18 @@ async def record_cited_item_usages(
     principal_id: str | None,
     project_id: str | None,
     source_surface: str,
+    accessible_projects: Iterable[str] | None,
+    accessible_teams: Iterable[str] | None,
+    accessible_delegations: Iterable[str] | None,
+    allowed_memory_scope_keys: Iterable[str] | None,
     request_metadata: Mapping[str, object] | None = None,
     misled: bool = False,
 ) -> dict[str, object]:
-    """Record positive citation or negative misleading usage feedback."""
+    """Record positive citation or negative misleading usage feedback.
+
+    A row the reader may not read is left alone and reported as a missing one:
+    the receipt is returned to the reader, and a count ranks the row for others.
+    """
 
     normalized_ids = normalize_cited_ids(cited_ids)
     signal_type = MemoryUsageSignal.MISLED if misled else MemoryUsageSignal.CITATION
@@ -77,6 +90,36 @@ async def record_cited_item_usages(
             _CitationExclusion(target.cited_id, "missing_organization_id") for target in targets
         )
         targets = []
+
+    projects = set(accessible_projects or ())
+    teams = set(accessible_teams or ())
+    delegations = set(accessible_delegations or ())
+    grants = None if allowed_memory_scope_keys is None else set(allowed_memory_scope_keys)
+
+    async def raw_readable(target: _CitationTarget) -> bool:
+        memory = await get_raw_memory(
+            organization_id=str(organization_id), memory_id=target.item_id
+        )
+        return (
+            memory is not None
+            and _authorize_share_source_read(
+                memory=memory,
+                principal_id=principal_id,
+                accessible_projects=projects,
+                accessible_teams=teams,
+                accessible_delegations=delegations,
+                allowed_memory_scope_keys=grants,
+            ).allowed
+        )
+
+    entity_readable = memory_scope_guard(
+        principal_id=principal_id,
+        accessible_projects=projects,
+        accessible_teams=teams,
+        accessible_delegations=delegations,
+        allowed_memory_scope_keys=grants,
+        surface="citation",
+    )
 
     stamped_targets: set[tuple[MemoryUsageItemKind, str]] = set()
     failed_cited_ids: set[str] = set()
@@ -108,7 +151,7 @@ async def record_cited_item_usages(
                     stamped_targets.update(
                         await _record_target_citations(
                             content_client,
-                            raw_targets,
+                            [target for target in raw_targets if await raw_readable(target)],
                             organization_id=str(organization_id),
                             principal_id=principal_id,
                             project_id=project_id,
@@ -134,11 +177,15 @@ async def record_cited_item_usages(
                     )
             if graph_targets:
                 try:
-                    graph_client = await get_surreal_graph_client(str(organization_id))
+                    runtime = await get_surreal_graph_runtime(str(organization_id))
+                    rows = await runtime.entity_manager.get_many(
+                        [target.item_id for target in graph_targets]
+                    )
+                    readable_ids = {row.id for row in rows if entity_readable(row)}
                     stamped_targets.update(
                         await _record_target_citations(
                             content_client,
-                            graph_targets,
+                            [target for target in graph_targets if target.item_id in readable_ids],
                             organization_id=str(organization_id),
                             principal_id=principal_id,
                             project_id=project_id,
@@ -146,7 +193,7 @@ async def record_cited_item_usages(
                             session_key=session_key,
                             message_key=message_key,
                             signal_type=signal_type,
-                            graph_client=graph_client,
+                            graph_client=runtime.client,
                         )
                     )
                 except Exception as exc:
@@ -213,6 +260,8 @@ async def _record_target_citations(
     signal_type: MemoryUsageSignal,
     graph_client: Any | None = None,
 ) -> set[tuple[MemoryUsageItemKind, str]]:
+    if not targets:
+        return set()
     result = await record_memory_usage(
         content_client,
         [

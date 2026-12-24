@@ -829,6 +829,9 @@ class TestCompleteTaskRoute:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
         auth = SimpleNamespace(
             user_id="user-1",
+            accessible_teams=frozenset(),
+            accessible_delegations=frozenset(),
+            api_key_memory_scope_keys=None,
             to_memory_policy_context=MagicMock(
                 side_effect=lambda **kwargs: MemoryPolicyContext(
                     actor_user_id="user-1",
@@ -894,6 +897,10 @@ class TestCompleteTaskRoute:
             principal_id="user-1",
             project_id="proj-1",
             source_surface="task_complete",
+            accessible_projects={"proj-1"},
+            accessible_teams=frozenset(),
+            accessible_delegations=frozenset(),
+            allowed_memory_scope_keys=None,
             request_metadata={
                 "actual_hours": None,
                 "has_learnings": False,

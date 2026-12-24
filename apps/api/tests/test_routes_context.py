@@ -1322,6 +1322,10 @@ class TestReflectRoute:
             principal_id="user-123",
             project_id="proj_1",
             source_surface="context_reflect",
+            accessible_projects=["proj_1"],
+            accessible_teams=ctx.accessible_teams,
+            accessible_delegations=ctx.accessible_delegations,
+            allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
             request_metadata={
                 "intent": "build",
                 "persist": False,
