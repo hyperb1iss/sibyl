@@ -1016,7 +1016,7 @@ async def check_entity_deletable(
     Runs the checks `DELETE ?expected_revision=N&if_unshared=true` runs, so a
     dry run can report what an undo would keep. Access failures answer as they
     would for the delete; a revision or sharing refusal answers 200 with its
-    reason.
+    reason. `notes` counts the notes on a task or an epic that a delete takes.
     """
     _refuse_raw_memory_reference(entity_id)
     runtime = await policy.get_entity_graph_runtime(str(org.id))
@@ -1030,15 +1030,17 @@ async def check_entity_deletable(
             expected_revision=expected_revision,
             if_unshared=True,
         )
+        answer: dict[str, Any] = {"deletable": True}
     except HTTPException as exc:
         if exc.status_code != 409 or not isinstance(exc.detail, dict):
             raise
-        return {
+        answer = {
             "deletable": False,
             "error": exc.detail.get("error"),
             "reason": exc.detail.get("message"),
         }
-    return {"deletable": True}
+    notes = await _deletable_notes(runtime, existing, ctx=ctx, content_session=content_session)
+    return {**answer, "notes": len(notes)}
 
 
 @router.delete(

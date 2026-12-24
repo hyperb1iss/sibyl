@@ -166,12 +166,18 @@ async def test_a_note_the_caller_may_not_delete_stays(world: SimpleNamespace) ->
         )
     }
     note_id = await add_note(world, task_id, "Goes with the task.")
+    revision = (await world.graph.entity_manager.get(task_id)).revision
+    ask = f"/api/entities/{task_id}/deletable?expected_revision={revision}"
 
     async with client_for(world, world.ada) as client:
+        assert (await client.get(ask)).status_code == 403
         assert (await client.delete(f"/api/entities/{task_id}")).status_code == 403
     assert {task_id, note_id} | kept <= await stored_ids(world)
 
     async with client_for(world, world.grace) as client:
+        # The note links to the task, so a delete that spares linked rows refuses.
+        asked = (await client.get(ask)).json()
+        assert (asked["error"], asked["notes"]) == ("entity_shared", 1)
         assert (await client.delete(f"/api/entities/{task_id}")).status_code == 204
     left = await stored_ids(world)
     assert kept <= left

@@ -3723,7 +3723,7 @@ async def test_deletable_answers_what_a_guarded_unshared_delete_would_do() -> No
     me = str(ctx.user.id)
     existing = _revisioned_decision(author=me, revision=4)
 
-    assert await _deletable(existing, ctx, 4, []) == {"deletable": True}
+    assert await _deletable(existing, ctx, 4, []) == {"deletable": True, "notes": 0}
     shared = await _deletable(existing, ctx, 4, [_teammate_task()])
     assert shared["deletable"] is False
     assert shared["error"] == "entity_shared"

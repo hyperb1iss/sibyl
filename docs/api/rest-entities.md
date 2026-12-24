@@ -305,13 +305,15 @@ To ask first, without deleting:
 GET /api/entities/{entity_id}/deletable?expected_revision=1
 ```
 
-**Response** (`200`), where a `true` comes without a reason:
+**Response** (`200`), where a `true` comes without a reason. `notes` counts the notes on a task or
+an epic that a delete takes with it:
 
 ```json
 {
   "deletable": false,
   "error": "revision_conflict",
-  "reason": "It changed since revision 1 and is now at revision 2."
+  "reason": "It changed since revision 1 and is now at revision 2.",
+  "notes": 0
 }
 ```
 

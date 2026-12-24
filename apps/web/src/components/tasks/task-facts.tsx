@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { EditableDate, EditableSelect, EditableTags, EditableText } from '@/components/editable';
+import { countOf } from '@/components/home/home-format';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { Entity } from '@/lib/api/graph';
 import { formatDateTime } from '@/lib/constants/formatting';
@@ -38,16 +39,25 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function whatDeletingTakes(notes: number | undefined): string {
+  if (notes === 0) return "This can't be undone.";
+  const theNotes = notes ? `The ${countOf(notes, 'note')}` : 'The notes';
+  return `${theNotes} on it ${notes === 1 ? 'goes' : 'go'} too, and that can't be undone.`;
+}
+
 /** The few facts people look for, and the rest behind "details". */
 export function TaskFacts({
   task,
   projects,
+  noteCount,
   isDeleting,
   onSave,
   onDelete,
 }: {
   task: Entity;
   projects: { id: string; name: string }[];
+  /** Left out while nobody knows how many there are. */
+  noteCount?: number;
   isDeleting: boolean;
   /** Saves one field; null clears it. Rejects when it didn't save. */
   onSave: (field: string, value: unknown) => Promise<void>;
@@ -223,7 +233,7 @@ export function TaskFacts({
         open={confirming}
         onOpenChange={setConfirming}
         title="Delete this task?"
-        description="This can't be undone."
+        description={whatDeletingTakes(noteCount)}
         confirmLabel="Delete"
         loading={isDeleting}
         onConfirm={onDelete}
