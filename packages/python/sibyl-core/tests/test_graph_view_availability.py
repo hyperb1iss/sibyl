@@ -8,12 +8,18 @@ import pytest
 
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import content_client
+from sibyl_core.services import content_client, graph_derivations
 from sibyl_core.services import graph_view_availability as view
 from sibyl_core.services.graph_read_availability import available_graph_relationships
 from sibyl_core.services.graph_read_validation import GraphReadValidation
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.surreal_content import remember_raw_memory, save_raw_memory
+from sibyl_core.services.usage import (
+    MemoryUsageEvent,
+    MemoryUsageItemKind,
+    MemoryUsageSignal,
+    record_memory_usage,
+)
 from tests.test_capture_corrections import captured_note
 from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
@@ -83,6 +89,63 @@ async def test_final_view_source_retirement_after_node_proof_survives_failed_gra
     assert applied
     assert set(nodes) == {healthy.id, "ordinary"} and not edges
     assert (await runtime.entity_manager.get(node.id)).model_dump() == original_node.model_dump()
+
+
+@pytest.mark.parametrize(
+    ("module", "reads"),
+    [(graph_derivations, "_graph_derivation_verdicts"), (view, "_snapshot")],
+    ids=["before_the_proof", "before_the_final_view"],
+)
+async def test_a_recall_stored_during_the_read_withholds_nothing(
+    runtime, content_store, monkeypatch, module, reads
+):
+    """Search counts what it served a moment after it answers. That is no edit."""
+    memory, captured = await _healthy_capture(runtime)
+    await _ordinary(runtime, "seed", "peer")
+    edge = Relationship(
+        id="seed-peer",
+        source_id="seed",
+        target_id="peer",
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+    await runtime.relationship_manager.create_direct_bulk([edge], generate_embeddings=False)
+    ids = ["seed", "peer", captured.id]
+    edges = await available_graph_relationships(runtime.client.group_id, [edge.id], runtime=runtime)
+    read = getattr(module, reads)
+
+    async def recall_before_the_read(*args, **kwargs):
+        async with content_client.surreal_content_client() as client:
+            result = await record_memory_usage(
+                client,
+                [
+                    MemoryUsageEvent(
+                        organization_id=runtime.client.group_id,
+                        principal_id="user_a",
+                        session_key="session",
+                        message_key="message",
+                        source_surface="search",
+                        item_kind=kind,
+                        item_id=item_id,
+                        signal_type=MemoryUsageSignal.EXPOSURE,
+                    )
+                    for kind, item_id in (
+                        (MemoryUsageItemKind.GRAPH_ENTITY, "seed"),
+                        (MemoryUsageItemKind.RAW_CAPTURE, memory.id),
+                    )
+                ],
+                graph_client=runtime.client,
+            )
+        assert {stamp.retrieval_count for stamp in result.stamps} == {1}
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(module, reads, recall_before_the_read)
+    nodes, kept = await view.available_graph_view(
+        runtime.client.group_id, ids, edges, runtime=runtime
+    )
+
+    assert (await runtime.entity_manager.get("seed")).metadata["retrieval_count"] == 1
+    assert set(nodes) == set(ids)
+    assert set(kept) == {edge.id}
 
 
 async def test_final_view_retired_transitive_capture_does_not_deny_a_healthy_peer(

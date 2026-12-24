@@ -13,6 +13,13 @@ from typing import Protocol, cast
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import coerce_datetime, normalize_records
 
+# What a stamp writes on a row, as columns and again inside its metadata.
+# Every search moves these, so a comparison that asks whether a row was edited
+# leaves them out of both places.
+USAGE_STAMP_FIELDS = frozenset(
+    {"citation_count", "last_recalled_at", "last_used_at", "misled_count", "retrieval_count"}
+)
+
 
 class MemoryUsageSignal(StrEnum):
     EXPOSURE = "exposure"
