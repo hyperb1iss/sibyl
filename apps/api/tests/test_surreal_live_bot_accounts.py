@@ -584,19 +584,10 @@ async def test_live_a_bot_cannot_climb_through_any_role_route() -> None:
         with pytest.raises(HTTPException) as refused:
             await user_runtime.update_auth_user(
                 user_id=bot_id,
-                email=None,
                 name=None,
                 avatar_url=None,
                 current_password=None,
                 new_password="correct horse battery staple",
-                organization_id=world.org_id,
-                request=None,
-            )
-        assert refused.value.detail["error"] == "bot_credentials_forbidden"
-        with pytest.raises(HTTPException) as refused:
-            await user_runtime.patch_auth_user(
-                user_id=bot_id,
-                updates={"email": "bot@example.test"},
                 organization_id=world.org_id,
                 request=None,
             )

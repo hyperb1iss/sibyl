@@ -390,42 +390,6 @@ class SurrealUserRepository(_SurrealAuthRepository):
             return None
         return _user_from_record(record) if ok else None
 
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser:
-        record = await self._select_one(
-            "SELECT * FROM users WHERE uuid = $uuid LIMIT 1;", uuid=str(user.id)
-        )
-        if record is None:
-            msg = f"User not found: {user.id}"
-            raise LookupError(msg)
-
-        updated = dict(record)
-        if email is not None:
-            normalized_email = email.strip().lower()
-            if not normalized_email:
-                raise ValueError("Email is required")
-            existing = await self.get_by_email(normalized_email)
-            if existing is not None and existing.id != user.id:
-                raise ValueError("Email is already in use")
-            updated["email"] = normalized_email
-        if name is not None:
-            normalized_name = name.strip()
-            if not normalized_name:
-                raise ValueError("Name is required")
-            updated["name"] = normalized_name
-        if avatar_url is not None:
-            updated["avatar_url"] = avatar_url.strip() or None
-        updated["updated_at"] = _utcnow()
-
-        written = await self._replace("users", uuid=user.id, record=updated)
-        return _user_from_record(written)
-
 
 class SurrealOrganizationRepository(_SurrealAuthRepository):
     """OrganizationRepository backed by the shared Surreal auth namespace."""

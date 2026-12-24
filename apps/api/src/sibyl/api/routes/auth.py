@@ -184,7 +184,6 @@ class ApiKeyCreateRequest(BaseModel):
 
 
 class MeUpdateRequest(BaseModel):
-    email: str | None = Field(default=None, max_length=255)
     name: str | None = Field(default=None, max_length=255)
     avatar_url: str | None = Field(default=None, max_length=2048)
     current_password: str | None = Field(default=None, min_length=1)
@@ -1591,8 +1590,6 @@ async def me(
     }
 
 
-# The account email changes without re-authentication and password resets go
-# to it, so a narrowed key that changed it could reset its way into a session.
 @router.patch("/me", dependencies=[Depends(require_unbound_credential("Changing your account"))])
 async def update_me(
     request: Request,
@@ -1601,7 +1598,6 @@ async def update_me(
 ):
     user = await update_auth_user(
         user_id=ctx.user.id,
-        email=body.email,
         name=body.name,
         avatar_url=body.avatar_url,
         current_password=body.current_password,

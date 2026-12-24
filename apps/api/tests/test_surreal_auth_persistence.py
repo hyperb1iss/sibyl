@@ -99,11 +99,6 @@ async def test_surreal_user_repository_supports_local_and_github_users(
         email="nova@example.com",
         password="super-secret-password",
     )
-    updated = await repo.update_profile(
-        created,
-        name="Nova Prime",
-        avatar_url="https://example.com/nova.png",
-    )
     github_user = await repo.upsert_from_github(
         GitHubUserIdentity(
             id=42,
@@ -116,11 +111,9 @@ async def test_surreal_user_repository_supports_local_and_github_users(
 
     assert authed is not None
     assert authed.id == created.id
-    assert updated.name == "Nova Prime"
-    assert updated.avatar_url == "https://example.com/nova.png"
     assert github_user.github_id == 42
     assert github_user.email == "octonova@example.com"
-    assert await repo.get_by_email("nova@example.com") == updated
+    assert await repo.get_by_email("nova@example.com") == created
 
 
 @pytest.mark.asyncio

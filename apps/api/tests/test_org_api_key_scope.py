@@ -118,7 +118,7 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
         None,
         (auth_routes, "revoke_api_key_for_user"),
     ),
-    ("PATCH", "/auth/me"): ({"email": "nova@example.test"}, (auth_routes, "update_auth_user")),
+    ("PATCH", "/auth/me"): ({"name": "Nova"}, (auth_routes, "update_auth_user")),
     ("GET", "/backups/settings"): (None, (backups, "load_backup_settings")),
     ("PATCH", "/backups/settings"): ({"enabled": True}, (backups, "save_backup_settings")),
     ("POST", "/backups"): ({}, (backups, "create_backup_record")),

@@ -152,3 +152,19 @@ async def test_a_password_reset_ends_every_session(auth: SurrealAuthClient) -> N
     assert response.status_code == 204, response.text
     assert await _signed_in_devices(USER) == set()
     assert await _signed_in_devices(SOMEONE_ELSE) == {"other"}
+
+
+@pytest.mark.asyncio
+async def test_a_signed_in_browser_cannot_move_the_account_to_another_address(
+    auth: SurrealAuthClient,
+) -> None:
+    """Resets are mailed to it, so whoever moves it owns the account."""
+    async with _signed_in(auth) as client:
+        alone = await client.patch("/auth/me", json={"email": "thief@example.test"})
+        beside_a_name = await client.patch(
+            "/auth/me", json={"email": "thief@example.test", "name": "Ada"}
+        )
+
+    assert alone.status_code == 400
+    assert beside_a_name.json()["user"]["email"] == "ada@example.test"
+    assert beside_a_name.json()["user"]["name"] == "Ada"

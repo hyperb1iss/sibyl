@@ -67,22 +67,6 @@ class FakeUserRepository:
         del password
         return self.user if self.user.email == email else None
 
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser:
-        if email is not None:
-            user.email = email
-        if name is not None:
-            user.name = name
-        if avatar_url is not None:
-            user.avatar_url = avatar_url
-        return user
-
 
 class FakeOrganizationRepository:
     def __init__(self, organization: AuthOrganization) -> None:

@@ -148,7 +148,6 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
 
     update_user.assert_awaited_once_with(
         user_id=auth.user.id,
-        email=None,
         name=None,
         avatar_url=None,
         current_password="old-password",

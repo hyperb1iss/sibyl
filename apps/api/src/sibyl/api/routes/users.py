@@ -218,7 +218,6 @@ async def change_password(
     """Change the current user's password and end their other sessions."""
     user = await update_auth_user(
         user_id=auth.user.id,
-        email=None,
         name=None,
         avatar_url=None,
         current_password=data.current_password,

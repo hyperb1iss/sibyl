@@ -49,15 +49,6 @@ class UserRepository(Protocol):
 
     async def authenticate_local(self, *, email: str, password: str) -> AuthUser | None: ...
 
-    async def update_profile(
-        self,
-        user: AuthUser,
-        *,
-        email: str | None = None,
-        name: str | None = None,
-        avatar_url: str | None = None,
-    ) -> AuthUser: ...
-
 
 @runtime_checkable
 class OrganizationRepository(Protocol):
