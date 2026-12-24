@@ -481,7 +481,7 @@ async def test_clumped_snapshot_matches_the_single_in_rows_and_fingerprint(
 async def test_clumped_lookups_are_index_served_on_a_server(
     snapshot_client: tuple[SurrealGraphClient, bool],
 ) -> None:
-    """Each clump, inside the block it runs in, is an index lookup on 3.x and 4.0."""
+    """Each clump, inside the block it runs in, is an index lookup."""
     client, live = snapshot_client
     if not live:
         pytest.skip("the embedded engine plans IN lists its own way")
