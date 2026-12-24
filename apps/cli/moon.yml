@@ -136,7 +136,7 @@ fileGroups:
   sources:
   - src/**/*.py
   tests:
-  - tests/**/*.py
+  - tests/**/*
   # Everything else the suite reads. An edit to a file missing from this list
   # replays the last cached pass instead of running the test that covers it.
   - src/sibyl_cli/data/**/*
