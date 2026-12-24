@@ -842,6 +842,32 @@ async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
     assert all(row["stamp"] for row in (await _rows(runtime, "entity")).values())
 
 
+async def test_a_repair_leaves_a_vector_that_was_saved_after_it_looked(runtime) -> None:
+    current = CountingProvider("current").metadata.to_dict()
+    # The embedded engine aborts when a table's first vector replaces a row
+    # that was stored without one.
+    await _entity(runtime, "kept", stamp=current)
+    await _entity(runtime, "lost", vector=False)
+    await _entity(runtime, "saved-meanwhile", vector=False)
+    saved = None
+
+    async def saved_after_the_look(query, **params):
+        nonlocal saved
+        rows = await runtime.client.execute_query(query, **params)
+        if saved is None:
+            await _entity(runtime, "saved-meanwhile", stamp=current)
+            saved = (await _rows(runtime, "entity"))["saved-meanwhile"]
+        return rows
+
+    found = await _repair_entities(runtime, execute=saved_after_the_look)
+
+    assert found == OwedVectors(owed=1)
+    rows = await _rows(runtime, "entity")
+    assert saved["stamp"] == current
+    assert rows["saved-meanwhile"] == saved
+    assert rows["lost"]["stamp"]["provider"] == "unverified"
+
+
 async def _is_complete(runtime: GraphRuntime) -> bool:
     state = await read_embedding_sweep_state(
         GRAPH_EMBEDDING_PLANE, runtime.client.group_id, runtime.client.execute_query
