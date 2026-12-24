@@ -24,6 +24,7 @@ import structlog
 from sibyl.api.event_types import WSEvent
 from sibyl.api.websocket import broadcast_event, entity_change_payload
 from sibyl.locks import entity_lock
+from sibyl.persistence.auth_runtime import get_member_handle
 from sibyl.persistence.graph_runtime import (
     get_task_graph_runtime,
     touch_graph_entity_bookkeeping,
@@ -161,7 +162,7 @@ async def _run_task_transition(
     if action == WorkItemAction.START_TASK:
         task = await workflow.start_task(
             item_id,
-            payload.get("assignee") or "system",
+            payload.get("assignee"),
             **revision_kwargs,
         )
         fields = {"branch_name": task.branch_name}
@@ -334,8 +335,9 @@ async def transition_work_item(
             avoid a redundant read and to source the epic's project_id.
         broadcast: Whether to emit the WebSocket event (default True).
         actor_id: Authenticated user performing the transition. A completion
-            records it, so the row says who finished the task. It comes from
-            the caller's credentials, never from ``payload``.
+            records it, so the row says who finished the task, and a start
+            without an assignee assigns the user's handle. It comes from the
+            caller's credentials, never from ``payload``.
 
     Returns:
         The canonical transition result.
@@ -346,6 +348,9 @@ async def transition_work_item(
         EntityNotFoundError: If a task transition targets a missing entity.
     """
     payload = payload or {}
+    if action == WorkItemAction.START_TASK and actor_id and not payload.get("assignee"):
+        handle = await get_member_handle(organization_id=group_id, user_id=actor_id)
+        payload = {**payload, "assignee": handle}
 
     async with entity_lock(group_id, item_id, blocking=True) as lock_token:
         if not lock_token:

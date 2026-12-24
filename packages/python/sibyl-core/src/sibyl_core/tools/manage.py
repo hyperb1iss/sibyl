@@ -700,8 +700,7 @@ async def _handle_task_action(
     try:
         if action == "start_task":
             assert entity_id is not None  # validated above
-            assignee = data.get("assignee", "system")
-            task = await workflow.start_task(entity_id, assignee, **revision_kwargs)
+            task = await workflow.start_task(entity_id, data.get("assignee"), **revision_kwargs)
             return ManageResponse(
                 success=True,
                 action=action,

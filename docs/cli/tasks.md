@@ -40,7 +40,7 @@ fewer tasks than exist. The last line says when there is another page.
 
 | Command                                      | Status     | What it records                                              |
 | -------------------------------------------- | ---------- | ------------------------------------------------------------ |
-| `sibyl task start <id>`                      | `doing`    | A suggested branch name. No branch is created                |
+| `sibyl task start <id>`                      | `doing`    | You as an assignee, and a branch name. No branch is created  |
 | `sibyl task block <id> --reason "<why>"`     | `blocked`  | The reason                                                   |
 | `sibyl task unblock <id>`                    | `doing`    |                                                              |
 | `sibyl task review <id> --pr <url>`          | `review`   | The pull request and `--commits`                             |

@@ -70,7 +70,7 @@ These need `project_contributor` on the task's project. `entity_id` is the task.
 
 | Action          | New status | `data`                                                                                     |
 | --------------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `start_task`    | `doing`    | `assignee`. Without one, `system` is added to the task's assignees                         |
+| `start_task`    | `doing`    | `assignee`. Without one, your own handle is added to the task's assignees                  |
 | `block_task`    | `blocked`  | `reason`                                                                                   |
 | `unblock_task`  | `doing`    | -                                                                                          |
 | `submit_review` | `review`   | `pr_url`, `commit_shas`                                                                    |

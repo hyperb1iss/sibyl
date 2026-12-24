@@ -489,6 +489,37 @@ class TestWorkflowEngine:
         assert result.started_at is not None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("assigned", "starter", "expected"),
+        [
+            ([], None, []),
+            (["ada"], None, ["ada"]),
+            (["ada"], "grace", ["ada", "grace"]),
+            (["ada"], "ada", ["ada"]),
+            (["@ada"], "ada", ["@ada"]),
+            (["ada"], "@ada", ["ada", "@ada"]),
+        ],
+    )
+    async def test_start_task_adds_only_a_name_that_is_new(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        assigned: list[str],
+        starter: str | None,
+        expected: list[str],
+    ) -> None:
+        task = make_task(status=TaskStatus.TODO)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": TaskStatus.TODO, "assignees": assigned},
+        )
+
+        result = await workflow_engine.start_task(task.id, starter)
+
+        assert result.assignees == expected
+
+    @pytest.mark.asyncio
     async def test_start_task_generates_branch_name(
         self,
         workflow_engine: TaskWorkflowEngine,

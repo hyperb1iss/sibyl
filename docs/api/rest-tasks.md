@@ -147,8 +147,8 @@ POST /api/tasks/{task_id}/start
 }
 ```
 
-`start` suggests a Git branch in `branch_name`. Send an `assignee`, because without one Sibyl adds
-`system` to the task's assignees. The other actions return the field you sent in `data`.
+`start` suggests a Git branch in `branch_name` and adds the `assignee` to the task's assignees.
+Without one, it adds your own handle. The other actions return the field you sent in `data`.
 
 If the task is assigned to a [sibylnet](../guide/sibylnet.md#handing-work-to-another-agent) channel,
 each of these calls also posts a line in its thread there. A status changed with `PATCH` or over MCP

@@ -557,6 +557,7 @@ async def _task_transition_response(
         workflow_action,
         payload=transition_payload,
         expected_revision=expected_revision,
+        actor_id=auth.user_id,
     )
     details = transition_payload or {}
     notices = await announce_transition(
@@ -618,7 +619,7 @@ async def start_task(
         workflow_action=WorkItemAction.START_TASK,
         message="Task started",
         request_body=request.model_dump(mode="json") if request else None,
-        transition_payload={"assignee": assignee or "system"},
+        transition_payload={"assignee": assignee},
         expected_revision=request.expected_revision if request else None,
     )
 

@@ -288,7 +288,7 @@ class TaskWorkflowEngine:
     async def start_task(
         self,
         task_id: str,
-        assignee: str,
+        assignee: str | None = None,
         *,
         expected_revision: int | None = None,
     ) -> Task:
@@ -296,7 +296,8 @@ class TaskWorkflowEngine:
 
         Args:
             task_id: Task UUID
-            assignee: User starting the task
+            assignee: Name to add to the task's assignees. A task already
+                assigned to ``@ada`` is not assigned to ``ada`` as well.
 
         Returns:
             Updated task
@@ -319,8 +320,8 @@ class TaskWorkflowEngine:
             "started_at": datetime.now(UTC),
         }
 
-        # Add assignee if not already assigned
-        if assignee not in task.assignees:
+        assigned = {name.removeprefix("@") for name in task.assignees} | {*task.assignees}
+        if assignee and assignee not in assigned:
             updates["assignees"] = [*task.assignees, assignee]
 
         # Auto-suggest branch name if not set

@@ -91,6 +91,45 @@ class TestTaskTransition:
         assert result.task_data == {"id": "task-1", "status": "doing"}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("actor_id", "asked", "assigned"),
+        [
+            ("user-ada", None, "ada"),
+            ("user-ada", "grace", "grace"),
+            ("user-who-left", None, None),
+            (None, None, None),
+        ],
+    )
+    async def test_start_task_without_an_assignee_assigns_the_signed_in_user(
+        self, actor_id: str | None, asked: str | None, assigned: str | None
+    ) -> None:
+        engine = SimpleNamespace(start_task=AsyncMock(return_value=_task()))
+        runtime = SimpleNamespace(
+            client=object(), entity_manager=MagicMock(), relationship_manager=MagicMock()
+        )
+
+        async def handle(*, organization_id: str, user_id: str) -> str | None:
+            assert organization_id == GROUP_ID
+            return {"user-ada": "ada"}.get(user_id)
+
+        with (
+            patch.object(wiw, "entity_lock", MagicMock(side_effect=_granting_lock)),
+            patch.object(wiw, "get_task_graph_runtime", AsyncMock(return_value=runtime)),
+            patch.object(wiw, "TaskWorkflowEngine", return_value=engine),
+            patch.object(wiw, "broadcast_event", AsyncMock()),
+            patch.object(wiw, "get_member_handle", handle),
+        ):
+            await transition_work_item(
+                GROUP_ID,
+                "task-1",
+                WorkItemAction.START_TASK,
+                payload={"assignee": asked},
+                actor_id=actor_id,
+            )
+
+        engine.start_task.assert_awaited_once_with("task-1", assigned)
+
+    @pytest.mark.asyncio
     async def test_block_task_response_keeps_reason_broadcast_keeps_blocker(self) -> None:
         engine = SimpleNamespace(block_task=AsyncMock(return_value=_task(status="blocked")))
         runtime = SimpleNamespace(

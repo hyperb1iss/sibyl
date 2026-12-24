@@ -204,6 +204,14 @@ async def threads_of(world: SimpleNamespace, channel: str) -> list[tuple[object,
     return [(row["thread"], row["project_id"]) for row in listing["threads"]]
 
 
+async def test_starting_a_task_assigns_whoever_started_it(world: SimpleNamespace) -> None:
+    async with client_for(world, world.grace) as client:
+        started = await client.post(f"/api/tasks/{world.task}/start")
+
+    assert started.status_code == 200, started.text
+    assert await assignees(world) == ["grace"]
+
+
 async def test_a_task_thread_belongs_to_its_task_whoever_posts_first(
     world: SimpleNamespace,
 ) -> None:

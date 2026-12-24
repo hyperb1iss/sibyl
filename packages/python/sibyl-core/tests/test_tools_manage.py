@@ -334,8 +334,8 @@ class TestTaskActions:
             mock_workflow.start_task.assert_called_once_with("task_123", "bliss")
 
     @pytest.mark.asyncio
-    async def test_start_task_default_assignee(self) -> None:
-        """start_task uses 'system' as default assignee."""
+    async def test_start_task_without_an_assignee_names_nobody(self) -> None:
+        """The core tool does not know who is calling, so it adds no name."""
         mock_client = AsyncMock()
         mock_task = MagicMock()
         mock_task.status = TaskStatus.DOING
@@ -358,7 +358,7 @@ class TestTaskActions:
                 entity_id="task_123",
                 organization_id="org_123",
             )
-            mock_workflow.start_task.assert_called_once_with("task_123", "system")
+            mock_workflow.start_task.assert_called_once_with("task_123", None)
 
     @pytest.mark.asyncio
     async def test_block_task_success(self) -> None:
