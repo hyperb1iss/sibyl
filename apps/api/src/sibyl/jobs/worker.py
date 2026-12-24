@@ -13,6 +13,7 @@ This is the worker entrypoint. Job implementations are in:
 - net.py: distill_idle_net_threads
 """
 
+import pickle
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -373,6 +374,17 @@ def log_schedule_specs(schedule_specs: list[ScheduleSpec]) -> None:
 WORKER_HEARTBEAT_SECONDS = 10
 
 
+def serialize_job(job: dict[str, Any]) -> bytes:
+    """Pickle a job for Redis, with the exception of a failed one as its text.
+
+    Many exceptions can be pickled but not read back, and a result that cannot
+    be read hides that the job failed.
+    """
+    if isinstance(error := job.get("r"), BaseException):
+        job = {**job, "r": str(error) or type(error).__name__}
+    return pickle.dumps(job)
+
+
 class WorkerSettings:
     """arq worker settings."""
 
@@ -437,6 +449,7 @@ class WorkerSettings:
     # one second longer, so health reports a dead worker within that window
     # rather than arq's default hour.
     health_check_interval = WORKER_HEARTBEAT_SECONDS
+    job_serializer = serialize_job
 
 
 async def run_worker_async() -> None:
@@ -472,6 +485,7 @@ async def run_worker_async() -> None:
             keep_result=WorkerSettings.keep_result,
             poll_delay=WorkerSettings.poll_delay,
             health_check_interval=WorkerSettings.health_check_interval,
+            job_serializer=WorkerSettings.job_serializer,
         )
 
         await worker.async_run()
