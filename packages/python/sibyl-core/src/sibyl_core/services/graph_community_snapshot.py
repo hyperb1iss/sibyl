@@ -356,6 +356,10 @@ async def _refresh_held_proof(client: Any, organization_id: str) -> HeldProof:
         graph = await refresh_proven_graph(client, graph)
     held = HeldProof(generation, checked_at, graph)
     GRAPH_PROOF_CACHE[organization_id] = held
+    # A view keeps the whole graph it was drawn from in memory.
+    for key, (drawn_from, _) in GRAPH_VISIBLE_SNAPSHOT_CACHE.copy().items():
+        if key[0] == organization_id and drawn_from is not graph:
+            GRAPH_VISIBLE_SNAPSHOT_CACHE.pop(key, None)
     return held
 
 
@@ -416,7 +420,9 @@ async def _get_visible_graph_snapshot(
             max_entities=max_entities,
             max_relationships=max_relationships,
         )
-        GRAPH_VISIBLE_SNAPSHOT_CACHE[cache_key] = (graph, snapshot)
+        held = GRAPH_PROOF_CACHE.get(organization_id)
+        if held is not None and held.graph is graph:
+            GRAPH_VISIBLE_SNAPSHOT_CACHE[cache_key] = (graph, snapshot)
         log.info(
             "graph_visible_snapshot_cache_updated",
             org_id=organization_id,

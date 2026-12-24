@@ -351,6 +351,46 @@ async def test_refresh_reads_only_the_rows_that_moved(
     assert drawn(view(refreshed))[0] == drawn(view(held))[0] | {"fresh"}
 
 
+async def test_a_row_is_held_under_the_digest_it_was_read_with(
+    runtime, content_store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listed while hidden, read while shown, then hidden again byte for byte."""
+    graph = await store_graph(runtime)
+    held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    hide = "UPDATE entity SET attributes.excluded_from_recall = true WHERE uuid = 'task';"
+    show = "UPDATE entity UNSET attributes.excluded_from_recall WHERE uuid = 'task';"
+    await graph.graph_write(hide)
+    execute = graph.client.execute_query
+    shown = False
+
+    async def shown_before_the_read(query: str, **params: Any) -> Any:
+        nonlocal shown
+        if "AS row_digest" in query and not shown:
+            shown = True
+            await execute(show)
+        return await execute(query, **params)
+
+    monkeypatch.setattr(graph.client, "execute_query", shown_before_the_read)
+    held = await refresh_proven_graph(graph.client, held)
+    assert shown and "task" in drawn(view(held))[0]
+
+    await graph.graph_write(hide)
+    held = await refresh_proven_graph(graph.client, held)
+    assert "task" not in drawn(view(held))[0]
+
+
+async def test_a_row_gone_before_it_was_read_counts_as_new_later(runtime, content_store) -> None:
+    rows, digests = await graph_proof._current_rows(
+        runtime.client,
+        graph_proof._ENTITY_ROWS,
+        graph_proof._readable_entity,
+        {},
+        {},
+        {"gone": "listed"},
+    )
+    assert (rows, digests) == ({}, {})
+
+
 async def test_recall_counters_do_not_move_a_proof(runtime, content_store) -> None:
     graph = await store_graph(runtime)
     held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))

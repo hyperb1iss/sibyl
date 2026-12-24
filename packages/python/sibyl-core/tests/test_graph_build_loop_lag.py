@@ -60,6 +60,9 @@ class _MemoryGraphClient(SurrealGraphClient):
 
     def __init__(self, entity_rows: dict[str, dict], edge_rows: dict[str, dict]) -> None:
         super().__init__(group_id=ORG, url="ws://memory-graph.invalid:1/rpc", pool_size=4)
+        for stored in (entity_rows, edge_rows):
+            for key, row in stored.items():
+                row["row_digest"] = f"digest-{key}"
         self.entity_rows = entity_rows
         self.edge_rows = edge_rows
         self.listings = {

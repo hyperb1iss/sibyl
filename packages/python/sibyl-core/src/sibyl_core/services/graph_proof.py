@@ -13,8 +13,8 @@ stood on a row that moved, are read and settled again. The digest is of the
 row itself, so nothing rests on a writer bumping a revision, on an event
 arriving, or on which process wrote.
 
-Digests are read before the rows they describe. A row that moves in between
-is held under its old digest, so the next refresh reads it again.
+A row is held under the digest its own read returned, not the one listed
+before it, so the two always describe the same bytes.
 
 Nothing about a reader is kept here. `ProvenGraph.reader_view` applies the
 scope and lifecycle rules to every row, ancestor and capture each time.
@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -227,13 +227,21 @@ _CONTENT_LISTINGS = {
     ),
 }
 
-_ENTITY_ROWS = f"SELECT {_ENTITY_LIST_FIELDS} FROM entity WHERE uuid IN $uuids"
+# The shared list is "* OMIT ...", so the digest goes in front of what it omits.
+_ENTITY_ROWS = (
+    f"SELECT {_ENTITY_LIST_FIELDS.replace('*', f'*, {_digest("entity")} AS row_digest', 1)}"
+    " FROM entity WHERE uuid IN $uuids"
+)
 _RELATIONSHIP_ROWS = (
-    "SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid"
+    "SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid,"
+    f" {_digest('relates_to')} AS row_digest"
     " OMIT fact_embedding, attributes.fact_embedding, attributes.embedding"
     " FROM relates_to WHERE uuid IN $uuids"
 )
-_CAPTURE_ROWS = "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $uuids"
+_CAPTURE_ROWS = (
+    f"SELECT *, {_digest('raw_captures')} AS row_digest OMIT raw_content, embedding"
+    " FROM raw_captures WHERE uuid IN $uuids"
+)
 # One binding proof reads the full rows, ledgers and edges of a batch in one
 # statement. On SurrealDB 4.0 part of a statement's cost grows with the square
 # of its lookups, so a whole graph in one statement is slower than in batches.
@@ -380,7 +388,11 @@ async def refresh_proven_graph(client: Any, held: ProvenGraph) -> ProvenGraph:
             _read_digests(client, content, organization_id),
             _resolve_authorities(read, held.authorities),
         )
-        entities, relationships, captures = await asyncio.gather(
+        (
+            (entities, entity_digests),
+            (relationships, relationship_digests),
+            (captures, capture_digests),
+        ) = await asyncio.gather(
             _current_rows(
                 client,
                 _ENTITY_ROWS,
@@ -406,6 +418,12 @@ async def refresh_proven_graph(client: Any, held: ProvenGraph) -> ProvenGraph:
                 digests.captures,
             ),
         )
+    digests = replace(
+        digests,
+        entities=entity_digests,
+        relationships=relationship_digests,
+        captures=capture_digests,
+    )
     unsettled_entities, unsettled_relationships = await compute_rows(
         len(digests.entities),
         _unsettled,
@@ -534,13 +552,17 @@ async def _current_rows[T](
     decode: Callable[[Mapping[str, Any]], T | None],
     held: Mapping[str, T],
     before: Mapping[str, str],
-    now: Mapping[str, str],
-) -> dict[str, T]:
-    """Held rows whose digest stands, and a fresh read of every other stored row."""
-    rows = {key: row for key, row in held.items() if now.get(key) == before[key]}
-    moved = [key for key, digest in now.items() if before.get(key) != digest]
+    listed: Mapping[str, str],
+) -> tuple[dict[str, T], dict[str, str]]:
+    """Held rows whose digest stands, a fresh read of every other one, and what each hashed to.
 
-    async def load(batch: list[str]) -> dict[str, T]:
+    A listed row that is gone by the time it is read has neither a row nor a
+    digest here, so it counts as new should it come back.
+    """
+    rows = {key: row for key, row in held.items() if listed.get(key) == before[key]}
+    moved = [key for key, digest in listed.items() if before.get(key) != digest]
+
+    async def load(batch: list[str]) -> tuple[dict[str, T], dict[str, str]]:
         lookup, clumps = clumped(template, "uuids", batch)
         records = normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps))
         return await compute_rows(len(records), partial(_decoded, records, decode))
@@ -548,29 +570,34 @@ async def _current_rows[T](
     batches = [
         moved[start : start + _READ_BATCH_SIZE] for start in range(0, len(moved), _READ_BATCH_SIZE)
     ]
-    for loaded in await _each_batch(client, load, batches):
+    read: dict[str, str] = {}
+    for loaded, digests in await _each_batch(client, load, batches):
         rows.update(loaded)
-    return rows
+        read.update(digests)
+    unread = set(moved) - read.keys()
+    return rows, {key: read.get(key, digest) for key, digest in listed.items() if key not in unread}
 
 
 def _decoded[T](
     records: list[dict[str, Any]], decode: Callable[[Mapping[str, Any]], T | None]
-) -> dict[str, T]:
+) -> tuple[dict[str, T], dict[str, str]]:
     rows: dict[str, T] = {}
+    digests: dict[str, str] = {}
     for record in records:
+        digests[record["uuid"]] = record["row_digest"]
         try:
             row = decode(record)
         except (TypeError, ValueError, KeyError) as error:
             # One malformed row is withheld; the rest of the graph is drawn.
             log.warning(
                 "graph_proof_row_unreadable",
-                row_id=record.get("uuid"),
+                row_id=record["uuid"],
                 error_type=type(error).__name__,
             )
             continue
         if row is not None:
             rows[record["uuid"]] = row
-    return rows
+    return rows, digests
 
 
 def _readable_entity(record: Mapping[str, Any]) -> Entity:

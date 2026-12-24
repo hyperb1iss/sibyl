@@ -138,6 +138,19 @@ async def test_write_generation_asks_the_store_again(fake_graph: dict) -> None:
     assert fake_graph["refreshes"] == cold + 1
 
 
+async def test_a_superseded_graph_leaves_memory_with_its_views(fake_graph: dict) -> None:
+    client = object()
+    for reader in (READER, OTHER_READER):
+        await snapshots._get_visible_graph_snapshot(client, ORG, **reader)
+    fake_graph["moved"] += 1
+    invalidation.invalidate_graph_caches(ORG)
+
+    await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
+
+    current = snapshots.GRAPH_PROOF_CACHE[ORG].graph
+    assert [graph for graph, _ in snapshots.GRAPH_VISIBLE_SNAPSHOT_CACHE.values()] == [current]
+
+
 async def test_a_write_that_moved_no_row_keeps_the_view(fake_graph: dict) -> None:
     client = object()
     first = await snapshots._get_visible_graph_snapshot(client, ORG, **READER)
