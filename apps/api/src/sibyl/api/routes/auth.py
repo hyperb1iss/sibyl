@@ -38,7 +38,14 @@ from sibyl.auth.oidc import (
     oidc_callback_claims,
     oidc_redirect_uri,
 )
-from sibyl.auth.pages import page_response, render_heading, render_outcome, render_page
+from sibyl.auth.pages import (
+    page_response,
+    posted_from_elsewhere,
+    posted_from_elsewhere_response,
+    render_heading,
+    render_outcome,
+    render_page,
+)
 from sibyl.auth.primitives import DeviceTokenError, normalize_user_code
 from sibyl.auth.silent_refresh import is_soft_refresh_error, silent_refresh_bounce
 from sibyl.persistence import organization_runtime
@@ -1214,6 +1221,8 @@ async def device_verify_get(request: Request) -> Response:
 @router.post("/device/verify", response_model=None)
 @limiter.limit("10/minute")  # Stricter limit on form submissions
 async def device_verify_post(request: Request) -> Response:
+    if posted_from_elsewhere(request):
+        return posted_from_elsewhere_response()
     _ = _require_jwt_secret()
     form = await request.form()
     action = str(form.get("action") or "").strip()

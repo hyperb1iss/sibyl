@@ -567,7 +567,23 @@ ingress:
         - path: /mcp
           pathType: Prefix
           service: backend
+        # Sign-in for MCP clients that use OAuth.
         - path: /_oauth
+          pathType: Prefix
+          service: backend
+        - path: /authorize
+          pathType: Prefix
+          service: backend
+        - path: /token
+          pathType: Prefix
+          service: backend
+        - path: /register
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-authorization-server
+          pathType: Prefix
+          service: backend
+        - path: /.well-known/oauth-protected-resource
           pathType: Prefix
           service: backend
         - path: /

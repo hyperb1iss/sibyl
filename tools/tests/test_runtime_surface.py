@@ -246,6 +246,46 @@ def test_helm_production_render_fails_without_a_jwt_secret_source() -> None:
 
 
 @requires_helm
+@pytest.mark.parametrize("kind", ["Ingress", "HTTPRoute"])
+def test_helm_default_routes_send_the_api_every_path_the_ansible_proxy_does(kind: str) -> None:
+    """A path missing here reaches the web app, which answers it with a page."""
+    caddyfile = (REPO_ROOT / "infra/ansible/roles/sibyl/files/Caddyfile").read_text()
+    matcher = re.search(r"^\s*@backend path (.+)$", caddyfile, flags=re.MULTILINE)
+    assert matcher is not None
+    proxied = {path.removesuffix("/*") for path in matcher.group(1).split()}
+
+    result = _helm_template(
+        "--set",
+        "backend.existingSecret=sibyl-secrets",
+        "--set",
+        "ingress.classic.enabled=true",
+        "--set",
+        "ingress.gatewayApi.enabled=true",
+        "--set",
+        "ingress.gatewayApi.parentRefs[0].name=shared-gateway",
+    )
+
+    assert result.returncode == 0, result.stderr
+    route = next(
+        item for item in yaml.safe_load_all(result.stdout) if item and item["kind"] == kind
+    )
+    if kind == "Ingress":
+        routed = {
+            path["path"]
+            for rule in route["spec"]["rules"]
+            for path in rule["http"]["paths"]
+            if path["backend"]["service"]["name"] == "sibyl-backend"
+        }
+    else:
+        routed = {
+            rule["matches"][0]["path"]["value"]
+            for rule in route["spec"]["rules"]
+            if rule["backendRefs"][0]["name"] == "sibyl-backend"
+        }
+    assert routed == proxied
+
+
+@requires_helm
 def test_helm_production_render_succeeds_with_an_existing_secret() -> None:
     result = _helm_template("--set", "backend.existingSecret=sibyl-secrets")
 

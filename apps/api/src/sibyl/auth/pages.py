@@ -6,6 +6,7 @@ server with no web app and under a strict content security policy.
 
 from html import escape
 
+from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
 # docs/public/brand/sibyl-logo-dark.svg, with the ink part following the theme.
@@ -147,4 +148,27 @@ def page_response(html: str) -> HTMLResponse:
             "Content-Security-Policy": "frame-ancestors 'none'",
             "X-Frame-Options": "DENY",
         },
+    )
+
+
+def posted_from_elsewhere(request: Request) -> bool:
+    """Whether the browser says a form came from another origin.
+
+    Every form these pages post must check it. SameSite=Lax keeps the session
+    cookie from other sites, but a sibling subdomain is the same site and its
+    form carries the cookie. A client that sends no such header is not a
+    browser and holds no one's cookie.
+    """
+    return request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
+
+
+def posted_from_elsewhere_response() -> HTMLResponse:
+    return HTMLResponse(
+        render_page(
+            "Sign in",
+            render_outcome(
+                "not from here.", "Submit this form from the Sibyl sign-in page.", good=False
+            ),
+        ),
+        status_code=403,
     )

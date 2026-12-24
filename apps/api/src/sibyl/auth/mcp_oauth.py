@@ -48,6 +48,8 @@ from sibyl.auth.mcp_auth import effective_api_key_scopes
 from sibyl.auth.oidc import enabled_oidc_providers
 from sibyl.auth.pages import (
     page_response,
+    posted_from_elsewhere,
+    posted_from_elsewhere_response,
     render_error,
     render_heading,
     render_outcome,
@@ -92,26 +94,12 @@ _BOT_ACCOUNT_HTML = render_page(
         good=False,
     ),
 )
-_POSTED_FROM_ELSEWHERE_HTML = render_page(
-    "Sign in",
-    render_outcome("not from here.", "Submit this form from the Sibyl sign-in page.", good=False),
-)
 _LOGIN_ERROR_MESSAGES = {
     "invalid_credentials": "Incorrect email or password.",
     "local_auth_disabled": "Password sign-in is disabled on this server. Use single sign-on.",
     "break_glass_reason_required": "Break-glass sign-in requires an incident reason.",
     "invalid_action": "Invalid action.",
 }
-
-
-def _posted_from_elsewhere(request: Request) -> bool:
-    """Whether the browser says a form came from another origin.
-
-    SameSite=Lax keeps the session cookie from other sites, but a sibling
-    subdomain is the same site and its form carries the cookie. A client that
-    sends no such header is not a browser and holds no one's cookie.
-    """
-    return request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
 
 
 def _login_error_html(code: str | None) -> str:
@@ -778,8 +766,8 @@ class SibylMcpOAuthProvider(
         return page_response(render_page("Sign in", body))
 
     async def ui_login_post(self, request: Request) -> Response:
-        if _posted_from_elsewhere(request):
-            return HTMLResponse(_POSTED_FROM_ELSEWHERE_HTML, status_code=403)
+        if posted_from_elsewhere(request):
+            return posted_from_elsewhere_response()
         form = await request.form()
         request_id = str(form.get("req", "")).strip()
         action = str(form.get("action", "")).strip()
@@ -925,8 +913,8 @@ class SibylMcpOAuthProvider(
         return page_response(render_page("Choose an organization", body))
 
     async def ui_org_post(self, request: Request) -> Response:
-        if _posted_from_elsewhere(request):
-            return HTMLResponse(_POSTED_FROM_ELSEWHERE_HTML, status_code=403)
+        if posted_from_elsewhere(request):
+            return posted_from_elsewhere_response()
         form = await request.form()
         request_id = str(form.get("req", "")).strip()
         selected_org_id = str(form.get("org_id", "")).strip()

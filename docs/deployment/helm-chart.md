@@ -290,7 +290,7 @@ One list of routes, `ingress.hosts`, feeds two kinds of resource. Enable the one
 
 | Value                            | Default                   | Description                                                      |
 | -------------------------------- | ------------------------- | ---------------------------------------------------------------- |
-| `ingress.hosts`                  | `sibyl.local`, four paths | Host names and their paths. `service` is `backend` or `frontend` |
+| `ingress.hosts`                  | `sibyl.local`, nine paths | Host names and their paths. `service` is `backend` or `frontend` |
 | `ingress.classic.enabled`        | `false`                   | Create a `networking.k8s.io/v1` Ingress                          |
 | `ingress.classic.className`      | `""`                      | Ingress class. Empty leaves the choice to the cluster            |
 | `ingress.classic.annotations`    | `{}`                      | Annotations                                                      |
@@ -300,17 +300,11 @@ One list of routes, `ingress.hosts`, feeds two kinds of resource. Enable the one
 | `ingress.gatewayApi.parentRefs`  | `[]`                      | The Gateways to attach to                                        |
 | `ingress.gatewayApi.hostnames`   | `[]`                      | Host names, when they differ from `ingress.hosts`                |
 
-::: warning The default paths do not cover browser sign-in for MCP clients
-
-The default routes send `/api`, `/mcp`, and `/_oauth` to the API, and everything else to the web
-app. MCP clients that sign in through the browser also need `/authorize`, `/token`, `/register`,
-`/.well-known/oauth-authorization-server`, and `/.well-known/oauth-protected-resource`, all at the
-root of the site and all served by the API. Copy the complete list from
-[step 5 of the walkthrough](./kubernetes.md#_5-open-it-to-your-network); Helm replaces lists, so
-yours must also repeat the defaults. Clients that send an [API key](../guide/mcp.md) need only
-`/mcp`.
-
-:::
+The default routes send `/api`, `/mcp`, and the paths MCP clients sign in through to the API, and
+everything else to the web app. Helm replaces lists, so when you set `ingress.hosts` for your own
+host name, repeat every path.
+[Step 5 of the walkthrough](./kubernetes.md#_5-open-it-to-your-network) has the complete list to
+copy.
 
 The older `ingress.enabled: true` still creates a classic Ingress.
 
