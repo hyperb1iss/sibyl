@@ -111,7 +111,6 @@ _DEVICE_DATETIME_FIELDS = {
 _PASSWORD_RESET_DATETIME_FIELDS = {"created_at", "expires_at", "used_at", "revoked_at"}
 _LOGIN_HISTORY_DATETIME_FIELDS = {"created_at"}
 _UPSERT_QUERY_BY_TABLE = {
-    "api_keys": "UPSERT api_keys CONTENT $record WHERE uuid = $uuid;",
     "device_authorization_requests": (
         "UPSERT device_authorization_requests CONTENT $record WHERE uuid = $uuid;"
     ),

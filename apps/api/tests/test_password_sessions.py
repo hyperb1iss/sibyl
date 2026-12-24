@@ -30,6 +30,10 @@ from sibyl.persistence.auth_common import UserNotFoundError
 from sibyl.persistence.auth_runtime import request_user_deletion
 from sibyl.persistence.surreal import organization_runtime
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common, users as auth_users
+from sibyl.persistence.surreal.auth_runtime.api_keys import (
+    create_api_key_for_user,
+    revoke_api_key_for_user,
+)
 from sibyl.persistence.surreal.auth_runtime.device_authorization import (
     approve_device_authorization,
     exchange_device_code,
@@ -719,6 +723,42 @@ async def test_a_lockout_that_cannot_end_the_sessions_changes_nothing(
     assert await _ada(auth) == before
     spent = "SELECT uuid FROM password_reset_tokens WHERE used_at != NONE;"
     assert not await auth.execute_query(spent), "the link is good for another try"
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_key_does_not_bring_back_a_deleted_one(auth: SurrealAuthClient) -> None:
+    """An organization can be deleted, keys and all, while one of them is being revoked."""
+    organization_id = uuid4()
+    for query_number in count():
+        key, _ = await create_api_key_for_user(
+            organization_id=organization_id,
+            user_id=USER,
+            name="a key",
+            live=False,
+            scopes=["mcp"],
+            expires_at=None,
+            request=None,
+        )
+        _, _, overlapped = await _run_with(
+            auth,
+            partial(
+                revoke_api_key_for_user,
+                api_key_id=key.id,
+                organization_id=organization_id,
+                actor_user_id=USER,
+                actor_org_role="owner",
+                request=None,
+            ),
+            partial(auth.execute_query, "DELETE api_keys;"),
+            query_number=query_number,
+            before=False,
+        )
+        left = normalize_records(await auth.execute_query("SELECT revoked_at FROM api_keys;"))
+        if not overlapped:
+            assert left[0]["revoked_at"] is not None
+            break
+        assert left == [], query_number
+    assert query_number, "the two never overlapped"
 
 
 @pytest.mark.asyncio

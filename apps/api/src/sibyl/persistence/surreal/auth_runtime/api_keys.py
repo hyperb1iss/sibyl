@@ -560,9 +560,12 @@ async def _revoke_api_key_record(
 ) -> None:
     """Revoke one authorized key row and audit it under the person who did."""
     api_key_id = _coerce_uuid(record.get("uuid"), field_name="api_key.uuid")
-    repo = _SurrealRepository(client)
-    updated = {**record, "revoked_at": _utcnow(), "updated_at": _utcnow()}
-    await repo.replace_record("api_keys", uuid=api_key_id, record=updated)
+    await client.execute_query(
+        "UPDATE api_keys SET revoked_at = $now, updated_at = $now "
+        "WHERE uuid = $uuid AND revoked_at = NONE;",
+        uuid=str(api_key_id),
+        now=_utcnow(),
+    )
     verified_api_key_cache.invalidate_key(api_key_id)
     details: dict[str, object] = {"api_key_id": str(api_key_id)}
     owner_user_id = _coerce_optional_uuid(record.get("user_id"))
