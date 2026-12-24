@@ -348,6 +348,7 @@ async def _resolve_reflection_links(
     active_task: bool,
     principal_id: str | None,
     accessible_projects: set[str] | None,
+    allowed_memory_scope_keys: set[str] | None,
 ) -> list[str] | None:
     links = _append_unique_ids(related_to, task_ids)
     if not active_task or not project:
@@ -365,13 +366,16 @@ async def _resolve_reflection_links(
             organization_id=org_id,
             principal_id=principal_id,
             accessible_projects=accessible_projects,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
     except Exception as exc:
         log.warning("reflect_active_task_lookup_failed", project=project, error=str(exc))
         return links
 
+    # Rows this caller can't open shorten the answer, so one task is the only
+    # one in progress when nothing follows it.
     entities = getattr(response, "entities", [])
-    if len(entities) != 1:
+    if len(entities) != 1 or getattr(response, "has_more", False):
         return links
 
     task_id = getattr(entities[0], "id", None)
@@ -711,6 +715,7 @@ async def reflect_context(
             active_task=request.active_task and request.persist,
             principal_id=getattr(ctx, "user_id", None),
             accessible_projects=accessible_projects,
+            allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         )
 
         # Same resolution as remember: a reflection persisted in an unshared

@@ -1,6 +1,7 @@
 """Canonical policy ownership for entity routes."""
 
 import asyncio
+import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +29,7 @@ from sibyl_core.auth import MemoryPolicyContext, ProjectRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyAction,
     MemoryPolicyDecision,
+    MemoryScope,
     authorize_memory_correction,
     authorize_memory_read,
     memory_metadata_read_allowed,
@@ -252,6 +254,58 @@ def related_entity_visible(
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
     )
+
+
+def private_row_narrowing(
+    *, reader_user_id: str | None, allowed_memory_scope_keys: set[str] | None
+) -> dict[str, Any]:
+    """Which private rows a listing statement can leave out for this reader."""
+    if reader_user_id is not None and private_scope_granted_for(
+        allowed_memory_scope_keys, principal_id=reader_user_id
+    ):
+        return {"private_memory_owner": reader_user_id}
+    return {"exclude_private_memory": True}
+
+
+def reader_row_narrowing(
+    *,
+    reader_user_id: str | None,
+    accessible_projects: set[str],
+    allowed_memory_scope_keys: set[str] | None,
+    accessible_teams: set[str] | None = None,
+    accessible_delegations: set[str] | None = None,
+) -> dict[str, Any]:
+    """Which rows a listing statement can leave out for this reader.
+
+    The shared audiences come from the read rule itself, asked about a row that
+    carries nothing but that audience, so a statement never leaves out a row
+    the rule would have let through.
+    """
+    memberships = {
+        MemoryScope.PROJECT: accessible_projects,
+        MemoryScope.TEAM: accessible_teams,
+        MemoryScope.DELEGATED: accessible_delegations,
+    }
+    return {
+        **private_row_narrowing(
+            reader_user_id=reader_user_id, allowed_memory_scope_keys=allowed_memory_scope_keys
+        ),
+        "shared_audiences": [
+            (scope.value, scope_key)
+            for scope, scope_keys in memberships.items()
+            for scope_key in sorted(scope_keys or ())
+            if entity_visible_to_reader(
+                types.SimpleNamespace(
+                    metadata={"memory_scope": scope.value, "scope_key": scope_key}
+                ),
+                reader_user_id=reader_user_id,
+                accessible_projects=accessible_projects,
+                allowed_memory_scope_keys=allowed_memory_scope_keys,
+                accessible_teams=accessible_teams,
+                accessible_delegations=accessible_delegations,
+            )
+        ],
+    }
 
 
 def reader_memory_grants(ctx: AuthContext) -> set[str] | None:

@@ -177,6 +177,10 @@ async def get_session_bundle(
 
         scope = "project_selection" if selected_project_ids else "all_projects"
         organization_id = str(org.id)
+        api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
+        graph_memory_grants = (
+            set(api_key_memory_scope_keys) if api_key_memory_scope_keys is not None else None
+        )
 
         task_result = await core_explore(
             mode="list",
@@ -200,13 +204,13 @@ async def get_session_bundle(
             offset=0,
             organization_id=organization_id,
             principal_id=getattr(ctx, "user_id", None),
+            allowed_memory_scope_keys=graph_memory_grants,
         )
         tasks = [summarize_task(_as_mapping(task)) for task in task_result.entities][:task_limit]
 
         effective_query = derive_query(query, tasks, project_name=None)
         relevant_entities: list[dict[str, Any]] = []
         if effective_query and memory_limit > 0:
-            api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
             await _append_raw_memories(
                 memories=relevant_entities,
                 query=effective_query,
@@ -247,11 +251,7 @@ async def get_session_bundle(
                     boost_recent=True,
                     organization_id=organization_id,
                     principal_id=getattr(ctx, "user_id", None),
-                    allowed_memory_scope_keys=(
-                        set(api_key_memory_scope_keys)
-                        if api_key_memory_scope_keys is not None
-                        else None
-                    ),
+                    allowed_memory_scope_keys=graph_memory_grants,
                 )
                 task_ids = {task["id"] for task in tasks}
                 for result in search_result.results:
