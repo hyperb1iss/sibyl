@@ -53,6 +53,7 @@ async def _resolve_accessible_synthesis_projects(
             ctx,
             project,
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         return {str(project)}
     accessible_projects = await list_accessible_project_graph_ids(ctx)
@@ -133,6 +134,7 @@ async def _authorize_synthesis_artifact_write(
             ctx,
             scope_key,
             required_role=ProjectRole.CONTRIBUTOR,
+            require_existing_project=True,
         )
         accessible_projects = {scope_key}
     decision = authorize_memory_write(

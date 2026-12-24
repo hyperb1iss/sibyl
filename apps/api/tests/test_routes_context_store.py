@@ -1,0 +1,95 @@
+"""Context, reflect and synthesis against the real stores.
+
+Runs with real auth, content and graph stores on the embedded engine and, with
+SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from sibyl.api.routes import context as context_routes, synthesis as synthesis_routes
+from sibyl.persistence.graph_runtime import get_entity_graph_runtime
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.models.entities import Entity, EntityType
+from tests.test_routes_net import (
+    client_for,
+    live_namespace as live_namespace,  # noqa: PLC0414
+    org as org,  # noqa: PLC0414
+)
+
+NOTES = "We decided to keep SameSite=Lax. We learned that the callback drops the state."
+
+
+@pytest.fixture
+async def world(org: SimpleNamespace) -> SimpleNamespace:
+    org.app.include_router(context_routes.router, prefix="/api")
+    org.app.include_router(synthesis_routes.router, prefix="/api")
+    runtime = await get_entity_graph_runtime(org.id)
+    await runtime.entity_manager.create_direct(
+        Entity(id=org.shared, entity_type=EntityType.PROJECT, name="Shared"),
+        generate_embedding=False,
+    )
+    await runtime.entity_manager.create_direct(
+        Entity(
+            id="decision_cookie",
+            entity_type=EntityType.DECISION,
+            name="Keep SameSite=Lax on the session cookie",
+            content="Keep SameSite=Lax on the session cookie, or the login redirect drops it.",
+            metadata={"project_id": org.shared},
+        ),
+        generate_embedding=False,
+    )
+    return org
+
+
+async def _saved_memories(world: SimpleNamespace) -> list[str]:
+    rows = normalize_records(
+        await world.content.execute_query(
+            "SELECT uuid FROM raw_captures WHERE organization_id = $org ORDER BY uuid;",
+            org=world.id,
+        )
+    )
+    return [row["uuid"] for row in rows]
+
+
+@pytest.mark.parametrize("person", ["owen", "ada"])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/context/pack", {"goal": "session cookie"}),
+        ("/api/context/reflect", {"content": NOTES}),
+        ("/api/context/reflect", {"content": NOTES, "persist": True}),
+        ("/api/synthesis/plan", {"goal": "session cookie"}),
+        ("/api/synthesis/draft", {"goal": "session cookie"}),
+        (
+            "/api/synthesis/draft",
+            {"goal": "session cookie", "remember": True, "memory_scope": "project"},
+        ),
+    ],
+)
+async def test_a_project_that_is_gone_is_not_an_empty_one(
+    world: SimpleNamespace, person: str, path: str, body: dict[str, object]
+) -> None:
+    async with client_for(world, getattr(world, person)) as client:
+        gone = await client.post(path, json=body | {"project": "project_deleted"})
+
+    assert gone.status_code == 404, gone.text
+    assert "project_deleted" in gone.text
+    assert await _saved_memories(world) == []
+
+
+async def test_a_live_project_still_answers(world: SimpleNamespace) -> None:
+    async with client_for(world, world.ada) as client:
+        pack = await client.post(
+            "/api/context/pack", json={"goal": "session cookie", "project": world.shared}
+        )
+        proposals = await client.post(
+            "/api/context/reflect", json={"content": NOTES, "project": world.shared}
+        )
+
+    assert pack.status_code == 200, pack.text
+    assert pack.json()["total_items"] == 1
+    assert proposals.status_code == 200, proposals.text

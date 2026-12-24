@@ -325,6 +325,7 @@ async def _resolve_accessible_context_projects(
             ctx,
             project,
             required_role=required_project_role,
+            require_existing_project=True,
         )
         return {str(project)}
     accessible_projects = await list_accessible_project_graph_ids(ctx)

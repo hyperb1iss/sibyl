@@ -826,6 +826,7 @@ class TestContextPackRoute:
             ctx,
             "proj_1",
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         assert compile_context.await_args.kwargs["project"] == "proj_1"
         assert compile_context.await_args.kwargs["accessible_projects"] == {"proj_1"}
@@ -1010,6 +1011,7 @@ class TestContextPackRoute:
             ctx,
             "proj_2",
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         compile_context.assert_not_awaited()
         assert exc.value.status_code == 403
@@ -1242,6 +1244,7 @@ class TestReflectRoute:
             ctx,
             "proj_1",
             required_role=ProjectRole.CONTRIBUTOR,
+            require_existing_project=True,
         )
         assert response.source_title == "Planning"
         assert response.source_id == "session_1"
@@ -1455,6 +1458,7 @@ class TestReflectRoute:
             ctx,
             "proj_1",
             required_role=ProjectRole.CONTRIBUTOR,
+            require_existing_project=True,
         )
         assert reflect_memory.await_args.kwargs["related_to"] == ["plan_1", "task_1", "task_2"]
         assert reflect_memory.await_args.kwargs["principal_id"] == "user-123"
@@ -1720,6 +1724,7 @@ class TestReflectRoute:
             ctx,
             "proj_1",
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         assert reflect_memory.await_args.kwargs["related_to"] == ["task_1"]
         assert reflect_memory.await_args.kwargs["principal_id"] == "user-123"
@@ -1800,6 +1805,7 @@ class TestReflectRoute:
             ctx,
             "proj_2",
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         reflect_memory.assert_not_awaited()
         assert exc.value.status_code == 403
