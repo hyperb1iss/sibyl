@@ -179,6 +179,9 @@ talk turns into memory: ask, answer, decide, hand over, and an agent that was no
 decision later. The README tells it about an orders migration, and the messages and search
 screenshots show the same one. Reuse it.
 
+That story is also how the memory loop is told: look it up, ask, do the work, save what took effort.
+The loop belongs to the team, so it gets no second section about one agent on its own.
+
 - **The claim is the join.** Message boards for agents exist. Vercel Board, released in November
   2026, has channels, threads and tasks, and no shared memory. Ours sits beside the memory and the
   tasks, so a decision made in a thread can be recalled, and a handoff is a real task.
