@@ -118,7 +118,7 @@ function MateStatus({ mate }: { mate: Teammate }) {
   return <>{mate.actions.toLocaleString('en-US')} saved in the last day</>;
 }
 
-function Roster({ mates }: { mates: Teammate[] }) {
+export function Roster({ mates }: { mates: Teammate[] }) {
   return (
     <ul className="mb-7 flex flex-wrap gap-x-12 gap-y-5">
       {mates.map(mate => (
@@ -172,7 +172,7 @@ function Moving({
   );
 }
 
-function Conversation({ messages }: { messages: NetMessage[] }) {
+export function Conversation({ messages }: { messages: NetMessage[] }) {
   const { channel, thread } = messages[0];
   return (
     <div className="flex min-w-0 flex-col bg-sc-bg-elevated">

@@ -25,6 +25,7 @@ export const queryKeys = {
     apiKeys: ['security', 'apiKeys'] as const,
   },
   preferences: ['preferences'] as const,
+  home: { saved: ['home', 'saved'] as const, fresh: ['home', 'fresh'] as const },
   entities: {
     all: ['entities'] as const,
     list: (params?: Parameters<typeof entitiesApi.list>[0]) =>

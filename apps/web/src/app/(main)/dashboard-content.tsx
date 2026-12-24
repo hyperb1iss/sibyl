@@ -9,6 +9,7 @@ import { Learned } from '@/components/home/learned';
 import { LiveTeam } from '@/components/home/live-team';
 import { MemoryHexes, projectHexes } from '@/components/home/memory-hexes';
 import { NeedsYou } from '@/components/home/needs-you';
+import { ShapedHome } from '@/components/home/shaped-home';
 import { WorkTiles } from '@/components/home/work-tiles';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import type { StatsResponse } from '@/lib/api';
@@ -26,6 +27,7 @@ import {
   useTasks,
 } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
+import { useHome } from '@/lib/hooks/home';
 import { useProjectFilters } from '@/lib/project-context';
 
 /** Open work across the organization, or only in the projects in view. */
@@ -49,6 +51,7 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
   const { data: health } = useHealth();
   const { data: stats } = useStats(initialStats);
   const { data: me } = useMe();
+  const { home, next, takeNext, change } = useHome();
   const { data: setupStatus } = useSetupStatus();
   const { data: metrics, error: metricsError } = useOrgMetrics();
   const { data: projectsData } = useProjects();
@@ -106,6 +109,12 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
   }
 
   const unhealthy = health && health.status !== 'healthy';
+  // Somebody looking at chosen projects gets the standard page, for those projects.
+  const shaped = home?.layout && !projectIds?.length ? { ...home, layout: home.layout } : null;
+  const aside =
+    hexes.length > 0 && recent ? (
+      <MemoryHexes projects={hexes} caption={savedToday(people)} />
+    ) : null;
 
   return (
     <div>
@@ -130,50 +139,78 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
         </div>
       )}
 
-      <div
-        className={`grid items-start gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}
-      >
-        <div className="min-w-0">
-          <h1 className="text-display text-balance">
-            {work ? (
-              headlineFor(work, finished)
-            ) : metricsError ? (
-              "couldn't count your tasks."
-            ) : (
-              <span role="status" aria-label="Loading" className="block h-[1.9em]" />
-            )}
-          </h1>
-          {work && <WorkTiles work={work} />}
-          {!work && metricsError && (
-            <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">
-              {failureReason(metricsError)}
-            </p>
-          )}
-          {work && (
-            <NeedsYou
-              review={reviewTasks?.entities ?? []}
-              blocked={blockedTasks?.entities ?? []}
-              count={work.review + work.blocked}
-              projectNames={projectNames}
-            />
-          )}
-        </div>
-        {hexes.length > 0 && recent && (
-          <MemoryHexes projects={hexes} caption={savedToday(people)} />
-        )}
-      </div>
+      {next && !projectIds?.length && (
+        <button
+          type="button"
+          onClick={takeNext}
+          className="mb-8 flex min-h-13 w-full items-center justify-between gap-6 bg-fill-lilac px-6 py-3 text-left text-lg font-semibold text-fill-ink transition-colors duration-100 hover:bg-fill-paper"
+        >
+          {home?.layout
+            ? 'Things moved. Sibyl laid this page out again.'
+            : 'Sibyl laid this page out for you.'}
+          <span className="shrink-0 underline underline-offset-4">show it</span>
+        </button>
+      )}
 
-      {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
+      {shaped && me ? (
+        <ShapedHome
+          home={shaped}
+          me={me.user.id}
+          projects={projectsData?.entities ?? []}
+          fallbackLine={work ? headlineFor(work, finished) : 'all clear.'}
+          aside={aside}
+          change={change}
+        />
+      ) : (
+        <>
+          <div
+            className={`grid items-start gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}
+          >
+            <div className="min-w-0">
+              <h1 className="text-display text-balance">
+                {work ? (
+                  headlineFor(work, finished)
+                ) : metricsError ? (
+                  "couldn't count your tasks."
+                ) : (
+                  <span role="status" aria-label="Loading" className="block h-[1.9em]" />
+                )}
+              </h1>
+              {work && <WorkTiles work={work} />}
+              {!work && metricsError && (
+                <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">
+                  {failureReason(metricsError)}
+                </p>
+              )}
+              {work && (
+                <NeedsYou
+                  review={reviewTasks?.entities ?? []}
+                  blocked={blockedTasks?.entities ?? []}
+                  count={work.review + work.blocked}
+                  projectNames={projectNames}
+                />
+              )}
+            </div>
+            {aside}
+          </div>
 
-      <LiveTeam people={people} moving={movingTasks?.entities ?? []} projectNames={projectNames} />
+          {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
 
-      <Learned
-        memories={memories}
-        older={recent !== undefined && recent.total > recent.entities.length}
-        total={projectIds?.length || !stats ? undefined : countMemories(stats.entity_counts)}
-        projectNames={projectNames}
-        onSave={() => openCaptureMemory('dashboard')}
-      />
+          <LiveTeam
+            people={people}
+            moving={movingTasks?.entities ?? []}
+            projectNames={projectNames}
+          />
+
+          <Learned
+            memories={memories}
+            older={recent !== undefined && recent.total > recent.entities.length}
+            total={projectIds?.length || !stats ? undefined : countMemories(stats.entity_counts)}
+            projectNames={projectNames}
+            onSave={() => openCaptureMemory('dashboard')}
+          />
+        </>
+      )}
     </div>
   );
 }
