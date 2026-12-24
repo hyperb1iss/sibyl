@@ -441,7 +441,7 @@ def post_message(
         except SibylClientError as e:
             handle_client_error(e)
         except ValueError as e:
-            error(str(e))
+            error(escape(str(e)))
             raise typer.Exit(1) from e
 
     _run()

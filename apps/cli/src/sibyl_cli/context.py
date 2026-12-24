@@ -483,7 +483,7 @@ def create_cmd(
             insecure=insecure,
         )
     except ValueError as e:
-        error(str(e))
+        error(escape(str(e)))
         raise typer.Exit(1) from None
 
     if json_out:
@@ -569,7 +569,7 @@ def update_cmd(
     try:
         ctx = update_context(name, **kwargs)
     except ValueError as e:
-        error(str(e))
+        error(escape(str(e)))
         raise typer.Exit(1) from None
 
     if json_out:

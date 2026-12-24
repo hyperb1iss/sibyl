@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import typer
+from rich.markup import escape
 
 from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
@@ -808,7 +809,7 @@ def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_pri
             "or name no owner"
         )
     for line in plan.dropped_edges[:10]:
-        warn(f"  dropped link {line}")
+        warn(f"  dropped link {escape(line)}")
 
 
 async def _migrate_graph(
@@ -857,7 +858,7 @@ async def _migrate_graph(
         save=lambda: _save_graph_ledger(
             ledger_file, route, ids, statuses, partial, revisions, structure, preexisting, undoing
         ),
-        log=info,
+        log=lambda line: info(escape(line)),
     )
     success(
         f"Created {outcome.created} graph entities ({outcome.resumed} already in the ledger"
@@ -870,30 +871,31 @@ async def _migrate_graph(
         + f"), set {outcome.statuses} task statuses"
     )
     for line in outcome.unlinked[:10]:
-        warn(f"  {line}")
+        warn(f"  {escape(line)}")
     if outcome.landed_earlier:
         warn(
             f"  {len(outcome.landed_earlier)} row(s) changed locally after an earlier version "
             "reached the team server; the team copy holds that version: "
-            + ", ".join(outcome.landed_earlier[:10])
+            + escape(", ".join(outcome.landed_earlier[:10]))
         )
     if outcome.landed_wider:
         warn(
             f"  {len(outcome.landed_wider)} row(s) now less visible locally (made private, "
             "flagged sensitive, or narrowed) were already on the team server with wider "
-            "visibility; hide them there, or run --undo: " + ", ".join(outcome.landed_wider[:10])
+            "visibility; hide them there, or run --undo: "
+            + escape(", ".join(outcome.landed_wider[:10]))
         )
     if outcome.adopted_statuses:
         warn(
             f"  {len(outcome.adopted_statuses)} task(s) this migration cannot track as its own "
             "(it linked to them, or could not confirm their first write) keep their team "
             "status; the later local status stayed local: "
-            + ", ".join(outcome.adopted_statuses[:10])
+            + escape(", ".join(outcome.adopted_statuses[:10]))
         )
     if outcome.team_statuses:
         warn(
             f"  {len(outcome.team_statuses)} task status(es) changed on the team server were "
-            "left as they are there: " + ", ".join(outcome.team_statuses[:10])
+            "left as they are there: " + escape(", ".join(outcome.team_statuses[:10]))
         )
     return outcome.failures
 
@@ -923,7 +925,7 @@ async def _undo_graph(target: Any, *, route: dict[str, str], dry_run: bool) -> l
         save=lambda: _save_graph_ledger(
             ledger_file, route, ids, statuses, partial, revisions, structure, preexisting, undoing
         ),
-        log=info,
+        log=lambda line: info(escape(line)),
     )
     if outcome.refused:
         error(
@@ -958,7 +960,7 @@ async def _undo_graph(target: Any, *, route: dict[str, str], dry_run: bool) -> l
         if kept:
             warn(f"Kept {len(kept)} {label}:")
             for line in kept[:5]:
-                warn(f"  {line}")
+                warn(f"  {escape(line)}")
     return outcome.failures
 
 
@@ -1075,7 +1077,7 @@ async def _undo_raw(
     if kept:
         warn(f"Kept {len(kept)} raw memories:")
         for line in kept[:5]:
-            warn(f"  {line}")
+            warn(f"  {escape(line)}")
     return failures
 
 
@@ -1255,29 +1257,29 @@ def to_team(
                     project=project,
                 )
             if not candidates:
-                error(f"No project-scoped memories or graph rows found for {project}")
+                error(f"No project-scoped memories or graph rows found for {escape(project)}")
                 raise typer.Exit(1)
             if len(candidates) > 1:
                 error(
                     "Multiple source orgs carry this project scope; pass "
-                    "--source-org to disambiguate: " + ", ".join(candidates)
+                    "--source-org to disambiguate: " + escape(", ".join(candidates))
                 )
                 raise typer.Exit(1)
             org_id = candidates[0]
 
-        info(f"Source org {org_id}, project scope {project}")
+        info(f"Source org {escape(org_id)}, project scope {escape(project)}")
 
         target = get_client(target_context)
         target_org = await _resolve_target_org(target)
-        info(f"Target org: {target_org['name']} ({target_org['slug']})")
+        info(f"Target org: {escape(target_org['name'])} ({escape(target_org['slug'])})")
         if target_org["is_personal"]:
             if not allow_personal_org:
                 error(
-                    f"Context '{target_context}' is signed in to your personal org, "
+                    f"Context '{escape(target_context)}' is signed in to your personal org, "
                     "so the team could not see what this migrates."
                 )
                 notice(
-                    f"Switch to the team org first: sibyl -C {target_context} org "
+                    f"Switch to the team org first: sibyl -C {escape(target_context)} org "
                     "switch <team-slug>, or pass --allow-personal-org to migrate there."
                 )
                 raise typer.Exit(1)
@@ -1298,13 +1300,13 @@ def to_team(
                 resolved = await _resolve_target_project(target, source_name)
         if resolved is None:
             error(
-                f"Target project '{wanted}' not found on {target_context}. "
+                f"Target project '{escape(wanted)}' not found on {escape(target_context)}. "
                 "Create it there first (sibyl project create) or pass "
                 "--target-project."
             )
             raise typer.Exit(1)
         target_project_id = str(resolved.get("id"))
-        info(f"Target project: {resolved.get('name')} ({target_project_id})")
+        info(f"Target project: {escape(str(resolved.get('name')))} ({target_project_id})")
 
         route = {
             "source_org": org_id,
@@ -1358,7 +1360,7 @@ def to_team(
             if failed_undo:
                 error(f"{len(failed_undo)} failures:")
                 for line in failed_undo[:10]:
-                    error(f"  {line}")
+                    error(f"  {escape(line)}")
                 raise typer.Exit(1)
             return
 
@@ -1519,14 +1521,14 @@ def to_team(
         if failed:
             error(f"{len(failed)} failures:")
             for line in failed[:10]:
-                error(f"  {line}")
+                error(f"  {escape(line)}")
             raise typer.Exit(1)
 
     try:
         _run()
     except SibylClientError as exc:
-        notice(f"The target server, in the context {target_context}, stopped this:")
+        notice(f"The target server, in the context {escape(target_context)}, stopped this:")
         handle_client_error(exc)
     except RuntimeError as exc:
-        error(str(exc))
+        error(escape(str(exc)))
         raise typer.Exit(1) from exc

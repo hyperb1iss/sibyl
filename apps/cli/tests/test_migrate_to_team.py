@@ -208,6 +208,35 @@ def test_receipts_for_another_org_do_not_suppress_this_org(
     assert client.remember_raw_memory.await_count == len(ROWS)
 
 
+def test_names_with_square_brackets_print_as_written(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _target(monkeypatch, {**TEAM, "name": "Acme [/preview]"})
+    client.get_entity = AsyncMock(return_value={"id": PROJECT, "name": "[bold]V2"})
+    client.remember_raw_memory = AsyncMock(
+        side_effect=SibylClientError("Refused: see [/docs]", status_code=422)
+    )
+
+    result = _run()
+
+    assert result.exit_code == 1
+    assert "Target org: Acme [/preview] (acme)" in result.output
+    assert "Target project: [bold]V2" in result.output
+    assert "Refused: see [/docs]" in result.output
+
+
+def test_a_reason_with_square_brackets_does_not_break_the_exit(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _target(monkeypatch, TEAM)
+    client.get = AsyncMock(side_effect=RuntimeError("cannot read [/preview]"))
+
+    result = _run()
+
+    assert result.exit_code == 1
+    assert "✗ cannot read [/preview]" in result.output
+
+
 def test_a_ledger_that_names_no_writer_is_not_read(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

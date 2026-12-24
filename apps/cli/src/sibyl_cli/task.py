@@ -795,7 +795,7 @@ def complete_task(
         except SibylClientError as e:
             handle_client_error(_task_refusal(e, expected_revision))
         except ValueError as e:
-            error(str(e))
+            error(escape(str(e)))
             raise typer.Exit(code=1) from e
 
     _complete()
@@ -1369,7 +1369,7 @@ def add_note(
         except SibylClientError as e:
             handle_client_error(e)
         except ValueError as e:
-            error(str(e))
+            error(escape(str(e)))
             raise typer.Exit(code=1) from e
 
     _note()
