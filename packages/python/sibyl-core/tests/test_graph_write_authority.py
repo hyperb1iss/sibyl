@@ -163,15 +163,17 @@ async def test_two_first_authors_cannot_overwrite_each_other(native_authority, m
 
 
 @pytest.mark.asyncio
-async def test_authorized_snapshot_refuses_intervening_body_edit(native_authority, monkeypatch):
+@pytest.mark.parametrize("edit", [{"content": "later teammate edit"}, {"total_tasks": 5}])
+async def test_authorized_snapshot_refuses_an_intervening_edit(native_authority, monkeypatch, edit):
     _, manager, org = native_authority
     await manager.create_direct(entity(org), generate_embedding=False)
     execute = authority.execute_graph_transaction
+    edited = []
 
     async def edit_after_read(client, query, **params):
         result = await execute(client, query, **params)
         if "RETURN {rows:" in query:
-            await manager.update("same-title", {"content": "later teammate edit"})
+            edited.append(await manager.update("same-title", edit))
         return result
 
     monkeypatch.setattr(authority, "execute_graph_transaction", edit_after_read)
@@ -179,7 +181,7 @@ async def test_authorized_snapshot_refuses_intervening_body_edit(native_authorit
         await manager.create_direct_authorized(
             entity(org), principal_id="alice", project_id="project"
         )
-    assert (await manager.get("same-title")).content == "later teammate edit"
+    assert [await manager.get("same-title")] == edited
 
 
 @pytest.mark.asyncio

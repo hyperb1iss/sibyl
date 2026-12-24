@@ -469,28 +469,33 @@ async def test_save_refuses_an_observed_source_that_was_edited(content_store) ->
         )
 
 
+def _land_after_the_next_read(monkeypatch, land) -> None:
+    read = content_client.select_one
+
+    async def then_land(*args: Any, **kwargs: Any) -> Any:
+        row = await read(*args, **kwargs)
+        monkeypatch.setattr(content_client, "select_one", read)
+        await land()
+        return row
+
+    monkeypatch.setattr(content_client, "select_one", then_land)
+
+
 @pytest.mark.parametrize("moment", ["before the save", "after its read"])
 @pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
 async def test_a_save_leaves_what_landed_on_its_own_row(
     content_store, monkeypatch, write, moment
 ) -> None:
     before = await _remember(ORG, "draft")
-    read = content_client.select_one
 
     async def land() -> None:
         async with content_client.surreal_content_client() as client:
             await write(client, ORG, before.id)
 
-    async def land_after_the_read(*args: Any, **kwargs: Any) -> Any:
-        row = await read(*args, **kwargs)
-        monkeypatch.setattr(content_client, "select_one", read)
-        await land()
-        return row
-
     if moment == "before the save":
         await land()
     else:
-        monkeypatch.setattr(content_client, "select_one", land_after_the_read)
+        _land_after_the_next_read(monkeypatch, land)
     await save_raw_memory(
         replace(
             before,
@@ -514,13 +519,37 @@ async def test_a_save_leaves_what_landed_on_its_own_row(
         assert row["metadata"]["embedding_metadata"] == {"model": "arrived"}
 
 
-async def test_a_save_with_new_text_drops_the_vector_of_the_old(content_store) -> None:
+@pytest.mark.parametrize("names_its_revision", [True, False])
+async def test_a_save_with_new_text_drops_the_old_vector_and_keeps_the_counts(
+    content_store, names_its_revision
+) -> None:
     before = await _remember(ORG, "draft")
     async with content_client.surreal_content_client() as client:
         await capture_vector(client, ORG, before.id)
+        await recall_capture(client, ORG, before.id)
     saved = await save_raw_memory(
-        replace(before, raw_content="other words"),
+        replace(before, raw_content="other words", retrieval_count=1),
         embedding_provider=None,
-        expected_revision=before.revision,
+        expected_revision=before.revision if names_its_revision else None,
     )
+    assert saved.embedding is None
+    assert saved.retrieval_count == saved.metadata["retrieval_count"] == 3
+
+
+async def test_a_save_without_a_revision_takes_no_vector_from_the_text_it_replaces(
+    content_store, monkeypatch
+) -> None:
+    before = await _remember(ORG, "draft")
+
+    async def someone_else_writes() -> None:
+        async with content_client.surreal_content_client() as client:
+            await client.execute_query(
+                "UPDATE raw_captures SET raw_content='theirs', revision+=1 WHERE uuid=$id;",
+                id=before.id,
+            )
+            await capture_vector(client, ORG, before.id)
+
+    _land_after_the_next_read(monkeypatch, someone_else_writes)
+    saved = await save_raw_memory(before, embedding_provider=None)
+    assert (saved.raw_content, saved.revision) == ("draft", before.revision + 2)
     assert saved.embedding is None

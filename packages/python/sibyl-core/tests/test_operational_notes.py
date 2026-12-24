@@ -285,8 +285,13 @@ async def test_omission_receipt_rejects_malformed_binding(runtime, content_store
         validate_omission_receipt(changed)
 
 
-async def test_a_note_republished_with_its_text_unchanged_keeps_a_newer_vector(
-    runtime, content_store, authority, monkeypatch
+@pytest.mark.parametrize(
+    ("change", "keeps_it"),
+    [({"metadata": {"encoding_revision": 2}}, True), ({"outcome": "unknown"}, False)],
+    ids=["same text", "new text"],
+)
+async def test_a_republished_note_keeps_a_newer_vector_while_its_text_stands(
+    runtime, content_store, authority, monkeypatch, change, keeps_it
 ):
     manager = runtime.entity_manager
     metadata = replace(DeterministicEmbeddingProvider().metadata, dimensions=EMBEDDING_DIM)
@@ -301,9 +306,7 @@ async def test_a_note_republished_with_its_text_unchanged_keeps_a_newer_vector(
 
     first, source = await capture(runtime, authority)
     [note] = await publish(source)
-    _, changed = await capture(
-        runtime, authority, revision=first.revision, metadata={"encoding_revision": 2}
-    )
+    _, changed = await capture(runtime, authority, revision=first.revision, **change)
     execute = runtime.client.execute_query
 
     async def vector_after_the_snapshot(query, **params):
@@ -316,5 +319,7 @@ async def test_a_note_republished_with_its_text_unchanged_keeps_a_newer_vector(
     [again] = await publish(changed)
     [row] = await execute("SELECT * FROM entity WHERE uuid=$id;", id=note.id)
     assert (again.id, row["revision"]) == (note.id, note.revision + 1)
-    assert row["name_embedding"][0] == 0.5
-    assert row["attributes"]["embedding_metadata"] == {"model": "arrived"}
+    assert (again.content == note.content) is keeps_it
+    vector, model = (0.5, "arrived") if keeps_it else (again.embedding[0], metadata.model)
+    assert row["name_embedding"][0] == pytest.approx(vector)
+    assert row["attributes"]["embedding_metadata"]["model"] == model
