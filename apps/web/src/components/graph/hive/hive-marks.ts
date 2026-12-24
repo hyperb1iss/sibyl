@@ -144,7 +144,8 @@ export class HiveMarks {
       }
       const wide = nameWidth * SMALLEST + 16;
       const isWide = outer * 2 >= wide;
-      const below = hasRoomBelow(scene, territory, nameWidth);
+      // In the middle while that covers no more than the oldest rings.
+      const below = outer * 1.2 < wide && hasRoomBelow(scene, territory, nameWidth);
       if (hovered?.territory !== slot && !below && !isWide) return;
       const middle = isWide && !below ? y : y + outer * 1.05 + 11;
       const block = {

@@ -92,7 +92,8 @@ function GraphPageContent() {
       const covered = (part: RefObject<HTMLElement | null>, side: 'offsetHeight' | 'offsetWidth') =>
         part.current?.[side] ?? 0;
       const top = covered(headline, 'offsetHeight') + (open ? 36 : 8);
-      const bottom = covered(controls, 'offsetHeight') + 48;
+      // Room for a name under the lowest group, too.
+      const bottom = covered(controls, 'offsetHeight') + 68;
       if (isPhone) {
         return {
           top,
