@@ -907,7 +907,9 @@ async def _update_task(
         entity_manager: task entity manager
         entity_id: Task ID to update
         data: Dict containing fields to update plus optional control flags:
-            - sync: If False, queue update via arq worker (default: True)
+            - sync: If False, queue update via arq worker (default: True). An
+              update that names expected_revision always runs here, so its
+              caller hears about a conflict
             - All other fields are update values
         organization_id: Organization ID (required for async mode)
     """
@@ -972,7 +974,7 @@ async def _update_task(
         updates["modified_by"] = principal_id
 
     # Async mode: queue via arq worker
-    if not sync:
+    if not sync and expected_revision is None:
         if not organization_id:
             return ManageResponse(
                 success=False,
@@ -981,12 +983,7 @@ async def _update_task(
                 message="organization_id required for async update",
             )
 
-        job_id = await get_queue_port().enqueue_update_task(
-            entity_id,
-            updates,
-            organization_id,
-            expected_revision=expected_revision,
-        )
+        job_id = await get_queue_port().enqueue_update_task(entity_id, updates, organization_id)
         return ManageResponse(
             success=True,
             action="update_task",

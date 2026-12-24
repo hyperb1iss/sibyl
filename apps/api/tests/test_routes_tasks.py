@@ -26,8 +26,9 @@ from sibyl.api.routes.tasks import (
 from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl.services.work_item_workflow import WorkItemAction, WorkItemTransition
 from sibyl_core.auth import MemoryPolicyContext, OrganizationRole, ProjectRole
+from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import EntityType
-from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.models.tasks import TaskPriority, TaskStatus
 
 
 def _request(*, idempotency_key: str | None = None) -> MagicMock:
@@ -500,6 +501,41 @@ async def test_queued_status_edit_leaves_the_completion_to_the_locked_job() -> N
 
     update_data = enqueue.await_args.args[1]
     assert update_data == {"modified_by": str(user.id), "status": TaskStatus.DONE}
+
+
+@pytest.mark.asyncio
+async def test_a_guarded_update_answers_a_conflict_instead_of_queueing() -> None:
+    """A queued write has nobody to tell that its expected_revision was stale."""
+    org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
+    user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
+    enqueue = AsyncMock(return_value="job-123")
+    entity_manager = SimpleNamespace(
+        update=AsyncMock(side_effect=RevisionConflictError("task-123", 1, 4))
+    )
+    runtime = SimpleNamespace(entity_manager=entity_manager, relationship_manager=None)
+
+    @asynccontextmanager
+    async def held_lock(*_args, **_kwargs):
+        yield "token"
+
+    with (
+        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
+        patch("sibyl.api.routes.tasks.entity_lock", held_lock),
+        patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl.jobs.queue.enqueue_update_task", enqueue),
+        pytest.raises(HTTPException) as exc,
+    ):
+        await update_task(
+            task_id="task-123",
+            request=UpdateTaskRequest(priority=TaskPriority.HIGH, expected_revision=1),
+            sync=False,
+            org=org,
+            user=user,
+            auth=SimpleNamespace(),
+        )
+
+    assert exc.value.status_code == 409
+    enqueue.assert_not_awaited()
 
 
 @pytest.mark.asyncio

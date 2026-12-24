@@ -238,8 +238,8 @@ these:
 ::: warning Send `sync=true` when it matters that the update worked
 
 Without it, the update is only queued. You get `200` and `Update queued`, and `mutation_receipt` has
-`applied: false`. If the update then fails, for example because `expected_revision` is old, nothing
-tells you.
+`applied: false`. If the update then fails, nothing tells you. An update with `expected_revision` is
+never queued: it always answers after the write, or with `409` if the task has changed.
 
 :::
 

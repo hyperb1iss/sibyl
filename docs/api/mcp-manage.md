@@ -105,7 +105,7 @@ technologies, branch_name, pr_url, task_order
 ```
 
 It waits for the write. Set `data.sync` to `false` to queue the change and return at once with a
-`job_id`. To move a task to another epic, use
+`job_id`. A change with `expected_revision` always waits. To move a task to another epic, use
 [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#update-task).
 
 ## Epic Workflow Actions

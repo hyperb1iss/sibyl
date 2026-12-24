@@ -961,6 +961,8 @@ async def update_task(
     By default, enqueues the update to the background worker and returns
     immediately (async fast path). Pass ``?sync=true`` to wait for the
     update to complete inline — useful when the caller needs confirmation.
+    An update that names ``expected_revision`` always runs inline: the caller
+    asked to hear about a conflict, and a queued write has nobody to tell.
     """
     from sibyl.jobs.queue import enqueue_update_task as enqueue_update_task_async
 
@@ -1010,20 +1012,15 @@ async def update_task(
         await _verify_epic_exists(runtime.entity_manager, request.epic_id)
 
     # --- Async fast path (default) ---
-    if not sync:
-        enqueue_kwargs: dict[str, Any] = {
-            "epic_id": request.epic_id,
-            "new_status": request.status.value if request.status else None,
-            "add_depends_on": request.add_depends_on,
-            "remove_depends_on": request.remove_depends_on,
-        }
-        if request.expected_revision is not None:
-            enqueue_kwargs["expected_revision"] = request.expected_revision
+    if not sync and request.expected_revision is None:
         job_id = await enqueue_update_task_async(
             task_id,
             update_data,
             group_id,
-            **enqueue_kwargs,
+            epic_id=request.epic_id,
+            new_status=request.status.value if request.status else None,
+            add_depends_on=request.add_depends_on,
+            remove_depends_on=request.remove_depends_on,
         )
         response = TaskActionResponse(
             success=True,
@@ -1051,7 +1048,7 @@ async def update_task(
         )
         return response
 
-    # --- Sync path (?sync=true) — existing inline behaviour ---
+    # --- Inline path (?sync=true, or a guarded update) ---
     async with _locked_task_write(group_id, task_id) as runtime:
         updated, epic_started = await _write_task_update(runtime, task_id, request, update_data)
 
