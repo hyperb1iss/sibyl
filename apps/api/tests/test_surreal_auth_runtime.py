@@ -2841,55 +2841,6 @@ async def test_list_memory_space_members_scopes_by_org_and_space(
 
 
 @pytest.mark.asyncio
-async def test_update_memory_space_preserves_manual_disabled_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    org_id = uuid4()
-    user_id = uuid4()
-    space_id = uuid4()
-    now = datetime(2026, 5, 14, 12, 0, tzinfo=UTC)
-    existing = {
-        "uuid": str(space_id),
-        "organization_id": str(org_id),
-        "memory_scope": "project",
-        "scope_key": "project_alpha",
-        "name": "Project memory",
-        "description": None,
-        "state": "disabled",
-        "disabled_reason": "manually_disabled",
-        "metadata": {},
-        "created_by_user_id": str(user_id),
-        "created_at": now,
-        "updated_at": now,
-    }
-    written_records: list[dict[str, object]] = []
-
-    async def execute_query(_query: str, **kwargs):
-        if "record" in kwargs:
-            written_records.append(kwargs["record"])
-            return [kwargs["record"]]
-        return [existing]
-
-    client = SimpleNamespace(execute_query=AsyncMock(side_effect=execute_query))
-    monkeypatch.setattr(
-        surreal_auth_runtime,
-        "_auth_client_scope",
-        lambda: _StaticAuthClientScope(client),
-    )
-
-    space = await surreal_auth_runtime.update_memory_space(
-        organization_id=org_id,
-        space_id=space_id,
-        metadata={"fresh": True},
-    )
-
-    assert space.state == "disabled"
-    assert space.disabled_reason == "manually_disabled"
-    assert written_records[0]["state"] == "disabled"
-    assert written_records[0]["disabled_reason"] == "manually_disabled"
-
-
-@pytest.mark.asyncio
 async def test_start_device_authorization_uses_shared_device_code_primitives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

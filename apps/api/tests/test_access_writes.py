@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from functools import partial
 from itertools import count
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,7 +15,7 @@ from fastapi import HTTPException, Request
 
 from sibyl.persistence.organization_common import InvitationAcceptance, InvitationRecord
 from sibyl.persistence.surreal import content, member_handles, organization_runtime
-from sibyl.persistence.surreal.auth_runtime import _common as auth_common
+from sibyl.persistence.surreal.auth_runtime import _common as auth_common, projects
 from sibyl.persistence.surreal.auth_runtime.sessions import validate_access_session
 from sibyl.persistence.surreal.member_handles import handle_retired
 from sibyl_core.auth import OrganizationRole
@@ -256,4 +258,130 @@ async def test_nobody_joins_an_organization_that_was_deleted(
             break
         assert await _roles(invitations, organization) == {}, query_number
         assert await _invitation(invitations, invitation) is None, query_number
+    assert query_number, "the two never overlapped"
+
+
+# --- teams and memory spaces -----------------------------------------------
+
+
+async def _team(auth: SurrealAuthClient) -> tuple[UUID, str, UUID]:
+    """A team, with the memory space that came with it."""
+    organization = uuid4()
+    team = await projects.create_team_record(
+        organization_id=organization, created_by_user_id=USER, name="Night Shift"
+    )
+    space = await _space(auth, str(team.id))
+    assert space is not None
+    return organization, str(team.id), UUID(str(space["uuid"]))
+
+
+async def _space(auth: SurrealAuthClient, team: str) -> dict[str, object] | None:
+    rows = normalize_records(
+        await auth.execute_query("SELECT * FROM memory_spaces WHERE scope_key = $team;", team=team)
+    )
+    return rows[0] if rows else None
+
+
+async def _rename_team(organization: UUID, team: str, _space: UUID) -> None:
+    await projects.update_team_record(organization_id=organization, team_ref=team, name="Day Shift")
+
+
+async def _rename_space(organization: UUID, _team: str, space: UUID) -> None:
+    await projects.update_memory_space(
+        organization_id=organization, space_id=space, name="Day Shift memory"
+    )
+
+
+EDITS = pytest.mark.parametrize("edit", [_rename_team, _rename_space])
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@EDITS
+async def test_no_edit_switches_a_disabled_memory_space_back_on(
+    auth: SurrealAuthClient,
+    edit: Callable[[UUID, str, UUID], Awaitable[None]],
+    before: bool,
+) -> None:
+    for query_number in count():
+        ids = await _team(auth)
+        organization, team, space = ids
+        _, _, overlapped = await _run_with(
+            auth,
+            partial(edit, *ids),
+            partial(
+                projects.update_memory_space,
+                organization_id=organization,
+                space_id=space,
+                state="disabled",
+            ),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        saved = await _space(auth, team)
+        assert saved is not None
+        assert saved["state"] == "disabled", query_number
+        assert saved["disabled_reason"] == "manually_disabled", query_number
+        assert saved["name"] == "Day Shift memory", query_number
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@EDITS
+async def test_no_edit_brings_back_a_deleted_team(
+    auth: SurrealAuthClient,
+    edit: Callable[[UUID, str, UUID], Awaitable[None]],
+    before: bool,
+) -> None:
+    async def edit_if_there(*ids: object) -> None:
+        with suppress(HTTPException):
+            await edit(*ids)
+
+    for query_number in count():
+        ids = await _team(auth)
+        organization, team, _ = ids
+        _, _, overlapped = await _run_with(
+            auth,
+            partial(edit_if_there, *ids),
+            partial(projects.delete_team_record, organization_id=organization, team_ref=team),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        assert await projects.list_team_records(organization_id=organization) == [], query_number
+        assert await _space(auth, team) is None, query_number
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+async def test_two_edits_of_a_team_are_both_kept(auth: SurrealAuthClient, before: bool) -> None:
+    for query_number in count():
+        ids = await _team(auth)
+        organization, team, _ = ids
+        _, _, overlapped = await _run_with(
+            auth,
+            partial(_rename_team, *ids),
+            partial(
+                projects.update_team_record,
+                organization_id=organization,
+                team_ref=team,
+                slug="nights",
+                description="After dark",
+            ),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        [saved] = await projects.list_team_records(organization_id=organization)
+        space = await _space(auth, team)
+        assert (saved.name, saved.description) == ("Day Shift", "After dark"), query_number
+        assert space is not None
+        assert (space["name"], space["description"]) == ("Day Shift memory", "After dark")
+        assert space["metadata"] == {"team_id": team, "team_slug": saved.slug}, query_number
     assert query_number, "the two never overlapped"
