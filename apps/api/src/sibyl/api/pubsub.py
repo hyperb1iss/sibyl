@@ -66,7 +66,7 @@ async def shutdown_pubsub() -> None:
     await bus.disconnect()
 
 
-async def publish_event(event: str, data: dict[str, Any], *, org_id: str | None = None) -> None:
+async def publish_event(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Publish an event through the active coordination backend."""
     _invalidate_graph_caches_for_event(event, org_id)
     bus = get_pubsub()
