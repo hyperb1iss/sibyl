@@ -35,7 +35,7 @@ def register_observability_tools(mcp: MCPServer) -> None:
 
         Args:
             limit: Maximum entries to return (default 50, max 500)
-            service: Filter by service name (api, worker)
+            service: Filter by service name. A separate worker logs on its own host
             level: Filter by log level (debug, info, warning, error)
 
         Returns:
@@ -44,7 +44,6 @@ def register_observability_tools(mcp: MCPServer) -> None:
         Examples:
             logs()                    # Last 50 entries
             logs(limit=100)           # Last 100 entries
-            logs(service="worker")    # Worker logs only
             logs(level="error")       # Errors only
         """
         from sibyl_core.logging import LogBuffer

@@ -42,7 +42,7 @@ async def get_logs(
 
     Args:
         limit: Maximum entries to return (1-500)
-        service: Filter by service name (api, worker, etc.)
+        service: Filter by service name. A separate worker logs on its own host
         level: Filter by log level (info, error, warning, debug)
 
     Returns:
