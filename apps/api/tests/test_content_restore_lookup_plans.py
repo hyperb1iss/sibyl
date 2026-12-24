@@ -15,10 +15,14 @@ import pytest
 
 from sibyl.persistence import content_archive
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
+from sibyl_core.backends.surreal.in_clumps import IN_CLUMP
 from tests.test_content_restore_unique_keys import _capture, _source_rows
 
 _DELETE_FILTER = re.compile(r"\bDELETE\s+(?:FROM\s+)?([a-z_]+)\s+WHERE\b([^;]*)")
 _IDENTITY_READ = re.compile(r"\$existing\s*=\s*SELECT\b[^;]*?\bFROM\s+([a-z_]+)\s+WHERE\b([^;]*)")
+_OWNER_READ = re.compile(
+    r"SELECT VALUE organization_id\s+FROM\s+([a-z_]+)\s+WHERE\s+[a-z_]+\s+(?:IN|=)\s+([^;()]*)"
+)
 _VARIABLE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 # Rows restored by deleting and recreating them, and rows kept as retained
 # operation history, which are only read.
@@ -91,3 +95,61 @@ async def test_restore_deletes_and_reads_rows_by_client_parameter(stores, monkey
         )
     restored = await destination.execute_query("SELECT VALUE uuid FROM document_chunks;")
     assert len(restored) == 1
+
+
+async def _archive_with_chunks(stores, monkeypatch, org: str, count: int) -> dict:
+    """Point the archive code at the destination, with ``count`` chunks to restore there."""
+    source, destination = stores
+    factory = _source_rows(org)["document_chunks"]
+    chunks = [{**factory(), "uuid": str(uuid4()), "chunk_index": n} for n in range(count)]
+    for chunk in chunks:
+        await source.execute_query("CREATE document_chunks CONTENT $record;", record=chunk)
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: source)
+    payload = await content_archive.export_content_archive_payload(org)
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: destination)
+    return payload
+
+
+async def test_restore_reads_who_owns_a_row_by_client_parameter(stores, monkeypatch):
+    org = str(uuid4())
+    payload = await _archive_with_chunks(stores, monkeypatch, org, IN_CLUMP + 3)
+    destination = stores[1]
+    sent: list[tuple[str, dict]] = []
+    execute = destination.execute_query
+
+    async def recording(query, **params):
+        sent.append((query, params))
+        return await execute(query, **params)
+
+    monkeypatch.setattr(destination, "execute_query", recording)
+
+    result = await content_archive.restore_content_archive_payload(payload)
+
+    assert result.success, result.errors
+    reads = [
+        (match.group(1), match.group(2).strip(), params)
+        for query, params in sent
+        for match in _OWNER_READ.finditer(query)
+    ]
+    for table, operand, params in reads:
+        assert operand.removeprefix("$") in params, f"{table} is filtered on {operand}"
+        assert len(params[operand.removeprefix("$")]) <= IN_CLUMP
+    assert [table for table, _, _ in reads] == ["document_chunks"] * 2
+
+
+async def test_restore_refuses_a_row_another_organization_holds(stores, monkeypatch):
+    org = str(uuid4())
+    payload = await _archive_with_chunks(stores, monkeypatch, org, IN_CLUMP + 3)
+    destination = stores[1]
+    # The last row of the archive, so its owner is read with the last clump.
+    held = payload["tables"]["document_chunks"][-1]
+    foreign = {**_source_rows(str(uuid4()))["document_chunks"](), "uuid": held["uuid"]}
+    await destination.execute_query("CREATE document_chunks CONTENT $record;", record=foreign)
+
+    result = await content_archive.restore_content_archive_payload(payload)
+
+    assert not result.success
+    assert any("belongs to another organization" in error for error in result.errors)
+    assert await destination.execute_query("SELECT VALUE uuid FROM document_chunks;") == [
+        held["uuid"]
+    ]
