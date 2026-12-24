@@ -81,8 +81,8 @@ Every hexagon is one memory, task or project, colored by its kind. The newest ar
 - **Find** something by name, or pick kinds from the list to light up only those.
 - **Replay** shows the map being built, from the first day to now.
 
-What anyone saves while you watch lands on the map a few seconds later. Topics are left out until you
-add them, because there are usually more of them than of everything else.
+What anyone saves while you watch lands on the map a few seconds later. Topics are left out until
+you add them, because there are usually more of them than of everything else.
 
 The map also works from the keyboard. Arrow keys move between groups, Enter opens the newest memory
 in one, `+` and `-` zoom, and Escape goes back out.
