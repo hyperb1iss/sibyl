@@ -317,6 +317,7 @@ describe('StreamsView', () => {
     await user.type(field, 'hold on{Escape}');
     expect(field).toHaveValue('hold on');
     expect(field).not.toHaveFocus();
+    expect(screen.getByRole('dialog')).toBeVisible();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
