@@ -7,8 +7,9 @@ import { countOf } from '@/components/home/home-format';
 import { VelocityBars } from '@/components/metrics/velocity-bars';
 import { StatusTiles } from '@/components/tasks/status-bar';
 import { TaskGroups, TaskRowsSkeleton } from '@/components/tasks/task-rows';
-import { HEAD_ACTION, WorkHead } from '@/components/tasks/work-head';
+import { HEAD_ACTION, HeadIcon, WorkHead } from '@/components/tasks/work-head';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EditPencil, ExternalLink, FolderKanban, STATUS_ICONS } from '@/components/ui/icons';
 import { isMemoryType } from '@/lib/constants/entities';
 import { withProjectsContext } from '@/lib/constants/navigation';
 import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
@@ -149,6 +150,7 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
       ) : (
         <WorkHead
           fill={fill}
+          icon={STATUS_ICONS[state.status]}
           as="h2"
           eyebrow={projectLine(item)}
           title={project.name}
@@ -179,10 +181,12 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
           )}
           <div className="mt-2 flex flex-wrap gap-1">
             <Link href={withProjectsContext('/tasks', project.id)} className={HEAD_ACTION}>
+              <HeadIcon icon={FolderKanban} />
               open the board
             </Link>
             {repo && (
               <a href={repo} target="_blank" rel="noopener noreferrer" className={HEAD_ACTION}>
+                <HeadIcon icon={ExternalLink} />
                 open the repository
               </a>
             )}
@@ -195,6 +199,7 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
               onClick={() => setEditing(true)}
               className={`${HEAD_ACTION} disabled:opacity-60`}
             >
+              <HeadIcon icon={EditPencil} />
               edit
             </button>
           </div>

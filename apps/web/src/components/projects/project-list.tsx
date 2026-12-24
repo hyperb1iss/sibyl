@@ -1,4 +1,5 @@
 import { StatusStrip } from '@/components/tasks/status-bar';
+import { StatusHex } from '@/components/ui/kind-hex';
 import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
 import { type ProjectItem, projectLine, projectState } from './project-state';
 
@@ -34,10 +35,7 @@ function Row({
           : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`hex w-9 shrink-0 ${fill} ${selected ? 'lg:bg-current' : ''}`}
-      />
+      <StatusHex status={state.status} word={state.label} onFill={selected && 'lg'} />
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-xl leading-tight font-semibold font-wide break-words">
           {project.name}
@@ -53,7 +51,7 @@ function Row({
   );
 }
 
-/** Every project, the ones that need a person first. */
+/** Every project, each led by where it stands. */
 export function ProjectList({
   items,
   selectedId,

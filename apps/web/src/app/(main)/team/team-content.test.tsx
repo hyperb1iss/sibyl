@@ -194,9 +194,12 @@ describe('TeamContent', () => {
     expect(quiet.closest('article')).toBeNull();
 
     const ada = within(people).getByRole('button', { name: 'Ada Lovelace' }).closest('article');
-    expect(ada).toHaveTextContent(
-      'Saved twelve captures, four notes and five more. Finished five tasks and opened three.'
-    );
+    const did = within(ada as HTMLElement).getByRole('list', { name: 'What Ada Lovelace did' });
+    expect(
+      within(did)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual(['5 tasks done', '3 tasks opened', '12 captures', '4 notes', '5 more memories']);
 
     await waitFor(() =>
       expect(
@@ -204,9 +207,9 @@ describe('TeamContent', () => {
       ).toHaveTextContent('you, admin')
     );
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('four people at work.');
-    expect(
-      screen.getByText(/^In the last 7 days the team saved .* and finished ten tasks/)
-    ).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Done in the last 7 days' })).toHaveTextContent(
+      '10 tasks done'
+    );
   });
 
   it('defaults to seven days and refetches when the window changes', async () => {
@@ -246,7 +249,7 @@ describe('TeamContent', () => {
     expect(people).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByLabelText('Loading team activity')).not.toBeInTheDocument();
     // The summary still describes the data on screen, not the pending window.
-    expect(screen.getByText(/^In the last 7 days the team saved/)).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Done in the last 7 days' })).toBeVisible();
   });
 
   it('opens a first visit on one project and never asks for every project', async () => {
@@ -502,7 +505,6 @@ describe('TeamContent', () => {
     renderTeam();
     const people = await screen.findByRole('region', PEOPLE);
     expect(within(people).queryByText(/listening/)).toBeNull();
-    expect(screen.queryByText(/listening right now/)).toBeNull();
   });
 
   it('shows who is listening right now, first', async () => {
@@ -517,7 +519,7 @@ describe('TeamContent', () => {
       )
     );
     expect(within(people).getAllByRole('button')[0]).toHaveTextContent('Katherine Johnson');
-    expect(screen.getByText(/^One agent is listening right now\./)).toBeVisible();
+    expect(screen.getByText('1 listening now')).toBeVisible();
   });
 
   it('asks for several selected projects in one request', async () => {

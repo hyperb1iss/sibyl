@@ -12,6 +12,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Archive,
+  ChevronDown,
+  EditPencil,
+  GitPullRequest,
+  STATUS_ICONS,
+} from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api/graph';
 import type { TaskStatus } from '@/lib/api/work-items';
@@ -26,7 +33,7 @@ import { TaskFacts } from './task-facts';
 import { TaskLearnings } from './task-learnings';
 import { TaskNotesSection } from './task-notes-section';
 import { NEXT_STEPS, statusLook } from './task-state';
-import { HEAD_ACTION, WorkHead } from './work-head';
+import { HEAD_ACTION, HeadIcon, WorkHead } from './work-head';
 
 /** One task: its state and the next step set large, then everything said about it. */
 export function TaskDetailPanel({ task }: { task: Entity }) {
@@ -96,6 +103,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
       ) : (
         <WorkHead
           fill={fill}
+          icon={status === 'archived' ? Archive : STATUS_ICONS[status]}
           eyebrow={
             <>
               {label}
@@ -135,6 +143,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
                 onClick={() => void moveTo(step.to)}
                 className={HEAD_ACTION}
               >
+                <HeadIcon icon={STATUS_ICONS[step.to]} />
                 {step.label}
               </button>
             ))}
@@ -145,6 +154,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
                 rel="noopener noreferrer"
                 className={HEAD_ACTION}
               >
+                <HeadIcon icon={GitPullRequest} />
                 open the pull request
               </a>
             )}
@@ -155,6 +165,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
                 className={HEAD_ACTION}
               >
                 move it
+                <HeadIcon icon={ChevronDown} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 <DropdownMenuRadioGroup
@@ -170,6 +181,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
               </DropdownMenuContent>
             </DropdownMenu>
             <button type="button" onClick={() => setEditing(true)} className={HEAD_ACTION}>
+              <HeadIcon icon={EditPencil} />
               edit
             </button>
           </div>

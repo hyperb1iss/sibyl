@@ -35,8 +35,8 @@ const items = projectItems(
 const order = (sort: ProjectSort) => sortProjects(items, sort).map(item => item.project.id);
 
 describe('sortProjects', () => {
-  it('opens on what is stuck, even when something else is busier', () => {
-    expect(order('active')).toEqual(['stuck', 'busy', 'quiet', 'finished', 'empty', 'attic']);
+  it('opens on the busiest', () => {
+    expect(order('active')).toEqual(['busy', 'stuck', 'quiet', 'finished', 'empty', 'attic']);
   });
 
   it('keeps archived projects last whatever the order', () => {
@@ -54,14 +54,14 @@ describe('sortProjects', () => {
 });
 
 describe('projectState', () => {
-  it('says what most needs a person', () => {
+  it('says what is moving, else what it waits for', () => {
     const states = Object.fromEntries(
       items.map(item => [item.project.id, projectState(item).label])
     );
     expect(states).toEqual({
       quiet: 'up next',
-      busy: 'ready for review',
-      stuck: 'stuck',
+      busy: 'moving',
+      stuck: 'waiting',
       finished: 'all done',
       empty: 'no tasks yet',
       attic: 'archived',
@@ -73,10 +73,9 @@ describe('projectsHeadline', () => {
   const headline = (...ids: string[]) =>
     projectsHeadline(items.filter(item => ids.includes(item.project.id)));
 
-  it('leads with what is stuck, then with what is moving', () => {
-    expect(headline('quiet', 'busy', 'stuck')).toBe('one of three is stuck.');
-    expect(headline('stuck')).toBe("it's stuck.");
-    expect(headline('quiet', 'busy')).toBe('five tasks moving.');
+  it('counts the projects with something in play', () => {
+    expect(headline('quiet', 'busy', 'stuck')).toBe('two projects moving.');
+    expect(headline('quiet', 'busy')).toBe('one project moving.');
     expect(headline('quiet', 'finished')).toBe('all quiet.');
   });
 

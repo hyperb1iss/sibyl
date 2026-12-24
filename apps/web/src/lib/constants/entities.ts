@@ -172,45 +172,6 @@ export const ENTITY_COLORS = Object.fromEntries(
 // Default color for unknown entity types
 export const DEFAULT_ENTITY_COLOR = '#8b85a0';
 
-// Entity icons - visual identity for each type (Unicode symbols, no emojis)
-export const ENTITY_ICONS: Record<EntityType, string> = {
-  pattern: '◈',
-  rule: '⚡',
-  template: '◇',
-  guide: '§',
-  tool: '⚙',
-  language: '⟨⟩',
-  topic: '●',
-  episode: '◉',
-  procedure: '⇶',
-  knowledge_source: '▤',
-  config_file: '⚙',
-  slash_command: '/',
-  task: '☐',
-  project: '◆',
-  epic: '◈',
-  team: '⚑',
-  error_pattern: '⚠',
-  milestone: '◎',
-  source: '⊕',
-  document: '▤',
-  note: '✎',
-  concept: '○', // Generic entity
-  file: '▢', // File
-  function: 'ƒ', // Function
-  decision: '◆',
-  plan: '▷',
-  idea: '✧',
-  claim: '∴',
-  preference: '♥',
-  person: '☺',
-  place: '⌖',
-  event: '◷',
-  session: '◌',
-  domain: '⬡',
-  artifact: '▣',
-};
-
 // Get the canvas color for any entity type (with fallback)
 export function getEntityColor(type: string): string {
   return ENTITY_COLORS[type as EntityType] ?? DEFAULT_ENTITY_COLOR;

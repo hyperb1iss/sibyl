@@ -1,6 +1,7 @@
 'use client';
 
 import { memo, useMemo, useState } from 'react';
+import { STATUS_ICONS } from '@/components/ui/icons';
 import {
   Select,
   SelectContent,
@@ -50,9 +51,11 @@ export const TaskListMobile = memo(function TaskListMobile({
     return total;
   }, [tasks]);
 
-  // Opens on whatever is stuck, else on what is moving, until you pick.
+  // Opens on what is moving, else on whatever comes next, until you pick.
   const active =
-    picked ?? (['blocked', 'doing', 'todo'] as const).find(status => counts[status] > 0) ?? 'todo';
+    picked ??
+    (['doing', 'review', 'blocked', 'todo'] as const).find(status => counts[status] > 0) ??
+    'todo';
   const shown = useMemo(
     () =>
       sortTasks(
@@ -68,6 +71,7 @@ export const TaskListMobile = memo(function TaskListMobile({
         {TASK_STATUSES.map(status => {
           const { label, bgClass } = TASK_STATUS_CONFIG[status];
           const selected = status === active;
+          const Icon = STATUS_ICONS[status];
           return (
             <button
               key={status}
@@ -82,7 +86,10 @@ export const TaskListMobile = memo(function TaskListMobile({
               <span className="block text-3xl leading-none font-extrabold font-widest">
                 {formatCompactCount(counts[status])}
               </span>
-              {label}
+              <span className="mt-1 flex items-center gap-1.5">
+                <Icon width={18} height={18} strokeWidth={2.3} aria-hidden="true" />
+                {label}
+              </span>
             </button>
           );
         })}

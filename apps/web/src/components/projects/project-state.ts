@@ -24,7 +24,7 @@ export interface ProjectItem {
 export type ProjectSort = 'active' | 'urgent' | 'tasks' | 'completion' | 'name';
 
 export const PROJECT_SORTS: { value: ProjectSort; label: string }[] = [
-  { value: 'active', label: 'stuck, then busiest' },
+  { value: 'active', label: 'busiest first' },
   { value: 'urgent', label: 'most urgent first' },
   { value: 'tasks', label: 'biggest first' },
   { value: 'completion', label: 'nearly done first' },
@@ -64,8 +64,7 @@ function doneShare({ counts, total }: ProjectStats): number {
 }
 
 const COMPARE: Record<ProjectSort, (a: ProjectStats, b: ProjectStats) => number> = {
-  active: (a, b) =>
-    Number(b.counts.blocked > 0) - Number(a.counts.blocked > 0) || inPlay(b) - inPlay(a),
+  active: (a, b) => inPlay(b) - inPlay(a),
   urgent: (a, b) => b.urgent - a.urgent,
   tasks: () => 0,
   completion: (a, b) => doneShare(b) - doneShare(a),
@@ -84,9 +83,9 @@ export function sortProjects(items: ProjectItem[], sort: ProjectSort): ProjectIt
 }
 
 const STATE_WORDS: Record<TaskStatusType, string> = {
-  blocked: 'stuck',
-  review: 'ready for review',
   doing: 'moving',
+  review: 'ready for review',
+  blocked: 'waiting',
   todo: 'up next',
   backlog: 'not started',
   done: 'all done',
@@ -104,28 +103,21 @@ export function projectState({ stats, archived }: ProjectItem): {
     : { status: 'backlog', label: 'no tasks yet' };
 }
 
-/** The state and how much is left: "stuck, four to go". */
+/** How much is left, and what is waiting on somebody: "four to go, one waiting". */
 export function projectLine(item: ProjectItem): string {
   const { label } = projectState(item);
   const { counts, total } = item.stats;
-  if (total === 0) return label;
+  if (total === 0 || item.archived) return label;
   const left = total - counts.done;
-  return `${label}, ${left === 0 ? countOf(total, 'task') : `${countWord(left)} to go`}`;
+  if (left === 0) return `all ${countWord(total)} done`;
+  const waiting = counts.blocked > 0 ? `, ${countWord(counts.blocked)} waiting` : '';
+  return `${countWord(left)} to go${waiting}`;
 }
 
 /** The one thing the page says first. */
 export function projectsHeadline(items: ProjectItem[]): string {
   const live = items.filter(item => !item.archived);
-  const stuck = live.filter(item => item.stats.counts.blocked > 0).length;
-  if (stuck > 0) {
-    if (live.length === 1) return "it's stuck.";
-    if (stuck === live.length) return `all ${countWord(stuck)} are stuck.`;
-    return `${countWord(stuck)} of ${countWord(live.length)} ${stuck === 1 ? 'is' : 'are'} stuck.`;
-  }
-  const moving = live.reduce(
-    (total, { stats }) => total + stats.counts.doing + stats.counts.review,
-    0
-  );
-  if (moving > 0) return `${countOf(moving, 'task')} moving.`;
-  return 'all quiet.';
+  const moving = live.filter(({ stats }) => inPlay(stats) > 0).length;
+  if (moving === 0) return 'all quiet.';
+  return `${countOf(moving, 'project')} moving.`;
 }

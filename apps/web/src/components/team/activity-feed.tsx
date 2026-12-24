@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { countWord } from '@/components/home/home-format';
-import { ChevronDown } from '@/components/ui/icons';
+import { ChevronDown, type IconComponent } from '@/components/ui/icons';
+import { HexIcon } from '@/components/ui/kind-hex';
 import type { TeamActivityItem, TeamActivityPerson } from '@/lib/api/activity';
 import {
   activityLook,
@@ -47,22 +48,15 @@ function Time({ iso, now }: { iso: string; now: number }) {
   );
 }
 
-/** A block of the kind's color down the side, and whatever happened beside it. */
-function Row({ fill, label, children }: { fill: string; label: string; children: ReactNode }) {
-  return (
-    <li className="flex flex-col sm:flex-row">
-      <span
-        className={`shrink-0 px-4.5 py-1.5 text-lg font-bold font-wide break-words sm:w-32 sm:py-4 ${fill}`}
-      >
-        {label}
-      </span>
-      {children}
-    </li>
-  );
+/** What happened, led by an icon on the kind's color. */
+function Look({ icon, fill, label }: { icon: IconComponent; fill: string; label: string }) {
+  return <HexIcon icon={icon} fill={fill} label={label} />;
 }
 
 const ROW_BODY =
-  'flex min-w-0 flex-1 flex-wrap items-start gap-x-8 gap-y-2 bg-sc-bg-elevated px-5.5 py-4 text-left transition-colors duration-100 hover:bg-sc-bg-surface';
+  'flex min-h-16 w-full min-w-0 items-center gap-4.5 bg-sc-bg-elevated px-4.5 py-3 text-left transition-colors duration-100 hover:bg-sc-bg-surface';
+/** The name and the facts, side by side where there is room. */
+const ROW_WORDS = 'flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1.5';
 
 interface Actor {
   id: string;
@@ -94,15 +88,20 @@ function Facts({
           className="self-center"
         />
       )}
-      <span className="min-w-0 text-sc-fg-muted">
-        {where && <span className="block font-semibold text-sc-fg-primary">{where}</span>}
+      <span className="min-w-0 truncate text-sc-fg-muted">
         {actor && (
           <>
             <span>{actor.name}</span>
             {actor.isBot && ' (bot)'}
-            {', '}
           </>
         )}
+        {where && (
+          <>
+            {actor && ' in '}
+            <span>{where}</span>
+          </>
+        )}
+        {(actor || where) && ', '}
         <Time iso={at} now={now} />
       </span>
     </span>
@@ -128,13 +127,15 @@ interface EntryProps {
 
 function SingleRow({ entry, actor, showActor, projectOf, now }: EntryProps) {
   const [item] = entry.items;
-  const { label, fill } = activityLook(item);
+  const { label, icon, fill } = activityLook(item);
   return (
-    <Row label={label} fill={fill}>
-      <div className={`relative ${ROW_BODY}`}>
+    <li className={`relative ${ROW_BODY}`}>
+      <Look icon={icon} label={label} fill={fill} />
+      <div className={ROW_WORDS}>
         <Link
           href={item.href}
-          className="min-w-0 flex-[3_1_20rem] text-xl leading-snug font-semibold font-wide break-words after:absolute after:inset-0 after:content-['']"
+          title={item.title || undefined}
+          className="line-clamp-2 min-w-0 flex-[2.4_1_18rem] text-lg leading-snug font-semibold font-wide break-words after:absolute after:inset-0 after:content-[''] sm:line-clamp-1"
         >
           {item.title || 'Untitled'}
         </Link>
@@ -145,7 +146,7 @@ function SingleRow({ entry, actor, showActor, projectOf, now }: EntryProps) {
           now={now}
         />
       </div>
-    </Row>
+    </li>
   );
 }
 
@@ -153,65 +154,58 @@ function FoldedRow({ entry, actor, showActor, projectOf, now }: EntryProps) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const { items } = entry;
-  const { label, fill, verb, noun } = activityLook(items[0]);
+  const { label, icon, fill, verb, noun } = activityLook(items[0]);
   const names = items.map(projectOf).filter((name): name is string => name !== undefined);
   return (
-    <Row label={label} fill={fill}>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          onClick={() => setOpen(value => !value)}
-          className={ROW_BODY}
-        >
-          <span className="min-w-0 flex-[3_1_20rem]">
-            <span className="block text-xl leading-snug font-semibold font-wide">
-              {actor.name} {verb} {counted(items.length, noun)}
-            </span>
-            {!open && (
-              <span className="mt-0.5 line-clamp-2 text-sc-fg-muted">
-                {items.map(item => item.title || 'Untitled').join(', ')}
+    <li className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={() => setOpen(value => !value)}
+        className={ROW_BODY}
+      >
+        <Look icon={icon} label={label} fill={fill} />
+        <span className={ROW_WORDS}>
+          <span className="min-w-0 flex-[2.4_1_18rem] text-lg leading-snug font-semibold font-wide">
+            {actor.name} {verb} {counted(items.length, noun)}
+          </span>
+          <Facts
+            actor={showActor ? actor : undefined}
+            where={projectWords(names)}
+            at={items[0].at}
+            now={now}
+          />
+        </span>
+        <ChevronDown
+          width={22}
+          height={22}
+          aria-hidden="true"
+          className={`shrink-0 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {open && (
+        <ul id={listId} className="flex flex-col gap-1">
+          {items.map(item => (
+            <li key={item.id} className={`relative ${ROW_BODY} min-h-13! pl-19! max-sm:pl-4.5!`}>
+              <Link
+                href={item.href}
+                title={item.title || undefined}
+                className="line-clamp-2 min-w-0 flex-[2.4_1_12rem] leading-snug font-semibold break-words after:absolute after:inset-0 after:content-[''] sm:line-clamp-1"
+              >
+                {item.title || 'Untitled'}
+              </Link>
+              <span className="min-w-0 flex-[1_1_9rem] truncate text-sc-fg-muted">
+                {[projectOf(item)].filter(Boolean).map(name => (
+                  <span key={name}>{name}, </span>
+                ))}
+                <Time iso={item.at} now={now} />
               </span>
-            )}
-          </span>
-          <span className="flex min-w-0 flex-[1_1_12rem] items-center justify-between gap-4">
-            <Facts
-              actor={showActor ? actor : undefined}
-              where={projectWords(names)}
-              at={items[0].at}
-              now={now}
-            />
-            <ChevronDown
-              width={22}
-              height={22}
-              aria-hidden="true"
-              className={`shrink-0 ${open ? 'rotate-180' : ''}`}
-            />
-          </span>
-        </button>
-        {open && (
-          <ul id={listId} className="flex flex-col gap-1">
-            {items.map(item => (
-              <li key={item.id} className={`relative ${ROW_BODY} py-3!`}>
-                <Link
-                  href={item.href}
-                  className="min-w-0 flex-[3_1_20rem] text-lg leading-snug font-semibold break-words after:absolute after:inset-0 after:content-['']"
-                >
-                  {item.title || 'Untitled'}
-                </Link>
-                <span className="min-w-0 flex-[1_1_12rem] text-sc-fg-muted">
-                  {[projectOf(item)].filter(Boolean).map(name => (
-                    <span key={name}>{name}, </span>
-                  ))}
-                  <Time iso={item.at} now={now} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Row>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 

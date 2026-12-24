@@ -6,16 +6,23 @@ import {
   type StatusCounts,
 } from '@/components/tasks/task-state';
 import type { EpicStatus, EpicSummary } from '@/lib/api/work-items';
-import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
+import { TASK_STATUS_CONFIG, type TaskStatusType } from '@/lib/constants/tasks';
 
-/** An epic wears the color of the task status it amounts to. Listed most pressing first. */
-export const EPIC_LOOK: Record<EpicStatus, { label: string; fill: string }> = {
-  blocked: { label: 'blocked', fill: TASK_STATUS_CONFIG.blocked.bgClass },
-  in_progress: { label: 'moving', fill: TASK_STATUS_CONFIG.doing.bgClass },
-  planning: { label: 'planned', fill: TASK_STATUS_CONFIG.todo.bgClass },
-  completed: { label: 'done', fill: TASK_STATUS_CONFIG.done.bgClass },
-  archived: { label: 'archived', fill: TASK_STATUS_CONFIG.backlog.bgClass },
+/** An epic wears the look of the task status it amounts to. Listed liveliest first. */
+const EPIC_TASK_STATUS: Record<EpicStatus, { label: string; status: TaskStatusType }> = {
+  in_progress: { label: 'moving', status: 'doing' },
+  blocked: { label: 'waiting', status: 'blocked' },
+  planning: { label: 'planned', status: 'todo' },
+  completed: { label: 'done', status: 'done' },
+  archived: { label: 'archived', status: 'backlog' },
 };
+
+export const EPIC_LOOK = Object.fromEntries(
+  Object.entries(EPIC_TASK_STATUS).map(([epic, { label, status }]) => [
+    epic,
+    { label, status, fill: TASK_STATUS_CONFIG[status].bgClass },
+  ])
+) as Record<EpicStatus, { label: string; status: TaskStatusType; fill: string }>;
 
 export const EPIC_STATUSES = Object.keys(EPIC_LOOK) as EpicStatus[];
 
@@ -37,8 +44,9 @@ function epicStatus(stored: string | undefined, counts: StatusCounts): EpicStatu
     return EPIC_STATUSES.includes(stored as EpicStatus) ? (stored as EpicStatus) : 'planning';
   }
   if (counts.done === total) return 'completed';
+  if (counts.doing + counts.review > 0) return 'in_progress';
   if (counts.blocked > 0) return 'blocked';
-  if (counts.doing + counts.review + counts.done > 0) return 'in_progress';
+  if (counts.done > 0) return 'in_progress';
   return 'planning';
 }
 
@@ -79,7 +87,7 @@ export type EpicSort =
   'pressing' | 'updated_desc' | 'name_asc' | 'name_desc' | 'priority' | 'progress';
 
 export const EPIC_SORTS: { value: EpicSort; label: string }[] = [
-  { value: 'pressing', label: 'stuck, then moving' },
+  { value: 'pressing', label: 'moving first' },
   { value: 'updated_desc', label: 'newest changes first' },
   { value: 'priority', label: 'most urgent first' },
   { value: 'progress', label: 'nearly done first' },
@@ -120,8 +128,8 @@ export function epicsHeadline(items: EpicItem[]): string {
   const count = (status: EpicStatus) => items.filter(item => item.status === status).length;
   const say = (amount: number, state: string) =>
     `${countWord(amount)} ${amount === 1 ? 'epic is' : 'epics are'} ${state}.`;
-  if (count('blocked') > 0) return say(count('blocked'), 'stuck');
   if (count('in_progress') > 0) return say(count('in_progress'), 'moving');
+  if (count('blocked') > 0) return say(count('blocked'), 'waiting');
   if (count('planning') > 0) return say(count('planning'), 'planned');
   return 'every epic is done.';
 }

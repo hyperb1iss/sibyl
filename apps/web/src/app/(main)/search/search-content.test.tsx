@@ -229,9 +229,9 @@ describe('SearchContent', () => {
     expect(
       screen.getByRole('link', { name: 'Late refunds reopen a closed month' })
     ).toHaveAttribute('href', '/entities/error_pattern_1');
-    expect(screen.getByText('gotcha')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'gotcha' })).toBeInTheDocument();
     expect(screen.getByText('Billing')).toBeInTheDocument();
-    expect(screen.getByText('Ada')).toBeInTheDocument();
+    expect(screen.getByRole('article')).toHaveTextContent('Billing, Ada');
   });
 
   it('says what to try when nothing matches', () => {

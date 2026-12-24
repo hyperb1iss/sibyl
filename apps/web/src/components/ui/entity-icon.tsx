@@ -1,84 +1,88 @@
 import {
-  ArrowRight,
   Book,
+  BoxIso,
   Calendar,
-  ChatBubble,
-  CheckCircle,
-  Circle,
+  ChatLines,
+  CheckSquare,
   Code,
   CodeBrackets,
-  Combine,
   Cube,
-  EditPencil,
-  Flare,
-  Flash,
   Folder,
+  GitFork,
   Globe,
+  GraduationCap,
   Group,
   Hashtag,
   Heart,
   Hexagon,
-  Journal,
-  Label,
-  LightBulb,
-  List,
+  LightBulbOn,
+  Map as MapIcon,
   MapPin,
   MultiplePages,
-  Package,
+  Notes,
+  OpenBook,
   Page,
-  QuoteMessage,
+  PageEdit,
+  PinSolid,
+  Puzzle,
   Settings,
+  ShieldCheck,
   Star,
+  TaskList,
   Terminal,
+  Tools,
   User,
-  WarningTriangle,
+  WarningTriangleSolid,
 } from 'iconoir-react';
-import type { ComponentType, SVGProps } from 'react';
+import type { IconComponent } from '@/components/ui/icons';
 import type { EntityType } from '@/lib/constants/entities';
-
-type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
 // Map entity types to Iconoir icons
 const ENTITY_ICON_MAP: Record<EntityType, IconComponent> = {
-  pattern: Combine,
-  rule: Flash,
-  template: EditPencil,
-  guide: Label,
-  tool: Settings,
+  pattern: Puzzle,
+  rule: ShieldCheck,
+  template: PageEdit,
+  guide: OpenBook,
+  tool: Tools,
   language: Code,
   topic: Hashtag,
-  episode: Flare,
-  procedure: ArrowRight,
+  episode: GraduationCap,
+  procedure: TaskList,
   knowledge_source: Book,
   config_file: Settings,
   slash_command: Terminal,
-  task: List,
+  task: CheckSquare,
   project: Folder,
   team: Group,
   epic: MultiplePages,
-  error_pattern: WarningTriangle,
+  error_pattern: WarningTriangleSolid,
   milestone: Star,
   source: Globe,
-  document: Journal,
-  note: EditPencil,
-  concept: Circle,
+  document: Book,
+  note: Notes,
+  concept: Hexagon,
   file: Page,
   function: CodeBrackets,
-  decision: CheckCircle,
-  plan: List,
-  idea: LightBulb,
-  claim: QuoteMessage,
+  decision: GitFork,
+  plan: MapIcon,
+  idea: LightBulbOn,
+  claim: PinSolid,
   preference: Heart,
   person: User,
   place: MapPin,
   event: Calendar,
-  session: ChatBubble,
+  session: ChatLines,
   domain: Hexagon,
-  artifact: Package,
+  artifact: BoxIso,
 };
 
 // Fallback icon for unknown types
 const DEFAULT_ICON = Cube;
+
+/** The icon for a kind of thing, unknown kinds included. */
+export function entityIcon(type: string): IconComponent {
+  return ENTITY_ICON_MAP[type as EntityType] ?? DEFAULT_ICON;
+}
 
 interface EntityIconProps {
   type: string;
@@ -87,9 +91,8 @@ interface EntityIconProps {
 }
 
 export function EntityIcon({ type, size = 14, className = '' }: EntityIconProps) {
-  const Icon = ENTITY_ICON_MAP[type as EntityType] ?? DEFAULT_ICON;
-  return <Icon width={size} height={size} className={className} />;
+  const Icon = entityIcon(type);
+  return (
+    <Icon width={size} height={size} strokeWidth={2} aria-hidden="true" className={className} />
+  );
 }
-
-// Export the map for direct access if needed
-export { ENTITY_ICON_MAP };

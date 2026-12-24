@@ -135,11 +135,13 @@ describe('ProjectsContent', () => {
 
     expect(hooks.useProjectSummaries).toHaveBeenCalledWith(initialProjectSummaries);
     const list = within(screen.getByRole('navigation', { name: 'Projects' }));
-    expect(list.getByRole('link', { name: /Alpha\s*moving, one to go/ })).toBeInTheDocument();
-    expect(list.getByRole('link', { name: /Beta\s*stuck, two to go/ })).toBeInTheDocument();
+    expect(list.getByRole('link', { name: /^moving\s*Alpha\s*one to go$/ })).toBeInTheDocument();
+    expect(
+      list.getByRole('link', { name: /^ready for review\s*Beta\s*two to go, one waiting$/ })
+    ).toBeInTheDocument();
   });
 
-  it('opens on the stuck project when the link names none', () => {
+  it('opens on the busiest project when the link names none', () => {
     render(
       <ProjectsContent
         initialProjects={initialProjects}
@@ -147,7 +149,7 @@ describe('ProjectsContent', () => {
       />
     );
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('one of two is stuck.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('two projects moving.');
     expect(screen.getByRole('heading', { level: 2, name: 'Beta' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Alpha' })).not.toBeInTheDocument();
   });

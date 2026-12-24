@@ -221,7 +221,7 @@ describe('CommandPalette', () => {
     const dialog = screen.getByRole('dialog', { name: /command palette/i });
     const work = await within(dialog).findByRole('group', { name: 'work' });
     expect(within(work).getByRole('option', { name: /ship the omnibox/i })).toBeInTheDocument();
-    expect(within(work).getByText('task')).toBeInTheDocument();
+    expect(within(work).getByRole('img', { name: 'task' })).toBeInTheDocument();
 
     const memory = within(dialog).getByRole('group', { name: 'memory' });
     expect(
