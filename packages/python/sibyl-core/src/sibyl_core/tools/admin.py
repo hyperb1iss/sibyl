@@ -1216,7 +1216,7 @@ async def backfill_episode_task_relationships(
         )
 
         return EpisodeRelationshipBackfillResult(
-            success=True,
+            success=not errors,
             relationships_created=relationships_created,
             episodes_already_linked=episodes_already_linked,
             episodes_without_task=episodes_without_task,
