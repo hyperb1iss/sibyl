@@ -75,8 +75,8 @@ app, and `moon run stop` also stops the database. Your data stays in `.moon/cach
 
 Some things to know:
 
-- **Edits to `apps/web` and `apps/api` reload by themselves.** After a change to `sibyl-core`,
-  restart `moon run dev`: the API watches only its own folder.
+- **Edits to `apps/web`, `apps/api` and `sibyl-core` reload by themselves.** The API restarts when
+  you save a file in either Python package.
 - **Settings come from your shell.** The dev server does not read a `.env` file. The
   [environment variable reference](docs/deployment/environment.md) lists every setting, including
   the other embedding and language model providers. You do not need `SIBYL_JWT_SECRET`: the server

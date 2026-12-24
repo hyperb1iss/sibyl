@@ -2,8 +2,8 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Search, X } from '@/components/ui/icons';
+import { KindHex } from '@/components/ui/kind-hex';
 import { getEntityFill, getEntityLabel } from '@/lib/constants/entities';
-import { KindHex } from './kind-hex';
 import type { ZoomLevelName } from './semantic-zoom';
 
 const BLOCK =
@@ -107,7 +107,7 @@ export function KindFilter({
               selected ? getEntityFill(type) : 'bg-sc-bg-highlight hover:bg-sc-bg-elevated'
             }`}
           >
-            <KindHex type={type} solid={selected} />
+            <KindHex type={type} size="xs" onFill={selected} labelled={false} />
             <span className="min-w-0 flex-1 truncate">{getEntityLabel(type)}</span>
             <span className="font-extrabold font-widest">{count.toLocaleString()}</span>
           </button>

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { memo } from 'react';
 import { dayLabel, daysUntil } from '@/components/editable/day';
+import { PriorityMark } from '@/components/tasks/priority-mark';
 import type { TaskSummary } from '@/lib/api/work-items';
 
 interface TaskCardProps {
@@ -31,17 +32,21 @@ export const TaskCard = memo(function TaskCard({
     <article
       draggable={draggable}
       onDragStart={draggable ? e => onDragStart?.(e, task.id) : undefined}
-      className={`relative flex min-h-23 flex-col justify-between gap-2.5 bg-sc-bg-elevated px-3.5 py-3 transition-colors duration-100 hover:bg-sc-bg-surface ${
+      className={`relative flex min-h-21 flex-col justify-between gap-1.5 bg-sc-bg-elevated px-3.5 py-3 transition-colors duration-100 hover:bg-sc-bg-surface ${
         draggable ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
-      <h4 className="leading-tight font-semibold break-words">
+      <h4 className="leading-tight font-semibold break-words" title={task.name}>
         {/* The whole card is the link; the project filter sits above it. */}
-        <Link href={`/tasks/${task.id}`} draggable={false} className="after:absolute after:inset-0">
+        <Link
+          href={`/tasks/${task.id}`}
+          draggable={false}
+          className="line-clamp-2 after:absolute after:inset-0"
+        >
           {task.name}
         </Link>
       </h4>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[0.9375rem] text-sc-fg-muted">
+      <div className="flex items-center gap-x-3 text-[0.9375rem] text-sc-fg-muted">
         {projectName && projectId && (
           <button
             type="button"
@@ -54,16 +59,11 @@ export const TaskCard = memo(function TaskCard({
         )}
         {assignees.length > 0 && <span className="min-w-0 truncate">{assignees.join(', ')}</span>}
         {open && dueDate && (
-          <span className={late ? 'font-bold text-sc-red' : ''}>
+          <span className={`shrink-0 ${late ? 'font-bold text-sc-red' : ''}`}>
             {late ? dayLabel(dueDate) : `due ${dayLabel(dueDate)}`}
           </span>
         )}
-        {open && priority === 'critical' && (
-          <span className="ml-auto bg-fill-red px-1.5 font-bold text-fill-ink">critical</span>
-        )}
-        {open && priority === 'high' && (
-          <span className="ml-auto font-bold text-sc-fg-primary">high</span>
-        )}
+        {open && <PriorityMark priority={priority} className="ml-auto" />}
       </div>
     </article>
   );

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { countOf } from '@/components/home/home-format';
 import { usePeople, useProjectNames } from '@/components/memory/use-people';
 import { CodeResult } from '@/components/search/code-result';
@@ -40,6 +41,9 @@ function updateAddress(changes: FilterChange & { q?: string; mode?: string }) {
   window.history.replaceState(null, '', search ? `/search?${search}` : '/search');
 }
 
+/** Results listed before the rest are a click away. */
+const RESULTS_FIRST = 12;
+
 export function SearchContent({ initialStats }: { initialStats?: StatsResponse }) {
   const params = useSearchParams();
   const { selectedProjects, isAll, scopeReady, clearProjects } = useProjectContext();
@@ -48,6 +52,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
   const mode = parseSearchMode(params.get('mode'));
   const filtersOn = countFilters(params, MODE_FILTERS[mode]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLUListElement>(null);
   const filtersId = useId();
 
   const [draft, setDraft] = useState(query);
@@ -60,6 +65,11 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
   // Filters that are on show themselves until someone folds them away.
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const showFilters = filtersOpen ?? filtersOn > 0;
+
+  // The best few first. Asking something else folds the list again.
+  const asking = params.toString();
+  const [unfolded, setUnfolded] = useState<string | null>(null);
+  const shown = unfolded === asking ? Number.POSITIVE_INFINITY : RESULTS_FIRST;
 
   const { data: stats } = useStats(initialStats);
   const { data: sourcesData } = useSources();
@@ -132,6 +142,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
   const inProjects = mode !== 'docs' && mode !== 'code';
   const found = mode === 'all' ? everything : mode === 'memory' ? notes : memories;
   const active = inProjects ? found : mode === 'docs' ? docs : code;
+  const more = Math.max((found.data?.results.length ?? 0) - shown, 0);
   const waiting = active.isLoading || (inProjects && !scopeReady);
   const count = active.data?.total ?? 0;
 
@@ -155,6 +166,11 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
     (!inProjects || found.data?.filters.document_scope === 'organization') && everyonesDocs,
   ].filter(Boolean);
 
+  // The button goes away with the click, so focus moves to what took its place.
+  const showRest = () => {
+    flushSync(() => setUnfolded(asking));
+    resultsRef.current?.children[RESULTS_FIRST]?.querySelector('a')?.focus();
+  };
   const clearSearch = () => {
     setDraft('');
     updateAddress({ q: '' });
@@ -325,9 +341,9 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
               </ul>
             </section>
           ) : (
-            <ul className="flex flex-col gap-1">
+            <ul ref={resultsRef} className="flex flex-col gap-1">
               {inProjects
-                ? found.data?.results.map(result => (
+                ? found.data?.results.slice(0, shown).map(result => (
                     <li key={result.id}>
                       <SearchResultCard
                         result={result}
@@ -347,6 +363,17 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
                         <CodeResult result={result} />
                       </li>
                     ))}
+              {inProjects && more > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={showRest}
+                    className="min-h-14 w-full bg-sc-bg-elevated px-4.5 text-left text-lg font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
+                  >
+                    show {more} more
+                  </button>
+                </li>
+              )}
             </ul>
           )}
         </div>

@@ -11,12 +11,13 @@ This page moves the data of a server from SurrealDB 3.x to 4.0, the release Siby
 **The conversion is one-way:** 3.x cannot open the data afterwards, so you take a copy first. Read
 [What Happens](#what-happens) and [The Steps](#the-steps), then follow the section for your server:
 
-| Your server                          | Follow                                                  |
-| ------------------------------------ | ------------------------------------------------------- |
-| Started with `sibyl up`              | [A Server From `sibyl up`](#cli-runtimes): two commands |
-| Kubernetes with the Helm chart       | [Helm](#helm)                                           |
-| One host, set up with Ansible        | [Ansible](#ansible)                                     |
-| A Compose file, or a source checkout | [Compose](#compose)                                     |
+| Your server                                         | Follow                                                                   |
+| --------------------------------------------------- | ------------------------------------------------------------------------ |
+| Started with `sibyl up`                             | [A Server From `sibyl up`](#cli-runtimes): two commands                  |
+| Kubernetes with the Helm chart                      | [Helm](#helm)                                                            |
+| One host, set up with Ansible                       | [Ansible](#ansible)                                                      |
+| A Compose file, or a source checkout                | [Compose](#compose)                                                      |
+| `sibyl serve`, or your own `SIBYL_SURREAL_DATA_DIR` | Nothing: the [engine inside Sibyl](./storage.md#embedded) did not change |
 
 ## What Happens
 
@@ -72,9 +73,9 @@ Every section below follows the same sequence:
 2. **Stop the API and the worker,** then SurrealDB.
 3. **Take a cold copy** of the stopped data directory, volume, or persistent volume claim (PVC). It
    is your rollback point. Do not go on without it.
-4. **Check free disk:** at least twice the RocksDB directory's size free on its filesystem, on top
-   of the directory itself. The directory peaks at 2.4 times its size while it converts and at 2.75
-   times while Sibyl rebuilds indexes with `_rocksdb_backup/` still in it.
+4. **Check free disk:** at least three times the RocksDB directory's size free on its filesystem, on
+   top of the directory itself. The directory grew to 3.7 times its size on a real server, once
+   Sibyl had rebuilt the indexes with `_rocksdb_backup/` still in it.
 5. **Start 4.0 once with the opt-in** on the `surrealkv://` path, same directory, and wait for it to
    answer `/ready`. Its log shows `Datastore version recorded version=4.0.1`.
 6. **Remove the opt-in and start Sibyl** on a `ws://` URL. The API rebuilds the auth and content
@@ -122,7 +123,7 @@ docker volume create sibyl_surreal_3x_backup
 docker run --rm -v sibyl_surreal:/data:ro -v sibyl_surreal_3x_backup:/backup busybox:1.37 \
   cp -a /data/. /backup/
 
-# 4. Used and available KiB; available must be at least twice used.
+# 4. Used and available KiB; available must be at least three times used.
 docker run --rm -v sibyl_surreal:/data:ro busybox:1.37 sh -c 'du -sk /data; df -Pk /data'
 
 # 5. Convert: one start with the opt-in, then wait until it answers.
@@ -223,7 +224,7 @@ must upgrade the SurrealDB chart earlier, hold 3.x in its values (see the end of
      volumesnapshot/<snapshot> --timeout=30m
    ```
 
-4. Make sure the PVC has twice the store's size free. For a store over 20 GB, raise
+4. Make sure the PVC has three times the store's size free. For a store over 20 GB, raise
    `surrealdb.livenessProbe.initialDelaySeconds` to 30 s per GB for this rollout.
 5. Add the opt-in to `surrealdb.podExtraEnv` for one rollout. Helm replaces lists, so repeat the
    chart's default entries and any you added yourself, such as `SURREAL_USER` and `SURREAL_PASS`:
@@ -295,7 +296,7 @@ to rebuild its indexes. At the end it prints the cleanup and rollback commands.
   use the `sibyl_surreal` volume, and one that runs 3.x would open the converted data as an empty
   database. Move the folder you don't use out of `~/.sibyl`.
 
-**Disk space:** the check runs after the copy. With Docker's volumes on one disk, have about three
+**Disk space:** the check runs after the copy. With Docker's volumes on one disk, have about four
 times the store's size free when you start.
 
 **If it fails before the conversion,** it starts the stack again on 3.x. The data is unchanged. If

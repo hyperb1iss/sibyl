@@ -6,6 +6,8 @@ javascript:
   packageManager: pnpm
   syncPackageManagerField: true
   inferTasksFromScripts: false
+  # On by default, it rewrites pnpm-lock.yaml after any task that installs.
+  dedupeOnLockfileChange: false
 
 # Node.js and pnpm - versions managed by proto
 node: {}

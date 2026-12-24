@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -68,3 +71,17 @@ def test_explicit_basetemp_remains_caller_owned(tmp_path: Path) -> None:
 )
 def test_target_slug_is_path_safe(target: str | None, expected: str) -> None:
     assert pytest_isolation._target_slug(target) == expected
+
+
+def test_a_shell_that_forces_colors_does_not_reach_the_tests() -> None:
+    script = (
+        "import os, sibyl_core.pytest_isolation\n"
+        "print([name for name in ('FORCE_COLOR', 'CLICOLOR_FORCE') if name in os.environ])\n"
+    )
+    environ = {**os.environ, "FORCE_COLOR": "1", "CLICOLOR_FORCE": "1"}
+
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=environ, capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout == "[]\n"

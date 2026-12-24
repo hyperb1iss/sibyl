@@ -148,7 +148,10 @@ def test_serve_with_reload_enables_dev_diagnostics(monkeypatch) -> None:
     assert "sibyl.main:create_dev_app" in args
     assert "--factory" in args
     assert "--timeout-graceful-shutdown" in args
-    assert args[args.index("--reload-dir") + 1].endswith("apps/api/src")
+    watched = [args[i + 1] for i, arg in enumerate(args) if arg == "--reload-dir"]
+    assert len(watched) == 2
+    assert watched[0].endswith("apps/api/src")
+    assert watched[1].endswith("packages/python/sibyl-core/src")
 
 
 def test_configure_embedded_environment(monkeypatch, tmp_path, restored_global_settings) -> None:

@@ -33,7 +33,7 @@ def _auth_status(
 
     remaining = max(0, int(int(expires_at) - time()))
     if remaining == 0:
-        return "refresh_needed", None, 0
+        return ("refresh_needed" if refresh else "expired", None, 0)
     return "valid", f"expires in {remaining}s", remaining
 
 
@@ -72,7 +72,9 @@ def render_quick_context(payload: dict[str, object], *, json_out: bool) -> None:
     auth = str(payload["auth"])
     auth_render = {
         "valid": "✓ valid",
-        "refresh_needed": "✗ refresh needed",
+        # A stored refresh token renews the login on the next command.
+        "refresh_needed": "✓ renews on next use",
+        "expired": "✗ expired",
         "missing": "✗ missing",
     }.get(auth, auth)
     if auth == "valid" and payload.get("auth_label"):

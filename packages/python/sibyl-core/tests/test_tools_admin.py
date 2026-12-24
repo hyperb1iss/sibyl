@@ -1549,3 +1549,38 @@ class TestBackfillEpisodeTaskRelationships:
         assert relationship.source_id == "episode-1"
         assert relationship.target_id == "task-1"
         assert relationship.metadata == {"backfilled": True}
+
+    @pytest.mark.asyncio
+    async def test_a_link_that_cannot_be_written_fails_the_backfill(self) -> None:
+        entity_manager = AsyncMock()
+        relationship_manager = AsyncMock()
+        entity_manager.list_by_type = AsyncMock(
+            side_effect=[
+                [
+                    SimpleNamespace(id=f"episode-{index}", metadata={"task_id": "task-1"})
+                    for index in range(2)
+                ],
+                [],
+            ]
+        )
+        entity_manager.get = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+        relationship_manager.get_for_entity = AsyncMock(return_value=[])
+        relationship_manager.create = AsyncMock(side_effect=[RuntimeError("write refused"), None])
+
+        with patch(
+            "sibyl_core.tools.admin.get_graph_runtime",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    entity_manager=entity_manager,
+                    relationship_manager=relationship_manager,
+                )
+            ),
+        ):
+            result = await backfill_episode_task_relationships(
+                organization_id="00000000-0000-0000-0000-000000000111",
+                dry_run=False,
+            )
+
+        assert result.relationships_created == 1
+        assert len(result.errors) == 1
+        assert not result.success

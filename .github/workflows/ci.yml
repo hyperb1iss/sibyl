@@ -117,49 +117,7 @@ jobs:
           cache-version: surreal-ci-v1
 
       - name: Audit shipped Node dependencies
-        env:
-          # Advisories accepted as tracked debt rather than fixed. The list may
-          # only shrink: removing an entry is the last step of fixing one, and
-          # it is empty because the advisory this gate was built around is now
-          # fixed rather than waived.
-          KNOWN_ADVISORIES: ""
-        run: |
-          set -uo pipefail
-          pnpm audit --prod --audit-level=high --json > /tmp/audit.json || true
-
-          python - <<'PY'
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          known = {
-              entry.strip()
-              for entry in os.environ["KNOWN_ADVISORIES"].split(",")
-              if entry.strip()
-          }
-          raw = Path("/tmp/audit.json").read_text().strip()
-          advisories = json.loads(raw).get("advisories", {}) if raw else {}
-
-          blocking: list[str] = []
-          waived: list[str] = []
-          for advisory in advisories.values():
-              severity = str(advisory.get("severity", "")).lower()
-              if severity not in {"high", "critical"}:
-                  continue
-              ident = advisory.get("github_advisory_id") or advisory.get("id")
-              label = f"{severity.upper()} {advisory.get('module_name')} {ident}"
-              (waived if ident in known else blocking).append(label)
-
-          for label in sorted(set(waived)):
-              print(f"::notice::known advisory, tracked: {label}")
-          for label in sorted(set(blocking)):
-              print(f"::error::new advisory in a shipped dependency: {label}")
-
-          if blocking:
-              sys.exit(1)
-          print(f"No new high or critical advisories. {len(set(waived))} tracked.")
-          PY
+        run: python tools/release/node_audit.py
 
   # The dependency audit above reads Node manifests. This reads an image,
   # which is the only place a base-image advisory is visible at all: msgpack
@@ -344,37 +302,33 @@ jobs:
         run: |
           set -euo pipefail
 
+          # First, because `uv run` brings a stale lockfile up to date without a word.
+          moon run lock-check
+
           if [[ "$RUNTIME_CHANGED" == "true" || "$CI_CHANGED" == "true" ]]; then
             moon run :lint
             moon run :typecheck
             exit 0
           fi
 
-          ran_any=false
+          # Every other change set skips the test suites and most trust gates,
+          # so the tests that read docs, hooks, skills and infra run here.
+          moon run docs-truth-test inventory-test cli:packaged-data-test --force
 
           if [[ "$DOCS_CHANGED" == "true" ]]; then
             moon run docs:lint
-            ran_any=true
           fi
 
           if [[ "$HOOKS_CHANGED" == "true" ]]; then
-            # Hooks ship with the runtime, and hooks-only changes skip trust-gates.
             moon run hooks:lint hooks:typecheck root:inventory-check
-            ran_any=true
           fi
 
           if [[ "$SKILLS_CHANGED" == "true" ]]; then
             moon run skills:lint
-            ran_any=true
           fi
 
           if [[ "$INFRA_CHANGED" == "true" ]]; then
-            moon run infra:lint
-            ran_any=true
-          fi
-
-          if [[ "$ran_any" == false ]]; then
-            echo "No static tasks matched the change set."
+            moon run infra:lint root:sync-versions-check
           fi
 
   # The RC gate bundle used to run only at release time, so a delegated-scope
@@ -516,28 +470,21 @@ jobs:
         include:
           - suite: api
             command: moon run api:test-cov
-            coverage: apps/api/coverage.xml
           - suite: cli
             command: moon run cli:test-cov
-            coverage: apps/cli/coverage.xml
           # Core is CPU-bound, so it runs as hash shards that each use every
           # runner core through xdist. When it outgrows the budget, add a
-          # shard here rather than raising timeout-minutes. Codecov merges
-          # the per-shard coverage uploads for the commit.
+          # shard here rather than raising timeout-minutes.
           - suite: core
             shard: 1/2
             command: moon run core:test-cov
-            coverage: packages/python/sibyl-core/coverage.xml
           - suite: core
             shard: 2/2
             command: moon run core:test-cov
-            coverage: packages/python/sibyl-core/coverage.xml
           - suite: web
             command: moon run web:test-cov
-            coverage: apps/web/coverage.xml
           - suite: eval
             command: moon run bench-gate && moon run bench-gate-test
-            coverage: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -629,13 +576,6 @@ jobs:
             -p sibyl_core.pytest_shard --shard "$CORE_SHARD" \
             -n logical --dist worksteal \
             --durations=40 --durations-min=0.05 -o faulthandler_timeout=120
-
-      - name: Upload coverage
-        if: matrix.coverage != ''
-        uses: codecov/codecov-action@v7
-        with:
-          files: ${{ matrix.coverage }}
-          fail_ci_if_error: false
 
   tests:
     name: Package Tests

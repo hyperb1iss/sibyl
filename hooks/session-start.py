@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -40,7 +41,7 @@ def run_sibyl(*args: str, timeout: float = 5) -> str | None:
             ["sibyl", *args],
             check=False,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=allowed,
             cwd=os.environ.get("CLAUDE_PROJECT_DIR", "."),
         )
@@ -106,7 +107,7 @@ def start_inbox_check() -> subprocess.Popen[str] | None:
             INBOX_COMMAND,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
+            encoding="utf-8",
             cwd=os.environ.get("CLAUDE_PROJECT_DIR", "."),
         )
     except Exception:
@@ -157,6 +158,9 @@ def inbox_line(check: subprocess.Popen[str] | None) -> str | None:
 
 
 def main():
+    # Windows gives a hook's pipe the ANSI code page, which has no arrow.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         health = run_sibyl("health", timeout=3)
         if not health:

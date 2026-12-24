@@ -172,45 +172,6 @@ export const ENTITY_COLORS = Object.fromEntries(
 // Default color for unknown entity types
 export const DEFAULT_ENTITY_COLOR = '#8b85a0';
 
-// Entity icons - visual identity for each type (Unicode symbols, no emojis)
-export const ENTITY_ICONS: Record<EntityType, string> = {
-  pattern: '◈',
-  rule: '⚡',
-  template: '◇',
-  guide: '§',
-  tool: '⚙',
-  language: '⟨⟩',
-  topic: '●',
-  episode: '◉',
-  procedure: '⇶',
-  knowledge_source: '▤',
-  config_file: '⚙',
-  slash_command: '/',
-  task: '☐',
-  project: '◆',
-  epic: '◈',
-  team: '⚑',
-  error_pattern: '⚠',
-  milestone: '◎',
-  source: '⊕',
-  document: '▤',
-  note: '✎',
-  concept: '○', // Generic entity
-  file: '▢', // File
-  function: 'ƒ', // Function
-  decision: '◆',
-  plan: '▷',
-  idea: '✧',
-  claim: '∴',
-  preference: '♥',
-  person: '☺',
-  place: '⌖',
-  event: '◷',
-  session: '◌',
-  domain: '⬡',
-  artifact: '▣',
-};
-
 // Get the canvas color for any entity type (with fallback)
 export function getEntityColor(type: string): string {
   return ENTITY_COLORS[type as EntityType] ?? DEFAULT_ENTITY_COLOR;
@@ -229,14 +190,6 @@ export function getEntityShade(type: string): string {
 /** Classes for a solid block in this kind's color, text included. */
 export function getEntityFill(type: string): string {
   return HUE_FILL[entityHue(type)];
-}
-
-/**
- * The kind's color as text, an icon or a thin mark, tuned per theme.
- * For a solid block with text on it use `getEntityFill`.
- */
-export function getEntityColorVar(type: string): string {
-  return `var(--sc-${entityHue(type)})`;
 }
 
 /** The page for one thing in the graph. A `source` here is a memory, not a crawled site. */

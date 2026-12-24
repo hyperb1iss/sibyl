@@ -727,7 +727,8 @@ def feed_reads(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """When each feed query ran, as the route issued them.
 
     The safety re-read is pushed past every wait here, so each read counted
-    is one a request or a wake asked for.
+    is one a request or a wake asked for. A longer interval alone does not do
+    that: the beat is a point on the clock, and can fall inside any wait.
     """
     reads: list[float] = []
     real = net_routes.read_net_feed
@@ -738,6 +739,9 @@ def feed_reads(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
     monkeypatch.setattr(net_routes, "read_net_feed", counted)
     monkeypatch.setattr(net_events, "SAFETY_RECHECK_SECONDS", 600.0)
+    monkeypatch.setattr(
+        net_events.NetWaiter, "recheck_in", lambda _waiter, _now: net_events.SAFETY_RECHECK_SECONDS
+    )
     return reads
 
 

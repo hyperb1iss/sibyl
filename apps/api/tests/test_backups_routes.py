@@ -5,12 +5,13 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from sibyl import backup_archives
 from sibyl.api.routes import backups as backup_routes
 from sibyl.config import Settings
 from sibyl.coordination.broker import JobInfo, JobStatus
-from sibyl.persistence.backups_common import BackupListResult
+from sibyl.persistence.backups_common import BackupListResult, BackupSettingsRecord
 from sibyl_core.backends.archive_store import ArchiveStoreUnavailable
 
 
@@ -46,8 +47,6 @@ def test_create_backup_request_accepts_deprecated_include_fields() -> None:
 async def test_get_backup_settings_uses_runtime_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = SimpleNamespace(
         enabled=True,
-        schedule="0 2 * * *",
-        retention_days=30,
         include_database_dump=True,
         include_graph=False,
         last_backup_at=None,
@@ -58,17 +57,64 @@ async def test_get_backup_settings_uses_runtime_metadata(monkeypatch: pytest.Mon
         "load_backup_settings",
         AsyncMock(return_value=settings),
     )
-    monkeypatch.setattr(backup_routes.settings, "store", "legacy")
-    monkeypatch.setattr(backup_routes.settings, "auth_store", "surreal")
 
     response = await backup_routes.get_backup_settings(org=_org())
 
     assert response.enabled is True
-    assert response.retention_days == 30
     assert response.database_dump_supported is False
     assert response.include_database_dump is False
     assert response.include_graph is True
-    assert response.archive_contents == ["auth.json", "graph.json", "metadata.json"]
+    assert response.archive_contents == ["auth.json", "content.json", "graph.json", "metadata.json"]
+
+
+def _stored_settings() -> BackupSettingsRecord:
+    return BackupSettingsRecord(organization_id=uuid4())
+
+
+@pytest.mark.asyncio
+async def test_backup_settings_report_the_servers_schedule_and_retention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        backup_routes, "load_backup_settings", AsyncMock(return_value=_stored_settings())
+    )
+    monkeypatch.setattr(backup_routes.settings, "backup_enabled", True)
+    monkeypatch.setattr(backup_routes.settings, "backup_schedule", "15 4 * * 3")
+    monkeypatch.setattr(backup_routes.settings, "backup_retention_days", 90)
+
+    response = await backup_routes.get_backup_settings(org=_org())
+
+    assert response.schedule == "15 4 * * 3"
+    assert response.retention_days == 90
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("backup_enabled", "shared"),
+    [(False, True), (True, False)],
+    ids=["turned off", "no shared archive store"],
+)
+async def test_backup_settings_name_no_schedule_when_the_server_runs_none(
+    monkeypatch: pytest.MonkeyPatch, backup_enabled: bool, shared: bool
+) -> None:
+    monkeypatch.setattr(
+        backup_routes, "load_backup_settings", AsyncMock(return_value=_stored_settings())
+    )
+    monkeypatch.setattr(backup_routes.settings, "backup_enabled", backup_enabled)
+    monkeypatch.setattr(backup_routes, "backup_archives_shared", lambda: shared)
+
+    response = await backup_routes.get_backup_settings(org=_org())
+
+    assert response.enabled is True
+    assert response.schedule is None
+
+
+@pytest.mark.parametrize("update", [{"retention_days": 365}, {"schedule": "0 6 * * *"}])
+def test_backup_settings_update_refuses_what_only_the_server_can_change(
+    update: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        backup_routes.BackupSettingsUpdate.model_validate({"enabled": True, **update})
 
 
 @pytest.mark.asyncio
@@ -77,8 +123,6 @@ async def test_get_backup_settings_reads_database_dump_flag(
 ) -> None:
     settings = SimpleNamespace(
         enabled=True,
-        schedule="0 2 * * *",
-        retention_days=30,
         include_database_dump=False,
         include_graph=False,
         last_backup_at=None,
@@ -89,14 +133,12 @@ async def test_get_backup_settings_reads_database_dump_flag(
         "load_backup_settings",
         AsyncMock(return_value=settings),
     )
-    monkeypatch.setattr(backup_routes.settings, "store", "legacy")
-    monkeypatch.setattr(backup_routes.settings, "auth_store", "surreal")
 
     response = await backup_routes.get_backup_settings(org=_org())
 
     assert response.include_database_dump is False
     assert response.include_graph is True
-    assert response.archive_contents == ["auth.json", "graph.json", "metadata.json"]
+    assert response.archive_contents == ["auth.json", "content.json", "graph.json", "metadata.json"]
 
 
 @pytest.mark.asyncio
@@ -106,8 +148,6 @@ async def test_create_backup_uses_runtime_record_helpers(monkeypatch: pytest.Mon
     backup = SimpleNamespace(id=uuid4(), status="pending")
     queued = SimpleNamespace(id=backup.id, status="pending")
 
-    monkeypatch.setattr(backup_routes.settings, "store", "legacy")
-    monkeypatch.setattr(backup_routes.settings, "auth_store", "surreal")
     monkeypatch.setattr(backup_routes, "generate_backup_id", lambda _: "backup_fixed")
     monkeypatch.setattr(
         backup_routes,
@@ -135,7 +175,7 @@ async def test_create_backup_uses_runtime_record_helpers(monkeypatch: pytest.Mon
 
     assert response.backup_id == "backup_fixed"
     assert response.job_id == "job-123"
-    assert response.archive_contents == ["auth.json", "graph.json", "metadata.json"]
+    assert response.archive_contents == ["auth.json", "content.json", "graph.json", "metadata.json"]
     backup_routes.create_backup_record.assert_awaited_once_with(
         org_id=org.id,
         backup_id="backup_fixed",
@@ -251,8 +291,6 @@ async def test_create_backup_disables_database_dump_in_fully_surreal_mode(
     backup = SimpleNamespace(id=uuid4(), status="pending")
     queued = SimpleNamespace(id=backup.id, status="pending")
 
-    monkeypatch.setattr(backup_routes.settings, "store", "surreal")
-    monkeypatch.setattr(backup_routes.settings, "auth_store", "surreal")
     monkeypatch.setattr(backup_routes, "generate_backup_id", lambda _: "backup_fixed")
     monkeypatch.setattr(
         backup_routes,
@@ -326,24 +364,22 @@ async def test_list_backups_uses_runtime_helper(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.asyncio
-async def test_run_cleanup_uses_retention_helper(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        backup_routes,
-        "resolve_backup_retention",
-        AsyncMock(return_value=14),
-    )
+@pytest.mark.parametrize("requested", [None, 14])
+async def test_run_cleanup_leaves_an_unnamed_retention_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, requested: int | None
+) -> None:
     enqueue = AsyncMock(return_value="cleanup-job")
     monkeypatch.setattr("sibyl.jobs.queue.enqueue_backup_cleanup", enqueue)
     org = _org()
 
     response = await backup_routes.run_cleanup(
-        request=backup_routes.CleanupRequest(retention_days=None),
+        request=backup_routes.CleanupRequest(retention_days=requested),
         org=org,
     )
 
     assert response.job_id == "cleanup-job"
     # One organization's admin cleans up only that organization's archives.
-    enqueue.assert_awaited_once_with(retention_days=14, organization_id=str(org.id))
+    enqueue.assert_awaited_once_with(retention_days=requested, organization_id=str(org.id))
 
 
 @pytest.mark.asyncio

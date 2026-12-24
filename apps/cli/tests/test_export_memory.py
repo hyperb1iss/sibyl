@@ -213,6 +213,36 @@ def test_export_memory_json_receipt_carries_the_content_digest(tmp_path: Path) -
     assert manifest["content_digest"] == receipt["content_digest"]
 
 
+def test_export_memory_names_the_private_memories_it_wrote(tmp_path: Path) -> None:
+    client = _client()
+    pools = {
+        "decision": [_entity("d_mine", "decision", "Mine alone", memory_scope="private")],
+        "pattern": [_entity("p_ours", "pattern", "Ours", memory_scope="project")],
+    }
+    client.explore = AsyncMock(
+        side_effect=lambda **kwargs: {"entities": pools.get(kwargs["types"][0], [])}
+    )
+
+    exit_code, stdout, output = _run(tmp_path, "--no-hydrate", client=client)
+
+    assert exit_code == 0, stdout
+    assert "1 of these only you can read" in " ".join(stdout.split())
+    mine = (output / "notes" / "decision-mine-alone.md").read_text(encoding="utf-8")
+    ours = (output / "notes" / "pattern-ours.md").read_text(encoding="utf-8")
+    assert 'sibyl_memory_scope: "private"' in mine
+    assert 'sibyl_memory_scope: "project"' in ours
+    assert json.loads((output / "manifest.json").read_text())["counts"]["private"] == 1
+
+    _, receipt, _ = _run(tmp_path, "--no-hydrate", "--json", client=client)
+    assert json.loads(receipt)["private"] == 1
+
+
+def test_export_memory_says_nothing_about_privacy_when_all_is_shared(tmp_path: Path) -> None:
+    _, stdout, _ = _run(tmp_path)
+
+    assert "only you can read" not in stdout
+
+
 def test_export_memory_refuses_to_clobber_a_populated_directory(tmp_path: Path) -> None:
     output = tmp_path / "repo"
     output.mkdir()

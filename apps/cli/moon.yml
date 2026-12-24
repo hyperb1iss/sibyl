@@ -40,6 +40,12 @@ tasks:
     inputs:
     - '@group(sources)'
     - '@group(tests)'
+  # The shipped skills and hook, and the commands the docs teach.
+  packaged-data-test:
+    command: uv run pytest tests/test_packaged_data.py -v
+    inputs:
+    - '@group(sources)'
+    - '@group(tests)'
   memory-trust-test:
     command:
       uv run pytest tests/test_main_capture.py tests/test_main_search.py
@@ -136,7 +142,7 @@ fileGroups:
   sources:
   - src/**/*.py
   tests:
-  - tests/**/*.py
+  - tests/**/*
   # Everything else the suite reads. An edit to a file missing from this list
   # replays the last cached pass instead of running the test that covers it.
   - src/sibyl_cli/data/**/*

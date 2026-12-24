@@ -49,9 +49,9 @@ export function Header() {
       <Link
         href={withProjectsContext('/tasks?new=1', projects)}
         aria-label="New task"
-        className="flex h-13 w-13 shrink-0 items-center justify-center bg-fill-magenta font-bold font-wide text-fill-ink transition-colors duration-100 hover:bg-fill-magenta-bright sm:w-auto sm:px-5.5"
+        className="flex h-13 w-13 shrink-0 items-center justify-center bg-fill-magenta font-bold font-wide text-fill-ink transition-colors duration-100 hover:bg-fill-magenta-bright sm:w-auto sm:gap-2 sm:pr-5.5 sm:pl-4"
       >
-        <Plus width={24} height={24} aria-hidden="true" className="sm:hidden" />
+        <Plus width={24} height={24} strokeWidth={2.2} aria-hidden="true" />
         <span className="hidden sm:inline">new task</span>
       </Link>
     </header>

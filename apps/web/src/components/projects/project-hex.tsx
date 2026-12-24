@@ -19,17 +19,18 @@ export function ProjectHex({
   projectId: string;
   /** Newest first. */
   memories: Entity[];
-  /** There are older ones past these. */
+  /** There are older ones past these, so the number would be a guess. */
   more: boolean;
 }) {
   if (memories.length === 0) return null;
   const kinds = memories.slice(0, MAX_RINGS).map(memory => memory.entity_type);
-  const count = `${memories.length}${more ? '+' : ''}`;
+  const count = more ? null : memories.length;
+  const noun = count === 1 ? 'memory' : 'memories';
 
   return (
     <Link
       href={withProjectsContext('/memory', projectId)}
-      aria-label={`${count} ${count === '1' ? 'memory' : 'memories'} in this project`}
+      aria-label={`${count ?? ''} ${noun} in this project`.trim()}
       className="group/hex block w-52 shrink-0 max-sm:w-32"
     >
       <svg viewBox="-87 -100 174 200" aria-hidden="true" className="block w-full">
@@ -50,19 +51,21 @@ export function ProjectHex({
             })}
           </g>
         ))}
+        {count !== null && (
+          <text
+            textAnchor="middle"
+            y={6}
+            className="fill-fill-paper text-[2.6rem] font-extrabold font-widest"
+          >
+            {count}
+          </text>
+        )}
         <text
           textAnchor="middle"
-          y={6}
-          className="fill-fill-paper text-[2.6rem] font-extrabold font-widest"
-        >
-          {count}
-        </text>
-        <text
-          textAnchor="middle"
-          y={25}
+          y={count === null ? 5 : 25}
           className="fill-fill-paper text-[0.95rem] font-semibold group-hover/hex:underline"
         >
-          {count === '1' ? 'memory' : 'memories'}
+          {noun}
         </text>
       </svg>
     </Link>

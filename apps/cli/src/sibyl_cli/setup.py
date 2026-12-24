@@ -267,10 +267,10 @@ def configure_claude_hooks() -> bool:
     # replace: rewriting it from an empty dict would drop every other setting.
     try:
         if CLAUDE_SETTINGS_FILE.exists():
-            settings = json.loads(CLAUDE_SETTINGS_FILE.read_text())
+            settings = json.loads(CLAUDE_SETTINGS_FILE.read_text(encoding="utf-8"))
         else:
             settings = {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return False
     if not isinstance(settings, dict):
         return False

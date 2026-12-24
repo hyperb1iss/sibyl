@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { MetadataFields } from '@/components/entities/metadata-fields';
 import { RelativeTime } from '@/components/net/net-primitives';
+import { EntityIcon } from '@/components/ui/entity-icon';
 import { isNotFound } from '@/lib/api/errors';
 import { failureReason } from '@/lib/api/failure-reason';
 import type { RawCapture } from '@/lib/api/memory';
@@ -12,6 +13,7 @@ import { ARTICLE_INSET, Disclosure, Facts } from './disclosure';
 import {
   cameFrom,
   captureFill,
+  captureKind,
   captureLabel,
   captureTitle,
   noteBehind,
@@ -33,7 +35,7 @@ const STATE_WORDS: Record<string, string> = {
 };
 
 const AUTOMATION: Record<string, string> = {
-  exception: 'Sibyl got stuck on this one and left it alone.',
+  exception: "Sibyl couldn't work this one out, so it left it alone.",
   auto_promote: 'Sibyl decided by itself to make this a memory.',
   skip: 'Sibyl read this and left it as a note.',
 };
@@ -71,12 +73,15 @@ export function CaptureArticle({
       <div
         className={`flex flex-1 flex-col gap-6 pt-8 pb-9 ${ARTICLE_INSET} ${captureFill(capture)}`}
       >
-        <p className="text-lg font-semibold">
-          {captureLabel(capture)}
-          {projectName && ` in ${projectName}`}
-          {state && `, ${state}`}
+        <p className="flex items-center gap-2.5 text-lg leading-snug font-semibold">
+          <EntityIcon type={captureKind(capture)} size={24} className="shrink-0" />
+          <span className="min-w-0">
+            {captureLabel(capture)}
+            {projectName && ` in ${projectName}`}
+            {state && `, ${state}`}
+          </span>
         </p>
-        <h2 className="text-[clamp(1.75rem,3.1vw,2.75rem)] leading-[1.05] font-extrabold break-words">
+        <h2 className="text-[clamp(1.625rem,2.6vw,2.375rem)] leading-[1.08] font-extrabold text-balance break-words">
           {captureTitle(capture)}
         </h2>
         <dl className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-4">

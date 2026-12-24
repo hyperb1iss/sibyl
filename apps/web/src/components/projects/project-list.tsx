@@ -1,6 +1,7 @@
 import { StatusStrip } from '@/components/tasks/status-bar';
+import { StatusHex } from '@/components/ui/kind-hex';
 import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
-import { type ProjectItem, projectLine, projectState } from './project-state';
+import { type ProjectItem, projectIconLabel, projectLine, projectState } from './project-state';
 
 function Row({
   item,
@@ -14,8 +15,9 @@ function Row({
   onOpen: () => void;
 }) {
   const { project, stats } = item;
-  const state = projectState(item);
-  const fill = TASK_STATUS_CONFIG[state.status].bgClass;
+  const { status } = projectState(item);
+  const fill = TASK_STATUS_CONFIG[status].bgClass;
+  const iconLabel = projectIconLabel(item);
 
   return (
     <a
@@ -34,12 +36,17 @@ function Row({
           : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`hex w-9 shrink-0 ${fill} ${selected ? 'lg:bg-current' : ''}`}
+      <StatusHex
+        status={status}
+        word={iconLabel}
+        labelled={iconLabel !== undefined}
+        onFill={selected && 'lg'}
       />
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-xl leading-tight font-semibold font-wide break-words">
+        <span
+          title={project.name}
+          className="line-clamp-2 text-xl leading-tight font-semibold font-wide break-words"
+        >
           {project.name}
         </span>
         <span className={`block ${selected ? 'max-lg:text-sc-fg-muted' : 'text-sc-fg-muted'}`}>
@@ -53,7 +60,7 @@ function Row({
   );
 }
 
-/** Every project, the ones that need a person first. */
+/** Every project, each led by where it stands. */
 export function ProjectList({
   items,
   selectedId,

@@ -12,13 +12,6 @@ import {
 } from '@/components/settings/primitives';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import type { BackupInfo } from '@/lib/api';
 import { api } from '@/lib/api';
@@ -34,25 +27,13 @@ import {
 } from '@/lib/hooks';
 import { useNow } from '@/lib/hooks/now';
 
-interface Choice {
-  value: string;
-  label: string;
+/** When the server backs up. A schedule that is not once a day stays in cron's own words. */
+function describeSchedule(cron: string): string {
+  const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron);
+  if (!daily) return `On the schedule ${cron}, server time.`;
+  const [, minute, hour] = daily;
+  return `Every day at ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}, server time.`;
 }
-
-const SCHEDULES: Choice[] = [
-  { value: '0 2 * * *', label: 'every day at 2 AM' },
-  { value: '0 6 * * *', label: 'every day at 6 AM' },
-  { value: '0 0 * * *', label: 'every day at midnight' },
-  { value: '0 */12 * * *', label: 'every 12 hours' },
-  { value: '0 */6 * * *', label: 'every 6 hours' },
-  { value: '0 2 * * 0', label: 'Sundays at 2 AM' },
-  { value: '0 2 * * 1', label: 'Mondays at 2 AM' },
-];
-
-const KEEP_FOR: Choice[] = [7, 14, 30, 60, 90, 180, 365].map(days => ({
-  value: String(days),
-  label: days === 365 ? 'a year' : `${days} days`,
-}));
 
 function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -91,41 +72,6 @@ function BackupHint({ backup }: { backup: BackupInfo }) {
   );
 }
 
-function ChoiceSelect({
-  label,
-  value,
-  choices,
-  fallback = String,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  choices: Choice[];
-  /** Words for a value that is not one of the choices, when it was set through the API. */
-  fallback?: (value: string) => string;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  const all = choices.some(choice => choice.value === value)
-    ? choices
-    : [{ value, label: fallback(value) }, ...choices];
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="w-60!" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {all.map(choice => (
-          <SelectItem key={choice.value} value={choice.value}>
-            {choice.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 export default function BackupsPage() {
   const settings = useBackupSettings();
   const list = useBackups();
@@ -135,7 +81,7 @@ export default function BackupsPage() {
   const [deleting, setDeleting] = useState<BackupInfo | null>(null);
   const now = useNow();
 
-  if (settings.isLoading || list.isLoading) return <SettingsPageSkeleton rows={5} />;
+  if (settings.isLoading || list.isLoading) return <SettingsPageSkeleton rows={3} />;
 
   const backups = [...(list.data?.backups ?? [])].sort((a, b) =>
     b.created_at.localeCompare(a.created_at)
@@ -143,6 +89,8 @@ export default function BackupsPage() {
   const lastGood = backups.find(backup => backup.status === 'completed');
   const lastGoodAt =
     lastGood?.completed_at ?? lastGood?.created_at ?? settings.data?.last_backup_at ?? null;
+  const schedule = settings.data?.schedule ?? null;
+  const automatic = schedule !== null && settings.data?.enabled === true;
 
   const create = async () => {
     try {
@@ -154,9 +102,9 @@ export default function BackupsPage() {
     }
   };
 
-  const change = async (updates: Parameters<typeof updateSettings.mutateAsync>[0]) => {
+  const setAutomatic = async (enabled: boolean) => {
     try {
-      await updateSettings.mutateAsync(updates);
+      await updateSettings.mutateAsync({ enabled });
     } catch (error) {
       toast.error(failureReason(error, "Couldn't save that."));
     }
@@ -186,41 +134,27 @@ export default function BackupsPage() {
       />
 
       {settings.data && (
-        <div className="flex flex-col gap-1">
-          <SettingsRow label="back up automatically">
-            <Switch
-              size="lg"
-              checked={settings.data.enabled}
-              onCheckedChange={enabled => change({ enabled })}
-              disabled={updateSettings.isPending}
-              aria-label="back up automatically"
-            />
-          </SettingsRow>
-          <SettingsRow label="when">
-            <ChoiceSelect
-              label="Backup schedule"
-              value={settings.data.schedule}
-              choices={SCHEDULES}
-              disabled={updateSettings.isPending}
-              onChange={schedule => change({ schedule })}
-            />
-          </SettingsRow>
-          <SettingsRow label="keep each one for">
-            <ChoiceSelect
-              label="Backup retention"
-              value={String(settings.data.retention_days)}
-              choices={KEEP_FOR}
-              fallback={days => `${days} days`}
-              disabled={updateSettings.isPending}
-              onChange={days => change({ retention_days: Number(days) })}
-            />
-          </SettingsRow>
-        </div>
+        <SettingsRow
+          label="back up automatically"
+          hint={
+            schedule === null
+              ? 'This server runs no scheduled backups.'
+              : `${describeSchedule(schedule)} The server keeps each one for ${settings.data.retention_days} days.`
+          }
+        >
+          <Switch
+            size="lg"
+            checked={automatic}
+            onCheckedChange={setAutomatic}
+            disabled={schedule === null || updateSettings.isPending}
+            aria-label="back up automatically"
+          />
+        </SettingsRow>
       )}
 
       <SettingsSection
         title="your backups"
-        lead="Each one holds everything in this organization, accounts and API keys included. Keep downloads somewhere safe."
+        lead="Each one holds this organization's memories, tasks and members, without passwords or API keys. Keep downloads somewhere safe."
         actions={
           <Button
             variant="secondary"
@@ -243,9 +177,9 @@ export default function BackupsPage() {
           </SettingsProblem>
         ) : backups.length === 0 ? (
           <SettingsEmpty>
-            {settings.data?.enabled
+            {automatic
               ? 'Nothing here yet. The first one lands when the schedule comes round.'
-              : 'Nothing here yet. Back up now, or turn on automatic backups.'}
+              : 'Nothing here yet. Back up now to make the first one.'}
           </SettingsEmpty>
         ) : (
           backups.map(backup => {

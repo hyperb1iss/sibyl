@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { WelcomeBanner } from '@/components/dashboard';
 import { FirstRun } from '@/components/home/first-run';
-import { headlineFor, type OpenWork, summaryFor } from '@/components/home/home-format';
+import { headlineFor, type OpenWork, savedToday } from '@/components/home/home-format';
 import { Learned } from '@/components/home/learned';
 import { LiveTeam } from '@/components/home/live-team';
 import { MemoryHexes, projectHexes } from '@/components/home/memory-hexes';
 import { NeedsYou } from '@/components/home/needs-you';
+import { WorkTiles } from '@/components/home/work-tiles';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import type { StatsResponse } from '@/lib/api';
 import { failureReason } from '@/lib/api/failure-reason';
@@ -60,11 +61,15 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
   });
 
   const work = useMemo(() => openWork(metrics, projectIds), [metrics, projectIds]);
-  const waiting = work && work.blocked > 0 ? 'blocked' : 'review';
-  const waitingCount = work?.[waiting] ?? 0;
-  const { data: waitingTasks } = useTasks(
-    { project_ids: projectIds, status: waiting },
-    { enabled: waitingCount > 0 }
+  // The weekly count covers every project, so it only speaks for all of them.
+  const finished = projectIds?.length ? null : (metrics?.tasks_completed_last_7d ?? null);
+  const { data: reviewTasks } = useTasks(
+    { project_ids: projectIds, status: 'review' },
+    { enabled: (work?.review ?? 0) > 0 }
+  );
+  const { data: blockedTasks } = useTasks(
+    { project_ids: projectIds, status: 'blocked' },
+    { enabled: (work?.blocked ?? 0) > 0 }
   );
   const { data: movingTasks } = useTasks(
     { project_ids: projectIds, status: 'doing' },
@@ -80,29 +85,11 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
     [projectsData]
   );
   const people = useMemo(() => activity?.people ?? [], [activity]);
-  const authorNames = useMemo(
-    () => new Map(people.map(person => [person.user_id, person.name])),
-    [people]
-  );
   const memories = useMemo(
     () => (recent?.entities ?? []).filter(entity => isMemoryType(entity.entity_type)),
     [recent]
   );
-  const saved = useMemo(() => {
-    if (!activity) return null;
-    const learned = activity.recent.filter(
-      // A capture is raw material; what it becomes is counted on its own.
-      item =>
-        item.kind !== 'capture' &&
-        !item.kind.startsWith('task_') &&
-        isMemoryType(item.entity_type ?? '')
-    );
-    return { count: learned.length, more: activity.truncated };
-  }, [activity]);
-  const hexes = useMemo(() => {
-    const stuck = (metrics?.projects_summary ?? []).filter(project => project.blocked > 0);
-    return projectHexes(projects, memories, new Set(stuck.map(project => project.id)));
-  }, [projects, memories, metrics]);
+  const hexes = useMemo(() => projectHexes(projects, memories), [projects, memories]);
 
   // An organization with nothing in it gets the steps that fill it.
   if (mounted && stats?.total_entities === 0 && metrics?.total_tasks === 0) {
@@ -144,53 +131,47 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
       )}
 
       <div
-        className={`grid items-center gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]' : ''}`}
+        className={`grid items-start gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}
       >
         <div className="min-w-0">
           <h1 className="text-display text-balance">
             {work ? (
-              headlineFor(work)
+              headlineFor(work, finished)
             ) : metricsError ? (
               "couldn't count your tasks."
             ) : (
               <span role="status" aria-label="Loading" className="block h-[1.9em]" />
             )}
           </h1>
-          {work && (
-            <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">{summaryFor(work, saved)}</p>
-          )}
+          {work && <WorkTiles work={work} />}
           {!work && metricsError && (
             <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">
               {failureReason(metricsError)}
             </p>
           )}
-          {waitingCount > 0 && waitingTasks && (
+          {work && (
             <NeedsYou
-              state={waiting}
-              tasks={waitingTasks.entities}
-              count={waitingCount}
+              review={reviewTasks?.entities ?? []}
+              blocked={blockedTasks?.entities ?? []}
+              count={work.review + work.blocked}
               projectNames={projectNames}
             />
           )}
         </div>
-        {hexes.length > 0 && recent && <MemoryHexes projects={hexes} />}
+        {hexes.length > 0 && recent && (
+          <MemoryHexes projects={hexes} caption={savedToday(people)} />
+        )}
       </div>
 
       {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
 
-      <LiveTeam
-        people={people}
-        moving={movingTasks?.entities ?? []}
-        movingCount={work?.doing ?? 0}
-        projectNames={projectNames}
-      />
+      <LiveTeam people={people} moving={movingTasks?.entities ?? []} projectNames={projectNames} />
 
       <Learned
         memories={memories}
         older={recent !== undefined && recent.total > recent.entities.length}
         total={projectIds?.length || !stats ? undefined : countMemories(stats.entity_counts)}
         projectNames={projectNames}
-        authorNames={authorNames}
         onSave={() => openCaptureMemory('dashboard')}
       />
     </div>

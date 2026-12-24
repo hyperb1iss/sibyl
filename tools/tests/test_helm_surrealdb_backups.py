@@ -225,6 +225,97 @@ def harness(tmp_path: Path) -> OpsHarness:
     return OpsHarness(tmp_path)
 
 
+def _render_chart(release: str, *overrides: str) -> list[dict[str, Any]]:
+    assert _HELM is not None
+    rendered = subprocess.run(  # noqa: S603
+        [_HELM, "template", release, "charts/surrealdb", *overrides],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [document for document in yaml.safe_load_all(rendered.stdout) if document]
+
+
+def _names(documents: list[dict[str, Any]], kind: str) -> list[str]:
+    return [item["metadata"]["name"] for item in documents if item["kind"] == kind]
+
+
+CLOUD_ROLE = {"eks.amazonaws.com/role-arn": "arn:aws:iam::111122223333:role/backups"}
+
+
+def test_helm_uninstall_keeps_the_database_volume() -> None:
+    documents = _render_chart("sibyl-surrealdb")
+    (claim,) = [item for item in documents if item["kind"] == "PersistentVolumeClaim"]
+
+    assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+
+
+@pytest.mark.parametrize(
+    ("release", "overrides", "server", "jobs"),
+    [
+        ("sibyl-surrealdb", (), "sibyl-surrealdb", "sibyl-surrealdb-jobs"),
+        ("prod", (), "prod-surrealdb", "prod-sibyl-surrealdb"),
+        (
+            "sibyl-surrealdb",
+            ("--set", "surrealdb.serviceAccount.name=server"),
+            "server",
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            ("--set", "surrealdb.serviceAccount.create=false"),
+            None,
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            ("--set", "serviceAccount.name=ops"),
+            "sibyl-surrealdb",
+            "ops",
+        ),
+        # A cloud role trusts the account by name, so annotations keep the name.
+        (
+            "sibyl-surrealdb",
+            ("--set-json", f"serviceAccount.annotations={json.dumps(CLOUD_ROLE)}"),
+            "sibyl-surrealdb",
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            (
+                "--set-json",
+                f"serviceAccount.annotations={json.dumps(CLOUD_ROLE)}",
+                "--set",
+                "serviceAccount.name=sibyl-surrealdb-jobs",
+            ),
+            "sibyl-surrealdb",
+            "sibyl-surrealdb-jobs",
+        ),
+        # A name at the 63-character limit, which leaves the suffix no room.
+        (
+            "prod",
+            (
+                "--set",
+                f"fullnameOverride={'a' * 63},surrealdb.fullnameOverride={'a' * 63}",
+            ),
+            "a" * 63,
+            "a" * 58 + "-jobs",
+        ),
+    ],
+)
+def test_helm_jobs_account_moves_only_when_no_cloud_role_can_name_it(
+    release: str, overrides: tuple[str, ...], server: str | None, jobs: str
+) -> None:
+    documents = _render_chart(release, *overrides)
+    accounts = _names(documents, "ServiceAccount")
+    (bootstrap,) = [item for item in documents if item["kind"] == "Job"]
+    used = bootstrap["spec"]["template"]["spec"]["serviceAccountName"]
+
+    assert used == jobs
+    assert sorted(accounts) == sorted(name for name in (server, jobs) if name)
+
+
 def test_helm_restore_drill_notifies_on_every_failure(harness: OpsHarness) -> None:
     """A drill that finds nothing to restore fails through an explicit
     exit, which busybox ash never reports to an ERR trap."""
@@ -2022,6 +2113,38 @@ def test_helm_pod_condition_rules_carry_status() -> None:
     assert entries, "the chart renders onPodConditions rules"
     for entry in entries:
         assert entry.get("status") in {"True", "False", "Unknown"}, entry
+
+
+def test_helm_snapshot_pruning_does_not_wait_for_the_deletion() -> None:
+    """Waiting makes kubectl watch the snapshot, which the job's role does not
+    allow: it logs "cannot watch resource" until the deletion is through."""
+    assert _HELM is not None
+    rendered = subprocess.run(  # noqa: S603
+        [_HELM, "template", "drill", "charts/surrealdb", "--set", "snapshot.enabled=true"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    documents = [document for document in yaml.safe_load_all(rendered.stdout) if document]
+    (role,) = [
+        document
+        for document in documents
+        if document["kind"] == "Role" and document["metadata"]["name"].endswith("-snapshot")
+    ]
+    (rule,) = [rule for rule in role["rules"] if "volumesnapshots" in rule["resources"]]
+    assert "watch" not in rule["verbs"]
+    deletes = [
+        line.strip()
+        for document in documents
+        if document["kind"] == "CronJob"
+        for container in document["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+        for argument in container.get("args", [])
+        for line in argument.splitlines()
+        if "kubectl" in line and " delete " in line
+    ]
+    assert deletes, "the chart prunes old snapshots"
+    assert all("--wait=false" in line for line in deletes), deletes
 
 
 def test_helm_export_records_a_failed_recount(harness: OpsHarness) -> None:

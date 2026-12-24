@@ -48,6 +48,8 @@ fewer tasks than exist. The last line says when there is another page.
 | `sibyl task archive <id> --reason "<why>"`   | `archived` | The reason                                                   |
 | `sibyl task update <id> --status todo`       | `todo`     | Puts a task back, archived ones too. `backlog` works as well |
 
+For a long learning, use `--learnings -` to read it from stdin, or `--learnings-file <path>`.
+
 Sibyl does not enforce an order, except that an archived task has to be put back first.
 
 When someone was [handed the task](#hand-over), each of these commands except `update` posts a line

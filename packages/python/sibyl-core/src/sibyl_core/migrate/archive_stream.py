@@ -444,9 +444,9 @@ GRAPH_ARCHIVE_VERSION = "3.0"
 class GraphArchiveCapture:
     """One organization's graph backup, captured to a spool and written as graph.json.
 
-    The document is the ``BackupData`` the in-memory ``create_backup`` returns
-    after its own lineage seal, then sealed again beside the content capture,
-    which is how the API backup has always written graph.json.
+    The graph is sealed alone when the capture finishes. ``create_backup``
+    writes the document with that report; the API backup first seals it again
+    beside its content capture.
     """
 
     def __init__(self, organization_id: str, workdir: Path) -> None:
@@ -462,7 +462,8 @@ class GraphArchiveCapture:
         # The URL scheme when the graph was read in one statement, not paged.
         self.unpaged_scheme: str | None = None
         self._standalone_flags: set[tuple[str, str]] = set()
-        self._standalone_report: list[dict[str, str]] = []
+        # What sealing the graph alone found, before any content is beside it.
+        self.standalone_report: list[dict[str, str]] = []
 
     @property
     def lineage(self) -> LineageSection:
@@ -471,7 +472,7 @@ class GraphArchiveCapture:
     @property
     def quarantined(self) -> list[dict[str, str]]:
         """Standalone quarantines, which the joint seal carries forward."""
-        return [row for row in self._standalone_report if row.get("status") == "quarantined"]
+        return [row for row in self.standalone_report if row.get("status") == "quarantined"]
 
     @property
     def entity_count(self) -> int:
@@ -526,16 +527,16 @@ class GraphArchiveCapture:
         self.add_mentions(auxiliary["mentions"])
 
     def finish(self) -> None:
-        """Validate the ledger and seal the graph alone, as ``create_backup`` does."""
+        """Validate the ledger and seal the graph alone."""
         from sibyl_core.migrate.archive_lineage import seal_lineage
 
         self.source.finish()
-        self._standalone_report = seal_lineage([self.lineage], [])
+        self.standalone_report = seal_lineage([self.lineage], [])
         self._standalone_flags = set(self.lineage.flagged)
         self.created_at = datetime.now(UTC).isoformat()
 
     def document(self, report: list[dict[str, str]]) -> StreamedObject:
-        """graph.json after the joint seal that produced ``report``."""
+        """graph.json after the seal that produced ``report``."""
         from sibyl_core.services.graph_records import entity_from_surreal_row
 
         entities = (

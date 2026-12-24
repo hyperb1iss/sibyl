@@ -197,8 +197,10 @@ def generate_realistic(
                 console.print("\n[dim]Or use --no-llm for template-only generation[/dim]")
             else:
                 error(f"Import error: {e}")
+            raise typer.Exit(code=1) from e
         except Exception as e:
             error(f"Generation failed: {e}")
+            raise typer.Exit(code=1) from e
 
     _generate()
 
@@ -298,6 +300,7 @@ def generate_stress(
 
         except Exception as e:
             error(f"Stress test failed: {e}")
+            raise typer.Exit(code=1) from e
 
     _stress()
 
@@ -346,7 +349,7 @@ def generate_scenario(  # noqa: PLR0915 - complex CLI command
     if name not in SCENARIOS:
         error(f"Unknown scenario: {name}")
         info(f"Valid scenarios: {', '.join(SCENARIOS.keys())}")
-        return
+        raise typer.Exit(code=1)
 
     scenario = SCENARIOS[name]
 
@@ -433,8 +436,10 @@ def generate_scenario(  # noqa: PLR0915 - complex CLI command
                 console.print("\n[dim]Or use --no-llm for template-only generation[/dim]")
             else:
                 error(f"Import error: {e}")
+            raise typer.Exit(code=1) from e
         except Exception as e:
             error(f"Scenario failed: {e}")
+            raise typer.Exit(code=1) from e
 
     _scenario()
 
@@ -525,5 +530,6 @@ def clean_generated(
 
         except Exception as e:
             error(f"Cleanup failed: {e}")
+            raise typer.Exit(code=1) from e
 
     _clean()

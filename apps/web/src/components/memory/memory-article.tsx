@@ -5,7 +5,10 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { RelativeTime } from '@/components/net/net-primitives';
+import { HeadIcon, headTitle } from '@/components/tasks/work-head';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EntityIcon } from '@/components/ui/entity-icon';
+import { EditPencil, Network } from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
@@ -16,7 +19,7 @@ import { noteBehind } from './memory-words';
 import { SourceCorrectionDialog } from './source-correction-dialog';
 
 const ACTION =
-  'inline-flex min-h-12 items-center bg-fill-ink px-5.5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
+  'inline-flex min-h-12 items-center gap-2.5 bg-fill-ink px-5 font-semibold text-fill-paper transition-colors duration-100 hover:bg-fill-slate disabled:opacity-60';
 const FIELD =
   'w-full border-b-3 border-transparent bg-fill-ink px-4 py-3 text-fill-paper focus:border-fill-paper focus:outline-none';
 const CONNECTIONS = 4;
@@ -181,16 +184,19 @@ export function MemoryArticle({
       <div
         className={`flex flex-1 flex-col gap-6 px-[clamp(1.375rem,3vw,2.75rem)] pt-8 pb-9 ${getEntityFill(memory.entity_type)}`}
       >
-        <p className="text-lg font-semibold">
-          {getEntityLabel(memory.entity_type)}
-          {projectName && typeof projectId === 'string' && (
-            <>
-              {' in '}
-              <Link href={`/projects/${projectId}`} className="hover:underline">
-                {projectName}
-              </Link>
-            </>
-          )}
+        <p className="flex items-center gap-2.5 text-lg leading-snug font-semibold">
+          <EntityIcon type={memory.entity_type} size={24} className="shrink-0" />
+          <span className="min-w-0">
+            {getEntityLabel(memory.entity_type)}
+            {projectName && typeof projectId === 'string' && (
+              <>
+                {' in '}
+                <Link href={`/projects/${projectId}`} className="hover:underline">
+                  {projectName}
+                </Link>
+              </>
+            )}
+          </span>
         </p>
         {editing ? (
           <Edit
@@ -204,11 +210,9 @@ export function MemoryArticle({
           />
         ) : (
           <>
-            <h1 className="text-[clamp(2.375rem,4.3vw,3.875rem)] leading-[0.98] break-words">
-              {memory.name}
-            </h1>
+            <h1 className={headTitle(memory.name)}>{memory.name}</h1>
             {lead && lead !== memory.name && (
-              <p className="max-w-[26em] text-2xl leading-snug font-medium break-words">{lead}</p>
+              <p className="max-w-[26em] text-xl leading-snug font-medium break-words">{lead}</p>
             )}
             <div className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-6">
               {(authorName || savedAt) && (
@@ -246,9 +250,11 @@ export function MemoryArticle({
                 onClick={() => setEditing(true)}
                 className={ACTION}
               >
+                <HeadIcon icon={EditPencil} />
                 fix this memory
               </button>
               <Link href={`/graph?selected=${memory.id}`} className={ACTION}>
+                <HeadIcon icon={Network} />
                 see it in the graph
               </Link>
               {detailHref && (

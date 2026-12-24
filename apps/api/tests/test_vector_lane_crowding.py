@@ -23,6 +23,7 @@ from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM as GRAPH_EMBEDDING_DIM
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
+from tests.live_namespaces import drop_namespace
 from tests.test_surreal_live_runtime import (
     _PREVIOUS_CHUNK_STAMP,
     _TARGET_CHUNK_STAMP,
@@ -77,14 +78,12 @@ def _content_client(engine: dict[str, str | None], namespace: str) -> SurrealCon
 async def _drop_namespace(engine: dict[str, str | None], namespace: str) -> None:
     if str(engine["url"]).startswith(_EMBEDDED):
         return
-    from surrealdb import AsyncSurreal
-
-    client = AsyncSurreal(engine["url"])
-    try:
-        await client.signin({"username": engine["username"], "password": engine["password"]})
-        await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
-    finally:
-        await client.close()
+    await drop_namespace(
+        str(engine["url"]),
+        namespace,
+        username=str(engine["username"]),
+        password=str(engine["password"]),
+    )
 
 
 def _crowding_vectors(query: list[float], dimensions: int) -> tuple[list[float], list[float]]:

@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { HEAD_ACTION, HEAD_FIELD } from './work-head';
 
-/** What a stuck task is waiting on, or a place to say so. */
+/** What a blocked task is waiting on, or a place to say so. */
 export function TaskBlocker({
   reason,
   onSave,

@@ -4,12 +4,12 @@ import Link from 'next/link';
 import { memo, useMemo, useState } from 'react';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { X } from '@/components/ui/icons';
+import { KindHex } from '@/components/ui/kind-hex';
 import { Markdown } from '@/components/ui/markdown';
 import type { RelatedEntitySummary } from '@/lib/api/graph';
 import { entityHref, getEntityFill, getEntityLabel } from '@/lib/constants/entities';
 import { useEntity } from '@/lib/hooks/graph';
 import { memoryText } from '@/lib/memory-text';
-import { KindHex } from './kind-hex';
 
 const FIRST = 6;
 
@@ -55,7 +55,7 @@ function Connection({
     'flex min-h-13 w-full items-center gap-3.5 bg-sc-bg-elevated px-5 py-2.5 text-left font-semibold leading-tight -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface';
   const content = (
     <>
-      <KindHex type={entity.entity_type} />
+      <KindHex type={entity.entity_type} size="sm" labelled={false} />
       <span className="line-clamp-2 min-w-0 break-words">
         {entity.name}
         <span className="sr-only">, {getEntityLabel(entity.entity_type)}</span>

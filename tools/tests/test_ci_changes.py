@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -227,6 +229,112 @@ def test_ci_runs_trust_gates_on_pull_requests_without_the_task_cache() -> None:
     assert not moon_cache_steps
 
 
+def _static_moon_runs(tmp_path: Path, changed_path: str) -> list[str]:
+    """Run the Static Checks script for a change to one path, with a recording moon."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"]["static"]["steps"]
+        if step.get("name") == "Run static checks"
+    )
+    outputs = classify_changed_paths((changed_path,)).outputs()
+    assert outputs["run_static"] == "true"
+    env = {
+        name: outputs[expression.split("outputs.")[1].split()[0]]
+        for name, expression in step["env"].items()
+    }
+    moon = tmp_path / "moon"
+    moon.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n', encoding="utf-8")
+    moon.chmod(0o755)
+    calls = tmp_path / "calls"
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run(  # noqa: S603
+        [bash, "-c", step["run"]],
+        check=True,
+        env={**env, "PATH": f"{tmp_path}:/usr/bin:/bin", "CALLS": str(calls)},
+    )
+    return calls.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("path", "lint"),
+    [
+        ("docs/guide/quick-start.md", "docs:lint"),
+        ("README.md", "docs:lint"),
+        ("hooks/session-start.py", "hooks:lint"),
+        ("skills/sibyl/SKILL.md", "skills:lint"),
+        ("infra/ansible/roles/sibyl/defaults/main.yml", "infra:lint"),
+    ],
+)
+def test_change_that_skips_the_suites_still_runs_the_tests_that_read_it(
+    tmp_path: Path, path: str, lint: str
+) -> None:
+    assert classify_changed_paths((path,)).outputs()["run_tests"] == "false"
+
+    runs = _static_moon_runs(tmp_path, path)
+
+    # Forced, because a file a task forgets to list would replay an old pass.
+    assert runs[1] == "run docs-truth-test inventory-test cli:packaged-data-test --force"
+    assert any(lint in run for run in runs[2:]), runs
+
+
+@pytest.mark.parametrize(
+    ("path", "job"),
+    [
+        ("docs/admin/backup-restore.md", "run_helm"),
+        ("hooks/moon.yml", "run_trust"),
+        ("infra/moon.yml", "run_trust"),
+        (".devcontainer/devcontainer.json", "run_trust"),
+    ],
+)
+def test_a_file_that_a_later_job_reads_starts_that_job(path: str, job: str) -> None:
+    assert classify_changed_paths((path,)).outputs()[job] == "true"
+    assert classify_changed_paths(("docs/index.md",)).outputs()["run_helm"] == "false"
+
+
+def test_infra_change_checks_the_versions_the_collection_carries(tmp_path: Path) -> None:
+    assert any(
+        "root:sync-versions-check" in run
+        for run in _static_moon_runs(tmp_path, "infra/ansible/galaxy.yml")
+    )
+
+
+@pytest.mark.parametrize("path", ["apps/api/pyproject.toml", "uv.lock", "hooks/uv.lock"])
+def test_lockfiles_are_checked_before_uv_can_update_them(tmp_path: Path, path: str) -> None:
+    assert _static_moon_runs(tmp_path, path)[0] == "run lock-check"
+
+
+@pytest.mark.parametrize("stale", [None, ".", "nested"])
+def test_lock_check_finds_a_stale_lockfile_in_any_folder(tmp_path: Path, stale: str | None) -> None:
+    task = yaml.safe_load((REPO_ROOT / "moon.yml").read_text(encoding="utf-8"))["tasks"][
+        "lock-check"
+    ]
+    env = {**os.environ, "UV_OFFLINE": "1", "UV_PYTHON": sys.executable}
+    env.pop("VIRTUAL_ENV", None)
+
+    def run(command: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S602
+            command, shell=True, cwd=tmp_path, env=env, check=False, capture_output=True, text=True
+        )
+
+    for folder in (".", "nested"):
+        project = tmp_path / folder
+        project.mkdir(exist_ok=True)
+        (project / "pyproject.toml").write_text(
+            f'[project]\nname = "{project.name}"\nversion = "1"\nrequires-python = ">=3.13"\n'
+        )
+        assert run(f"uv lock --directory {folder}").returncode == 0
+    assert run("git init -q && git add .").returncode == 0
+    if stale is not None:
+        pyproject = tmp_path / stale / "pyproject.toml"
+        pyproject.write_text(pyproject.read_text().replace(">=3.13", ">=3.12"))
+
+    result = run(task["script"])
+
+    assert (result.returncode == 0) is (stale is None), result.stderr
+
+
 def test_ci_runs_darwin_authority_on_the_supported_host() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["darwin-eval-authority"]
@@ -270,7 +378,7 @@ def test_e2e_ci_tasks_are_finite_tasks() -> None:
         assert options.get("persistent", False) is False
 
 
-def test_test_suites_use_independent_runners_without_losing_coverage() -> None:
+def test_test_suites_use_independent_runners_and_miss_none() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["test-suites"]
     assert job["needs"] == "changes"
@@ -286,15 +394,6 @@ def test_test_suites_use_independent_runners_without_losing_coverage() -> None:
         ("eval", None): "moon run bench-gate && moon run bench-gate-test",
     }
     assert len(suites) == 6  # noqa: PLR2004 - a duplicate entry would hide in the dict
-    assert {entry["coverage"] for entry in suites if entry["coverage"]} == {
-        "apps/api/coverage.xml",
-        "apps/cli/coverage.xml",
-        "packages/python/sibyl-core/coverage.xml",
-        "apps/web/coverage.xml",
-    }
-    upload = next(step for step in job["steps"] if step.get("name") == "Upload coverage")
-    assert upload["with"]["files"] == "${{ matrix.coverage }}"
-    assert upload["if"] == "matrix.coverage != ''"
 
 
 def test_core_shards_cover_every_slice_and_get_distinct_names() -> None:

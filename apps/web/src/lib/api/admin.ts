@@ -349,7 +349,9 @@ export type BackupStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
 
 export interface BackupSettingsResponse {
   enabled: boolean;
-  schedule: string;
+  /** The server's cron schedule, or null when it runs no scheduled backups. */
+  schedule: string | null;
+  /** Days the server keeps an archive. */
   retention_days: number;
   include_database_dump: boolean;
   include_graph: boolean;
@@ -361,8 +363,6 @@ export interface BackupSettingsResponse {
 
 export interface BackupSettingsUpdate {
   enabled?: boolean;
-  schedule?: string;
-  retention_days?: number;
 }
 
 export interface BackupInfo {

@@ -185,10 +185,18 @@ tags:
 - core
 fileGroups:
   sources:
-  - src/**/*.py
+  # Not only Python: the schema migrations are .surql files.
+  - src/**/*
   tests:
-  - tests/**/*.py
-  - tests/fixtures/reflection_native_contract.json
+  - tests/**/*
+  # Files outside the project that the suite reads. An edit to one missing from
+  # this list replays the last cached pass instead of running its test.
+  - /benchmarks/context_pack_cases.json
+  - /benchmarks/golden_context_retrieval_dataset.json
+  - /benchmarks/git_provenance.py
+  - /benchmarks/longmemeval_live.py
+  - /benchmarks/longmemeval_qa.py
+  - /benchmarks/preflight/longmemeval_live_contract_probe.py
   configs:
   - pyproject.toml
   - /pyproject.toml

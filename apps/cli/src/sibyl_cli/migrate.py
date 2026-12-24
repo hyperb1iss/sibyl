@@ -17,12 +17,15 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import httpx
 import typer
+from rich.markup import escape
 
 from sibyl_cli import migrate_graph
 from sibyl_cli.client import SibylClientError, get_client
@@ -47,12 +50,6 @@ _LEDGER_DIR = Path.home() / ".sibyl" / "migrations"
 _PAGE_SIZE = 200
 _MAX_TITLE = 300
 _MAX_CONTENT = 500000
-
-
-_ROUTE_KEYS = ("source_org", "target_context", "target_org_id", "target_project_id")
-# Ledgers written before the route carried the target org. Their receipts may
-# belong to any org the context was signed in to at the time.
-_LEGACY_ROUTE_KEYS = ("source_org", "target_context", "target_project_id")
 
 
 def _route_fingerprint(route: dict[str, str]) -> str:
@@ -102,11 +99,8 @@ async def _bind_route(
     }
 
 
-def _ledger_path(route: dict[str, str], keys: tuple[str, ...] = _ROUTE_KEYS) -> Path:
-    if keys == _ROUTE_KEYS and "target_user_id" in route:
-        return _LEDGER_DIR / f"{_route_fingerprint(route)}.json"
-    safe = "--".join(route[k] for k in keys).replace("/", "_")
-    return _LEDGER_DIR / f"{safe}.json"
+def _ledger_path(route: dict[str, str]) -> Path:
+    return _LEDGER_DIR / f"{_route_fingerprint(route)}.json"
 
 
 def _load_ledger(path: Path, route: dict[str, str]) -> dict[str, str]:
@@ -216,68 +210,6 @@ def _save_raw_revisions(
     )
 
 
-async def _adopt_legacy_ledger(
-    client: Any,
-    path: Path,
-    route: dict[str, str],
-    target_org: dict[str, Any],
-    *,
-    persist: bool,
-) -> dict[str, str]:
-    """Carry forward the receipts of an org-less ledger that this org can see.
-
-    Skipping a source memory because a receipt says it was sent is only safe
-    when that receipt names a memory in this org. An org-less ledger can mix
-    destinations (a context switched orgs between runs, and project ids repeat
-    across orgs), so every receipt is checked and only the confirmed ones are
-    adopted; the rest are replayed here. The legacy file stays in place for a
-    later run into the org its other receipts belong to.
-
-    The check reads the memory's history through the member-readable blame
-    route, so any teammate who can migrate can also resume.
-    """
-    legacy_route = {k: route[k] for k in _ROUTE_KEYS}
-    legacy_path = _ledger_path(legacy_route)
-    if not legacy_path.exists():
-        legacy_route = {k: route[k] for k in _LEGACY_ROUTE_KEYS}
-        legacy_path = _ledger_path(route, _LEGACY_ROUTE_KEYS)
-    if path.exists() or not legacy_path.exists():
-        return {}
-    receipts = _load_ledger(legacy_path, legacy_route)
-    if not receipts:
-        return {}
-    adopted: dict[str, str] = {}
-    for source_id, target_id in receipts.items():
-        try:
-            response = await client.memory_blame(str(target_id))
-        except SibylClientError as exc:
-            if exc.status_code == 404:
-                continue
-            raise RuntimeError(
-                f"could not check receipt {target_id} from {legacy_path.name} "
-                f"against the target ({exc}); fix access or move the file aside"
-            ) from exc
-        source = response.get("source") or {}
-        if "target_user_id" in route and (
-            source.get("principal_id") != route["target_user_id"]
-            or source.get("organization_id") != route["target_org_id"]
-            or source.get("scope_key") != route["target_project_id"]
-        ):
-            continue
-        adopted[source_id] = target_id
-    org_label = f"{target_org['name']} ({target_org['slug']})"
-    elsewhere = len(receipts) - len(adopted)
-    verb = "Adopted" if persist else "Would adopt"
-    info(
-        f"{verb} {len(adopted)} of {len(receipts)} receipts from {legacy_path.name} "
-        f"for {org_label}"
-        + (f"; {elsewhere} are not in this org and will be replayed" if elsewhere else "")
-    )
-    if persist and adopted:
-        _save_ledger(path, route, adopted)
-    return adopted
-
-
 async def _resolve_target_org(client: Any) -> dict[str, Any]:
     """The org the target context's credentials act in, as the server sees it."""
     me = await client.get("/auth/me")
@@ -295,6 +227,7 @@ async def _resolve_target_org(client: Any) -> dict[str, Any]:
         "slug": str(organization.get("slug") or listed.get("slug") or ""),
         "name": str(organization.get("name") or listed.get("name") or org_id),
         "is_personal": bool(listed.get("is_personal")),
+        "user_email": str((me.get("user") or {}).get("email") or ""),
     }
 
 
@@ -490,8 +423,24 @@ def _fetch_source_page(
     return rows or []
 
 
+def _raw_expiry(row: dict[str, Any]) -> str | None:
+    """When a time-boxed memory retires itself, as the server stamped it."""
+    return (row.get("metadata") or {}).get("expires_at") or None
+
+
+def _raw_expired(row: dict[str, Any]) -> bool:
+    """Whether a memory's end has come, or is too close for the server to accept."""
+    from sibyl_core.services.memory_expiry import MIN_CAPTURE_TTL, capture_expiry_stamp
+
+    expiry = _raw_expiry(row)
+    # Stamps are fixed-width UTC strings, so string order is time order.
+    return expiry is not None and expiry <= capture_expiry_stamp(
+        datetime.now(UTC) + MIN_CAPTURE_TTL
+    )
+
+
 def _raw_migratable(row: dict[str, Any]) -> bool:
-    if row.get("deleted_at"):
+    if row.get("deleted_at") or _raw_expired(row):
         return False
     memory = RawMemory(
         id=str(row.get("uuid") or ""),
@@ -571,7 +520,8 @@ def _source_entity(row: dict[str, Any]) -> migrate_graph.SourceEntity:
         uuid=str(row.get("uuid")),
         entity_type=str(row.get("entity_type") or attributes.get("entity_type") or ""),
         name=str(row.get("name") or attributes.get("name") or ""),
-        memory_scope=row.get("memory_scope") or attributes.get("memory_scope"),
+        # The stamp wins over the column, as it does when the server reads a row.
+        memory_scope=attributes.get("memory_scope") or row.get("memory_scope"),
         attributes=attributes,
         created_at=str(row["created_at"]) if row.get("created_at") else None,
         updated_at=str(row["updated_at"]) if row.get("updated_at") else None,
@@ -581,6 +531,7 @@ def _source_entity(row: dict[str, Any]) -> migrate_graph.SourceEntity:
         summary=row.get("summary"),
         content=row.get("content"),
         description=row.get("description"),
+        created_by=row.get("created_by") or attributes.get("created_by"),
     )
 
 
@@ -609,7 +560,8 @@ def _read_source_graph(
             namespace=namespace,
             statement=(
                 "SELECT uuid, entity_type, name, summary, content, description, status, "
-                "priority, memory_scope, tags, created_at, updated_at, attributes FROM entity "
+                "priority, memory_scope, tags, created_by, created_at, updated_at, attributes "
+                "FROM entity "
                 f"WHERE project_id = '{project}' "
                 "AND entity_type NOT IN ['topic', 'passage'] "
                 f"ORDER BY uuid LIMIT {_GRAPH_PAGE} START {start};"
@@ -646,6 +598,56 @@ def _read_source_graph(
         )
         start += _GRAPH_PAGE
     return entities, edges
+
+
+def _source_users(
+    *, surreal_url: str, username: str | None, password: str | None
+) -> dict[str, str]:
+    """Every account on the source server, as user id to email."""
+    rows = _source_sql(
+        surreal_url=surreal_url,
+        username=username,
+        password=password,
+        statement="SELECT uuid, email, deleted_at FROM users;",
+        namespace="sibyl_auth",
+        database="auth",
+    )[0]
+    return {
+        str(row["uuid"]): str(row.get("email") or "")
+        for row in rows or []
+        if row.get("uuid") and not row.get("deleted_at")
+    }
+
+
+def _resolve_source_user(
+    owners: set[str], users: dict[str, str], *, wanted: str | None, target_email: str
+) -> str:
+    """Which account on the source is the person migrating.
+
+    The source is read straight from its database, so no login says who is
+    asking. The only person there is the answer; among several, the one whose
+    email is signed in on the target. Otherwise the command must be told, since
+    a guess would hand one person's private records to another.
+    """
+    people = {**dict.fromkeys(owners, ""), **users}
+    if wanted:
+        for user_id, email in people.items():
+            if wanted.lower() in {user_id.lower(), email.lower()}:
+                return user_id
+    elif len(people) == 1:
+        return next(iter(people))
+    elif target_email:
+        for user_id, email in users.items():
+            if email.lower() == target_email.lower():
+                return user_id
+    known = ", ".join(sorted(email or user_id for user_id, email in people.items()))
+    if wanted:
+        raise RuntimeError(f"no user '{wanted}' on the source server; it has: {known}")
+    raise RuntimeError(
+        "this project has private records, and the source server has several users: "
+        f"{known}. Pass --source-user with your own email or id there. Only your private "
+        "records move; everyone else's stay where they are"
+    )
 
 
 def _graph_ledger_path(route: dict[str, str]) -> Path:
@@ -764,13 +766,20 @@ def _advance_epoch(route: dict[str, str]) -> None:
     _save_migration_ledger(_epoch_path(route), {"route": route, "epoch": _load_epoch(route) + 1})
 
 
-def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_private: bool) -> None:
+def _report_graph_plan(
+    plan: migrate_graph.GraphPlan,
+    *,
+    ids: Mapping[str, str],
+    unconfirmed: Collection[str],
+    share_private: bool,
+) -> None:
     by_type: dict[str, int] = {}
     by_scope: dict[str, int] = {}
     for node in plan.entities:
         by_type[node.source.entity_type] = by_type.get(node.source.entity_type, 0) + 1
         scope = node.scope or "unscoped"
         by_scope[scope] = by_scope.get(scope, 0) + 1
+    resumed = sum(node.source.uuid in ids for node in plan.entities)
     info(
         f"Graph: {len(plan.entities)} entities in {len(plan.layers)} ordered layers "
         f"({resumed} already in the ledger)"
@@ -802,8 +811,30 @@ def _report_graph_plan(plan: migrate_graph.GraphPlan, *, resumed: int, share_pri
             f"  {count} {scope}-scoped row(s) stay here: the team server has no matching "
             "audience and would refuse them; re-capture what the team needs there"
         )
+    if plan.others_private:
+        warn(
+            f"  {plan.others_private} private row(s) stay here: they belong to somebody else, "
+            "or name no owner"
+        )
+    if plan.expiring:
+        warn(
+            f"  {plan.expiring} row(s) with an end date stay here: the team server would keep "
+            "them for good. Memories do move with their end date"
+        )
+    # Every one is named: these can be somebody's private records on a server
+    # where others read them, and the id is what finds them there.
+    if landed := sorted(ids[uuid] for uuid in plan.withheld.intersection(ids)):
+        warn(
+            f"  {len(landed)} of the rows that stay here are already on the team server from an "
+            "earlier run; hide them there, or run --undo: " + escape(", ".join(landed))
+        )
+    if unsure := sorted(plan.withheld.intersection(unconfirmed).difference(ids)):
+        warn(
+            f"  {len(unsure)} of the rows that stay here were sent by an earlier run that got no "
+            "answer, so they may be there too; --undo looks for them: " + escape(", ".join(unsure))
+        )
     for line in plan.dropped_edges[:10]:
-        warn(f"  dropped link {line}")
+        warn(f"  dropped link {escape(line)}")
 
 
 async def _migrate_graph(
@@ -816,25 +847,22 @@ async def _migrate_graph(
     dry_run: bool,
     share_private: bool,
     limit: int | None,
-    surreal_url: str,
-    username: str | None,
-    password: str | None,
+    entities: list[migrate_graph.SourceEntity],
+    edges: list[migrate_graph.SourceEdge],
+    source_user: str | None,
 ) -> list[str]:
-    entities, edges = _read_source_graph(
-        surreal_url=surreal_url,
-        username=username,
-        password=password,
-        organization_id=organization_id,
-        project=project,
-    )
     ledger_file = _graph_ledger_path(route)
     ids, statuses, partial = _load_graph_ledger(ledger_file, route)
     revisions, structure, preexisting, undoing = _load_graph_extras(ledger_file, route)
     plan = migrate_graph.build_plan(
-        entities, edges, project=project, share_private=share_private
+        entities,
+        edges,
+        project=project,
+        share_private=share_private,
+        source_user=source_user,
     ).limited(limit, done=set(ids))
     planned = {node.source.uuid for node in plan.entities}
-    _report_graph_plan(plan, resumed=len(planned & set(ids)), share_private=share_private)
+    _report_graph_plan(plan, ids=ids, unconfirmed=partial, share_private=share_private)
     if dry_run:
         success(f"Would create {len(planned - set(ids))} graph entities")
         return []
@@ -855,7 +883,7 @@ async def _migrate_graph(
         save=lambda: _save_graph_ledger(
             ledger_file, route, ids, statuses, partial, revisions, structure, preexisting, undoing
         ),
-        log=info,
+        log=lambda line: info(escape(line)),
     )
     success(
         f"Created {outcome.created} graph entities ({outcome.resumed} already in the ledger"
@@ -868,30 +896,31 @@ async def _migrate_graph(
         + f"), set {outcome.statuses} task statuses"
     )
     for line in outcome.unlinked[:10]:
-        warn(f"  {line}")
+        warn(f"  {escape(line)}")
     if outcome.landed_earlier:
         warn(
             f"  {len(outcome.landed_earlier)} row(s) changed locally after an earlier version "
             "reached the team server; the team copy holds that version: "
-            + ", ".join(outcome.landed_earlier[:10])
+            + escape(", ".join(outcome.landed_earlier[:10]))
         )
     if outcome.landed_wider:
         warn(
             f"  {len(outcome.landed_wider)} row(s) now less visible locally (made private, "
             "flagged sensitive, or narrowed) were already on the team server with wider "
-            "visibility; hide them there, or run --undo: " + ", ".join(outcome.landed_wider[:10])
+            "visibility; hide them there, or run --undo: "
+            + escape(", ".join(outcome.landed_wider[:10]))
         )
     if outcome.adopted_statuses:
         warn(
             f"  {len(outcome.adopted_statuses)} task(s) this migration cannot track as its own "
             "(it linked to them, or could not confirm their first write) keep their team "
             "status; the later local status stayed local: "
-            + ", ".join(outcome.adopted_statuses[:10])
+            + escape(", ".join(outcome.adopted_statuses[:10]))
         )
     if outcome.team_statuses:
         warn(
             f"  {len(outcome.team_statuses)} task status(es) changed on the team server were "
-            "left as they are there: " + ", ".join(outcome.team_statuses[:10])
+            "left as they are there: " + escape(", ".join(outcome.team_statuses[:10]))
         )
     return outcome.failures
 
@@ -921,7 +950,7 @@ async def _undo_graph(target: Any, *, route: dict[str, str], dry_run: bool) -> l
         save=lambda: _save_graph_ledger(
             ledger_file, route, ids, statuses, partial, revisions, structure, preexisting, undoing
         ),
-        log=info,
+        log=lambda line: info(escape(line)),
     )
     if outcome.refused:
         error(
@@ -956,7 +985,7 @@ async def _undo_graph(target: Any, *, route: dict[str, str], dry_run: bool) -> l
         if kept:
             warn(f"Kept {len(kept)} {label}:")
             for line in kept[:5]:
-                warn(f"  {line}")
+                warn(f"  {escape(line)}")
     return outcome.failures
 
 
@@ -1073,7 +1102,7 @@ async def _undo_raw(
     if kept:
         warn(f"Kept {len(kept)} raw memories:")
         for line in kept[:5]:
-            warn(f"  {line}")
+            warn(f"  {escape(line)}")
     return failures
 
 
@@ -1188,6 +1217,15 @@ def to_team(
             "on the target (by default they stay private to you)",
         ),
     ] = False,
+    source_user: Annotated[
+        str | None,
+        typer.Option(
+            "--source-user",
+            help="Your email or user id on the source server, when several people use it. "
+            "Only this person's private records move (defaults to the only user there, "
+            "else the one with the email you use on the target)",
+        ),
+    ] = None,
     undo: Annotated[
         bool,
         typer.Option(
@@ -1244,29 +1282,29 @@ def to_team(
                     project=project,
                 )
             if not candidates:
-                error(f"No project-scoped memories or graph rows found for {project}")
+                error(f"No project-scoped memories or graph rows found for {escape(project)}")
                 raise typer.Exit(1)
             if len(candidates) > 1:
                 error(
                     "Multiple source orgs carry this project scope; pass "
-                    "--source-org to disambiguate: " + ", ".join(candidates)
+                    "--source-org to disambiguate: " + escape(", ".join(candidates))
                 )
                 raise typer.Exit(1)
             org_id = candidates[0]
 
-        info(f"Source org {org_id}, project scope {project}")
+        info(f"Source org {escape(org_id)}, project scope {escape(project)}")
 
         target = get_client(target_context)
         target_org = await _resolve_target_org(target)
-        info(f"Target org: {target_org['name']} ({target_org['slug']})")
+        info(f"Target org: {escape(target_org['name'])} ({escape(target_org['slug'])})")
         if target_org["is_personal"]:
             if not allow_personal_org:
                 error(
-                    f"Context '{target_context}' is signed in to your personal org, "
+                    f"Context '{escape(target_context)}' is signed in to your personal org, "
                     "so the team could not see what this migrates."
                 )
                 notice(
-                    f"Switch to the team org first: sibyl -C {target_context} org "
+                    f"Switch to the team org first: sibyl -C {escape(target_context)} org "
                     "switch <team-slug>, or pass --allow-personal-org to migrate there."
                 )
                 raise typer.Exit(1)
@@ -1287,13 +1325,13 @@ def to_team(
                 resolved = await _resolve_target_project(target, source_name)
         if resolved is None:
             error(
-                f"Target project '{wanted}' not found on {target_context}. "
+                f"Target project '{escape(wanted)}' not found on {escape(target_context)}. "
                 "Create it there first (sibyl project create) or pass "
                 "--target-project."
             )
             raise typer.Exit(1)
         target_project_id = str(resolved.get("id"))
-        info(f"Target project: {resolved.get('name')} ({target_project_id})")
+        info(f"Target project: {escape(str(resolved.get('name')))} ({target_project_id})")
 
         route = {
             "source_org": org_id,
@@ -1309,17 +1347,8 @@ def to_team(
             require_graph=graph,
             require_undo=undo,
         )
-        unbound_route = {key: route[key] for key in _ROUTE_KEYS}
-        if graph and _graph_ledger_path(unbound_route).exists():
-            raise RuntimeError(
-                "an older graph migration ledger has no verified server or author identity; "
-                "its target rows must be verified before resuming"
-            )
         ledger_file = _ledger_path(route)
-        ledger = await _adopt_legacy_ledger(
-            target, ledger_file, route, target_org, persist=not dry_run
-        )
-        ledger = ledger or _load_ledger(ledger_file, route)
+        ledger = _load_ledger(ledger_file, route)
         raw_revisions = _load_raw_revisions(ledger_file, route)
         raw_intents = _load_raw_intents(ledger_file, route)
 
@@ -1356,9 +1385,35 @@ def to_team(
             if failed_undo:
                 error(f"{len(failed_undo)} failures:")
                 for line in failed_undo[:10]:
-                    error(f"  {line}")
+                    error(f"  {escape(line)}")
                 raise typer.Exit(1)
             return
+
+        # Read before the first write, so a source user nobody can name stops
+        # the run while nothing has moved.
+        entities: list[migrate_graph.SourceEntity] = []
+        edges: list[migrate_graph.SourceEdge] = []
+        source_user_id: str | None = None
+        if graph:
+            entities, edges = _read_source_graph(
+                surreal_url=source_surreal_url,
+                username=source_surreal_user,
+                password=source_surreal_pass,
+                organization_id=org_id,
+                project=project,
+            )
+            owners = migrate_graph.private_owners(entities, project=project)
+            if owners or source_user:
+                source_user_id = _resolve_source_user(
+                    owners,
+                    _source_users(
+                        surreal_url=source_surreal_url,
+                        username=source_surreal_user,
+                        password=source_surreal_pass,
+                    ),
+                    wanted=source_user,
+                    target_email=target_org["user_email"],
+                )
 
         migrated = 0
         skipped = 0
@@ -1437,6 +1492,8 @@ def to_team(
                         "metadata": metadata,
                         "provenance": provenance,
                         "capture_surface": "migration",
+                        # The server drops an expiry that arrives as metadata.
+                        **({"expires_at": expiry} if (expiry := _raw_expiry(row)) else {}),
                     },
                 }
                 raw_intents[original_id] = intent
@@ -1481,22 +1538,22 @@ def to_team(
                     dry_run=dry_run,
                     share_private=share_private,
                     limit=limit,
-                    surreal_url=source_surreal_url,
-                    username=source_surreal_user,
-                    password=source_surreal_pass,
+                    entities=entities,
+                    edges=edges,
+                    source_user=source_user_id,
                 )
             )
         if failed:
             error(f"{len(failed)} failures:")
             for line in failed[:10]:
-                error(f"  {line}")
+                error(f"  {escape(line)}")
             raise typer.Exit(1)
 
     try:
         _run()
     except SibylClientError as exc:
-        notice(f"The target server, in the context {target_context}, stopped this:")
+        notice(f"The target server, in the context {escape(target_context)}, stopped this:")
         handle_client_error(exc)
     except RuntimeError as exc:
-        error(str(exc))
+        error(escape(str(exc)))
         raise typer.Exit(1) from exc

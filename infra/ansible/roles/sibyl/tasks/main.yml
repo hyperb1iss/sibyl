@@ -64,13 +64,31 @@
     dest: /etc/apt/keyrings/docker.asc
     mode: "0644"
 
-- name: Add the Docker apt repository
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ sibyl_docker_arch }} signed-by=/etc/apt/keyrings/docker.asc]
-      https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
-    filename: docker
+- name: Install the library that writes apt source files
+  ansible.builtin.apt:
+    name: python3-debian
     state: present
+    update_cache: true
+  register: sibyl_apt_library
+
+- name: Add the Docker apt repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: [stable]
+    architectures: ["{{ sibyl_docker_arch }}"]
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+  # A dry run only pretends to install the library this module needs.
+  when: not (ansible_check_mode and sibyl_apt_library is changed)
+
+# Releases up to 1.7.0 wrote the same repository in the one-line format.
+- name: Remove the one-line Docker apt source
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
 
 - name: Install Docker Engine and the Compose plugin
   ansible.builtin.apt:
@@ -148,6 +166,26 @@
     group: "10001"
     mode: "0700"
 
+# The unit starts the stack without building, so a reboot needs no registry.
+# The build runs before the role touches the running stack or its files: when
+# it fails, nothing has changed yet, and a rerun finds the old Dockerfile on
+# the host and builds again.
+- name: Check whether the Caddy image needs a build
+  ansible.builtin.copy:
+    src: caddy
+    dest: "{{ sibyl_dir }}/"
+    mode: "0644"
+  check_mode: true
+  register: sibyl_caddy_context
+
+- name: Build the Caddy image
+  ansible.builtin.command:
+    # The name Compose looks for: the project, then the service.
+    argv: [docker, build, --tag, sibyl-caddy, "-"]
+    stdin: "{{ lookup('ansible.builtin.file', 'caddy/Dockerfile') }}"
+  when: sibyl_caddy_context is changed
+  changed_when: true
+
 # Before 1.5.2 the backend kept ~/.sibyl (backup archives, validation
 # receipts, a generated settings.key) in its writable layer, and the restart
 # below recreates the container. Copy that state onto the host first, from a
@@ -169,6 +207,22 @@
   failed_when:
     - sibyl_backend_mounts.rc != 0
     - "'No such container' not in sibyl_backend_mounts.stderr"
+
+- name: Look up the version the backend runs before the upgrade
+  ansible.builtin.command:
+    argv:
+      - docker
+      - container
+      - inspect
+      - --format
+      - "{% raw %}{{.Config.Image}}{% endraw %}"
+      - sibyl-backend
+  register: sibyl_previous_image
+  changed_when: false
+  check_mode: false
+  failed_when:
+    - sibyl_previous_image.rc != 0
+    - "'No such container' not in sibyl_previous_image.stderr"
 
 - name: Decide whether the backend state needs carrying over
   ansible.builtin.set_fact:
@@ -278,6 +332,17 @@
     - Daemon reload
     - Restart sibyl
 
+# A run that died after it wrote the new files, but before the restart, leaves
+# nothing for the next run to change. Compare what runs with what should.
+- name: Queue the restart when the backend is not on this version
+  ansible.builtin.debug:
+    msg: Restarting the stack onto {{ sibyl_version }}.
+  changed_when: true
+  when: sibyl_previous_image.stdout != 'ghcr.io/hyperb1iss/sibyl-api:' ~ sibyl_version
+  notify:
+    - Daemon reload
+    - Restart sibyl
+
 - name: Flush handlers so the unit is registered before starting
   ansible.builtin.meta: flush_handlers
 
@@ -286,3 +351,76 @@
     name: sibyl
     state: started
     enabled: true
+
+# A unit that is waiting to try again counts as started, so ask Docker. The
+# API is healthy only while SurrealDB answers it. Caddy is never started when
+# its address or port is taken, and then Docker has no health to report.
+- name: Wait until the stack is healthy on this version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - container
+      - inspect
+      - --format
+      - "{% raw %}{{.Config.Image}} {{with .State.Health}}{{.Status}}{{else}}down{{end}}{% endraw %}"
+      - sibyl-backend
+      - sibyl-frontend
+      - sibyl-caddy
+  register: sibyl_running
+  changed_when: false
+  until: sibyl_running.stdout_lines == sibyl_wanted
+  retries: 20
+  delay: 15
+  when: not ansible_check_mode
+  vars:
+    sibyl_wanted:
+      - ghcr.io/hyperb1iss/sibyl-api:{{ sibyl_version }} healthy
+      - ghcr.io/hyperb1iss/sibyl-web:{{ sibyl_version }} healthy
+      - sibyl-caddy healthy
+
+# ─── Old images ────────────────────────────────────────────────────────────────
+# Every upgrade leaves the images of the version before it. Keep that one, to
+# go back to, and the running one. Without an upgrade in this run the role
+# cannot tell which version came before, so it removes nothing.
+- name: Remove the images of older Sibyl versions
+  when:
+    - not ansible_check_mode
+    - sibyl_previous_image.stdout is match('^ghcr[.]io/hyperb1iss/sibyl-api:[A-Za-z0-9_]')
+    - sibyl_kept_versions[0] != sibyl_kept_versions[1]
+  vars:
+    sibyl_kept_versions: >-
+      {{ [sibyl_version | string, sibyl_previous_image.stdout | regex_replace('^[^:]*:', '')]
+         | map('regex_replace', '@.*$', '') | list }}
+    sibyl_kept_images: >-
+      {{ ['ghcr.io/hyperb1iss/sibyl-api:', 'ghcr.io/hyperb1iss/sibyl-web:']
+         | product(sibyl_kept_versions) | map('join') | list }}
+  block:
+    - name: List the Sibyl images on the server
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - ls
+          - --filter
+          - reference=ghcr.io/hyperb1iss/sibyl-api
+          - --filter
+          - reference=ghcr.io/hyperb1iss/sibyl-web
+          - --format
+          - "{% raw %}{{.Repository}}:{{.Tag}}{% endraw %}"
+      register: sibyl_images
+      changed_when: false
+
+    # One tag at a time and never forced: Docker then refuses, with a
+    # conflict, to remove an image that any container still uses.
+    - name: Remove each image that is neither running nor the one before
+      ansible.builtin.command:
+        argv: [docker, image, rm, --no-prune, "{{ item }}"]
+      loop: >-
+        {{ sibyl_images.stdout_lines
+           | select('match', '^ghcr[.]io/hyperb1iss/sibyl-(api|web):[A-Za-z0-9_][A-Za-z0-9_.-]*$')
+           | difference(sibyl_kept_images) }}
+      register: sibyl_image_removed
+      changed_when: sibyl_image_removed.rc == 0
+      failed_when:
+        - sibyl_image_removed.rc != 0
+        - "'conflict' not in sibyl_image_removed.stderr"
