@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,10 +8,14 @@ from uuid import uuid4
 
 import httpx2
 import pytest
-from authlib.integrations.starlette_client import OAuthError
+from authlib.integrations.starlette_client import OAuth, OAuthError
+from fastapi.testclient import TestClient
+from joserfc import jwt as jose_jwt
+from joserfc.jwk import RSAKey
 from structlog.testing import capture_logs
 
 from sibyl import config as config_module
+from sibyl.api.app import create_api_app
 from sibyl.api.routes import auth as auth_routes
 from sibyl.auth import oidc
 from sibyl.config import OIDCProviderSettings, OIDCSettings
@@ -264,3 +269,86 @@ async def test_a_sign_in_the_provider_does_not_answer_ends_on_the_login_page(
 
     assert response.status_code == 302
     assert response.headers["location"].endswith("/login?error=authentication_failed")
+
+
+SIGNING_KEY = RSAKey.generate_key(2048, {"kid": "k"})
+
+
+def _provider_server(monkeypatch: pytest.MonkeyPatch, *, html: str = "", **claims: object) -> None:
+    """A provider authlib really talks to: ``html`` is the page it answers with a web page."""
+    provider = _install_provider(monkeypatch)
+    issuer = provider.issuer
+    nonces: list[str] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        page = request.url.path.rpartition("/")[2]
+        if page == html:
+            return httpx2.Response(200, html="<h1>please sign in to the wifi</h1>")
+        if page == "openid-configuration":
+            urls = {"token_endpoint": f"{issuer}/token", "jwks_uri": f"{issuer}/jwks"}
+            return httpx2.Response(
+                200, json={"issuer": issuer, "authorization_endpoint": f"{issuer}/auth", **urls}
+            )
+        if page == "jwks":
+            return httpx2.Response(200, json={"keys": [SIGNING_KEY.as_dict(private=False)]})
+        now = int(time.time())
+        token = {"iss": issuer, "aud": provider.client_id, "sub": "s", "iat": now, "exp": now + 300}
+        signed = jose_jwt.encode(
+            {"alg": "RS256", "kid": "k"}, {**token, "nonce": nonces[-1], **claims}, SIGNING_KEY
+        )
+        return httpx2.Response(
+            200, json={"access_token": "at", "token_type": "Bearer", "id_token": signed}
+        )
+
+    def client(_provider: OIDCProviderSettings):
+        app = OAuth().register(
+            name=provider.name,
+            client_id=provider.client_id,
+            client_secret="secret",
+            server_metadata_url=f"{issuer}/openid-configuration",
+            client_kwargs={"scope": "openid", "transport": httpx2.MockTransport(answer)},
+        )
+        create_url = app.create_authorization_url
+
+        async def remember_nonce(*args: object, **kwargs: object) -> dict[str, str]:
+            started = await create_url(*args, **kwargs)
+            nonces.append(started["nonce"])
+            return started
+
+        app.create_authorization_url = remember_nonce
+        return app
+
+    monkeypatch.setattr(oidc, "get_oauth_client", client)
+
+
+@pytest.mark.parametrize(
+    ("answers", "code"),
+    [
+        ({"iss": "https://elsewhere.example"}, "oidc_id_token_invalid"),
+        ({"aud": "another-app"}, "oidc_id_token_invalid"),
+        ({"exp": 1}, "oidc_id_token_invalid"),
+        ({"html": "openid-configuration"}, "authentication_failed"),
+        ({"html": "token"}, "authentication_failed"),
+        ({"html": "jwks"}, "authentication_failed"),
+    ],
+    ids=["issuer", "audience", "expired", "html_discovery", "html_token", "html_keys"],
+)
+def test_a_provider_answer_we_cannot_use_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, str], code: str
+) -> None:
+    _provider_server(monkeypatch, **answers)
+    # Not a `with` block, so the app's lifespan does not start.
+    browser = TestClient(
+        create_api_app(),
+        base_url="https://testserver",
+        follow_redirects=False,
+        raise_server_exceptions=False,
+    )
+
+    response = browser.get("/auth/oidc/entra/login")
+    if "/login?error=" not in response.headers["location"]:
+        state = httpx2.URL(response.headers["location"]).params["state"]
+        response = browser.get(f"/auth/oidc/entra/callback?code=c&state={state}")
+
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].endswith(f"/login?error={code}")

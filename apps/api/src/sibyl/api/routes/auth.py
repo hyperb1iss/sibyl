@@ -476,7 +476,8 @@ async def _sign_in_or_login_page(sign_in: Awaitable[Response]) -> Response:
         return await sign_in
     except HTTPException as refused:
         error, reason = _auth_error_code(refused.detail), str(refused.detail)
-    except (OAuthError, httpx.HTTPError, httpx2.HTTPError) as failed:
+    # A ValueError is an answer that is not JSON, or an account we cannot sign in.
+    except (OAuthError, httpx.HTTPError, httpx2.HTTPError, ValueError) as failed:
         error, reason = "authentication_failed", repr(failed)
     log.warning("provider_sign_in_refused", error=_one_line(error), reason=_one_line(reason))
     return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
@@ -1116,6 +1117,11 @@ def _render_device_verify_page(
             "user_not_found": "That account doesn't exist.",
             "missing_user_code": "There is no code to approve.",
             "invalid_action": "That isn't something this page can do.",
+            "local_auth_disabled": "Password sign-in is off on this server. Use your company's sign-in.",
+            "break_glass_expired": "Emergency sign-in has ended.",
+            "break_glass_ip_denied": "Emergency sign-in is not open to your address.",
+            "break_glass_reason_required": "Emergency sign-in needs an incident reason.",
+            "break_glass_reason_too_long": "Keep the incident reason to 512 characters.",
         }.get(error_code, f"Something went wrong ({error_code}).")
         return page_response(
             render_page(
@@ -1272,16 +1278,20 @@ async def device_verify_post(request: Request) -> Response:
     verify_url = f"/api/auth/device/verify?user_code={user_code}"
 
     if action == "login":
-        await require_local_auth_allowed(request)
-        break_glass_reason = require_break_glass_reason(str(form.get("break_glass_reason") or ""))
-        email = str(form.get("email") or "").strip()
-        password = str(form.get("password") or "").strip()
-        login = await login_device_browser_user(
-            email=email,
-            password=password,
-            request=request,
-            break_glass_reason=break_glass_reason,
-        )
+        try:
+            await require_local_auth_allowed(request)
+            login = await login_device_browser_user(
+                email=str(form.get("email") or "").strip(),
+                password=str(form.get("password") or "").strip(),
+                request=request,
+                break_glass_reason=require_break_glass_reason(
+                    str(form.get("break_glass_reason") or "")
+                ),
+            )
+        except HTTPException as refused:
+            return RedirectResponse(
+                url=f"{verify_url}&error={_auth_error_code(refused.detail)}", status_code=302
+            )
         if login is None:
             return RedirectResponse(url=verify_url + "&error=invalid_credentials", status_code=302)
 

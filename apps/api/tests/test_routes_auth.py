@@ -1092,6 +1092,39 @@ async def test_device_verify_post_login_uses_runtime_helper(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("break_glass", "code", "said"),
+    [
+        (False, "local_auth_disabled", "Password sign-in is off on this server."),
+        (True, "break_glass_expired", "Emergency sign-in has ended."),
+    ],
+)
+async def test_a_device_sign_in_refused_by_policy_ends_on_the_device_page(
+    monkeypatch: pytest.MonkeyPatch, break_glass: bool, code: str, said: str
+) -> None:
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    monkeypatch.setattr(settings, "break_glass_enabled", break_glass)
+    monkeypatch.setattr(
+        settings, "break_glass_expires_at", datetime.now(UTC) - timedelta(minutes=1)
+    )
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+    form = {"action": "login", "user_code": "ABCD-EFGH", "email": "a@b.co", "password": "x"}
+
+    response = await _call_route(
+        auth_routes.device_verify_post, request=FakeRequest(form_data=form)
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith(f"?user_code=ABCD-EFGH&error={code}")
+    page = auth_routes._render_device_verify_page(user_code="ABCD-EFGH", error_code=code)
+    assert said in page.body.decode()
+
+
+@pytest.mark.asyncio
 async def test_device_verify_post_login_accepts_break_glass_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
