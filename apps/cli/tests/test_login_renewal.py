@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from sibyl_cli import auth_store
+from sibyl_cli import auth_store, config_store
 from sibyl_cli.client import SibylClient, clear_client_cache
 
 IDENTITY = {
@@ -153,6 +153,77 @@ def test_a_write_can_save_its_owner_while_another_request_renews(server: Server)
     stored = auth_store.read_server_credentials(server.url)
     assert stored["pending_replay_identity"] == IDENTITY
     assert (stored["access_token"], stored["refresh_token"]) == ("access-2", "refresh-2")
+
+
+TEAM_SCOPE = auth_store.credential_scope("team", "acme")
+
+
+@pytest.fixture
+def team_context(server: Server) -> None:
+    """A context that names an organization, so it asks for a login of its own."""
+    config_store.create_context(
+        "team", server.url.removesuffix("/api"), org_slug="acme", set_active=True
+    )
+
+
+@pytest.mark.usefixtures("team_context")
+@pytest.mark.parametrize("own_login", [False, True], ids=["servers_login", "own_login"])
+def test_a_renewal_updates_the_login_it_was_read_from(server: Server, own_login: bool) -> None:
+    """A second copy would leave every other context with a refresh token already spent."""
+    auth_store.set_tokens(
+        server.url,
+        "access-1",
+        refresh_token="refresh-1",
+        expires_in=3600,
+        credential_scope=TEAM_SCOPE if own_login else None,
+    )
+
+    finish(together(server, "/one", write=True))
+
+    stored = auth_store.read_auth_data()["servers"][server.url]
+    logins = {None: stored, **stored.pop("scopes", {})}
+    renewed = logins.pop(TEAM_SCOPE if own_login else None)
+    assert (renewed["access_token"], renewed["refresh_token"]) == ("access-2", "refresh-2")
+    assert renewed["pending_replay_identity"] == IDENTITY
+    assert not any(logins.values())
+
+
+@pytest.mark.parametrize("interruptions", [1, 3])
+def test_an_interrupted_command_keeps_the_login_it_was_renewing(
+    server: Server, interruptions: int
+) -> None:
+    """The server has already spent the old refresh token by then."""
+    auth_store.set_tokens(server.url, "access-1", refresh_token="refresh-1", expires_in=3600)
+
+    async def interrupted() -> bool:
+        async with SibylClient() as client:
+            command = asyncio.create_task(client.get("/one"))
+            await asyncio.to_thread(server.renewing.wait, 5)
+            for _ in range(interruptions):
+                command.cancel()
+                await asyncio.sleep(0.01)
+            await asyncio.wait({command})
+            return command.cancelled()
+
+    assert finish(interrupted())
+    stored = auth_store.read_server_credentials(server.url)
+    assert (stored["access_token"], stored["refresh_token"]) == ("access-2", "refresh-2")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows takes no lock")
+def test_a_command_waiting_for_another_renewal_can_be_interrupted(server: Server) -> None:
+    auth_store.set_tokens(server.url, "access-1", refresh_token="refresh-1", expires_in=-1)
+
+    async def interrupted() -> bool:
+        async with SibylClient() as client, auth_store.async_auth_file_lock():
+            command = asyncio.create_task(client.get("/one"))
+            await asyncio.sleep(0.1)
+            command.cancel()
+            await asyncio.wait({command}, timeout=2)
+            return command.cancelled()
+
+    assert finish(interrupted())
+    assert server.renewals == 0
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows takes no lock")

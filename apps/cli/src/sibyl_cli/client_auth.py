@@ -1,5 +1,7 @@
 """Authentication, organization, team, and access-control client operations."""
 
+import asyncio
+from collections.abc import Coroutine
 from typing import Any
 from urllib.parse import quote
 
@@ -10,82 +12,35 @@ from sibyl_cli.auth_store import (
     async_auth_file_lock,
     get_refresh_token,
     is_access_token_expired,
+    login_scope,
     read_server_credentials,
     require_replaceable_auth_store,
     set_tokens,
     unwritable_store_problem,
 )
-from sibyl_cli.client_transport import RENEW_OUTSIDE_SANDBOX, _is_refresh_revoked
+from sibyl_cli.client_transport import RENEW_OUTSIDE_SANDBOX
 
 
 def _unsaved_renewal_message(exc: AuthStoreNotWritableError) -> str:
     return f"Login needs renewal but {unwritable_store_problem(exc)}. {RENEW_OUTSIDE_SANDBOX}"
 
 
+async def _finish_despite_cancellation[T](work: Coroutine[Any, Any, T]) -> T:
+    """Run this to its end, and only then let a cancellation through."""
+    task = asyncio.ensure_future(work)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError from (None if task.cancelled() else task.exception())
+    return task.result()
+
+
 class ClientAuthMixin:
     """Authentication, organization, team, and access-control client operations."""
-
-    async def _silent_local_relogin(self, creds: dict[str, Any]) -> tuple[bool, str | None]:
-        email = str(creds.get("local_login_email") or "").strip()
-        password = str(creds.get("local_login_password") or "").strip()
-        if not email or not password:
-            return False, "No stored local login credentials are available."
-        scope_marker = ":org:"
-        target_org_slug = (
-            self.credential_scope.rsplit(scope_marker, 1)[1]
-            if self.credential_scope and scope_marker in self.credential_scope
-            else ""
-        )
-        if not target_org_slug or target_org_slug == "default":
-            return False, "Silent local re-login requires an organization-scoped context."
-
-        try:
-            async with httpx.AsyncClient(
-                base_url=self.base_url,
-                timeout=self._http_timeout(),
-                verify=not self.insecure,
-            ) as client:
-                response = await client.post(
-                    "/auth/local/login",
-                    json={"email": email, "password": password},
-                )
-                if response.status_code != 200:
-                    return False, f"Local login returned HTTP {response.status_code}."
-                data = response.json()
-                personal_access_token = str(data.get("access_token") or "").strip()
-                if not personal_access_token:
-                    return False, "Local login response did not include an access token."
-                response = await client.post(
-                    f"/orgs/{quote(target_org_slug, safe='')}/switch",
-                    headers={"Authorization": f"Bearer {personal_access_token}"},
-                )
-                if response.status_code != 200:
-                    return False, f"Organization switch returned HTTP {response.status_code}."
-                data = response.json()
-        except Exception as exc:
-            return False, f"Local login failed: {exc}"
-
-        new_access_token = str(data.get("access_token") or "").strip()
-        if not new_access_token:
-            return False, "Organization switch response did not include an access token."
-        organization = data.get("organization")
-        switched_slug = (
-            str(organization.get("slug") or "").strip() if isinstance(organization, dict) else ""
-        )
-        if switched_slug != target_org_slug:
-            return False, "Organization switch response did not match the selected context."
-
-        set_tokens(
-            self.base_url,
-            new_access_token,
-            refresh_token=str(data.get("refresh_token") or "").strip() or None,
-            expires_in=int(data["expires_in"]) if data.get("expires_in") else None,
-            lock=False,
-            credential_scope=self.credential_scope,
-            pending_replay_scope=self._replay_scope,
-        )
-        self._use_token(new_access_token)
-        return True, None
 
     async def _adopt_renewed_token(self, creds: dict[str, Any]) -> tuple[bool, str | None] | None:
         """Switch to a token another process already renewed.
@@ -114,7 +69,7 @@ class ClientAuthMixin:
         The server replaces a refresh token the moment it is used, so a renewal
         that cannot be saved would sign out every other process sharing this
         store. Nothing is sent until the store has proved it can take the
-        replacement.
+        replacement, and once it is sent, even an interrupted command saves it.
 
         Returns:
             Tuple of (success, failure_reason)
@@ -143,55 +98,7 @@ class ClientAuthMixin:
                     return False, "No refresh token is available for automatic renewal."
 
                 require_replaceable_auth_store()
-                async with httpx.AsyncClient(
-                    base_url=self.base_url,
-                    timeout=self._http_timeout(),
-                    verify=not self.insecure,
-                ) as client:
-                    response = await client.post(
-                        "/auth/refresh",
-                        json={"refresh_token": refresh_token},
-                    )
-
-                    if response.status_code != 200:
-                        try:
-                            detail = response.json().get("detail")
-                        except Exception:
-                            detail = response.text
-                        detail_text = str(detail).strip() if detail is not None else ""
-                        if not detail_text:
-                            detail_text = f"Refresh request returned HTTP {response.status_code}."
-                        if _is_refresh_revoked(detail_text):
-                            relogged, relogin_failure = await self._silent_local_relogin(creds)
-                            if relogged:
-                                return True, None
-                            if relogin_failure:
-                                detail_text = (
-                                    f"{detail_text} Silent re-login failed: {relogin_failure}"
-                                )
-                        return False, detail_text
-
-                    data = response.json()
-                    new_access_token = data.get("access_token")
-                    new_refresh_token = data.get("refresh_token")
-                    expires_in = data.get("expires_in")
-
-                    if not new_access_token:
-                        return False, "Refresh response did not include a new access token."
-
-                    set_tokens(
-                        self.base_url,
-                        new_access_token,
-                        refresh_token=new_refresh_token,
-                        expires_in=expires_in,
-                        lock=False,
-                        credential_scope=self.credential_scope,
-                        pending_replay_scope=self._replay_scope,
-                    )
-
-                    self._use_token(new_access_token)
-
-                    return True, None
+                return await _finish_despite_cancellation(self._spend_refresh_token(refresh_token))
 
         except AuthStoreNotWritableError as exc:
             # The store is only ever replaced whole, so reading it needs no lock.
@@ -200,6 +107,40 @@ class ClientAuthMixin:
         except Exception as exc:
             # httpx leaves the message of a timeout empty.
             return False, f"Refresh request failed: {str(exc) or type(exc).__name__}"
+
+    async def _spend_refresh_token(self, refresh_token: str) -> tuple[bool, str | None]:
+        """Trade the refresh token for a new login and save it. Needs the store's lock."""
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=self._http_timeout(),
+            verify=not self.insecure,
+        ) as client:
+            response = await client.post("/auth/refresh", json={"refresh_token": refresh_token})
+
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail")
+            except Exception:
+                detail = response.text
+            detail_text = str(detail).strip() if detail is not None else ""
+            return False, detail_text or f"Refresh request returned HTTP {response.status_code}."
+
+        data = response.json()
+        new_access_token = data.get("access_token")
+        if not new_access_token:
+            return False, "Refresh response did not include a new access token."
+
+        set_tokens(
+            self.base_url,
+            new_access_token,
+            refresh_token=data.get("refresh_token"),
+            expires_in=data.get("expires_in"),
+            lock=False,
+            credential_scope=login_scope(self.base_url, credential_scope=self.credential_scope),
+            pending_replay_scope=self._replay_scope,
+        )
+        self._use_token(new_access_token)
+        return True, None
 
     async def list_api_keys(self) -> dict[str, Any]:
         return await self._request("GET", "/auth/api-keys")

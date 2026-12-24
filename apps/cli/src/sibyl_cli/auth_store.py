@@ -272,6 +272,13 @@ def _strip_scopes(creds: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in creds.items() if key != SCOPES_KEY}
 
 
+def _scope_login(server_creds: dict[str, Any], credential_scope: str) -> dict[str, Any]:
+    """What a scope signs in with itself. An entry without a token is no login."""
+    scopes = server_creds.get(SCOPES_KEY)
+    entry = scopes.get(credential_scope) if isinstance(scopes, dict) else None
+    return dict(entry) if isinstance(entry, dict) and entry.get("access_token") else {}
+
+
 def read_server_credentials(
     api_url: str,
     path: Path | None = None,
@@ -288,11 +295,31 @@ def read_server_credentials(
         return {}
     server_creds = dict(servers[key])
     if credential_scope:
-        scopes = server_creds.get(SCOPES_KEY)
-        if isinstance(scopes, dict) and isinstance(scopes.get(credential_scope), dict):
-            return dict(scopes[credential_scope])
-        return _strip_scopes(server_creds) if fallback_to_server else {}
+        own_login = _scope_login(server_creds, credential_scope)
+        if own_login or not fallback_to_server:
+            return own_login
     return _strip_scopes(server_creds)
+
+
+def login_scope(
+    api_url: str,
+    path: Path | None = None,
+    *,
+    credential_scope: str | None = None,
+) -> str | None:
+    """The scope whose entry this login is read from, or None for the server's own.
+
+    A renewal and anything learned about a login belong in that entry. Every
+    context without a login of its own reads the server's, so a copy under one
+    context would leave the rest with a refresh token the server has replaced.
+    """
+    path, credential_scope = _split_path_and_scope(path, credential_scope)
+    if not credential_scope:
+        return None
+    own_login = read_server_credentials(
+        api_url, path, credential_scope=credential_scope, fallback_to_server=False
+    )
+    return credential_scope if own_login else None
 
 
 def write_server_credentials(
@@ -501,7 +528,7 @@ def cache_pending_replay_identity(
             api_url,
             {"pending_replay_identity": identity},
             path,
-            credential_scope=credential_scope,
+            credential_scope=login_scope(api_url, path, credential_scope=credential_scope),
         )
         return True
 
