@@ -100,7 +100,10 @@ def configure_logging(
         # chain and printed it, whatever level was configured.
         wrapper_class=structlog.make_filtering_bound_logger(min_level),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(),
+        # stdout belongs to a command's own output. The stream is looked up per
+        # event because PrintLoggerFactory(sys.stderr) would keep the one that
+        # was current at import, after a test or CLI runner has closed it.
+        logger_factory=lambda *_args: structlog.PrintLogger(sys.stderr),
         cache_logger_on_first_use=False,
     )
 
