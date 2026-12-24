@@ -7,17 +7,21 @@ server.
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 
+from sibyl.api.event_types import WSEvent
 from sibyl.api.routes import crawler as crawler_routes
-from sibyl.crawler import pipeline as crawler_pipeline
+from sibyl.crawler import local, pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
+from sibyl.crawler.service import CrawlerService
+from sibyl.jobs import crawl as crawl_jobs
 from sibyl.persistence.content_common import (
     CrawledDocumentRecord,
     CrawlSourceRecord,
@@ -74,11 +78,11 @@ async def test_an_unknown_status_names_the_known_ones(world: SimpleNamespace) ->
     assert answered.status_code == 200
 
 
-async def add_folder(world: SimpleNamespace) -> CrawlSourceRecord:
+async def add_folder(world: SimpleNamespace, url: str | None = None) -> CrawlSourceRecord:
     return await surreal_content.create_crawl_source_record(
         None,
         name="Handbook",
-        url=f"file:///handbook-{uuid4().hex}",
+        url=url or f"file:///handbook-{uuid4().hex}",
         organization_id=UUID(world.id),
         source_type=SourceType.LOCAL,
         description=None,
@@ -366,6 +370,88 @@ async def test_a_file_read_to_its_end_during_the_delete_leaves_nothing(
         assert (await client.delete(path)).status_code == 200
 
     assert await rows_from_the_crawl(world, crawled) == set()
+
+
+@pytest.mark.parametrize(
+    ("module", "write", "nth", "files_read"),
+    [
+        pytest.param(crawl_jobs, "save_crawl_source_record", 1, 0, id="at the start"),
+        pytest.param(crawl_jobs, "update_crawl_source_counts", 2, 3, id="at a file"),
+        pytest.param(crawler_pipeline, "save_crawl_source_record", 1, 5, id="at the tags"),
+        pytest.param(crawl_jobs, "save_crawl_source_record", 2, 5, id="at the end"),
+    ],
+)
+async def test_a_source_deleted_during_its_crawl_stays_deleted(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    module: ModuleType,
+    write: str,
+    nth: int,
+    files_read: int,
+) -> None:
+    """Each write of the crawl follows a read of the source, which can go in between."""
+    for number in range(5):
+        (tmp_path / f"step-{number}.md").write_text(f"# Step {number}\n\nQuasarwombat {number}.")
+    graph = await get_surreal_graph_runtime(world.id)
+    monkeypatch.setattr(local.settings, "source_import_dir", tmp_path)
+    monkeypatch.setattr(CrawlerService, "start", AsyncMock())
+    monkeypatch.setattr(CrawlerService, "stop", AsyncMock())
+    monkeypatch.setattr(
+        crawler_pipeline,
+        "create_graph_integration_service",
+        AsyncMock(
+            return_value=GraphIntegrationService(graph.client, world.id, extract_entities=False)
+        ),
+    )
+    broadcast = AsyncMock()
+    monkeypatch.setattr(crawl_jobs, "_safe_broadcast", broadcast)
+    source = await add_folder(world, url=f"file://{tmp_path}")
+    save = getattr(module, write)
+    calls = 0
+
+    async def after_the_delete(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == nth:
+            async with client_for(world, world.ada) as client:
+                assert (await client.delete(f"/api/sources/{source.id}")).status_code == 200
+        return await save(*args, **kwargs)
+
+    monkeypatch.setattr(module, write, after_the_delete)
+
+    result = await crawl_jobs.crawl_source({}, str(source.id), generate_embeddings=False)
+
+    assert calls >= nth
+    assert await stored_rows(world, source) == []
+    assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic="")) == set()
+    if files_read:
+        assert (result["documents_crawled"], result["errors"]) == (files_read, 0)
+        assert broadcast.await_args.args[0] == WSEvent.CRAWL_COMPLETE
+    else:
+        assert result == {"source_id": str(source.id), "skipped": "source_deleted"}
+        broadcast.assert_not_awaited()
+
+
+async def test_a_source_deleted_while_it_is_renamed_is_not_found(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await add_folder(world)
+    save = crawler_routes.save_crawl_source_record
+
+    async def after_the_delete(*args: object, **kwargs: object) -> object:
+        await surreal_content.delete_crawl_source_record(
+            None, source_id=source.id, organization_id=source.organization_id
+        )
+        return await save(*args, **kwargs)
+
+    monkeypatch.setattr(crawler_routes, "save_crawl_source_record", after_the_delete)
+
+    async with client_for(world, world.ada) as client:
+        answer = await client.patch(f"/api/sources/{source.id}", json={"name": "Runbook"})
+
+    assert answer.status_code == 404
+    assert await stored_rows(world, source) == []
 
 
 async def test_a_document_id_deletes_no_other_entity(world: SimpleNamespace) -> None:

@@ -1488,16 +1488,19 @@ async def save_crawl_source_record(
     _session: object,
     *,
     source: CrawlSource,
-) -> CrawlSource:
+) -> CrawlSource | None:
+    """Save a source that exists. One deleted since it was read stays deleted: None."""
     source.updated_at = _utcnow()
     async with surreal_content_client() as client:
-        record = await _replace_record(
+        record = await _select_one(
             client,
-            "crawl_sources",
-            uuid=source.id,
+            "UPDATE crawl_sources CONTENT $record "
+            "WHERE uuid = $uuid AND organization_id = $organization_id RETURN AFTER;",
+            uuid=str(source.id),
+            organization_id=str(source.organization_id),
             record=_source_record(source),
         )
-    return _source_from_record(record)
+    return _source_from_record(record) if record is not None else None
 
 
 _RESET_STUCK_CRAWL_SOURCE = """
@@ -2705,13 +2708,6 @@ async def delete_crawled_document_record(
             return None
 
         document = _document_from_record(record)
-        source_record = await _select_one(
-            client,
-            "SELECT * FROM crawl_sources "
-            "WHERE uuid = $source_id AND organization_id = $organization_id LIMIT 1;",
-            source_id=str(document.source_id),
-            organization_id=str(organization_id),
-        )
         chunk_rows = await _select_many(
             client,
             "SELECT * FROM document_chunks "
@@ -2734,17 +2730,18 @@ async def delete_crawled_document_record(
             organization_id=str(organization_id),
         )
 
-        if source_record is not None:
-            source = _source_from_record(source_record)
-            source.document_count = max(0, source.document_count - 1)
-            source.chunk_count = max(0, source.chunk_count - chunks_deleted)
-            source.updated_at = _utcnow()
-            await _replace_record(
-                client,
-                "crawl_sources",
-                uuid=source.id,
-                record=_source_record(source),
-            )
+        await _select_many(
+            client,
+            "UPDATE crawl_sources SET "
+            "document_count = math::max([0, document_count - 1]), "
+            "chunk_count = math::max([0, chunk_count - $chunks_deleted]), "
+            "updated_at = $now "
+            "WHERE uuid = $source_id AND organization_id = $organization_id;",
+            source_id=str(document.source_id),
+            organization_id=str(organization_id),
+            chunks_deleted=chunks_deleted,
+            now=_utcnow(),
+        )
 
     invalidate_document_chunk_counts(str(organization_id))
     return document, chunks_deleted

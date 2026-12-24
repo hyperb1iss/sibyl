@@ -63,6 +63,11 @@ class _RollbackSession(Protocol):
 
 log = structlog.get_logger()
 
+
+class SourceDeletedError(Exception):
+    """The source is gone, so there is nothing left to read for."""
+
+
 # Type alias for progress callback: receives (stats, chunks_in_last_doc)
 ProgressCallback = Callable[["IngestionStats", int], Awaitable[None]]
 
@@ -253,6 +258,10 @@ class IngestionPipeline:
                         except Exception as cb_err:
                             log.warning("Progress callback failed", error=str(cb_err))
 
+                except SourceDeletedError:
+                    log.info("Stopped reading: the source was deleted", source=source.name)
+                    break
+
                 except Exception as e:
                     stats.errors += 1
                     log.error(  # noqa: TRY400
@@ -400,8 +409,7 @@ class IngestionPipeline:
                 raise TypeError(msg)
             source = await get_crawl_source_by_id(session, source_id=document.source_id)
             if source is None:
-                msg = f"Source not found for document {document.source_id}"
-                raise ValueError(msg)
+                raise SourceDeletedError(str(document.source_id))
 
             existing = await get_document_by_url_for_org(
                 session,

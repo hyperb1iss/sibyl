@@ -791,15 +791,6 @@ async def test_surreal_delete_document_batches_chunk_delete(
                 "content": "body",
                 "content_hash": "hash",
             },
-            {
-                "uuid": str(source_id),
-                "organization_id": str(org_id),
-                "name": "Docs",
-                "url": "https://example.test",
-                "source_type": SourceType.WEBSITE.value,
-                "document_count": 1,
-                "chunk_count": 2,
-            },
             [{"uuid": str(uuid4())}, {"uuid": str(uuid4())}],
             [],
             [],
@@ -819,6 +810,7 @@ async def test_surreal_delete_document_batches_chunk_delete(
     )
 
     assert deleted is not None
+    assert deleted[1] == 2
     queries = [query for query, _params in client.calls]
     txns = [query for query in queries if "BEGIN TRANSACTION;" in query]
     assert len(txns) == 1

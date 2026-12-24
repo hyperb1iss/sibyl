@@ -32,9 +32,6 @@ def _make_source() -> SimpleNamespace:
 @pytest.mark.asyncio
 async def test_crawl_source_uses_content_runtime_helpers(asked: int | None, read_to: int) -> None:
     initial = _make_source()
-    progress_source = _make_source()
-    progress_source.id = initial.id
-    progress_source.organization_id = initial.organization_id
     complete_source = _make_source()
     complete_source.id = initial.id
     complete_source.organization_id = initial.organization_id
@@ -80,8 +77,9 @@ async def test_crawl_source_uses_content_runtime_helpers(asked: int | None, read
         patch("sibyl.jobs.crawl.get_content_read_session", mock_session),
         patch(
             "sibyl.jobs.crawl.get_crawl_source_by_id",
-            AsyncMock(side_effect=[initial, progress_source, complete_source]),
+            AsyncMock(side_effect=[initial, complete_source]),
         ) as get_source_by_id,
+        patch("sibyl.jobs.crawl.update_crawl_source_counts", AsyncMock()) as save_progress,
         patch(
             "sibyl.jobs.crawl.save_crawl_source_record",
             AsyncMock(side_effect=lambda _session, *, source: source),
@@ -106,14 +104,16 @@ async def test_crawl_source_uses_content_runtime_helpers(asked: int | None, read
         "errors": 0,
         "duration_seconds": 1.5,
     }
-    assert get_source_by_id.await_count == 3
+    assert get_source_by_id.await_count == 2
+    save_progress.assert_awaited_once_with(
+        None, source_id=initial.id, document_count=1, chunk_count=2
+    )
     saved_states = [call.kwargs["source"] for call in save_source.await_args_list]
+    assert len(saved_states) == 2
     assert saved_states[0].crawl_status == CrawlStatus.IN_PROGRESS
-    assert saved_states[1].document_count == 1
-    assert saved_states[1].chunk_count == 2
-    assert saved_states[2].crawl_status == CrawlStatus.COMPLETED
-    assert saved_states[2].document_count == 2
-    assert saved_states[2].chunk_count == 4
+    assert saved_states[1].crawl_status == CrawlStatus.COMPLETED
+    assert saved_states[1].document_count == 2
+    assert saved_states[1].chunk_count == 4
     assert [call.args[0] for call in broadcast.await_args_list] == [
         WSEvent.CRAWL_STARTED,
         WSEvent.CRAWL_PROGRESS,

@@ -53,6 +53,9 @@ async def crawl_source(
     3. Updates source status
     4. Returns stats
 
+    A source can be deleted while its crawl waits or runs. The crawl then ends
+    early and finishes: nothing failed, and it never writes the source back.
+
     Args:
         ctx: arq context
         source_id: UUID of source to crawl
@@ -75,12 +78,13 @@ async def crawl_source(
 
     async with get_content_read_session() as session:
         source = await get_crawl_source_by_id(session, source_id=UUID(source_id))
-        if not source:
-            raise ValueError(f"Source not found: {source_id}")
-
-        source.crawl_status = CrawlStatus.IN_PROGRESS
-        source.last_error = None
-        source = await save_crawl_source_record(session, source=source)
+        if source is not None:
+            source.crawl_status = CrawlStatus.IN_PROGRESS
+            source.last_error = None
+            source = await save_crawl_source_record(session, source=source)
+        if source is None:
+            log.info("Crawl skipped: its source was deleted", source_id=source_id)
+            return {"source_id": source_id, "skipped": "source_deleted"}
         source_name = source.name
         organization_id = str(source.organization_id)
 
@@ -99,11 +103,12 @@ async def crawl_source(
     async def on_progress(stats: Any, chunks_added: int) -> None:
         """Update source stats and broadcast progress after each document."""
         async with get_content_read_session() as session:
-            db_source = await get_crawl_source_by_id(session, source_id=UUID(source_id))
-            if db_source:
-                db_source.document_count = stats.documents_stored
-                db_source.chunk_count = stats.chunks_created
-                await save_crawl_source_record(session, source=db_source)
+            await update_crawl_source_counts(
+                session,
+                source_id=UUID(source_id),
+                document_count=stats.documents_stored,
+                chunk_count=stats.chunks_created,
+            )
 
         await _safe_broadcast(
             WSEvent.CRAWL_PROGRESS,

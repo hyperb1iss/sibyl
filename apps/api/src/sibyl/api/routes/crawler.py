@@ -506,6 +506,8 @@ async def update_source(
             setattr(source, field, value)
 
         source = await save_crawl_source_record(session, source=source)
+        if source is None:
+            raise HTTPException(status_code=404, detail=f"Source not found: {source_id}")
 
         log.info("Updated crawl source", id=str(source.id), fields=list(update_data.keys()))
 
