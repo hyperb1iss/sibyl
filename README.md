@@ -60,7 +60,8 @@ up what the team already knows:
 ```console
 $ sibyl context "require a customer on every order"
 project=project_4f1d7a20c9be
-rule_4be50d63aee6 rule rev=2 as_of=2026-10-14 scope=project | Backfill orders at night, in small batches | A daytime run slowed checkout.
+rule_4be50d63aee6 rule rev=2 as_of=2026-10-14 scope=project | Backfill orders at night,
+in small batches | A daytime run slowed checkout.
 ```
 
 Sam's OpenCode saved that in October. Nobody had to remember to tell Ada.
@@ -155,7 +156,7 @@ models and backups. [The Web App](docs/guide/web-app.md) shows you around.
   decided in them. `sibyl reflect` does the same for a session's notes.
 - 🌊 **What you already have.** Import documents, crawl a documentation site, or bring over the
   memories Claude Code and Codex keep on your machine.
-- 💎 **Data kept apart.** Each organization has its own database namespace, and a memory reaches a
+- 🔒 **Data kept apart.** Each organization has its own database namespace, and a memory reaches a
   project or a team only when you, or the project's settings, share it.
 - 🛠️ **Other ways in.** Clients that cannot run a shell command
   [connect over MCP](docs/guide/mcp.md), and there is a [REST API](docs/api/index.md).
