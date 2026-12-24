@@ -69,7 +69,7 @@ from sibyl_core.services.net import (
     normalize_body,
     normalize_channel,
 )
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 _REQUEST_AUTO_INJECT_SENTINEL: Request = cast("Request", None)
@@ -223,7 +223,7 @@ class UpdateTaskRequest(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     complexity: TaskComplexity | None = None
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     assignees: list[str] | None = None
     epic_id: str | None = None
@@ -247,7 +247,7 @@ class UpdateTaskRequest(BaseModel):
 class CreateTaskRequest(BaseModel):
     """Request to create a new task."""
 
-    title: str
+    title: str = Field(max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     project_id: str
     priority: TaskPriority = TaskPriority.MEDIUM

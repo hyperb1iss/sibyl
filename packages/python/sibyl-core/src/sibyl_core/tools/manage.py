@@ -53,7 +53,7 @@ from sibyl_core.services.link_graph_status import get_link_graph_status_data
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 MEMORY_POLICY_CONTEXT_DATA_KEY = "_memory_policy_context"
@@ -895,6 +895,11 @@ async def _task_for_status_edit(
         return None
 
 
+def _title_too_long(updates: Mapping[str, Any]) -> bool:
+    """Whether the stored row could not be loaded as a task or an epic again."""
+    return len(str(updates.get("title") or "")) > MAX_TITLE_LENGTH
+
+
 async def _update_task(
     entity_manager: Any,
     entity_id: str | None,
@@ -963,6 +968,13 @@ async def _update_task(
             action="update_task",
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+        )
+    if _title_too_long(updates):
+        return ManageResponse(
+            success=False,
+            action="update_task",
+            entity_id=entity_id,
+            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
         )
 
     # The caller is the editor. The completion record a status change keeps
@@ -1340,6 +1352,13 @@ async def _update_epic(
             action="update_epic",
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+        )
+    if _title_too_long(updates):
+        return ManageResponse(
+            success=False,
+            action="update_epic",
+            entity_id=entity_id,
+            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
         )
 
     result = await entity_manager.update(entity_id, updates)
