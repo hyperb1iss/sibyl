@@ -772,7 +772,7 @@ def test_only_one_command_changes_the_server_at_a_time(
         result = sibyl(*command)
 
     assert result.exit_code == 1
-    assert "Another sibyl command is changing this server. Nothing changed." in result.output
+    assert "Another command is changing this server. Nothing changed." in result.output
     assert docker.calls == []
     assert deployment.compose_file.read_bytes() == before
 

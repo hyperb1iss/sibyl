@@ -793,7 +793,7 @@ def _deployment_lock() -> Generator[None]:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                error("Another sibyl command is changing this server. Nothing changed.")
+                error("Another command is changing this server. Nothing changed.")
                 raise typer.Exit(1) from None
         yield
 
