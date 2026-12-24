@@ -117,6 +117,8 @@ export interface WebSocketEventPayloadMap {
   health_update: Record<string, unknown>;
   heartbeat: Record<string, unknown>;
   connection_status: ConnectionStatusPayload;
+  /** The server closed the socket because its session or membership has ended. */
+  access_refused: Record<string, never>;
   permission_changed: PermissionChangedPayload;
   note_pending: NoteEventPayload;
   note_created: NoteEventPayload;
@@ -163,10 +165,14 @@ export const WEBSOCKET_EVENT_TYPES = [
   ...WEBSOCKET_BROADCAST_EVENT_TYPES,
   'heartbeat',
   'connection_status',
+  'access_refused',
   'pong',
   'subscribed',
   'error',
 ] as const satisfies readonly WebSocketEventType[];
+
+/** The close code for a socket whose session or membership has ended. */
+const CLOSE_ACCESS_REFUSED = 1008;
 
 const WEBSOCKET_EVENT_TYPE_SET = new Set<string>(WEBSOCKET_EVENT_TYPES);
 const WEBSOCKET_BROADCAST_EVENT_TYPE_SET = new Set<string>(WEBSOCKET_BROADCAST_EVENT_TYPES);
@@ -274,12 +280,14 @@ class WebSocketClient {
     this.ws = new WebSocket(wsUrl);
 
     this.ws.onopen = () => {
-      this.reconnectAttempts = 0;
       this.setStatus('connected');
       this.syncSubscriptions();
     };
 
     this.ws.onmessage = event => {
+      // Only a message shows that the server took this socket: it opens one it
+      // refuses too, and closes it again. Counting that would retry forever.
+      this.reconnectAttempts = 0;
       try {
         const message = JSON.parse(event.data) as {
           event?: unknown;
@@ -306,8 +314,9 @@ class WebSocketClient {
       }
     };
 
-    this.ws.onclose = () => {
+    this.ws.onclose = event => {
       this.setStatus('disconnected');
+      if (event.code === CLOSE_ACCESS_REFUSED) this.dispatch('access_refused', {});
       this.attemptReconnect();
     };
 

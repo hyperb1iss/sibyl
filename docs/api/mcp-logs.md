@@ -50,7 +50,7 @@ interface LogEntry {
 `GET /api/logs` takes the same three parameters and returns the same list. `GET /api/logs/stats`
 says how full the buffer is, and the WebSocket at `/api/logs/stream` sends entries as they are
 written. It accepts an `Authorization: Bearer` header or the `sibyl_access_token` cookie, never a
-credential in the URL.
+credential in the URL. When the session ends, the stream closes with code 1008.
 
 All three, and `sibyl logs tail`, which uses them, also need an administrator of the server. That is
 [a different thing](./auth-authorization.md#organization-roles) from an organization owner: an owner

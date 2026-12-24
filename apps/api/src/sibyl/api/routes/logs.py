@@ -12,7 +12,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketException, status
 
-from sibyl.auth.websocket import resolve_active_websocket_claims
+from sibyl.auth.websocket import LiveAccess, resolve_active_websocket_claims
 from sibyl.config import settings
 from sibyl.persistence.auth_runtime import get_user_by_id
 from sibyl.persistence.operations_runtime import require_global_admin
@@ -69,12 +69,12 @@ async def get_log_stats() -> dict:
     }
 
 
-async def _validate_owner_websocket(websocket: WebSocket) -> bool:
+async def _validate_owner_websocket(websocket: WebSocket, *, opening: bool = True) -> bool:
     """Validate that a WebSocket session belongs to a global admin."""
     if settings.disable_auth:
         return True
 
-    claims = await resolve_active_websocket_claims(websocket)
+    claims = await resolve_active_websocket_claims(websocket, opening=opening)
     if claims is None:
         return False
 
@@ -96,7 +96,8 @@ async def stream_logs(websocket: WebSocket) -> None:
 
     Requires authentication via an Authorization header or access-token cookie.
 
-    Messages are JSON objects with: timestamp, service, level, event, context
+    Messages are JSON objects with: timestamp, service, level, event, context.
+    The stream ends with code 1008 once the session, or the right to read logs, does.
     """
     if not await _validate_owner_websocket(websocket):
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
@@ -104,12 +105,16 @@ async def stream_logs(websocket: WebSocket) -> None:
     await websocket.accept()
     log.info("log_stream_connected", client=str(websocket.client))
 
+    access = LiveAccess(lambda: _validate_owner_websocket(websocket, opening=False))
     buffer = LogBuffer.get()
     queue = buffer.subscribe()
 
     try:
         while True:
             entry = await queue.get()
+            if not await access.holds():
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                break
             try:
                 await websocket.send_json(entry.to_dict())
             except Exception:

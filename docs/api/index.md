@@ -272,7 +272,10 @@ limit you get 429 `recall_concurrency_limit_exceeded`. See [Memory](./rest-memor
 
 Connect a WebSocket to `/api/ws` to hear about changes in the organization as they happen. It
 accepts a session's `sibyl_access_token` cookie or access token, and not an API key. Without a valid
-session, the server closes the connection with code 1008.
+session, or when its holder isn't a member of the organization, the server closes the connection with
+code 1008. It does the same to an open connection before the next message, once the session has
+ended or the person has been removed. Renewing an access token doesn't end the session, so the
+connection stays open.
 
 ```javascript
 // In a browser, the sign-in cookie goes along by itself.

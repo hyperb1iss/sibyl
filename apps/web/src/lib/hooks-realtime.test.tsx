@@ -193,6 +193,18 @@ describe('useRealtimeUpdates', () => {
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.activity.all });
   });
 
+  it('asks who is signed in when the server refuses the socket', async () => {
+    const queryClient = createTestQueryClient();
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+    render(<RealtimeHarness />, { queryClient });
+    await waitFor(() => expect(websocket.handlers.has('access_refused')).toBe(true));
+
+    websocket.handlers.get('access_refused')?.({});
+    await vi.advanceTimersByTimeAsync(INVALIDATION_DEBOUNCE_MS);
+
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.auth.me });
+  });
+
   it('coalesces a burst of task events into one refetch per query key', async () => {
     const queryClient = createTestQueryClient();
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');

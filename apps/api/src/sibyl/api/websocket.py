@@ -25,7 +25,9 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from sibyl import config as config_module
 from sibyl.api.event_types import WSEvent, client_payload
-from sibyl.auth.websocket import resolve_active_websocket_claims
+from sibyl.auth.websocket import LiveAccess, resolve_active_websocket_claims
+from sibyl.persistence.auth_common import InvalidAuthClaimsError, UserNotFoundError
+from sibyl.persistence.auth_runtime import resolve_auth_context
 from sibyl.persistence.read_memo import invalidate_org_read_memos
 from sibyl_core.observability import telemetry_registry
 
@@ -71,6 +73,8 @@ class Connection:
         default_factory=lambda: asyncio.Queue(maxsize=OUTBOX_LIMIT)
     )
     sender: asyncio.Task[None] | None = None
+    # Asked before every message.
+    access: LiveAccess | None = None
 
 
 class ConnectionManager:
@@ -79,6 +83,7 @@ class ConnectionManager:
     Sends never run on the caller's task. Each connection has a bounded
     outbox and a sender task; a broadcast only queues, and a client whose
     outbox overflows, whose send times out or fails, is dropped and closed.
+    So is one whose session or membership has ended, before its next message.
     """
 
     # Heartbeat interval in seconds
@@ -93,10 +98,18 @@ class ConnectionManager:
         self._lock = asyncio.Lock()
         self._heartbeat_task: asyncio.Task[None] | None = None
 
-    async def connect(self, websocket: WebSocket, org_id: str | None = None) -> None:
+    async def connect(
+        self,
+        websocket: WebSocket,
+        org_id: str | None = None,
+        *,
+        access: LiveAccess | None = None,
+    ) -> None:
         """Accept and register a new WebSocket connection with org context."""
         await websocket.accept()
-        conn = Connection(websocket=websocket, org_id=org_id, last_activity=datetime.now(UTC))
+        conn = Connection(
+            websocket=websocket, org_id=org_id, last_activity=datetime.now(UTC), access=access
+        )
         async with self._lock:
             self.active_connections.append(conn)
             self._start_sender(conn)
@@ -166,7 +179,9 @@ class ConnectionManager:
             message = await conn.outbox.get()
             try:
                 async with asyncio.timeout(self.SEND_TIMEOUT):
-                    await conn.websocket.send_json(message)
+                    allowed = conn.access is None or await conn.access.holds()
+                    if allowed:
+                        await conn.websocket.send_json(message)
             except asyncio.CancelledError:
                 conn.outbox.task_done()
                 raise
@@ -174,19 +189,23 @@ class ConnectionManager:
                 conn.outbox.task_done()
                 await self._drop(conn, reason=type(exc).__name__)
                 return
+            if not allowed:
+                conn.outbox.task_done()
+                await self._drop(conn, reason="access_ended", code=1008)
+                return
             if message.get("event") == "heartbeat":
                 # The pong deadline runs from the moment the ping left the
                 # socket, not from when it was queued behind other messages.
                 conn.last_heartbeat_sent_at = datetime.now(UTC)
             conn.outbox.task_done()
 
-    async def _drop(self, conn: Connection, *, reason: str) -> None:
-        """Forget a connection that cannot keep up and close its socket."""
+    async def _drop(self, conn: Connection, *, reason: str, code: int = 1011) -> None:
+        """Forget a connection that cannot or may not be served and close its socket."""
         log.info("websocket_dropped", org_id=conn.org_id, reason=reason, queued=conn.outbox.qsize())
         await self.disconnect(conn.websocket)
         with contextlib.suppress(Exception):
             async with asyncio.timeout(self.SEND_TIMEOUT):
-                await conn.websocket.close(code=1011)
+                await conn.websocket.close(code=code)
 
     async def flush(self) -> None:
         """Wait until every active connection's outbox has been sent."""
@@ -461,8 +480,8 @@ def _normalize_subscription_topics(topics: object) -> list[str]:
     return sorted(normalized)
 
 
-async def _extract_org_from_token(websocket: WebSocket) -> str | None:
-    """Extract organization ID from a verified access token.
+async def _extract_org_from_token(websocket: WebSocket, *, opening: bool = True) -> str | None:
+    """The organization this connection may follow: its token's, while its holder is a member.
 
     WebSocket requests don't pass through HTTP middleware, so we must validate
     the token here. We accept either:
@@ -472,12 +491,16 @@ async def _extract_org_from_token(websocket: WebSocket) -> str | None:
     if config_module.settings.disable_auth:
         return None
 
-    claims = await resolve_active_websocket_claims(websocket)
-    if claims is None:
+    claims = await resolve_active_websocket_claims(websocket, opening=opening)
+    org_id = claims.get("org") if claims else None
+    if claims is None or not org_id:
         return None
 
-    org_id = claims.get("org")
-    return str(org_id) if org_id else None
+    try:
+        context = await resolve_auth_context(claims=claims)
+    except (InvalidAuthClaimsError, UserNotFoundError, TimeoutError):
+        return None
+    return str(org_id) if context.org_role is not None else None
 
 
 async def websocket_handler(websocket: WebSocket) -> None:
@@ -503,7 +526,10 @@ async def websocket_handler(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
 
-    await manager.connect(websocket, org_id=org_id)
+    async def _still_allowed() -> bool:
+        return await _extract_org_from_token(websocket, opening=False) == org_id
+
+    await manager.connect(websocket, org_id=org_id, access=LiveAccess(_still_allowed))
 
     try:
         while True:

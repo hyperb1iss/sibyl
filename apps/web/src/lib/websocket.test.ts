@@ -15,7 +15,7 @@ class MockWebSocket {
   close = vi.fn();
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(readonly url: string) {
@@ -108,5 +108,56 @@ describe('websocket event contract', () => {
     expect(socket.send).toHaveBeenLastCalledWith(
       JSON.stringify({ type: 'subscribe', topics: ['entity_updated'] })
     );
+  });
+
+  it('says so when the server refuses the socket, and not when the network drops it', () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const refused = vi.fn();
+    wsClient.on('access_refused', refused);
+    wsClient.connect();
+
+    MockWebSocket.instances[0].onclose?.({ code: 1006 });
+    expect(refused).not.toHaveBeenCalled();
+
+    MockWebSocket.instances[0].onclose?.({ code: 1008 });
+    expect(refused).toHaveBeenCalledOnce();
+  });
+
+  it('gives up on a server that opens every socket only to refuse it', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const refuse = (socket: MockWebSocket) => {
+      socket.onopen?.();
+      socket.readyState = 3;
+      socket.onclose?.({ code: 1008 });
+    };
+    wsClient.connect();
+
+    for (let minute = 0; minute < 60; minute++) {
+      const latest = MockWebSocket.instances.at(-1);
+      if (latest?.readyState === MockWebSocket.OPEN) refuse(latest);
+      vi.advanceTimersByTime(60_000);
+    }
+
+    expect(MockWebSocket.instances).toHaveLength(11);
+    vi.useRealTimers();
+  });
+
+  it('starts counting again once a socket is served', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    wsClient.connect();
+
+    for (let drop = 0; drop < 15; drop++) {
+      const socket = MockWebSocket.instances.at(-1);
+      socket?.onopen?.();
+      socket?.onmessage?.({ data: JSON.stringify({ event: 'heartbeat', data: {} }) });
+      if (socket) socket.readyState = 3;
+      socket?.onclose?.({ code: 1006 });
+      vi.advanceTimersByTime(1000);
+    }
+
+    expect(MockWebSocket.instances).toHaveLength(16);
+    vi.useRealTimers();
   });
 });

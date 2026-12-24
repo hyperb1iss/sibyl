@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from sibyl.api.websocket import (
 )
 from sibyl.auth.jwt import create_access_token
 from sibyl.config import Settings
+from sibyl_core.auth import OrganizationRole
 
 
 async def _eventually(predicate, *, within: float = 1.0) -> None:
@@ -456,6 +458,13 @@ class TestConnectionManagerOrgScoping:
 
 class TestExtractOrgFromToken:
     """Tests for JWT org extraction."""
+
+    @pytest.fixture(autouse=True)
+    def everybody_is_a_member(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        member = SimpleNamespace(org_role=OrganizationRole.MEMBER)
+        monkeypatch.setattr(
+            websocket_module, "resolve_auth_context", AsyncMock(return_value=member)
+        )
 
     @pytest.mark.asyncio
     async def test_missing_cookie(self) -> None:

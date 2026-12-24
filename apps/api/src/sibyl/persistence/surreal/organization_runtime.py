@@ -1372,6 +1372,9 @@ async def remove_org_member(
             error = _query_error(delete_result)
             if error is not None:
                 raise RuntimeError(error)
+            # Their sessions live on, but open connections here must ask again.
+            access_session_cache.invalidate_user(target_user_id)
+            await announce_sessions_invalidated(user_ids=[target_user_id])
 
         await log_audit_event(
             action="org.member.remove",
