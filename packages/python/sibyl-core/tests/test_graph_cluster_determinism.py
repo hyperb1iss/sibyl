@@ -122,3 +122,39 @@ def test_processes_with_different_hash_seeds_render_identical_clusters() -> None
     assert one["detail"] == two["detail"]
     assert one["drill_in"] == two["drill_in"]
     assert len(one["detail"]["overview"]["nodes"]) == 18
+
+
+def test_nodes_without_an_edge_skip_louvain_and_stay_on_their_own(monkeypatch) -> None:
+    import community
+    import networkx as nx
+
+    from sibyl_core.services.graph_community_detection import detect_communities_louvain
+
+    graph = nx.Graph([("a", "b"), ("b", "c"), ("a", "c"), ("x", "y")])
+    graph.add_nodes_from(["alone-1", "alone-2"])
+    searched: list[set[str]] = []
+    best_partition = community.best_partition
+
+    def recorded(searched_graph, **options):
+        searched.append(set(searched_graph.nodes))
+        return best_partition(searched_graph, **options)
+
+    monkeypatch.setattr(community, "best_partition", recorded)
+    partition, modularity = detect_communities_louvain(graph)
+
+    assert searched == [{"a", "b", "c", "x", "y"}]
+    groups: dict[int, set[str]] = {}
+    for node, number in partition.items():
+        groups.setdefault(number, set()).add(node)
+    assert sorted(map(sorted, groups.values())) == [
+        ["a", "b", "c"],
+        ["alone-1"],
+        ["alone-2"],
+        ["x", "y"],
+    ]
+    assert modularity > 0
+
+    edgeless = nx.Graph()
+    edgeless.add_nodes_from(["alone-1", "alone-2"])
+    assert detect_communities_louvain(edgeless) == ({"alone-1": 0, "alone-2": 1}, 0.0)
+    assert len(searched) == 1
