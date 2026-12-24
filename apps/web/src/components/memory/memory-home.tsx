@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { FileText, Upload } from '@/components/ui/icons';
 import { agentName } from '@/lib/agent-name';
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { MemoryScope, MemorySpace, MemorySpaceMember } from '@/lib/api/memory';
@@ -21,14 +22,16 @@ const WAYS_IN = [
   {
     href: '/memory/synthesize',
     fill: 'bg-fill-violet',
+    icon: FileText,
     title: 'write a document',
-    text: 'A report, a brief or a handbook from what your team knows, with its sources.',
+    text: 'From what your team knows, with its sources.',
   },
   {
     href: '/memory/imports',
     fill: 'bg-fill-amber',
+    icon: Upload,
     title: 'import a mailbox or archive',
-    text: 'Bring in the history you already have, and let agents recall it.',
+    text: 'So agents can recall it.',
   },
 ];
 
@@ -161,8 +164,15 @@ export function MemoryHome() {
             href={way.href}
             className={`px-6 pt-5 pb-6 text-fill-ink transition-colors duration-100 hover:bg-fill-paper ${way.fill}`}
           >
-            <span className="block text-2xl leading-tight font-extrabold font-widest">
+            <span className="flex items-center justify-between gap-4 text-2xl leading-tight font-extrabold font-widest">
               {way.title}
+              <way.icon
+                width={26}
+                height={26}
+                strokeWidth={2}
+                aria-hidden="true"
+                className="shrink-0"
+              />
             </span>
             <span className="mt-1.5 block max-w-[28em] font-medium">{way.text}</span>
           </Link>

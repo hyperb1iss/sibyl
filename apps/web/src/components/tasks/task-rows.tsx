@@ -1,14 +1,14 @@
 import Link from 'next/link';
 import { dayLabel, daysUntil } from '@/components/editable/day';
 import { countWord } from '@/components/home/home-format';
+import { StatusHex } from '@/components/ui/kind-hex';
 import type { TaskSummary } from '@/lib/api/work-items';
 import { sortTasks } from '@/lib/task-sort';
 import { NamedAvatar } from './named-avatar';
-import { statusLook } from './task-state';
+import { PriorityMark } from './priority-mark';
 
 function TaskRow({ task }: { task: TaskSummary }) {
   const { status, priority, assignees = [] } = task.metadata;
-  const { label, fill } = statusLook(status);
   const open = status !== 'done' && status !== 'archived';
   const due = open ? (task.metadata.due_date as string | undefined) : undefined;
   const reason = status === 'blocked' ? (task.metadata.blocker_reason as string | undefined) : '';
@@ -18,31 +18,24 @@ function TaskRow({ task }: { task: TaskSummary }) {
   return (
     <Link
       href={`/tasks/${task.id}`}
-      className="flex flex-col bg-sc-bg-elevated -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface sm:flex-row"
+      className="flex min-h-15 items-center gap-4 bg-sc-bg-elevated px-4.5 py-2.5 -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
     >
-      <span
-        className={`flex shrink-0 items-center px-4.5 py-1 text-lg font-bold font-wide sm:w-28 ${fill}`}
-      >
-        {label}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1 px-5 py-3.5">
+      <StatusHex status={status ?? 'todo'} />
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1">
         <span className="min-w-0 flex-[1_1_16rem]">
-          <span className="block text-lg leading-snug font-semibold font-wide break-words">
+          <span
+            title={task.name}
+            className="line-clamp-2 text-lg leading-snug font-semibold font-wide break-words sm:line-clamp-1"
+          >
             {task.name}
           </span>
           {reason && (
-            <span className="mt-0.5 line-clamp-2 text-sc-fg-muted break-words">
-              waiting on {reason}
-            </span>
+            <span className="line-clamp-1 text-sc-fg-muted break-words">waiting on {reason}</span>
           )}
         </span>
         {(assignees.length > 0 || due || urgent) && (
           <span className="flex flex-wrap items-center gap-x-5">
-            {urgent && (
-              <span className={`font-bold ${priority === 'critical' ? 'text-sc-red' : ''}`}>
-                {priority}
-              </span>
-            )}
+            {urgent && <PriorityMark priority={priority} />}
             {due && (
               <span className={late ? 'font-bold text-sc-red' : 'text-sc-fg-muted'}>
                 {late ? dayLabel(due) : `due ${dayLabel(due)}`}
@@ -83,7 +76,7 @@ const GROUPS = [
 ];
 
 /**
- * Tasks in the order they want attention: what is in play with the stuck ones
+ * Tasks in the order they want attention: what is in play with the blocked ones
  * first, then what comes next, then what is done. With `cut`, long groups stop
  * at its limit and point to its board.
  */

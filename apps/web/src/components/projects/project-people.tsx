@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { DidMarks } from '@/components/team/did-marks';
 import { PersonAvatar } from '@/components/team/person-avatar';
-import { didWords } from '@/components/team/team-format';
+import { didParts } from '@/components/team/team-format';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Trash } from '@/components/ui/icons';
 import {
@@ -88,7 +89,8 @@ function People({ projectId }: { projectId: string }) {
           const { user, role, is_owner } = member;
           const name = personName(member);
           const mine = user.id === me?.user?.id;
-          const did = counts.get(user.id);
+          const theirs = counts.get(user.id);
+          const did = theirs ? didParts(theirs) : [];
           return (
             <li
               key={user.id}
@@ -100,9 +102,15 @@ function People({ projectId }: { projectId: string }) {
                   {name}
                   {mine && ', you'}
                 </p>
-                <p className="text-sc-fg-muted">
-                  {(did && didWords(did)) || 'Quiet in this project this month.'}
-                </p>
+                {did.length > 0 ? (
+                  <DidMarks
+                    parts={did}
+                    label={`What ${name} did this month`}
+                    className="mt-1 text-sc-fg-muted"
+                  />
+                ) : (
+                  <p className="text-sc-fg-muted">Quiet in this project this month.</p>
+                )}
               </div>
               {data.can_manage && !is_owner && !mine ? (
                 <div className="flex gap-1">

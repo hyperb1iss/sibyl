@@ -1,6 +1,7 @@
 import Link from 'next/link';
+import { KindHex } from '@/components/ui/kind-hex';
 import type { RelatedEntitySummary } from '@/lib/api/graph';
-import { entityHref, getEntityColorVar, getEntityLabel } from '@/lib/constants/entities';
+import { entityHref, getEntityLabel } from '@/lib/constants/entities';
 import { relationshipPhrase } from './relationship-phrase';
 
 interface RelatedEntitiesSectionProps {
@@ -51,13 +52,9 @@ export function RelatedEntitiesSection({
                 href={entityHref(item.id, item.entity_type)}
                 className="flex h-full min-h-18 items-center gap-4.5 bg-sc-bg-elevated px-5 py-3 transition-colors duration-100 hover:bg-sc-bg-surface"
               >
-                <span
-                  aria-hidden="true"
-                  className="hex w-6 shrink-0"
-                  style={{ backgroundColor: getEntityColorVar(item.entity_type) }}
-                />
+                <KindHex type={item.entity_type} labelled={false} />
                 <span className="min-w-0">
-                  <span className="block text-lg leading-tight font-semibold font-wide break-words">
+                  <span className="line-clamp-2 text-lg leading-tight font-semibold font-wide break-words">
                     {phrase && <span className="font-normal text-sc-fg-muted">{phrase} </span>}
                     {item.name}
                   </span>

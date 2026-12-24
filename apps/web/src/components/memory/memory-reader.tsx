@@ -6,15 +6,10 @@ import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
+import { KindHex } from '@/components/ui/kind-hex';
 import type { Entity } from '@/lib/api';
 import { failureReason } from '@/lib/api/failure-reason';
-import {
-  entityHref,
-  getEntityColorVar,
-  getEntityFill,
-  getEntityLabel,
-  isMemoryType,
-} from '@/lib/constants/entities';
+import { entityHref, getEntityFill, getEntityLabel, isMemoryType } from '@/lib/constants/entities';
 import { useEntities, useEntity, useProjects } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
 import { useFollowPick } from '@/lib/hooks/follow-pick';
@@ -51,17 +46,13 @@ function Row({
         event.preventDefault();
         onOpen();
       }}
-      className={`flex min-h-20 items-center gap-4.5 px-5 py-3 -outline-offset-3 transition-colors duration-100 ${
+      className={`flex min-h-19 items-center gap-4 px-4.5 py-3 -outline-offset-3 transition-colors duration-100 ${
         selected
           ? `${getEntityFill(memory.entity_type)} max-lg:bg-sc-bg-elevated max-lg:text-sc-fg-primary`
           : 'bg-sc-bg-elevated hover:bg-sc-bg-surface'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`hex w-6 shrink-0 ${selected ? 'lg:bg-fill-ink!' : ''}`}
-        style={{ backgroundColor: getEntityColorVar(memory.entity_type) }}
-      />
+      <KindHex type={memory.entity_type} onFill={selected && 'lg'} labelled={false} />
       <span className="min-w-0">
         <span className="line-clamp-2 text-lg leading-tight text-pretty font-semibold font-wide break-words">
           {memory.name}

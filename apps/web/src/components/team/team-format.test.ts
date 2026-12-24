@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TeamActivityCounts, TeamActivityItem } from '@/lib/api/activity';
+import type { TeamActivityCounts, TeamActivityItem, TeamActivityPerson } from '@/lib/api/activity';
 import { activityLook } from '@/lib/constants/activity';
 import { cardSpan } from './people-grid';
 import {
@@ -8,7 +8,7 @@ import {
   fixturePresence,
   fixtureRecent,
 } from './team-activity.fixtures';
-import { didWords, feedDays, inWords, roomFor, roomHeadline, roomSummary } from './team-format';
+import { didParts, feedDays, inWords, roomFor, roomHeadline, teamDid } from './team-format';
 
 // Midday, so an hour or two either way stays on the same local day.
 const NOON = new Date(2026, 9, 8, 12).getTime();
@@ -32,22 +32,33 @@ describe('words', () => {
   });
 
   it('names the two biggest kinds and counts every other one in the rest', () => {
-    expect(didWords(NO_COUNTS)).toBe('');
-    expect(didWords({ ...NO_COUNTS, decisions: 1 })).toBe('Saved one decision.');
-    expect(didWords({ ...NO_COUNTS, other: 3 })).toBe('Saved three things.');
-    expect(
-      didWords({
-        ...NO_COUNTS,
-        decisions: 12,
-        notes: 2,
-        procedures: 7,
-        other: 33,
-        tasks_created: 1,
-      })
-    ).toBe('Saved twelve decisions, seven how-tos and 35 more. Opened one task.');
-    expect(didWords({ ...NO_COUNTS, tasks_completed: 5, tasks_created: 3 })).toBe(
-      'Finished five tasks and opened three.'
-    );
+    const did = (counts: Partial<TeamActivityCounts>) =>
+      didParts({ ...NO_COUNTS, ...counts }).map(({ count, word }) => `${count} ${word}`);
+
+    expect(did({})).toEqual([]);
+    expect(did({ decisions: 1 })).toEqual(['1 decision']);
+    expect(did({ other: 3 })).toEqual(['3 saved']);
+    expect(did({ decisions: 12, notes: 2, procedures: 7, other: 33, tasks_created: 1 })).toEqual([
+      '1 task opened',
+      '12 decisions',
+      '7 how-tos',
+      '35 more',
+    ]);
+    expect(did({ tasks_completed: 5, tasks_created: 3 })).toEqual([
+      '5 tasks done',
+      '3 tasks opened',
+    ]);
+    // "2 more" here would read as more tasks.
+    expect(did({ tasks_completed: 5, other: 2 })).toEqual(['5 tasks done', '2 saved']);
+  });
+
+  it('adds everyone up', () => {
+    const one = { counts: { ...NO_COUNTS, decisions: 2, tasks_completed: 1 } };
+    const two = { counts: { ...NO_COUNTS, decisions: 3 } };
+    expect(teamDid([one, two] as TeamActivityPerson[])).toEqual([
+      { kind: 'done', count: 1, word: 'task done' },
+      { kind: 'decision', count: 5, word: 'decisions' },
+    ]);
   });
 });
 
@@ -69,9 +80,7 @@ describe('roomFor', () => {
     expect(room.quiet).toHaveLength(4);
     expect(room.agentCount).toBe(2);
     expect(roomHeadline(room)).toBe('two people, two agents at work.');
-    expect(roomSummary(room, people, 'the last 24 hours')).toBe(
-      'One agent is listening right now. Nothing saved or finished in the last 24 hours.'
-    );
+    expect(room.listeningCount).toBe(1);
   });
 
   it('leaves out talk from before the window, and strangers', () => {

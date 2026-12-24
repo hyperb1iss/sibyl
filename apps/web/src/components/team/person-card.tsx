@@ -6,8 +6,9 @@ import { ChannelName, RelativeTime, SafeText } from '@/components/net/net-primit
 import type { TeamActivityPerson } from '@/lib/api/activity';
 import type { NetMessage } from '@/lib/api/net';
 import { roleWords } from '@/lib/constants/activity';
+import { DidMarks } from './did-marks';
 import { PersonAvatar, personFill } from './person-avatar';
-import { didWords, type RoomAgent, type RoomPerson } from './team-format';
+import { didParts, type RoomAgent, type RoomPerson } from './team-format';
 
 /** Agents named on a card before the rest become a count. */
 const AGENTS_SHOWN = 3;
@@ -103,7 +104,7 @@ function LastSaid({ message, selected }: { message: NetMessage; selected: boolea
   return (
     // Above the card-wide name button, so it opens the conversation instead.
     <Link href={netHref(message.channel, message.thread)} className="group relative z-10 block">
-      <span className="line-clamp-3 text-xl leading-snug break-words group-hover:underline group-hover:underline-offset-4">
+      <span className="line-clamp-2 text-lg leading-snug break-words group-hover:underline group-hover:underline-offset-4">
         {message.kind === 'decision' && (
           <span
             className={`mr-2 px-2 font-semibold ${selected ? 'bg-fill-ink text-fill-paper' : 'bg-fill-cyan text-fill-ink'}`}
@@ -129,7 +130,7 @@ function LastSaid({ message, selected }: { message: NetMessage; selected: boolea
  */
 export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorName }: CardProps) {
   const { person, said } = entry;
-  const did = didWords(person.counts);
+  const did = didParts(person.counts);
   const who = whoWords(person, isYou, sponsorName);
 
   return (
@@ -176,7 +177,9 @@ export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorNam
           )}
         </div>
       </div>
-      {did && <p className="text-lg font-semibold">{did}</p>}
+      {did.length > 0 && (
+        <DidMarks parts={did} label={`What ${person.name} did`} className="text-lg" />
+      )}
       {said && <LastSaid message={said} selected={selected} />}
     </article>
   );
