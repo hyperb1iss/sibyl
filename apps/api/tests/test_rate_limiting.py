@@ -205,7 +205,7 @@ async def _limited_logins(storage_uri: str, *, attempts: int) -> tuple[list[int]
 async def test_switching_the_limits_off_admits_every_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config_module.settings, "rate_limit_enabled", False)
+    monkeypatch.setattr("sibyl.api.rate_limit.settings.rate_limit_enabled", False)
 
     statuses, _ = await _limited_logins("memory://", attempts=7)
 
