@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import ipaddress
 import json
 import re
@@ -219,6 +220,8 @@ def _helm_template(*overrides: str) -> subprocess.CompletedProcess[str]:
             "charts/sibyl",
             "--set",
             "backend.validationReceipts.existingClaim=validation-receipts",
+            "--set",
+            "backend.surreal.password=render-only",
             *overrides,
         ],
         cwd=REPO_ROOT,
@@ -283,6 +286,35 @@ def test_helm_default_routes_send_the_api_every_path_the_ansible_proxy_does(kind
             if rule["backendRefs"][0]["name"] == "sibyl-backend"
         }
     assert routed == proxied
+
+
+@requires_helm
+def test_helm_render_fails_without_a_surrealdb_password() -> None:
+    """The chart starts no database, so a password it made up could match none."""
+    base = ("--set", "backend.existingSecret=sibyl-secrets", "--set")
+
+    neither = _helm_template(*base, "backend.surreal.password=")
+    assert neither.returncode != 0
+    assert "backend.surreal.existingSecret or backend.surreal.password" in neither.stderr
+
+    inline = _helm_template(*base, "backend.surreal.password=from-values")
+    assert inline.returncode == 0, inline.stderr
+    secret = next(
+        item
+        for item in yaml.safe_load_all(inline.stdout)
+        if item and item["kind"] == "Secret" and item["metadata"]["name"] == "sibyl-surreal"
+    )
+    assert base64.b64decode(secret["data"]["password"]) == b"from-values"
+
+    named = _helm_template(
+        *base,
+        "backend.surreal.password=",
+        "--set",
+        "backend.surreal.existingSecret=surrealdb-root",
+    )
+    assert named.returncode == 0, named.stderr
+    assert "name: surrealdb-root" in named.stdout
+    assert "name: sibyl-surreal" not in named.stdout
 
 
 @requires_helm
@@ -941,7 +973,16 @@ def test_helm_guard_remediation_names_the_release_namespace() -> None:
     """A namespace-free kubectl line would create the Secret in `default` instead."""
     assert _HELM_BINARY is not None
     result = subprocess.run(  # noqa: S603
-        [_HELM_BINARY, "template", "sibyl", "charts/sibyl", "--namespace", "sibyl-prod"],
+        [
+            _HELM_BINARY,
+            "template",
+            "sibyl",
+            "charts/sibyl",
+            "--namespace",
+            "sibyl-prod",
+            "--set",
+            "backend.surreal.password=render-only",
+        ],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

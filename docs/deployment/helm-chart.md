@@ -44,6 +44,7 @@ work:
 | Error                                                                                       | What to do                                                                                 |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `backend.existingSecret is required when backend.env.SIBYL_ENVIRONMENT is "production"`     | Create the Secret and name it. See [Secrets](#secrets)                                     |
+| `backend.surreal.existingSecret or backend.surreal.password is required`                    | Name the Secret with your SurrealDB server's root password                                 |
 | `backend.env.SIBYL_JWT_SECRET must not be used in production`                               | Move the key to that Secret. Everything in `backend.env` is stored in a readable ConfigMap |
 | `backend.env.SIBYL_MCP_AUTH_MODE=off is forbidden in production`                            | Use `auto` or `on`. `off` would serve every tool without sign-in                           |
 | `backend.validationReceipts.existingClaim is required unless ...`                           | Name a claim, or set `backend.validationReceipts.url`. Never both                          |
@@ -132,13 +133,8 @@ The last four keep math libraries from starting more threads than the pod has CP
 | `backend.surreal.namespacePrefix` | `org_`                    | Start of the name of each organization's namespace. Never change it later |
 | `backend.surreal.database`        | `graph`                   | The database in each of those namespaces. Never change it later           |
 
-::: warning Set `existingSecret`
-
-With neither `existingSecret` nor `password`, the chart puts a random password in
-`<release>-surreal`, and another one on every upgrade, so it never matches your server. A
-`SIBYL_SURREAL_PASSWORD` in `backend.existingSecret` has no effect.
-
-:::
+Set `existingSecret` or `password`: the chart does not start SurrealDB, so it cannot know the
+password. A `SIBYL_SURREAL_PASSWORD` in `backend.existingSecret` has no effect.
 
 ### Redis or Valkey Coordination
 

@@ -103,7 +103,7 @@ spec:
                   key: SIBYL_ANTHROPIC_API_KEY
                   optional: true
             {{- end }}
-            # SurrealDB password from existing secret or auto-generated
+            # The root password of the server backend.surreal.url names
             - name: SIBYL_SURREAL_PASSWORD
               valueFrom:
                 secretKeyRef:
