@@ -308,6 +308,12 @@ tasks:
       - tools/release/sync_versions.py
       - tools/release/version.py
 
+  # Finds every lockfile, so one in a new folder is covered from its first day.
+  lock-check:
+    script: git ls-files '*uv.lock' | xargs -n1 dirname | xargs -n1 uv lock --check --directory
+    options:
+      cache: false
+
   sync-versions-check:
     command: uv run python tools/release/sync_versions.py --check
     options:

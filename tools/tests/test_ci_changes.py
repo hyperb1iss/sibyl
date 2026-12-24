@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -274,8 +275,8 @@ def test_change_that_skips_the_suites_still_runs_the_tests_that_read_it(
     runs = _static_moon_runs(tmp_path, path)
 
     # Forced, because a file a task forgets to list would replay an old pass.
-    assert runs[0] == "run docs-truth-test inventory-test cli:packaged-data-test --force"
-    assert any(lint in run for run in runs[1:]), runs
+    assert runs[1] == "run docs-truth-test inventory-test cli:packaged-data-test --force"
+    assert any(lint in run for run in runs[2:]), runs
 
 
 def test_infra_change_checks_the_versions_the_collection_carries(tmp_path: Path) -> None:
@@ -283,6 +284,41 @@ def test_infra_change_checks_the_versions_the_collection_carries(tmp_path: Path)
         "root:sync-versions-check" in run
         for run in _static_moon_runs(tmp_path, "infra/ansible/galaxy.yml")
     )
+
+
+@pytest.mark.parametrize("path", ["apps/api/pyproject.toml", "uv.lock", "hooks/uv.lock"])
+def test_lockfiles_are_checked_before_uv_can_update_them(tmp_path: Path, path: str) -> None:
+    assert _static_moon_runs(tmp_path, path)[0] == "run lock-check"
+
+
+@pytest.mark.parametrize("stale", [None, ".", "nested"])
+def test_lock_check_finds_a_stale_lockfile_in_any_folder(tmp_path: Path, stale: str | None) -> None:
+    task = yaml.safe_load((REPO_ROOT / "moon.yml").read_text(encoding="utf-8"))["tasks"][
+        "lock-check"
+    ]
+    env = {**os.environ, "UV_OFFLINE": "1", "UV_PYTHON": sys.executable}
+    env.pop("VIRTUAL_ENV", None)
+
+    def run(command: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S602
+            command, shell=True, cwd=tmp_path, env=env, check=False, capture_output=True, text=True
+        )
+
+    for folder in (".", "nested"):
+        project = tmp_path / folder
+        project.mkdir(exist_ok=True)
+        (project / "pyproject.toml").write_text(
+            f'[project]\nname = "{project.name}"\nversion = "1"\nrequires-python = ">=3.13"\n'
+        )
+        assert run(f"uv lock --directory {folder}").returncode == 0
+    assert run("git init -q && git add .").returncode == 0
+    if stale is not None:
+        pyproject = tmp_path / stale / "pyproject.toml"
+        pyproject.write_text(pyproject.read_text().replace(">=3.13", ">=3.12"))
+
+    result = run(task["script"])
+
+    assert (result.returncode == 0) is (stale is None), result.stderr
 
 
 def test_ci_runs_darwin_authority_on_the_supported_host() -> None:

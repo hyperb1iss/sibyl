@@ -302,6 +302,9 @@ jobs:
         run: |
           set -euo pipefail
 
+          # First, because `uv run` brings a stale lockfile up to date without a word.
+          moon run lock-check
+
           if [[ "$RUNTIME_CHANGED" == "true" || "$CI_CHANGED" == "true" ]]; then
             moon run :lint
             moon run :typecheck
