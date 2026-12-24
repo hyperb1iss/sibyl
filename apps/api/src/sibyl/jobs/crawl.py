@@ -124,6 +124,10 @@ async def crawl_source(
             org_id=organization_id,
         )
 
+    if max_depth is None:
+        # Older servers stored a depth of up to 10 but crawled at most 5 deep.
+        max_depth = max(1, min(source.crawl_depth, 5))
+
     # Run ingestion
     try:
         async with IngestionPipeline(
@@ -132,7 +136,7 @@ async def crawl_source(
             stats = await pipeline.ingest_source(
                 source,
                 max_pages=max_pages,
-                max_depth=source.crawl_depth if max_depth is None else max_depth,
+                max_depth=max_depth,
                 on_progress=on_progress,
             )
 

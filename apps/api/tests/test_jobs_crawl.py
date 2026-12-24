@@ -28,10 +28,15 @@ def _make_source() -> SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize(("asked", "read_to"), [(4, 4), (None, 2)])
+@pytest.mark.parametrize(
+    ("asked", "stored", "read_to"), [(4, 2, 4), (None, 2, 2), (None, 10, 5), (None, 0, 1)]
+)
 @pytest.mark.asyncio
-async def test_crawl_source_uses_content_runtime_helpers(asked: int | None, read_to: int) -> None:
+async def test_crawl_source_uses_content_runtime_helpers(
+    asked: int | None, stored: int, read_to: int
+) -> None:
     initial = _make_source()
+    initial.crawl_depth = stored
     complete_source = _make_source()
     complete_source.id = initial.id
     complete_source.organization_id = initial.organization_id
