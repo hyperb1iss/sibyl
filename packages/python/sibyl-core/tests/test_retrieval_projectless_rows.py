@@ -20,13 +20,17 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from sibyl_core.auth.memory_policy import memory_scope_policy_key
+from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.embeddings.providers import EmbeddingMetadata
@@ -44,6 +48,7 @@ from sibyl_core.retrieval._search_plan import (
     build_context_retrieval_plan,
 )
 from sibyl_core.retrieval.candidates import RetrievalCandidate
+from sibyl_core.services import content_client, graph_runtime
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -187,6 +192,26 @@ async def graph(request: pytest.FixtureRequest) -> AsyncIterator[SurrealGraphCli
     finally:
         if request.param == "live":
             await client.execute_query(f"REMOVE NAMESPACE IF EXISTS {client.namespace};")
+        await client.close()
+
+
+@pytest.fixture
+async def gate_stores(
+    graph: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[None]:
+    """The stores the gate opens by organization: this graph, and an empty content store."""
+    client = SurrealContentClient(url="memory://")
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[SurrealContentClient]:
+        yield client
+
+    monkeypatch.setattr(content_client, "surreal_content_client", session)
+    monkeypatch.setattr(graph_runtime, "get_surreal_graph_client", AsyncMock(return_value=graph))
+    try:
+        await bootstrap_content_schema(client, reset=True)
+        yield
+    finally:
         await client.close()
 
 
@@ -373,6 +398,7 @@ def test_a_project_row_is_read_through_its_own_project(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("gate_stores")
 async def test_an_edge_to_a_project_row_is_read_through_that_project(
     graph: SurrealGraphClient,
 ) -> None:
