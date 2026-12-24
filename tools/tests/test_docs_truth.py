@@ -750,3 +750,16 @@ def test_every_repository_path_a_page_names_exists() -> None:
             if not (ROOT / path).exists() and not (page.parent / path).exists():
                 problems.append(f"{_name(page)}: there is no {path}")
     _report(problems)
+
+
+def test_longmemeval_v2_release_runbook_names_both_embedding_processes() -> None:
+    runbook = (Path(__file__).parents[2] / "docs" / "testing" / "longmemeval-v2.md").read_text(
+        encoding="utf-8"
+    )
+
+    normalized = " ".join(runbook.split())
+    assert "moon run api:serve-local-embeddings" in runbook
+    assert "moon run api:worker-local-embeddings" in runbook
+    assert "Do not use the ordinary API and worker tasks here" in normalized
+    assert "up -d surrealdb-eval redis" in normalized
+    assert "SIBYL_REDIS_PORT=6393" in runbook

@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from packaging.requirements import Requirement
+from tools.release.aur_pkgbuild import arch_depends
 from tools.release.aur_pkgbuild import render_pkgbuild as render_aur_pkgbuild
 from tools.release.homebrew_formula import (
     PackageArtifact,
@@ -1241,3 +1242,27 @@ def test_aur_pkgbuild_renders_cli_package() -> None:
     assert "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'" in pkgbuild
     assert 'python -m build --wheel --no-isolation "sibyl_core-${pkgver}"' in pkgbuild
     assert 'python -m installer --destdir="${pkgdir}" "sibyl_dev-${pkgver}"/dist/*.whl' in pkgbuild
+
+
+def test_aur_pkgbuild_depends_on_what_the_packages_declare() -> None:
+    artifact = PackageArtifact(name="sibyl", url="https://example.test/sibyl.tar.gz", sha256="a")
+    pkgbuild = render_aur_pkgbuild(
+        python_version="1.0.0", artifacts={"sibyl-dev": artifact, "sibyl-core": artifact}
+    )
+    match = re.search(r"^depends=\((.*?)^\)", pkgbuild, re.DOTALL | re.MULTILINE)
+    assert match is not None
+    depends = re.findall(r"'([^']+)'", match.group(1))
+
+    # `sibyl` imports packaging before it reads its arguments, and no other
+    # Arch package in the list brings it along.
+    assert "python-packaging" in depends
+    assert {"python-cryptography", "python-snowballstemmer", "python-yaml"} <= set(depends)
+    assert not {"python-dotenv", "python-passlib", "python-sibyl-core"} & set(depends)
+    assert {"docker", "docker-compose", "python>=3.13"} <= set(depends)
+    assert len(depends) == len(set(depends))
+
+
+def test_aur_pkgbuild_refuses_a_dependency_without_an_arch_name() -> None:
+    assert arch_depends(["PyYAML>=6", "sibyl_core==1.0.0"]) == ["python-yaml"]
+    with pytest.raises(ValueError, match=r"Arch package for left-pad"):
+        arch_depends(["httpx[http2]>=0.27", "left_pad>=1"])

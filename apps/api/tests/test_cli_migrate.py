@@ -429,8 +429,6 @@ def test_migrate_export_writes_graph_and_runtime_archive(tmp_path: Path) -> None
     }
 
     with (
-        patch.object(migrate_cli.settings, "store", "legacy"),
-        patch.object(migrate_cli.settings, "auth_store", "surreal"),
         patch(
             "sibyl.cli.migrate._load_graph_export",
             return_value=(graph_payload, json.dumps(graph_payload).encode("utf-8")),

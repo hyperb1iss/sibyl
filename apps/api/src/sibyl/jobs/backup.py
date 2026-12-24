@@ -332,8 +332,6 @@ async def _build_and_publish(  # noqa: PLR0915
     """Export the organization, assemble its archive and publish it once."""
     import socket
 
-    include_auth_snapshot = options.include_auth_snapshot
-    include_content_snapshot = options.include_content_snapshot
     include_graph = options.include_graph
 
     # Assemble next to the store when it is a directory, so publishing is a
@@ -346,33 +344,28 @@ async def _build_and_publish(  # noqa: PLR0915
         graph_file = tmp_path / "graph.json"
         metadata_file = tmp_path / "metadata.json"
 
-        auth_size = 0
-        content_size = 0
         graph_size = 0
         entity_count = 0
         relationship_count = 0
         file_checksums: dict[str, str] = {}
 
         # Step 1: Surreal auth backup
-        if include_auth_snapshot:
-            log.info("backup_auth_snapshot_start", backup_id=backup_id)
-            auth_payload = await export_auth_archive_payload(organization_id=organization_id)
-            auth_size = await _write_json_file_async(auth_file, auth_payload, default=str)
-            file_checksums["auth.json"] = await _sha256_file_async(auth_file)
-            log.info("backup_auth_snapshot_complete", backup_id=backup_id, size_bytes=auth_size)
+        log.info("backup_auth_snapshot_start", backup_id=backup_id)
+        auth_payload = await export_auth_archive_payload(organization_id=organization_id)
+        auth_size = await _write_json_file_async(auth_file, auth_payload, default=str)
+        file_checksums["auth.json"] = await _sha256_file_async(auth_file)
+        log.info("backup_auth_snapshot_complete", backup_id=backup_id, size_bytes=auth_size)
 
         # Steps 2 and 3: content and graph, each captured page by page through a
         # spool in the staging directory, sealed together, then written out.
         captures: list[ContentArchiveCapture | GraphArchiveCapture] = []
         lineage_report: list[dict[str, str]] = []
         try:
-            content_capture = None
-            if include_content_snapshot:
-                log.info("backup_content_snapshot_start", backup_id=backup_id)
-                content_capture = await capture_content_archive(
-                    organization_id=organization_id, workdir=tmp_path
-                )
-                captures.append(content_capture)
+            log.info("backup_content_snapshot_start", backup_id=backup_id)
+            content_capture = await capture_content_archive(
+                organization_id=organization_id, workdir=tmp_path
+            )
+            captures.append(content_capture)
 
             graph_capture = None
             if include_graph:
@@ -412,17 +405,16 @@ async def _build_and_publish(  # noqa: PLR0915
                 [capture.lineage for capture in sealed],
                 [row for capture in sealed for row in capture.quarantined],
             )
-            if content_capture is not None:
-                content_size = await asyncio.to_thread(
-                    content_capture.write, content_file, lineage_report
-                )
-                content_capture.close()
-                file_checksums["content.json"] = await _sha256_file_async(content_file)
-                log.info(
-                    "backup_content_snapshot_complete",
-                    backup_id=backup_id,
-                    size_bytes=content_size,
-                )
+            content_size = await asyncio.to_thread(
+                content_capture.write, content_file, lineage_report
+            )
+            content_capture.close()
+            file_checksums["content.json"] = await _sha256_file_async(content_file)
+            log.info(
+                "backup_content_snapshot_complete",
+                backup_id=backup_id,
+                size_bytes=content_size,
+            )
             if graph_capture is not None:
                 graph_size = await asyncio.to_thread(
                     graph_capture.write, graph_file, lineage_report
@@ -463,11 +455,11 @@ async def _build_and_publish(  # noqa: PLR0915
 
         log.info("backup_archive_start", backup_id=backup_id)
 
-        archive_entries = [(metadata_file, "metadata.json", True)]
-        if include_auth_snapshot:
-            archive_entries.append((auth_file, "auth.json", False))
-        if include_content_snapshot:
-            archive_entries.append((content_file, "content.json", False))
+        archive_entries = [
+            (metadata_file, "metadata.json", True),
+            (auth_file, "auth.json", False),
+            (content_file, "content.json", False),
+        ]
         if include_graph:
             archive_entries.append((graph_file, "graph.json", False))
         archive_size = await _create_backup_archive_async(
@@ -533,15 +525,11 @@ async def run_backup(
     backup_id = backup_id or generate_backup_id(organization_id)
     job_id = _backup_job_id(backup_id)
     options = resolve_backup_runtime_options(
-        store=settings.store,
-        auth_store=settings.auth_store,
         include_database_dump=include_database_dump,
         include_graph=include_graph,
     )
     include_database_dump = options.include_database_dump
     include_graph = options.include_graph
-    include_auth_snapshot = options.include_auth_snapshot
-    include_content_snapshot = options.include_content_snapshot
 
     # arq retries a job whose worker died or was cancelled, including after
     # the archive was published and recorded. A finished backup stays
@@ -582,8 +570,6 @@ async def run_backup(
         backup_id=backup_id,
         organization_id=organization_id,
         include_database_dump=include_database_dump,
-        include_auth_snapshot=include_auth_snapshot,
-        include_content_snapshot=include_content_snapshot,
         include_graph=include_graph,
     )
 
@@ -848,8 +834,6 @@ async def run_scheduled_backups(
             backup_id = generate_backup_id(org_id)
             backup = None
             options = resolve_backup_runtime_options(
-                store=settings.store,
-                auth_store=settings.auth_store,
                 include_database_dump=resolve_object_database_dump(org_settings),
                 include_graph=org_settings.include_graph,
             )

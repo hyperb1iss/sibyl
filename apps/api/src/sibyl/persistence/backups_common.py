@@ -67,8 +67,6 @@ class BackupListResult:
 class BackupRuntimeOptions:
     include_database_dump: bool
     include_graph: bool
-    include_auth_snapshot: bool
-    include_content_snapshot: bool
     database_dump_supported: bool
     archive_contents: tuple[str, ...]
 
@@ -87,8 +85,6 @@ def resolve_mapping_database_dump(
 
 def resolve_backup_runtime_options(
     *,
-    store: str,
-    auth_store: str,
     include_database_dump: bool | None = None,
     include_graph: bool | None = True,
 ) -> BackupRuntimeOptions:
@@ -97,14 +93,8 @@ def resolve_backup_runtime_options(
     database_dump_supported = False
     include_database_dump = False
     include_graph = True
-    include_auth_snapshot = auth_store == "surreal"
-    include_content_snapshot = store == "surreal"
 
-    contents: list[str] = []
-    if include_auth_snapshot:
-        contents.append("auth.json")
-    if include_content_snapshot:
-        contents.append("content.json")
+    contents = ["auth.json", "content.json"]
     if include_graph:
         contents.append("graph.json")
     contents.append("metadata.json")
@@ -112,8 +102,6 @@ def resolve_backup_runtime_options(
     return BackupRuntimeOptions(
         include_database_dump=include_database_dump,
         include_graph=include_graph,
-        include_auth_snapshot=include_auth_snapshot,
-        include_content_snapshot=include_content_snapshot,
         database_dump_supported=database_dump_supported,
         archive_contents=tuple(contents),
     )

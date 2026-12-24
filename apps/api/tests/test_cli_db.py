@@ -943,7 +943,11 @@ def _run_auth_duplicates(connection: object, args: list[str]):
             "sibyl_core.backends.surreal.auth_schema.auth_schema_invariant_plan",
             lambda: users_only,
         ),
-        patch("sibyl.config.settings.store", "relational"),
+        patch("sibyl.persistence.surreal.content.build_surreal_content_client", lambda: client),
+        patch(
+            "sibyl_core.backends.surreal.content_schema.content_schema_invariant_plan",
+            SchemaInvariantPlan,
+        ),
     ):
         return runner.invoke(db_cli.app, ["duplicates", *args])
 
@@ -1043,7 +1047,11 @@ def test_duplicates_collapse_counts_rows_actually_removed_not_ids_requested() ->
             "sibyl_core.backends.surreal.auth_schema.auth_schema_invariant_plan",
             lambda: plan,
         ),
-        patch("sibyl.config.settings.store", "relational"),
+        patch("sibyl.persistence.surreal.content.build_surreal_content_client", lambda: client),
+        patch(
+            "sibyl_core.backends.surreal.content_schema.content_schema_invariant_plan",
+            SchemaInvariantPlan,
+        ),
     ):
         result = runner.invoke(db_cli.app, ["duplicates", "--collapse", "--yes", "--json"])
 

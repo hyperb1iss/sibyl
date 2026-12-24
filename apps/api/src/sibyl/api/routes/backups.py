@@ -62,8 +62,6 @@ def _backup_runtime_options(
     include_graph: bool | None,
 ) -> BackupRuntimeOptions:
     return resolve_backup_runtime_options(
-        store=settings.store,
-        auth_store=settings.auth_store,
         include_database_dump=include_database_dump,
         include_graph=include_graph,
     )
