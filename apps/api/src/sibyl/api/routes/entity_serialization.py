@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sibyl.api.errors import unprocessable_entity
 from sibyl.api.routes.memory_serialization import (
     lifecycle_redacts_content,
-    redacted_memory_metadata,
+    withheld_memory_metadata,
 )
 from sibyl.api.schemas import (
     EntityCreate,
@@ -105,7 +105,7 @@ def serialize_raw_capture_summary(capture: RawCaptureRecord) -> RawCaptureSummar
         entity_type=capture.entity_type,
         tags=[] if redacted else list(capture.tags or []),
         metadata=(
-            redacted_memory_metadata(capture.metadata)
+            withheld_memory_metadata(capture.metadata)
             if redacted
             else public_memory_metadata(capture.metadata)
         ),

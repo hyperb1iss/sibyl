@@ -1256,6 +1256,7 @@ async def test_manage_memory_correction_returns_audited_receipt(monkeypatch) -> 
     )
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "memory.correction.mark_wrong"
+    assert "Incorrect" not in str(audit.await_args.kwargs)
 
 
 @pytest.mark.asyncio

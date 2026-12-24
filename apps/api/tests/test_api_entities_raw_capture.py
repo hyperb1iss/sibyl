@@ -754,6 +754,7 @@ def test_a_deleted_or_redacted_capture_keeps_its_words_back(correction: dict[str
             "capture_surface": "cli",
             "agent_memory": {"agent": "claude", "file": "Secret.md"},
             "content_revisions": [{"content": "Secret draft"}],
+            "source_record_metadata": {"subject": "Secret subject"},
             **correction,
         },
     )

@@ -118,6 +118,15 @@ class MemoryCorrectionPreview:
     policy_decisions: tuple[MemoryPolicyDecision, ...] = ()
     metadata: dict[str, Any] | None = None
 
+    @property
+    def refusal(self) -> str | None:
+        """The rule that refused it, for the audit log.
+
+        An allowed correction's ``reason`` is what its author wrote about the
+        memory. The memory keeps it, for the people who may read the memory.
+        """
+        return None if self.allowed else self.reason
+
 
 @dataclass(frozen=True, slots=True)
 class MemoryCorrectionResult:

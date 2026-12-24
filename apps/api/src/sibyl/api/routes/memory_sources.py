@@ -364,7 +364,7 @@ async def preview_memory_correction_route(
         source_ids=preview.affected_source_ids or [memory.id],
         derived_ids=preview.affected_derived_ids,
         policy_allowed=preview.allowed,
-        policy_reason=preview.reason,
+        policy_reason=preview.refusal,
         details={
             "action": preview.action,
             "metadata": dict(request.metadata),
@@ -505,7 +505,7 @@ async def apply_memory_correction_route(
         source_ids=result.preview.affected_source_ids or [memory.id],
         derived_ids=result.preview.affected_derived_ids,
         policy_allowed=result.preview.allowed and result.applied,
-        policy_reason=result.preview.reason,
+        policy_reason=result.preview.refusal,
         details={
             "action": result.preview.action,
             "applied": result.applied,

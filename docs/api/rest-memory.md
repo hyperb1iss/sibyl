@@ -552,8 +552,14 @@ body and changes nothing. Read its `visible_source_ids`, `denied_source_ids`, an
 | GET    | `/api/memory/source-imports/{import_id}` | Any role     | Progress of an import, without its content                           |
 | GET    | `/api/memory/agent-memories`             | Any role     | The agent memory files you imported                                  |
 
-`inspect` hides the text, title, and tags of a memory you may not read or that was redacted or
-deleted, and sets `content_redacted` to `true`.
+For a memory you may not read, or one that was redacted or deleted, `inspect` sets `content_redacted`
+to `true` and leaves out everything that could say what the memory is about. That covers the text,
+title, tags, and provenance, the reasons given for corrections, and all `metadata` except its scope
+and state. `source_id` then holds the memory's own `id`.
+
+The audit log never shows the reason someone gave for a correction. `policy_reason` is set when a
+correction was refused, and names the rule. Anything you send as a correction's `metadata` is
+recorded for administrators to read.
 
 `audit` filters by `action`, `actor_user_id`, `source_id`, `derived_id`, `memory_scope`,
 `project_id`, and `policy_allowed`, with a `limit` of 1 to 200 (default 50).

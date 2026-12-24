@@ -530,7 +530,7 @@ async def _manage_memory_correction(
         source_ids=result.preview.affected_source_ids or [memory.id],
         derived_ids=result.preview.affected_derived_ids,
         policy_allowed=result.preview.allowed and result.applied,
-        policy_reason=result.preview.reason,
+        policy_reason=result.preview.refusal,
         details={
             "action": result.preview.action,
             "applied": result.applied,

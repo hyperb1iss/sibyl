@@ -199,6 +199,25 @@ async def test_admin_audit_exports_json() -> None:
 
 
 @pytest.mark.asyncio
+async def test_admin_audit_leaves_out_what_a_corrector_wrote() -> None:
+    org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
+    rows = [
+        {
+            "uuid": "audit-1",
+            "action": "memory.correction.mark_stale",
+            "details": {"policy_allowed": True, "policy_reason": "The salary changed"},
+        }
+    ]
+
+    with patch("sibyl.api.routes.admin.list_audit_events", AsyncMock(return_value=(rows, 1))):
+        listed = await list_admin_audit(org=org, start_time=None, end_time=None, limit=25, offset=0)
+        exported = await export_admin_audit(org=org, export_format="csv", limit=1000)
+
+    assert listed.events[0].details == {"policy_allowed": True, "policy_reason": None}
+    assert b"salary" not in exported.body
+
+
+@pytest.mark.asyncio
 async def test_admin_audit_exports_enterprise_event_classes() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     actions = [

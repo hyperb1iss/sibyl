@@ -39,6 +39,7 @@ from sibyl.persistence.auth_runtime import (
     list_memory_audit_events,
 )
 from sibyl.persistence.content_common import RawCaptureRecord
+from sibyl_core.audit import audit_event_details
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
@@ -69,17 +70,20 @@ from sibyl_core.services.surreal_content import (
 
 log = structlog.get_logger()
 
-# Metadata that repeats a memory's words, names its file, or says in somebody's
-# own words why it was corrected.
-_QUOTING_METADATA_KEYS = frozenset(
+# The only metadata served with a withheld memory: where it lives and what state
+# it is in. An importer or a caller may store anything under any other key, such
+# as an email's subject, its participants or its attachments.
+_WITHHELD_MEMORY_METADATA_KEYS = frozenset(
     {
-        "agent_memory",
-        "claim_records",
-        "content_revisions",
-        "correction_history",
-        "lifecycle_reason",
-        "memory_lifecycle",
-        "reflection_findings",
+        "capture_surface",
+        "lifecycle_action",
+        "lifecycle_flags",
+        "lifecycle_state",
+        "memory_scope",
+        "project_id",
+        "projected_capture_id",
+        "raw_memory_id",
+        "review_state",
     }
 )
 
@@ -511,10 +515,7 @@ def _str_list(value: object) -> list[str]:
 
 
 def audit_event_response(row: dict[str, object]) -> MemoryAuditEventResponse:
-    details = row.get("details") if isinstance(row.get("details"), dict) else {}
-    payload = (
-        {str(key): value for key, value in details.items()} if isinstance(details, dict) else {}
-    )
+    payload = audit_event_details(row)
     return MemoryAuditEventResponse(
         id=str(row.get("uuid") or ""),
         organization_id=str(row["organization_id"]) if row.get("organization_id") else None,
@@ -584,13 +585,9 @@ def lifecycle_redacts_content(memory: RawMemory | RawCaptureRecord) -> bool:
     return str(lifecycle.state).lower() == "deleted" or "redacted" in lifecycle.flags
 
 
-def redacted_memory_metadata(metadata: Mapping[str, object]) -> dict[str, Any]:
-    """Public metadata without the fields that give the words away."""
-    return {
-        key: value
-        for key, value in public_memory_metadata(metadata).items()
-        if key not in _QUOTING_METADATA_KEYS
-    }
+def withheld_memory_metadata(metadata: Mapping[str, object]) -> dict[str, Any]:
+    """The metadata that says nothing about a memory's content."""
+    return {key: value for key, value in metadata.items() if key in _WITHHELD_MEMORY_METADATA_KEYS}
 
 
 def agent_memory_copy(
@@ -717,11 +714,22 @@ def _derived_records_from_audit(
 def _audit_events_for_visibility(
     events: list[MemoryAuditEventResponse],
     *,
+    memory: RawMemory,
     content_visible: bool,
+    content_redacted: bool,
 ) -> list[MemoryAuditEventResponse]:
-    if content_visible:
+    if not content_redacted:
         return events
-    return [event.model_copy(update={"details": {}}) for event in events]
+    withheld: dict[str, Any] = {} if content_visible else {"details": {}}
+    return [
+        event.model_copy(
+            update={
+                **withheld,
+                "source_ids": [memory.id for value in event.source_ids if value == memory.id],
+            }
+        )
+        for event in events
+    ]
 
 
 def metadata_dicts(value: object) -> list[dict[str, Any]]:
@@ -736,7 +744,7 @@ def _correction_history(
     audit_events: list[MemoryAuditEventResponse],
     content_visible: bool,
 ) -> list[dict[str, Any]]:
-    # The stored entries carry the corrector's reason, the audit events do not.
+    # The stored entries carry the corrector's reason. The audit events do not.
     history = metadata_dicts(memory.metadata.get("correction_history")) if content_visible else []
     for event in audit_events:
         if not (
@@ -835,13 +843,15 @@ def memory_source_inspect_response(
 ) -> MemorySourceInspectResponse:
     content_redacted = not policy_decision.allowed or lifecycle_redacts_content(memory)
     metadata = (
-        redacted_memory_metadata(memory.metadata)
+        withheld_memory_metadata(memory.metadata)
         if content_redacted
         else public_memory_metadata(memory.metadata)
     )
     visible_audit_events = _audit_events_for_visibility(
         audit_events,
+        memory=memory,
         content_visible=policy_decision.allowed,
+        content_redacted=content_redacted,
     )
     derived_records = _derived_records_from_audit(events=visible_audit_events, memory=memory)
     derived_ids = [record.id for record in derived_records]
@@ -869,7 +879,8 @@ def memory_source_inspect_response(
     return MemorySourceInspectResponse(
         id=memory.id,
         organization_id=memory.organization_id,
-        source_id=memory.source_id,
+        # Its writer chose the source ID, and a reflection's is its title.
+        source_id=memory.id if content_redacted else memory.source_id,
         revision=memory.revision,
         principal_id=memory.principal_id,
         agent_id=memory.agent_id,
@@ -908,7 +919,7 @@ def memory_source_inspect_response(
         raw_content_length=len(memory.raw_content),
         tags=[] if content_redacted else memory.tags,
         metadata=metadata,
-        provenance=memory.provenance,
+        provenance={} if content_redacted else memory.provenance,
         capture_surface=memory.capture_surface,
         captured_at=memory.captured_at,
         created_at=memory.created_at,
@@ -916,7 +927,7 @@ def memory_source_inspect_response(
             "captured_at": memory.captured_at,
             "created_at": memory.created_at,
         },
-        transform_versions=_transform_versions(memory.metadata),
+        transform_versions={} if content_redacted else _transform_versions(memory.metadata),
         policy_allowed=policy_decision.allowed,
         policy_reason=policy_decision.reason,
         policy_metadata={

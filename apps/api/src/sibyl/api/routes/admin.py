@@ -56,7 +56,7 @@ from sibyl.persistence.content_runtime import (
     list_crawl_sources,
     reset_stuck_crawl_source,
 )
-from sibyl_core.audit import audit_event_resource
+from sibyl_core.audit import audit_event_details, audit_event_resource
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.backends.surreal.url_schemes import (
     redact_surreal_url,
@@ -90,13 +90,6 @@ _UNBOUND_AUDIT = Depends(require_unbound_credential("Reading the audit log"))
 _UNBOUND_DEBUG = Depends(require_unbound_credential("Debugging the server"))
 
 
-def _audit_details(row: dict[str, object]) -> dict[str, object]:
-    details = row.get("details")
-    if not isinstance(details, dict):
-        return {}
-    return {str(key): value for key, value in details.items()}
-
-
 def _audit_event_response(row: dict[str, object]) -> AdminAuditEventResponse:
     return AdminAuditEventResponse(
         id=str(row.get("uuid") or ""),
@@ -107,7 +100,7 @@ def _audit_event_response(row: dict[str, object]) -> AdminAuditEventResponse:
         resource=audit_event_resource(row),
         ip_address=str(row["ip_address"]) if row.get("ip_address") else None,
         user_agent=str(row["user_agent"]) if row.get("user_agent") else None,
-        details=_audit_details(row),
+        details=audit_event_details(row),
         created_at=row.get("created_at") if isinstance(row.get("created_at"), datetime) else None,
     )
 

@@ -7,11 +7,20 @@ from collections.abc import Mapping
 from typing import cast
 
 
-def _details(row: Mapping[str, object]) -> Mapping[str, object]:
+def audit_event_details(row: Mapping[str, object]) -> dict[str, object]:
+    """An event's details, as an administrator may read or search them.
+
+    Events of allowed corrections once kept what the corrector wrote about the
+    memory as their ``policy_reason``. The memory may be somebody's private one,
+    so those words are left out. A refusal's reason is the rule that refused.
+    """
     details = row.get("details")
-    if isinstance(details, Mapping):
-        return cast("Mapping[str, object]", details)
-    return {}
+    if not isinstance(details, Mapping):
+        return {}
+    public = {str(key): value for key, value in cast("Mapping[str, object]", details).items()}
+    if str(row.get("action")).startswith("memory.correction.") and public.get("policy_allowed"):
+        public["policy_reason"] = None
+    return public
 
 
 def _string(value: object) -> str | None:
@@ -22,7 +31,7 @@ def _string(value: object) -> str | None:
 
 
 def audit_event_resource(row: Mapping[str, object]) -> str | None:
-    details = _details(row)
+    details = audit_event_details(row)
     for key in ("resource", "resource_id", "project_id", "memory_scope", "scope_key"):
         if resource := _string(details.get(key)):
             return resource
@@ -40,7 +49,7 @@ def audit_event_matches_resource(row: Mapping[str, object], resource: str | None
     if not needle:
         return True
 
-    details = _details(row)
+    details = audit_event_details(row)
     fields = [
         row.get("uuid"),
         row.get("user_id"),
