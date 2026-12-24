@@ -111,21 +111,14 @@ async def test_authenticate_local_user_burns_password_check_for_empty_password(
 @pytest.mark.asyncio
 async def test_replace_record_preserves_full_record_when_surreal_returns_id_only() -> None:
     record_id = uuid4()
-    client = _RecordingAuthClient([{"id": f"users:{record_id.hex}"}])
+    client = _RecordingAuthClient([{"id": f"teams:{record_id.hex}"}])
     repo = surreal_auth_runtime._SurrealRepository(client)
-    record = {
-        "uuid": str(record_id),
-        "email": "bliss@example.com",
-        "name": "Bliss",
-        "bio": None,
-        "timezone": "America/Los_Angeles",
-    }
+    record = {"uuid": str(record_id), "name": "Design", "description": None}
 
-    written = await repo.replace_record("users", uuid=record_id, record=record)
+    written = await repo.replace_record("teams", uuid=record_id, record=record)
 
-    assert written["email"] == "bliss@example.com"
-    assert written["bio"] is None
-    assert written["timezone"] == "America/Los_Angeles"
+    assert written["name"] == "Design"
+    assert written["description"] is None
 
 
 def test_auth_user_namespace_defaults_missing_optional_profile_fields() -> None:
@@ -1886,7 +1879,7 @@ async def test_delete_project_record_batches_dependent_deletes(
 
 
 @pytest.mark.asyncio
-async def test_confirm_password_reset_batches_token_and_user_reads(
+async def test_confirm_password_reset_spends_the_link_with_the_new_password(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id = uuid4()
@@ -1908,10 +1901,8 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
     }
     client = _SequenceAuthClient(
         [
-            {"token": token_record, "user": user_record},
-            {**user_record, "password_hash": "new-hash"},
-            [],
-            {**token_record, "used_at": now},
+            [token_record],
+            [{"account": user_record, "sessions_ended": 1, "rows_alongside": 1}],
         ]
     )
     login_history = AsyncMock()
@@ -1921,23 +1912,20 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         "_auth_client_scope",
         lambda: _StaticAuthClientScope(client),
     )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "select_one",
-        AsyncMock(side_effect=AssertionError("unexpected split reset lookup")),
-    )
     monkeypatch.setattr(surreal_auth_runtime, "_log_login_history", login_history)
 
     await surreal_auth_runtime.confirm_password_reset("reset-token", "new-password")
 
-    assert client.responses == []
-    read_query, read_params = client.calls[0]
-    assert "RETURN" in read_query
+    (read_query, read_params), (lockout, lockout_params) = client.calls
     assert "FROM password_reset_tokens" in read_query
-    assert "FROM users" in read_query
     assert read_params == {"token_hash": surreal_auth_runtime._hash_reset_token("reset-token")}
-    assert "UPSERT users CONTENT $record" in client.calls[1][0]
-    reset_user = client.calls[1][1]["record"]
+    for ended_together in (
+        "UPDATE users",
+        "UPDATE password_reset_tokens SET used_at",
+        "UPDATE user_sessions",
+    ):
+        assert ended_together in lockout
+    reset_user = lockout_params["changes"]
     assert isinstance(reset_user, dict)
     assert verify_password(
         "new-password",
@@ -1945,8 +1933,6 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         hash_hex=str(reset_user["password_hash"]),
         iterations=int(reset_user["password_iterations"]),
     )
-    assert "UPDATE user_sessions" in client.calls[-2][0]
-    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[-1][0]
     login_history.assert_awaited_once()
 
 

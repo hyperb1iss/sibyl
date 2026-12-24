@@ -40,7 +40,10 @@ from sibyl.persistence.surreal.auth_runtime.login import (
     login_local_user,
     login_oidc_identity,
 )
-from sibyl.persistence.surreal.auth_runtime.password_reset import _hash_reset_token
+from sibyl.persistence.surreal.auth_runtime.password_reset import (
+    _hash_reset_token,
+    confirm_password_reset,
+)
 from sibyl.persistence.surreal.auth_runtime.sessions import (
     create_session_record,
     list_user_sessions,
@@ -649,7 +652,46 @@ async def test_a_company_sign_in_keeps_the_admin_role_given_meanwhile(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [_change, _delete_account])
+async def test_one_reset_link_sets_one_password(auth: SurrealAuthClient) -> None:
+    for query_number in count():
+        token = await _reset_link()
+        saved: list[str] = []
+
+        async def reset(password: str, token: str = token, saved: list[str] = saved) -> None:
+            await confirm_password_reset(token, password)
+            saved.append(password)
+
+        _, _, overlapped = await _run_with(
+            auth,
+            partial(_lost, partial(reset, "the first password")),
+            partial(_lost, partial(reset, "the second password")),
+            query_number=query_number,
+            before=False,
+        )
+        assert len(saved) == 1, query_number
+        assert await login_local_user(email="ada@example.test", password=saved[0], request=None)
+        if not overlapped:
+            break
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_account_cannot_be_reset(auth: SurrealAuthClient) -> None:
+    token = await _reset_link()
+    await auth.execute_query(
+        "UPDATE users SET deleted_at = $now WHERE uuid = $user;", now=utcnow(), user=str(USER)
+    )
+    before = await _ada(auth)
+
+    with pytest.raises(HTTPException) as refused:
+        await confirm_password_reset(token, "the new password")
+
+    assert refused.value.status_code == 400
+    assert await _ada(auth) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [_change, _reset, _delete_account])
 async def test_a_lockout_that_cannot_end_the_sessions_changes_nothing(
     auth: SurrealAuthClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -675,6 +717,8 @@ async def test_a_lockout_that_cannot_end_the_sessions_changes_nothing(
                 await change(client)
 
     assert await _ada(auth) == before
+    spent = "SELECT uuid FROM password_reset_tokens WHERE used_at != NONE;"
+    assert not await auth.execute_query(spent), "the link is good for another try"
 
 
 @pytest.mark.asyncio

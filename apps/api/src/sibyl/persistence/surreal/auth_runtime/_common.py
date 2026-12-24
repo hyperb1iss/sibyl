@@ -119,7 +119,6 @@ _UPSERT_QUERY_BY_TABLE = {
     "oauth_client_registrations": (
         "UPSERT oauth_client_registrations CONTENT $record WHERE uuid = $uuid;"
     ),
-    "password_reset_tokens": "UPSERT password_reset_tokens CONTENT $record WHERE uuid = $uuid;",
     "memory_spaces": "UPSERT memory_spaces CONTENT $record WHERE uuid = $uuid;",
     "memory_space_members": ("UPSERT memory_space_members CONTENT $record WHERE uuid = $uuid;"),
     "projects": "UPSERT projects CONTENT $record WHERE uuid = $uuid;",
@@ -128,7 +127,6 @@ _UPSERT_QUERY_BY_TABLE = {
     "team_projects": "UPSERT team_projects CONTENT $record WHERE uuid = $uuid;",
     "user_identity": "UPSERT user_identity CONTENT $record WHERE uuid = $uuid;",
     "user_sessions": "UPSERT user_sessions CONTENT $record WHERE uuid = $uuid;",
-    "users": "UPSERT users CONTENT $record WHERE uuid = $uuid;",
 }
 _ENABLED_MEMORY_SPACE_SCOPES = {"private", "delegated", "project", "team"}
 _MEMORY_SPACE_SCOPES = {
