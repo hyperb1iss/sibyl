@@ -19,7 +19,7 @@ time.
 
 | Page         | What it is for                                                                     |
 | ------------ | ---------------------------------------------------------------------------------- |
-| **home**     | What is stuck, who is working on what, and what the team just learned              |
+| **home**     | What got done, what could use you, who is on what, and what the team just learned  |
 | **tasks**    | The task board                                                                     |
 | **memory**   | Everything that was saved, newest first, and what happened to it                   |
 | **projects** | How each project is going, and its **epics**, the larger pieces of work            |

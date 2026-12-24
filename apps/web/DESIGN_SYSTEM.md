@@ -19,8 +19,12 @@ you read its name.
 4. **Say it once.** If a description repeats the title, leave it out. If the header has a button,
    the page does not have it again.
 5. **Lead with the answer.** The big line at the top is a fact ("15 to go."), not a page name, when
-   there is a fact worth leading with.
-6. **Plumbing stays out of sight.** IDs, scores, scope keys and policy codes belong behind
+   there is a fact worth leading with. It says what moved ("213 done this week."), never what went
+   wrong: a few blocked tasks do not get to speak for the week. What needs a person gets a row of
+   its own further down.
+6. **One line each.** A list shows an icon, a title and where it belongs. Descriptions wait on the
+   page you open. A paragraph never sits on a block of color.
+7. **Plumbing stays out of sight.** IDs, scores, scope keys and policy codes belong behind
    "details", if anywhere.
 
 ## Color
@@ -90,18 +94,35 @@ running text use normal case. Headings inherit their color, so they work on a fi
 `hex` clips an element to a pointy-top hexagon. Give it a width and it works out its height. Inside
 a flex row it also needs `self-start` or `shrink-0`, or the row stretches it.
 
+A hexagon marks a memory, a person, a project or where a task stands. Do not scatter them as
+decoration, and do not nest outlined ones: rings inside rings read as an eye.
+
+## Icons
+
+Every row in a list starts with a hexagon that has an icon on it, from
+[`src/components/ui/kind-hex.tsx`](src/components/ui/kind-hex.tsx). It says what the thing is, so the
+row does not have to spell it out.
+
 ```tsx
-<span aria-hidden="true" className="hex w-6 shrink-0" style={{ backgroundColor: color }} />
+<KindHex type={memory.entity_type} />        // decision, gotcha, how-to
+<StatusHex status={task.metadata.status} />  // doing, review, blocked
+<HexIcon icon={Lock} fill="bg-fill-red text-fill-ink" label="refused" />
 ```
 
-A hexagon marks a memory, a person or a project. Status dots and bullets are hexagons too. Do not
-scatter them as decoration, and do not nest outlined ones: rings inside rings read as an eye.
+- Each names itself to a screen reader and on hover. Pass `labelled={false}` only when the word is
+  right beside it.
+- The icon for a kind lives in `entity-icon.tsx`, and the ones for a status or a priority in
+  `icons.tsx`. Use those everywhere, so a gotcha looks the same on every page.
+- Priority is a mark on what should go sooner (`PriorityMark`). Everything else has none.
+- A button gets an icon when it does something or leaves the page. Tabs are words.
 
 ## Patterns to copy
 
 | When you need                          | Copy                                                       |
 | -------------------------------------- | ---------------------------------------------------------- |
 | a list led by what kind of thing it is | `components/home/learned.tsx`                              |
+| a task on one line                     | `components/home/task-line.tsx`                            |
+| numbers you take in at a glance        | `components/home/work-tiles.tsx`, `team/did-marks.tsx`     |
 | a count that heads a column            | `components/tasks/kanban-board.tsx`                        |
 | a list with the item beside it         | `components/memory/memory-reader.tsx`                      |
 | one thing, set large on its color      | `components/memory/memory-article.tsx`                     |
