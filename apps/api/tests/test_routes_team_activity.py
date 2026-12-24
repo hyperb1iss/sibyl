@@ -737,6 +737,23 @@ async def test_feed_names_actors_and_only_readable_projects(seeded) -> None:
     assert items[("decision", team.rows["private_decision"].id)]["project_name"] is None
 
 
+async def test_newest_per_project_never_counts_what_the_caller_cannot_read(seeded) -> None:
+    team = seeded
+    everything = (await read_activity(team, team.bob)).json()
+    response = await read_activity(team, team.bob, per_project="1")
+    assert response.status_code == 200
+    body = response.json()
+    projects = [item["project_id"] for item in body["recent"]]
+    assert len(projects) == len(set(projects))
+    totals = {total["project_id"]: total["events"] for total in body["project_totals"]}
+    assert set(totals) == set(projects)
+    assert team.secret not in totals
+    assert sum(totals.values()) == len(everything["recent"])
+    assert body["people"] == everything["people"]
+    for refused in ("0", "101"):
+        assert (await read_activity(team, team.bob, per_project=refused)).status_code == 422
+
+
 async def test_actor_filter_narrows_recent_but_not_people(seeded) -> None:
     team = seeded
     everyone = (await read_activity(team, team.bob)).json()

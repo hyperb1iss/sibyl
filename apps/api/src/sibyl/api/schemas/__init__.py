@@ -9,6 +9,7 @@ organized into per-domain submodules; shared literals live in :mod:`.common`.
 
 from .activity import (
     ActivityCounts,
+    ActivityProjectTotal,
     ActivityWindow,
     TeamActivityItem,
     TeamActivityPerson,
@@ -223,6 +224,7 @@ from .traverse import (
 
 __all__ = [
     "ActivityCounts",
+    "ActivityProjectTotal",
     "ActivityWindow",
     "AdminAuditEventResponse",
     "AdminAuditListResponse",

@@ -329,6 +329,7 @@ async def build_team_activity(
     window_label: str,
     project_ids: list[str] | None,
     actor_id: str | None = None,
+    per_project: int | None = None,
     now: datetime | None = None,
 ) -> TeamActivityResponse:
     scope = await resolve_reader_scope(ctx, project_ids)
@@ -384,6 +385,7 @@ async def build_team_activity(
         project_ids=project_ids,
         project_names=project_names,
         actor_filter=actor_id,
+        per_project=per_project,
     )
 
 
@@ -406,6 +408,12 @@ async def get_team_activity(
     actor_id: str | None = Query(
         default=None, min_length=1, description="Limit `recent` to this member's events"
     ),
+    per_project: int | None = Query(
+        default=None,
+        ge=1,
+        le=100,
+        description="List this many of each project's newest events, not the newest overall",
+    ),
 ) -> TeamActivityResponse:
     """What each member of the current organization did in the window.
 
@@ -415,7 +423,12 @@ async def get_team_activity(
     if requested is not None and not all(value.strip() for value in requested):
         raise HTTPException(status_code=422, detail="project_id must not be empty")
     return await build_team_activity(
-        org=org, ctx=ctx, window_label=window, project_ids=requested, actor_id=actor_id
+        org=org,
+        ctx=ctx,
+        window_label=window,
+        project_ids=requested,
+        actor_id=actor_id,
+        per_project=per_project,
     )
 
 

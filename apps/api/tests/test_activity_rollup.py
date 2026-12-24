@@ -384,6 +384,35 @@ def test_actor_filter_narrows_recent_but_not_the_counts() -> None:
     assert flood.truncated is True
 
 
+def test_every_project_keeps_its_newest_events_beside_a_busy_one() -> None:
+    feed = [event("note", ALICE, hour / 100, project="busy") for hour in range(150)]
+    feed += [event("decision", BOB, 20 + hour, project="calm") for hour in range(2)]
+    feed.append(event("capture", ALICE, 30))
+    newest = rollup.summarize(feed, members=MEMBERS, window=WEEK)
+    assert {item.project_id for item in newest.recent} == {"busy"}
+
+    summary = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=3)
+    assert [item.project_id for item in summary.recent] == ["busy"] * 3 + ["calm"] * 2 + [None]
+    assert summary.recent[0].at == NOW
+    assert summary.truncated is True
+    # The totals say how much of each project the list leaves out.
+    totals = {total.project_id: total.events for total in summary.project_totals}
+    assert totals == {"busy": 150, "calm": 2, None: 1}
+    assert summary.project_totals == newest.project_totals
+
+    everything = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=150)
+    assert (len(everything.recent), everything.truncated) == (153, False)
+
+
+def test_newest_of_every_project_has_a_ceiling() -> None:
+    feed = [
+        event("note", ALICE, 1 + number / 1000, project=f"p{number % 30}") for number in range(1500)
+    ]
+    summary = rollup.summarize(feed, members=MEMBERS, window=WEEK, per_project=50)
+    assert len(summary.recent) == rollup.PER_PROJECT_RECENT_LIMIT
+    assert summary.truncated is True
+
+
 def test_other_is_documented_as_the_entity_kind() -> None:
     description = rollup.ActivityCounts.model_json_schema()["properties"]["other"]["description"]
     assert "`entity`" in description
