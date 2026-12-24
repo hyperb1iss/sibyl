@@ -11,6 +11,7 @@ from sibyl.auth.passwords import hash_password
 from sibyl.email import PasswordResetEmail, get_email_client
 from sibyl.persistence.surreal.auth_runtime._common import (
     SurrealRecord,
+    SurrealSessionRepository,
     _auth_client_scope,
     _generate_reset_token,
     _hash_reset_token,
@@ -198,6 +199,8 @@ async def confirm_password_reset(token: str, new_password: str) -> None:
             "updated_at": now,
         }
         await repo.replace_record("users", uuid=reset_token.user_id, record=updated_user)
+        # Before the link is spent, so a failure here leaves it good for another try.
+        await SurrealSessionRepository.from_client(client).revoke_all_sessions(reset_token.user_id)
 
         updated_token: SurrealRecord = {**token_record, "used_at": now}
         await repo.replace_record(

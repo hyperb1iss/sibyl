@@ -241,12 +241,9 @@ cookies are replaced. An API key cannot switch, because it belongs to one organi
 
 ## Change or Reset a Password
 
-::: warning A new password does not sign anyone out
-
-Neither a change nor a reset ends existing sessions. If someone else may know the password, also
-call `DELETE /api/users/me/sessions`, or end the sessions in the web app.
-
-:::
+A change ends every session except the one that made it. A reset ends them all, so sign in again
+afterward. Neither one ends an API key: if someone else may have used the account, also
+[revoke its keys](./auth-api-keys.md#replace-or-revoke-a-key).
 
 When you are signed in and know the password:
 

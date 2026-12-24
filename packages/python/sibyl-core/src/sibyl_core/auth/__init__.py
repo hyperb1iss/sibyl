@@ -10,7 +10,6 @@ from sibyl_core.auth.contracts import (
     GitHubUserIdentity,
     OrganizationMembershipRepository,
     OrganizationRepository,
-    PasswordChange,
     SessionRepository,
     UserRepository,
 )
@@ -53,7 +52,6 @@ __all__ = [
     "OrganizationMembershipRepository",
     "OrganizationRepository",
     "OrganizationRole",
-    "PasswordChange",
     "PrincipalKind",
     "ProjectRole",
     "ProjectVisibility",

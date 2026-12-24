@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from sibyl import config as config_module
+from sibyl.auth.http import request_token_hash
 from sibyl.auth.passwords import (
     PasswordError,
     hash_password,
@@ -27,6 +28,7 @@ from sibyl.persistence.surreal.auth import (
 from sibyl.persistence.surreal.auth_runtime._common import (
     QueryClient,
     SurrealRecord,
+    SurrealSessionRepository,
     UserDeletionRequestResult,
     _auth_client_scope,
     _auth_org_namespace,
@@ -375,8 +377,13 @@ async def update_auth_user(
     current_password: str | None,
     new_password: str | None,
     organization_id: UUID | None,
-    request,
+    request: Request | None,
 ):
+    """Write the given account fields.
+
+    A new password ends every session but the one ``request`` came from:
+    whoever else knew the old one stays signed in otherwise.
+    """
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
         normalized_email = email.strip().lower() if email is not None else None
@@ -429,6 +436,9 @@ async def update_auth_user(
                 details={"fields": [change for change in changes if change != "password"]},
             )
         if "password" in changes:
+            await SurrealSessionRepository.from_client(client).revoke_all_sessions(
+                user_id, exclude_token_hash=request_token_hash(request) if request else None
+            )
             await _log_audit_event(
                 client,
                 action="user.change_password",

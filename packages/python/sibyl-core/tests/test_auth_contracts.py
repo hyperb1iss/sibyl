@@ -16,7 +16,6 @@ from sibyl_core.auth import (
     OrganizationMembershipRepository,
     OrganizationRepository,
     OrganizationRole,
-    PasswordChange,
     SessionRepository,
     UserRepository,
 )
@@ -82,10 +81,6 @@ class FakeUserRepository:
             user.name = name
         if avatar_url is not None:
             user.avatar_url = avatar_url
-        return user
-
-    async def change_password(self, user: AuthUser, change: PasswordChange) -> AuthUser:
-        del change
         return user
 
 

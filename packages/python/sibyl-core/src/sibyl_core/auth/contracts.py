@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -28,12 +27,6 @@ class GitHubUserIdentity(BaseModel):
     email: str | None = None
     name: str | None = None
     avatar_url: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PasswordChange:
-    current_password: str | None
-    new_password: str
 
 
 @runtime_checkable
@@ -64,8 +57,6 @@ class UserRepository(Protocol):
         name: str | None = None,
         avatar_url: str | None = None,
     ) -> AuthUser: ...
-
-    async def change_password(self, user: AuthUser, change: PasswordChange) -> AuthUser: ...
 
 
 @runtime_checkable

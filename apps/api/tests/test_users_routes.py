@@ -136,7 +136,9 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
     update_user = AsyncMock(return_value=SimpleNamespace(id=auth.user.id))
     monkeypatch.setattr(user_routes, "update_auth_user", update_user)
 
+    request = SimpleNamespace(headers={}, cookies={})
     await user_routes.change_password(
+        request=request,
         data=user_routes.PasswordChangeRequest(
             current_password="old-password",
             new_password="new-password-123",
@@ -152,7 +154,7 @@ async def test_change_password_uses_auth_runtime_helper(monkeypatch: pytest.Monk
         current_password="old-password",
         new_password="new-password-123",
         organization_id=auth.organization.id,
-        request=None,
+        request=request,
     )
 
 
