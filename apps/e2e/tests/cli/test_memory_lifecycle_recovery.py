@@ -352,8 +352,10 @@ def test_capture_correction_delete_restore_recall_after_restart(
             )
             assert retained.status_code == 200, retained.text
             assert retained.json()["rows"][0]["attributes"]["source_bindings"] == bindings
-            assert detail["source_id"] == source_key
-            assert detail["provenance"] == before["provenance"]
+            # A deleted memory shows nothing its writer chose until it is restored.
+            deleted = action == "delete"
+            assert detail["source_id"] == (source_id if deleted else source_key)
+            assert detail["provenance"] == ({} if deleted else before["provenance"])
             assert detail["created_at"] == before["created_at"]
             assert detail["captured_at"] == before["captured_at"]
             recall = require_json(cli.run("context", marker, "--raw", "--json", *scope_args))
