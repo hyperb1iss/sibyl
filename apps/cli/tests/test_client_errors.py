@@ -694,6 +694,9 @@ async def test_mutating_request_keeps_pending_write_on_auth_failure(
         (400, "validation_error"),
         (403, "forbidden"),
         (404, "not_found"),
+        (409, "conflict"),
+        (409, "constraint_violation"),
+        (409, "entity_shared"),
         (410, "gone"),
         (413, "payload_too_large"),
         (422, "validation_error"),
@@ -738,7 +741,6 @@ async def test_a_first_write_the_server_refuses_reports_it_and_is_not_queued(
         (409, "idempotency_reconciliation_required"),
         (409, "idempotency_in_progress"),
         (409, "entity_locked"),
-        (409, "conflict"),
         (429, "rate_limited"),
         (500, "internal_error"),
         (503, "unavailable"),
@@ -751,10 +753,10 @@ async def test_a_first_write_with_an_unsettled_outcome_stays_queued(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Auth, throttling, server errors and conflicts can all mean try again.
+    """Auth, throttling, server errors and a held lock can all mean try again.
 
-    A 409 can also say the write may have landed without its receipt, which
-    the queue exists to reconcile, so no conflict is dropped on sight.
+    One 409 says the write may have landed without its receipt, which the
+    queue exists to reconcile.
     """
     monkeypatch.setattr(pending_writes.Path, "home", lambda: tmp_path)
     transport = httpx.MockTransport(

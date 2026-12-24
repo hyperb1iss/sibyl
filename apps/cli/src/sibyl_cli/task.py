@@ -147,6 +147,28 @@ async def _resolve_epic_id(client: Any, epic: str | None) -> str | None:
     return await resolve_id_prefix(client, epic, entity_type="epic") if epic else None
 
 
+def _task_refusal(exc: SibylClientError, expected_revision: int | None) -> SibylClientError:
+    """Say that a task moved on when that is why a change pinned to a revision was refused."""
+    if (
+        expected_revision is None
+        or exc.status_code != 409
+        or exc.error_code not in {None, "conflict", "revision_conflict"}
+    ):
+        return exc
+    current = exc.details.get("actual")
+    now = f" and is now at revision {current}" if current else ""
+    message = f"The task changed since revision {expected_revision}{now}. Nothing was written."
+    return SibylClientError(
+        message,
+        status_code=exc.status_code,
+        detail=message,
+        error_code="revision_conflict",
+        request_id=exc.request_id,
+        remediation="Read it again with 'sibyl show <id> --json', then use its revision.",
+        details=exc.details,
+    )
+
+
 def _archive_error_detail(result: dict) -> str:
     detail = result.get("message") or result.get("error") or "Unknown error"
     return str(detail)
@@ -538,7 +560,7 @@ def start_task(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
 
     _start()
 
@@ -583,7 +605,7 @@ def block_task(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
 
     _block()
 
@@ -627,7 +649,7 @@ def unblock_task(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
 
     _unblock()
 
@@ -684,7 +706,7 @@ def submit_review(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
 
     _review()
 
@@ -771,7 +793,7 @@ def complete_task(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
         except ValueError as e:
             error(str(e))
             raise typer.Exit(code=1) from e
@@ -851,7 +873,8 @@ def archive_task(
                 else:
                     failed += 1
             except SibylClientError as e:
-                results.append({"id": tid, "success": False, "error": str(e)})
+                refusal = _task_refusal(e, expected_revision)
+                results.append({"id": tid, "success": False, "error": str(refusal)})
                 failed += 1
 
         if json_out:
@@ -1151,7 +1174,7 @@ def update_task(
                 raise typer.Exit(1)
 
         except SibylClientError as e:
-            handle_client_error(e)
+            handle_client_error(_task_refusal(e, expected_revision))
 
     _update()
 

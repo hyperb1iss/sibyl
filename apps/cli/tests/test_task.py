@@ -7,11 +7,12 @@ import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import task
-from sibyl_cli.client import SibylClientError
+from sibyl_cli import pending_writes, task
+from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.main import app
 
 
@@ -231,6 +232,53 @@ def test_task_complete_reads_learnings_from_stdin_when_asked(mock_get_client: Ma
 
     assert result.exit_code == 0
     mock_client.complete_task.assert_awaited_once_with("task_123456789abc", None, "Piped lesson")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (
+            {"error": "conflict", "message": "The operation conflicts with the current state."},
+            "The task changed since revision 3. Nothing was written.",
+        ),
+        (
+            {
+                "error": "revision_conflict",
+                "message": "The memory changed.",
+                "details": {"expected": "3", "actual": "5"},
+            },
+            "The task changed since revision 3 and is now at revision 5. Nothing was written.",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "command", [["archive", "--yes"], ["complete"], ["update", "--title", "T"]]
+)
+def test_a_stale_revision_is_reported_and_never_queued(
+    command: list[str], answer: dict[str, object], said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server refused it for good, so a queued copy could only nag later commands."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/replay-identity":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        return httpx.Response(409, json=answer)
+
+    client = SibylClient(base_url="http://testserver/api", auth_token="token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(task, "get_client", lambda: client)
+    verb, *options = command
+
+    result = CliRunner().invoke(
+        task.app,
+        [verb, "13364346-8475-4664-8b52-eb963af2fda7", *options, "--expected-revision", "3"],
+    )
+
+    assert result.exit_code == 1
+    assert said in " ".join(result.output.split())
+    assert pending_writes.list_pending_writes() == []
 
 
 @patch("sibyl_cli.task.get_client")

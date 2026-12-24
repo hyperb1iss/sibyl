@@ -329,6 +329,21 @@ def _requires_initialized_context(method: str, path: str) -> bool:
     return not path.startswith("/auth/")
 
 
+# Conflicts that settle nothing. The first two clear by themselves, and the
+# third says the write may have landed without its receipt. Every other 409 is
+# the server's answer to this body, and the same body draws it again.
+_TRANSIENT_CONFLICTS = frozenset({"idempotency_in_progress", "entity_locked"})
+_UNSETTLED_CONFLICTS = _TRANSIENT_CONFLICTS | {"idempotency_reconciliation_required"}
+
+
+def _refused_for_good(exc: SibylClientError) -> bool:
+    """Whether the server settled a write by turning it down and changing nothing."""
+    category = _failure_category(exc)
+    return category == "rejected" or (
+        category == "conflict" and exc.error_code not in _UNSETTLED_CONFLICTS
+    )
+
+
 def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
     status = exc.status_code
     if exc.error_code == "pending_dependency":
@@ -340,7 +355,7 @@ def _failure_category(exc: SibylClientError) -> PendingFailureCategory:
         return "authentication"
     if status == 401 or exc.error_code == "token_refresh_failed":
         return "authentication"
-    if status == 409 and exc.error_code in {"idempotency_in_progress", "entity_locked"}:
+    if status == 409 and exc.error_code in _TRANSIENT_CONFLICTS:
         return "server"
     if status == 409:
         return "conflict"
@@ -893,17 +908,12 @@ class ClientTransportMixin:
                         raise exc
                     _resolve_pending_write(pending_write_id, None)
                     return {}
-                if pending_write_created and (
-                    _failure_category(exc) == "rejected" or payload.error == "revision_conflict"
-                ):
-                    # The server refused this first attempt for good, and the
-                    # caller is here to read why. Sending the same payload
+                if pending_write_created and _refused_for_good(exc):
+                    # The caller is here to read why. Sending the same payload
                     # again draws the same refusal, so a queued copy could
-                    # only park and ask for a decision nobody needs to make.
-                    # Other conflicts stay: a 409 can also mean the write may
-                    # have landed without its receipt. A replay that meets a
-                    # refusal parks with the reason, since its caller has
-                    # moved on.
+                    # only park and ask for a decision nobody needs to make. A
+                    # replay that meets a refusal parks with the reason, since
+                    # its caller has moved on.
                     _resolve_pending_write(pending_write_id, "dropped")
                     raise exc
                 self._record_pending_failure(pending_write_id, exc)
