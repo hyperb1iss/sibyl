@@ -7,6 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from sibyl.jobs.pending import _process_add_note
+from sibyl_core.models.tasks import Task
+
 
 @pytest.fixture
 def mock_registry() -> MagicMock:
@@ -219,6 +222,9 @@ class TestProcessPendingOperations:
         mock_registry.clear_pending_operations.return_value = 1
 
         mock_entity_manager = AsyncMock()
+        mock_entity_manager.get.return_value = Task(
+            id="task_123", title="Task", project_id="project_a1b2c3d4e5f6"
+        )
         mock_relationship_manager = AsyncMock()
         mock_runtime = MagicMock(
             entity_manager=mock_entity_manager,
@@ -242,8 +248,20 @@ class TestProcessPendingOperations:
         assert result[0]["success"] is True
         assert result[0]["note_id"] == "note_xyz"
         mock_entity_manager.create_direct.assert_awaited_once()
+        note = mock_entity_manager.create_direct.await_args.args[0]
+        assert note.metadata["project_id"] == "project_a1b2c3d4e5f6"
         mock_relationship_manager.create.assert_awaited_once()
         mock_registry.clear_pending_operations.assert_awaited_once_with("task_123")
+
+    @pytest.mark.asyncio
+    async def test_a_note_is_not_stored_open_when_its_task_cannot_be_read(self) -> None:
+        entity_manager = AsyncMock()
+        entity_manager.get.side_effect = TimeoutError
+
+        with pytest.raises(TimeoutError):
+            await _process_add_note("task_123", {"content": "secret"}, entity_manager, AsyncMock())
+
+        entity_manager.create_direct.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_process_pending_operations_handles_update(

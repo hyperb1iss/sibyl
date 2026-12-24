@@ -51,6 +51,7 @@ from sibyl_core.services.crawl_sources import (
 from sibyl_core.services.link_graph_status import get_link_graph_status_data
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
+from sibyl_core.tasks.notes import write_task_note
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -1085,8 +1086,7 @@ async def _add_note(
             - author_type: "agent" (assistant-authored) or "user" (default: "user")
             - author_name: Author identifier (optional)
     """
-    from sibyl_core.models.entities import Relationship, RelationshipType
-    from sibyl_core.models.tasks import AuthorType, Note
+    from sibyl_core.models.tasks import AuthorType
 
     if not task_id:
         return ManageResponse(
@@ -1135,35 +1135,16 @@ async def _add_note(
     note_id = f"note_{uuid4()}"
     created_at = datetime.now(UTC)
 
-    # A note carries free-text body and no memory scope, so without the
-    # project its parent task is addressed by it would have neither audience
-    # channel: not scope-gated and not project-gated, readable org-wide.
-    note_metadata: dict[str, Any] = {}
-    if task_project_id := _project_id_for_policy(task):
-        note_metadata["project_id"] = task_project_id
-
-    note = Note(
-        id=note_id,
-        name=content[:50] + ("..." if len(content) > 50 else ""),
-        task_id=task_id,
+    note = await write_task_note(
+        task,
+        entity_manager=entity_manager,
+        relationship_manager=relationship_manager,
+        note_id=note_id,
         content=content,
         author_type=author_type,
         author_name=author_name,
         created_at=created_at,
-        metadata=note_metadata,
     )
-
-    # Create in graph
-    await entity_manager.create_direct(note)
-
-    # Create BELONGS_TO relationship with task
-    belongs_to = Relationship(
-        id=f"rel_{note_id}_belongs_to_{task_id}",
-        source_id=note_id,
-        target_id=task_id,
-        relationship_type=RelationshipType.BELONGS_TO,
-    )
-    await relationship_manager.create(belongs_to)
 
     log.info(
         "add_note_success",

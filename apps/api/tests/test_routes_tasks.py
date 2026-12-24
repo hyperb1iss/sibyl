@@ -27,7 +27,7 @@ from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl.services.work_item_workflow import WorkItemAction, WorkItemTransition
 from sibyl_core.auth import MemoryPolicyContext, OrganizationRole, ProjectRole
 from sibyl_core.models.entities import EntityType
-from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.models.tasks import Task, TaskStatus
 
 
 def _request(*, idempotency_key: str | None = None) -> MagicMock:
@@ -966,7 +966,7 @@ class TestNotesRoute:
         user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
         auth = SimpleNamespace()
         manager = SimpleNamespace(
-            get=AsyncMock(return_value=SimpleNamespace(id="task-123")),
+            get=AsyncMock(return_value=Task(id="task-123", title="Task", project_id="proj-1")),
             create_direct=AsyncMock(return_value="note-123"),
         )
         runtime = SimpleNamespace(

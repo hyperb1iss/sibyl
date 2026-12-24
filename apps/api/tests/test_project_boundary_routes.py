@@ -1,8 +1,9 @@
-"""A key bound to projects reaches those projects and no others, over REST.
+"""Who reaches a project's rows over REST: people, and keys bound to projects.
 
-The key belongs to the organization's owner, who can reach every project, so
-nothing but the key's binding stands between it and the other project. Real
-routers run against the embedded engine with real keys.
+Real routers run against the embedded engine, with persisted members and
+grants and real API keys. The bound key belongs to the organization's owner,
+who can reach every project, so nothing but the key's binding stands between it
+and the other project.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from sibyl_core.services.graph import SurrealGraphClient, get_surreal_graph_runt
 
 BOUND, OUTSIDE = "project_a1b2c3d4e5f6", "project_f6e5d4c3b2a1"
 OWNER = UUID("00000000-0000-0000-0000-00000000b055")
+INSIDER = UUID("00000000-0000-0000-0000-0000000015de")
+OUTSIDER = UUID("00000000-0000-0000-0000-000000000005")
 
 
 def _row(kind: EntityType, project: str | None) -> str:
@@ -92,32 +95,42 @@ async def org(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]
 
 
 async def _seed_auth(auth: SurrealAuthClient, org_id: str) -> None:
+    project_records = {BOUND: str(uuid4()), OUTSIDE: str(uuid4())}
     records: dict[str, list[dict[str, object]]] = {
-        "users": [{"uuid": str(OWNER), "email": "owner@example.test", "name": "Owner"}],
+        "users": [
+            {"uuid": str(user), "email": f"{name}@example.test", "name": name}
+            for user, name in ((OWNER, "owner"), (INSIDER, "insider"), (OUTSIDER, "outsider"))
+        ],
         "organizations": [{"uuid": org_id, "name": "Acme", "slug": "acme"}],
         "organization_members": [
-            {
-                "uuid": str(uuid4()),
-                "organization_id": org_id,
-                "user_id": str(OWNER),
-                "role": "owner",
-            }
+            {"organization_id": org_id, "user_id": str(user), "role": role}
+            for user, role in ((OWNER, "owner"), (INSIDER, "member"), (OUTSIDER, "member"))
         ],
         "projects": [
             {
-                "uuid": str(uuid4()),
+                "uuid": record_id,
                 "organization_id": org_id,
                 "name": graph_id,
                 "slug": graph_id,
                 "graph_project_id": graph_id,
                 "visibility": "private",
             }
-            for graph_id in (BOUND, OUTSIDE)
+            for graph_id, record_id in project_records.items()
+        ],
+        "project_members": [
+            {
+                "organization_id": org_id,
+                "project_id": project_records[OUTSIDE],
+                "user_id": str(INSIDER),
+                "role": "project_contributor",
+            }
         ],
     }
     for table, rows in records.items():
         for record in rows:
-            await auth.execute_query(f"CREATE {table} CONTENT $record;", record=record)
+            await auth.execute_query(
+                f"CREATE {table} CONTENT $record;", record={"uuid": str(uuid4()), **record}
+            )
 
 
 async def _seed_graph(org_id: str) -> None:
@@ -140,10 +153,12 @@ async def _seed_graph(org_id: str) -> None:
 
 
 @asynccontextmanager
-async def _client(org: SimpleNamespace, *projects: str) -> AsyncIterator[httpx.AsyncClient]:
+async def _client(
+    org: SimpleNamespace, *projects: str, user: UUID = OWNER
+) -> AsyncIterator[httpx.AsyncClient]:
     _key, secret = await create_api_key_for_user(
         organization_id=UUID(org.id),
-        user_id=OWNER,
+        user_id=user,
         name="agent",
         live=False,
         scopes=["api:read", "api:write"],
@@ -306,3 +321,28 @@ async def test_a_bound_key_reads_but_does_not_change_work_that_has_no_project(
         assert (await client.delete(note)).status_code == 403
     async with _client(org) as client:
         assert (await client.patch(note, json={"name": "renamed"})).is_success
+
+
+@pytest.mark.asyncio
+async def test_a_task_note_reaches_the_people_its_task_does(org: SimpleNamespace) -> None:
+    async with _client(org, user=INSIDER) as client:
+        written = await client.post(
+            f"/tasks/{_row(EntityType.TASK, OUTSIDE)}/notes",
+            json={"content": "wombat rollout is blocked on legal"},
+        )
+        assert written.is_success, written.text
+        note_id = written.json()["id"]
+
+    async def reach(user: UUID) -> tuple[int, bool, bool]:
+        async with _client(org, user=user) as client:
+            read = await client.get(f"/entities/{note_id}")
+            found = await client.post("/search", json={"query": "wombat rollout"})
+            packed = await client.post(
+                "/context/pack", json={"goal": "wombat rollout", "record_exposure": False}
+            )
+        assert found.is_success, found.text
+        assert packed.is_success, packed.text
+        return read.status_code, note_id in found.text, note_id in packed.text
+
+    assert await reach(INSIDER) == (200, True, True)
+    assert await reach(OUTSIDER) == (403, False, False)

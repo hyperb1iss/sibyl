@@ -61,13 +61,14 @@ from sibyl_core.auth.memory_policy import (
     private_scope_granted_for,
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
-from sibyl_core.models.tasks import AuthorType, Note, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
     new_message_id,
     normalize_body,
     normalize_channel,
 )
+from sibyl_core.tasks.notes import write_task_note
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -1618,7 +1619,6 @@ async def create_note(
     from datetime import UTC, datetime
 
     from sibyl.jobs.pending import is_pending, queue_pending_operation
-    from sibyl_core.models.entities import Relationship, RelationshipType
 
     await _verify_task_access(task_id, org, auth)
 
@@ -1708,28 +1708,17 @@ async def create_note(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
 
-    note = Note(
-        id=note_id,
-        name=request.content[:50] + ("..." if len(request.content) > 50 else ""),
-        task_id=task_id,
+    note = await write_task_note(
+        task,
+        entity_manager=runtime.entity_manager,
+        relationship_manager=runtime.relationship_manager,
+        note_id=note_id,
         content=request.content,
         author_type=request.author_type,
         author_name=request.author_name,
         created_at=created_at,
         created_by=str(user.id),
     )
-
-    # Create in graph
-    await runtime.entity_manager.create_direct(note)
-
-    # Create BELONGS_TO relationship with task
-    belongs_to = Relationship(
-        id=f"rel_{note_id}_belongs_to_{task_id}",
-        source_id=note_id,
-        target_id=task_id,
-        relationship_type=RelationshipType.BELONGS_TO,
-    )
-    await runtime.relationship_manager.create(belongs_to)
 
     log.info(
         "create_note_success",
