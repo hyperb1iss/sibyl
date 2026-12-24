@@ -17,7 +17,6 @@ def test_operations_runtime_exports_neutral_runtime_surface() -> None:
         "create_backup_record",
         "delete_backup_record",
         "get_backup",
-        "get_backup_retention",
         "get_backup_settings",
         "get_setup_status",
         "is_setup_mode",

@@ -86,7 +86,7 @@ export function UserMenu({
         {!collapsed && (
           <span className="min-w-0 leading-tight">
             <span className="block truncate font-semibold">{name}</span>
-            {currentOrg && (
+            {currentOrg && currentOrg.name !== name && (
               <span className="block truncate text-sm text-sc-fg-muted">{currentOrg.name}</span>
             )}
           </span>

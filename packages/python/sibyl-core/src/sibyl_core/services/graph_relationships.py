@@ -105,13 +105,13 @@ IF array::len($existing.filter(|$entry| $entry.stored.source_bound = true)) > 0 
 
 
 _RETIRE_OR_DELETE_RELATIONSHIPS = """
-UPDATE array::filter($edge_targets, |$t| $t != NONE)
+UPDATE $edge_targets
     SET invalid_at = time::now(), expired_at = time::now()
     WHERE group_id = $group_id
       AND (operational_derivation_required = true OR operational_source_binding != NONE)
       AND invalid_at = NONE AND expired_at = NONE
     RETURN BEFORE;
-DELETE array::filter($edge_targets, |$t| $t != NONE)
+DELETE $edge_targets
     WHERE group_id = $group_id
       AND operational_derivation_required != true AND operational_source_binding = NONE
     RETURN BEFORE;
@@ -240,30 +240,28 @@ class RelationshipManager:
         )
         if not unique_ids:
             return 0
+        # The targets resolve through index-served clumps first (in_clumps) and
+        # the DELETE addresses records directly; RETURN BEFORE still yields the
+        # deleted rows. The group guard lives on the DELETE, where it evaluates
+        # per addressed record.
+        edges, clumps = clumped(
+            "SELECT VALUE id FROM relates_to WHERE uuid IN $uuids", "uuids", unique_ids
+        )
+        mentions, _ = clumped(
+            "SELECT VALUE id FROM mentions WHERE uuid IN $uuids", "uuids", unique_ids
+        )
         rows = await _execute_graph_transaction(
             self._client,
-            # `uuid IN $list` is never index-served, so the targets resolve
-            # through per-uuid indexed lookups first and the DELETE addresses
-            # records directly; RETURN BEFORE still yields the deleted rows.
-            # The closures reference nothing but their own argument (any other
-            # binding silently evaluates to nothing on at least one engine),
-            # so the group guard lives on the DELETE, where it still evaluates
-            # per addressed record.
-            """
+            f"""
             BEGIN TRANSACTION;
-            LET $edge_targets = $uuids.map(|$u|
-                (SELECT VALUE id FROM relates_to WHERE uuid = $u LIMIT 1)[0]);
-            """
-            + _RETIRE_OR_DELETE_RELATIONSHIPS
-            + """
-            LET $mention_targets = $uuids.map(|$u|
-                (SELECT VALUE id FROM mentions WHERE uuid = $u LIMIT 1)[0]);
-            DELETE array::filter($mention_targets, |$t| $t != NONE)
-                WHERE group_id = $group_id RETURN BEFORE;
+            LET $edge_targets = {edges};
+            {_RETIRE_OR_DELETE_RELATIONSHIPS}
+            LET $mention_targets = {mentions};
+            DELETE $mention_targets WHERE group_id = $group_id RETURN BEFORE;
             COMMIT TRANSACTION;
             """,
             group_id=self._group_id,
-            uuids=unique_ids,
+            **clumps,
         )
         deleted = {str(row.get("uuid")) for row in rows if row.get("uuid") is not None}
         return len(deleted & set(unique_ids))
@@ -756,24 +754,12 @@ async def _record_ids(
     unique = list(dict.fromkeys(uuid for uuid in uuids if uuid))
     if not unique:
         return {}
-    rows = normalize_records(
-        await client.execute_query(
-            # `uuid IN $list` is never index-served (a whole-table scan per
-            # capture batch), so each uuid gets its own indexed lookup. The
-            # closure body may reference nothing but its own argument: any
-            # other binding silently evaluates to nothing on at least one
-            # engine, so the group guard is applied to the returned rows
-            # instead (uuid is unique table-wide). A missing uuid yields a
-            # NONE entry, which normalize_records drops.
-            """
-            RETURN $uuids.map(|$u|
-                (SELECT uuid, group_id, id AS record_id FROM entity
-                 WHERE uuid = $u LIMIT 1)[0]
-            );
-            """,
-            uuids=unique,
-        )
+    # uuid is unique table-wide, so the lookup names nothing but the uuid
+    # index and the group guard is applied to the returned rows.
+    endpoints, clumps = clumped(
+        "SELECT uuid, group_id, id AS record_id FROM entity WHERE uuid IN $uuids", "uuids", unique
     )
+    rows = normalize_records(await client.execute_query(f"RETURN {endpoints};", **clumps))
     resolved: dict[str, object] = {}
     for row in rows:
         uuid = row.get("uuid")

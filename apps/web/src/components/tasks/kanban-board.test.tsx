@@ -60,9 +60,11 @@ describe('KanbanBoard', () => {
 
     const todo = column('Todo');
     expect(within(todo).getByText('55')).toBeInTheDocument();
-    expect(within(todo).getAllByText(/^Task t/)).toHaveLength(40);
+    expect(within(todo).getAllByText(/^Task t/)).toHaveLength(12);
 
-    fireEvent.click(within(todo).getByRole('button', { name: 'show 15 more' }));
+    fireEvent.click(within(todo).getByRole('button', { name: 'show 40 more' }));
+    expect(within(todo).getAllByText(/^Task t/)).toHaveLength(52);
+    fireEvent.click(within(todo).getByRole('button', { name: 'show 3 more' }));
     expect(within(todo).getAllByText(/^Task t/)).toHaveLength(55);
     expect(within(todo).queryByRole('button', { name: /more/ })).not.toBeInTheDocument();
   });

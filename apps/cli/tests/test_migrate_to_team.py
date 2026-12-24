@@ -9,6 +9,7 @@ right org.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -19,6 +20,8 @@ from typer.testing import CliRunner
 from sibyl_cli import migrate
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.main import app
+from sibyl_cli.migrate_graph import SourceEntity
+from sibyl_core.services.memory_expiry import capture_expiry_stamp
 
 SOURCE_ORG = "5f0e0b8a-1c2d-4e3f-9a8b-7c6d5e4f3a2b"
 PROJECT = "project_v2"
@@ -195,17 +198,8 @@ def test_the_ledger_is_keyed_by_the_target_org(
 def test_receipts_for_another_org_do_not_suppress_this_org(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ledger_dir.mkdir(parents=True)
-    other = {
-        "source_org": SOURCE_ORG,
-        "target_context": "team",
-        "target_org_id": PERSONAL["id"],
-        "target_project_id": PROJECT,
-    }
-    (ledger_dir / f"{SOURCE_ORG}--team--{PERSONAL['id']}--{PROJECT}.json").write_text(
-        json.dumps({"route": other, "receipts": {row["uuid"]: "x" for row in ROWS}}),
-        encoding="utf-8",
-    )
+    _target(monkeypatch, PERSONAL)
+    assert _run("--allow-personal-org").exit_code == 0
     client = _target(monkeypatch, TEAM)
 
     result = _run()
@@ -214,110 +208,117 @@ def test_receipts_for_another_org_do_not_suppress_this_org(
     assert client.remember_raw_memory.await_count == len(ROWS)
 
 
-def test_a_legacy_ledger_is_adopted_when_its_receipts_are_in_this_org(
+def test_names_with_square_brackets_print_as_written(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    legacy = _legacy_ledger(ledger_dir, {row["uuid"]: f"t-{row['uuid']}" for row in ROWS[:2]})
-    client = _target(monkeypatch, TEAM)
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert "Adopted 2 of 2 receipts" in result.stdout
-    assert "Migrated 1 raw memories (2 already in ledger)" in result.stdout
-    assert client.remember_raw_memory.await_count == 1
-    # Kept for a later run into whichever org its other receipts belong to.
-    assert legacy.exists()
-
-
-def test_every_legacy_receipt_is_checked_and_only_confirmed_ones_adopted(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A context that switched orgs between runs leaves one ledger holding both
-    # orgs' receipts; a sample of the first few would vouch for all of them.
-    receipts = {
-        "src-0": "in-this-org-0",
-        "src-1": "in-this-org-1",
-        "src-extra": "in-this-org-2",
-        "src-2": "in-another-org",
-    }
-    _legacy_ledger(ledger_dir, receipts)
-    client = _target(monkeypatch, TEAM)
-
-    async def _blame(target_id: str) -> dict[str, Any]:
-        if target_id == "in-another-org":
-            raise SibylClientError("API error: not found", status_code=404)
-        return {
-            "source": {
-                "id": target_id,
-                "principal_id": "alice",
-                "organization_id": TEAM["id"],
-                "scope_key": PROJECT,
-            }
-        }
-
-    client.memory_blame = AsyncMock(side_effect=_blame)
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert client.memory_blame.await_count == len(receipts)
-    assert "Adopted 3 of 4 receipts" in result.stdout
-    assert "1 are not in this org and will be replayed" in result.stdout
-    assert client.remember_raw_memory.await_count == 1
-    ledger = next(path for path in ledger_dir.glob("*.json") if len(path.stem) == 64)
-    data = json.loads(ledger.read_text(encoding="utf-8"))
-    assert data["receipts"]["src-2"] == "target-0"
-    assert "in-another-org" not in data["receipts"].values()
-
-
-def test_receipts_from_another_org_are_replayed_not_adopted(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    legacy = _legacy_ledger(ledger_dir, {row["uuid"]: f"t-{row['uuid']}" for row in ROWS})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        side_effect=SibylClientError("API error: not found", status_code=404)
-    )
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert "Adopted 0 of 3 receipts" in result.stdout
-    assert client.remember_raw_memory.await_count == len(ROWS)
-    assert legacy.exists()
-
-
-def test_an_unverifiable_receipt_stops_the_run(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "t-0"})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        side_effect=SibylClientError("API error: forbidden", status_code=403)
+    client = _target(monkeypatch, {**TEAM, "name": "Acme [/preview]"})
+    client.get_entity = AsyncMock(return_value={"id": PROJECT, "name": "[bold]V2"})
+    client.remember_raw_memory = AsyncMock(
+        side_effect=SibylClientError("Refused: see [/docs]", status_code=422)
     )
 
     result = _run()
 
     assert result.exit_code == 1
-    assert "could not check receipt t-0" in result.output
-    client.remember_raw_memory.assert_not_awaited()
+    assert "Target org: Acme [/preview] (acme)" in result.output
+    assert "Target project: [bold]V2" in result.output
+    assert "Refused: see [/docs]" in result.output
 
 
-def test_a_dry_run_reports_adoption_without_touching_the_ledgers(
+def test_a_reason_with_square_brackets_does_not_break_the_exit(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    legacy = _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "t-0"})
-    before = sorted(p.name for p in ledger_dir.iterdir())
-    _target(monkeypatch, TEAM)
+    client = _target(monkeypatch, TEAM)
+    client.get = AsyncMock(side_effect=RuntimeError("cannot read [/preview]"))
 
-    result = _run("--dry-run")
+    result = _run()
+
+    assert result.exit_code == 1
+    assert "✗ cannot read [/preview]" in result.output
+
+
+def test_a_ledger_that_names_no_writer_is_not_read(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_dir.mkdir(parents=True)
+    route = {"source_org": SOURCE_ORG, "target_context": "team", "target_project_id": PROJECT}
+    unread = ledger_dir / f"{SOURCE_ORG}--team--{PROJECT}.json"
+    unread.write_text(
+        json.dumps({"route": route, "receipts": {row["uuid"]: "x" for row in ROWS}}),
+        encoding="utf-8",
+    )
+    before = unread.read_bytes()
+    client = _target(monkeypatch, TEAM)
+
+    result = _run()
 
     assert result.exit_code == 0, result.stdout
-    assert "Would adopt 1 of 1 receipts" in result.stdout
-    assert "Would migrate 2 raw memories (1 already in ledger)" in result.stdout
-    assert sorted(p.name for p in ledger_dir.iterdir()) == before
-    assert legacy.exists()
+    assert client.remember_raw_memory.await_count == len(ROWS)
+    client.memory_blame.assert_not_awaited()
+    assert unread.read_bytes() == before
+
+
+ALICE = "11111111-1111-4111-8111-111111111111"
+BOB = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture
+def shared_source(ledger_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A source server two people used, each with a private record in the project."""
+
+    def private(uuid: str, owner: str) -> SourceEntity:
+        return SourceEntity(
+            uuid=uuid,
+            entity_type="decision",
+            name=uuid,
+            memory_scope="private",
+            attributes={"principal_id": owner},
+        )
+
+    monkeypatch.setattr(
+        migrate,
+        "_read_source_graph",
+        lambda **_: ([private("mine", ALICE), private("bobs", BOB)], []),
+    )
+    monkeypatch.setattr(
+        migrate, "_source_users", lambda **_: {ALICE: "alice@example.com", BOB: "bob@example.com"}
+    )
+    return ledger_dir
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",), ("--share-private",)])
+def test_a_source_with_several_authors_moves_nothing_until_told_who_you_are(
+    shared_source: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...]
+) -> None:
+    client = _target(monkeypatch, TEAM)
+
+    result = _run(*extra)
+
+    assert result.exit_code == 1
+    assert "Pass --source-user" in result.output
+    assert "alice@example.com, bob@example.com" in result.output
+    client.remember_raw_memory.assert_not_awaited()
+    client._request.assert_not_called()
+
+
+def test_sharing_private_records_shares_only_your_own(
+    shared_source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _target(monkeypatch, TEAM)
+    client._request = AsyncMock(return_value={"id": "target-mine", "revision": 1})
+
+    result = _run("--share-private", "--source-user", "alice@example.com")
+
+    assert result.exit_code == 0, result.output
+    sent = [
+        call.kwargs["json"]
+        for call in client._request.await_args_list
+        if call.args[:2] == ("POST", "/entities")
+    ]
+    assert [(body["name"], body["metadata"]["memory_scope"]) for body in sent] == [
+        ("mine", "project")
+    ]
+    assert "1 private row(s) stay here" in " ".join(result.output.split())
 
 
 async def test_bound_routes_separate_actor_server_and_source() -> None:
@@ -366,25 +367,6 @@ async def test_bound_routes_separate_actor_server_and_source() -> None:
         )
 
 
-def test_legacy_receipts_owned_by_another_member_do_not_suppress_writes(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "foreign"})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        return_value={
-            "source": {
-                "principal_id": "bob",
-                "organization_id": TEAM["id"],
-                "scope_key": PROJECT,
-            }
-        }
-    )
-    result = _run()
-    assert result.exit_code == 0, result.stdout
-    assert client.remember_raw_memory.await_count == len(ROWS)
-
-
 def test_raw_retry_reuses_operation_key_after_lost_acknowledgment(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -400,6 +382,45 @@ def test_raw_retry_reuses_operation_key_after_lost_acknowledgment(
     calls = client.remember_raw_memory.await_args_list
     assert calls[0].kwargs["_idempotency_key"] == calls[3].kwargs["_idempotency_key"]
     assert len({call.kwargs["_idempotency_key"] for call in calls}) == 3
+
+
+def test_a_time_boxed_memory_keeps_its_end_and_an_ended_one_stays_behind(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    ends = capture_expiry_stamp(now + timedelta(hours=2))
+    rows = [
+        {**ROWS[0], "metadata": {"expires_at": ends}},
+        {**ROWS[1], "metadata": {"expires_at": capture_expiry_stamp(now - timedelta(hours=2))}},
+        # The server refuses an end less than a minute away.
+        {**ROWS[2], "metadata": {"expires_at": capture_expiry_stamp(now + timedelta(seconds=5))}},
+        {**ROWS[2], "uuid": "src-lasting"},
+    ]
+    monkeypatch.setattr(migrate, "_fetch_source_page", lambda *, start, **_: rows[start:])
+    client = _target(monkeypatch, TEAM)
+
+    result = _run()
+
+    assert result.exit_code == 0, result.output
+    sent = {
+        call.kwargs["title"]: call.kwargs.get("expires_at")
+        for call in client.remember_raw_memory.await_args_list
+    }
+    assert sent == {"Memory 0": ends, "Memory 2": None}
+    assert "Migrated 2 raw memories" in result.output
+    assert "Left 2 raw memories" in result.output
+
+
+async def test_raw_client_sends_an_expiry_as_its_own_field() -> None:
+    from sibyl_cli.client_memory import ClientMemoryMixin
+
+    class Client(ClientMemoryMixin):
+        _request = AsyncMock(return_value={"id": "raw"})
+
+    await Client().remember_raw_memory(
+        title="title", raw_content="body", expires_at="2099-01-01T00:00:00Z"
+    )
+    assert Client._request.await_args.kwargs["json"]["expires_at"] == "2099-01-01T00:00:00Z"
 
 
 async def test_raw_client_forwards_migration_key_without_replacing_it() -> None:

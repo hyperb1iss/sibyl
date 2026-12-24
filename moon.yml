@@ -308,6 +308,14 @@ tasks:
       - tools/release/sync_versions.py
       - tools/release/version.py
 
+  # Finds every lockfile, so one in a new folder is covered from its first day.
+  lock-check:
+    script: >-
+      git ls-files '*uv.lock' | xargs -n1 dirname | xargs -I{}
+      sh -c 'uv lock --check --directory "{}" || { echo "Out of date: {}/uv.lock. Run: uv lock --directory {}"; exit 1; }'
+    options:
+      cache: false
+
   sync-versions-check:
     command: uv run python tools/release/sync_versions.py --check
     options:
@@ -754,13 +762,16 @@ tasks:
     command:
       uv run pytest tools/tests/test_runtime_surface.py
       tools/tests/test_longmemeval_v2_reader_replay.py tools/tests/test_usage_rerank_harness.py
-      tools/tests/test_installer_qualification.py tools/tests/test_surreal_server_pins.py -v
+      tools/tests/test_installer_qualification.py tools/tests/test_surreal_server_pins.py
+      tools/tests/test_ansible_role.py -v
     inputs:
       - tools/**/*.py
       - benchmarks/git_provenance.py
       - benchmarks/longmemeval_v2_official.py
       - benchmarks/longmemeval_v2_reader_replay.py
       - apps/api/src/sibyl/api/app.py
+      - apps/api/src/sibyl/main.py
+      - apps/web/Dockerfile
       - docs/**/*.md
       - benchmarks/longmemeval_v2_reader_replay_replication.py
       - README.md
@@ -790,12 +801,7 @@ tasks:
       - .github/**/*.sh
       - .github/**/*.yml
       - .github/**/*.yaml
-      - infra/**/*.example
-      - infra/**/*.md
-      - infra/**/*.mdx
-      - infra/**/*.sh
-      - infra/**/*.yml
-      - infra/**/*.yaml
+      - infra/**/*
       - packages/**/*.example
       - packages/**/*.md
       - packages/**/*.mdx
@@ -867,7 +873,8 @@ tasks:
       tools/tests/test_release_nightly_evidence.py tools/tests/test_release_ci_evidence.py
       tools/tests/test_release_land.py tools/tests/test_workflow_cache_contract.py
       tools/tests/test_install_script.py tools/tests/test_sync_versions_collection.py
-      tools/tests/test_sync_versions_tables.py tools/tests/test_ci_image_mirror.py -v
+      tools/tests/test_sync_versions_tables.py tools/tests/test_ci_image_mirror.py
+      tools/tests/test_node_audit.py -v
     inputs:
       - tools/tests/conftest.py
       - tools/tests/test_ci_changes.py
@@ -880,6 +887,7 @@ tasks:
       - tools/tests/test_sync_versions_collection.py
       - tools/tests/test_sync_versions_tables.py
       - tools/tests/test_ci_image_mirror.py
+      - tools/tests/test_node_audit.py
       - .github/actions/start-surrealdb/*
       - .github/actions/start-valkey/*
       - infra/ansible/**/*
@@ -899,8 +907,7 @@ tasks:
       - VERSION
       - apps/api/pyproject.toml
       - apps/cli/pyproject.toml
-      - .github/workflows/release.yml
-      - .github/workflows/publish.yml
+      - packages/python/sibyl-core/pyproject.toml
       # The release cites Nightly Regression runs and mirrors CI's E2E job,
       # and these tests read both workflows.
       - .github/workflows/nightly-regression.yml
@@ -1014,6 +1021,10 @@ tasks:
     inputs:
       - benchmarks/compare_eval_reports.py
       - pyproject.toml
+    options:
+      # The reports to compare arrive as arguments, so no input marks them as
+      # changed and a cached run would print the previous comparison.
+      cache: false
 
   longmemeval-v2-rig:
     command: uv run python tools/bench/longmemeval_v2_rig.py

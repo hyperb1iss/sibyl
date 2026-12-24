@@ -207,9 +207,11 @@ def _secure_write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         fd, tmp_path = tempfile.mkstemp(dir=path.parent, prefix=".pending_", suffix=".tmp")
         os.fchmod(fd, 0o600)
-        os.write(fd, content.encode("utf-8"))
-        os.close(fd)
-        fd = None
+        # A bare os.write may stop short on a full disk without raising, and
+        # the rename below would then install the truncated copy.
+        with os.fdopen(fd, "wb") as file:
+            fd = None
+            file.write(content.encode("utf-8"))
         os.rename(tmp_path, path)
         tmp_path = None
     finally:

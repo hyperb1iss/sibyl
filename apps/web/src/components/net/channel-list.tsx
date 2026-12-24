@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { type ReactNode, useId, useState } from 'react';
+import { ChatLines } from '@/components/ui/icons';
 import type { NetChannel, NetThread, NetWatcher } from '@/lib/api/net';
 import { channelParts, everythingHref, listenerLabel, netHref, visibleText } from './net-format';
 import { RelativeTime, SafeText } from './net-primitives';
@@ -28,8 +29,8 @@ function Place({
   current: boolean;
   /** What it opens is on screen only where it fits next to this list. */
   beside?: boolean;
-  /** `#` or `@`, set in its own column so the names line up. */
-  sign?: string;
+  /** `#`, `@` or an icon, set in its own column so the names line up. */
+  sign?: ReactNode;
   name: ReactNode;
   /** Messages, or what is new. */
   count?: ReactNode;
@@ -43,12 +44,7 @@ function Place({
         current ? (beside ? SELECTED_BESIDE : SELECTED) : RESTING
       }`}
     >
-      <span
-        aria-hidden={sign ? undefined : true}
-        className={`w-5 shrink-0 text-xl ${current ? '' : 'text-sc-fg-muted'}`}
-      >
-        {sign}
-      </span>
+      <span className={`w-5 shrink-0 text-xl ${current ? '' : 'text-sc-fg-muted'}`}>{sign}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-lg leading-tight font-semibold font-wide break-words">
           {name}
@@ -234,6 +230,7 @@ export function ChannelList({
             href={everythingHref()}
             current={selectedChannel === null}
             beside={!picked}
+            sign={<ChatLines width={20} height={20} strokeWidth={1.9} aria-hidden="true" />}
             name="every conversation"
             count={total.toLocaleString('en-US')}
           />

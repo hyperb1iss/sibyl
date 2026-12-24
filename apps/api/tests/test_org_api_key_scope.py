@@ -123,7 +123,7 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
     ("PATCH", "/backups/settings"): ({"enabled": True}, (backups, "save_backup_settings")),
     ("POST", "/backups"): ({}, (backups, "create_backup_record")),
     ("GET", "/backups"): (None, (backups, "list_backup_records")),
-    ("POST", "/backups/cleanup"): ({}, (backups, "resolve_backup_retention")),
+    ("POST", "/backups/cleanup"): ({}, (job_queue, "enqueue_backup_cleanup")),
     ("GET", "/backups/{backup_id}"): (None, (backups, "get_backup_record")),
     ("GET", "/backups/{backup_id}/download"): (None, (backups, "get_backup_record")),
     ("DELETE", "/backups/{backup_id}"): (None, (backups, "get_backup_record")),

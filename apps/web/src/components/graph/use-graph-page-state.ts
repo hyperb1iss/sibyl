@@ -172,6 +172,7 @@ export function useGraphPageState() {
   const data = query.isPlaceholderData ? undefined : query.data;
   const isLoading = query.isLoading || Boolean(query.isPlaceholderData);
   const graphError = query.error;
+  const retry = query.refetch;
   const detailData = data;
   const hierarchySource = useMemo(() => {
     const overview = detailData?.overview;
@@ -425,6 +426,7 @@ export function useGraphPageState() {
     data,
     isLoading,
     graphError,
+    retry,
     graphData,
     graphRenderKey,
     zoomLevel,

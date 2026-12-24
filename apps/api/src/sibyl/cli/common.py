@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from functools import wraps
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from rich.console import Console
@@ -117,6 +117,13 @@ def hint(message: str) -> None:
 def print_db_hint() -> None:
     """Say which setting names the database this command could not use."""
     hint("Is SurrealDB running at the address in SIBYL_SURREAL_URL?")
+
+
+def exit_on_db_error(message: str, cause: Exception) -> NoReturn:
+    """Report a database command that failed, and exit with code 1."""
+    error(message)
+    print_db_hint()
+    raise typer.Exit(code=1) from cause
 
 
 def create_table(title: str | None = None, *columns: str) -> Table:

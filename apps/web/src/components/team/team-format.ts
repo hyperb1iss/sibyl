@@ -22,50 +22,48 @@ export function inWords(parts: string[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-function sentence(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
-}
-
 const NAMED = [
-  ['decisions', 'decision'],
-  ['procedures', 'how-to'],
-  ['notes', 'note'],
-  ['captures', 'capture'],
+  ['decisions', 'decision', 'decision'],
+  ['procedures', 'procedure', 'how-to'],
+  ['notes', 'note', 'note'],
+  ['captures', 'raw_memory', 'capture'],
 ] as const;
 
-/** Kinds named before the rest become "and 35 more". */
+/** Kinds named before the rest become "35 more". */
 const NAMED_SHOWN = 2;
 
-function savedTotal(counts: TeamActivityCounts): number {
-  return teamActivityTotal(counts) - counts.tasks_completed - counts.tasks_created;
+export interface DidPart {
+  /** The kind of memory, what happened to a task, or `other` for the rest. */
+  kind: string;
+  count: number;
+  word: string;
 }
 
-function taskWords(counts: TeamActivityCounts): string | null {
+const plural = (count: number, noun: string) => (count === 1 ? noun : `${noun}s`);
+
+/** What a person got done, a part for each thing worth a number. Empty when there is none. */
+export function didParts(counts: TeamActivityCounts): DidPart[] {
   const { tasks_completed: finished, tasks_created: opened } = counts;
-  if (finished > 0 && opened > 0) {
-    return `finished ${counted(finished, 'task')} and opened ${countWord(opened)}`;
+  const parts: DidPart[] = [];
+  if (finished > 0) {
+    parts.push({ kind: 'done', count: finished, word: `${plural(finished, 'task')} done` });
   }
-  if (finished > 0) return `finished ${counted(finished, 'task')}`;
-  if (opened > 0) return `opened ${counted(opened, 'task')}`;
-  return null;
-}
-
-/** A person's counts as a person would say them. Empty when there is nothing to say. */
-export function didWords(counts: TeamActivityCounts): string {
-  const sentences: string[] = [];
-  const saved = savedTotal(counts);
-  if (saved > 0) {
-    const named = NAMED.filter(([key]) => counts[key] > 0)
-      .sort(([a], [b]) => counts[b] - counts[a])
-      .slice(0, NAMED_SHOWN);
-    const rest = saved - named.reduce((sum, [key]) => sum + counts[key], 0);
-    const parts: string[] = named.map(([key, noun]) => counted(counts[key], noun));
-    if (rest > 0) parts.push(named.length > 0 ? `${countWord(rest)} more` : counted(rest, 'thing'));
-    sentences.push(sentence(`saved ${inWords(parts)}`));
+  if (opened > 0) {
+    parts.push({ kind: 'task', count: opened, word: `${plural(opened, 'task')} opened` });
   }
-  const tasks = taskWords(counts);
-  if (tasks) sentences.push(sentence(tasks));
-  return sentences.join(' ');
+  const named = NAMED.filter(([key]) => counts[key] > 0)
+    .sort(([a], [b]) => counts[b] - counts[a])
+    .slice(0, NAMED_SHOWN);
+  for (const [key, kind, noun] of named) {
+    parts.push({ kind, count: counts[key], word: plural(counts[key], noun) });
+  }
+  const saved = teamActivityTotal(counts) - finished - opened;
+  const rest = saved - named.reduce((sum, [key]) => sum + counts[key], 0);
+  if (rest > 0) {
+    // New projects and epics are in here too, so it is not "35 more memories".
+    parts.push({ kind: 'other', count: rest, word: named.length > 0 ? 'more' : 'saved' });
+  }
+  return parts;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,11 +192,11 @@ export function roomHeadline({ around, agentCount }: Room): string {
   return agentCount ? `${people}, ${counted(agentCount, 'agent')} at work.` : `${people} at work.`;
 }
 
-/** What the headline leaves out: who is listening, and what it all added up to. */
-export function roomSummary(room: Room, people: TeamActivityPerson[], windowPhrase: string) {
+/** What everyone in the window added up to. */
+export function teamDid(people: TeamActivityPerson[]): DidPart[] {
   const total = (key: keyof TeamActivityCounts) =>
     people.reduce((sum, person) => sum + (person.counts[key] ?? 0), 0);
-  const counts: TeamActivityCounts = {
+  return didParts({
     captures: total('captures'),
     decisions: total('decisions'),
     notes: total('notes'),
@@ -206,26 +204,7 @@ export function roomSummary(room: Room, people: TeamActivityPerson[], windowPhra
     other: total('other'),
     tasks_created: total('tasks_created'),
     tasks_completed: total('tasks_completed'),
-  };
-  const saved = savedTotal(counts);
-  const did = [saved > 0 ? `saved ${counted(saved, 'thing')}` : null, taskWords(counts)].filter(
-    (part): part is string => part !== null
-  );
-
-  const sentences: string[] = [];
-  if (room.listeningCount > 0) {
-    sentences.push(
-      sentence(
-        `${counted(room.listeningCount, 'agent')} ${room.listeningCount === 1 ? 'is' : 'are'} listening right now`
-      )
-    );
-  }
-  sentences.push(
-    did.length > 0
-      ? sentence(`in ${windowPhrase} the team ${inWords(did)}`)
-      : sentence(`nothing saved or finished in ${windowPhrase}`)
-  );
-  return sentences.join(' ');
+  });
 }
 
 // ---------------------------------------------------------------------------

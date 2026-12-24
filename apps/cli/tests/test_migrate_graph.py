@@ -19,11 +19,14 @@ from sibyl_cli.migrate_graph import (
     _shape,
     build_plan,
     execute_plan,
+    private_owners,
     validate_organization_id,
     validate_project_scope,
 )
 
 PROJECT = "project_0a1b2c3d4e5f"
+ALICE = "11111111-1111-4111-8111-111111111111"
+BOB = "22222222-2222-4222-8222-222222222222"
 
 
 def _entity(
@@ -36,8 +39,11 @@ def _entity(
     status: str | None = None,
     content: str | None = None,
     summary: str | None = None,
+    owner: str = ALICE,
     **attributes: Any,
 ) -> SourceEntity:
+    if scope == "private":
+        attributes.setdefault("principal_id", owner)
     return SourceEntity(
         uuid=uuid,
         entity_type=entity_type,
@@ -84,12 +90,169 @@ def test_private_rows_stay_private_unless_shared() -> None:
         _entity("task_1", "task", scope=None),
     ]
 
-    kept = build_plan(rows, [], project=PROJECT)
-    shared = build_plan(rows, [], project=PROJECT, share_private=True)
+    kept = build_plan(rows, [], project=PROJECT, source_user=ALICE)
+    shared = build_plan(rows, [], project=PROJECT, source_user=ALICE, share_private=True)
 
     assert _node(kept, "decision_1").scope == "private"
     assert _node(shared, "decision_1").scope == "project"
     assert _node(kept, "task_1").scope is None
+
+
+@pytest.mark.parametrize("share_private", [False, True])
+def test_other_peoples_private_rows_never_leave_the_source(share_private: bool) -> None:
+    rows = [
+        _entity("mine", "decision", scope="private"),
+        _entity("mine_by_scope_key", "decision", scope="private", principal_id="", scope_key=ALICE),
+        _entity("bobs", "decision", scope="private", owner=BOB),
+        _entity("bobs_secret", "decision", scope="private", owner=BOB, contains_sensitive=True),
+        _entity("nobodys", "decision", scope="private", principal_id=None),
+        _entity("bobs_shared", "decision", scope="project", principal_id=BOB),
+        # Rows the pass never carries are not counted as left behind.
+        _entity("bobs_topic", "topic", scope="private", owner=BOB),
+    ]
+    links = [SourceEdge("SUPERSEDES", "mine", "bobs")]
+
+    plan = build_plan(
+        rows, links, project=PROJECT, source_user=ALICE, share_private=share_private
+    ).limited(10)
+
+    mine = "project" if share_private else "private"
+    assert {node.source.uuid: node.scope for node in plan.entities} == {
+        "mine": mine,
+        "mine_by_scope_key": mine,
+        "bobs_shared": "project",
+    }
+    assert _node(plan, "mine").declares == []
+    assert plan.others_private == 3
+    assert private_owners(rows, project=PROJECT) == {ALICE, BOB}
+
+
+def test_a_row_with_an_end_date_stays_behind() -> None:
+    plan = build_plan(
+        [_entity("notice", "note", expires_at="2026-12-24T00:00:00.000000Z")], [], project=PROJECT
+    )
+
+    assert plan.entities == []
+    assert plan.expiring == 1
+
+
+def test_a_rerun_names_the_withheld_rows_an_earlier_run_already_moved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sibyl_cli import migrate
+
+    warnings: list[str] = []
+    monkeypatch.setattr(migrate, "warn", warnings.append)
+    monkeypatch.setattr(migrate, "info", lambda _: None)
+    plan = build_plan(
+        [
+            _entity("bobs", "decision", scope="private", owner=BOB),
+            _entity("bobs_new", "decision", scope="private", owner=BOB),
+            _entity("bobs_unsure", "decision", scope="private", owner=BOB),
+            _entity("teams", "decision", scope="team"),
+            _entity("mine", "decision"),
+        ],
+        [],
+        project=PROJECT,
+        source_user=ALICE,
+    )
+
+    migrate._report_graph_plan(
+        plan,
+        ids={"bobs": "team_1", "teams": "team_2", "mine": "team_3"},
+        unconfirmed={"bobs", "bobs_unsure"},
+        share_private=False,
+    )
+
+    assert [line for line in warnings if "--undo" in line] == [
+        "  2 of the rows that stay here are already on the team server from an earlier run; "
+        "hide them there, or run --undo: team_1, team_2",
+        "  1 of the rows that stay here were sent by an earlier run that got no answer, so they "
+        "may be there too; --undo looks for them: bobs_unsure",
+    ]
+
+
+def test_private_rows_stay_behind_when_no_source_user_is_known() -> None:
+    plan = build_plan(
+        [_entity("d1", "decision", scope="private")], [], project=PROJECT, share_private=True
+    )
+
+    assert plan.entities == []
+    assert plan.others_private == 1
+
+
+@pytest.mark.parametrize(
+    ("owners", "users", "wanted", "target_email", "expected"),
+    [
+        # The only person on the source, with or without an account row.
+        ({ALICE}, {ALICE: "alice@example.com"}, None, "", ALICE),
+        ({ALICE}, {}, None, "", ALICE),
+        # Several people: the email signed in on the target decides.
+        (
+            {ALICE, BOB},
+            {ALICE: "Alice@example.com", BOB: "b@e.com"},
+            None,
+            "alice@example.com",
+            ALICE,
+        ),
+        # Only Bob has private rows, and Alice is the one migrating.
+        ({BOB}, {ALICE: "alice@example.com", BOB: "b@e.com"}, None, "alice@example.com", ALICE),
+        # A named user wins over the email, by email or id.
+        ({ALICE, BOB}, {ALICE: "a@e.com", BOB: "b@e.com"}, "B@e.com", "a@e.com", BOB),
+        ({ALICE, BOB}, {ALICE: "a@e.com", BOB: "b@e.com"}, BOB.upper(), "", BOB),
+        # An owner whose account is gone can still be named.
+        ({ALICE, BOB}, {ALICE: "a@e.com"}, BOB, "", BOB),
+    ],
+)
+def test_the_source_user_is_the_only_person_or_a_proven_one(
+    owners: set[str], users: dict[str, str], wanted: str | None, target_email: str, expected: str
+) -> None:
+    from sibyl_cli import migrate
+
+    assert (
+        migrate._resolve_source_user(owners, users, wanted=wanted, target_email=target_email)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("owners", "users", "wanted", "said"),
+    [
+        (
+            {ALICE, BOB},
+            {ALICE: "a@e.com", BOB: "b@e.com"},
+            None,
+            "a@e.com, b@e.com. Pass --source-user",
+        ),
+        # One owner is not proof: the person migrating may be the other user.
+        ({BOB}, {ALICE: "a@e.com", BOB: "b@e.com"}, None, "Pass --source-user"),
+        ({ALICE, BOB}, {}, None, f"{ALICE}, {BOB}. Pass --source-user"),
+        ({ALICE}, {ALICE: "a@e.com"}, "carol@e.com", "no user 'carol@e.com' on the source server"),
+    ],
+)
+def test_an_unproven_source_user_stops_the_migration(
+    owners: set[str], users: dict[str, str], wanted: str | None, said: str
+) -> None:
+    from sibyl_cli import migrate
+
+    with pytest.raises(RuntimeError) as refused:
+        migrate._resolve_source_user(
+            owners, users, wanted=wanted, target_email="nobody@example.com"
+        )
+
+    assert said in str(refused.value)
+
+
+def test_a_source_row_carries_its_author_and_the_scope_the_server_reads() -> None:
+    from sibyl_cli import migrate
+
+    row = {"uuid": "d", "entity_type": "decision", "name": "d", "memory_scope": "project"}
+
+    assert migrate._source_entity({**row, "created_by": BOB, "attributes": {}}).owner == BOB
+    stamped = migrate._source_entity(
+        {**row, "created_by": BOB, "attributes": {"memory_scope": "private", "principal_id": ALICE}}
+    )
+    assert (stamped.owner, stamped.memory_scope) == (ALICE, "private")
 
 
 def test_repeated_titles_get_distinct_names_the_target_can_store() -> None:
@@ -249,6 +412,7 @@ def test_rows_out_of_recall_stay_behind_and_flagged_rows_stay_private() -> None:
         ],
         [],
         project=PROJECT,
+        source_user=ALICE,
         share_private=True,
     )
 
@@ -278,10 +442,10 @@ def test_rows_scoped_to_an_audience_the_target_lacks_stay_behind() -> None:
         ],
         [SourceEdge("RELATED_TO", "project_note", "team_note")],
         project=PROJECT,
+        source_user=ALICE,
     )
 
     assert {node.source.uuid: node.scope for node in plan.entities} == {
-        "team_secret": "private",
         "project_note": "project",
         "unscoped_task": None,
         "own_note": "private",
@@ -291,7 +455,8 @@ def test_rows_scoped_to_an_audience_the_target_lacks_stay_behind() -> None:
         "organization": 1,
         "public": 1,
         "shared": 1,
-        "team": 1,
+        # A credential flag does not turn a team's row into the migrator's own.
+        "team": 2,
     }
     assert _node(plan, "project_note").declares == []
     assert plan.limited(1).left_behind == plan.left_behind
@@ -399,7 +564,6 @@ async def test_graph_command_loads_progress_before_applying_limit(
     from sibyl_cli import migrate
 
     rows = [_entity(f"t{n}", "task", status="done") for n in range(3)]
-    monkeypatch.setattr(migrate, "_read_source_graph", lambda **_: (rows, []))
     monkeypatch.setattr(migrate, "_LEDGER_DIR", tmp_path)
     target = _Target()
     route = {
@@ -418,9 +582,9 @@ async def test_graph_command_loads_progress_before_applying_limit(
             dry_run=False,
             share_private=False,
             limit=1,
-            surreal_url="memory://",
-            username=None,
-            password=None,
+            entities=rows,
+            edges=[],
+            source_user=None,
         )
         assert failures == []
     ids, statuses, _ = migrate._load_graph_ledger(migrate._graph_ledger_path(route), route)
@@ -583,6 +747,7 @@ def _plan() -> GraphPlan:
             SourceEdge("RELATED_TO", "decision_1", "task_1"),
         ],
         project=PROJECT,
+        source_user=ALICE,
     )
 
 
@@ -2590,7 +2755,12 @@ async def test_a_row_made_private_after_it_landed_is_reported_not_hidden() -> No
     target.lose_ack = True
     shared = build_plan([_entity("decision_1", "decision", scope="project")], [], project=PROJECT)
     await _execute(target, ledger, shared)
-    private = build_plan([_entity("decision_1", "decision", scope="private")], [], project=PROJECT)
+    private = build_plan(
+        [_entity("decision_1", "decision", scope="private")],
+        [],
+        project=PROJECT,
+        source_user=ALICE,
+    )
 
     result = await _execute(target, ledger, private)
 
@@ -2607,7 +2777,12 @@ async def test_a_row_made_private_before_its_create_landed_lands_private() -> No
     shared = build_plan([_entity("decision_1", "decision", scope="project")], [], project=PROJECT)
     await _execute(target, ledger, shared)
     target.fail.clear()
-    private = build_plan([_entity("decision_1", "decision", scope="private")], [], project=PROJECT)
+    private = build_plan(
+        [_entity("decision_1", "decision", scope="private")],
+        [],
+        project=PROJECT,
+        source_user=ALICE,
+    )
 
     result = await _execute(target, ledger, private)
 

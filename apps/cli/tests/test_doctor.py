@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from sibyl_cli import config_store, pending_writes
+from sibyl_cli import config_store, pending_writes, state
 from sibyl_cli import doctor as doctor_module
 from sibyl_cli.doctor import DoctorCheck, DoctorContext
 from sibyl_cli.main import app
@@ -42,6 +42,54 @@ def test_doctor_fails_when_active_context_is_missing(
 
     assert context is None
     assert any(check.name == "context" and check.status == "fail" for check in checks)
+
+
+def _two_contexts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An active context, and a directory pinned to another one."""
+    _use_home(tmp_path, monkeypatch)
+    config_store.create_context(
+        name="local", server_url="http://localhost:3334", set_active=True, insecure=False
+    )
+    config_store.create_context(
+        name="work", server_url="https://work.example", set_active=False, insecure=False
+    )
+    pinned = tmp_path / "pinned"
+    pinned.mkdir()
+    config_store.set_path_context(str(pinned), "work")
+    return pinned
+
+
+@pytest.mark.parametrize(
+    ("in_pinned_directory", "override", "name", "source"),
+    [
+        (False, None, "local", "active context"),
+        (True, None, "work", "directory pin"),
+        (True, "local", "local", "--context"),
+    ],
+)
+def test_doctor_and_context_list_report_the_context_commands_use(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    in_pinned_directory: bool,
+    override: str | None,
+    name: str,
+    source: str,
+) -> None:
+    pinned = _two_contexts(tmp_path, monkeypatch)
+    monkeypatch.chdir(pinned if in_pinned_directory else tmp_path)
+    monkeypatch.setattr(state, "_context_override", override)
+
+    checks, context = doctor_module._load_config_context()
+    selected = ["-C", override] if override else []
+    listed = CliRunner().invoke(app, [*selected, "config", "context", "list", "--json"])
+    shown = CliRunner().invoke(app, [*selected, "config", "context", "list"])
+
+    assert context is not None
+    assert context.name == name
+    assert f"Using context '{name}' ({source})." in [check.message for check in checks]
+    assert [row["name"] for row in json.loads(listed.stdout) if row["effective"]] == [name]
+    assert [row["name"] for row in json.loads(listed.stdout) if row["active"]] == ["local"]
+    assert f"* = the context commands here use ({source})" in shown.stdout
 
 
 def test_doctor_reports_non_utf8_config_without_rewriting_it(
@@ -242,6 +290,21 @@ def test_hook_registration_refuses_to_rewrite_misshapen_settings(
     assert setup_module.configure_claude_hooks() is False
     assert settings_file.read_text(encoding="utf-8") == content
     assert list(tmp_path.glob("settings.json.*.bak")) == []
+
+
+def test_hook_registration_leaves_settings_that_are_not_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sibyl_cli import setup as setup_module
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_bytes(b'{"model": "caf\xe9"}')
+    monkeypatch.setattr(setup_module, "CLAUDE_SETTINGS_FILE", settings_file)
+    monkeypatch.setattr(doctor_module, "CLAUDE_SETTINGS_PATH", settings_file)
+
+    assert setup_module.configure_claude_hooks() is False
+    assert settings_file.read_bytes() == b'{"model": "caf\xe9"}'
+    assert doctor_module._check_session_hook().status == "fail"
 
 
 def test_check_session_hook_warns_when_missing(

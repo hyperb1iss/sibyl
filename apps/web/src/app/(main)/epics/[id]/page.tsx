@@ -8,8 +8,9 @@ import { countsFromTasks, EPIC_LOOK, progressWords } from '@/components/epics/ep
 import { EntityBreadcrumb } from '@/components/layout/breadcrumb';
 import { StatusTiles } from '@/components/tasks/status-bar';
 import { TaskGroups } from '@/components/tasks/task-rows';
-import { HEAD_ACTION, WorkHead } from '@/components/tasks/work-head';
+import { HEAD_ACTION, HeadIcon, WorkHead } from '@/components/tasks/work-head';
 import { ErrorState } from '@/components/ui/empty-state';
+import { FolderKanban, Network, STATUS_ICONS } from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
 import { failureReason } from '@/lib/api/failure-reason';
 import { withProjectsContext } from '@/lib/constants/navigation';
@@ -37,7 +38,7 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
     epic.metadata?.status as string | undefined,
     tasks
   );
-  const { label, fill } = EPIC_LOOK[status];
+  const { label, fill, status: look } = EPIC_LOOK[status];
   const { lead, body } = memoryText(epic);
   const priority = epic.metadata?.priority;
   const projectId = epic.metadata?.project_id as string | undefined;
@@ -55,6 +56,7 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
       <div className="flex flex-col gap-1">
         <WorkHead
           fill={fill}
+          icon={STATUS_ICONS[look]}
           eyebrow={
             <>
               {label} epic
@@ -85,10 +87,12 @@ export default function EpicDetailPage({ params }: { params: Promise<{ id: strin
           <div className="mt-2 flex flex-wrap gap-1">
             {project && (
               <Link href={withProjectsContext('/tasks', project.id)} className={HEAD_ACTION}>
+                <HeadIcon icon={FolderKanban} />
                 open the board
               </Link>
             )}
             <Link href={`/graph?selected=${epic.id}`} className={HEAD_ACTION}>
+              <HeadIcon icon={Network} />
               see it in the graph
             </Link>
           </div>

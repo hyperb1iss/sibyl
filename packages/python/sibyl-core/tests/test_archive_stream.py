@@ -26,15 +26,22 @@ from sibyl_core.migrate.archive_stream import (
     spool_path,
     write_json,
 )
+from sibyl_core.migrate.graph_companions import (
+    episode_payload,
+    mention_payload,
+    relationship_payload,
+)
 from sibyl_core.migrate.legacy_graph_archive import episode_from_payload, save_native_episode
 from sibyl_core.migrate.source_integrity import (
     ArchiveDatetime,
     IntegrityRowValidator,
     SectionDigest,
     build_integrity_archive,
+    validate_integrity_archive,
 )
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import content_client
+from sibyl_core.services.graph_records import entity_from_surreal_row
 from sibyl_core.services.source_archive_store import (
     export_source_integrity,
     read_source_archive_snapshot,
@@ -265,12 +272,60 @@ async def _raw_capture(client, org: str, read_mode: str, tmp_path) -> SourceCapt
     return capture
 
 
-async def _old_graph_json(org: str, content: dict | None) -> tuple[str, list]:
-    """graph.json exactly as the in-memory backup assembled it."""
-    result = await create_backup(organization_id=org)
-    assert result.success, result.message
-    graph = json.loads(json.dumps(asdict(result.backup_data), indent=2, default=str))
-    sealed, _, report = seal_archive_lineage(graph, content)
+async def _one_statement_graph(client, org: str) -> dict:
+    """The graph document assembled in memory from one whole-graph statement.
+
+    This is the reference for the paged capture, so it shares none of its
+    reading, spooling or ordering.
+    """
+    snapshot = await read_source_archive_snapshot(
+        client.execute_query,
+        kind=SourceKind.GRAPH_ENTITY,
+        organizations=[org],
+        include_graph_auxiliary=True,
+    )
+    integrity = build_integrity_archive(
+        kind=SourceKind.GRAPH_ENTITY,
+        organizations=[org],
+        source_rows=snapshot["source_rows"],
+        source_states=snapshot["source_states"],
+        derivations=snapshot["derivations"],
+    )
+    sealed, _, report = seal_archive_lineage(
+        {"version": "3.0", "source_integrity": integrity}, None
+    )
+    rows, _, _ = validate_integrity_archive(
+        sealed["source_integrity"], kind=SourceKind.GRAPH_ENTITY, organizations=[org]
+    )
+    auxiliary = snapshot["graph_auxiliary"]
+    uuids = {
+        row["archive_record_key"]: row["uuid"]
+        for row in [*snapshot["source_rows"], *auxiliary["episode"]]
+    }
+    document = {
+        "version": "3.0",
+        "created_at": datetime.now(UTC).isoformat(),
+        "organization_id": org,
+        "entity_count": len(rows),
+        "relationship_count": len(auxiliary["relates_to"]),
+        "entities": [entity_from_surreal_row(row).model_dump(mode="json") for row in rows],
+        "relationships": [relationship_payload(row) for row in auxiliary["relates_to"]],
+        "episode_count": len(auxiliary["episode"]),
+        "mention_count": len(auxiliary["mentions"]),
+        "episodes": [episode_payload(row, organization_id=org) for row in auxiliary["episode"]],
+        "mentions": [
+            mention_payload(row, uuids.__getitem__, organization_id=org)
+            for row in auxiliary["mentions"]
+        ],
+        "source_integrity": sealed["source_integrity"],
+        "lineage_validation": report,
+    }
+    return json.loads(json.dumps(document, default=str))
+
+
+async def _old_graph_json(client, org: str, content: dict | None) -> tuple[str, list]:
+    """graph.json sealed beside the content from the reference document."""
+    sealed, _, report = seal_archive_lineage(await _one_statement_graph(client, org), content)
     return json.dumps(sealed, indent=2, default=str), report
 
 
@@ -312,7 +367,7 @@ async def test_graph_capture_writes_the_in_memory_graph_json(
             }
             raw = await _raw_capture(client, org, read_mode, tmp_path)
 
-    old, old_report = await _old_graph_json(org, old_content)
+    old, old_report = await _old_graph_json(runtime.client, org, old_content)
     try:
         new, new_report = await _new_graph_json(org, raw, tmp_path)
     finally:
@@ -329,6 +384,52 @@ async def test_graph_capture_writes_the_in_memory_graph_json(
         assert len(document["entities"]) > 2 * archive_stream.ARCHIVE_PAGE_SIZE
     assert document["mentions"][0]["created_at"] == STAMP
     assert len(document["episodes"]) == 2
+
+
+async def test_create_backup_returns_the_one_statement_document(
+    runtime, content_store, read_mode, monkeypatch, tmp_path
+) -> None:
+    del content_store
+    org = runtime.client.group_id
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    await _seed_graph(runtime)
+    expected = await _one_statement_graph(runtime.client, org)
+    statements: list[str] = []
+    execute_query = type(runtime.client).execute_query
+
+    async def recorded(self, query: str, **params):
+        statements.append(query)
+        return await execute_query(self, query, **params)
+
+    monkeypatch.setattr(type(runtime.client), "execute_query", recorded)
+    result = await create_backup(organization_id=org)
+
+    assert result.success, result.message
+    document = json.loads(json.dumps(asdict(result.backup_data)))
+    document["created_at"] = expected["created_at"]
+    assert document == expected
+    assert {row["status"] for row in document["lineage_validation"]} == {"unresolved"}
+    for kind in ("entity", "relationship", "episode", "mention"):
+        assert getattr(result, f"{kind}_count") == expected[f"{kind}_count"] > 0
+    # Reading the whole graph in one statement costs a server the square of its size.
+    whole_graph = [statement for statement in statements if "$snapshot" in statement]
+    assert bool(whole_graph) is (read_mode == "one_statement")
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_create_backup_reports_a_capture_that_fails(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        "sibyl_core.tools.admin.capture_graph_backup",
+        AsyncMock(side_effect=RuntimeError("connection closed")),
+    )
+
+    result = await create_backup(organization_id="org")
+
+    assert (result.success, result.backup_data) == (False, None)
+    assert "connection closed" in result.message
+    assert list(tmp_path.iterdir()) == []
 
 
 async def test_graph_capture_spool_leaves_no_file_behind(

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ExternalLink } from '@/components/ui/icons';
+import { ExternalLink, type IconComponent } from '@/components/ui/icons';
+import { HexIcon } from '@/components/ui/kind-hex';
 
 /** Text with the words that matched marked in it, as the server sends them. */
 export function Highlighted({ value }: { value: string }) {
@@ -16,8 +17,9 @@ export function Highlighted({ value }: { value: string }) {
 }
 
 interface ResultRowProps {
-  /** What sort of thing it is, on its own color. */
+  /** What sort of thing it is, as an icon on its own color. */
   label: string;
+  icon: IconComponent;
   fill: string;
   title: string;
   href: string;
@@ -29,25 +31,36 @@ interface ResultRowProps {
 }
 
 /** One thing a search found. The whole row opens it. */
-export function ResultRow({ label, fill, title, href, aside, url, children }: ResultRowProps) {
+export function ResultRow({
+  label,
+  icon,
+  fill,
+  title,
+  href,
+  aside,
+  url,
+  children,
+}: ResultRowProps) {
   return (
-    <article className="relative flex flex-col bg-sc-bg-elevated transition-colors duration-100 hover:bg-sc-bg-surface sm:flex-row">
-      <span
-        className={`shrink-0 px-4.5 py-1.5 text-lg font-bold font-wide [overflow-wrap:anywhere] sm:w-32 sm:py-4 ${fill}`}
-      >
-        {label}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-wrap gap-x-8 gap-y-1.5 px-5.5 py-4">
+    <article className="relative flex gap-4.5 bg-sc-bg-elevated px-4.5 py-3 transition-colors duration-100 hover:bg-sc-bg-surface">
+      <HexIcon icon={icon} fill={fill} label={label} />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-1">
         <div className="min-w-0 flex-[3_1_20rem]">
-          <h2 className="text-xl leading-snug font-semibold font-wide [overflow-wrap:anywhere]">
-            <Link href={href} className="after:absolute after:inset-0">
+          <h2
+            title={title}
+            className="text-lg leading-snug font-semibold font-wide [overflow-wrap:anywhere]"
+          >
+            <Link
+              href={href}
+              className="line-clamp-2 outline-offset-0 after:absolute after:inset-0"
+            >
               {title}
             </Link>
           </h2>
           {children}
         </div>
         {(aside || url) && (
-          <div className="min-w-0 flex-[1_1_10rem] text-sc-fg-muted">
+          <div className="min-w-0 text-sc-fg-muted">
             {aside}
             {url && (
               <a
@@ -74,9 +87,9 @@ function siteOf(url: string): string {
 
 export function ResultRowSkeleton() {
   return (
-    <div className="flex animate-pulse flex-col bg-sc-bg-elevated sm:h-24 sm:flex-row">
-      <div className="h-10 shrink-0 bg-sc-bg-surface sm:h-auto sm:w-32" />
-      <div className="flex-1 space-y-3 px-5.5 py-5">
+    <div className="flex h-22 animate-pulse gap-4.5 bg-sc-bg-elevated px-4.5 py-3.5">
+      <div className="hex w-10 shrink-0 self-start bg-sc-bg-surface" />
+      <div className="flex-1 space-y-3 pt-2">
         <div className="h-5 w-3/5 bg-sc-bg-highlight" />
         <div className="h-4 w-4/5 bg-sc-bg-highlight" />
       </div>

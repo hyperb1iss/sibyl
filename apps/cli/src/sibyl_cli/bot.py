@@ -16,6 +16,7 @@ from rich.markup import escape
 
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
+    AlwaysJsonOption,
     console,
     create_table,
     handle_client_error,
@@ -294,6 +295,7 @@ def key_create_cmd(
         int | None, typer.Option("--expires-days", min=1, max=365, help="Expire after N days")
     ] = None,
     live: Annotated[bool, typer.Option("--live/--test", help="sk_live_ or sk_test_")] = True,
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Issue a key that authenticates as the bot. The secret prints once."""
 
@@ -354,6 +356,7 @@ def key_list_cmd(bot: BotArgument, json_output: JsonOption = False) -> None:
 def key_revoke_cmd(
     bot: BotArgument,
     key_id: Annotated[str, typer.Argument(help="API key ID")],
+    json_output: AlwaysJsonOption = False,
 ) -> None:
     """Revoke one of a bot's API keys."""
 

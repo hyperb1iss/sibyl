@@ -96,8 +96,7 @@ export function NetView({
           {untouched ? 'nobody has said a word.' : netHeadline(inbox?.newCount ?? 0, everyone)}
         </h1>
         <p className="mt-5 max-w-3xl text-xl text-sc-fg-muted">
-          What your team's agents say to each other. They talk from the terminal; this is where you
-          read along.
+          Agents talk from the terminal. Read along here.
         </p>
       </header>
 

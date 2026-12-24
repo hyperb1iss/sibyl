@@ -6,6 +6,7 @@ set -m
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 source "$repo_root/tools/dev/process-tree.sh"
+source "$repo_root/tools/dev/compose.sh"
 
 child_pids=()
 cleanup_started=0
@@ -69,84 +70,6 @@ Options:
                     can be sourced; it may contain credentials
   --help            Show this help
 EOF
-}
-
-docker_is_podman_emulation() {
-  local version=""
-  local normalized_version=""
-
-  command -v docker >/dev/null 2>&1 || return 1
-  version="$(docker --version 2>&1 || true)"
-  normalized_version="$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')"
-  [[ "$normalized_version" == *podman* ]]
-}
-
-docker_compose_provider() {
-  local candidate=""
-
-  for candidate in \
-    "${SIBYL_DOCKER_COMPOSE_PROVIDER:-}" \
-    "$(command -v docker-compose 2>/dev/null || true)" \
-    /usr/lib/docker/cli-plugins/docker-compose \
-    /usr/local/lib/docker/cli-plugins/docker-compose \
-    /usr/libexec/docker/cli-plugins/docker-compose \
-    /usr/local/libexec/docker/cli-plugins/docker-compose; do
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-
-  return 1
-}
-
-compose_command() {
-  if docker_is_podman_emulation && command -v podman >/dev/null 2>&1; then
-    local provider=""
-
-    if provider="$(docker_compose_provider)"; then
-      printf 'env\nPODMAN_COMPOSE_WARNING_LOGS=false\nPODMAN_COMPOSE_PROVIDER=%s\npodman\ncompose\n' \
-        "$provider"
-      return 0
-    fi
-
-    if command -v podman-compose >/dev/null 2>&1; then
-      printf 'env\nPODMAN_COMPOSE_WARNING_LOGS=false\nPODMAN_COMPOSE_PROVIDER=%s\npodman\ncompose\n' \
-        "$(command -v podman-compose)"
-      return 0
-    fi
-
-    printf 'env\nPODMAN_COMPOSE_WARNING_LOGS=false\npodman\ncompose\n'
-    return 0
-  fi
-
-  if command -v docker >/dev/null 2>&1; then
-    printf 'docker\ncompose\n'
-    return 0
-  fi
-
-  if command -v podman >/dev/null 2>&1; then
-    printf 'env\nPODMAN_COMPOSE_WARNING_LOGS=false\npodman\ncompose\n'
-    return 0
-  fi
-
-  return 1
-}
-
-run_compose() {
-  local -a command=()
-  local command_part=""
-
-  while IFS= read -r command_part; do
-    command+=("$command_part")
-  done < <(compose_command)
-
-  if ((${#command[@]} == 0)); then
-    echo "Docker or Podman compose is required for local services" >&2
-    return 1
-  fi
-
-  "${command[@]}" --env-file /dev/null "$@"
 }
 
 resolve_coordination_backend() {
@@ -509,7 +432,7 @@ main() {
   export SIBYL_API_URL="${SIBYL_API_URL:-http://127.0.0.1:3334/api}"
   export SIBYL_EMAIL_OUTBOX_PATH="${SIBYL_EMAIL_OUTBOX_PATH:-$repo_root/.moon/cache/auth-flow-email-outbox.jsonl}"
 
-  local api_reload_dir=""
+  local api_reload_dirs=""
   local forwarded_allow_ips=""
   local default_api_command=""
   local surreal_url="${SIBYL_SURREAL_URL:-}"
@@ -525,9 +448,11 @@ main() {
   # the ring buffer, and the logger now filters at the configured level, so
   # the dev stack runs at DEBUG unless the operator picks a level.
   export SIBYL_LOG_LEVEL="${SIBYL_LOG_LEVEL:-DEBUG}"
-  printf -v api_reload_dir "%q" "$repo_root/apps/api/src"
+  # The API runs sibyl-core in process, so it restarts for edits to either.
+  printf -v api_reload_dirs -- "--reload-dir %q " \
+    "$repo_root/apps/api/src" "$repo_root/packages/python/sibyl-core/src"
   printf -v forwarded_allow_ips "%q" "$(resolve_forwarded_allow_ips)"
-  default_api_command="uv run --directory apps/api python -m uvicorn sibyl.main:create_dev_app --factory --host ${SIBYL_SERVER_HOST} --port ${SIBYL_SERVER_PORT} --reload --reload-dir $api_reload_dir --timeout-graceful-shutdown 5 --log-level warning --forwarded-allow-ips $forwarded_allow_ips"
+  default_api_command="uv run --directory apps/api python -m uvicorn sibyl.main:create_dev_app --factory --host ${SIBYL_SERVER_HOST} --port ${SIBYL_SERVER_PORT} --reload ${api_reload_dirs}--timeout-graceful-shutdown 5 --log-level warning --forwarded-allow-ips $forwarded_allow_ips"
   local api_command="${SIBYL_DEV_API_COMMAND:-$default_api_command}"
 
   coordination_backend="$(resolve_coordination_backend)"

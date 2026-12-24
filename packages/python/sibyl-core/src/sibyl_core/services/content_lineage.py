@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.services import content_client
 from sibyl_core.services import content_models as models
 from sibyl_core.services.content_models import ContentLineageBackfillResult, SurrealRecord
@@ -19,23 +20,15 @@ _DERIVED_FROM_LINEAGE_CANDIDATE_QUERY = """
 """
 
 _DERIVED_FROM_LINEAGE_RELATE_QUERY = """
+RETURN {
+__ENDPOINTS__
 FOR $edge_record IN $edges {
-    LET $raw = (
-        SELECT id, source_id FROM raw_captures
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.raw_memory_id
-        LIMIT 1
-    )[0];
-    LET $import_id = (
-        SELECT VALUE id FROM source_imports
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.source_import_id
-        LIMIT 1
-    )[0];
+    LET $raw = $raw_captures[$edge_record.raw_memory_id];
+    LET $import_id = $source_imports[$edge_record.source_import_id].id;
     IF $raw != NONE AND $import_id != NONE {
         LET $raw_id = $raw.id;
         LET $edge = type::record($edge_record.edge_ref);
-        LET $existing_edge = (SELECT VALUE id FROM derived_from WHERE id = $edge LIMIT 1)[0];
+        LET $existing_edge = (SELECT VALUE id FROM $edge)[0];
         IF $existing_edge = NONE {
             RELATE $raw_id->$edge->$import_id CONTENT {
                 uuid: $edge_record.uuid,
@@ -55,6 +48,7 @@ FOR $edge_record IN $edges {
         };
     };
 };
+};
 """
 
 _CHUNK_OF_LINEAGE_CANDIDATE_QUERY = """
@@ -68,22 +62,14 @@ _CHUNK_OF_LINEAGE_CANDIDATE_QUERY = """
 """
 
 _CHUNK_OF_LINEAGE_RELATE_QUERY = """
+RETURN {
+__ENDPOINTS__
 FOR $edge_record IN $edges {
-    LET $chunk_id = (
-        SELECT VALUE id FROM document_chunks
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.chunk_id
-        LIMIT 1
-    )[0];
-    LET $document_id = (
-        SELECT VALUE id FROM crawled_documents
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.document_id
-        LIMIT 1
-    )[0];
+    LET $chunk_id = $document_chunks[$edge_record.chunk_id].id;
+    LET $document_id = $crawled_documents[$edge_record.document_id].id;
     IF $chunk_id != NONE AND $document_id != NONE {
         LET $edge = type::record($edge_record.edge_ref);
-        LET $existing_edge = (SELECT VALUE id FROM chunk_of WHERE id = $edge LIMIT 1)[0];
+        LET $existing_edge = (SELECT VALUE id FROM $edge)[0];
         IF $existing_edge = NONE {
             RELATE $chunk_id->$edge->$document_id CONTENT {
                 uuid: $edge_record.uuid,
@@ -103,6 +89,7 @@ FOR $edge_record IN $edges {
         };
     };
 };
+};
 """
 
 _SUPERSEDES_LINEAGE_CANDIDATE_QUERY = """
@@ -120,23 +107,15 @@ _SUPERSEDES_LINEAGE_CANDIDATE_QUERY = """
 """
 
 _SUPERSEDES_LINEAGE_RELATE_QUERY = """
+RETURN {
+__ENDPOINTS__
 FOR $edge_record IN $edges {
-    LET $raw = (
-        SELECT id, source_id FROM raw_captures
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.raw_memory_id
-        LIMIT 1
-    )[0];
-    LET $superseded_id = (
-        SELECT VALUE id FROM raw_captures
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.superseded_raw_memory_id
-        LIMIT 1
-    )[0];
+    LET $raw = $raw_captures[$edge_record.raw_memory_id];
+    LET $superseded_id = $raw_captures[$edge_record.superseded_raw_memory_id].id;
     IF $raw != NONE AND $superseded_id != NONE {
         LET $raw_id = $raw.id;
         LET $edge = type::record($edge_record.edge_ref);
-        LET $existing_edge = (SELECT VALUE id FROM supersedes WHERE id = $edge LIMIT 1)[0];
+        LET $existing_edge = (SELECT VALUE id FROM $edge)[0];
         IF $existing_edge = NONE {
             RELATE $raw_id->$edge->$superseded_id CONTENT {
                 uuid: $edge_record.uuid,
@@ -156,6 +135,7 @@ FOR $edge_record IN $edges {
         };
     };
 };
+};
 """
 
 _EXTRACTED_INTO_LINEAGE_CANDIDATE_QUERY = """
@@ -169,13 +149,10 @@ _EXTRACTED_INTO_LINEAGE_CANDIDATE_QUERY = """
 """
 
 _EXTRACTED_INTO_LINEAGE_RELATE_QUERY = """
+RETURN {
+__ENDPOINTS__
 FOR $edge_record IN $edges {
-    LET $chunk_id = (
-        SELECT VALUE id FROM document_chunks
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.chunk_id
-        LIMIT 1
-    )[0];
+    LET $chunk_id = $document_chunks[$edge_record.chunk_id].id;
     IF $chunk_id != NONE {
         LET $entity_id = type::record($edge_record.entity_ref);
         UPSERT $entity_id SET
@@ -183,7 +160,7 @@ FOR $edge_record IN $edges {
             organization_id = $edge_record.organization_id,
             updated_at = time::now();
         LET $edge = type::record($edge_record.edge_ref);
-        LET $existing_edge = (SELECT VALUE id FROM extracted_into WHERE id = $edge LIMIT 1)[0];
+        LET $existing_edge = (SELECT VALUE id FROM $edge)[0];
         IF $existing_edge = NONE {
             RELATE $entity_id->$edge->$chunk_id CONTENT {
                 uuid: $edge_record.uuid,
@@ -205,16 +182,14 @@ FOR $edge_record IN $edges {
         };
     };
 };
+};
 """
 
 _EXTRACTED_INTO_ENTITY_ANCHOR_QUERY = """
+RETURN {
+__ENDPOINTS__
 FOR $edge_record IN $edges {
-    LET $chunk_id = (
-        SELECT VALUE id FROM document_chunks
-        WHERE organization_id = $edge_record.organization_id
-            AND uuid = $edge_record.chunk_id
-        LIMIT 1
-    )[0];
+    LET $chunk_id = $document_chunks[$edge_record.chunk_id].id;
     IF $chunk_id != NONE {
         LET $entity_id = type::record($edge_record.entity_ref);
         UPSERT $entity_id SET
@@ -222,6 +197,7 @@ FOR $edge_record IN $edges {
             organization_id = $edge_record.organization_id,
             updated_at = time::now();
     };
+};
 };
 """
 
@@ -309,14 +285,36 @@ async def _write_lineage_edges(
     query: str,
     *,
     edges: Sequence[SurrealRecord],
+    endpoints: Mapping[str, Sequence[str]],
     organization_id: str,
 ) -> None:
+    """Write edges in batches, each one statement that reads its endpoints up front.
+
+    `endpoints` maps a table to the edge fields that name its rows. The query
+    finds those rows in an object named after the table, keyed by uuid: a
+    lookup per edge would name a `FOR` variable, which SurrealDB 4.0 answers
+    by scanning the table.
+    """
     for batch in _lineage_edge_batches(edges):
+        reads: list[str] = []
+        lookups: dict[str, list] = {}
+        for table, fields in endpoints.items():
+            rows, clumps = clumped(
+                f"SELECT id, uuid, source_id FROM {table}"
+                f" WHERE organization_id = $organization_id AND uuid IN ${table}_ids",
+                f"{table}_ids",
+                [models.coerce_str(edge.get(field)) for edge in batch for field in fields],
+            )
+            reads.append(
+                f"LET ${table} = object::from_entries({rows}.map(|$row| [$row.uuid, $row]));"
+            )
+            lookups |= clumps
         await content_client.select_many_raw(
             client,
-            query,
+            query.replace("__ENDPOINTS__", "\n".join(reads)),
             organization_id=organization_id,
             edges=batch,
+            **lookups,
         )
 
 
@@ -400,6 +398,10 @@ async def _materialize_derived_from_lineage(
                 client,
                 _DERIVED_FROM_LINEAGE_RELATE_QUERY,
                 edges=batch,
+                endpoints={
+                    "raw_captures": ("raw_memory_id",),
+                    "source_imports": ("source_import_id",),
+                },
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -464,6 +466,10 @@ async def _materialize_chunk_of_lineage(
                 client,
                 _CHUNK_OF_LINEAGE_RELATE_QUERY,
                 edges=batch,
+                endpoints={
+                    "document_chunks": ("chunk_id",),
+                    "crawled_documents": ("document_id",),
+                },
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -544,6 +550,7 @@ async def _materialize_supersedes_lineage(
                 client,
                 _SUPERSEDES_LINEAGE_RELATE_QUERY,
                 edges=batch,
+                endpoints={"raw_captures": ("raw_memory_id", "superseded_raw_memory_id")},
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -598,6 +605,7 @@ async def _materialize_extracted_into_lineage(
                 client,
                 _EXTRACTED_INTO_ENTITY_ANCHOR_QUERY,
                 edges=edges,
+                endpoints={"document_chunks": ("chunk_id",)},
                 organization_id=organization_id,
             )
         pending = await _pending_lineage_edges(client, "extracted_into", edges)
@@ -607,6 +615,7 @@ async def _materialize_extracted_into_lineage(
                 client,
                 _EXTRACTED_INTO_LINEAGE_RELATE_QUERY,
                 edges=batch,
+                endpoints={"document_chunks": ("chunk_id",)},
                 organization_id=organization_id,
             )
             remaining -= len(batch)

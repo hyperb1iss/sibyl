@@ -347,6 +347,32 @@ def test_unlink_removes_the_field_that_actually_governs_the_directory(home: Path
     assert "removes the link on" in _flat(unpinned.stdout)
 
 
+@pytest.mark.parametrize(
+    ("command", "field"),
+    [(("project", "unlink"), "project"), (("config", "context", "unlink"), "context")],
+)
+def test_unlink_below_a_worktree_pin_leaves_the_repository_link(
+    home: Path, command: tuple[str, ...], field: str
+) -> None:
+    main_repo, worktree = _repo_with_worktree(home)
+    below = worktree / "src"
+    below.mkdir()
+    config_store.create_context("team", "https://sibyl.team.example")
+    config_store.create_context("mine", "https://sibyl.mine.example")
+    config_store.set_path_mapping(str(main_repo / "src"), "project_v2", context="team")
+    config_store.set_path_mapping(str(worktree), "project_mine", context="mine")
+    before = dict(_paths())
+
+    with patch("os.getcwd", return_value=str(below)):
+        result = CliRunner().invoke(app, list(command))
+
+    assert result.exit_code == 0, result.stdout
+    assert _paths() == before
+    said = _flat(result.stdout)
+    assert f"sets the {field} here" in said
+    assert f"sibyl {' '.join(command)} --path" in said
+
+
 def test_apply_without_prune_is_refused(home: Path) -> None:
     result = CliRunner().invoke(app, ["project", "links", "--apply"])
 

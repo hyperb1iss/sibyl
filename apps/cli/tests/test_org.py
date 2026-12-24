@@ -215,7 +215,7 @@ def test_an_environment_targeted_switch_leaves_the_local_context_alone(
     assert result.exit_code == 0, result.stdout
     ctx = config_store.get_context("local")
     assert ctx is not None and ctx.org_slug == "local-org"
-    assert "SIBYL_AUTH_TOKEN authenticates this server" in result.stdout
+    assert "SIBYL_AUTH_TOKEN authenticates this server" in " ".join(result.stderr.split())
     for org in ("team-b", "local-org"):
         assert not auth_store.read_server_credentials(
             "https://remote.example/api",

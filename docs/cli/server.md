@@ -120,7 +120,7 @@ sibyl docker upgrade --surreal-major
 
 An ordinary upgrade never crosses a SurrealDB major version. This one converts the data in place,
 one way. It asks first, and keeps a copy of the old data in the `sibyl_surreal_3x_backup` volume, so
-about three times the size of the database must be free.
+about four times the size of the database must be free.
 
 It refuses, with nothing changed, when:
 

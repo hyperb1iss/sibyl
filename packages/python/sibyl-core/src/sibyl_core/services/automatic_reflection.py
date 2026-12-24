@@ -202,7 +202,7 @@ async def _persist_corrected(
         {
             "org": parent.organization_id,
             "principal": parent.principal_id,
-            "parent": parent.id,
+            "validated_parent": parent.id,
             "source_ids": current.source_ids,
             "expected": current.snapshot_sha256,
         },
@@ -309,9 +309,9 @@ class _ReflectionAdapter:
 
             rows = await _query(
                 "SELECT * FROM memory_derivations WHERE organization_id=$org "
-                "AND target_id=$parent AND validation_binding_json!=NONE;",
+                "AND target_id=$candidate_id AND validation_binding_json!=NONE;",
                 org=self.organization_id,
-                parent=candidate.memory.id,
+                candidate_id=candidate.memory.id,
             )
             if len(rows) != 1:
                 raise SourceUnavailableError()

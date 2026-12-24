@@ -10,6 +10,7 @@ This script:
 import json
 import re
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -142,13 +143,14 @@ def main():
     existing_hooks_count = 0
     try:
         if SETTINGS_FILE.exists():
-            settings = json.loads(SETTINGS_FILE.read_text())
+            settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
             existing_hooks = settings.get("hooks", {})
             existing_hooks_count = sum(len(v) for v in existing_hooks.values())
         else:
             settings = {}
-    except json.JSONDecodeError:
-        settings = {}
+    except ValueError:
+        # Starting over from an empty dict would drop every other setting.
+        sys.exit(f"{SETTINGS_FILE} is not valid JSON. Fix it, then run this again.")
 
     # Backup if there are existing hooks
     if existing_hooks_count > 0:

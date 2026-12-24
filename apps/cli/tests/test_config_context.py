@@ -3,8 +3,10 @@
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
+from sibyl_cli import context_quick
 from sibyl_cli.client import SibylClientError
 from sibyl_cli.config_store import Context
 from sibyl_cli.main import app
@@ -135,6 +137,27 @@ def test_context_quick_without_context_reports_missing_auth(
         "http://localhost:3334/api",
         credential_scope=None,
     )
+
+
+@pytest.mark.parametrize(
+    ("refresh_token", "shown", "state"),
+    [("refresh", "✓ renews on next use", "refresh_needed"), ("", "✗ expired", "expired")],
+)
+def test_context_quick_tells_a_login_that_renews_from_one_that_ended(
+    monkeypatch: pytest.MonkeyPatch, refresh_token: str, shown: str, state: str
+) -> None:
+    credentials = {
+        "access_token": "token",
+        "refresh_token": refresh_token,
+        "access_token_expires_at": 1,
+    }
+    monkeypatch.setattr(context_quick, "read_server_credentials", lambda *_a, **_k: credentials)
+
+    text = CliRunner().invoke(app, ["config", "context", "--quick"]).stdout
+    payload = json.loads(CliRunner().invoke(app, ["config", "context", "--quick", "--json"]).stdout)
+
+    assert f"Auth:     {shown}" in text
+    assert payload["auth"] == state
 
 
 @patch("sibyl_cli.context.get_client")

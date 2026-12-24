@@ -25,7 +25,7 @@ def test_configure_logging_respects_force_color(
     configure_logging(service_name="api", level="INFO")
     get_logger().info("color_probe", ok=True)
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "\x1b[" in output
     assert "color_probe" in output
 
@@ -37,7 +37,7 @@ def test_force_color_overrides_no_color(monkeypatch, capsys) -> None:
     configure_logging(service_name="api", level="INFO")
     get_logger().info("color_probe", ok=True)
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "\x1b[" in output
     assert "color_probe" in output
 
@@ -49,9 +49,20 @@ def test_no_color_disables_auto_color_without_force(monkeypatch, capsys) -> None
     configure_logging(service_name="api", level="INFO")
     get_logger().info("color_probe", ok=True)
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "\x1b[" not in output
     assert "color_probe" in output
+
+
+def test_stdout_is_left_to_the_command(capsys) -> None:
+    # `sibyld ... --json` prints its answer on stdout; one log line there and
+    # the answer no longer parses.
+    configure_logging(service_name="api", level="INFO", colors=False)
+    get_logger().warning("log_probe")
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "log_probe" in captured.err
 
 
 def test_events_below_the_configured_level_are_not_rendered(capsys) -> None:
@@ -63,7 +74,7 @@ def test_events_below_the_configured_level_are_not_rendered(capsys) -> None:
     log.debug("surreal_query_complete", elapsed_ms=0.3)
     log.info("request_complete", path="/api/tasks")
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "surreal_query_complete" not in output
     assert "request_complete" in output
 
@@ -73,7 +84,7 @@ def test_debug_level_renders_debug_events(capsys) -> None:
 
     structlog.get_logger().debug("surreal_query_complete", elapsed_ms=0.3)
 
-    assert "surreal_query_complete" in capsys.readouterr().out
+    assert "surreal_query_complete" in capsys.readouterr().err
 
 
 def test_level_defaults_from_the_environment(monkeypatch, capsys) -> None:
@@ -84,6 +95,6 @@ def test_level_defaults_from_the_environment(monkeypatch, capsys) -> None:
     log.info("quiet")
     log.warning("loud")
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "quiet" not in output
     assert "loud" in output

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from typing import Annotated, Any
 
 import typer
@@ -139,6 +138,7 @@ def remember_memory(
             resolve_content_input(
                 content_option if content_option is not None else content,
                 content_file=content_file,
+                required=True,
             )
             or ""
         ).strip()
@@ -329,11 +329,7 @@ def reflect_memory(
 ) -> None:
     """Split raw notes into separate memories. Prints a preview; --persist saves them."""
 
-    resolved_content = content
-    if resolved_content is None and not sys.stdin.isatty():
-        resolved_content = sys.stdin.read()
-
-    resolved_content = (resolved_content or "").strip()
+    resolved_content = (resolve_content_input(content, required=True) or "").strip()
     if not resolved_content:
         error("Provide notes as an argument or via stdin.")
         raise typer.Exit(code=1)

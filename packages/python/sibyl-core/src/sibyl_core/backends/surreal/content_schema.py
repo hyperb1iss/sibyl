@@ -41,6 +41,7 @@ from sibyl_core.backends.surreal.schema_embedding_states import (
 from sibyl_core.backends.surreal.schema_helpers import is_missing_table_error, split_statements
 from sibyl_core.backends.surreal.schema_invariants import (
     SchemaInvariantPlan,
+    any_table_has_rows,
     expected_unique_indexes,
 )
 from sibyl_core.backends.surreal.schema_raw_lexical import (
@@ -1463,7 +1464,7 @@ async def _assert_content_migrations_safe(client: SurrealContentClient) -> None:
         scope="content_schema_migration_version",
     )
     current_version = await get_schema_version(client.execute_query, name=CONTENT_SCHEMA_NAME)
-    if current_version == 0 and not await _content_tables_have_rows(client):
+    if current_version == 0 and not await any_table_has_rows(client.execute_query, CONTENT_TABLES):
         return
     if current_version < 2:
         duplicates = await _duplicate_count_rows(
@@ -1727,18 +1728,6 @@ async def _duplicate_count_rows(
 ) -> list[dict[str, object]]:
     rows = await _matching_rows(client, statement)
     return [row for row in rows if _coerce_int(row.get("total")) > 1]
-
-
-async def _content_tables_have_rows(client: SurrealContentClient) -> bool:
-    for table in CONTENT_TABLES:
-        if await _table_has_rows(client, table=table):
-            return True
-    return False
-
-
-async def _table_has_rows(client: SurrealContentClient, *, table: str) -> bool:
-    rows = await _matching_rows(client, f"SELECT count() AS count FROM {table};")
-    return any(_coerce_int(row.get("count")) > 0 for row in rows)
 
 
 async def _execute_optional_table_update(

@@ -164,13 +164,15 @@ async def replace_raw_memory_records_bulk(
     query = _RAW_MEMORY_BULK_UPSERT_QUERY.replace("__RAW_FOREIGN__", foreign).replace(
         "__RAW_LEGACY_SHARED__", legacy_shared
     )
-    if derivations:
-        from sibyl_core.backends.surreal.schema_derivations import STORE_RAW_DERIVATIONS
-
-        query = query.replace(
-            _RAW_MEMORY_BULK_RETURN, STORE_RAW_DERIVATIONS + _RAW_MEMORY_BULK_RETURN
-        )
     protected_targets = {derivation["target_id"] for derivation in derivations}
+    if derivations:
+        from sibyl_core.backends.surreal.schema_derivations import store_raw_derivations
+
+        stored, target_clumps = store_raw_derivations(
+            str(derivation["target_id"]) for derivation in derivations
+        )
+        query = query.replace(_RAW_MEMORY_BULK_RETURN, stored + _RAW_MEMORY_BULK_RETURN)
+        id_clumps |= target_clumps
     rows = await content_client.select_many_raw(
         client,
         query,
@@ -1171,6 +1173,12 @@ async def save_raw_memory(
                     "organization_id": memory.organization_id,
                     "created_at": models.utcnow(),
                 }
+            observed_ids = list(dict.fromkeys(source.id for source in source_observations))
+            observed_rows, observed_clumps = clumped(
+                "SELECT * FROM raw_captures WHERE uuid IN $observed_ids",
+                "observed_ids",
+                observed_ids,
+            )
             # One atomic statement preserves the actual guard error instead
             # of an earlier statement's transaction-aborted sentinel.
             try:
@@ -1181,9 +1189,10 @@ async def save_raw_memory(
                         __VALIDATION_SOURCE_GUARD__
                         __VALIDATION_PROMOTION_GUARD__
                         __PUBLICATION_ADMISSION_GUARD__
+                        LET $observed_rows = __OBSERVED_ROWS__;
                         FOR $source IN $source_observations {
-                            LET $observed = (SELECT * FROM raw_captures
-                                WHERE organization_id = $organization_id AND uuid = $source.uuid LIMIT 1)[0];
+                            LET $observed = $observed_rows[WHERE uuid = $source.uuid
+                                AND organization_id = $organization_id][0];
                             IF $observed = NONE OR $observed.deleted_at != NONE
                                 OR $observed.revision != $source.revision
                                 OR $observed.raw_content != $source.raw_content
@@ -1197,11 +1206,11 @@ async def save_raw_memory(
                                 THROW 'publication_source_observation_changed';
                             };
                         };
-                        LET $observed_ids = array::distinct($source_observations.map(|$s| $s.uuid));
-                        LET $source_states_to_fence = (SELECT * FROM source_states
-                            WHERE organization_id=$organization_id AND source_kind='raw_capture'
-                                AND source_id IN $observed_ids);
-                        IF array::len($source_states_to_fence) != array::len($observed_ids) {
+                        -- A ledger row is read by the record key its writer gives it.
+                        LET $source_states_to_fence = SELECT * FROM $observed_identities.map(|$identity|
+                            type::record(string::concat('source_states:',
+                                crypto::sha256(type::string($identity)))));
+                        IF array::len($source_states_to_fence) != array::len($observed_identities) {
                             THROW 'publication_source_observation_changed';
                         };
                         __SOURCE_STATE_WRITE_WITNESS__
@@ -1253,9 +1262,7 @@ async def save_raw_memory(
                             };
                             LET $replacement_id = $replacement.id;
                             LET $edge = type::record($supersession.edge_ref);
-                            LET $existing_edge = (
-                                SELECT VALUE id FROM supersedes WHERE id = $edge LIMIT 1
-                            )[0];
+                            LET $existing_edge = (SELECT VALUE id FROM $edge)[0];
                             IF $existing_edge = NONE {
                                 RELATE $replacement_id->$edge->$superseded CONTENT {
                                     uuid: $supersession.uuid,
@@ -1270,6 +1277,7 @@ async def save_raw_memory(
                         RETURN $saved;
                         };
                     """.replace("__PUBLICATION_ADMISSION_GUARD__", PUBLICATION_ADMISSION_GUARD)
+                    .replace("__OBSERVED_ROWS__", observed_rows)
                     .replace("__SOURCE_STATE_WRITE_WITNESS__", SOURCE_STATE_WRITE_WITNESS)
                     .replace("__VALIDATION_SOURCE_GUARD__", validation_guard)
                     .replace("__VALIDATION_PROMOTION_GUARD__", VALIDATION_PROMOTION_GUARD),
@@ -1310,6 +1318,11 @@ async def save_raw_memory(
                     expected_revision=expected_revision,
                     record=update_record,
                     supersession=supersession,
+                    **observed_clumps,
+                    observed_identities=[
+                        [memory.organization_id, "raw_capture", identity]
+                        for identity in observed_ids
+                    ],
                     source_observations=[
                         {
                             **models.raw_memory_record(source),

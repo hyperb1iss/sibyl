@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { type FormEvent, use, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { KindHex } from '@/components/graph/kind-hex';
 import { ROUTE_CONFIG, useSetBreadcrumb } from '@/components/layout/breadcrumb';
 import { Disclosure, Facts } from '@/components/memory/disclosure';
 import { RelativeTime } from '@/components/net/net-primitives';
@@ -14,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/empty-state';
 import { ExternalLink } from '@/components/ui/icons';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import { KindHex } from '@/components/ui/kind-hex';
 import { Markdown } from '@/components/ui/markdown';
 import { failureReason } from '@/lib/api/failure-reason';
 import type { FullPageResponse } from '@/lib/api/search';
@@ -115,7 +115,7 @@ export default function DocumentPage({ params }: DocumentPageProps) {
                     href={entityHref(memory.id, memory.entity_type)}
                     className="flex min-h-12 items-center gap-3 bg-sc-bg-elevated px-3.5 py-2 font-semibold -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface"
                   >
-                    <KindHex type={memory.entity_type} />
+                    <KindHex type={memory.entity_type} size="sm" labelled={false} />
                     <span className="min-w-0">
                       <span className="sr-only">{getEntityLabel(memory.entity_type)}: </span>
                       {memory.name}

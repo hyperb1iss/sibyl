@@ -54,9 +54,9 @@ export const TEMPLATES: SynthesisTemplate[] = [
   {
     id: 'brief',
     title: 'catch me up',
-    text: 'Where things stand, what is stuck and what to decide next.',
+    text: 'Where things stand, what is waiting and what to decide next.',
     fill: 'bg-fill-amber',
-    goal: 'Where things stand, what is stuck and what to decide next',
+    goal: 'Where things stand, what is waiting and what to decide next',
     outputType: 'briefing',
     depth: 'brief',
     audience: 'someone coming back to this',

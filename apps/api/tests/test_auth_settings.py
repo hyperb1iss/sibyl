@@ -57,7 +57,6 @@ def test_settings_store_defaults_to_surreal() -> None:
     s = Settings(_env_file=None)
     assert s.store == "surreal"
     assert s.auth_store == "surreal"
-    assert s.fully_surreal is True
     assert s.coordination_backend == "auto"
     assert s.resolved_coordination_backend == "local"
 

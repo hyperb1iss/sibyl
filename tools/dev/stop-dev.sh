@@ -6,15 +6,20 @@ set -euo pipefail
 # reports, which has symlinks resolved.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$repo_root/tools/dev/process-tree.sh"
+source "$repo_root/tools/dev/compose.sh"
 
 pid_file="$repo_root/.moon/cache/dev/processes.pid"
 targets=()
 
+# Every candidate has to run from inside this workspace. Command-line patterns
+# match every checkout of this repo on the machine, and a worktree's test run
+# must never stop the dev stack another checkout is running. The pid file is
+# per workspace, but after a crash it names pids the system may have reused.
 add_target() {
   local pid="${1:-}"
   local existing=""
 
-  if [[ -z "$pid" || "$pid" == "$$" ]]; then
+  if [[ -z "$pid" || "$pid" == "$$" ]] || ! process_in_workspace "$pid" "$repo_root"; then
     return
   fi
 
@@ -29,18 +34,12 @@ add_target() {
   fi
 }
 
-# Command-line patterns match every checkout of this repo on the machine, and
-# a worktree's test run must never stop the dev stack another checkout is
-# running, so a pattern match counts only when the process runs from inside
-# this workspace. The pid file above is already per workspace.
 add_pattern_targets() {
   local pattern="${1:-}"
   local pid=""
 
   while IFS= read -r pid; do
-    if [[ -n "$pid" ]] && process_in_workspace "$pid" "$repo_root"; then
-      add_target "$pid"
-    fi
+    add_target "$pid"
   done < <(pgrep -f "$pattern" || true)
 }
 
@@ -94,5 +93,5 @@ else
 fi
 
 rm -f "$pid_file"
-docker compose --env-file /dev/null down
+run_compose down
 printf '✓ All services stopped\n'

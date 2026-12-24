@@ -2,16 +2,20 @@
 [Unit]
 Description=Sibyl knowledge graph stack
 Requires=docker.service
-After=docker.service network-online.target
-Wants=network-online.target
+After=docker.service network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=true
 WorkingDirectory={{ sibyl_dir }}
-ExecStart=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env up -d --build
+ExecStart=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env up -d
 ExecStop=/usr/bin/docker compose --env-file {{ sibyl_dir }}/.env down
 TimeoutStartSec=0
+# Caddy binds the Tailscale address, which can appear well after tailscaled
+# starts. Tries this far apart never reach systemd's start limit (five in 10 s).
+Restart=on-failure
+RestartSec=15
 
 [Install]
 WantedBy=multi-user.target
