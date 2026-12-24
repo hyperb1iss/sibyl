@@ -1851,7 +1851,9 @@ async def test_native_entity_manager_bulk_writes_without_embedding_on_provider_f
     assert rows[0]["uuid"] == "entity_embed_failure"
     assert rows[0]["name_embedding"] is None
     attributes = cast(dict[str, object], rows[0]["attributes"])
-    assert "embedding_metadata" not in attributes
+    # The stamp without a vector is how the embedding sweep finds the row again.
+    stamp = cast("dict[str, object]", attributes["embedding_metadata"])
+    assert stamp["model"] == "failing-unit-test"
 
 
 @pytest.mark.asyncio

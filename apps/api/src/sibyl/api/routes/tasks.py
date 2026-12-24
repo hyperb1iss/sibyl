@@ -62,6 +62,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.tasks import AuthorType, Note, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
     new_message_id,
@@ -1054,6 +1055,7 @@ async def update_task(
     # --- Sync path (?sync=true) — existing inline behaviour ---
     async with _locked_task_write(group_id, task_id) as runtime:
         updated, epic_started = await _write_task_update(runtime, task_id, request, update_data)
+        await enqueue_owed_embedding(updated, group_id)
 
         await _broadcast_task_update(
             task_id,

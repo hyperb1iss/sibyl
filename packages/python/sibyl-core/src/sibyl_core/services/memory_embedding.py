@@ -1,4 +1,4 @@
-"""Schedule configured indexing after a reflection publication has committed."""
+"""Schedule configured indexing after a graph write has committed."""
 
 import asyncio
 from collections.abc import Sequence
@@ -12,6 +12,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
     configured_embedding_provider,
 )
+from sibyl_core.models.entities import Entity
 from sibyl_core.projection.repair import LifecycleRepairResult
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.graph_common import normalize_graph_records
@@ -24,6 +25,28 @@ log = structlog.get_logger()
 
 def _embedding_current(present: bool, metadata: object, provider: EmbeddingMetadata) -> bool:
     return present and same_vector_identity(metadata, provider.to_dict())
+
+
+async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
+    """Embed an edited entity now rather than at the embedding sweep's next walk.
+
+    An edit clears the vector of the old text and keeps its stamp, which is how
+    the sweep finds the row. A job that is lost here costs time and nothing else.
+    """
+    if not (entity.metadata or {}).get("embedding_metadata") or entity.embedding:
+        return
+    try:
+        await get_queue_port().enqueue_entity_embedding_backfill(
+            entities_data=[entity.model_dump(mode="json")],
+            group_id=organization_id,
+            relationships=None,
+        )
+    except Exception as exc:
+        log.warning(
+            "edited_entity_embedding_enqueue_failed",
+            entity_id=entity.id,
+            error_type=type(exc).__name__,
+        )
 
 
 async def enqueue_promoted_embedding(

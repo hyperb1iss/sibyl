@@ -231,7 +231,8 @@ async def test_manifest_patch_invalidates_previous_text_embedding(projection, fi
     updates["embedding"] = previous.embedding
     changed = await p.manager.update(p.source.id, updates)
     assert changed.embedding is None
-    assert "embedding_metadata" not in changed.metadata
+    # The stamp stays behind for the embedding sweep to find the row by.
+    assert changed.metadata["embedding_metadata"] == previous.metadata["embedding_metadata"]
     assert await p.manager.complete_embedding_manifest(p.complete, complete=False) == "incomplete"
 
 

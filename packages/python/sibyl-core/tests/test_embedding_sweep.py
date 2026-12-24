@@ -99,14 +99,21 @@ def _vector(seed: float) -> list[float]:
     return [seed, *([0.0] * (EMBEDDING_DIM - 1))]
 
 
-async def _entity(runtime: GraphRuntime, entity_id: str, *, stamp=None, vector=True) -> None:
+async def _entity(
+    runtime: GraphRuntime,
+    entity_id: str,
+    *,
+    stamp=None,
+    vector=True,
+    entity_type=EntityType.TOPIC,
+) -> None:
     metadata = {"summary": f"summary of {entity_id}"}
     if stamp is not None:
         metadata["embedding_metadata"] = stamp
     await runtime.entity_manager.create_direct(
         Entity(
             id=entity_id,
-            entity_type=EntityType.TOPIC,
+            entity_type=entity_type,
             name=f"Entity {entity_id}",
             description=f"Description of {entity_id}",
             metadata=metadata,
@@ -408,7 +415,7 @@ async def test_an_operator_reembed_clears_the_adoption_warning(runtime) -> None:
     current = CountingProvider("current")
     for index in range(3):
         await _entity(runtime, f"legacy-{index}")
-    await _entity(runtime, "lexical", vector=False)
+    await _entity(runtime, "lexical", vector=False, entity_type=EntityType.DOCUMENT)
     await upgrade_graph_to_sweep(runtime.client)
     adopted = await sweep_graph_embeddings(runtime, embedding_provider=current)
     assert adopted.warning == sweep_module.LEGACY_WARNING_ADOPTED_WITHOUT_EVIDENCE
@@ -567,6 +574,35 @@ async def test_vectors_cleared_by_a_dimension_rebuild_are_regenerated(runtime) -
     assert (await _rows(runtime, "relates_to"))["edge-legacy"]["vector"] is not None
 
 
+@pytest.mark.parametrize("field", ["name", "description", "content", "summary"])
+async def test_an_edited_entity_is_found_by_its_new_text(runtime, field) -> None:
+    provider = CountingProvider("current")
+    manager = EntityManager(
+        runtime.client, group_id=runtime.client.group_id, embedding_provider=provider
+    )
+    await manager.create(
+        Entity(id="note", entity_type=EntityType.TOPIC, name="Old name", content="old body")
+    )
+    first = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert (first.recovered, first.pending) == (0, 0)
+    before = (await _rows(runtime, "entity"))["note"]
+    text = "the kiln fires at cone six"
+    edit = {"metadata": {"summary": text}} if field == "summary" else {field: text}
+
+    edited = await manager.update("note", edit)
+    swept = await sweep_graph_embeddings(
+        runtime, embedding_provider=provider, verify_interval_seconds=0
+    )
+
+    after = (await _rows(runtime, "entity"))["note"]
+    assert (swept.recovered, swept.pending) == (1, 0)
+    assert after["vector"] is not None
+    assert after["vector"] != before["vector"]
+    assert after["revision"] == edited.revision
+    found = await manager._vector_search(query=text, entity_types=None, limit=5)
+    assert [entity.id for entity, _score in found] == ["note"]
+
+
 async def test_dimension_mismatch_is_refused_before_any_embedding(runtime) -> None:
     provider = CountingProvider("wide", dimensions=EMBEDDING_DIM + 8)
     await _entity(runtime, "old", stamp=CountingProvider("old").metadata.to_dict())
@@ -670,7 +706,7 @@ async def test_operator_reembed_replaces_every_vector_including_current_ones(run
     provider = CountingProvider("current")
     await _entity(runtime, "current", stamp=provider.metadata.to_dict())
     await _entity(runtime, "legacy")
-    await _entity(runtime, "lexical", vector=False)
+    await _entity(runtime, "lexical", vector=False, entity_type=EntityType.ARTIFACT)
     assert (await sweep_graph_embeddings(runtime, embedding_provider=provider)).status == (
         SWEEP_COMPLETED
     )
@@ -685,6 +721,90 @@ async def test_operator_reembed_replaces_every_vector_including_current_ones(run
     entities = await _rows(runtime, "entity")
     assert entities["lexical"]["stamp"] is None
     assert entities["current"]["stamp"] == provider.metadata.to_dict()
+
+
+async def test_operator_reembed_takes_up_rows_with_neither_vector_nor_stamp(runtime) -> None:
+    from sibyl_core.services.graph_embedding_sweep import (
+        count_graph_embeddings_for_reembed,
+        mark_graph_embeddings_for_reembed,
+    )
+
+    provider = CountingProvider("current")
+    await _entity(runtime, "stranded", vector=False)
+    await _entity(runtime, "document", vector=False, entity_type=EntityType.DOCUMENT)
+    settled = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert (settled.status, settled.recovered) == (SWEEP_COMPLETED, 0)
+
+    assert await count_graph_embeddings_for_reembed(runtime.client) == 1
+    assert await mark_graph_embeddings_for_reembed(runtime.client) == 1
+    result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+
+    assert (result.recovered, result.pending) == (1, 0)
+    entities = await _rows(runtime, "entity")
+    assert entities["stranded"]["vector"] is not None
+    assert entities["document"]["vector"] is None
+
+
+@pytest.mark.parametrize("bulk", [True, False], ids=["bulk", "single"])
+async def test_rows_saved_while_the_provider_refused_are_embedded_later(runtime, bulk) -> None:
+    provider = CountingProvider("current")
+    healthy = provider.embed_texts
+
+    async def refuse(texts, *, input_kind="document"):
+        raise ThrottleError("no quota")
+
+    provider.embed_texts = refuse  # type: ignore[method-assign]
+    entities = EntityManager(
+        runtime.client, group_id=runtime.client.group_id, embedding_provider=provider
+    )
+    relationships = RelationshipManager(
+        runtime.client, group_id=runtime.client.group_id, embedding_provider=provider
+    )
+    rows = [Entity(id=name, entity_type=EntityType.TOPIC, name=name) for name in ("a", "b")]
+    edge = Relationship(
+        id="edge", relationship_type=RelationshipType.RELATED_TO, source_id="a", target_id="b"
+    )
+    if bulk:
+        await entities.create_direct_bulk(rows, generate_embeddings=True)
+        await relationships.create_direct_bulk([edge], generate_embeddings=True)
+    else:
+        for row in rows:
+            await entities.create(row)
+        await relationships.create(edge)
+
+    provider.embed_texts = healthy  # type: ignore[method-assign]
+    result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+
+    assert (result.recovered, result.pending) == (3, 0)
+    assert all(row["vector"] for row in (await _rows(runtime, "entity")).values())
+    assert (await _rows(runtime, "relates_to"))["edge"]["vector"] is not None
+
+
+async def test_a_refused_backfill_leaves_its_rows_to_the_sweep(runtime) -> None:
+    provider = CountingProvider("current")
+    healthy = provider.embed_texts
+
+    async def refuse(texts, *, input_kind="document"):
+        raise ThrottleError("no quota")
+
+    provider.embed_texts = refuse  # type: ignore[method-assign]
+    manager = EntityManager(
+        runtime.client, group_id=runtime.client.group_id, embedding_provider=provider
+    )
+    row = Entity(id="deferred", entity_type=EntityType.TOPIC, name="Deferred")
+    other = CountingProvider("other").metadata.to_dict()
+    await manager.create_direct(row)
+    await _entity(runtime, "older", stamp=other)
+    kept = (await _rows(runtime, "entity"))["older"]
+
+    assert await manager.backfill_embeddings_if_current(await manager.get_many(["older"])) == []
+    assert await manager.backfill_embeddings_if_current([row]) == []
+    # A refusal never takes away a vector that another model made.
+    assert (await _rows(runtime, "entity"))["older"] == kept
+
+    provider.embed_texts = healthy  # type: ignore[method-assign]
+    result = await sweep_graph_embeddings(runtime, embedding_provider=provider)
+    assert (result.recovered, result.pending) == (2, 0)
 
 
 async def test_a_row_the_provider_rejects_does_not_hold_back_its_batch(runtime) -> None:

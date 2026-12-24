@@ -545,9 +545,7 @@ def _chunk_record(chunk: DocumentChunk) -> SurrealRecord:
         "heading_path": list(chunk.heading_path or []),
         "embedding": _serialize_value(chunk.embedding),
         "embedding_metadata": (
-            dict(chunk.embedding_metadata)
-            if chunk.embedding is not None and chunk.embedding_metadata
-            else None
+            dict(chunk.embedding_metadata) if chunk.embedding_metadata else None
         ),
         "language": chunk.language,
         "is_complete": chunk.is_complete,

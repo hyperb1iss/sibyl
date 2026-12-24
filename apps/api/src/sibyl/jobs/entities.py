@@ -28,6 +28,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
 
@@ -1426,6 +1427,7 @@ async def update_task(
             if not updated:
                 log.warning("update_task_no_changes", task_id=task_id)
                 return {"task_id": task_id, "success": False, "message": "No changes made"}
+            await enqueue_owed_embedding(updated, group_id)
 
             # Create relationship manager if any relationship changes needed
             needs_rel_mgr = epic_id is not None or add_depends_on or remove_depends_on
@@ -1567,6 +1569,8 @@ async def update_entity(
 
         # Perform the update
         result = await entity_manager.update(entity_id, updates)
+        if result is not None:
+            await enqueue_owed_embedding(result, group_id)
 
         if result is not None and "content" in updates:
             # A rewritten body invalidates every span cut from the old one, and

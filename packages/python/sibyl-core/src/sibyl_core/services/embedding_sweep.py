@@ -248,6 +248,9 @@ class SweepTable:
     projection: str
     fence: str
     dimensions: int
+    # Which rows that carry neither a vector nor a stamp should have had one.
+    # No pass looks for them; an operator re-embed takes them up.
+    stranded: str = "false"
 
     # The predicates below are plain comparisons of a field with a value, and
     # each query keeps them in one WHERE. SurrealDB 4 tests such a WHERE on a
@@ -383,17 +386,20 @@ class SweepTable:
         )
 
     def reembed_count_query(self) -> str:
-        """Rows an operator re-embed would hand the sweep: every vector or stamp."""
+        """Rows an operator re-embed would hand the sweep."""
         return (
-            f"SELECT count() AS count FROM {self.name} "
-            f"WHERE {self.scope_field} = $scope AND ({self.vector_field} != NONE "
-            f"OR {self.metadata_path} != NONE) GROUP ALL;"
+            f"SELECT count() AS count FROM {self.name} WHERE {self._reembed_predicate()} GROUP ALL;"
+        )
+
+    def _reembed_predicate(self) -> str:
+        return (
+            f"{self.scope_field} = $scope AND ({self.vector_field} != NONE "
+            f"OR {self.metadata_path} != NONE OR {self.stranded})"
         )
 
     def _unverify_predicate(self) -> str:
         return (
-            f"{self.scope_field} = $scope AND ({self.vector_field} != NONE "
-            f"OR {self.metadata_path} != NONE) AND ({self.metadata_path} = NONE "
+            f"{self._reembed_predicate()} AND ({self.metadata_path} = NONE "
             f"OR {self.metadata_path}.provider != $unverified)"
         )
 
@@ -1808,7 +1814,8 @@ async def mark_plane_for_reembed(
     """Stamp every vector in a plane as unverified so the sweep replaces it.
 
     The operator escape hatch for vectors the plane's verdict trusted but the
-    operator knows came from another model. Metadata-only writes, paged, and
+    operator knows came from another model, and for rows that lost their
+    vector and stamp together. Metadata-only writes, paged, and
     idempotent: already-unverified rows are skipped. Returns rows marked.
     """
     marker = unverified_embedding_metadata(UNVERIFIED_ORIGIN_OPERATOR)

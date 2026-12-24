@@ -2810,6 +2810,46 @@ async def test_update_entity_withdraws_a_receipt_about_a_body_that_is_gone() -> 
 
 
 @pytest.mark.asyncio
+async def test_update_entity_queues_a_vector_for_the_text_it_changed() -> None:
+    org = _org()
+    ctx = _ctx()
+    owner = str(ctx.user.id)
+    updated = Entity(
+        id="decision_spanned",
+        entity_type=EntityType.DECISION,
+        name="Spanned decision",
+        content="new words",
+        metadata={"embedding_metadata": {"provider": "openai", "model": "small"}},
+    )
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(
+            get=AsyncMock(return_value=_spanned_memory_entity(owner=owner)),
+            update=AsyncMock(return_value=updated),
+        ),
+        relationship_manager=SimpleNamespace(),
+    )
+    queue = AsyncMock()
+
+    with (
+        _update_patches(runtime, passages=2),
+        patch("sibyl_core.services.memory_embedding.get_queue_port", lambda: queue),
+    ):
+        await update_entity(
+            entity_id="decision_spanned",
+            update=EntityUpdate(content="new words"),
+            request=_request(),
+            org=org,
+            ctx=ctx,
+            content_session=None,
+        )
+
+    queue.enqueue_entity_embedding_backfill.assert_awaited_once()
+    payload = queue.enqueue_entity_embedding_backfill.await_args.kwargs
+    assert payload["group_id"] == str(org.id)
+    assert [row["content"] for row in payload["entities_data"]] == ["new words"]
+
+
+@pytest.mark.asyncio
 async def test_update_entity_stores_content_stripped_like_the_writer_does() -> None:
     """Validation strips, so storing the padded body would abandon the plan."""
     org = _org()

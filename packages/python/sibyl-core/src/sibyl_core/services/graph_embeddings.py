@@ -1,4 +1,9 @@
-"""Embedding preparation shared by native graph entity and relationship writes."""
+"""Embedding preparation shared by native graph entity and relationship writes.
+
+A write whose provider call fails is stored without a vector but still names
+the configured model. A stamp without a vector is what the embedding sweep
+looks for, so the row gets its vector once the provider answers again.
+"""
 
 from __future__ import annotations
 
@@ -32,9 +37,11 @@ async def _entity_with_native_embedding(
         [entity_embedding_text(entity)],
         operation="entity_create",
     )
-    if embeddings is None:
-        return entity
-    embedding = _embedding_vector_from_batch(embeddings, provider.metadata.dimensions)
+    embedding = (
+        None
+        if embeddings is None
+        else _embedding_vector_from_batch(embeddings, provider.metadata.dimensions)
+    )
     metadata = {
         **dict(entity.metadata or {}),
         "embedding_metadata": provider.metadata.to_dict(),
@@ -66,15 +73,17 @@ async def _entities_with_native_embeddings(
             [entity_embedding_text(updated_entities[index]) for index in batch_indexes],
             operation="entity_bulk_create",
         )
-        if embeddings is None:
-            continue
-        if len(embeddings) != len(batch_indexes):
+        if embeddings is not None and len(embeddings) != len(batch_indexes):
             raise ValueError(
                 "embedding provider returned "
                 f"{len(embeddings)} vectors for {len(batch_indexes)} entities"
             )
-        for index, embedding_values in zip(batch_indexes, embeddings, strict=True):
-            embedding = _embedding_vector_from_batch([embedding_values], dimensions)
+        for offset, index in enumerate(batch_indexes):
+            embedding = (
+                None
+                if embeddings is None
+                else _embedding_vector_from_batch([embeddings[offset]], dimensions)
+            )
             entity = updated_entities[index]
             metadata = {
                 **dict(entity.metadata or {}),
@@ -99,12 +108,11 @@ async def _relationship_with_native_embedding(
         [relationship_embedding_text(relationship)],
         operation="relationship_create",
     )
-    if embeddings is None:
-        return relationship
-    metadata["fact_embedding"] = _embedding_vector_from_batch(
-        embeddings,
-        provider.metadata.dimensions,
-    )
+    if embeddings is not None:
+        metadata["fact_embedding"] = _embedding_vector_from_batch(
+            embeddings,
+            provider.metadata.dimensions,
+        )
     metadata["embedding_metadata"] = provider.metadata.to_dict()
     return relationship.model_copy(update={"metadata": metadata})
 
@@ -135,19 +143,18 @@ async def _relationships_with_native_embeddings(
             [relationship_embedding_text(updated[index]) for index in batch_indexes],
             operation="relationship_bulk_create",
         )
-        if embeddings is None:
-            continue
-        if len(embeddings) != len(batch_indexes):
+        if embeddings is not None and len(embeddings) != len(batch_indexes):
             raise ValueError(
                 "embedding provider returned "
                 f"{len(embeddings)} vectors for {len(batch_indexes)} relationships"
             )
-        for index, embedding_values in zip(batch_indexes, embeddings, strict=True):
+        for offset, index in enumerate(batch_indexes):
             relationship = updated[index]
             metadata = dict(relationship.metadata or {})
-            metadata["fact_embedding"] = _embedding_vector_from_batch(
-                [embedding_values], dimensions
-            )
+            if embeddings is not None:
+                metadata["fact_embedding"] = _embedding_vector_from_batch(
+                    [embeddings[offset]], dimensions
+                )
             metadata["embedding_metadata"] = provider.metadata.to_dict()
             updated[index] = relationship.model_copy(update={"metadata": metadata})
 

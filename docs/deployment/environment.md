@@ -493,6 +493,10 @@ sibyld db reembed --dry-run                                  # how many rows thi
 sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the job does the rest
 ```
 
+The graph plane also gives a vector to entities that have none. Sibyl 1.7.0 and earlier left some
+behind, which search by meaning cannot find: an entity whose text was edited, and one saved while
+the provider refused the call. Later releases repair both on their own.
+
 **If people you do not trust could write to the server** while it ran 1.4.1 or earlier, use
 `SIBYL_EMBEDDING_LEGACY_VECTORS=reembed` for the upgrade. Those releases accepted a model record
 sent with a write, so a false one could make other organizations' vectors be made again. That costs

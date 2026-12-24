@@ -27,6 +27,7 @@ from sibyl_core.services.graph_entity_store import (
     _persisted_entity_embedding_text,
     _replace_entities_bulk,
     _replace_entity,
+    _stamp_entities_owed_a_vector,
     _update_entity_embeddings_if_current,
 )
 from sibyl_core.services.graph_entity_work_items import _EntityWorkItemManager
@@ -267,6 +268,14 @@ class EntityManager(_EntityWorkItemManager):
             generate_embeddings=True,
             embedding_batch_size=embedding_batch_size,
         )
+        if operational_source is None:
+            # The provider refused these. A manifest tracks its own rows; any
+            # other row waits for the embedding sweep once it is stamped.
+            await _stamp_entities_owed_a_vector(
+                self._client,
+                [entity for entity in prepared if not entity.embedding],
+                group_id=self._group_id,
+            )
         written_ids: set[str] = set()
         batch_size = max(int(embedding_batch_size), 1)
         for index in range(0, len(prepared), batch_size):
@@ -491,8 +500,9 @@ class EntityManager(_EntityWorkItemManager):
                     END,
                     revision += 1
                 RETURN NONE;
-                UPDATE $updated SET name_embedding = NONE,
-                    attributes.embedding_metadata = NONE
+                -- The stamp stays: a stamp without a vector is what the
+                -- embedding sweep looks for.
+                UPDATE $updated SET name_embedding = NONE
                 WHERE name != $embedding_input.name
                     OR description != $embedding_input.description
                     OR content != $embedding_input.content

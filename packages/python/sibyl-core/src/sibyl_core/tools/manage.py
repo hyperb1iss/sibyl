@@ -49,6 +49,7 @@ from sibyl_core.services.crawl_sources import (
     list_unlinked_document_chunks,
 )
 from sibyl_core.services.link_graph_status import get_link_graph_status_data
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
 from sibyl_core.tools.helpers import _project_id_for_policy
@@ -1041,6 +1042,8 @@ async def _update_task(
             data=e.details,
         )
     if result:
+        if organization_id:
+            await enqueue_owed_embedding(result, organization_id)
         revision = getattr(result, "revision", None)
         revision = revision if isinstance(revision, int) else None
         return ManageResponse(
