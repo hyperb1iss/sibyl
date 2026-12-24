@@ -15,6 +15,7 @@ from sibyl.api.routes.entities import router as entities_router
 from sibyl.api.routes.epics import router as epics_router
 from sibyl.api.routes.experience import router as experience_router
 from sibyl.api.routes.graph import router as graph_router
+from sibyl.api.routes.home import router as home_router
 from sibyl.api.routes.ingestion import router as ingestion_router
 from sibyl.api.routes.jobs import router as jobs_router
 from sibyl.api.routes.logs import router as logs_router
@@ -54,6 +55,7 @@ __all__ = [
     "epics_router",
     "experience_router",
     "graph_router",
+    "home_router",
     "ingestion_router",
     "jobs_router",
     "logs_router",

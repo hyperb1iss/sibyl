@@ -45,6 +45,7 @@ from sibyl.api.routes import (
     epics_router,
     experience_router,
     graph_router,
+    home_router,
     ingestion_router,
     invitations_router,
     jobs_router,
@@ -327,6 +328,7 @@ def create_api_app() -> FastAPI:  # noqa: PLR0915
     app.include_router(memory_router)
     app.include_router(metrics_router)
     app.include_router(activity_router)
+    app.include_router(home_router)
     app.include_router(artifacts_router)
     app.include_router(continuity_router)
     app.include_router(net_router)
