@@ -834,7 +834,6 @@ def _relationship_bulk_payloads(rows: Sequence[SurrealRecord]) -> dict[str, Any]
     for uuid, row in unique.items():
         update = {key: row.get(key) for key in fields}
         for key, default in (
-            ("episodes", []),
             ("attributes", {}),
             ("operational_derivation_required", False),
         ):
@@ -902,7 +901,7 @@ def _relationship_record(
         "group_id": group_id,
         "source_id": relationship.source_id,
         "target_id": relationship.target_id,
-        "episodes": _metadata_str_list(metadata.get("episodes")),
+        "episodes": _metadata_str_list(metadata.get("episodes")) or [],
         "attributes": attributes,
         "created_at": relationship.created_at,
         "expired_at": _relationship_datetime(metadata.get("expired_at")),

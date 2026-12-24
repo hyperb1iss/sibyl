@@ -2547,6 +2547,40 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
 
 
 @pytest.mark.asyncio
+async def test_writing_a_relationship_again_replaces_it() -> None:
+    client = SurrealGraphClient(group_id="org-native-rel-again", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        await EntityManager(client, group_id=client.group_id).create_direct_bulk(
+            [
+                Entity(
+                    id=entity_id,
+                    entity_type=EntityType.TASK,
+                    name=entity_id,
+                    organization_id=client.group_id,
+                )
+                for entity_id in ("task_src", "task_tgt")
+            ]
+        )
+        manager = RelationshipManager(client, group_id=client.group_id)
+        edge = Relationship(
+            id="rel_depends",
+            source_id="task_src",
+            target_id="task_tgt",
+            relationship_type=RelationshipType.DEPENDS_ON,
+        )
+        await manager.create(edge)
+        await manager.create(edge.model_copy(update={"metadata": {"fact": "Source needs target."}}))
+        stored = await manager.get("rel_depends")
+        outgoing = await manager.get_for_entity("task_src", direction="outgoing")
+    finally:
+        await client.close()
+
+    assert stored.metadata["fact"] == "Source needs target."
+    assert [relationship.id for relationship in outgoing] == ["rel_depends"]
+
+
+@pytest.mark.asyncio
 async def test_native_relationship_bulk_persists_edges_readable_after_write() -> None:
     # Regression guard for the bulk relates_to upsert path: it must execute and
     # persist edges that are then readable (the prior unit test used a fake client
