@@ -363,7 +363,8 @@ async def test_dream_promotion_carries_the_authors_maintainer_grants() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reflection_dream_cycle_archives_terminal_exception_candidates() -> None:
+@pytest.mark.parametrize("set_back", [False, True])
+async def test_reflection_dream_cycle_archives_terminal_exception_candidates(set_back) -> None:
     candidate = _raw_memory(
         id="candidate-duplicate",
         capture_surface="reflection_candidate",
@@ -371,6 +372,7 @@ async def test_reflection_dream_cycle_archives_terminal_exception_candidates() -
             "candidate_duplicate_of_source_id": "source-0",
             "suggested_memory_scope": "private",
             "confidence": 0.94,
+            **({"reviewed_at": "2026-07-01T09:00:00+00:00"} if set_back else {}),
         },
     )
     archived = _raw_memory(
@@ -422,6 +424,12 @@ async def test_reflection_dream_cycle_archives_terminal_exception_candidates() -
         )
 
     promote.assert_not_awaited()
+    if set_back:
+        # A person returned it to review after an earlier night archived it.
+        save.assert_not_awaited()
+        assert (receipt["archived"], receipt["exceptioned"]) == (0, 1)
+        assert receipt["candidates"][0]["review_state"] == "pending"
+        return
     save.assert_awaited_once()
     saved_memory = save.await_args.args[0]
     assert saved_memory.review_state == "archived"

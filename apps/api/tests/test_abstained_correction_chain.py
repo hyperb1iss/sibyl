@@ -10,13 +10,15 @@ from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
 from sibyl.jobs import reflection
+from sibyl.persistence.surreal import content
 from sibyl_core.ai.llm.extractor import Extractor
-from sibyl_core.services import procedure_validation
+from sibyl_core.services import content_client, procedure_validation
 from sibyl_core.services.automatic_reflection import (
     _persist_corrected,
     automatically_review_reflection,
 )
 from sibyl_core.services.content_raw_persistence import save_raw_memory
+from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.reflection_validation import (
     prepare_stored_reflection,
@@ -203,6 +205,52 @@ async def test_the_drain_archives_a_draft_whose_correction_came_to_nothing(corre
     assert (drained["failed"], drained["archived"]) == (0, 1)
     assert await _states(parent.memory) == [("archived", "abstained")]
     assert (await _drain())["candidates_scanned"] == 0
+
+
+async def _set_back(memory, how: str) -> None:
+    if how == "review":
+        await content.update_raw_capture_review_state(
+            None,
+            organization_id="dream-org",
+            capture_id=memory.id,
+            review_state="pending",
+        )
+        return
+    stored = await get_raw_memory(organization_id="dream-org", memory_id=memory.id)
+    restored = await apply_memory_correction(
+        organization_id="dream-org",
+        source_id=memory.id,
+        principal_id="owner",
+        action="restore",
+        reason="still right",
+        expected_revision=stored.observed_revision,
+    )
+    assert restored.applied
+
+
+@pytest.mark.parametrize("how", ["review", "restore"])
+@pytest.mark.parametrize("draft", ["parent", "child", "both"])
+async def test_the_drain_does_not_archive_a_draft_that_a_person_set_back(
+    corrected_chain, dream_store, monkeypatch, draft, how
+):
+    parent, _, child = corrected_chain
+    monkeypatch.setattr(content, "surreal_content_client", content_client.surreal_content_client)
+    # The route's answer wants real ids, and the people here are only named.
+    monkeypatch.setattr(content, "_raw_capture_from_record", lambda record: record)
+    monkeypatch.setattr(
+        "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
+        AsyncMock(side_effect=RuntimeError("no graph in this test")),
+    )
+    assert (await _drain())["archived"] == 1
+    assert await _states(parent.memory, child) == [("archived", "abstained")] * 2
+    kept = {"parent": [parent.memory], "child": [child], "both": [parent.memory, child]}[draft]
+    for memory in kept:
+        await _set_back(memory, how)
+
+    for _night in range(2):
+        assert (await _drain())["archived"] == 0
+
+    assert [state for state, _ in await _states(*kept)] == ["pending"] * len(kept)
 
 
 @pytest.mark.parametrize("archived_first", ["parent", "child"])

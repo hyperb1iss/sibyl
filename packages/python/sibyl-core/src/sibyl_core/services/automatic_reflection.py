@@ -80,6 +80,18 @@ def _dream_archived(memory: RawMemory) -> bool:
     }
 
 
+def set_back_by_a_person(memory: RawMemory) -> bool:
+    """Whether a person returned this draft to review.
+
+    Only the review route and a restore leave these marks. Reviewing the draft
+    again may still publish it, but an automatic verdict that archives it would
+    undo what the person just did, every night.
+    """
+    return memory.review_state == "pending" and bool(
+        memory.metadata.get("reviewed_at") or memory.metadata.get("restored_at")
+    )
+
+
 async def _abstain_chain(
     chain: Iterable[AuthorizedReflection],
     resolver: SourceAuthorityResolver,
@@ -105,7 +117,8 @@ async def _retire_orphan(
     """Archive a pending correction whose parent the dream already archived.
 
     No review can reach it, because its parent is no longer pending. One is left
-    behind when the walk down a chain stops halfway.
+    behind when the walk down a chain stops halfway. One that a person set back
+    looks the same and is theirs to decide.
     """
     memory = await get_raw_memory(organization_id=organization_id, memory_id=candidate_id)
     parent_id = correction_parent_id(memory) if memory is not None else None
@@ -114,6 +127,7 @@ async def _retire_orphan(
         or parent_id is None
         or memory.principal_id != principal_id
         or memory.review_state != "pending"
+        or set_back_by_a_person(memory)
     ):
         return None
     parent = await get_raw_memory(organization_id=organization_id, memory_id=parent_id)
@@ -378,6 +392,10 @@ async def automatically_review_reflection(
     adapter = _ReflectionAdapter(organization_id, principal_id, resolver)
     frontier = await advance_correction(adapter, root)
     if frontier.status == "abstained":
+        if any(set_back_by_a_person(draft.memory) for draft in adapter.visited.values()):
+            return AutomaticReflectionResult(
+                None, "pending", frontier.executions, "set_back_by_a_person"
+            )
         await _abstain_chain(
             adapter.visited.values(),
             resolver,
