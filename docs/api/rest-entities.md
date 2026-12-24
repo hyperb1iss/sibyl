@@ -241,6 +241,9 @@ It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `m
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
 manages are left alone.
 
+Only the entity's author or a `project_maintainer` can take it out of search with an edit, for
+example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `403`.
+
 Sending another `metadata.project_id` moves the entity. You need `project_contributor` in both
 projects, and a key bound to projects or memory spaces needs both of them. A project memory is then
 read by the people in its new project. Only an organization admin can move an entity out of every

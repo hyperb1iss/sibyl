@@ -67,6 +67,7 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import EntityType
 from sibyl_core.projection import (
@@ -77,7 +78,7 @@ from sibyl_core.projection import (
     retire_entity_passages,
     should_project_passages,
 )
-from sibyl_core.services.graph_write_authority import row_project
+from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tools.add import stored_description
@@ -742,6 +743,28 @@ def _changed_keys(existing: Any, metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _changed_metadata(
+    existing: Any,
+    metadata: dict[str, Any],
+    *,
+    ctx: AuthContext,
+    content_session: Any,
+    project_id: str | None,
+) -> dict[str, Any]:
+    """The keys an edit changes, once the caller may change them.
+
+    An edit that takes a row out of recall does what a correction does, and
+    takes the same: being its author, or what a delete takes.
+    """
+    changed = _changed_keys(existing, metadata)
+    author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
+    if not author and not graph_metadata_recallable({**existing.metadata, **changed}):
+        await _require_delete_access(
+            existing, ctx=ctx, content_session=content_session, project_id=project_id
+        )
+    return changed
+
+
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
@@ -827,7 +850,13 @@ async def update_entity(
                 )
 
             if "metadata" in update_data:
-                update_data["metadata"] = _changed_keys(existing, update_data["metadata"])
+                update_data["metadata"] = await _changed_metadata(
+                    existing,
+                    update_data["metadata"],
+                    ctx=ctx,
+                    content_session=content_session,
+                    project_id=project_id,
+                )
 
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
