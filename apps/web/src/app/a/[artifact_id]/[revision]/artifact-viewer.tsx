@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { LivingPage } from '@/components/living/living-page';
+import { readMessages } from '@/components/living/surface';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Markdown } from '@/components/ui/markdown';
@@ -70,6 +72,7 @@ function Snapshot({ artifactId, revision, me }: ViewerProps & { me: AuthMeRespon
   }
 
   const artifact = snapshot.data;
+  const living = readMessages(artifact.content);
   const isPrivate = artifact.visibility === 'private';
   const action = isPrivate ? 'Share with organization' : 'Make private';
   const organization = me.organization?.name ?? 'your organization';
@@ -133,7 +136,7 @@ function Snapshot({ artifactId, revision, me }: ViewerProps & { me: AuthMeRespon
           )}
         </div>
       </header>
-      <ArtifactTabs artifact={artifact} me={me} />
+      {living ? <LivingPage messages={living} /> : <ArtifactTabs artifact={artifact} me={me} />}
     </article>
   );
 }
