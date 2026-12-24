@@ -65,6 +65,15 @@ API_IMAGE = "ghcr.io/hyperb1iss/sibyl-api"
 WEB_IMAGE = "ghcr.io/hyperb1iss/sibyl-web"
 
 
+def published_url(service: dict[str, Any], default_port: int) -> str:
+    ports = service.get("ports") or []
+    try:
+        port = int(str(ports[0]).split(":")[-2])
+    except (IndexError, ValueError):
+        port = default_port
+    return f"http://localhost:{port}"
+
+
 @dataclass(frozen=True)
 class Deployment:
     """A compose file and the secrets beside it."""
@@ -142,12 +151,7 @@ class Deployment:
 
     def url(self, service: str) -> str:
         """Where this machine reaches a service, from the host port it publishes."""
-        ports = self.service(service).get("ports") or []
-        try:
-            port = int(str(ports[0]).split(":")[-2])
-        except (IndexError, ValueError):
-            port = {"api": 3334, "web": 3337}[service]
-        return f"http://localhost:{port}"
+        return published_url(self.service(service), {"api": 3334, "web": 3337}[service])
 
     def wait_until_ready(self, timeout: int = 120) -> bool:
         return containers.wait_until_ready(f"{self.url('api')}/api/health/ready", timeout)
@@ -308,6 +312,9 @@ def compose_config(
             "environment": {
                 **server_env,
                 "SIBYL_PUBLIC_URL": f"http://localhost:{web_port}",
+                # Where MCP clients are sent to sign in. The web app's port, the
+                # default, forwards none of the OAuth paths.
+                "SIBYL_SERVER_URL": f"http://localhost:{api_port}",
                 "SIBYL_SERVER_HOST": "0.0.0.0",
                 "SIBYL_SERVER_PORT": "3334",
                 **LOCAL_AUTH_ENV,
@@ -506,8 +513,9 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
 
     Older files pointed both at Valkey through a URL setting Sibyl never read,
     gave the worker no keys, kept the settings key inside the API container,
-    pinned the model, and refused password sign-in once setup was done. Only
-    what the CLI wrote is rewritten; a value edited by hand stays.
+    pinned the model, refused password sign-in once setup was done, and sent MCP
+    clients to sign in at the web app's port. Only what the CLI wrote is
+    rewritten; a value edited by hand stays.
     """
     environment = service.get("environment")
     if not isinstance(environment, dict):
@@ -533,6 +541,12 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
     if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in environment):
         for key, value in LOCAL_AUTH_ENV.items():
             environment.setdefault(key, value)
+        # A sign-in provider returns people only to the address it was given, and
+        # a server with a public address of its own is not on localhost.
+        if "SIBYL_GITHUB_CLIENT_ID" not in environment and str(
+            environment.get("SIBYL_PUBLIC_URL")
+        ).startswith("http://localhost:"):
+            environment.setdefault("SIBYL_SERVER_URL", published_url(service, 3334))
     probe = (service.get("healthcheck") or {}).get("test") or [""]
     if "localhost:3334/api/health" in str(probe[-1]):
         ours = deepcopy(API_HEALTHCHECK)

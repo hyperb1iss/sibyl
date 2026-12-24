@@ -14,6 +14,7 @@ services:
       - "3344:3334"
     environment:
       SIBYL_PUBLIC_URL: http://localhost:3347
+      SIBYL_SERVER_URL: http://localhost:3344
 
   worker:
     container_name: sibyl-test-worker

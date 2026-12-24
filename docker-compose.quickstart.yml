@@ -76,6 +76,8 @@ services:
       # Unset, the api and worker read the key secrets-init wrote to sibyl_secrets.
       SIBYL_SETTINGS_KEY: ${SIBYL_SETTINGS_KEY:-}
       SIBYL_PUBLIC_URL: http://localhost:${SIBYL_WEB_PORT:-3337}
+      # Where MCP clients sign in. The web app's port does not forward those paths.
+      SIBYL_SERVER_URL: http://localhost:${SIBYL_SERVER_PORT:-3334}
       # AI Providers (optional — can be configured via UI during onboarding)
       SIBYL_OPENAI_API_KEY: ${SIBYL_OPENAI_API_KEY:-}
       SIBYL_ANTHROPIC_API_KEY: ${SIBYL_ANTHROPIC_API_KEY:-}
