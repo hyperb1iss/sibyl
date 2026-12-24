@@ -44,15 +44,13 @@ _MUTATION_TOKENS: Final = re.compile(
 
 # The bookkeeping contract. A statement sent with one of these as its
 # ``_query_label`` touches usage and activity bookkeeping only: the recall and
-# citation stamps (last_recalled_at, last_used_at, retrieval_count,
-# citation_count, misled_count) and the project activity counters
-# (last_activity_at, total_tasks, completed_tasks, in_progress_tasks, with
-# the updated_at they carry). None of it changes what a graph reader renders
-# or proves, and every search, context pack and recall writes it, so the
-# write seam leaves the caches alone for these. Anything structural (create,
-# delete, relate, status, visibility, attributes) ships without a label or
-# with any other label and bumps the generation. Adding a label here is a
-# claim that its statement can never change a rendered or proven fact.
+# citation stamps and the project activity counters that services.bookkeeping
+# lists by name. None of it changes what a graph reader renders or proves,
+# and every search, context pack and recall writes it, so the write seam
+# leaves the caches alone for these. Anything structural (create, delete,
+# relate, status, visibility, attributes) ships without a label or with any
+# other label and bumps the generation. Adding a label here is a claim that
+# its statement can never change a rendered or proven fact.
 BOOKKEEPING_QUERY_LABELS: Final = frozenset({"usage.graph_stamp", "entity.bookkeeping"})
 
 

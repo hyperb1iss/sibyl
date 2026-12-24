@@ -315,7 +315,7 @@ async def test_a_retired_memory_is_not_asked_and_does_not_hold_the_line(probe_gr
     manager, asked = probe_graph
     await _write_memory(manager, "retired", age=timedelta(days=1))
     await _write_memory(manager, "current", age=timedelta(days=2))
-    await manager.write_bookkeeping("retired", {"lifecycle_state": "archived"})
+    await manager.update("retired", {"lifecycle_state": "archived"})
 
     first, second = [
         await replay_memory_probes({}, group_id=_GROUP, max_memories=1) for _ in range(2)
@@ -334,17 +334,17 @@ async def test_a_replay_leaves_the_memory_as_it_was(probe_graph, monkeypatch) ->
     before = await manager.get("old-note")
     rehearse = probes.rehearse_memory_probes
 
-    async def rehearse_while_someone_edits(client: Any, **kwargs: Any) -> dict[str, Any]:
-        await manager.write_bookkeeping("old-note", {"status": "closed"})
+    async def rehearse_while_activity_lands(client: Any, **kwargs: Any) -> dict[str, Any]:
+        await manager.write_bookkeeping("old-note", {"total_tasks": 3})
         return await rehearse(client, **kwargs)
 
-    monkeypatch.setattr(probes, "rehearse_memory_probes", rehearse_while_someone_edits)
+    monkeypatch.setattr(probes, "rehearse_memory_probes", rehearse_while_activity_lands)
     summary = await replay_memory_probes({}, group_id=_GROUP)
 
     after = await manager.get("old-note")
     assert summary["failures"] == 0
     assert after.metadata["probe_last_replay"]["retrievable"] == 1
-    assert after.metadata["status"] == "closed"
+    assert after.metadata["total_tasks"] == 3
     assert after.revision == before.revision
 
 

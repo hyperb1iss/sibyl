@@ -136,5 +136,11 @@ async def test_write_bookkeeping_merges_fields_and_leaves_revision_alone() -> No
             )
         )
         assert rows[0]["revision"] == before.revision
+
+        # Readers leave the activity fields out by name, so an edit sent this
+        # way would go unnoticed.
+        with pytest.raises(ValueError, match="not bookkeeping: status"):
+            await manager.write_bookkeeping("proj-hot", {"total_tasks": 4, "status": "archived"})
+        assert (await manager.get("proj-hot")).metadata["total_tasks"] == 3
     finally:
         await client.close()
