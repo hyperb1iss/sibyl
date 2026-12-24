@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthProviders, useSetupStatus } from '@/lib/hooks';
 import { render, screen, within } from '@/test/utils';
 import LoginPage from './page';
@@ -66,6 +66,8 @@ function authProvidersResult(data: ReturnType<typeof useAuthProviders>['data']) 
 }
 
 describe('LoginPage', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     routerReplace.mockClear();
     apiMocks.requestPasswordReset.mockReset();
@@ -176,6 +178,19 @@ describe('LoginPage', () => {
 
     expect(screen.getByRole('link', { name: 'continue with Entra' })).toBeInTheDocument();
     expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it('offers another try, not a password form, when the ways to sign in did not load', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    vi.mocked(useAuthProviders).mockReturnValue(authProvidersResult(undefined));
+
+    const { container, user } = render(<LoginPage />);
+
+    expect(screen.getByRole('heading', { name: "the server isn't answering." })).toHaveFocus();
+    expect(container.querySelector('form')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'try again' }));
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('preserves safe next redirects on OIDC links', () => {

@@ -86,6 +86,24 @@ export function EntryNotice({ tone, children }: { tone: 'bad' | 'good'; children
   );
 }
 
+/** In place of a page that cannot say anything true until the server answers. */
+export function ServerNotAnswering() {
+  return (
+    <>
+      <EntryHeading focus lead="Check that Sibyl's server is running, then try again.">
+        the server isn't answering.
+      </EntryHeading>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className={`${ENTRY_BUTTON} max-w-md`}
+      >
+        try again
+      </button>
+    </>
+  );
+}
+
 /** The shape of a form that is on its way. */
 export function EntrySkeleton({ label = 'Loading' }: { label?: string }) {
   return (

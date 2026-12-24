@@ -11,6 +11,7 @@ import {
   EntryHeading,
   EntryNotice,
   EntrySkeleton,
+  ServerNotAnswering,
 } from '@/components/entry/entry-parts';
 import { Textarea } from '@/components/ui/input';
 import { type AuthProvider, api } from '@/lib/api';
@@ -109,6 +110,11 @@ function LoginContent() {
 
   if (isCheckingSetup || isCheckingProviders || opensSetup) {
     return <EntrySkeleton label={opensSetup ? 'Opening setup' : 'Loading'} />;
+  }
+
+  // A guess here would show a password form to people who have no password.
+  if (!authProviders) {
+    return <ServerNotAnswering />;
   }
 
   if (mode === 'reset') {

@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { EntryFrame } from '@/components/entry/entry-frame';
-import { ENTRY_BUTTON, EntryHeading, EntrySkeleton } from '@/components/entry/entry-parts';
+import { EntrySkeleton, ServerNotAnswering } from '@/components/entry/entry-parts';
 import { SetupWizard } from '@/components/setup';
 import { isSetupAlreadyInitializedError } from '@/lib/api';
 import { useSetupStatus } from '@/lib/hooks';
@@ -30,16 +30,7 @@ export default function SetupPage() {
   if (error && !isSetupAlreadyInitializedError(error)) {
     return (
       <EntryFrame lit={0}>
-        <EntryHeading lead="Check that Sibyl's server is running, then try again.">
-          the server isn't answering.
-        </EntryHeading>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className={`${ENTRY_BUTTON} max-w-md`}
-        >
-          try again
-        </button>
+        <ServerNotAnswering />
       </EntryFrame>
     );
   }
