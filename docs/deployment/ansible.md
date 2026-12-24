@@ -112,6 +112,8 @@ network.
 
 - **Logs:**
   `sudo docker compose --env-file /opt/sibyl/.env -f /opt/sibyl/docker-compose.yml logs -f`
+- **Reboots:** the stack starts by itself. If a start fails, for example because Tailscale has no
+  address yet, systemd tries again every 15 seconds. `journalctl -u sibyl` shows why it failed.
 - **Upgrade:** set the collection's `version` in `requirements.yml` to the new release tag, install
   it with `ansible-galaxy collection install -r requirements.yml --force`, and run the playbook
   again. [Back up](../admin/backup-restore.md) first.
