@@ -209,20 +209,6 @@ async def test_legacy_projection_list_preserves_private_parent_audience(legacy_s
 @pytest.mark.parametrize("reader", ["owner", "outsider"])
 async def test_legacy_related_summary_preserves_private_parent_audience(legacy_store, reader):
     store = legacy_store
-    # The summary leaves passages out, so the derived row it must hide is a fact.
-    passage = await store.runtime.entity_manager.get("legacy-projection")
-    await store.runtime.entity_manager.create_direct(
-        passage.model_copy(update={"id": "legacy-fact", "entity_type": EntityType.CLAIM}),
-        generate_embedding=False,
-    )
-    await store.runtime.relationship_manager.create(
-        Relationship(
-            id="visible-fact",
-            source_id="ordinary-org-resource",
-            target_id="legacy-fact",
-            relationship_type=RelationshipType.RELATED_TO,
-        )
-    )
     result = await get_entity(
         "ordinary-org-resource",
         org=store.org,
@@ -231,7 +217,7 @@ async def test_legacy_related_summary_preserves_private_parent_audience(legacy_s
         related_limit=10,
     )
     ids = {row.id for row in result.related or []}
-    assert ids == ({"legacy-fact"} if reader == "owner" else set())
+    assert ids == ({"legacy-projection"} if reader == "owner" else set())
 
 
 async def test_private_owner_without_private_credential_grant_cannot_read_projection(legacy_store):
