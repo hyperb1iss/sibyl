@@ -19,6 +19,7 @@ from sibyl_cli.auth_store import (
     unwritable_store_problem,
 )
 from sibyl_cli.client_transport import RENEW_OUTSIDE_SANDBOX
+from sibyl_cli.common import notice
 
 
 def _unsaved_renewal_message(exc: AuthStoreNotWritableError) -> str:
@@ -26,13 +27,19 @@ def _unsaved_renewal_message(exc: AuthStoreNotWritableError) -> str:
 
 
 async def _finish_despite_cancellation[T](work: Coroutine[Any, Any, T]) -> T:
-    """Run this to its end, and only then let a cancellation through."""
+    """Run a renewal to its end, and only then let a cancellation through.
+
+    A second Ctrl-C still stops it: asyncio turns that one into a
+    KeyboardInterrupt instead of another cancellation.
+    """
     task = asyncio.ensure_future(work)
     cancelled = False
     while not task.done():
         try:
             await asyncio.wait({task})
         except asyncio.CancelledError:
+            if not cancelled:
+                notice("Finishing the sign-in first. Press Ctrl-C again to stop it now.")
             cancelled = True
     if cancelled:
         raise asyncio.CancelledError from (None if task.cancelled() else task.exception())

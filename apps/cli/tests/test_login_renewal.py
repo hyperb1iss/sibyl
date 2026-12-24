@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Coroutine, Iterator
@@ -43,6 +46,8 @@ class Server(ThreadingHTTPServer):
         self.renewals = 0
         self.renewing = threading.Event()
         self.renewed = threading.Event()
+        self.answering = threading.Event()
+        self.answering.set()
 
     @property
     def url(self) -> str:
@@ -71,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/auth/refresh":
             self.server.renewals += 1
             self.server.renewing.set()
+            self.server.answering.wait(60)
             time.sleep(0.2)
             self.answer(
                 200,
@@ -190,7 +196,7 @@ def test_a_renewal_updates_the_login_it_was_read_from(server: Server, own_login:
 
 @pytest.mark.parametrize("interruptions", [1, 3])
 def test_an_interrupted_command_keeps_the_login_it_was_renewing(
-    server: Server, interruptions: int
+    server: Server, capsys: pytest.CaptureFixture[str], interruptions: int
 ) -> None:
     """The server has already spent the old refresh token by then."""
     auth_store.set_tokens(server.url, "access-1", refresh_token="refresh-1", expires_in=3600)
@@ -208,6 +214,38 @@ def test_an_interrupted_command_keeps_the_login_it_was_renewing(
     assert finish(interrupted())
     stored = auth_store.read_server_credentials(server.url)
     assert (stored["access_token"], stored["refresh_token"]) == ("access-2", "refresh-2")
+    assert capsys.readouterr().err.count("Press Ctrl-C again") == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGINT to send")
+def test_ctrl_c_says_what_it_waits_for_and_pressing_it_again_stops(server: Server) -> None:
+    server.answering.clear()
+    auth_store.set_tokens(server.url, "access-1", refresh_token="refresh-1", expires_in=-1)
+    program = "from sibyl_cli.entrypoint import main; main()"
+
+    with subprocess.Popen(
+        [sys.executable, "-c", program, "auth", "status", "--json"],
+        env={**os.environ, "BROWSER": "true"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as command:
+        try:
+            assert server.renewing.wait(20)
+            command.send_signal(signal.SIGINT)
+            assert command.stderr is not None
+            assert "Press Ctrl-C again to stop" in command.stderr.readline()
+            assert command.poll() is None
+
+            command.send_signal(signal.SIGINT)
+            output, _ = command.communicate(timeout=10)
+        finally:
+            command.kill()
+            server.answering.set()
+
+    assert output == ""
+    assert command.returncode != 0
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows takes no lock")
