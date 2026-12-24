@@ -13,6 +13,14 @@ from sibyl_core.models.tasks import AuthorType, Note
 _AUDIENCE_KEYS = ("project_id", "memory_scope", "scope_key", "principal_id")
 
 
+def task_note_audience(task: Entity) -> dict[str, Any]:
+    """The fields that let exactly the readers of ``task`` read a note on it."""
+    fields = dict(task.metadata)
+    if project_id := getattr(task, "project_id", None):
+        fields["project_id"] = project_id
+    return {key: fields[key] for key in _AUDIENCE_KEYS if fields.get(key) is not None}
+
+
 async def write_task_note(
     task: Entity,
     *,
@@ -27,13 +35,9 @@ async def write_task_note(
 ) -> Note:
     """Store a note on ``task``, readable by the people who can read the task.
 
-    Every note goes through here. A note says nothing of its own about who may
-    read it, so one stored without its task's audience is open to everybody in
-    the organization.
+    A note says nothing of its own about who may read it, so one stored without
+    its task's audience is open to everybody in the organization.
     """
-    fields = dict(task.metadata)
-    if project_id := getattr(task, "project_id", None):
-        fields["project_id"] = project_id
     note = Note(
         id=note_id,
         name=content[:50] + ("..." if len(content) > 50 else ""),
@@ -43,7 +47,7 @@ async def write_task_note(
         author_name=author_name,
         created_at=created_at,
         created_by=created_by,
-        metadata={key: fields[key] for key in _AUDIENCE_KEYS if fields.get(key) is not None},
+        metadata=task_note_audience(task),
     )
     await entity_manager.create_direct(note)
     await relationship_manager.create(
@@ -57,4 +61,4 @@ async def write_task_note(
     return note
 
 
-__all__ = ["write_task_note"]
+__all__ = ["task_note_audience", "write_task_note"]

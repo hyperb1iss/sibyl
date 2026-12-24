@@ -485,6 +485,9 @@ async def _add_mcp_entity(
     ):
         # A project's creator owns it, and a bot never owns a project.
         raise ValueError("bot_forbidden: bots cannot create projects")
+    if normalized_entity_type == "note" and (metadata or {}).get("task_id"):
+        # Only that action checks the task and gives the note the task's readers.
+        raise ValueError("Use manage with action add_note to write a note on a task.")
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,

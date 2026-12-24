@@ -35,7 +35,7 @@ from sibyl.api.routes.net import (
     resolve_inbox,
     task_thread_pin,
 )
-from sibyl.api.schemas import EntityResponse, MutationReceipt
+from sibyl.api.schemas import EntityCreate, EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
 from sibyl.api.websocket import broadcast_event, entity_change_payload
 from sibyl.auth.authorization import verify_entity_project_access
@@ -56,10 +56,12 @@ from sibyl.services.work_item_workflow import (
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
 from sibyl_core.auth.memory_policy import (
+    MEMORY_OWNER_METADATA_KEYS,
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -67,7 +69,7 @@ from sibyl_core.services.net import (
     normalize_body,
     normalize_channel,
 )
-from sibyl_core.tasks.notes import write_task_note
+from sibyl_core.tasks.notes import task_note_audience, write_task_note
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -149,6 +151,25 @@ async def _verify_task_access(
     ):
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
     return entity
+
+
+async def address_task_note(
+    entity: EntityCreate, *, org: AuthOrganization, ctx: AuthContext
+) -> EntityCreate:
+    """Give a note that names a task the readers of that task.
+
+    Whoever may read the task finds the note on it, so writing one takes the
+    access any other write to the task does. What the request says about the
+    readers itself is dropped.
+    """
+    task_id = str(entity.metadata.get("task_id") or "").strip()
+    if entity.entity_type != EntityType.NOTE or not task_id:
+        return entity
+    task = await _verify_task_access(task_id, org, ctx)
+    named = MEMORY_OWNER_METADATA_KEYS | {"project_id"}
+    metadata = {key: value for key, value in entity.metadata.items() if key not in named}
+    metadata |= {**task_note_audience(task), "task_id": task_id}
+    return entity.model_copy(update={"metadata": metadata})
 
 
 router = APIRouter(

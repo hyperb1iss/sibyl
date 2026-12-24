@@ -31,6 +31,7 @@ from sibyl.api.routes import (
     entity_policy as policy,
     entity_serialization as serialization,
 )
+from sibyl.api.routes.tasks import address_task_note
 from sibyl.api.schemas import (
     EntityCreate,
     EntityResponse,
@@ -318,6 +319,10 @@ async def create_entity(
             status_code=422, detail="Protected writes require authenticated sync=true"
         )
 
+    # The body as it was sent: a retry still matches it after the task has moved.
+    requested = entity.model_dump(mode="json")
+    entity = await address_task_note(entity, org=org, ctx=ctx)
+
     # Extract task-specific fields from metadata if present
     project = entity.metadata.get("project_id") if entity.metadata else None
     epic = entity.metadata.get("epic_id") if entity.metadata else None
@@ -349,7 +354,7 @@ async def create_entity(
     # repeats one the client sent.
     request_metadata: dict[str, object] = without_client_embedding_stamp(entity.metadata)
     idempotency_payload = {
-        "body": entity.model_dump(mode="json"),
+        "body": requested,
         "query": {"sync": sync},
     }
 
@@ -615,6 +620,20 @@ async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
     return existing
 
 
+def _patchable_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
+    """The part of a patch that this row lets its caller set.
+
+    Only the routes that check a task put a note on it, and a note that is on
+    one goes where the task goes.
+    """
+    if existing.entity_type != EntityType.NOTE:
+        return patch
+    fixed = {"task_id"}
+    if (existing.metadata or {}).get("task_id"):
+        fixed.add("project_id")
+    return {key: value for key, value in patch.items() if key not in fixed}
+
+
 async def _authorize_move(
     content_session: Any, ctx: AuthContext, existing: Any, metadata: dict[str, Any]
 ) -> dict[str, Any]:
@@ -751,10 +770,11 @@ async def update_entity(
             if update.tags is not None:
                 update_data["tags"] = update.tags
             if update.metadata is not None:
+                patch = _patchable_metadata(existing, update.metadata)
                 update_data["metadata"] = _patched_metadata(
                     existing,
-                    update.metadata,
-                    moved=await _authorize_move(content_session, ctx, existing, update.metadata),
+                    patch,
+                    moved=await _authorize_move(content_session, ctx, existing, patch),
                     actor_id=str(ctx.user.id) if ctx.user is not None else None,
                 )
 

@@ -918,6 +918,38 @@ async def test_add_mcp_entity_creates_project_record_for_projects() -> None:
 
 
 @pytest.mark.asyncio
+async def test_add_mcp_entity_leaves_a_task_note_to_the_action_that_checks_the_task() -> None:
+    ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
+    add = AsyncMock(return_value={"success": True, "id": "note_1"})
+
+    with (
+        patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
+        patch("sibyl.mcp_tools.context.get_accessible_projects", AsyncMock(return_value=None)),
+        patch("sibyl_core.tools.core.add", add),
+        pytest.raises(ValueError, match="add_note"),
+    ):
+        await _add_mcp_entity(
+            title="Root cause",
+            content="The lock was never released.",
+            entity_type="Note",
+            category=None,
+            languages=None,
+            tags=None,
+            related_to=None,
+            metadata={"task_id": "task_theirs"},
+            project=None,
+            priority=None,
+            assignees=None,
+            due_date=None,
+            technologies=None,
+            depends_on=None,
+            repository_url=None,
+        )
+
+    add.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_add_mcp_entity_requires_project_for_restricted_credentials() -> None:
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     add = AsyncMock()

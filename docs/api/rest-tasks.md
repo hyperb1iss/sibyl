@@ -317,7 +317,10 @@ have the task, nothing happens, and you get `changed: false` and `message: null`
 POST /api/tasks/{task_id}/notes
 ```
 
-Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is optional.
+Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is optional. You need
+write access to the task, and everyone who can read the task can read the note. The same holds for a
+`note` entity created through [`POST /api/entities`](rest-entities.md) with a `metadata.task_id`.
+Updating the entity can't put it on another task.
 
 ```json
 {

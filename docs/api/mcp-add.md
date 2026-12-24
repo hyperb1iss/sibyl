@@ -61,6 +61,9 @@ An `entity_type` that Sibyl does not know is saved as `episode`. An invalid `pri
 `medium`, and a `due_date` that cannot be read is dropped.
 [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
+To write a note on a task, use [`manage`](mcp-manage.md) with the action `add_note`. `add` refuses a
+`note` with a `task_id` in its `metadata`.
+
 :::
 
 ### Links
