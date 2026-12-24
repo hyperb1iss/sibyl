@@ -36,7 +36,7 @@ from sibyl.api.schemas import (
     EntityResponse,
     EntityUpdate,
 )
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -493,7 +493,7 @@ async def create_entity(
         # Broadcast pending creation event
         await broadcast_event(
             WSEvent.ENTITY_PENDING,
-            entity_change_payload(result.id, entity.entity_type.value),
+            {"id": result.id, "entity_type": entity.entity_type.value},
             org_id=str(org.id),
         )
         if ctx.user is not None:
@@ -532,7 +532,7 @@ async def create_entity(
     # Broadcast creation event (scoped to org)
     await broadcast_event(
         WSEvent.ENTITY_CREATED,
-        entity_change_payload(result.id, entity.entity_type.value),
+        {"id": result.id, "entity_type": entity.entity_type.value},
         org_id=str(org.id),
     )
 
@@ -812,7 +812,7 @@ async def update_entity(
             # Broadcast update event (scoped to org)
             await broadcast_event(
                 WSEvent.ENTITY_UPDATED,
-                entity_change_payload(response.id, response.entity_type.value),
+                {"id": response.id, "entity_type": response.entity_type.value},
                 org_id=str(org.id),
             )
 
@@ -1095,7 +1095,7 @@ async def delete_entity(
             # Broadcast deletion event (scoped to org)
             await broadcast_event(
                 WSEvent.ENTITY_DELETED,
-                entity_change_payload(entity_id, existing.entity_type.value),
+                {"id": entity_id, "entity_type": existing.entity_type.value},
                 org_id=str(org.id),
             )
 

@@ -13,7 +13,11 @@ import type { SourceImportStatusResponse } from './api/memory';
 export interface EntityEventPayload {
   id: string;
   entity_type?: string;
-  type?: string; // Alternative field name from backend
+  action?: string;
+  status?: string;
+  revision?: number;
+  /** Names of the fields that changed, never what they hold. */
+  fields?: string[];
 }
 
 /** Connection status payload */
@@ -21,14 +25,13 @@ export interface ConnectionStatusPayload {
   status: ConnectionStatus;
 }
 
-/** Crawl lifecycle payloads */
-export interface CrawlStartedPayload {
+/** A crawl or a sync of this source started or ended */
+export interface CrawlSourcePayload {
   source_id: string;
 }
 
 export interface CrawlProgressPayload {
   source_id: string;
-  source_name?: string;
   pages_crawled?: number;
   max_pages?: number;
   current_url?: string;
@@ -38,18 +41,6 @@ export interface CrawlProgressPayload {
   chunks_created?: number;
   chunks_added?: number;
   errors?: number;
-}
-
-export interface CrawlCompletePayload {
-  source_id: string;
-  error?: string;
-}
-
-export interface CrawlSyncCompletePayload extends CrawlCompletePayload {
-  status?: string;
-  document_count?: number;
-  chunk_count?: number;
-  changes?: Record<string, string | null>;
 }
 
 /** Permission changed payload */
@@ -70,18 +61,11 @@ export interface BackupEventPayload {
   backup_id: string;
   organization_id?: string;
   job_id?: string;
-  error?: string;
-  success?: boolean;
-  archive_path?: string;
-  archive_size_bytes?: number;
-  duration_seconds?: number;
 }
 
 export interface GraphUpdatedPayload {
-  source_id?: string;
   chunks_processed?: number;
   new_entities_created?: number;
-  [key: string]: unknown;
 }
 
 export interface RawCaptureChangedPayload {
@@ -126,10 +110,10 @@ export interface WebSocketEventPayloadMap {
   entity_deleted: EntityEventPayload;
   entity_pending: EntityEventPayload;
   search_complete: Record<string, unknown>;
-  crawl_started: CrawlStartedPayload;
+  crawl_started: CrawlSourcePayload;
   crawl_progress: CrawlProgressPayload;
-  crawl_complete: CrawlCompletePayload;
-  crawl_sync_complete: CrawlSyncCompletePayload;
+  crawl_complete: CrawlSourcePayload;
+  crawl_sync_complete: CrawlSourcePayload;
   health_update: Record<string, unknown>;
   heartbeat: Record<string, unknown>;
   connection_status: ConnectionStatusPayload;

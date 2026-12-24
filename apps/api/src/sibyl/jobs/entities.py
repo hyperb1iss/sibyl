@@ -867,7 +867,6 @@ async def create_entity(  # noqa: PLR0915
             {
                 "id": created_id,
                 "entity_type": entity_type,
-                "name": entity_data.get("name"),
             },
             org_id=group_id,
         )
@@ -1188,8 +1187,6 @@ async def create_learning_episode(
             {
                 "id": episode_id,
                 "entity_type": "episode",
-                "name": episode.name,
-                "derived_from": task.id,
             },
             org_id=group_id,
         )
@@ -1314,8 +1311,6 @@ async def create_learning_procedure(
             {
                 "id": procedure_id,
                 "entity_type": "procedure",
-                "name": procedure.name,
-                "derived_from": task.id,
             },
             org_id=group_id,
         )
@@ -1458,15 +1453,16 @@ async def update_task(
                 await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
 
         # Broadcast outside the lock
-        broadcast_data: dict[str, Any] = {
-            "id": task_id,
-            "entity_type": "task",
-            "action": "update_task",
-            **updates,
-        }
-        if updated:
-            broadcast_data["name"] = updated.name
-        await _safe_broadcast(WSEvent.ENTITY_UPDATED, broadcast_data, org_id=group_id)
+        await _safe_broadcast(
+            WSEvent.ENTITY_UPDATED,
+            {
+                "id": task_id,
+                "entity_type": "task",
+                "action": "update_task",
+                "fields": list(updates.keys()),
+            },
+            org_id=group_id,
+        )
 
         log.info("update_task_completed", task_id=task_id, fields=list(updates.keys()))
         return {

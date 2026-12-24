@@ -37,7 +37,7 @@ from sibyl.api.routes.net import (
 )
 from sibyl.api.schemas import EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -325,7 +325,7 @@ async def create_task(
 
     await broadcast_event(
         WSEvent.ENTITY_CREATED,
-        entity_change_payload(task_id, "task"),
+        {"id": task_id, "entity_type": "task"},
         org_id=str(org.id),
     )
 
@@ -367,7 +367,7 @@ async def _broadcast_task_update(
     """Broadcast task update event (scoped to org)."""
     await broadcast_event(
         WSEvent.ENTITY_UPDATED,
-        entity_change_payload(task_id, "task", action=action, **data),
+        {"id": task_id, "entity_type": "task", "action": action, "fields": list(data)},
         org_id=org_id,
     )
 
@@ -1028,12 +1028,7 @@ async def update_task(
             runtime, task_id, request, update_data, project_id=project_id
         )
 
-        await _broadcast_task_update(
-            task_id,
-            "update_task",
-            {"name": updated.name, **update_data},
-            org_id=group_id,
-        )
+        await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
 
         updated_revision = getattr(updated, "revision", 1)
         response = TaskActionResponse(
@@ -1229,9 +1224,7 @@ async def _change_assignees(
         request = UpdateTaskRequest(assignees=wanted)
         update_data = _build_update_data(request, user_id)
         updated, _ = await _write_task_update(runtime, task_id, request, update_data)
-        await _broadcast_task_update(
-            task_id, "update_task", {"name": updated.name, **update_data}, org_id=group_id
-        )
+        await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
         return updated, True
 
 

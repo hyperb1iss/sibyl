@@ -75,12 +75,12 @@ class TestTaskTransition:
         engine.start_task.assert_awaited_once_with("task-1", "nova", expected_revision=1)
         # Broadcast fired with the canonical task payload.
         broadcast.assert_awaited_once()
-        event_payload = broadcast.await_args.args[1]
-        assert event_payload["id"] == "task-1"
-        assert event_payload["entity_type"] == "task"
-        assert event_payload["action"] == "start_task"
-        assert event_payload["status"] == "doing"
-        assert event_payload["branch_name"] == "feature/x"
+        assert broadcast.await_args.args[1] == {
+            "id": "task-1",
+            "entity_type": "task",
+            "action": "start_task",
+            "status": "doing",
+        }
 
         assert result.entity_type == EntityType.TASK
         assert result.response_data == {
@@ -130,7 +130,7 @@ class TestTaskTransition:
         engine.start_task.assert_awaited_once_with("task-1", assigned)
 
     @pytest.mark.asyncio
-    async def test_block_task_response_keeps_reason_broadcast_keeps_blocker(self) -> None:
+    async def test_blocking_a_task_tells_its_caller_the_reason_and_nobody_else(self) -> None:
         engine = SimpleNamespace(block_task=AsyncMock(return_value=_task(status="blocked")))
         runtime = SimpleNamespace(
             client=object(), entity_manager=MagicMock(), relationship_manager=MagicMock()
@@ -148,10 +148,8 @@ class TestTaskTransition:
             )
 
         engine.block_task.assert_awaited_once_with("task-1", "waiting")
-        # REST contract divergence preserved: response carries reason, wire carries blocker.
         assert result.response_data == {"status": "blocked", "reason": "waiting"}
-        assert broadcast.await_args.args[1]["blocker"] == "waiting"
-        assert "reason" not in broadcast.await_args.args[1]
+        assert "waiting" not in str(broadcast.await_args)
 
     @pytest.mark.asyncio
     async def test_completion_records_the_authenticated_actor_not_the_payload(self) -> None:

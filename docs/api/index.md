@@ -280,8 +280,8 @@ ws.onmessage = (message) => {
 ```
 
 The server sends a `heartbeat` every 30 seconds and drops a client that does not answer with `pong`
-within 10. Events carry IDs and types but no titles or content, because every connection in the
-organization receives them.
+within 10. Events carry IDs, types, and the names of changed fields, but no titles or content,
+because every connection in the organization receives them.
 
 To receive only some events, send `{"type": "subscribe", "topics": ["entity_updated"]}`. The topics
 are:
