@@ -113,12 +113,27 @@ async def first_member_handle(client: _Queries, user_id: str) -> str:
     return pick_handle(handle_base(email, name), ())
 
 
-async def create_membership(client: _Queries, record: Mapping[str, object]) -> object:
+# Writes a membership and takes its handle out of retirement, if it was there.
+JOIN = """{
+    DELETE retired_member_handles
+        WHERE organization_id = $record.organization_id AND handle = $record.handle;
+    RETURN CREATE organization_members CONTENT $record;
+}"""
+
+
+async def create_membership(
+    client: _Queries,
+    record: Mapping[str, object],
+    *,
+    query: str = f"RETURN {JOIN};",
+    **params: object,
+) -> object:
     """Create a membership carrying the member's handle; returns the CREATE's result.
 
     A member rejoining takes back the handle they held when they left; anyone
     else gets a fresh one, past every handle held or retired in the
-    organization.
+    organization. A caller whose membership rests on another row, such as an
+    invitation, passes the transaction that runs ``JOIN`` and its ``params``.
     """
     organization_id = str(record["organization_id"])
     user_id = str(record["user_id"])
@@ -127,20 +142,12 @@ async def create_membership(client: _Queries, record: Mapping[str, object]) -> o
         held = await _members(client, organization_id)
         own = next((str(row["handle"]) for row in retired if row.get("user_id") == user_id), None)
         if own is not None and own not in {str(row.get("handle")) for row in held}:
-            await client.execute_query(
-                "DELETE FROM retired_member_handles "
-                "WHERE organization_id = $organization_id AND handle = $handle;",
-                organization_id=organization_id,
-                handle=own,
-            )
             handle = own
         else:
             email, name = await _identity(client, user_id)
             taken = {str(row["handle"]) for row in (*held, *retired) if row.get("handle")}
             handle = pick_handle(handle_base(email, name), taken)
-        return await client.execute_query(
-            "CREATE organization_members CONTENT $record;", record={**record, "handle": handle}
-        )
+        return await client.execute_query(query, record={**record, "handle": handle}, **params)
 
 
 async def retire_member_handles(
@@ -249,6 +256,7 @@ async def handle_retired(client: _Queries, *, organization_id: str, handle: str)
 
 __all__ = [
     "HANDLES_LOCK_ENTITY",
+    "JOIN",
     "create_membership",
     "first_member_handle",
     "handle_owner",

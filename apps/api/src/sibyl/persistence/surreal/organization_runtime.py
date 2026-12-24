@@ -35,7 +35,7 @@ from sibyl.persistence.organization_common import (
     can_manage_project_members,
     can_manage_project_settings,
 )
-from sibyl.persistence.surreal.auth import surreal_auth_client_scope
+from sibyl.persistence.surreal.auth import _ORG_ROLE_RANK, surreal_auth_client_scope
 from sibyl.persistence.surreal.auth_runtime import SurrealSessionRepository
 from sibyl.persistence.surreal.auth_runtime._common import (
     BOT_FORBIDDEN_ORG_ROLES,
@@ -43,10 +43,12 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _session_id_from_access_token,
     bot_role_ceiling_error,
     is_service_record,
+    only_while,
 )
 from sibyl.persistence.surreal.auth_runtime.projects import verify_entity_project_access
 from sibyl.persistence.surreal.auth_runtime.sessions import resolve_auth_context
 from sibyl.persistence.surreal.member_handles import (
+    JOIN,
     create_membership,
     first_member_handle,
     retire_member_handles,
@@ -323,22 +325,6 @@ async def _require_org_admin(
                 role=role,
             ),
         )
-
-
-async def _replace_org_invitation_record(
-    client: QueryClient, *, uuid: UUID, record: SurrealRecord
-) -> SurrealRecord:
-    created = _normalize_records(
-        await client.execute_query(
-            "UPSERT organization_invitations CONTENT $record WHERE uuid = $uuid;",
-            uuid=str(uuid),
-            record=record,
-        )
-    )
-    if not created:
-        msg = f"Failed to write organization invitation {uuid}"
-        raise RuntimeError(msg)
-    return created[0]
 
 
 async def _load_org_member_add_records(
@@ -1559,6 +1545,23 @@ async def delete_org_invitation(
         )
 
 
+# Uses up an invitation that still stands. Revoking it deletes this row, and so
+# does deleting its organization.
+_SPEND_INVITATION = (
+    "UPDATE organization_invitations "
+    "SET accepted_at = $now, accepted_by_user_id = $user_id, updated_at = $now "
+    "WHERE uuid = $invitation_id AND accepted_at = NONE "
+    "AND (expires_at = NONE OR expires_at > $now)"
+)
+# An invitation gives access and never takes any: an owner whom an admin invites
+# as a member stays an owner.
+_RAISE_ROLE = """{
+    UPDATE organization_members SET role = $role, updated_at = $now
+        WHERE uuid = $membership_id AND role IN $lower_roles;
+    RETURN SELECT * FROM organization_members WHERE uuid = $membership_id;
+}"""
+
+
 async def accept_org_invitation(
     *,
     token: str,
@@ -1596,9 +1599,11 @@ async def accept_org_invitation(
                 actor_role=creator_role,
                 requested_role=OrganizationRole.OWNER,
             )
+        invitation_id = _coerce_uuid(invite.get("uuid"), field_name="organization_invitations.uuid")
         now = _utcnow()
+        spending = {"invitation_id": str(invitation_id), "user_id": str(user.id), "now": now}
         if membership is None:
-            member_write_result = await create_membership(
+            joined = await create_membership(
                 client,
                 {
                     "uuid": str(uuid4()),
@@ -1608,25 +1613,28 @@ async def accept_org_invitation(
                     "created_at": now,
                     "updated_at": now,
                 },
+                query=only_while(_SPEND_INVITATION, JOIN),
+                **spending,
             )
         else:
-            member_write_result = await client.execute_query(
-                """
-                    UPDATE organization_members
-                    SET role = $role,
-                        updated_at = $updated_at
-                    WHERE uuid = $uuid;
-                """,
-                uuid=str(_coerce_uuid(membership.get("uuid"), field_name="membership.uuid")),
+            joined = await client.execute_query(
+                only_while(_SPEND_INVITATION, _RAISE_ROLE),
+                membership_id=str(
+                    _coerce_uuid(membership.get("uuid"), field_name="membership.uuid")
+                ),
                 role=role.value,
-                updated_at=now,
+                lower_roles=[
+                    lower.value
+                    for lower in OrganizationRole
+                    if _ORG_ROLE_RANK[lower] < _ORG_ROLE_RANK[role]
+                ],
+                **spending,
             )
-        member_write_error = _query_error(member_write_result)
-        if member_write_error is not None:
-            raise RuntimeError(member_write_error)
-        if not _normalize_records(member_write_result):
-            msg = "Failed to write organization membership"
-            raise RuntimeError(msg)
+        if not _normalize_records(joined):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_INVALID_INVITATION_DETAIL,
+            )
 
         access_token, refresh_token, refresh_expires = await _rotate_or_create_org_session(
             client=client,
@@ -1636,33 +1644,19 @@ async def accept_org_invitation(
             existing_session_id=existing_session_id,
         )
 
-        updated = {
-            **invite,
-            "accepted_at": _utcnow(),
-            "accepted_by_user_id": str(user.id),
-            "updated_at": _utcnow(),
-        }
-        written = await _replace_org_invitation_record(
-            client,
-            uuid=_coerce_uuid(updated.get("uuid"), field_name="organization_invitations.uuid"),
-            record=updated,
-        )
         await log_audit_event(
             action="org.invitation.accept",
             user_id=user.id,
             organization_id=organization_id,
             request=request,
-            details={"invitation_id": str(written["uuid"])},
+            details={"invitation_id": str(invitation_id)},
         )
         return InvitationAcceptance(
             access_token=access_token,
             refresh_token=refresh_token,
             refresh_expires=refresh_expires,
             organization_id=organization_id,
-            invitation_id=_coerce_uuid(
-                written.get("uuid"),
-                field_name="organization_invitations.uuid",
-            ),
+            invitation_id=invitation_id,
             organization_slug=str(organization.get("slug") or ""),
             organization_name=str(organization.get("name") or ""),
         )

@@ -1,0 +1,259 @@
+"""What gives access is written on a row that still stands, whoever else writes it meanwhile."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from itertools import count
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException, Request
+
+from sibyl.persistence.organization_common import InvitationAcceptance, InvitationRecord
+from sibyl.persistence.surreal import content, member_handles, organization_runtime
+from sibyl.persistence.surreal.auth_runtime import _common as auth_common
+from sibyl.persistence.surreal.auth_runtime.sessions import validate_access_session
+from sibyl.persistence.surreal.member_handles import handle_retired
+from sibyl_core.auth import OrganizationRole
+from sibyl_core.backends.surreal import SurrealAuthClient
+from sibyl_core.backends.surreal.records import normalize_records
+from tests.test_password_sessions import (
+    SOMEONE_ELSE,
+    USER,
+    _run_with,
+    auth as auth,  # noqa: PLC0414
+)
+
+REQUEST = Request({"type": "http", "headers": []})
+AT_EVERY_QUERY = pytest.mark.parametrize(
+    "before", [True, False], ids=["before_a_query", "after_a_query"]
+)
+
+
+# --- invitations -----------------------------------------------------------
+
+
+@pytest.fixture
+def invitations(auth: SurrealAuthClient, monkeypatch: pytest.MonkeyPatch) -> SurrealAuthClient:
+    monkeypatch.setattr(
+        organization_runtime, "surreal_auth_client_scope", auth_common.surreal_auth_client_scope
+    )
+    return auth
+
+
+async def _member(
+    auth: SurrealAuthClient, organization: UUID, user: UUID, role: str, handle: str
+) -> None:
+    await auth.execute_query(
+        "CREATE organization_members CONTENT $membership;",
+        membership={
+            "uuid": str(uuid4()),
+            "organization_id": str(organization),
+            "user_id": str(user),
+            "role": role,
+            "handle": handle,
+        },
+    )
+
+
+async def _organization(auth: SurrealAuthClient) -> UUID:
+    """An organization that grace owns."""
+    organization = uuid4()
+    await auth.execute_query(
+        "CREATE organizations CONTENT $organization;",
+        organization={"uuid": str(organization), "name": "Acme", "slug": organization.hex},
+    )
+    await _member(auth, organization, SOMEONE_ELSE, "owner", "grace")
+    return organization
+
+
+async def _invite_ada(organization: UUID, role: str) -> InvitationRecord:
+    return await organization_runtime.create_org_invitation(
+        slug=organization.hex,
+        actor_id=SOMEONE_ELSE,
+        email="ada@example.test",
+        role=OrganizationRole(role),
+        expires_days=1,
+        request=REQUEST,
+    )
+
+
+async def _accept(invitation: InvitationRecord, user: UUID = USER) -> InvitationAcceptance | None:
+    """What accepting answers, or None when the invitation is refused."""
+    assert invitation.accept_url
+    try:
+        return await organization_runtime.accept_org_invitation(
+            token=invitation.accept_url.split("/")[-2],
+            user=SimpleNamespace(id=user, email="ada@example.test"),
+            request=REQUEST,
+        )
+    except HTTPException as refused:
+        if refused.status_code != 400:
+            raise
+        return None
+
+
+async def _roles(auth: SurrealAuthClient, organization: UUID) -> dict[str, str]:
+    rows = normalize_records(
+        await auth.execute_query(
+            "SELECT * FROM organization_members WHERE organization_id = $organization;",
+            organization=str(organization),
+        )
+    )
+    return {str(row["user_id"]): str(row["role"]) for row in rows}
+
+
+async def _invitation(
+    auth: SurrealAuthClient, invitation: InvitationRecord
+) -> dict[str, object] | None:
+    rows = normalize_records(
+        await auth.execute_query(
+            "SELECT * FROM organization_invitations WHERE uuid = $uuid;", uuid=str(invitation.id)
+        )
+    )
+    return rows[0] if rows else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("had", "invited_as", "has"),
+    [
+        (None, "admin", "admin"),
+        ("viewer", "admin", "admin"),
+        ("admin", "viewer", "admin"),
+        ("owner", "member", "owner"),
+    ],
+)
+async def test_an_invitation_gives_its_role_once_and_never_takes_one_away(
+    invitations: SurrealAuthClient, had: str | None, invited_as: str, has: str
+) -> None:
+    organization = await _organization(invitations)
+    if had is not None:
+        await _member(invitations, organization, USER, had, "ada")
+    invitation = await _invite_ada(organization, invited_as)
+
+    accepted = await _accept(invitation)
+
+    assert accepted is not None
+    assert (accepted.organization_id, accepted.invitation_id) == (organization, invitation.id)
+    assert await validate_access_session(accepted.access_token)
+    assert (await _roles(invitations, organization))[str(USER)] == has
+    used = await _invitation(invitations, invitation)
+    assert used is not None
+    assert used["accepted_by_user_id"] == str(USER)
+    assert await _accept(invitation) is None
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.parametrize("had", [None, "viewer"])
+async def test_a_revoked_invitation_lets_nobody_in(
+    invitations: SurrealAuthClient, had: str | None, before: bool
+) -> None:
+    for query_number in count():
+        organization = await _organization(invitations)
+        if had is None:
+            # She was a member once, and her handle waits for her.
+            await invitations.execute_query(
+                "CREATE retired_member_handles CONTENT $retired;",
+                retired={
+                    "uuid": str(uuid4()),
+                    "organization_id": str(organization),
+                    "handle": "ada",
+                    "user_id": str(USER),
+                },
+            )
+        else:
+            await _member(invitations, organization, USER, had, "ada")
+        invitation = await _invite_ada(organization, "admin")
+
+        async def revoke(organization: UUID = organization, invitation=invitation) -> bool:
+            row = await _invitation(invitations, invitation)
+            await organization_runtime.delete_org_invitation(
+                slug=organization.hex,
+                actor_id=SOMEONE_ELSE,
+                invitation_id=invitation.id,
+                request=REQUEST,
+            )
+            return row is not None and row.get("accepted_at") is None
+
+        accepted, was_open, overlapped = await _run_with(
+            invitations,
+            lambda invitation=invitation: _accept(invitation),
+            revoke,
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        role = (await _roles(invitations, organization)).get(str(USER))
+        assert await _invitation(invitations, invitation) is None, query_number
+        assert (accepted is None) == was_open, query_number
+        assert role == (had if was_open else "admin"), query_number
+        assert await handle_retired(
+            invitations, organization_id=str(organization), handle="ada"
+        ) == (role is None), query_number
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+@pytest.mark.parametrize("second", [USER, UUID(int=0xCC)], ids=["same_person", "another_person"])
+async def test_one_invitation_lets_one_person_in_once(
+    invitations: SurrealAuthClient, second: UUID, before: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two people can hold the invited address in turn, and one can click twice."""
+
+    @asynccontextmanager
+    async def unlocked(_organization_id: str):
+        yield
+
+    # The second runs inside the first, so it can't wait for the first's lock.
+    monkeypatch.setattr(member_handles, "handles_locked", unlocked)
+    for query_number in count():
+        organization = await _organization(invitations)
+        invitation = await _invite_ada(organization, "member")
+        first_answer, second_answer, overlapped = await _run_with(
+            invitations,
+            lambda invitation=invitation: _accept(invitation),
+            lambda invitation=invitation: _accept(invitation, second),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        assert (first_answer is None) != (second_answer is None), query_number
+        assert len(await _roles(invitations, organization)) == 2, query_number
+    assert query_number, "the two never overlapped"
+
+
+@pytest.mark.asyncio
+@AT_EVERY_QUERY
+async def test_nobody_joins_an_organization_that_was_deleted(
+    invitations: SurrealAuthClient, before: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def no_content():
+        yield SimpleNamespace(execute_query=AsyncMock(return_value=[]))
+
+    monkeypatch.setattr(content, "surreal_content_client", no_content)
+    monkeypatch.setattr(organization_runtime, "delete_graph_data", AsyncMock())
+    for query_number in count():
+        organization = await _organization(invitations)
+        invitation = await _invite_ada(organization, "admin")
+        _, _, overlapped = await _run_with(
+            invitations,
+            lambda invitation=invitation: _accept(invitation),
+            lambda organization=organization: organization_runtime.delete_org(
+                request=REQUEST, slug=organization.hex, user_id=SOMEONE_ELSE
+            ),
+            query_number=query_number,
+            before=before,
+        )
+        if not overlapped:
+            break
+        assert await _roles(invitations, organization) == {}, query_number
+        assert await _invitation(invitations, invitation) is None, query_number
+    assert query_number, "the two never overlapped"
