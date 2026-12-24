@@ -1,18 +1,27 @@
-"""A rewrite moves a promoted column exactly when it moves the attribute.
+"""What a row says about itself is the same in a list, in a read and in its columns.
 
-Lists and counts filter on the columns while a single read shows the
-attributes, so a write that touches one and not the other hides a row.
+Lists and counts filter on the promoted columns while a single read shows the
+attributes, so a write that touches one and not the other hides a row. The
+revision is kept once, on the row, because a guarded write compares with it.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
+from sibyl_core.services.graph import (
+    EntityManager,
+    GraphRuntime,
+    RelationshipManager,
+    SurrealGraphClient,
+    prepare_graph_schema,
+)
+from sibyl_core.tools.explore import explore
 
 PROMOTED = {
     "project_id": "project_1",
@@ -80,3 +89,39 @@ async def test_a_rewrite_that_names_none_clears_the_column(manager: EntityManage
     stored = await manager.get("task_1")
     assert not any(stored.metadata.get(key) for key in PROMOTED)
     assert not any((await _columns(manager)).values())
+
+
+@pytest.mark.asyncio
+async def test_a_listed_revision_is_the_one_a_guarded_update_expects(
+    manager: EntityManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = GraphRuntime(
+        client=manager._client,
+        entity_manager=manager,
+        relationship_manager=RelationshipManager(manager._client, group_id=manager._group_id),
+    )
+    monkeypatch.setattr(
+        "sibyl_core.tools.explore.get_graph_runtime", AsyncMock(return_value=runtime)
+    )
+    await _write(manager, dict(PROMOTED))
+    # Rows written before the copy was dropped still carry one.
+    await manager._client.execute_query(
+        "UPDATE entity SET attributes.revision = 1 WHERE uuid = 'task_1'"
+    )
+    await manager.update("task_1", {"priority": "low"})
+    receipt = await manager.update("task_1", {"priority": "critical"})
+    assert receipt is not None
+
+    listed = await explore(
+        mode="list",
+        types=["task"],
+        organization_id=manager._group_id,
+        accessible_projects={"project_1"},
+    )
+    shown = await manager.get("task_1")
+
+    [entry] = listed.entities
+    assert entry.revision == shown.revision == receipt.revision == 3
+    assert "revision" not in entry.metadata
+    assert "revision" not in shown.metadata
+    assert await manager.update("task_1", {"priority": "high"}, expected_revision=entry.revision)

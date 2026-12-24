@@ -67,6 +67,7 @@ GET /api/entities
       "metadata": { "project_id": "project_ff36e7926972", "memory_scope": "project", ... },
       "created_at": "2026-12-23T07:22:32.931622Z",
       "updated_at": "2026-12-23T07:22:32.931622Z",
+      "revision": 1,
       ...
     }
   ],
@@ -77,7 +78,7 @@ GET /api/entities
 }
 ```
 
-- `content` and `revision` are empty in a list. Get the entity to read them.
+- `content` is empty in a list. Get the entity to read it.
 - Archived entities are left out.
 - Use `has_more` to decide whether to ask for another page. `total` can be lower than the real
   number until you reach the last page.

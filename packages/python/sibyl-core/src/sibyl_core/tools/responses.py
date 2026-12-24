@@ -48,6 +48,7 @@ class EntitySummary:
     name: str
     description: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    revision: int | None = None
 
 
 @dataclass

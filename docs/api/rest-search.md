@@ -209,7 +209,8 @@ Answers without a query. `mode` picks the question:
         "project_id": "project_ff36e7926972",
         "assignees": ["ada"],
         ...
-      }
+      },
+      "revision": 3
     }
   ],
   "total": 1,

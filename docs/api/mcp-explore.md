@@ -89,6 +89,7 @@ interface EntitySummary {
   name: string;
   description: string; // Cut to 200 characters
   metadata: Record<string, any>;
+  revision?: number; // Goes up with every change. Send it as expected_revision
 }
 
 // From related and traverse
@@ -122,14 +123,16 @@ working order. `metadata` says how far away each one is:
       "type": "task",
       "name": "Handle the OAuth callback",
       "description": "Exchange the code for a token, with PKCE.",
-      "metadata": { "status": "doing", "depth": 0, "is_root": true, ... }
+      "metadata": { "status": "doing", "depth": 0, "is_root": true, ... },
+      "revision": 3
     },
     {
       "id": "task_653a9c5403fb",
       "type": "task",
       "name": "Register the app with the provider",
       "description": "Ask for a client ID and a redirect address.",
-      "metadata": { "status": "done", "depth": 1, "is_root": false, ... }
+      "metadata": { "status": "done", "depth": 1, "is_root": false, ... },
+      "revision": 5
     }
   ],
   "total": 2,

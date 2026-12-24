@@ -54,8 +54,7 @@ When someone was [handed the task](#hand-over), each of these commands except `u
 to them.
 
 **Two people, one task.** Every change raises the task's revision. Pass `--expected-revision <n>`,
-and the change is refused if somebody else got there first. With `task update` the check runs after
-the command returns, so read the task again to be sure.
+and the change is refused if somebody else got there first.
 
 **Many at once.** `sibyl task archive --stdin --yes` archives every ID it reads:
 

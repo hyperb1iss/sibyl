@@ -631,6 +631,7 @@ def _entity_summaries(entities: list[Entity]) -> list[EntitySummary]:
             name=entity.name,
             description=entity.description[:200] if entity.description else "",
             metadata=_build_entity_metadata(entity),
+            revision=getattr(entity, "revision", None),
         )
         for entity in entities
     ]
@@ -806,6 +807,7 @@ async def _explore_dependencies(
                     "project_id": getattr(entity, "project_id", None)
                     or entity.metadata.get("project_id"),
                 },
+                revision=getattr(entity, "revision", None),
             )
         )
 
