@@ -35,6 +35,7 @@ from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import _remember_mcp_memory
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl.services import work_item_workflow
+from sibyl_core.config import settings
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_entities import EntityManager
@@ -241,6 +242,36 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
     # The escape written out as text is not the character, and a search saves nothing.
     assert spelled_out.json()["raw_content"] == r"a \u0000 b"
     assert searched.status_code == 200, searched.text
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body", "answer"),
+    [
+        ("text/plain", rb"not JSON \u0000", 422),
+        ("application/json", rb"not JSON \u0000", 422),
+        ("application/json", b"", 422),
+        ("application/json", '{"title": "a\\u0000"}'.encode("utf-16"), 400),
+        (
+            "application/json",
+            rb'{"title": "\u0000", "tags": ' + b"[" * 900 + b"]" * 900 + b"}",
+            400,
+        ),
+    ],
+    ids=["text", "not-json", "empty", "utf-16", "deep"],
+)
+async def test_a_body_is_read_before_it_is_searched_for_a_nul(
+    world: SimpleNamespace, content_type: str, body: bytes, answer: int
+) -> None:
+    async with client_for(world, world.ada) as client:
+        created = await client.post(
+            "/api/tasks", content=body, headers={"Content-Type": content_type}
+        )
+        # A route that reads no body has nothing to say about one.
+        deleted = await client.request("DELETE", "/api/entities/nothing_here", content=b"\\u0000")
+
+    embedded = settings.resolved_surreal_url == "memory://"
+    assert created.status_code == (answer if embedded else 422), created.text
+    assert deleted.status_code == 404, deleted.text
 
 
 @pytest.mark.parametrize("org", ["live"], indirect=True)
