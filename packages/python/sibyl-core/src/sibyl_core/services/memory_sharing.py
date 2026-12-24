@@ -63,6 +63,11 @@ _SHARE_SOURCE_METADATA_ALLOWLIST = frozenset(
 )
 
 
+# The policy's answer for a target that takes memories by promotion only, which
+# is what sharing does.
+PROMOTABLE_TARGET_REASON = "scope_crossing_requires_promotion"
+
+
 async def preview_memory_share(
     *,
     source_ids: Sequence[str],
@@ -207,7 +212,11 @@ async def preview_memory_share(
         "visible_count": len(visible_source_ids),
     }
     return MemorySharePreview(
-        allowed=False,
+        # `share_memory` promotes what the caller may read and leaves the rest
+        # behind, so this is true only when it would share every source.
+        allowed=reason == PROMOTABLE_TARGET_REASON
+        and bool(visible_source_ids)
+        and not denied_source_ids,
         reason=reason,
         target_scope=normalized_target,
         target_scope_key=target_scope_key,
@@ -256,7 +265,7 @@ async def share_memory(
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
     )
-    if preview.reason != "scope_crossing_requires_promotion":
+    if preview.reason != PROMOTABLE_TARGET_REASON:
         return MemoryShareResult(
             applied=False,
             reason=preview.reason,
@@ -341,7 +350,7 @@ def _redact_share_sources_for_denied_target(
     return (
         target_scope is MemoryScope.TEAM
         and not target_decision.allowed
-        and target_decision.reason != "scope_crossing_requires_promotion"
+        and target_decision.reason != PROMOTABLE_TARGET_REASON
     )
 
 
