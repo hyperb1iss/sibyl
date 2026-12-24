@@ -14,6 +14,7 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import graph_write_authority as authority
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
 
 
 @pytest_asyncio.fixture
@@ -179,3 +180,30 @@ async def test_authorized_snapshot_refuses_intervening_body_edit(native_authorit
             entity(org), principal_id="alice", project_id="project"
         )
     assert (await manager.get("same-title")).content == "later teammate edit"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_authorized_rewrite_lands_beside_a_write_that_edits_nothing(
+    native_authority, monkeypatch, write
+):
+    graph, manager, org = native_authority
+    await manager.create_direct(entity(org), generate_embedding=False)
+    execute = authority.execute_graph_transaction
+    written = []
+
+    async def write_after_read(client, query, **params):
+        result = await execute(client, query, **params)
+        if "RETURN {rows:" in query:
+            await write(graph, "same-title")
+            written.extend(await graph.execute_query("SELECT * FROM entity;"))
+        return result
+
+    monkeypatch.setattr(authority, "execute_graph_transaction", write_after_read)
+    rewritten = await manager.create_direct_authorized(
+        entity(org, custom="kept"), principal_id="alice", project_id="project"
+    )
+    assert rewritten.revision == 2 and rewritten.metadata["custom"] == "kept"
+    [after] = await graph.execute_query("SELECT * FROM entity;")
+    for kept in ("retrieval_count", "total_tasks", "probe_rehearsal"):
+        assert (after["attributes"].get(kept) or 0) == (written[0]["attributes"].get(kept) or 0)

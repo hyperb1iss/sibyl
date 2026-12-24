@@ -18,6 +18,7 @@ from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.operational_capture import OperationalSourceWrite, canonical_experience
 from sibyl_core.services.operational_projection import load_operational_projection_source
 from sibyl_core.services.source_observations import SourceUnavailableError
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, recall_entity
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
@@ -271,6 +272,66 @@ async def test_operational_projection_cannot_adopt_changed_creator(
         await runtime.entity_manager.publish_operational_entities(source)
 
 
+async def _publish_after(runtime, monkeypatch, source, write):
+    """Publish `source`, with `write` landing between the snapshot and the commit."""
+    execute = runtime.client.execute_query
+    landed = []
+
+    async def race(query, **params):
+        if "FOR $entry IN $entries" in query and not landed:
+            landed.append(True)
+            await write()
+        return await execute(query, **params)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.client, "execute_query", race)
+        try:
+            return await runtime.entity_manager.publish_operational_entities(source)
+        finally:
+            assert landed
+
+
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_operational_entities_are_published_beside_a_write_that_edits_nothing(
+    runtime, content_store, authority, monkeypatch, write
+):
+    first, source = await capture(runtime, authority)
+    before = await runtime.entity_manager.publish_operational_entities(source)
+    _, changed = await capture(runtime, authority, outcome="unknown", revision=first.revision)
+    after = await changed.projection()
+    target = next(
+        entity.id for entity in after.entities if entity.id in set(before.manifest.entity_ids)
+    )
+    revision = (await runtime.entity_manager.get(target)).revision
+    await _publish_after(runtime, monkeypatch, changed, lambda: write(runtime.client, target))
+    [row] = await runtime.client.execute_query("SELECT * FROM entity WHERE uuid=$id;", id=target)
+    assert row["revision"] > revision
+    if write is recall_entity:
+        assert row["retrieval_count"] == row["attributes"]["retrieval_count"] == 3
+
+
+async def test_operational_publication_never_overwrites_an_edit(
+    runtime, content_store, authority, monkeypatch
+):
+    first, source = await capture(runtime, authority)
+    before = await runtime.entity_manager.publish_operational_entities(source)
+    _, changed = await capture(runtime, authority, outcome="unknown", revision=first.revision)
+    after = await changed.projection()
+    target = next(
+        entity.id for entity in after.entities if entity.id in set(before.manifest.entity_ids)
+    )
+
+    async def edit():
+        await runtime.client.execute_query(
+            "UPDATE entity SET content='someone else edited this' WHERE uuid=$id;", id=target
+        )
+
+    with pytest.raises(Exception, match="operational graph target changed"):
+        await _publish_after(runtime, monkeypatch, changed, edit)
+    [row] = await runtime.client.execute_query("SELECT * FROM entity WHERE uuid=$id;", id=target)
+    assert row["content"] == "someone else edited this"
+
+
 async def _graph_rows(runtime):
     return [
         await runtime.client.execute_query(f"SELECT * FROM {table} ORDER BY id;")
@@ -321,11 +382,9 @@ async def test_operational_publication_never_writes_another_groups_row(
             await _give_to_another_group(runtime, contested)
             rows = await _graph_rows(runtime)
             if moment == "past the fence":
-                snapshot = query.split("IF crypto::sha256", 1)[0]
+                snapshot = query.split("IF $target_fingerprint", 1)[0]
                 params["fingerprint"] = await execute(
-                    snapshot
-                    + "RETURN crypto::sha256(type::string([$targets,$associations,$states])); };",
-                    **params,
+                    snapshot + "RETURN $target_fingerprint; };", **params
                 )
         return await execute(query, **params)
 

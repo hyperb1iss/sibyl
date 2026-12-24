@@ -15,6 +15,7 @@ from sibyl_core.embeddings.providers import EmbeddingProvider
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, evidence_hash
 from sibyl_core.migrate.source_integrity import encode_record
 from sibyl_core.runtime_ports import RuntimePortUnavailable, get_source_authority_resolver
+from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_derivations import graph_association_current, graph_target_digest
 from sibyl_core.services.memory_derivations import observation_from_record, validate_observations
 from sibyl_core.services.memory_source_validation import (
@@ -70,9 +71,10 @@ _RELATIONSHIP_LOOKUP = (
 # an UPDATE filtering `uuid IN $list` reads relates_to for an empty list and
 # for one past 32 values.
 _RETIREMENT_LOOKUP = "SELECT VALUE id FROM relates_to WHERE group_id=$org AND uuid IN $retirements"
-_SNAPSHOT_FINGERPRINT = """
+_SNAPSHOT_FINGERPRINT = f"""
+LET $target_evidence = SELECT {EDITED_ENTITY_FIELDS} FROM $targets;
 LET $relationship_evidence = SELECT * OMIT attributes.operational_write_witness FROM $relationships;
-LET $operational_snapshot_fingerprint = crypto::sha256(type::string([$targets,$associations,$states,$relationship_evidence]));
+LET $operational_snapshot_fingerprint = crypto::sha256(type::string([$target_evidence,$associations,$states,$relationship_evidence]));
 """
 
 
@@ -88,7 +90,7 @@ def snapshot_statement(
     The statement reads `$org` (the caller binds it to `organization_id`)
     and binds `$targets`, `$associations`, `$states` and `$relationships`;
     with vectors it also binds `$operational_snapshot_fingerprint`, which
-    covers stored vectors.
+    covers the vectors of the edges.
     """
     ordered_ids = list(dict.fromkeys(sorted(ids)))
     targets, id_params = clumped(
@@ -118,7 +120,8 @@ def target_snapshot_statement(
 ) -> tuple[str, dict[str, Any]]:
     """The LETs over the stored rows an entity publication replaces, and their params.
 
-    Binds `$targets`, `$associations` and `$states`, and reads `$org` like
+    Binds `$targets`, `$associations` and `$states`, and the
+    `$target_fingerprint` of the three, and reads `$org` like
     `snapshot_statement`. Entities are looked up whatever their group: uuid is
     unique table-wide, so the upsert would overwrite another group's row, and
     the publisher has to see that row to refuse it.
@@ -130,6 +133,8 @@ def target_snapshot_statement(
 LET $targets = SELECT * FROM {targets} ORDER BY uuid;
 LET $associations = SELECT * FROM {associations} ORDER BY target_id;
 LET $states = SELECT * FROM ({_STATE_LOOKUP}) ORDER BY source_id;
+LET $target_fingerprint = crypto::sha256(type::string([
+    (SELECT {EDITED_ENTITY_FIELDS} FROM $targets), $associations, $states]));
 """
     return statement, {
         **id_params,
@@ -230,7 +235,7 @@ async def _snapshot(
 
     Callers that only compare rows pass include_embeddings=False: the rows
     come back without vectors and without the write fingerprint, which
-    covers stored vectors and so cannot be computed from them.
+    covers the vectors of the edges and so cannot be computed from them.
     """
     statement, lookups = snapshot_statement(
         organization_id, ids, relationship_ids, vectors=include_embeddings

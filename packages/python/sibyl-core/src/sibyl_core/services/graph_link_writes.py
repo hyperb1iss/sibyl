@@ -9,6 +9,7 @@ from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import raise_on_error
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.models.entities import Entity, Relationship
+from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import SurrealRecord, normalize_graph_records
 from sibyl_core.services.graph_records import entity_from_surreal_row
@@ -44,12 +45,12 @@ RETURN {
     IF $valid = false { RETURN NONE; };
     RETURN {
         row: $rows[0], physical_id: $rows[0].id, state_id: $states[0].id,
-        sha256: crypto::sha256(type::string([$rows, $states, $associations]))
+        sha256: crypto::sha256(type::string([__EDITED_ROWS__, $states, $associations]))
     };
 };
-"""
+""".replace("__EDITED_ROWS__", f"(SELECT {EDITED_ENTITY_FIELDS} FROM $rows)")
 
-_LINK_ROWS = "SELECT * FROM entity WHERE uuid IN $approved"
+_LINK_ROWS = f"SELECT {EDITED_ENTITY_FIELDS} FROM entity WHERE uuid IN $approved"
 _LINK_ASSOCIATIONS = (
     "SELECT * OMIT validation_write_witness FROM memory_derivations"
     " WHERE target_kind = 'graph_entity' AND target_id IN $approved"

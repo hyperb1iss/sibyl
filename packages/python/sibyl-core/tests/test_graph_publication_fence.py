@@ -10,6 +10,8 @@ import pytest
 from sibyl_core.backends.surreal.native_transaction import NativeStoreScope
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services import content_client
+from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.graph_publication_fence import (
     _PublicationCollector,
     stage_native_typed_graph_publication,
@@ -18,7 +20,14 @@ from sibyl_core.services.graph_read_validation import GraphReadValidation
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.ordinary_publication import OrdinaryValidatedPromotion
 from sibyl_core.services.source_observations import SourceUnavailableError
+from sibyl_core.services.source_state_store import (
+    check_native_source_cuts,
+    load_native_source_cut,
+)
 from sibyl_core.services.validation_promotion import ValidationBinding
+from tests.bookkeeping_writes import CAPTURE_BOOKKEEPING_WRITES, ENTITY_BOOKKEEPING_WRITES
+from tests.test_reflection_identity import content_store as content_store
+from tests.test_reflection_identity import runtime as runtime
 
 
 def inputs():
@@ -320,3 +329,69 @@ async def test_publication_fence_named_candidate_mismatch_before_io(ordinary):
         )
     assert transaction.invalidated and transaction.attempted == []
     authorize.assert_not_awaited()
+
+
+# The cut is written for a server: the embedded engine lacks type::is_int.
+async def _capture_cut(org):
+    memory = await remember_raw_memory(
+        organization_id=org,
+        principal_id="owner",
+        source_id="seed",
+        raw_content="Source evidence",
+        embedding_provider=None,
+    )
+    async with content_client.surreal_content_client() as client:
+        return client, await load_native_source_cut(
+            SourceIdentity(org, SourceKind.RAW_CAPTURE, memory.id),
+            execute_query=client.execute_query,
+        )
+
+
+async def _entity_cut(graph):
+    return await load_native_source_cut(
+        SourceIdentity(graph.group_id, SourceKind.GRAPH_ENTITY, "project_a"),
+        execute_query=graph.execute_query,
+    )
+
+
+@pytest.mark.parametrize("write", CAPTURE_BOOKKEEPING_WRITES)
+async def test_a_publication_keeps_a_capture_it_only_recalled(live_namespace, content_store, write):
+    org = str(uuid4())
+    client, cut = await _capture_cut(org)
+    await write(client, org, cut.source.id)
+    await check_native_source_cuts([cut], execute_query=client.execute_query, witness=True)
+
+
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+async def test_a_publication_keeps_an_entity_it_only_recalled(live_namespace, runtime, write):
+    graph = runtime.client
+    cut = await _entity_cut(graph)
+    await write(graph, "project_a")
+    await check_native_source_cuts([cut], execute_query=graph.execute_query, witness=True)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "tags=['new']",
+        "title='renamed'",
+        "scope_key='elsewhere'",
+        "metadata.note='changed'",
+    ],
+)
+async def test_a_publication_refuses_an_edited_capture(live_namespace, content_store, edit):
+    client, cut = await _capture_cut(str(uuid4()))
+    await client.execute_query(f"UPDATE raw_captures SET {edit};")
+    with pytest.raises(Exception, match="publication_native_cut_changed"):
+        await check_native_source_cuts([cut], execute_query=client.execute_query)
+
+
+@pytest.mark.parametrize(
+    "edit", ["name='renamed'", "attributes.status='archived'", "attributes.memory_scope='private'"]
+)
+async def test_a_publication_refuses_an_edited_entity(live_namespace, runtime, edit):
+    graph = runtime.client
+    cut = await _entity_cut(graph)
+    await graph.execute_query(f"UPDATE entity SET {edit} WHERE uuid='project_a';")
+    with pytest.raises(Exception, match="publication_native_cut_changed"):
+        await check_native_source_cuts([cut], execute_query=graph.execute_query)

@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.memory_pipeline.observations import evidence_hash
 from sibyl_core.migrate.source_integrity import encode_record
+from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING, without_bookkeeping
 from sibyl_core.services.graph_derivations import graph_target_digest
 from sibyl_core.services.graph_records import entity_from_surreal_row, relationship_from_surreal_row
 from sibyl_core.services.memory_derivations import observation_from_record
 from sibyl_core.services.operational_relationships import snapshot_statement
 from sibyl_core.services.source_observations import SourceUnavailableError
-from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.services.operational_projection import OperationalProjectionSource
@@ -29,7 +29,7 @@ class OperationalLegacyProof:
     relationship_snapshot_sha256: str
 
     def permits_entity(self, row: dict) -> bool:
-        return (row.get("uuid"), _row_digest(row)) in self.entity_rows
+        return (row.get("uuid"), _entity_digest(row)) in self.entity_rows
 
     def permits_relationship(self, row: dict) -> bool:
         return (row.get("uuid"), _row_digest(row)) in self.relationship_rows
@@ -46,6 +46,11 @@ def _row_digest(row: dict) -> str:
     return evidence_hash(encode_record(encoded))
 
 
+def _entity_digest(row: dict) -> str:
+    attributes = without_bookkeeping(row.get("attributes"), ENTITY_BOOKKEEPING)
+    return _row_digest({**without_bookkeeping(row, ENTITY_BOOKKEEPING), "attributes": attributes})
+
+
 def _body(model) -> dict:
     payload = model.model_dump(mode="python")
     for key in ("created_at", "updated_at", "embedding", "revision", "derivation_required"):
@@ -54,14 +59,12 @@ def _body(model) -> dict:
     for key in (
         "record_id",
         "created_at",
-        "updated_at",
-        "embedding_metadata",
         "operational_write_witness",
         "fact_embedding",
         "embedding",
         "_direct_insert",
         "revision",
-        *USAGE_STAMP_FIELDS,
+        *ENTITY_BOOKKEEPING,
     ):
         metadata.pop(key, None)
     payload["metadata"] = {key: value for key, value in metadata.items() if value is not None}
@@ -196,7 +199,7 @@ def _prove_snapshot(snapshot, source, original, protected) -> OperationalLegacyP
     if not isinstance(fingerprint, str) or len(fingerprint) != 64:
         raise SourceUnavailableError()
     return OperationalLegacyProof(
-        entity_rows=tuple((_row_uuid(row), _row_digest(row)) for row in rows),
+        entity_rows=tuple((_row_uuid(row), _entity_digest(row)) for row in rows),
         relationship_rows=tuple((_row_uuid(row), _row_digest(row)) for row in edges),
         relationship_snapshot_sha256=fingerprint,
     )

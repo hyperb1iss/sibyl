@@ -15,7 +15,8 @@ activity, so theirs are the counts and the vector only.
 
 from __future__ import annotations
 
-from typing import Final
+from collections.abc import Mapping
+from typing import Any, Final
 
 from sibyl_core.memory_pipeline.structure import (
     PROBE_LAST_REPLAY_METADATA_KEY,
@@ -40,6 +41,13 @@ ENTITY_BOOKKEEPING: Final = (
     }
 )
 CAPTURE_BOOKKEEPING: Final = USAGE_STAMP_FIELDS | {"embedding", "embedding_metadata"}
+
+
+def without_bookkeeping(
+    values: Mapping[str, Any] | None, bookkeeping: frozenset[str]
+) -> dict[str, Any]:
+    """A row, or its metadata, with only the fields that an edit writes."""
+    return {key: value for key, value in (values or {}).items() if key not in bookkeeping}
 
 
 def _edited_fields(bookkeeping: frozenset[str], metadata: str) -> str:

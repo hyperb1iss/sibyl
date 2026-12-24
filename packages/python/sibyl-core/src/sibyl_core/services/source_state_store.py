@@ -14,6 +14,7 @@ from sibyl_core.memory_pipeline.observations import (
     SourceObservation,
     evidence_hash,
 )
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS, EDITED_ENTITY_FIELDS
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
 from sibyl_core.services.graph_records import entity_from_surreal_row
 from sibyl_core.services.source_observations import (
@@ -126,6 +127,7 @@ def _native_source_selection(kind: SourceKind) -> str:
         if kind is SourceKind.GRAPH_ENTITY
         else ("raw_captures", "organization_id")
     )
+    edited = EDITED_ENTITY_FIELDS if kind is SourceKind.GRAPH_ENTITY else EDITED_CAPTURE_FIELDS
     association = (
         "(SELECT * OMIT validation_write_witness FROM $associations[0])[0]"
         if kind is SourceKind.GRAPH_ENTITY
@@ -161,7 +163,7 @@ def _native_source_selection(kind: SourceKind) -> str:
         }};
         LET $descriptor={{
             row_id:type::string($source.id),
-            row_sha256:crypto::sha256(type::string($source)),
+            row_sha256:crypto::sha256(type::string((SELECT {edited} FROM $source)[0])),
             state_id:type::string($state.id),
             state_sha256:crypto::sha256(type::string(
                 (SELECT * OMIT validation_write_witness FROM $state)[0])),

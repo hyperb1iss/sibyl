@@ -1244,7 +1244,7 @@ async def _publish_operational_inventory(
             + statement
             + """
                 RETURN {targets:$targets, associations:$associations, states:$states,
-                    fingerprint:crypto::sha256(type::string([$targets,$associations,$states]))};
+                    fingerprint:$target_fingerprint};
             };""",
             org=group_id,
             **lookups,
@@ -1426,7 +1426,7 @@ async def _publish_operational_inventory(
         "RETURN {"
         + statement
         + """
-        IF crypto::sha256(type::string([$targets,$associations,$states])) != $fingerprint {
+        IF $target_fingerprint != $fingerprint {
             THROW 'operational graph target changed during publication';
         };
         IF $legacy_fingerprint != NONE {

@@ -19,6 +19,7 @@ from sibyl_core.services.graph_link_writes import (
     add_entity_links_if_revision,
     load_entity_link_snapshot,
 )
+from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
 
 
 @pytest_asyncio.fixture
@@ -213,6 +214,30 @@ async def test_native_links_changed_authorized_target_is_rejected(native_links):
     assert not await client.execute_query(
         "SELECT * FROM relates_to WHERE uuid = $uuid;", uuid=_edge().id
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", ENTITY_BOOKKEEPING_WRITES)
+@pytest.mark.parametrize("moved", ["source", "target"])
+async def test_native_links_are_added_beside_a_write_that_edits_nothing(native_links, write, moved):
+    client, _manager, org, _registry = native_links
+    source, target = await _snapshots(client, org, "source", "target")
+    await write(client, moved)
+    written = await client.execute_query("SELECT * FROM entity WHERE uuid=$uuid;", uuid=moved)
+    result = await add_entity_links_if_revision(
+        client,
+        group_id=org,
+        source=source,
+        targets=[target],
+        expected_revision=source.entity.revision,
+        relationships=[_edge()],
+        depends_on=["target"],
+    )
+    assert result.added_relationship_ids == [_edge().id]
+    [after] = await client.execute_query("SELECT * FROM entity WHERE uuid=$uuid;", uuid=moved)
+    for kept in ("retrieval_count", "name_embedding", "probe_rehearsal"):
+        assert after.get(kept) == written[0].get(kept)
+        assert after["attributes"].get(kept) == written[0]["attributes"].get(kept)
 
 
 @pytest.mark.asyncio
