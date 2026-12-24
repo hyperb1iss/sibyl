@@ -745,13 +745,15 @@ directory or move the files to `~/.sibyl/backups`. Otherwise you cannot download
   in Sibyl's images is UTC unless you set `TZ`.
 - **The cleanup** of expired archives runs one hour after each backup.
 
-The server refuses to start when it cannot read the schedule, or when its date never comes, as with
-31 February. To turn scheduled backups off, set `SIBYL_BACKUP_ENABLED=false`.
+`sibyld` refuses to start when it cannot read the schedule, or when its date never comes, as with 31
+February. To turn scheduled backups off, set `SIBYL_BACKUP_ENABLED=false`; the schedule is then
+ignored.
 
 **If you upgrade from 1.7.0 or earlier with a weekday in the schedule,** backups move to the day you
 wrote. Those releases ran a weekday number one day late: `0 2 * * 0` ran on Mondays. If you shifted
 the number to make up for that, change it back. They also ran no scheduled backups at all, with only
-a warning in the log, when the schedule had a step, a range, or a name.
+a warning in the log, when the schedule had a step, a range, or a name. With both a day of month and
+a weekday they waited for a day that matched both, so `0 2 1 * 1` ran a few times a year.
 
 ### Restore and Import Limits
 

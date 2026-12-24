@@ -186,3 +186,15 @@ def test_a_schedule_no_backup_would_run_on_stops_the_server(
         _schedule(monkeypatch, expression)
 
     assert f"SIBYL_BACKUP_SCHEDULE {expression!r}: {REFUSED[expression]}" in str(refusal.value)
+
+
+@pytest.mark.parametrize("expression", ["", *REFUSED])
+def test_a_schedule_is_ignored_while_backups_are_off(
+    monkeypatch: pytest.MonkeyPatch, expression: str
+) -> None:
+    monkeypatch.setenv("SIBYL_BACKUP_SCHEDULE", expression)
+    monkeypatch.setenv("SIBYL_BACKUP_ENABLED", "false")
+    settings = Settings(_env_file=None, store="surreal", coordination_backend="local")
+    monkeypatch.setattr(worker_module, "settings", settings)
+
+    assert not {BACKUP, CLEANUP} & {spec.name for spec in worker_module.get_schedule_specs()}

@@ -1025,15 +1025,15 @@ class Settings(BaseSettings):
         description="Enable scheduled automatic backups",
     )
 
-    @field_validator("backup_schedule")
-    @classmethod
-    def check_backup_schedule(cls, value: str) -> str:
+    @model_validator(mode="after")
+    def check_backup_schedule(self) -> "Settings":
         """Refuse a schedule no backup would run on, before the server starts."""
-        try:
-            parse_cron(value)
-        except ValueError as exc:
-            raise ValueError(f"SIBYL_BACKUP_SCHEDULE {value!r}: {exc}") from exc
-        return value
+        if self.backup_enabled:
+            try:
+                parse_cron(self.backup_schedule)
+            except ValueError as exc:
+                raise ValueError(f"SIBYL_BACKUP_SCHEDULE {self.backup_schedule!r}: {exc}") from exc
+        return self
 
     @property
     def redis_password_value(self) -> str:
