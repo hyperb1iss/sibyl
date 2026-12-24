@@ -814,6 +814,7 @@ async def create_entity(  # noqa: PLR0915
             "embedding_backfill_job_id": embedding_backfill_job_id,
             "derived_work": derived_work,
             "pending_ops_processed": len(pending_results),
+            "pending_ops_dropped": [op["op_id"] for op in pending_results if not op["success"]],
             "deduplicated": deduplicated,
         }
 

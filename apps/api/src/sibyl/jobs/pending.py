@@ -15,6 +15,8 @@ With this registry:
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -27,11 +29,16 @@ from sibyl.coordination.pending import (
     PENDING_TTL,
     get_pending,
 )
+from sibyl_core.errors import EntityNotFoundError
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph import EntityManager, RelationshipManager
 
 log = structlog.get_logger()
+
+# What another try cannot change: the entity is gone, or the operation is malformed.
+_PERMANENT_ERRORS = (EntityNotFoundError, KeyError, ValueError)
+_RETRY_MAX_SECONDS = 30
 
 __all__ = [
     "PENDING_OPS_PREFIX",
@@ -147,7 +154,9 @@ async def process_pending_operations(
     """Process all pending operations for a newly materialized entity.
 
     This is called by the worker after successfully creating an entity.
-    Operations are processed in FIFO order.
+    Operations are processed in FIFO order. Whoever queued one was told that it
+    is on its way, so one that fails is tried again for as long as the queue
+    keeps an operation, unless trying again cannot help.
 
     Args:
         entity_id: The entity ID that just materialized
@@ -164,39 +173,47 @@ async def process_pending_operations(
 
     log.info("process_pending_operations_start", entity_id=entity_id, count=len(ops))
 
-    runtime = await get_surreal_graph_runtime(group_id)
-    entity_manager = runtime.entity_manager
-    relationship_manager = runtime.relationship_manager
-
+    deadline = time.monotonic() + PENDING_TTL.total_seconds()
     results = []
     for op in ops:
         op_id = op["op_id"]
         operation = op["operation"]
-        payload = op["payload"]
+        delay = 1
 
-        try:
-            if operation == "add_note":
-                result = await _process_add_note(
-                    entity_id, payload, entity_manager, relationship_manager
+        while True:
+            try:
+                runtime = await get_surreal_graph_runtime(group_id)
+                result = await _process_operation(
+                    op, entity_id, runtime.entity_manager, runtime.relationship_manager
                 )
-            elif operation == "update":
-                result = await _process_update(entity_id, payload, entity_manager)
-            elif operation == "add_relationship":
-                result = await _process_add_relationship(entity_id, payload, relationship_manager)
+            except Exception as e:
+                if not isinstance(e, _PERMANENT_ERRORS) and time.monotonic() + delay < deadline:
+                    log.warning(
+                        "pending_operation_retrying",
+                        op_id=op_id,
+                        operation=operation,
+                        entity_id=entity_id,
+                        error=str(e),
+                    )
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, _RETRY_MAX_SECONDS)
+                    continue
+                log.exception(
+                    "pending_operation_dropped",
+                    op_id=op_id,
+                    operation=operation,
+                    entity_id=entity_id,
+                    note_id=op["payload"].get("note_id"),
+                    user_id=op.get("user_id"),
+                    error=str(e),
+                )
+                results.append(
+                    {"op_id": op_id, "operation": operation, "success": False, "error": str(e)}
+                )
             else:
-                log.warning("unknown_pending_operation", operation=operation, op_id=op_id)
-                result = {"error": f"Unknown operation: {operation}"}
-
-            results.append({"op_id": op_id, "operation": operation, "success": True, **result})
-            log.debug("pending_operation_processed", op_id=op_id, operation=operation)
-
-        except Exception as e:
-            log.exception(
-                "pending_operation_failed", op_id=op_id, operation=operation, error=str(e)
-            )
-            results.append(
-                {"op_id": op_id, "operation": operation, "success": False, "error": str(e)}
-            )
+                results.append({"op_id": op_id, "operation": operation, "success": True, **result})
+                log.debug("pending_operation_processed", op_id=op_id, operation=operation)
+            break
 
     # Clear processed operations
     await clear_pending_operations(entity_id)
@@ -209,6 +226,24 @@ async def process_pending_operations(
     )
 
     return results
+
+
+async def _process_operation(
+    op: dict[str, Any],
+    entity_id: str,
+    entity_manager: EntityManager,
+    relationship_manager: RelationshipManager,
+) -> dict[str, Any]:
+    """Run one queued operation."""
+    operation, payload = op["operation"], op["payload"]
+    if operation == "add_note":
+        return await _process_add_note(entity_id, payload, entity_manager, relationship_manager)
+    if operation == "update":
+        return await _process_update(entity_id, payload, entity_manager)
+    if operation == "add_relationship":
+        return await _process_add_relationship(entity_id, payload, relationship_manager)
+    log.warning("unknown_pending_operation", operation=operation, op_id=op["op_id"])
+    return {"error": f"Unknown operation: {operation}"}
 
 
 async def _process_add_note(
