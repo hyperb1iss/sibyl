@@ -60,9 +60,12 @@ class SibylMCPServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         started_at = time.perf_counter()
         outcome = "cancelled"
+        tool = self._tool_manager.get_tool(name)
         try:
-            if name in _STORES_TEXT:
-                refuse_unreadable_text(arguments)
+            if tool is not None and name in _STORES_TEXT:
+                # Some clients send an object as JSON in a string. The tool gets
+                # the object, so that is what is checked.
+                refuse_unreadable_text(tool.fn_metadata.pre_parse_json(arguments))
             result = await super().call_tool(name, arguments, context)
             outcome = _outcome(result)
             return result
@@ -84,9 +87,8 @@ class SibylMCPServer(MCPServer):
             raise
         finally:
             # The name comes from the caller, so an unknown one is not a label.
-            known = self._tool_manager.get_tool(name) is not None
             telemetry_registry().record_tool_call(
-                tool=name if known else "unknown",
+                tool=name if tool is not None else "unknown",
                 status=outcome,
                 duration_ms=elapsed_ms(started_at),
             )

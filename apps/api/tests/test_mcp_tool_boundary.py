@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -346,6 +347,15 @@ async def test_a_readable_row_is_changed_by_whoever_may_write_its_scope(
     [
         ("add", {"title": "Note", "content": "a\x00"}),
         ("manage", {"action": "add_note", "entity_id": "task_1", "data": {"content": "a\x00"}}),
+        (
+            "manage",
+            {
+                "action": "add_note",
+                "entity_id": "task_1",
+                "data": json.dumps({"content": "a\x00"}),
+            },
+        ),
+        ("add", {"title": "Note", "content": "a", "metadata": json.dumps({"why": "a\x00"})}),
         ("reflect", {"content": "a\x00"}),
         ("remember", {"title": "Note", "content": "a\x00"}),
         ("synthesis_draft", {"goal": "a\x00"}),
