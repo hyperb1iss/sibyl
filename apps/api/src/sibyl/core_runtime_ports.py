@@ -113,7 +113,7 @@ class ApiQueuePort:
         *,
         organization_id: str,
         max_pages: int,
-        max_depth: int,
+        max_depth: int | None,
         generate_embeddings: bool,
         force: bool,
     ) -> str:
@@ -192,7 +192,7 @@ class ApiContentPort:
                 organization_id=org_uuid,
                 source_type=source_type_enum,
                 description=str(data["description"]) if data.get("description") else None,
-                crawl_depth=max(0, min(int(depth), 10)),
+                crawl_depth=depth,
                 include_patterns=include_patterns,
                 exclude_patterns=exclude_patterns,
             )

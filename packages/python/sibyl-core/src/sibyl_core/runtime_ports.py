@@ -65,7 +65,7 @@ class QueuePort(Protocol):
         *,
         organization_id: str,
         max_pages: int,
-        max_depth: int,
+        max_depth: int | None,
         generate_embeddings: bool,
         force: bool,
     ) -> str: ...

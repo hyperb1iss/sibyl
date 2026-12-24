@@ -613,6 +613,34 @@ class TestSourceActions:
             assert result.success is True
             assert enqueue.await_args.kwargs["max_pages"] == 500
 
+    @pytest.mark.parametrize(
+        ("data", "stored", "crawled"),
+        [({}, 2, None), ({"depth": 3}, 3, 3), ({"depth": 9}, 5, 5), ({"depth": 0}, 1, 1)],
+    )
+    @pytest.mark.asyncio
+    async def test_a_crawl_goes_as_deep_as_the_source_unless_told_otherwise(
+        self, data: dict[str, int], stored: int, crawled: int | None
+    ) -> None:
+        """None leaves the depth to the source, which may have been there before."""
+        with (
+            patch(
+                "sibyl_core.tools.manage._create_or_get_crawl_source",
+                new=AsyncMock(return_value=("source_abc123", True)),
+            ) as create_or_get,
+            patch(
+                "sibyl_core.tools.manage._enqueue_source_crawl",
+                new=AsyncMock(return_value="crawl:source_abc123"),
+            ) as enqueue,
+        ):
+            await manage(
+                action="crawl",
+                data={"url": "https://docs.example.com", **data},
+                organization_id=TEST_ORG_ID,
+            )
+
+        assert create_or_get.await_args.args[1] == stored
+        assert enqueue.await_args.kwargs["max_depth"] == crawled
+
     @pytest.mark.asyncio
     async def test_sync_source_not_found(self) -> None:
         """sync action should fail gracefully if source not found."""

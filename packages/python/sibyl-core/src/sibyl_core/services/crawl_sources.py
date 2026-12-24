@@ -39,7 +39,7 @@ async def _enqueue_source_crawl(
     *,
     organization_id: str,
     max_pages: int = 50,
-    max_depth: int = 3,
+    max_depth: int | None = None,
     generate_embeddings: bool = True,
     force: bool = False,
 ) -> str:

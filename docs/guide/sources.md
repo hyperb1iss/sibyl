@@ -42,11 +42,11 @@ multiply the number of pages. Start with a small `--max-pages`.
 
 ### Choose What to Crawl
 
-| Option on `crawl ingest` | Default | Meaning                                                                                       |
-| ------------------------ | ------- | --------------------------------------------------------------------------------------------- |
-| `--max-pages`            | 50      | Stop after this many pages, at most 500                                                       |
-| `--depth`                | 3       | How many links to follow from the start page, 1 to 5. With 1, only the pages that it links to |
-| `--no-embed`             | off     | Skip embeddings, so that only exact words find these pages                                    |
+| Option on `crawl ingest` | Default         | Meaning                                                                                       |
+| ------------------------ | --------------- | --------------------------------------------------------------------------------------------- |
+| `--max-pages`            | 50              | Stop after this many pages, at most 500                                                       |
+| `--depth`                | From the source | How many links to follow from the start page, 1 to 5. With 1, only the pages that it links to |
+| `--no-embed`             | off             | Skip embeddings, so that only exact words find these pages                                    |
 
 To crawl only part of a site, name the paths when you add it. A page is crawled when its path
 matches any pattern:
@@ -55,7 +55,8 @@ matches any pattern:
 sibyl crawl add "https://nextjs.org/docs" --name "Next.js Docs" --include "/docs/*"
 ```
 
-`crawl add` has a `--depth` option too, but `crawl ingest` does not read it.
+`crawl add` has a `--depth` option too, 2 unless you say otherwise. The source keeps it, and every
+crawl uses it unless you give `crawl ingest` another one.
 
 ### What Happens During a Crawl
 

@@ -42,7 +42,7 @@ async def crawl_source(
     *,
     organization_id: str | None = None,
     max_pages: int = 100,
-    max_depth: int = 3,
+    max_depth: int | None = None,
     generate_embeddings: bool = True,
 ) -> dict[str, Any]:
     """Crawl a documentation source.
@@ -57,7 +57,7 @@ async def crawl_source(
         ctx: arq context
         source_id: UUID of source to crawl
         max_pages: Maximum pages to crawl
-        max_depth: Maximum link depth
+        max_depth: Maximum link depth. Default: the depth stored with the source
         generate_embeddings: Whether to generate embeddings
 
     Returns:
@@ -127,7 +127,7 @@ async def crawl_source(
             stats = await pipeline.ingest_source(
                 source,
                 max_pages=max_pages,
-                max_depth=max_depth,
+                max_depth=source.crawl_depth if max_depth is None else max_depth,
                 on_progress=on_progress,
             )
 

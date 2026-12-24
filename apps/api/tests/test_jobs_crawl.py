@@ -24,11 +24,13 @@ def _make_source() -> SimpleNamespace:
         last_crawled_at=None,
         document_count=0,
         chunk_count=0,
+        crawl_depth=2,
     )
 
 
+@pytest.mark.parametrize(("asked", "read_to"), [(4, 4), (None, 2)])
 @pytest.mark.asyncio
-async def test_crawl_source_uses_content_runtime_helpers() -> None:
+async def test_crawl_source_uses_content_runtime_helpers(asked: int | None, read_to: int) -> None:
     initial = _make_source()
     progress_source = _make_source()
     progress_source.id = initial.id
@@ -55,7 +57,7 @@ async def test_crawl_source_uses_content_runtime_helpers() -> None:
         async def ingest_source(self, source, *, max_pages, max_depth, on_progress):
             assert source.id == initial.id
             assert max_pages == 25
-            assert max_depth == 4
+            assert max_depth == read_to
             await on_progress(
                 SimpleNamespace(
                     documents_crawled=1,
@@ -91,7 +93,7 @@ async def test_crawl_source_uses_content_runtime_helpers() -> None:
             {},
             str(initial.id),
             max_pages=25,
-            max_depth=4,
+            max_depth=asked,
         )
 
     assert result == {
