@@ -1105,16 +1105,76 @@ async def test_task_update_lock_contention_has_retryable_code(raises) -> None:
     assert http_exception_payload(exc.value, "request-1")["error"] == "entity_locked"
 
 
-@pytest.mark.parametrize(("status", "expected"), [("planning", 3), ("in_progress", None)])
-@pytest.mark.asyncio
-async def test_an_epic_start_reports_the_epics_new_revision(
-    status: str, expected: int | None
-) -> None:
-    from sibyl.api.routes.tasks import _maybe_start_epic
+async def _start_task_in_epic(entity_manager: SimpleNamespace, **patches: AsyncMock):
+    """PATCH a task to doing with an idempotency key, as a client would."""
+    saved = AsyncMock()
+    with (
+        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.tasks.get_task_graph_runtime",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    entity_manager=entity_manager, relationship_manager=None
+                )
+            ),
+        ),
+        patch("sibyl.api.routes.tasks.replay_idempotent_response", AsyncMock(return_value=None)),
+        patch("sibyl.api.routes.tasks.save_idempotent_response", saved),
+        patch("sibyl.api.websocket._pubsub_enabled", True),
+        patch("sibyl.api.pubsub.publish_event", patches.get("publish", AsyncMock())),
+    ):
+        response = await update_task.__wrapped__(
+            task_id="task-1",
+            http_request=_request(idempotency_key="start-1"),
+            request=UpdateTaskRequest(status="doing"),
+            sync=True,
+            org=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111")),
+            user=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222")),
+            auth=SimpleNamespace(),
+        )
+    return response, saved
 
-    entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(metadata={"status": status})),
-        update=AsyncMock(return_value=SimpleNamespace(revision=3)),
+
+def _task_and_epic(epic_status: str, epic_update: object) -> SimpleNamespace:
+    async def update(entity_id: str, _updates: dict, **_kwargs):
+        if entity_id == "task-1":
+            return SimpleNamespace(name="Task", metadata={"epic_id": "epic-1"}, revision=2)
+        if isinstance(epic_update, Exception):
+            raise epic_update
+        return epic_update
+
+    return SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(metadata={"status": epic_status})),
+        update=AsyncMock(side_effect=update),
     )
 
-    assert await _maybe_start_epic(entity_manager, "task-1", "epic-1", "doing") == expected
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [("planning", {"epic_id": "epic-1", "revision": 3}), ("in_progress", None)],
+)
+@pytest.mark.asyncio
+async def test_an_epic_start_reports_the_epics_new_revision(
+    status: str, expected: dict | None
+) -> None:
+    response, _ = await _start_task_in_epic(_task_and_epic(status, SimpleNamespace(revision=3)))
+
+    assert response.data.get("epic_started") == expected
+
+
+@pytest.mark.parametrize("fails", ["the announcement", "the epic start"])
+@pytest.mark.asyncio
+async def test_a_saved_update_answers_success_when_its_follow_up_fails(fails: str) -> None:
+    broken = ConnectionError("redis is gone")
+    response, saved = await _start_task_in_epic(
+        _task_and_epic(
+            "planning",
+            broken if fails == "the epic start" else SimpleNamespace(revision=3),
+        ),
+        publish=AsyncMock(side_effect=broken if fails == "the announcement" else None),
+    )
+
+    assert response.success is True
+    assert response.mutation_receipt.revision == 2
+    # The receipt a retry with the same key replays instead of writing again.
+    assert saved.await_args.kwargs["response"] is response

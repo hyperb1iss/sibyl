@@ -30,6 +30,7 @@ from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_wi
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.workflow import start_planned_epic
 
 log = structlog.get_logger()
 
@@ -1454,8 +1455,7 @@ async def update_task(
                 resolved_epic = epic_id or (
                     task_entity.metadata.get("epic_id") if task_entity else None
                 )
-                if resolved_epic:
-                    await _maybe_start_epic_bg(entity_manager, task_id, resolved_epic, new_status)
+                await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
 
         # Broadcast outside the lock
         broadcast_data: dict[str, Any] = {
@@ -1488,40 +1488,6 @@ async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):
         return False
-
-
-async def _maybe_start_epic_bg(
-    entity_manager: Any,
-    task_id: str,
-    epic_id: str,
-    task_status: str,
-) -> bool:
-    """Auto-start epic if task moves to forward-progress state (background job variant).
-
-    Same logic as tasks.py:_maybe_start_epic but lives here so the background
-    job doesn't import from the route module.
-    """
-    from datetime import UTC, datetime
-
-    from sibyl_core.models.tasks import EpicStatus
-
-    forward_progress_states = {"doing", "review", "blocked"}
-    if task_status not in forward_progress_states:
-        return False
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except KeyError:
-        return False
-    if not epic or epic.metadata.get("status") != "planning":
-        return False
-
-    await entity_manager.update(
-        epic_id,
-        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
-    )
-    log.info("Epic auto-started (bg)", epic_id=epic_id, task_id=task_id, task_status=task_status)
-    return True
 
 
 async def update_entity(

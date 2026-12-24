@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -533,6 +533,47 @@ class TestWorkflowEngine:
         result = await workflow_engine.start_task(task.id, "alice@test.com")
 
         assert result.status == TaskStatus.DOING
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("move", "from_status"),
+        [("start_task", TaskStatus.TODO), ("archive_task", TaskStatus.DOING)],
+    )
+    async def test_a_saved_transition_succeeds_when_its_project_and_epic_cannot_follow(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        monkeypatch: pytest.MonkeyPatch,
+        move: str,
+        from_status: TaskStatus,
+    ) -> None:
+        links = {"epic_id": "epic_1", "project_id": "project_1"}
+        task = make_task(status=from_status, **links)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": from_status, "assignees": [], **links},
+        )
+        update = mock_entity_manager.update
+
+        async def update_only_the_task(entity_id: str, *args: Any, **kwargs: Any) -> Any:
+            if entity_id != task.id:
+                raise ConnectionError("database is gone")
+            return await update(entity_id, *args, **kwargs)
+
+        monkeypatch.setattr(mock_entity_manager, "update", update_only_the_task)
+        monkeypatch.setattr(
+            mock_entity_manager,
+            "write_bookkeeping",
+            AsyncMock(side_effect=ConnectionError("database is gone")),
+        )
+        mock_entity_manager.entities["epic_1"] = make_entity(
+            entity_id="epic_1", name="Epic", metadata={"status": "planning"}
+        )
+
+        result = await getattr(workflow_engine, move)(task.id, "alice@test.com")
+
+        assert result.status != from_status
 
     def test_entity_to_task_flattens_nested_json_metadata(
         self, workflow_engine: TaskWorkflowEngine

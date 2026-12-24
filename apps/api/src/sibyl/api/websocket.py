@@ -383,6 +383,9 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
     and each pod forwards them to local connections. Otherwise, broadcasts directly
     to local connections only.
 
+    The change it announces is already saved, so a failure to announce it is
+    logged and never raised.
+
     Args:
         event: Event type name.
         data: Event payload.
@@ -397,15 +400,18 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str | Non
         - ingest_complete: Ingestion finished
         - health_update: Server health changed (system-wide, no org filter)
     """
-    if _pubsub_enabled:
-        # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
-        from sibyl.api.pubsub import publish_event
+    try:
+        if _pubsub_enabled:
+            # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
+            from sibyl.api.pubsub import publish_event
 
-        await publish_event(event, data, org_id=org_id)
-    else:
-        # Single-pod mode: broadcast directly to local connections
-        manager = get_manager()
-        await manager.broadcast(event, data, org_id=org_id)
+            await publish_event(event, data, org_id=org_id)
+        else:
+            # Single-pod mode: broadcast directly to local connections
+            manager = get_manager()
+            await manager.broadcast(event, data, org_id=org_id)
+    except Exception as exc:
+        log.warning("broadcast_failed", ws_event=event, error=str(exc))
 
 
 # An entity's own prose. A broadcast reaches connections that may not be

@@ -68,6 +68,7 @@ from sibyl_core.services.net import (
     normalize_body,
     normalize_channel,
 )
+from sibyl_core.tasks.workflow import start_planned_epic
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -484,11 +485,11 @@ async def _write_task_update(
     epic_started: dict[str, Any] | None = None
     if request.status:
         epic_id = request.epic_id or updated.metadata.get("epic_id")
-        started = await _maybe_start_epic(runtime.entity_manager, task_id, epic_id, request.status)
-        if started is not None:
+        started = await start_planned_epic(runtime.entity_manager, task_id, epic_id, request.status)
+        if started is not None and type(started.revision) is int:
             # The epic moved because of this write; a client that
             # tracks its own writes needs that revision too.
-            epic_started = {"epic_id": epic_id, "revision": started}
+            epic_started = {"epic_id": epic_id, "revision": started.revision}
     return updated, epic_started
 
 
@@ -591,53 +592,6 @@ async def _task_transition_response(
         content_session=None,
     )
     return response
-
-
-async def _maybe_start_epic(
-    entity_manager: Any,
-    task_id: str,
-    epic_id: str | None,
-    task_status: str,
-) -> int | None:
-    """Auto-start epic if task moves to forward-progress state.
-
-    Args:
-        entity_manager: Entity manager for graph operations
-        task_id: Task ID for logging
-        epic_id: Epic ID to potentially start
-        task_status: New task status
-
-    Returns:
-        The epic's revision after the start, or None when it was not started
-    """
-    from datetime import UTC, datetime
-
-    from sibyl_core.errors import EntityNotFoundError
-    from sibyl_core.models.tasks import EpicStatus
-
-    forward_progress_states = {"doing", "review", "blocked"}
-    if task_status not in forward_progress_states or not epic_id:
-        return None
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError):
-        log.warning(
-            "Epic referenced by task no longer exists; skipping auto-start",
-            epic_id=epic_id,
-            task_id=task_id,
-        )
-        return None
-    if not epic or epic.metadata.get("status") != "planning":
-        return None
-
-    started = await entity_manager.update(
-        epic_id,
-        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
-    )
-    log.info("Epic auto-started", epic_id=epic_id, task_id=task_id, task_status=task_status)
-    revision = getattr(started, "revision", None)
-    return revision if type(revision) is int else None
 
 
 @router.post("/{task_id}/start", response_model=TaskActionResponse)
