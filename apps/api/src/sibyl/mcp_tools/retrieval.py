@@ -318,7 +318,6 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         types: list[str] | None = None,
         entity_id: str | None = None,
         relationship_types: list[str] | None = None,
-        depth: int = 1,
         language: str | None = None,
         category: str | None = None,
         project: str | None = None,
@@ -330,7 +329,7 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         Four modes of exploration:
         - list: Browse entities by type with optional filters
         - related: Find entities directly connected to a specific entity
-        - traverse: Multi-hop graph traversal from an entity
+        - traverse: Same as related. Use expand_neighbors for links further out
         - dependencies: Task dependency chains in topological order
 
         Args:
@@ -341,7 +340,6 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
                                (APPLIES_TO, REQUIRES, CONFLICTS_WITH, SUPERSEDES,
                                 DOCUMENTED_IN, ENABLES, BREAKS, PART_OF, RELATED_TO,
                                 DERIVED_FROM)
-            depth: Traversal depth for traverse mode (1-3, default: 1)
             language: Filter by programming language
             category: Filter by category
             project: Filter tasks by project ID (for list mode with tasks)
@@ -355,7 +353,6 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             explore(mode="list", types=["pattern"], language="typescript")
             explore(mode="list", types=["task"], project="proj_abc", status="todo")
             explore(mode="related", entity_id="pattern:error-handling")
-            explore(mode="traverse", entity_id="topic:auth", depth=2)
             explore(mode="dependencies", entity_id="task_xyz")
         """
         from sibyl_core.tools.core import explore as _explore
@@ -370,7 +367,6 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             types=types,
             entity_id=entity_id,
             relationship_types=relationship_types,
-            depth=depth,
             language=language,
             category=category,
             project=project,

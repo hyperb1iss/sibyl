@@ -590,7 +590,6 @@ async def _graph_traversal_via_relationship_manager(
             for entity_id in frontier:
                 related_by_seed[entity_id] = await relationship_manager.get_related_entities(
                     entity_id=entity_id,
-                    max_depth=1,
                     limit=max(limit * 2, 50),
                 )
 

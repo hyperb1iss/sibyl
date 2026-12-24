@@ -327,12 +327,10 @@ class RelationshipManager:
         self,
         entity_id: str,
         relationship_types: Sequence[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
         *,
         include_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
-        del max_depth
         related_by_seed = await self.get_related_entities_batch(
             [entity_id],
             relationship_types=relationship_types,

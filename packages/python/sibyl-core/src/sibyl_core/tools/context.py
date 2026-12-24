@@ -469,7 +469,6 @@ async def _default_related_items(
     runtime = await get_graph_runtime(organization_id)
     raw_results = await runtime.relationship_manager.get_related_entities(
         entity_id=entity_id,
-        max_depth=1,
         limit=limit,
     )
     candidate_ids = list(
@@ -572,7 +571,6 @@ async def _default_related_items_batch(
         raw_by_seed = {
             entity_id: await relationship_manager.get_related_entities(
                 entity_id=entity_id,
-                max_depth=1,
                 limit=limit,
             )
             for entity_id in ids

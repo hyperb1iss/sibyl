@@ -334,7 +334,6 @@ async def explore(
             types=request.types,
             entity_id=request.entity_id,
             relationship_types=request.relationship_types,
-            depth=request.depth,
             language=request.language,
             category=request.category,
             project=request.project if request.mode == "dependencies" else None,

@@ -69,7 +69,6 @@ async def explore(
     types: list[str] | None = None,
     entity_id: str | None = None,
     relationship_types: list[str] | None = None,
-    depth: int = 1,
     language: str | None = None,
     category: str | None = None,
     project: str | None = None,
@@ -100,7 +99,7 @@ async def explore(
     MODES:
     • list: Browse entities by type with optional filters
     • related: Find entities directly connected to a specific entity
-    • traverse: Multi-hop graph traversal (1-3 hops) from an entity
+    • traverse: Same as related. Use expand_neighbors for links further out
     • dependencies: Task dependency chains in topological order
 
     TASK MANAGEMENT WORKFLOW:
@@ -117,7 +116,6 @@ async def explore(
     • List tasks for project: explore(mode="list", types=["task"], project="proj_abc", status="todo")
     • Find related knowledge: explore(mode="related", entity_id="pattern_oauth")
     • Task dependency chain: explore(mode="dependencies", entity_id="task_123")
-    • Explore project graph: explore(mode="traverse", entity_id="proj_abc", depth=2)
 
     Args:
         mode: Exploration mode - list, related, traverse, or dependencies.
@@ -125,7 +123,6 @@ async def explore(
                episode, task, project, source, document (for list mode).
         entity_id: Starting entity ID (required for related/traverse/dependencies).
         relationship_types: Filter edges by type - DEPENDS_ON, BELONGS_TO, RELATED_TO.
-        depth: Traversal depth for traverse mode (1-3, default 1).
         language: Filter by programming language.
         category: Filter by category/domain.
         project: Optional single-project filter (recommended for task/epic listing).
@@ -164,7 +161,6 @@ async def explore(
     # Clamp values
     limit = max(1, min(limit, 1000))
     offset = max(0, offset)
-    depth = max(1, min(depth, 3))
 
     log.info(
         "explore",
@@ -174,7 +170,6 @@ async def explore(
         project=project,
         project_ids=project_ids,
         status=status,
-        depth=depth,
     )
 
     requested_project_ids = _normalize_project_ids(project, project_ids)
@@ -235,7 +230,6 @@ async def explore(
             return await _explore_related(
                 entity_id=entity_id,
                 relationship_types=relationship_types,
-                depth=depth if mode == "traverse" else 1,
                 limit=limit,
                 filters=filters,
                 mode=mode,
@@ -714,7 +708,6 @@ async def _explore_dependencies(
         deps = await relationship_manager.get_related_entities(
             entity_id=task_id,
             relationship_types=[RelationshipType.DEPENDS_ON],
-            max_depth=1,
             limit=100,
         )
         edges = await available_graph_relationships(
@@ -831,7 +824,6 @@ async def _explore_dependencies(
 async def _explore_related(
     entity_id: str | None,
     relationship_types: list[str] | None,
-    depth: int,
     limit: int,
     filters: dict[str, Any],
     mode: str,
@@ -877,7 +869,6 @@ async def _explore_related(
     raw_results = await relationship_manager.get_related_entities(
         entity_id=entity_id,
         relationship_types=rel_types,
-        max_depth=depth,
         limit=limit,
     )
 

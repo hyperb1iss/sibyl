@@ -3123,33 +3123,6 @@ class TestExploreTool:
         assert response.next_offset is None
 
     @pytest.mark.asyncio
-    async def test_explore_clamps_depth(self) -> None:
-        """Explore clamps depth to 1-3 range."""
-        from sibyl_core.tools.explore import explore
-
-        mock_client = AsyncMock()
-        mock_rel_manager = AsyncMock()
-        mock_rel_manager.get_related_entities = AsyncMock(return_value=[])
-
-        with patch(
-            "sibyl_core.tools.explore.get_graph_runtime",
-            AsyncMock(
-                return_value=make_graph_runtime(
-                    client=mock_client,
-                    relationship_manager=mock_rel_manager,
-                )
-            ),
-        ):
-            response = await explore(
-                mode="traverse",
-                entity_id="entity_123",
-                depth=10,  # Over max of 3
-                organization_id="org_123",
-            )
-            # Depth should be clamped to 3 (but this is internal)
-            assert isinstance(response, ExploreResponse)
-
-    @pytest.mark.asyncio
     async def test_explore_list_mode_builds_filters(self) -> None:
         """Explore list mode builds filters dict."""
         from sibyl_core.tools.explore import explore

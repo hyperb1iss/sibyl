@@ -232,7 +232,6 @@ class MockRelationshipManager:
         self,
         entity_id: str,
         relationship_types: list[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
         *,
         include_passages: bool = True,

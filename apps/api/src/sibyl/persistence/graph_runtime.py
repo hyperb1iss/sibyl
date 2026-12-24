@@ -841,13 +841,11 @@ class GraphQueryAdapter:
         *,
         entity_id: str,
         relationship_types: list[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
     ) -> list[tuple[Entity, Relationship]]:
         return await self._relationships.get_related_entities(
             entity_id=entity_id,
             relationship_types=relationship_types,
-            max_depth=max_depth,
             limit=limit,
         )
 

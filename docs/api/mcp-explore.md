@@ -41,7 +41,6 @@ interface ExploreInput {
   // For related, traverse, and dependencies
   entity_id?: string; // Where to start
   relationship_types?: string[]; // Follow only these links
-  depth?: number; // Accepted, 1 to 3, but it changes no mode's results
 
   limit?: number; // 1 to 1000, default 50
 }
