@@ -17,7 +17,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -767,7 +767,11 @@ def _advance_epoch(route: dict[str, str]) -> None:
 
 
 def _report_graph_plan(
-    plan: migrate_graph.GraphPlan, *, done: Collection[str], share_private: bool
+    plan: migrate_graph.GraphPlan,
+    *,
+    ids: Mapping[str, str],
+    unconfirmed: Collection[str],
+    share_private: bool,
 ) -> None:
     by_type: dict[str, int] = {}
     by_scope: dict[str, int] = {}
@@ -775,7 +779,7 @@ def _report_graph_plan(
         by_type[node.source.entity_type] = by_type.get(node.source.entity_type, 0) + 1
         scope = node.scope or "unscoped"
         by_scope[scope] = by_scope.get(scope, 0) + 1
-    resumed = sum(node.source.uuid in done for node in plan.entities)
+    resumed = sum(node.source.uuid in ids for node in plan.entities)
     info(
         f"Graph: {len(plan.entities)} entities in {len(plan.layers)} ordered layers "
         f"({resumed} already in the ledger)"
@@ -817,10 +821,17 @@ def _report_graph_plan(
             f"  {plan.expiring} row(s) with an end date stay here: the team server would keep "
             "them for good. Memories do move with their end date"
         )
-    if landed := sorted(plan.withheld.intersection(done)):
+    # Every one is named: these can be somebody's private records on a server
+    # where others read them, and the id is what finds them there.
+    if landed := sorted(ids[uuid] for uuid in plan.withheld.intersection(ids)):
         warn(
             f"  {len(landed)} of the rows that stay here are already on the team server from an "
-            "earlier run; hide them there, or run --undo: " + escape(", ".join(landed[:10]))
+            "earlier run; hide them there, or run --undo: " + escape(", ".join(landed))
+        )
+    if unsure := sorted(plan.withheld.intersection(unconfirmed).difference(ids)):
+        warn(
+            f"  {len(unsure)} of the rows that stay here were sent by an earlier run that got no "
+            "answer, so they may be there too; --undo looks for them: " + escape(", ".join(unsure))
         )
     for line in plan.dropped_edges[:10]:
         warn(f"  dropped link {escape(line)}")
@@ -851,7 +862,7 @@ async def _migrate_graph(
         source_user=source_user,
     ).limited(limit, done=set(ids))
     planned = {node.source.uuid for node in plan.entities}
-    _report_graph_plan(plan, done=set(ids), share_private=share_private)
+    _report_graph_plan(plan, ids=ids, unconfirmed=partial, share_private=share_private)
     if dry_run:
         success(f"Would create {len(planned - set(ids))} graph entities")
         return []

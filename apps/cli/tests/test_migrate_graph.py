@@ -148,6 +148,7 @@ def test_a_rerun_names_the_withheld_rows_an_earlier_run_already_moved(
         [
             _entity("bobs", "decision", scope="private", owner=BOB),
             _entity("bobs_new", "decision", scope="private", owner=BOB),
+            _entity("bobs_unsure", "decision", scope="private", owner=BOB),
             _entity("teams", "decision", scope="team"),
             _entity("mine", "decision"),
         ],
@@ -156,11 +157,18 @@ def test_a_rerun_names_the_withheld_rows_an_earlier_run_already_moved(
         source_user=ALICE,
     )
 
-    migrate._report_graph_plan(plan, done={"bobs", "teams", "mine"}, share_private=False)
+    migrate._report_graph_plan(
+        plan,
+        ids={"bobs": "team_1", "teams": "team_2", "mine": "team_3"},
+        unconfirmed={"bobs", "bobs_unsure"},
+        share_private=False,
+    )
 
     assert [line for line in warnings if "--undo" in line] == [
         "  2 of the rows that stay here are already on the team server from an earlier run; "
-        "hide them there, or run --undo: bobs, teams"
+        "hide them there, or run --undo: team_1, team_2",
+        "  1 of the rows that stay here were sent by an earlier run that got no answer, so they "
+        "may be there too; --undo looks for them: bobs_unsure",
     ]
 
 

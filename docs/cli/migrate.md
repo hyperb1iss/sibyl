@@ -75,8 +75,8 @@ server. When no user on your server has it, and there is more than one, the comm
 writes anything. Pass `--source-user` with your email or user ID on your own server.
 
 Releases up to 1.7.0 did move other people's private records. If you migrated a shared server with
-one of them, run the same command with `--dry-run` again: it names the ones that reached the team
-server.
+one of them, run the same command with `--dry-run` again. It names the ones that reached the team
+server by their ID there, as long as they still exist on yours.
 
 If a teammate already has an epic or milestone with the same name, your tasks join it. Your
 migration updates your own memories that have the same title there, and never replaces a teammate's.
