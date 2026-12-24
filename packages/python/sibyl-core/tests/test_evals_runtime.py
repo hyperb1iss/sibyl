@@ -67,7 +67,15 @@ async def test_run_query_parses_unified_search_results() -> None:
     assert result.results[0].metadata["result_origin"] == "document"
     assert result.metrics.mrr == 1.0
     assert runner._http_client.calls == [
-        ("/search", {"query": "install fastapi", "limit": 20, "include_content": True})
+        (
+            "/search",
+            {
+                "query": "install fastapi",
+                "limit": 20,
+                "include_content": True,
+                "record_exposure": False,
+            },
+        )
     ]
 
 
@@ -185,6 +193,7 @@ async def test_run_context_pack_case_posts_pack_request() -> None:
                 "limit": 8,
                 "include_related": False,
                 "related_limit": 3,
+                "record_exposure": False,
                 "domain": "sibyl",
                 "project": "project-sibyl",
                 "agent_id": "nova",
