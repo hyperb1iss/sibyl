@@ -29,6 +29,9 @@ surrealdb:
     # free, on top of the store itself.
     storageClassName: ""
     size: 100Gi
+    # The claim holds every memory, so uninstalling the release leaves it.
+    annotations:
+      helm.sh/resource-policy: keep
   # The image runs as 65532:65532 and a PVC mount hides the image's own
   # /data ownership, so the kubelet hands the volume to that group.
   # OnRootMismatch skips the recursive walk once the root already matches.
@@ -90,7 +93,6 @@ connection:
   authLevel: root
   username: root
   existingSecret: ""
-  usernameKey: username
   passwordKey: password
 
 # Databases the strict-bootstrap Job defines as STRICT. The export does
