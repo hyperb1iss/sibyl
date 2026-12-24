@@ -1311,20 +1311,6 @@ async def list_crawl_source_organization_ids(
     return organizations
 
 
-async def get_crawl_source_by_url(
-    _session: object,
-    *,
-    url: str,
-) -> CrawlSource | None:
-    async with surreal_content_client() as client:
-        record = await _select_one(
-            client,
-            "SELECT * FROM crawl_sources WHERE url = $url LIMIT 1;",
-            url=url.rstrip("/"),
-        )
-    return _source_from_record(record) if record is not None else None
-
-
 async def get_crawl_stats_payload(
     _session: object,
     *,

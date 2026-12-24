@@ -8,13 +8,11 @@ from uuid import uuid4
 import pytest
 
 from sibyl.crawler.chunker import Chunk
-from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats, reingest_source
+from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
 from sibyl.persistence.content_common import (
     ContentConflictError,
     CrawledDocumentRecord,
-    CrawlSourceRecord,
 )
-from sibyl_core.models import SourceType
 
 
 @pytest.mark.asyncio
@@ -169,40 +167,3 @@ async def test_start_uses_graph_integration_service() -> None:
     assert pipeline._entity_manager is entity_manager
     crawler.start.assert_awaited_once()
     crawler.stop.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_reingest_source_uses_runtime_lookup() -> None:
-    source = CrawlSourceRecord(
-        id=uuid4(),
-        organization_id=uuid4(),
-        name="Docs",
-        url="https://docs.example.com",
-        source_type=SourceType.WEBSITE,
-    )
-    stats = IngestionStats(source_id=source.id, source_name=source.name)
-    pipeline = AsyncMock()
-    pipeline.ingest_source = AsyncMock(return_value=stats)
-
-    @asynccontextmanager
-    async def mock_pipeline(*args, **kwargs):
-        del args, kwargs
-        yield pipeline
-
-    @asynccontextmanager
-    async def mock_session():
-        yield None
-
-    with (
-        patch("sibyl.crawler.pipeline.get_content_read_session", mock_session),
-        patch(
-            "sibyl.crawler.pipeline.get_crawl_source_by_id",
-            AsyncMock(return_value=source),
-        ) as get_source_by_id,
-        patch("sibyl.crawler.pipeline.IngestionPipeline", mock_pipeline),
-    ):
-        result = await reingest_source(source.id, str(source.organization_id))
-
-    get_source_by_id.assert_awaited_once_with(None, source_id=source.id)
-    pipeline.ingest_source.assert_awaited_once_with(source)
-    assert result is stats
