@@ -598,7 +598,9 @@ async def _execute_raw_statement_records(
     return _normalize_raw_statement_records(result, statement_index=statement_index)
 
 
-_CONFLICT_PATIENCE_SECONDS = 60.0
+# The web app stops waiting for an answer after 30 seconds. A change that goes
+# through later than that has already been reported as failed.
+_CONFLICT_PATIENCE_SECONDS = 15.0
 
 
 async def _until_committed(
@@ -1045,8 +1047,8 @@ class SurrealSessionRepository(_SurrealRepository):
                     _coerce_uuid(session["uuid"], field_name="session.uuid"), user_id
                 )
 
-        records = _normalize_records(
-            await _until_committed(
+        try:
+            ended = await _until_committed(
                 self._client,
                 query,
                 {
@@ -1057,10 +1059,25 @@ class SurrealSessionRepository(_SurrealRepository):
                 },
                 after_refusal=end_each,
             )
-        )
+        except Exception as exc:
+            if not is_retryable_transaction_conflict(exc):
+                raise
+            # The person may find themselves signed out by a change that never
+            # happened, so the answer says both. The API withholds any message
+            # with the word "password" in it.
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": "account_busy",
+                    "message": (
+                        "Your account did not change, because something else kept changing it "
+                        "at the same moment. Some sessions may be signed out already. Try again."
+                    ),
+                },
+            ) from exc
         access_session_cache.invalidate_user(user_id)
         await announce_sessions_invalidated(user_ids=[user_id])
-        return records
+        return _normalize_records(ended)
 
     def _is_session_active(
         self,

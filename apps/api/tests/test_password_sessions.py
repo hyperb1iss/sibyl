@@ -20,6 +20,7 @@ from mcp.server.auth.provider import AuthorizationParams, TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 
+from sibyl.api.errors import http_exception_payload
 from sibyl.api.routes import auth as auth_routes, users as user_routes
 from sibyl.auth.dependencies import get_auth_context
 from sibyl.auth.jwt import create_access_token
@@ -725,6 +726,54 @@ async def test_a_lockout_outlasts_whoever_keeps_writing_the_account(
     assert response.is_success, response.text
     assert refused, "the thief never won"
     assert await _signed_in_devices(USER) <= {"here"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [_change, _reset, _sign_out_elsewhere, lambda client: client.delete("/users/me")],
+    ids=["change", "reset", "sign_out_elsewhere", "delete_account"],
+)
+async def test_a_lockout_that_gives_up_says_the_account_did_not_change(
+    auth: SurrealAuthClient,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]],
+) -> None:
+    """It ends sessions as it tries, so whoever asked is signed out and must know why.
+
+    The web app waits 30 seconds for the answer. Here every try takes two.
+    """
+    monkeypatch.setattr(
+        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+    )
+    now = 0.0
+    monkeypatch.setattr(auth_common, "time", SimpleNamespace(monotonic=lambda: now))
+    execute = auth.execute_query
+
+    async def always_lose(query: str, **params: object) -> object:
+        nonlocal now
+        if "LET $ended" in query:
+            now += 2
+            msg = "Transaction conflict: Write conflict. This transaction can be retried"
+            raise RuntimeError(msg)
+        return await execute(query, **params)
+
+    before = await _ada(auth)
+    with monkeypatch.context() as losing:
+        losing.setattr(auth, "execute_query", always_lose)
+        async with _signed_in(auth) as client:
+            response = await change(client)
+
+    assert now < 30
+    assert response.status_code == 503, response.text
+    shown = http_exception_payload(HTTPException(503, response.json()["detail"]), "request")
+    assert shown["error"] == "account_busy"
+    assert str(shown["message"]).startswith("Your account did not change")
+    assert "signed out already" in str(shown["message"])
+    assert await _ada(auth) == before
+    assert await _signed_in_devices(USER) <= {"here"}
+    spent = "SELECT uuid FROM password_reset_tokens WHERE used_at != NONE;"
+    assert not await auth.execute_query(spent), "the link is good for another try"
 
 
 @pytest.mark.asyncio

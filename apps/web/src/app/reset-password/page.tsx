@@ -11,6 +11,8 @@ import {
   EntrySkeleton,
 } from '@/components/entry/entry-parts';
 import { api } from '@/lib/api';
+import { parseApiError } from '@/lib/api/errors';
+import { failureReason } from '@/lib/api/failure-reason';
 
 export default function ResetPasswordPage() {
   return (
@@ -44,8 +46,13 @@ function ResetPasswordContent() {
     try {
       await api.security.confirmPasswordReset({ token, new_password: password });
       setIsComplete(true);
-    } catch {
-      setError('Could not update that password. Request a new reset link.');
+    } catch (cause) {
+      // Only a refused link needs a new one. After anything else this one still works.
+      setError(
+        parseApiError(cause)?.error === 'invalid_request'
+          ? 'Could not update that password. Request a new reset link.'
+          : failureReason(cause, 'Could not update that password. Try again.')
+      );
     } finally {
       setIsSubmitting(false);
     }

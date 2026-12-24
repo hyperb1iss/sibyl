@@ -53,6 +53,28 @@ describe('ResetPasswordPage', () => {
     expect(await screen.findByText('password saved.')).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      'account_busy',
+      'Your account did not change. Try again.',
+      'Your account did not change. Try again.',
+    ],
+    [
+      'invalid_request',
+      'This reset link has expired',
+      'Could not update that password. Request a new reset link.',
+    ],
+  ])('says after %s what helps next', async (error, message, shown) => {
+    apiMocks.confirmPasswordReset.mockRejectedValue(new Error(JSON.stringify({ error, message })));
+    const { user } = render(<ResetPasswordPage />);
+
+    await user.type(screen.getByLabelText('new password'), 'new-password');
+    await user.type(screen.getByLabelText('once more'), 'new-password');
+    await user.click(screen.getByRole('button', { name: 'save password' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(shown);
+  });
+
   it('sends nothing when the two passwords differ', async () => {
     const { user } = render(<ResetPasswordPage />);
 

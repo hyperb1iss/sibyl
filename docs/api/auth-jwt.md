@@ -289,6 +289,10 @@ POST /api/users/password/reset/confirm
 Both ways return `204`. A new password takes 8 to 128 characters. A token that is invalid, used, or
 expired gets `400`.
 
+A `503` with the code `account_busy` means the password did not change, because something else kept
+changing the account at the same moment. Some sessions may have ended already. Send the request
+again: a reset token still works.
+
 ## What Is in a Token
 
 Both tokens are JSON Web Tokens (JWTs), signed with `SIBYL_JWT_SECRET`. Changing that secret signs
