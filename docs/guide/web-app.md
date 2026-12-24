@@ -72,10 +72,22 @@ each one still needs attention.
 
 ## Graph
 
-Each cluster is a group of closely connected memories, tasks and projects. Choose one to open it,
-and select anything on the map to read it and see what it connects to.
+Every hexagon is one memory, task or project, colored by its kind. The newest are the brightest, and
+**most used** makes it the ones agents recall most.
 
-![One cluster of the graph, opened to show a project and what belongs to it](/screenshots/web-graph.png)
+- **Group** the map by project, kind, person or week.
+- **Go closer** by choosing a group, scrolling or pinching. Up close, each hexagon shows its title.
+- **Open** one to read it and see its links to everything else.
+- **Find** something by name, or pick kinds from the list to light up only those.
+- **Replay** shows the map being built, from the first day to now.
+
+What anyone saves while you watch lands on the map a few seconds later. Topics are left out until you
+add them, because there are usually more of them than of everything else.
+
+The map also works from the keyboard. Arrow keys move between groups, Enter opens the newest memory
+in one, `+` and `-` zoom, and Escape goes back out.
+
+![The graph grouped by project, with the newest memories along the edge of each](/screenshots/web-graph.png)
 
 ## Memory
 
