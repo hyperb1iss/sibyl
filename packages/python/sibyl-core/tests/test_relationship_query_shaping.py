@@ -267,13 +267,20 @@ async def test_a_long_memorys_passages_do_not_crowd_out_its_links() -> None:
         entities = EntityManager(client, group_id=client.group_id)
         manager = RelationshipManager(client, group_id=client.group_id)
         passages = [f"passage_{index}" for index in range(6)]
-        for identity, kind in [
-            ("decision_1", EntityType.DECISION),
-            ("task_1", EntityType.TASK),
-            *((passage, EntityType.PASSAGE) for passage in passages),
+        for identity, kind, parent_id in [
+            ("decision_1", EntityType.DECISION, None),
+            ("task_1", EntityType.TASK, None),
+            *((passage, EntityType.PASSAGE, "decision_1") for passage in passages),
+            ("passage_elsewhere", EntityType.PASSAGE, "decision_2"),
         ]:
             await entities.create_direct(
-                Entity(id=identity, entity_type=kind, name=identity), generate_embedding=False
+                Entity(
+                    id=identity,
+                    entity_type=kind,
+                    name=identity,
+                    metadata={"parent_entity_id": parent_id} if parent_id else {},
+                ),
+                generate_embedding=False,
             )
         older, newer = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
         assert await manager.create_bulk(
@@ -283,6 +290,13 @@ async def test_a_long_memorys_passages_do_not_crowd_out_its_links() -> None:
                     source_id="task_1",
                     target_id="decision_1",
                     relationship_type=RelationshipType.REFERENCES,
+                    created_at=older,
+                ),
+                Relationship(
+                    id="edge_cited",
+                    source_id="decision_1",
+                    target_id="passage_elsewhere",
+                    relationship_type=RelationshipType.RELATED_TO,
                     created_at=older,
                 ),
                 *(
@@ -296,14 +310,18 @@ async def test_a_long_memorys_passages_do_not_crowd_out_its_links() -> None:
                     for passage in passages
                 ),
             ]
-        ) == (7, 0)
+        ) == (8, 0)
 
         everything = await manager.get_related_entities("decision_1", limit=5)
-        links = await manager.get_related_entities("decision_1", limit=5, include_passages=False)
-        parent = await manager.get_related_entities("passage_0", limit=5, include_passages=False)
+        links = await manager.get_related_entities(
+            "decision_1", limit=5, include_own_passages=False
+        )
+        parent = await manager.get_related_entities(
+            "passage_0", limit=5, include_own_passages=False
+        )
 
-        assert {entity.id for entity, _edge in everything} <= set(passages)
-        assert [entity.id for entity, _edge in links] == ["task_1"]
+        assert "task_1" not in {entity.id for entity, _edge in everything}
+        assert {entity.id for entity, _edge in links} == {"task_1", "passage_elsewhere"}
         assert [entity.id for entity, _edge in parent] == ["decision_1"]
     finally:
         await client.close()

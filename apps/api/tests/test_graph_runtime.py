@@ -255,7 +255,7 @@ async def test_graph_read_service_bundle_uses_native_related_pairs() -> None:
     assert bundle.related_entities == [related]
     assert bundle.relationships == [relationship]
     relationship_store.get_related_entities.assert_awaited_once_with(
-        "task-1", limit=50, include_passages=False
+        "task-1", limit=50, include_own_passages=False
     )
     relationship_store.list_for_entity.assert_not_awaited()
     entity_store.get_many.assert_not_awaited()
