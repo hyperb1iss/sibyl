@@ -1,10 +1,10 @@
 """Re-ask probe-carrying memories whether they can still be found.
 
 A write-time rehearsal answers for the graph as it stood at that moment. The
-graph keeps moving: new memories crowd the ranking, decay archives old ones,
-and an embedding backfill can change what a query matches. A memory that was
-retrievable on Tuesday can be unreachable by Friday without anything having
-been written to it.
+graph keeps moving: new memories crowd the ranking, and an embedding backfill
+can change what a query matches. A memory that was retrievable on Tuesday can be
+unreachable by Friday without anything having been written to it. A memory
+somebody retired is hidden on purpose, so it is not asked.
 
 So the probes run again on a schedule and the verdict lands on the row as
 ``probe_last_replay``. The summary log is metric-shaped on purpose: probes_total
@@ -15,10 +15,12 @@ still find themselves" a query over logs rather than a study.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.memory_pipeline.rehearsal import rehearse_memory_probes
 from sibyl_core.memory_pipeline.structure import probes_from_metadata
 
@@ -136,33 +138,43 @@ async def replay_memory_probes(
     probes_retrievable = 0
     failures = 0
     for entity_id, metadata, probes in candidates:
-        scope_key = _optional_str(metadata.get("scope_key"))
-        try:
-            receipt = await rehearse_memory_probes(
-                probes=probes,
-                organization_id=group_id,
-                entity_id=entity_id,
-                passage_ids=passages.get(entity_id, ()),
-                principal_id=_optional_str(metadata.get("principal_id")),
-                memory_scope=str(metadata.get("memory_scope") or "private"),
-                scope_key=scope_key,
-                project=_optional_str(metadata.get("project_id")),
-                accessible_projects={scope_key} if scope_key else None,
-                surface="replay",
-            )
-        except Exception as exc:
-            failures += 1
-            log.warning(
-                "probe_replay_memory_failed",
-                group_id=group_id,
-                entity_id=entity_id,
-                error_type=type(exc).__name__,
-            )
-            continue
+        if graph_metadata_recallable(metadata):
+            scope_key = _optional_str(metadata.get("scope_key"))
+            try:
+                receipt = await rehearse_memory_probes(
+                    probes=probes,
+                    organization_id=group_id,
+                    entity_id=entity_id,
+                    passage_ids=passages.get(entity_id, ()),
+                    principal_id=_optional_str(metadata.get("principal_id")),
+                    memory_scope=str(metadata.get("memory_scope") or "private"),
+                    scope_key=scope_key,
+                    project=_optional_str(metadata.get("project_id")),
+                    accessible_projects={scope_key} if scope_key else None,
+                    surface="replay",
+                )
+            except Exception as exc:
+                failures += 1
+                log.warning(
+                    "probe_replay_memory_failed",
+                    group_id=group_id,
+                    entity_id=entity_id,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            memories += 1
+            probes_total += int(receipt.get("total") or 0)
+            probes_retrievable += int(receipt.get("retrievable") or 0)
+        else:
+            # Search hides a retired memory on purpose, so asking would count a
+            # correction as a failure. It still takes its turn: a row without a
+            # receipt goes first, and would hold its place in every run.
+            receipt = {
+                "checked_at": datetime.now(UTC).isoformat(),
+                "surface": "replay",
+                "skipped": "retired",
+            }
 
-        memories += 1
-        probes_total += int(receipt.get("total") or 0)
-        probes_retrievable += int(receipt.get("retrievable") or 0)
         try:
             written = normalize_records(
                 await client.execute_query(
