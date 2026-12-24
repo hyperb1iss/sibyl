@@ -41,6 +41,14 @@ describe('useLanes', () => {
     expect(next('nfabcde')).toBe('nfabcde');
   });
 
+  it('raises what came while it was held, also where few lanes are up', () => {
+    const next = lanes('ab');
+    expect(next('nab', true)).toBe('abn');
+    expect(next('nab')).toBe('nab');
+    // Only the one that came late. The others take turns as before.
+    expect(next('bna')).toBe('nab');
+  });
+
   it('lets a lane go when it is still, and does not count it', () => {
     const next = lanes('abcdef');
     expect(next('cdef')).toBe('cdef');

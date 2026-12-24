@@ -53,9 +53,14 @@ export const DAY = 24 * HOUR;
 
 const TASK_THREAD = 'task:';
 
+const REFERENCE = /^gh:[^/]+\/([^#]+)#(\d+)$/;
+
+/** Whether a thread is named by what it is about elsewhere, and not in words. */
+export const isReference = (thread: string) => REFERENCE.test(thread);
+
 /** `gh:acme/shop#58` reads as "shop #58"; a thread named in words keeps them. */
 export function subjectName(thread: string): string {
-  const reference = /^gh:[^/]+\/([^#]+)#(\d+)$/.exec(thread);
+  const reference = REFERENCE.exec(thread);
   return reference ? `${reference[1]} #${reference[2]}` : thread;
 }
 
@@ -162,23 +167,24 @@ function projectHome(id: string | null | undefined, names: ReadonlyMap<string, s
   return name ? { key: `project:${id}`, name, about: null } : ELSEWHERE;
 }
 
+export const threadKey = (channel: string, thread: string) => JSON.stringify([channel, thread]);
+
 /** Which stream a message belongs to, or null when it is a word in somebody's ear. */
 function messageHome(
   message: NetMessage,
   names: ReadonlyMap<string, string>,
-  openings: ReadonlyMap<string, string>
+  openings: ReadonlyMap<string, string | null>
 ): Home | null {
   const { thread, channel } = message;
   if (thread?.startsWith(TASK_THREAD)) return projectHome(message.project_id, names);
   if (thread) {
     const subject = subjectName(thread);
-    return subject === thread
-      ? { key: `thread:${thread}`, name: thread, about: null }
-      : {
-          key: `thread:${thread}`,
-          name: openingWords(openings.get(thread) ?? message.body),
-          about: subject,
-        };
+    const opening = subject === thread ? null : openings.get(thread);
+    return {
+      key: `thread:${thread}`,
+      name: opening ? openingWords(opening) : subject,
+      about: opening ? subject : null,
+    };
   }
   return channel.startsWith('#')
     ? { key: `channel:${channel}`, name: channel.slice(1), about: null }
@@ -224,8 +230,16 @@ export function streamsFrom(
   items: TeamActivityItem[],
   messages: NetMessage[],
   projectNames: ReadonlyMap<string, string>,
-  totals: TeamActivityProjectTotal[] = [],
-  since = 0
+  {
+    totals = [],
+    since = 0,
+    begun,
+  }: {
+    totals?: TeamActivityProjectTotal[];
+    since?: number;
+    /** When each thread began, by `threadKey`. */
+    begun?: ReadonlyMap<string, number>;
+  } = {}
 ): Stream[] {
   // Work names its own project, even one that is no longer in the list.
   const names = new Map(projectNames);
@@ -236,11 +250,16 @@ export function streamsFrom(
   const finished = new Set(
     items.filter(({ kind }) => kind === 'task_completed').map(({ id }) => `${TASK_THREAD}${id}`)
   );
-  // The first message names a conversation, even after it slides out of the day.
+  // The first message names a conversation, even after it slides out of the day. Once
+  // it is not among the messages at all, the oldest one there is only a reply.
   const said = [...messages].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  const openings = new Map<string, string>();
-  for (const { thread, body } of said)
-    if (thread && !openings.has(thread)) openings.set(thread, body);
+  const openings = new Map<string, string | null>();
+  for (const { channel, thread, body, created_at } of said) {
+    if (!thread || openings.has(thread)) continue;
+    const start = begun?.get(threadKey(channel, thread)) ?? Number.POSITIVE_INFINITY;
+    openings.set(thread, Date.parse(created_at) <= start ? body : null);
+  }
+  const told = withoutRepeats(said);
   const all: { happening: Happening; home: Home | null; talk: Stream['talk'] }[] = [
     ...items
       .filter(item => !decided.has(item.id))
@@ -249,7 +268,7 @@ export function streamsFrom(
         home: projectHome(item.project_id, names),
         talk: null,
       })),
-    ...withoutRepeats(said)
+    ...told
       .filter(message => !(isFinish(message) && finished.has(message.thread ?? '')))
       .map(message => ({
         happening: fromMessage(message),
@@ -290,7 +309,7 @@ export function streamsFrom(
     const stream = streams.get(projectHome(project_id, names).key);
     if (!stream) continue;
     // A task that finished before the listed ones is counted, and its thread may show it.
-    const shown = said.filter(
+    const shown = told.filter(
       message =>
         isFinish(message) &&
         message.project_id === project_id &&

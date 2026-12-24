@@ -9,6 +9,7 @@ import {
   placeOnTrack,
   RESTING,
   streamsFrom,
+  threadKey,
   WEEK,
 } from './streams';
 import { laneUp } from './use-streams';
@@ -185,26 +186,40 @@ describe('streamsFrom', () => {
       [item('d1', 5000)],
       [message('m1', 5000), message('m2', 5, { body: 'signed off.' })],
       NAMES,
-      [],
-      NOW - 24 * 60 * MINUTE
+      { since: NOW - 24 * 60 * MINUTE }
     );
     expect(stream.name).toBe('the rounding fix is ready');
     expect(stream.happenings.map(({ id }) => id)).toEqual(['m2']);
+  });
+
+  it('goes by the subject once the message that began a conversation is out of reach', () => {
+    const reply = message('m2', 5, { body: 'signed off.' });
+    const named = (began: number) => {
+      const begun = new Map([[threadKey('#reviews', 'gh:acme/shop#61'), NOW - began * MINUTE]]);
+      const [{ name, about }] = streamsFrom([], [reply], NAMES, { begun });
+      return [name, about];
+    };
+    expect(named(5000)).toEqual(['shop #61', null]);
+    expect(named(5)).toEqual(['signed off.', 'shop #61']);
   });
 
   it('counts what it does not list, a finished task on its thread included', () => {
     const [stream] = streamsFrom(
       [item('d1', 5)],
       [
-        message('m1', 90, {
-          thread: 'task:t1',
-          project_id: 'p1',
-          kind: 'event',
-          body: 'Completed: Batch the queue (task t1)',
-        }),
+        // Two people were told, and it is one task.
+        ...['@ada', '@grace'].map(channel =>
+          message(`m-${channel}`, 90, {
+            channel,
+            thread: 'task:t1',
+            project_id: 'p1',
+            kind: 'event',
+            body: 'Completed: Batch the queue (task t1)',
+          })
+        ),
       ],
       NAMES,
-      [{ project_id: 'p1', events: 9 }]
+      { totals: [{ project_id: 'p1', events: 9 }] }
     );
     expect(stream.happenings).toHaveLength(2);
     expect(stream.earlier).toBe(7);
@@ -215,10 +230,12 @@ describe('streamsFrom', () => {
       [item('n1', 1, { project_id: null, project_name: null })],
       [],
       NAMES,
-      [
-        { project_id: null, events: 4 },
-        { project_id: 'hidden', events: 2 },
-      ]
+      {
+        totals: [
+          { project_id: null, events: 4 },
+          { project_id: 'hidden', events: 2 },
+        ],
+      }
     );
     expect(streams.map(({ name, earlier }) => [name, earlier])).toEqual([['everything else', 5]]);
   });
@@ -261,12 +278,14 @@ describe('streamsFrom', () => {
       // The decision shows up in its conversation. Its project still has it listed.
       [message('m1', 1, { kind: 'decision', decision_memory_id: 'd1' })],
       NAMES,
-      [
-        { project_id: 'p1', events: 42 },
-        { project_id: null, events: 1 },
-        // One the viewer can't name lands beside what has no project.
-        { project_id: 'p9', events: 5 },
-      ]
+      {
+        totals: [
+          { project_id: 'p1', events: 42 },
+          { project_id: null, events: 1 },
+          // One the viewer can't name lands beside what has no project.
+          { project_id: 'p9', events: 5 },
+        ],
+      }
     );
     expect(Object.fromEntries(streams.map(({ name, earlier }) => [name, earlier]))).toEqual({
       Orders: 40,

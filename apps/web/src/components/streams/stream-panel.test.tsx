@@ -203,6 +203,16 @@ describe('HappeningPanel', () => {
     expect(asked.some(url => /\/entities\/x1/.test(url))).toBe(false);
   });
 
+  it('shows what was decided when the note behind it is somebody else’s', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 }))
+    );
+    open('note');
+    expect(await screen.findByText('title of x1')).toBeVisible();
+    expect(screen.getByText(/The note behind this is private to/)).toHaveTextContent('Ada');
+  });
+
   it('tells a memory that is gone from one that did not load', async () => {
     let answer = () => Response.json({ detail: 'no' }, { status: 500 });
     vi.stubGlobal(

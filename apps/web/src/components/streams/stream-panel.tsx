@@ -307,8 +307,20 @@ function MemoryBody({ happening: { opens, doer }, projectName, onClose }: Opened
   );
 }
 
-function NoteBody({ happening: { opens, doer }, projectName }: Opened) {
+function NoteBody({ happening: { opens, doer, words }, projectName }: Opened) {
   const { data: note, error, refetch } = useRawCapture(opens.id);
+  // Everyone in a conversation reads its decisions. The note behind one can be its author's own.
+  if (!note && isNotFound(error))
+    return (
+      <div className="flex flex-col gap-4 bg-sc-bg-elevated px-6 py-8">
+        <p className="text-xl font-bold break-words whitespace-pre-wrap">
+          <SafeText text={words} />
+        </p>
+        <p className="text-lg text-sc-fg-muted">
+          The note behind this is private to <SafeText text={doer.name} />, or gone.
+        </p>
+      </div>
+    );
   if (!note) return <Opening what="note" error={error} onRetry={() => void refetch()} />;
   return <CaptureArticle capture={note} authorName={doer.name} projectName={projectName} />;
 }

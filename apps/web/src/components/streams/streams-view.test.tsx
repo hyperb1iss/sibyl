@@ -1,7 +1,7 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamActivityItem } from '@/lib/api/activity';
-import { NET_STREAM_LIMIT, type NetMessage } from '@/lib/api/net';
+import { NET_STREAM_LIMIT, type NetMessage, type NetThread } from '@/lib/api/net';
 import { render, screen } from '@/test/utils';
 import { StreamsView } from './streams-view';
 
@@ -60,12 +60,16 @@ const activity = (label: '24h' | '7d', recent: TeamActivityItem[], events = rece
 let day: (url: URL) => Response | Promise<Response>;
 let week: () => Response;
 let messages: NetMessage[];
+let threads: Partial<NetThread>[];
+let isFeedDown: boolean;
 let asked: URL[];
 
 beforeEach(() => {
   day = () => Response.json(activity('24h', [saved('d1', 60_000), saved('d2', 2 * HOUR)], 9));
   week = () => Response.json(activity('7d', []));
   messages = [];
+  threads = [];
+  isFeedDown = false;
   asked = [];
   vi.stubGlobal(
     'matchMedia',
@@ -93,6 +97,9 @@ beforeEach(() => {
       asked.push(url);
       if (url.pathname.endsWith('/activity/team'))
         return url.searchParams.get('window') === '24h' ? day(url) : week();
+      if (url.pathname.endsWith('/net/threads')) return Response.json({ threads });
+      if (url.pathname.endsWith('/net/feed') && isFeedDown)
+        return Response.json({ detail: 'no' }, { status: 500 });
       if (url.pathname.endsWith('/net/feed'))
         return Response.json({
           messages: messages.slice(-Number(url.searchParams.get('limit'))),
@@ -206,6 +213,70 @@ describe('StreamsView', () => {
     render(<StreamsView />);
     expect(await lane('the build')).toBeVisible();
     expect(await screen.findByText('the launch')).toBeVisible();
+  });
+
+  it('does not name a conversation after a reply in it', async () => {
+    messages = [said('m1', HOUR, 'gh:acme/shop#61'), said('m2', HOUR, 'gh:acme/shop#62')];
+    threads = [
+      { channel: '#reviews', thread: 'gh:acme/shop#61', first_message_at: agoIso(90 * HOUR) },
+      { channel: '#reviews', thread: 'gh:acme/shop#62', first_message_at: messages[1].created_at },
+    ];
+    render(<StreamsView />);
+    expect(await lane('shop #61')).toBeVisible();
+    expect(await lane('about gh:acme/shop#62')).toBeVisible();
+  });
+
+  it('says so when the conversations did not load, and never calls that a quiet week', async () => {
+    isFeedDown = true;
+    const { user, unmount } = render(<StreamsView />);
+    await lane('orders');
+    expect(screen.getByRole('alert')).toHaveTextContent("The conversations didn't load.");
+    isFeedDown = false;
+    messages = [said('m1', HOUR, 'the launch')];
+    await user.click(screen.getByRole('button', { name: 'try again' }));
+    expect(await lane('the launch')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+
+    isFeedDown = true;
+    day = () => Response.json(activity('24h', []));
+    render(<StreamsView />);
+    expect(await screen.findByRole('button', { name: 'try again' })).toBeVisible();
+    expect(screen.queryByText(/Nothing has moved/)).not.toBeInTheDocument();
+  });
+
+  it('holds the lanes while pointed at, tabbed to, or open', async () => {
+    messages = [said('m1', 2 * 60_000, 'one'), said('m2', 60_000, 'two')];
+    day = () => Response.json(activity('24h', []));
+    const { user, queryClient } = render(<StreamsView />);
+    await lane('one');
+    const names = () => screen.getAllByRole('toolbar').map(({ ariaLabel }) => ariaLabel?.[0]);
+    expect(names().join('')).toBe('to');
+    const arrive = async (name: string) => {
+      messages = [...messages, said(name, 0, name)];
+      await act(() => queryClient.invalidateQueries());
+      await lane(name);
+      return names().join('');
+    };
+
+    const list = screen.getByRole('button', { name: /^two/ });
+    await user.hover(list);
+    expect(await arrive('alpha')).toBe('toa');
+    await user.unhover(list);
+    expect(names().join('')).toBe('ato');
+
+    await user.click(screen.getByRole('button', { name: 'connect an agent' }));
+    await user.tab();
+    expect(await arrive('beta')).toBe('atob');
+    await user.tab({ shift: true });
+    expect(names().join('')).toBe('bato');
+
+    await user.click(screen.getByRole('button', { name: /^two/ }));
+    await user.unhover(list);
+    expect(await arrive('gamma')).toBe('batog');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('heading', { name: "what's going on" }));
+    expect(names().join('')).toBe('gbato');
   });
 
   it('lets go of what is more than a day old, however old the answer is', async () => {

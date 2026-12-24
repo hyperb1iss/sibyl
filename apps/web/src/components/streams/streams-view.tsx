@@ -99,7 +99,15 @@ function leaveField({ target }: KeyboardEvent): boolean {
 export function StreamsView({ projectIds }: { projectIds?: string[] }) {
   const now = useTicking();
   const isWide = useMediaQuery('(min-width: 1024px)');
-  const { lanes: moving, earlier, scale, isLoading, isError, retry } = useStreams(projectIds, now);
+  const {
+    lanes: moving,
+    earlier,
+    scale,
+    isLoading,
+    isError,
+    lacksTalk,
+    retry,
+  } = useStreams(projectIds, now);
   const streams = [...moving, ...earlier];
   const [open, setOpen] = useState<{ stream: Stream; picked: Happening | null } | null>(null);
   // Putting something right can take its mark off the lane. What is open stays open.
@@ -196,6 +204,18 @@ export function StreamsView({ projectIds }: { projectIds?: string[] }) {
           </p>
         ) : (
           <>
+            {lacksTalk && (
+              <p role="alert" className="mb-5 text-lg text-sc-fg-muted">
+                The conversations didn't load.{' '}
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="min-h-11 text-sc-fg-primary underline underline-offset-4"
+                >
+                  try again
+                </button>
+              </p>
+            )}
             <Marks scale={scale} />
             <ul
               ref={list}

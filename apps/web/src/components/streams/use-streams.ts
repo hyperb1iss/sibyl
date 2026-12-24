@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
 import type { TeamActivityResponse } from '@/lib/api/activity';
-import { NET_DAY_LIMIT, NET_STREAM_LIMIT, type NetMessage } from '@/lib/api/net';
+import { NET_DAY_LIMIT, NET_STREAM_LIMIT } from '@/lib/api/net';
 import { useProjects } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
-import { useNetFeed } from '@/lib/hooks/net';
+import { useNetFeed, useNetThreadStarts } from '@/lib/hooks/net';
 import {
   DAY,
   HOUR,
+  isReference,
   LIVE,
   lastAt,
   MINUTE,
@@ -15,6 +16,7 @@ import {
   type Scale,
   type Stream,
   streamsFrom,
+  threadKey,
   WEEK,
 } from './streams';
 
@@ -40,8 +42,8 @@ export function laneUp(
 }
 
 /** Every message since then, on a day with more of them than one page holds too. */
-function useMessages(since: number): { messages: NetMessage[]; isLoading: boolean } {
-  const { data, isLoading } = useNetFeed(null, null);
+function useMessages(since: number) {
+  const { data, isLoading, isError, refetch } = useNetFeed(null, null);
   const newest = data?.messages;
   const goesOn =
     !!newest && newest.length >= NET_STREAM_LIMIT && Date.parse(newest[0].created_at) > since;
@@ -52,14 +54,35 @@ function useMessages(since: number): { messages: NetMessage[]; isLoading: boolea
     const before = goesOn ? (whole?.messages ?? []).filter(({ id }) => !known.has(id)) : [];
     return [...before, ...newest];
   }, [newest, whole, goesOn]);
-  return { messages, isLoading };
+  // Nobody can say what a thread is about from a reply in it.
+  const channels = [
+    ...new Set(
+      messages
+        .filter(({ channel, thread }) => channel.startsWith('#') && thread && isReference(thread))
+        .map(({ channel }) => channel)
+    ),
+  ].sort();
+  const threads = useNetThreadStarts(channels);
+  const begun = useMemo(
+    () =>
+      new Map(
+        threads.flatMap(({ channel, thread, first_message_at }) =>
+          thread && first_message_at
+            ? [[threadKey(channel, thread), Date.parse(first_message_at)] as const]
+            : []
+        )
+      ),
+    [threads]
+  );
+  return { messages, begun, isLoading, isError: isError && !data, retry: refetch };
 }
 
 /** What went on in the projects in view: the last day, or the last week when the day was empty. */
 export function useStreams(projectIds: string[] | undefined, now: number) {
   // The day moves along by itself, also in a tab nobody has looked at since Friday.
   const minute = Math.floor(now / MINUTE) * MINUTE;
-  const { messages, isLoading: feedLoading } = useMessages(minute - DAY);
+  const talk = useMessages(minute - DAY);
+  const { messages, begun, isLoading: feedLoading } = talk;
   const { data: projects, isLoading: projectsLoading } = useProjects();
   const day = useTeamActivity(
     { window: '24h', projectIds, perProject: PER_PROJECT },
@@ -72,8 +95,12 @@ export function useStreams(projectIds: string[] | undefined, now: number) {
     const inView = ({ project_id }: { project_id: string | null }) =>
       !projectIds?.length || (!!project_id && projectIds.includes(project_id));
     return ({ recent, project_totals }: TeamActivityResponse, since: number) =>
-      streamsFrom(recent.filter(inView), said, names, project_totals.filter(inView), since);
-  }, [messages, projects, projectIds]);
+      streamsFrom(recent.filter(inView), said, names, {
+        totals: project_totals.filter(inView),
+        since,
+        begun,
+      });
+  }, [messages, begun, projects, projectIds]);
 
   const today = useMemo(
     () => (day.data ? streamsIn(day.data, minute - DAY) : []),
@@ -93,12 +120,18 @@ export function useStreams(projectIds: string[] | undefined, now: number) {
   const sorted = laneUp(today, thisWeek, now);
   // Until its own answer is in, an empty page says nothing about the projects just picked.
   const asked = isDayEmpty ? week : day;
-  const isError = asked.isError && !asked.data;
-  const isWaiting = sorted.lanes.length === 0 && (!asked.data || asked.isPlaceholderData);
+  const isEmpty = sorted.lanes.length === 0;
+  const isError = (asked.isError && !asked.data) || (isEmpty && talk.isError);
+  const isWaiting = isEmpty && (!asked.data || asked.isPlaceholderData);
   return {
     ...sorted,
     isLoading: !isError && (!day.data || feedLoading || projectsLoading || isWaiting),
     isError,
-    retry: asked.refetch,
+    /** The rest is there, the conversations are not. */
+    lacksTalk: talk.isError && !isError,
+    retry: () => {
+      if (asked.isError) asked.refetch();
+      if (talk.isError) void talk.retry();
+    },
   };
 }

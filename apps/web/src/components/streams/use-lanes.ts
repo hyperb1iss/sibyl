@@ -10,15 +10,22 @@ const HOT = 4;
  */
 export function useLanes(moving: Stream[], isHeld: boolean): Stream[] {
   const [order, setOrder] = useState<string[]>([]);
+  const [waiting, setWaiting] = useState<string[]>([]);
   const keys = moving.map(({ key }) => key);
   const shown = order.filter(key => keys.includes(key));
   const added = keys.filter(key => !shown.includes(key));
   const hot = keys.slice(0, HOT);
-  const rising = hot.filter(key => added.includes(key) || shown.indexOf(key) >= HOT);
+  const rising = hot.filter(
+    key => added.includes(key) || waiting.includes(key) || shown.indexOf(key) >= HOT
+  );
   if (isHeld) {
     // A new one waits at the bottom, where it moves nothing.
-    if (added.length > 0) setOrder([...shown, ...added]);
-  } else if (rising.length + added.length > 0) {
+    if (added.length > 0) {
+      setOrder([...shown, ...added]);
+      setWaiting([...waiting, ...added]);
+    }
+  } else if (rising.length + added.length + waiting.length > 0) {
+    setWaiting([]);
     const stay = shown.filter(key => !rising.includes(key));
     setOrder([
       ...rising,
