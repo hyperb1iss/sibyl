@@ -573,7 +573,14 @@ def _estimate_token_count(content: str) -> int:
 @router.patch(
     "/pages/{document_id}",
     response_model=FullPageResponse,
-    dependencies=[Depends(require_unbound_credential("Changing documentation sources"))],
+    dependencies=[
+        Depends(
+            require_org_role(
+                OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MEMBER
+            )
+        ),
+        Depends(require_unbound_credential("Changing documentation sources")),
+    ],
 )
 async def update_document(
     document_id: str,
