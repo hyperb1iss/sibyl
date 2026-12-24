@@ -34,6 +34,7 @@ from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.notes import shared_task_note_contents, write_task_note
 from tests.test_embedding_sweep import CountingProvider
 from tests.test_embedding_sweep import runtime as runtime
+from tests.test_ordinary_cohort import content_store as content_store
 
 
 @pytest.mark.asyncio
@@ -121,6 +122,7 @@ async def test_a_note_written_again_keeps_its_readers(store: SimpleNamespace) ->
     assert link.target_id == "task_1"
 
 
+@pytest.mark.usefixtures("content_store")
 async def test_a_vector_queued_before_a_move_brings_no_reader_back(store: SimpleNamespace) -> None:
     await _written(store, _task({"project_id": "a"}))
     queued = await store.entity_manager.update("note_1", {"content": "legal has agreed"})
