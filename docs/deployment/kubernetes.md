@@ -614,8 +614,9 @@ release, and uninstalling deletes it with everything in it.
 
 ::: danger These delete the data
 
-- `helm uninstall sibyl-surrealdb -n sibyl` also deletes the database's volume claim, unless you set
-  the `helm.sh/resource-policy: keep` annotation from step 2.
+- With a chart up to 1.7.0, `helm uninstall sibyl-surrealdb -n sibyl` also deletes the database's
+  volume claim, unless you set the `helm.sh/resource-policy: keep` annotation from step 2. Later
+  charts keep the claim.
 - `kubectl delete namespace sibyl` deletes every Secret and volume claim in it.
 
 :::

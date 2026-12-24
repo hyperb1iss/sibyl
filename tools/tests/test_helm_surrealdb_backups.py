@@ -225,6 +225,76 @@ def harness(tmp_path: Path) -> OpsHarness:
     return OpsHarness(tmp_path)
 
 
+def _render_chart(release: str, *overrides: str) -> list[dict[str, Any]]:
+    assert _HELM is not None
+    rendered = subprocess.run(  # noqa: S603
+        [_HELM, "template", release, "charts/surrealdb", *overrides],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [document for document in yaml.safe_load_all(rendered.stdout) if document]
+
+
+def _names(documents: list[dict[str, Any]], kind: str) -> list[str]:
+    return [item["metadata"]["name"] for item in documents if item["kind"] == kind]
+
+
+def test_helm_uninstall_keeps_the_database_volume() -> None:
+    documents = _render_chart("sibyl-surrealdb")
+    (claim,) = [item for item in documents if item["kind"] == "PersistentVolumeClaim"]
+
+    assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+
+
+@pytest.mark.parametrize(
+    ("release", "overrides", "server", "jobs"),
+    [
+        ("sibyl-surrealdb", (), "sibyl-surrealdb", "sibyl-surrealdb-jobs"),
+        ("prod", (), "prod-surrealdb", "prod-sibyl-surrealdb"),
+        (
+            "sibyl-surrealdb",
+            ("--set", "surrealdb.serviceAccount.name=server"),
+            "server",
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            ("--set", "surrealdb.serviceAccount.create=false"),
+            None,
+            "sibyl-surrealdb",
+        ),
+        (
+            "sibyl-surrealdb",
+            ("--set", "serviceAccount.name=ops"),
+            "sibyl-surrealdb",
+            "ops",
+        ),
+        # A name at the 63-character limit, which leaves the suffix no room.
+        (
+            "prod",
+            (
+                "--set",
+                f"fullnameOverride={'a' * 63},surrealdb.fullnameOverride={'a' * 63}",
+            ),
+            "a" * 63,
+            "a" * 58 + "-jobs",
+        ),
+    ],
+)
+def test_helm_jobs_and_server_never_share_an_account(
+    release: str, overrides: tuple[str, ...], server: str | None, jobs: str
+) -> None:
+    documents = _render_chart(release, *overrides)
+    accounts = _names(documents, "ServiceAccount")
+    (bootstrap,) = [item for item in documents if item["kind"] == "Job"]
+    used = bootstrap["spec"]["template"]["spec"]["serviceAccountName"]
+
+    assert used == jobs
+    assert sorted(accounts) == sorted(name for name in (server, jobs) if name)
+
+
 def test_helm_restore_drill_notifies_on_every_failure(harness: OpsHarness) -> None:
     """A drill that finds nothing to restore fails through an explicit
     exit, which busybox ash never reports to an ERR trap."""
