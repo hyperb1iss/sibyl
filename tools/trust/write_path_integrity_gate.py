@@ -327,8 +327,26 @@ async def _observe_extraction_cases(
         async def create_bulk(self, relationships: Sequence[Any]) -> tuple[int, int]:
             return (len(relationships), 0)
 
+    class ProbeClient:
+        """Holds every source as stored and current, so none is withheld."""
+
+        async def execute_query(self, *_: object, **__: object) -> list[dict[str, Any]]:
+            return [
+                {
+                    "uuid": case.source_id,
+                    "group_id": group_id,
+                    "entity_type": "session",
+                    "name": case.source_id,
+                    "attributes": {},
+                }
+                for case in cases
+            ]
+
+    group_id = "org-write-path-integrity"
+
     async def fake_runtime(*_: object, **__: object) -> SimpleNamespace:
         return SimpleNamespace(
+            client=ProbeClient(),
             entity_manager=ProbeEntityManager(),
             relationship_manager=ProbeRelationshipManager(),
         )
@@ -357,7 +375,7 @@ async def _observe_extraction_cases(
                 }
                 for case in cases
             ],
-            "org-write-path-integrity",
+            group_id,
             created_source_ids=[case.source_id for case in cases],
             max_entities_per_source=8,
             max_source_chars=12_000,
