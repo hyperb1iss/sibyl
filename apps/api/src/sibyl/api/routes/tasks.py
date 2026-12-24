@@ -63,6 +63,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import EntityType
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -157,20 +158,22 @@ async def _verify_task_access(
 async def address_task_note(
     entity: EntityCreate, *, org: AuthOrganization, ctx: AuthContext
 ) -> EntityCreate:
-    """Give a note that names a task the readers of that task.
+    """Put a note that names a task in the task's project, with its readers.
 
     Whoever may read the task finds the note on it, so writing one takes the
-    access any other write to the task does. What the request says about the
-    readers itself is dropped.
+    access any other write to the task does. A request that names readers other
+    than a project's keeps them, and its route checks them as for any entity.
     """
     task_id = str(entity.metadata.get("task_id") or "").strip()
     if entity.entity_type != EntityType.NOTE or not task_id:
         return entity
     task = await _verify_task_access(task_id, org, ctx)
-    named = MEMORY_OWNER_METADATA_KEYS | {"project_id"}
-    metadata = {key: value for key, value in entity.metadata.items() if key not in named}
-    metadata |= {**task_note_audience(task), "task_id": task_id}
-    return entity.model_copy(update={"metadata": metadata})
+    from_task = {"project_id"}
+    if entity.metadata.get("memory_scope") in (None, MemoryScope.PROJECT):
+        from_task |= MEMORY_OWNER_METADATA_KEYS
+    metadata = {key: value for key, value in entity.metadata.items() if key not in from_task}
+    metadata |= {key: value for key, value in task_note_audience(task).items() if key in from_task}
+    return entity.model_copy(update={"metadata": {**metadata, "task_id": task_id}})
 
 
 router = APIRouter(

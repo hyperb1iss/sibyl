@@ -320,9 +320,10 @@ POST /api/tasks/{task_id}/notes
 
 Adds a note. `author_type` is `user` (default) or `agent`, and `author_name` is optional. You need
 write access to the task, and everyone who can read the task can read the note. The same holds for a
-`note` entity created through [`POST /api/entities`](rest-entities.md) with a `metadata.task_id`.
-Updating the entity can't put it on another task. When the task moves to another project, its notes
-move with it, and a note that names its own readers keeps them.
+`note` entity created through [`POST /api/entities`](rest-entities.md) with a `metadata.task_id`,
+unless its `metadata.memory_scope` names other readers, such as `private`. Updating the entity can't
+put it on another task. When the task moves to another project, its notes move with it, and a note
+that names its own readers keeps them.
 
 ```json
 {

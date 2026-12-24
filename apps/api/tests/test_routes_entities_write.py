@@ -3176,7 +3176,7 @@ async def test_a_private_memory_stays_private_when_its_project_changes() -> None
     assert "scope_key" not in merged
 
 
-def _note_for_a_task() -> EntityCreate:
+def _note_for_a_task(**readers: object) -> EntityCreate:
     return EntityCreate(
         name="Root cause",
         content="The lock was never released.",
@@ -3188,11 +3188,12 @@ def _note_for_a_task() -> EntityCreate:
             "project_id": "project_mine",
             "memory_scope": "project",
             "scope_key": "project_mine",
+            **readers,
         },
     )
 
 
-async def _store_note(route: str, *, may_write: bool) -> AsyncMock:
+async def _store_note(route: str, *, may_write: bool, **readers: object) -> AsyncMock:
     """Send a note naming a task in another project, and return the graph writer."""
     from sibyl.auth.authorization import ProjectAuthorizationError
 
@@ -3230,11 +3231,11 @@ async def _store_note(route: str, *, may_write: bool) -> AsyncMock:
         nullcontext() if may_write else pytest.raises(ProjectAuthorizationError),
     ):
         if route == "bulk":
-            batch = EntityBulkCreateRequest(entities=[_note_for_a_task()])
+            batch = EntityBulkCreateRequest(entities=[_note_for_a_task(**readers)])
             await create_entities_bulk(batch=batch, **request)
         else:
             await create_entity(
-                request=_request(), entity=_note_for_a_task(), sync=False, **request
+                request=_request(), entity=_note_for_a_task(**readers), sync=False, **request
             )
     return runtime.entity_manager.create_direct_bulk if route == "bulk" else add
 
@@ -3258,6 +3259,34 @@ async def test_a_note_for_a_task_takes_its_readers_from_the_task(route: str) -> 
     assert stored["task_id"] == "task_theirs"
     assert stored["author_name"] == "Ada"
     assert not {"memory_scope", "scope_key"} & stored.keys()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_private_note_for_a_task_stays_private(route: str) -> None:
+    writer = await _store_note(
+        route, may_write=True, memory_scope="private", principal_id="somebody-else"
+    )
+
+    written = writer.await_args
+    stored = written.args[0][0].metadata if route == "bulk" else written.kwargs["metadata"]
+    assert stored["project_id"] == "project_theirs"
+    assert stored["memory_scope"] == "private"
+    assert stored["principal_id"] not in (None, "somebody-else")
+    assert "scope_key" not in stored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "bulk"])
+async def test_a_note_for_a_task_names_a_team_only_if_its_writer_may(route: str) -> None:
+    authorize = AsyncMock(return_value=SimpleNamespace(scope_key="platform"))
+    with patch("sibyl.api.routes.entity_policy.memory_auth.authorize_memory_policy", authorize):
+        writer = await _store_note(route, may_write=True, memory_scope="team", scope_key="platform")
+
+    assert authorize.await_args.kwargs["memory_scope"] == "team"
+    written = writer.await_args
+    stored = written.args[0][0].metadata if route == "bulk" else written.kwargs["metadata"]
+    assert (stored["project_id"], stored["scope_key"]) == ("project_theirs", "platform")
 
 
 @pytest.mark.asyncio
