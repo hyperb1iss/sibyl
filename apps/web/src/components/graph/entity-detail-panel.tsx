@@ -13,6 +13,9 @@ import { memoryText } from '@/lib/memory-text';
 
 const FIRST = 6;
 
+/** What the panel needs to know of something this memory is connected to. */
+export type Connected = Pick<RelatedEntitySummary, 'id' | 'name' | 'entity_type'>;
+
 interface EntityDetailPanelProps {
   entityId: string;
   onClose: () => void;
@@ -20,12 +23,12 @@ interface EntityDetailPanelProps {
   onSelect?: (entityId: string) => void;
   variant?: 'sidebar' | 'sheet';
   queryMode?: 'default' | 'graph';
-  relatedEntities?: RelatedEntitySummary[] | null;
+  relatedEntities?: Connected[] | null;
 }
 
 /** One of each, with kinds taking turns, so the first few show the range. */
-function mixKinds(entities: RelatedEntitySummary[]): RelatedEntitySummary[] {
-  const byKind = new Map<string, RelatedEntitySummary[]>();
+function mixKinds(entities: Connected[]): Connected[] {
+  const byKind = new Map<string, Connected[]>();
   const seen = new Set<string>();
   for (const entity of entities) {
     if (seen.has(entity.id)) continue;
@@ -35,7 +38,7 @@ function mixKinds(entities: RelatedEntitySummary[]): RelatedEntitySummary[] {
     byKind.set(entity.entity_type, kind);
   }
   const kinds = [...byKind.values()].sort((a, b) => b.length - a.length);
-  const mixed: RelatedEntitySummary[] = [];
+  const mixed: Connected[] = [];
   for (let turn = 0; mixed.length < seen.size; turn++) {
     for (const kind of kinds) {
       if (kind[turn]) mixed.push(kind[turn]);
@@ -44,13 +47,7 @@ function mixKinds(entities: RelatedEntitySummary[]): RelatedEntitySummary[] {
   return mixed;
 }
 
-function Connection({
-  entity,
-  onSelect,
-}: {
-  entity: RelatedEntitySummary;
-  onSelect?: (id: string) => void;
-}) {
+function Connection({ entity, onSelect }: { entity: Connected; onSelect?: (id: string) => void }) {
   const className =
     'flex min-h-13 w-full items-center gap-3.5 bg-sc-bg-elevated px-5 py-2.5 text-left font-semibold leading-tight -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface';
   const content = (

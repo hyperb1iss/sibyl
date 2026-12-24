@@ -52,15 +52,11 @@ describe('EntityDetailPanel', () => {
             id: 'pattern-1',
             name: 'Prefer graph-light sidebars',
             entity_type: 'pattern',
-            relationship: 'RELATED_TO',
-            direction: 'outgoing',
           },
           {
             id: 'note-1',
             name: 'Render graph neighbors locally',
             entity_type: 'note',
-            relationship: 'REFERENCES',
-            direction: 'incoming',
           },
         ]}
       />

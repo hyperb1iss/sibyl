@@ -1,30 +1,52 @@
 'use client';
 
 import Link from 'next/link';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { GraphCanvas } from '@/components/graph/graph-canvas';
-import { GraphEntityDetails } from '@/components/graph/graph-entity-details';
-import { graphHeadline } from '@/components/graph/graph-format';
 import {
+  type KeyboardEvent,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { GraphEntityDetails } from '@/components/graph/graph-entity-details';
+import {
+  GRAPH_INSET,
   GRAPH_PAGE,
   GraphMapSkeleton,
   GraphPageSkeleton,
 } from '@/components/graph/graph-page-skeleton';
-import { GraphToolbar, KindFilter } from '@/components/graph/graph-toolbar';
-import type { KnowledgeGraphRef } from '@/components/graph/graph-types';
-import { useGraphPageState } from '@/components/graph/use-graph-page-state';
+import { mapWords } from '@/components/graph/graph-words';
+import { MapBar } from '@/components/graph/map-bar';
+import { MapKinds } from '@/components/graph/map-kinds';
+import { MapNews } from '@/components/graph/map-news';
+import { MapTip } from '@/components/graph/map-tip';
+import { useGraphPage } from '@/components/graph/use-graph-page';
+import { useHive } from '@/components/graph/use-hive';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { Button } from '@/components/ui/button';
 import { failureReason } from '@/lib/api/failure-reason';
 import { useMediaQuery } from '@/lib/hooks';
+import { useProjectContext } from '@/lib/project-context';
 import { useTheme } from '@/lib/theme';
 
-export type { KnowledgeGraphRef } from '@/components/graph/graph-types';
-
+/** From this many letters a headline is set smaller, to stay on its line. */
+const LONG_HEADLINE = 18;
 /** How much of the window's height the memory sheet takes on a phone. */
 const SHEET_SHARE = 0.56;
 /** A map that takes longer than this says so, and offers somewhere to go meanwhile. */
 const SLOW_AFTER_MS = 6000;
+
+const WAYS: Record<string, { x: number; y: number }> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
 
 /** Turns true once `waiting` has lasted long enough to deserve a word. */
 function useSlow(waiting: boolean): boolean {
@@ -43,191 +65,292 @@ function useSlow(waiting: boolean): boolean {
 function GraphPageContent() {
   const { theme } = useTheme();
   const { openCaptureMemory } = useCaptureMemory();
-  const isMobile = useMediaQuery('(max-width: 767px)');
-  const graphRef = useRef<KnowledgeGraphRef>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { selectedProjects } = useProjectContext();
+  const isPhone = useMediaQuery('(max-width: 767px)');
+  const isWide = useMediaQuery('(min-width: 1024px)');
+  const still = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const page = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const headline = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const legend = useRef<HTMLElement>(null);
+  const kindsId = useId();
+  const [kindsOpen, setKindsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const graph = useGraphPageState();
+  const graph = useGraphPage();
+  const { data, selectedId, select, setGrouping } = graph;
   const slow = useSlow(graph.isLoading);
-  const { selectedNodeId, closeNodeDetails, clearCluster, handleClusterClick } = graph;
+
+  // The map keeps clear of whatever the page lays over it right now.
+  const margin = useCallback(
+    (open: boolean) => {
+      const covered = (part: RefObject<HTMLElement | null>, side: 'offsetHeight' | 'offsetWidth') =>
+        part.current?.[side] ?? 0;
+      const top = covered(headline, 'offsetHeight') + (open ? 36 : 8);
+      const bottom = covered(controls, 'offsetHeight') + 24;
+      if (isPhone) {
+        return {
+          top,
+          right: 14,
+          bottom: open ? window.innerHeight * SHEET_SHARE : bottom,
+          left: 14,
+        };
+      }
+      const right = open
+        ? Math.min(416, window.innerWidth * 0.36) + 44
+        : covered(legend, 'offsetWidth') + 72;
+      return { top, right, bottom, left: 28 };
+    },
+    [isPhone]
+  );
+  const { hive, view, failed } = useHive(stage, {
+    data,
+    theme,
+    still,
+    grouping: graph.grouping,
+    light: graph.light,
+    hidden: graph.hidden,
+    matches: graph.matches,
+    selectedId,
+    margin,
+    onPick: select,
+  });
+
+  // Picking a project at the top of the page flies to it.
+  const [project] = selectedProjects;
+  const only = selectedProjects.length === 1 ? project : null;
+  const flownTo = useRef(only);
+  const flyTo = useEffectEvent((id: string | null) => {
+    setGrouping('project');
+    // The map regroups first, when it was showing something else.
+    requestAnimationFrame(() => hive?.focus(id));
+  });
+  useEffect(() => {
+    if (flownTo.current === only) return;
+    flownTo.current = only;
+    flyTo(only);
+  }, [only]);
 
   useEffect(() => {
-    const handleFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    const onChange = () => setIsFullscreen(document.fullscreenElement === page.current);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
+  const stepBack = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (kindsOpen) setKindsOpen(false);
+    else if (selectedId) select(null);
+    else if (view.replay) hive?.stopReplay();
+    else hive?.focus(null);
+  });
   useEffect(() => {
-    if (!selectedNodeId) return;
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) closeNodeDetails();
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
-  }, [selectedNodeId, closeNodeDetails]);
+    const onKey = (event: globalThis.KeyboardEvent) => stepBack(event);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
-  const handleJumpToLevel = useCallback(
-    (level: 'domains' | 'entities') => {
-      // The whole map means every area folded: one the reader left open would
-      // otherwise stay open underneath it.
-      if (level === 'domains') clearCluster();
-      graphRef.current?.zoomToLevel(level);
-    },
-    [clearCluster]
-  );
+  const onMapKey = (event: KeyboardEvent) => {
+    if (!hive || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (WAYS[event.key]) hive.step(WAYS[event.key]);
+    else if (event.key === 'Enter') hive.openNewest();
+    else if (event.key === '+' || event.key === '=') hive.zoomBy(1.8);
+    else if (event.key === '-') hive.zoomBy(1 / 1.8);
+    else if (event.key === '0') hive.focus(null);
+    else return;
+    event.preventDefault();
+  };
 
-  const handleSelectArea = useCallback(
-    (areaId: string | null) => {
-      if (areaId) graphRef.current?.flyToArea(areaId);
-      handleClusterClick(areaId);
-    },
-    [handleClusterClick]
-  );
-
-  const toggleFullscreen = useCallback(() => {
+  const toggleReplay = () => {
+    if (view.replay) {
+      hive?.stopReplay();
+      return;
+    }
+    graph.clearSearch();
+    select(null);
+    // The map lets go of the search first.
+    requestAnimationFrame(() => hive?.replay());
+  };
+  const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else void containerRef.current?.requestFullscreen();
-  }, []);
+    else void page.current?.requestFullscreen();
+  };
 
-  const total = graph.data?.total_nodes ?? 0;
-  const isEmpty = !graph.isLoading && graph.graphData.nodes.length === 0;
-  const isFiltered = graph.focusProjects || graph.selectedTypes.length > 0;
+  const related = useMemo(() => {
+    if (!view.data || !view.selected) return [];
+    const { ids, names, kinds, kind } = view.data;
+    return view.selected.related.map(index => ({
+      id: ids[index],
+      name: names[index],
+      entity_type: kinds[kind[index]],
+    }));
+  }, [view.data, view.selected]);
+
+  const isEmpty = data !== null && data.ids.length === 0;
+  const hasMap = data !== null && !isEmpty && !failed;
+  const words = hasMap
+    ? mapWords({
+        data,
+        view,
+        grouping: graph.grouping,
+        shown: graph.shown,
+        term: graph.term,
+        kinds: graph.picked,
+        matches: graph.matches?.length ?? 0,
+      })
+    : {
+        headline: graph.isLoading
+          ? slow
+            ? 'still drawing it…'
+            : 'drawing it…'
+          : failed
+            ? "this browser can't draw the map."
+            : isEmpty
+              ? 'nothing to draw yet.'
+              : "the graph didn't load.",
+        line: '',
+      };
+  const kinds = (
+    <MapKinds
+      kinds={graph.kinds}
+      picked={graph.picked}
+      onPick={graph.setPicked}
+      extra={graph.extra}
+      light={graph.light}
+      onLight={graph.setLight}
+    />
+  );
 
   return (
-    <div ref={containerRef} className={`${GRAPH_PAGE} ${isFullscreen ? 'bg-sc-bg-dark p-6' : ''}`}>
-      {graph.isLoading ? (
-        <h1 className="text-display">{slow ? 'still drawing it…' : 'drawing it…'}</h1>
-      ) : (
-        <h1 className="text-display break-words">
-          {graph.graphError && isEmpty
-            ? "the graph didn't load."
-            : isEmpty
-              ? isFiltered
-                ? 'nothing like that here.'
-                : 'nothing to draw yet.'
-              : graphHeadline({
-                  nodes: total,
-                  edges: graph.data?.total_edges ?? 0,
-                  areas: graph.areas.length,
-                  searchTerm: graph.searchTerm,
-                  types: graph.selectedTypes,
-                  matches: graph.matchCount,
-                  isSample: graph.isSample,
-                })}
-        </h1>
-      )}
+    <div ref={page} className={`${GRAPH_PAGE} ${isFullscreen ? 'h-dvh!' : ''}`}>
+      <div
+        ref={stage}
+        role="application"
+        aria-label="Map of everything saved. Arrow keys move between groups, Enter opens the newest memory in one."
+        tabIndex={hasMap ? 0 : -1}
+        onKeyDown={onMapKey}
+        className="absolute inset-0 -outline-offset-3"
+      />
+      {(graph.isLoading || (hasMap && !hive)) && <GraphMapSkeleton />}
 
-      <div className="flex min-h-0 flex-1 gap-1">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <section aria-label="Map" className="relative min-h-0 flex-1 overflow-hidden">
-            {graph.isLoading ? (
-              <div className="flex h-full flex-col">
-                {slow && (
-                  <p role="status" className="max-w-[34em] text-lg text-sc-fg-muted">
-                    There's a lot to lay out.{' '}
-                    <Link
-                      href="/entities"
-                      className="text-sc-fg-primary underline underline-offset-4"
-                    >
-                      Browse your memory
-                    </Link>{' '}
-                    in the meantime.
-                  </p>
-                )}
-                <GraphMapSkeleton />
-              </div>
-            ) : isEmpty ? (
-              <div className="max-w-[34em] text-lg">
-                <p>
-                  {graph.graphError
-                    ? failureReason(graph.graphError)
-                    : isFiltered
-                      ? 'Take a filter off to see the rest.'
-                      : 'Every memory, task and project lands here as a hexagon, with a line to whatever it is about.'}
-                </p>
-                {graph.graphError ? (
-                  <Button size="lg" className="mt-5" onClick={() => void graph.retry()}>
-                    try again
-                  </Button>
-                ) : (
-                  !isFiltered && (
-                    <Button size="lg" className="mt-5" onClick={() => openCaptureMemory('graph')}>
-                      save a memory
-                    </Button>
-                  )
-                )}
-              </div>
-            ) : (
-              <GraphCanvas
-                ref={graphRef}
-                graphData={graph.graphData}
-                graphRenderKey={graph.graphRenderKey}
-                openAreaLabels={graph.expandedClusterLabels}
-                zoomBounds={graph.zoomBounds}
-                onViewportChange={graph.handleViewportChange}
-                selectedNodeId={selectedNodeId}
-                selectedHostId={graph.selectedHostId}
-                searching={graph.searchTerm.trim() !== '' || graph.selectedTypes.length > 0}
-                types={graph.selectedTypes}
-                focus={graph.focus}
-                coveredBottom={
-                  isMobile && selectedNodeId ? Math.round(window.innerHeight * SHEET_SHARE) : 0
-                }
-                theme={theme}
-                onNodeClick={graph.handleNodeClick}
-              />
-            )}
-          </section>
-          <GraphToolbar
-            zoomLevel={graph.zoomLevel}
-            onJumpToLevel={handleJumpToLevel}
-            onZoomIn={() => graphRef.current?.zoomIn()}
-            onZoomOut={() => graphRef.current?.zoomOut()}
-            isFullscreen={isFullscreen}
-            onToggleFullscreen={toggleFullscreen}
-            searchTerm={graph.searchTerm}
-            onSearchChange={graph.setSearchTerm}
-            onSearchSubmit={graph.revealNextMatch}
-            areas={graph.areas}
-            selectedArea={graph.selectedCluster}
-            onSelectArea={handleSelectArea}
-            kinds={graph.kinds}
-            kindsBeside={!selectedNodeId}
-            selectedTypes={graph.selectedTypes}
-            onTypesChange={graph.setSelectedTypes}
-            includeShared={graph.includeShared}
-            onIncludeSharedChange={graph.setIncludeShared}
-            sharedLabel={graph.sharedProjectLabel}
-            sharedAvailable={graph.canToggleShared}
-            focusProjects={graph.focusProjects}
-            onFocusProjectsChange={graph.setFocusProjects}
-            focusedProjectCount={graph.focusedProjectCount}
-            focusAvailable={graph.canToggleFocus}
-          />
+      <div className={`pointer-events-none absolute inset-x-0 top-0 ${GRAPH_INSET}`}>
+        <div
+          ref={headline}
+          className="-ml-4 w-fit max-w-full bg-sc-bg-dark px-4 pt-4 pb-3 md:max-w-[calc(100%-18rem)] md:pt-6"
+        >
+          <h1
+            className={`text-display truncate pb-1 tabular-nums ${words.headline.length > LONG_HEADLINE ? 'text-[clamp(1.625rem,3.4vw,3rem)]!' : 'max-sm:text-[2.375rem]!'}`}
+          >
+            {words.headline}
+          </h1>
+          {words.line && (
+            <p
+              aria-live={view.replay ? 'off' : 'polite'}
+              className="truncate text-lg text-sc-fg-muted"
+            >
+              {words.line}
+            </p>
+          )}
         </div>
-
-        {selectedNodeId ? (
-          <GraphEntityDetails
-            entityId={selectedNodeId}
-            inGraph={graph.selectedInGraph}
-            isMobile={isMobile}
-            onClose={closeNodeDetails}
-            onSelect={graph.reveal}
-            relatedEntities={graph.selectedNodeRelated}
-          />
-        ) : (
-          graph.kinds.length > 0 && (
-            <section aria-label="Kinds" className="hidden min-h-0 w-52 shrink-0 lg:flex">
-              <KindFilter
-                kinds={graph.kinds}
-                selectedTypes={graph.selectedTypes}
-                onTypesChange={graph.setSelectedTypes}
-                className="flex-1"
-              />
-            </section>
-          )
+        {!hasMap && (
+          <div className="pointer-events-auto max-w-[34em] text-lg">
+            {graph.isLoading || failed ? (
+              (slow || failed) && (
+                <p role="status" className="text-sc-fg-muted">
+                  {failed
+                    ? 'It needs WebGL, which is off or missing here. '
+                    : "There's a lot to lay out. "}
+                  <Link
+                    href="/entities"
+                    className="text-sc-fg-primary underline underline-offset-4"
+                  >
+                    Browse your memory
+                  </Link>
+                  {failed ? ' instead.' : ' in the meantime.'}
+                </p>
+              )
+            ) : isEmpty ? (
+              <>
+                <p>Every memory, task and project lands here as a hexagon of its own.</p>
+                <Button size="lg" className="mt-5" onClick={() => openCaptureMemory('graph')}>
+                  save a memory
+                </Button>
+              </>
+            ) : (
+              <>
+                <p>{failureReason(graph.error)}</p>
+                <Button size="lg" className="mt-5" onClick={() => void graph.retry()}>
+                  try again
+                </Button>
+              </>
+            )}
+          </div>
         )}
       </div>
+
+      {hasMap && (
+        <>
+          {!selectedId && !view.replay && (
+            <section
+              ref={legend}
+              aria-label="Kinds"
+              className="absolute top-6 right-[clamp(16px,3.4vw,48px)] bottom-24 hidden w-56 overflow-y-auto lg:block"
+            >
+              {kinds}
+            </section>
+          )}
+          <div
+            ref={controls}
+            className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-start gap-2 pb-4 *:pointer-events-auto md:pb-6 ${GRAPH_INSET} ${selectedId ? 'md:right-[min(26rem,36vw)] md:pr-4' : ''}`}
+          >
+            {!view.replay && <MapNews data={data} onOpen={select} />}
+            {kindsOpen && !isWide && (
+              <div
+                id={kindsId}
+                className="max-h-[50dvh] w-full max-w-sm overflow-y-auto bg-sc-bg-dark"
+              >
+                {kinds}
+              </div>
+            )}
+            <div className="w-full">
+              <MapBar
+                grouping={graph.grouping}
+                onGroup={setGrouping}
+                replay={still ? null : { running: view.replay !== null, onToggle: toggleReplay }}
+                term={graph.term}
+                found={graph.term ? (graph.matches?.length ?? null) : null}
+                onTerm={graph.setTerm}
+                onNext={graph.nextMatch}
+                onZoom={factor => hive?.zoomBy(factor)}
+                onWhole={() => hive?.focus(null)}
+                isFullscreen={isFullscreen}
+                narrow={selectedId !== null}
+                onFullscreen={toggleFullscreen}
+                kinds={{
+                  open: kindsOpen,
+                  picked: graph.picked.size,
+                  onToggle: () => setKindsOpen(open => !open),
+                  id: kindsId,
+                }}
+              />
+            </div>
+          </div>
+          {view.hovered && view.data && !isPhone && (
+            <MapTip data={view.data} hovered={view.hovered} weekly={graph.grouping === 'week'} />
+          )}
+        </>
+      )}
+
+      {selectedId && (
+        <GraphEntityDetails
+          entityId={selectedId}
+          inGraph={graph.isOnMap}
+          isMobile={isPhone}
+          onClose={() => select(null)}
+          onSelect={select}
+          relatedEntities={related}
+        />
+      )}
     </div>
   );
 }

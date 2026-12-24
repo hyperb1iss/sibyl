@@ -76,8 +76,8 @@ test('capture refuses forbidden graph labels rendered on canvas', () => {
     () =>
       validateGraphPayload(
         {
-          nodes: [{ id: 'safe-id', label: 'Private Customer roadmap' }],
-          edges: [],
+          ids: ['safe-id'],
+          names: ['Private Customer roadmap'],
         },
         forbiddenTerms
       ),

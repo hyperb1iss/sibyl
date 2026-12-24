@@ -70,8 +70,8 @@ class TestFrontendBrowserContracts:
         authenticated_page.goto("/graph", wait_until="domcontentloaded")
         assert_path(authenticated_page, "/graph")
 
-        expect(authenticated_page.locator("canvas")).to_be_visible(timeout=20_000)
-        # The canvas has no text to read, so finding the seeded task by name is
+        expect(authenticated_page.locator("canvas").first).to_be_visible(timeout=20_000)
+        # A canvas has no text to read, so finding the seeded task by name is
         # what shows that its record reached the map.
         authenticated_page.get_by_label("Find on the map", exact=True).fill(test_task_title)
         expect(
