@@ -194,6 +194,10 @@ earlier entity. If the name belongs to someone else's project, epic, or mileston
 `constraint_violation`. A [bot](./auth-api-keys.md#bot-accounts) cannot create a project, and gets
 `403` `bot_forbidden`.
 
+If a task is assigned to an `@inbox` or `#room` that can't open it, or to an inbox that nobody
+reads, `warnings` in the response says which and what to do. Updating `assignees` answers the same
+way.
+
 To retry safely, send an [`Idempotency-Key`](./index.md#retries) header.
 
 ## Create Many Entities

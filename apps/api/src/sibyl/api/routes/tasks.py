@@ -27,15 +27,22 @@ from sibyl.api.idempotency import (
 )
 from sibyl.api.routes import entity_policy as policy
 from sibyl.api.routes.net import (
-    TASK_THREAD_PREFIX,
     authorize_project_naming,
     caller_author,
     deliver_net_message,
     net_message,
-    reaches_someone,
     refuse_unknown_inbox,
     resolve_inbox,
-    task_thread_pin,
+    thread_task,
+)
+from sibyl.api.routes.task_notices import (
+    TASK_THREAD_PREFIX,
+    assigned_channels,
+    assignment_body,
+    assignment_warnings,
+    cannot_open,
+    channel_can_open,
+    unassignment_body,
 )
 from sibyl.api.schemas import EntityCreate, EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
@@ -218,6 +225,10 @@ class TaskActionResponse(BaseModel):
     task_id: str
     message: str
     data: dict[str, Any] = {}
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Each `@inbox` or `#room` just assigned that can't open the task, and what to do",
+    )
     mutation_receipt: MutationReceipt | None = None
 
 
@@ -372,6 +383,7 @@ async def create_task(
         task_id=task_id,
         message="Task created successfully",
         data={"project_id": request.project_id, "revision": task.revision},
+        warnings=await assignment_warnings(str(org.id), task, request.assignees),
         mutation_receipt=mutation_receipt(
             http_request,
             applied=True,
@@ -651,6 +663,7 @@ async def _task_transition_response(
         task_id=task_id,
         message=message,
         data=result.response_data,
+        warnings=await assignment_warnings(str(org.id), before, [details.get("assignee")]),
         mutation_receipt=mutation_receipt(
             http_request,
             applied=True,
@@ -1068,6 +1081,7 @@ async def update_task(
             task_id=task_id,
             message="Update queued",
             data={"job_id": job_id, **update_data},
+            warnings=await assignment_warnings(group_id, task, request.assignees),
             mutation_receipt=mutation_receipt(
                 http_request,
                 applied=False,
@@ -1117,6 +1131,7 @@ async def update_task(
                 "revision": updated_revision,
                 **({"epic_started": epic_started} if epic_started else {}),
             },
+            warnings=await assignment_warnings(group_id, updated, request.assignees),
             mutation_receipt=mutation_receipt(
                 http_request,
                 applied=True,
@@ -1218,9 +1233,13 @@ class TaskAssignResponse(BaseModel):
     message: NetMessage | None = Field(
         default=None,
         description=(
-            "The notice posted to the channel on thread `task:<task_id>`; "
-            "null when an unassign found nothing to remove"
+            "The notice posted to the channel on thread `task:<task_id>`; null when an "
+            "unassign found nothing to remove, or when the channel can't open the task"
         ),
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Why the channel was not told about the task, and what to do about it",
     )
     mutation_receipt: MutationReceipt | None = None
 
@@ -1236,23 +1255,6 @@ def _title_line(name: object) -> str:
 
 def _handoff_title(entity: Any) -> str:
     return _title_line(getattr(entity, "name", ""))
-
-
-def assignment_body(title: str, task_id: str, note: str | None) -> str:
-    """``Assigned: <title>``, then the note, then the task id."""
-    lines = [f"Assigned: {title}", *([note] if note else []), f"Task: {task_id}"]
-    try:
-        return normalize_body("\n".join(lines))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"note is too long: the handoff must fit in {MAX_BODY_CHARS} characters",
-        ) from exc
-
-
-def unassignment_body(title: str, task_id: str) -> str:
-    """One line: ``Unassigned: <title> (task <task_id>)``."""
-    return normalize_body(f"Unassigned: {title} (task {task_id})")
 
 
 def _task_entity_response(entity: Any) -> EntityResponse:
@@ -1325,6 +1327,9 @@ async def _hand_off(
     is the pin of every ``task:<id>`` thread, and so lands its distillation in
     that project's memory.
 
+    A channel whose readers can't open the task is not told about it. The
+    change is made all the same, and the answer says why nothing was posted.
+
     The task is written first. Under its lock, once a write is decided and
     before it is made, the run notes on its ``Idempotency-Key`` claim that a
     notice is owed. A retry that takes over an interrupted run finds the
@@ -1337,9 +1342,6 @@ async def _hand_off(
     channel = await resolve_inbox(group_id, auth, channel)
     if require_inbox:
         await refuse_unknown_inbox(group_id, channel)
-    # Taking off an assignee written before handles existed, an @name nobody
-    # holds, still works; only its notice, which nobody would read, is skipped.
-    reachable = require_inbox or await reaches_someone(group_id, channel)
     principal_id = _task_principal_id(auth)
     path = f"/tasks/{task_id}/{route_action}"
     idempotency_payload = {"body": request.model_dump(mode="json")}
@@ -1371,8 +1373,12 @@ async def _hand_off(
         before_write=owe_notice,
     )
     changed = changed or earlier.get("changed") is True
+    owed = changed or post_unchanged or earlier.get("notice_owed") is True
+    # Taking off an assignee written before handles existed, an @name nobody
+    # holds, still works; only its notice, which nobody would read, is skipped.
+    told = owed and await channel_can_open(group_id, channel, task)
     message: NetMessage | None = None
-    if reachable and (changed or post_unchanged or earlier.get("notice_owed") is True):
+    if told:
         record = await deliver_net_message(
             organization_id=group_id,
             ctx=auth,
@@ -1393,6 +1399,7 @@ async def _hand_off(
         task=_task_entity_response(task),
         changed=changed,
         message=message,
+        warnings=[cannot_open(channel, task)] if require_inbox and not told else [],
         mutation_receipt=mutation_receipt(
             http_request,
             applied=changed or message is not None,
@@ -1434,6 +1441,9 @@ async def assign_task(
     The handoff lands on thread ``task:<task_id>`` in the channel, pinned to
     the task's project: first line ``Assigned: <title>``, then the note, then
     the task id. ``Idempotency-Key`` makes a retried assign post once.
+
+    A channel that can't open the task joins the assignees and hears nothing:
+    ``message`` is null, and ``warnings`` says what to do about it.
     """
     return await _hand_off(
         task_id=task_id,
@@ -1520,27 +1530,6 @@ def _status_of(entity: Any) -> str | None:
     return str(getattr(status, "value", status)) if status else None
 
 
-def assigned_channels(assignees: object) -> list[str]:
-    """The sibylnet channels among a task's assignees, each once, in order.
-
-    An assignee from before handoffs is a free-text name. Only an ``@inbox``
-    or a ``#room`` is somewhere a notice can be read, so a bare name is left
-    alone even where it would pass as a channel.
-    """
-    channels: list[str] = []
-    for entry in assignees if isinstance(assignees, list) else []:
-        text = str(entry).strip()
-        if not text.startswith(("@", "#")):
-            continue
-        try:
-            channel = normalize_channel(text)
-        except ValueError:
-            continue
-        if channel not in channels:
-            channels.append(channel)
-    return channels
-
-
 async def announce_transition(
     *,
     group_id: str,
@@ -1564,8 +1553,9 @@ async def announce_transition(
 
     The task is the state and is written by the time this runs, so a notice
     that cannot be posted is logged and never fails the transition. A key
-    held to other projects posts nothing. Returns the records posted, as a
-    mutation receipt names them.
+    held to other projects posts nothing, and a channel that can't open the
+    task hears nothing. Returns the records posted, as a mutation receipt names
+    them.
     """
     label = _TRANSITION_LABELS.get(transition.action)
     channels = assigned_channels(transition.task_data.get("assignees"))
@@ -1574,14 +1564,17 @@ async def announce_transition(
     thread = f"{TASK_THREAD_PREFIX}{task_id}"
     posted: list[str] = []
     try:
-        project_id = await task_thread_pin(group_id, thread)
+        task = await thread_task(group_id, thread)
+        if task is None:
+            return []
+        project_id = _project_id_for_policy(task)
         if project_id is not None:
             await authorize_project_naming(auth, project_id)
         elif auth.api_key_project_ids is not None:
             return []
         body = transition_body(label, _title_line(transition.name), task_id, detail)
         for channel in channels:
-            if not await reaches_someone(group_id, channel):
+            if not await channel_can_open(group_id, channel, task):
                 continue
             record = await deliver_net_message(
                 organization_id=group_id,

@@ -1,4 +1,6 @@
-import { render } from '@testing-library/react';
+import { useMutation } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const me = vi.hoisted(() => ({ answer: {} as Record<string, unknown>, path: '/' }));
@@ -42,5 +44,36 @@ describe('live updates', () => {
     render(<Providers>page</Providers>);
 
     expect(realtime).toHaveBeenLastCalledWith(false);
+  });
+});
+
+function Save({ answers }: { answers: unknown[] }) {
+  const save = useMutation({ mutationFn: async (answer: unknown) => answer });
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        for (const answer of answers) save.mutate(answer);
+      }}
+    >
+      save
+    </button>
+  );
+}
+
+describe('a change that was saved', () => {
+  it('shows what the server wants whoever made it to know, and nothing else', async () => {
+    const warning = "@grace can't open this task yet, so they get no message about it.";
+    const quiet = [{ warnings: null }, { warnings: [] }, { id: 'task-1' }, undefined, []];
+    const { container } = render(
+      <Providers>
+        <Save answers={[...quiet, { id: 'task-1', warnings: [warning] }]} />
+      </Providers>
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'save' }));
+
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-sonner-toast]')).toHaveLength(1);
   });
 });

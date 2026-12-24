@@ -115,6 +115,43 @@ def test_assigning_again_says_the_handoff_was_posted_again() -> None:
     assert "@ada was already assigned; posted the handoff again" in _plain(result.stdout)
 
 
+WARNING = "@ada can't open this task yet, so they get no message about it. [Move] it."
+
+
+@pytest.mark.parametrize(
+    ("changed", "first"),
+    [(True, f"Assigned {TASK} to @ada"), (False, "@ada was already assigned")],
+)
+def test_assign_says_who_cannot_open_the_task(changed: bool, first: str) -> None:
+    client = MagicMock()
+    response = {**_response(changed=changed, posted=False), "warnings": [WARNING]}
+    client.assign_task = AsyncMock(return_value=response)
+
+    result = _invoke(client, ["assign", TASK, "@ada"])
+
+    assert result.exit_code == 0, result.stdout
+    output = " ".join(_plain(result.stdout).split())
+    assert first in output
+    assert WARNING in output
+    assert "osted" not in output
+
+
+def test_starting_or_creating_a_task_for_someone_who_cannot_open_it_says_so() -> None:
+    client = MagicMock()
+    answer = {"success": True, "task_id": TASK, "data": {}, "warnings": [WARNING]}
+    client.start_task = AsyncMock(return_value=answer)
+    client.create_task = AsyncMock(return_value=answer)
+    client.get_entity = AsyncMock(return_value={"id": TASK, "name": "x", "metadata": {}})
+
+    for command in (
+        ["start", TASK, "--assignee", "@ada"],
+        ["create", "--title", "x", "--project", "project_1", "--assignee", "@ada"],
+    ):
+        result = _invoke(client, command)
+        assert result.exit_code == 0, result.stdout
+        assert WARNING in " ".join(_plain(result.stdout).split()), command
+
+
 def test_assign_carries_the_detected_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-4")
     client = MagicMock()

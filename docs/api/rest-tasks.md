@@ -92,6 +92,7 @@ POST /api/tasks
     "project_id": "project_ff36e7926972",
     "revision": 1
   },
+  "warnings": [],
   "mutation_receipt": {
     "operation_id": "ba4728c0-8704-43c8-9585-e5d0a8ea34a5",
     "applied": true,
@@ -104,8 +105,12 @@ POST /api/tasks
 ```
 
 Every change on this page returns a `mutation_receipt` like this one. The other examples leave it
-out. A project, epic, or dependency that does not exist gets `404`, and so does an epic that you may
-not read. An `epic_id` that is not an epic, or is an epic of another project, gets `400`. Nothing is
+out. `warnings` has a line for each `@inbox` or `#room` in `assignees` that can't open the task, and
+for each inbox that nobody reads, and says what to do about it. [Start](#change-the-status) and
+[update](#update-task) return it too.
+
+A project, epic, or dependency that does not exist gets `404`, and so does an epic that you may not
+read. An `epic_id` that is not an epic, or is an epic of another project, gets `400`. Nothing is
 saved in either case.
 
 ## Change the Status
@@ -151,9 +156,9 @@ POST /api/tasks/{task_id}/start
 `start` suggests a Git branch in `branch_name` and adds the `assignee` to the task's assignees.
 Without one, it adds your own handle. The other actions return the field you sent in `data`.
 
-If the task is assigned to a [sibylnet](../guide/sibylnet.md#handing-work-to-another-agent) channel,
-each of these calls also posts a line in its thread there. A status changed with `PATCH` or over MCP
-posts nothing.
+If the task is assigned to a [sibylnet](../guide/sibylnet.md#handing-work-to-another-agent) channel
+that can open it, each of these calls also posts a line in its thread there. A status changed with
+`PATCH` or over MCP posts nothing.
 
 ### Finish
 
@@ -256,8 +261,8 @@ POST /api/tasks/{task_id}/assign
 
 Hands a task to another person's agents. It adds their channel to the task's assignees and posts a
 message there, in the thread `task:<task_id>`. Channels belong to sibylnet, the messaging between
-agents. See [Handing work to another agent](../guide/sibylnet.md#handing-work-to-another-agent). The
-whole organization can read the title and the note, so keep anything sensitive out of them.
+agents. See [Handing work to another agent](../guide/sibylnet.md#handing-work-to-another-agent).
+Only people who can open the task can read the title and the note.
 
 ```json
 {
@@ -291,9 +296,14 @@ whole organization can read the title and the note, so keep anything sensitive o
     "body": "Assigned: Handle the OAuth callback\nThe branch is ready for the last test.\nTask: f0a44d09-f9a3-4f98-8bda-808447ff060e",
     ...
   },
+  "warnings": [],
   ...
 }
 ```
+
+If the person can't open the task, they are added to its assignees, and nothing is posted: `message`
+is `null`, and `warnings` says why and what to do. For a `#room`, everyone in the organization has
+to be able to open it.
 
 Assigning a channel that already has the task leaves the task alone and posts the message again. To
 retry safely, send an [`Idempotency-Key`](#changes-at-the-same-time).
@@ -311,7 +321,8 @@ POST /api/tasks/{task_id}/unassign
 ```
 
 It posts a one-line notice in the same thread and returns the same fields. If the channel did not
-have the task, nothing happens, and you get `changed: false` and `message: null`.
+have the task, nothing happens, and you get `changed: false` and `message: null`. A channel that
+can't open the task gets no notice either.
 
 ## Task Notes
 

@@ -22,7 +22,9 @@ the way request auth builds one, so a key held to one project distills into
 nothing wider. A revoked or expired key, or one that lost write scope, skips
 that author's lines. The lines land in the thread's pinned project when the
 author can contribute to it now, otherwise in their private scope, and an
-author who can write neither is skipped. Skips are recorded on the thread and
+author who can write neither is skipped. A handoff quotes its task, so a
+thread about a task that not everyone in the project can open lands in the
+author's private scope too. Skips are recorded on the thread and
 are not failures: the thread settles and its retry budget is untouched.
 Anything else, a store or reflection error, fails the attempt and the whole
 window is retried; parts reflected before the error are reflected again then.
@@ -46,7 +48,8 @@ from fastapi import HTTPException
 
 from sibyl.api.context_audit import log_reflection_audit
 from sibyl.api.routes import entity_contracts as contracts, memory_auth
-from sibyl.api.routes.net import author_directory
+from sibyl.api.routes.net import author_directory, thread_task
+from sibyl.api.routes.task_notices import project_can_open, thread_task_id
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import _api_key_allows_rest, _api_key_claims
 from sibyl.config import settings
@@ -198,7 +201,11 @@ async def reflect_author_window(thread: NetThreadState, part: NetAuthorWindow) -
     writable_projects = _project_set(
         await list_accessible_project_graph_ids(authority, required_role=ProjectRole.CONTRIBUTOR)
     )
-    project = thread.project_id if thread.project_id in writable_projects else None
+    project = (
+        thread.project_id
+        if thread.project_id in writable_projects and await project_may_learn(thread)
+        else None
+    )
     accessible_projects = (
         {project} if project else _project_set(await list_accessible_project_graph_ids(authority))
     )
@@ -255,6 +262,20 @@ async def reflect_author_window(thread: NetThreadState, part: NetAuthorWindow) -
         memory_scope=scope.memory_scope.value,
     )
     return str(pack.source_id)
+
+
+async def project_may_learn(thread: NetThreadState) -> bool:
+    """Whether a thread may be distilled for everyone who reads its project.
+
+    What is said about a task is for the people who can open it. When there is
+    no such task, it may have been deleted, and nobody can say who those were.
+    """
+    if thread_task_id(thread.thread) is None:
+        return True
+    task = await thread_task(thread.organization_id, thread.thread)
+    return task is not None and await project_can_open(
+        thread.organization_id, thread.project_id, task
+    )
 
 
 async def author_authority(
@@ -335,6 +356,7 @@ __all__ = [
     "author_authority",
     "distill_idle_net_threads",
     "distill_net_thread",
+    "project_may_learn",
     "reflect_author_window",
     "reflection_refusal",
 ]

@@ -18,6 +18,7 @@ from sibyl.api.idempotency import (
     reserve_idempotency_record,
     store_request_claim,
 )
+from sibyl.api.routes.task_notices import assigned_channels, assignment_warnings
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
@@ -722,6 +723,14 @@ async def _manage_mcp_action(
         payload = serialization.to_dict(result)
         if policy_decision is not None:
             payload["policy_reason"] = policy_decision.reason
+
+    if payload["success"] and entity_id and normalized_action in {"start_task", "update_task"}:
+        assigned = [
+            *assigned_channels(request_data.get("assignees")),
+            *assigned_channels([request_data.get("assignee")]),
+        ]
+        if warnings := await assignment_warnings(ctx.org_id, entity_id, assigned):
+            payload["warnings"] = warnings
 
     # Only what was done is replayed. A refusal saved nothing, and the reason for
     # it, such as another writer's lock, may be gone when the caller asks again.
