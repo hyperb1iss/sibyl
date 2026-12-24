@@ -236,6 +236,18 @@ describe('LoginPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
   });
 
+  it.each(['__proto__', 'constructor', 'toString'])(
+    'has a general message for %s, a name every object answers to',
+    error => {
+      searchParams = new URLSearchParams({ error });
+      render(<LoginPage />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Something went wrong. Please try again.'
+      );
+    }
+  );
+
   it('tells someone the company provider let through what they still need', () => {
     searchParams = new URLSearchParams({ error: 'oidc_missing_role' });
     render(<LoginPage />);

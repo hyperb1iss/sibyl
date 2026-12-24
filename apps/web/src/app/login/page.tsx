@@ -95,9 +95,11 @@ function LoginContent() {
   const breakGlassEnabled = authProviders?.break_glass_enabled ?? false;
   const allowSignup =
     localAuthEnabled && Boolean(setupStatus?.public_signups_enabled || inviteToken);
-  const errorMessage = error
-    ? (ERROR_MESSAGES[error] ?? 'Something went wrong. Please try again.')
-    : null;
+  // The code is whatever the address says, so "constructor" must not find one.
+  const known = error !== null && Object.hasOwn(ERROR_MESSAGES, error);
+  const errorMessage = known
+    ? ERROR_MESSAGES[error]
+    : error && 'Something went wrong. Please try again.';
 
   useEffect(() => {
     if (inviteToken) {
