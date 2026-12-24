@@ -158,13 +158,10 @@ async def test_legacy_adoption_rejects_supporting_edge_changed_after_proof(
 
 
 async def test_legacy_adoption_conflicts_with_edge_edit_during_transaction(
-    runtime, content_store, authority, monkeypatch
+    live_namespace, runtime, content_store, authority, monkeypatch
 ):
     import asyncio
-    import os
 
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("requires independent native pooled transactions")
     _, source = await capture(runtime, authority)
     result = await legacy(runtime, source)
     edge_id = result.projection.relationships[0].id
