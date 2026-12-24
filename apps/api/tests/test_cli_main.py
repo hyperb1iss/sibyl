@@ -199,3 +199,28 @@ def test_embedded_graph_clients_open_the_daemon_store(
     expected = f"surrealkv://{data_dir}"
     assert graph_client._new_graph_client("org-1")._url == expected
     assert auth.build_surreal_auth_client()._url == expected
+
+
+def test_serve_still_starts_from_a_service_file_an_older_client_wrote(monkeypatch) -> None:
+    run = MagicMock()
+    monkeypatch.setattr("sibyl.main.run_server", run)
+
+    result = runner.invoke(
+        app,
+        ["serve", "--host", "127.0.0.1", "--port", "4444", "--transport", "streamable-http"],
+    )
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with(host="127.0.0.1", port=4444)
+
+
+@pytest.mark.parametrize("transport", ["stdio", "sse"])
+def test_serve_refuses_a_transport_that_cannot_serve_the_tools(monkeypatch, transport) -> None:
+    run = MagicMock()
+    monkeypatch.setattr("sibyl.main.run_server", run)
+
+    result = runner.invoke(app, ["serve", "-t", transport])
+
+    assert result.exit_code == 1
+    assert "streamable HTTP only" in result.output
+    run.assert_not_called()

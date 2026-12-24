@@ -266,13 +266,13 @@ session affinity. All instances need the same SurrealDB server, and Redis or Val
 
 ### Problems on the server side
 
-| Message                                                                 | Cause                                                                                                                                               |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The sign-in page answers 404                                            | The proxy does not send every [path above](#proxy) to the API                                                                                       |
-| "Organization context required. Authenticate with an org-scoped token." | The request had no credential: `SIBYL_MCP_AUTH_MODE` is `off`, or the server was started with `sibyld serve -t stdio`, which cannot serve the tools |
-| "Password sign-in is disabled on this server. Use single sign-on."      | The server accepts only single sign-on                                                                                                              |
-| "This server has no sign-in method for MCP clients."                    | Neither passwords nor single sign-on are set up. See [Authentication](../deployment/environment.md#authentication)                                  |
-| "Invalid or expired login request."                                     | The sign-in took longer than 10 minutes. Start it again from the client                                                                             |
-| "Bot accounts cannot authorize MCP clients."                            | Give the client the bot's key                                                                                                                       |
+| Message                                                                 | Cause                                                                                                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The sign-in page answers 404                                            | The proxy does not send every [path above](#proxy) to the API                                                      |
+| "Organization context required. Authenticate with an org-scoped token." | The request had no credential, because `SIBYL_MCP_AUTH_MODE` is `off`                                              |
+| "Password sign-in is disabled on this server. Use single sign-on."      | The server accepts only single sign-on                                                                             |
+| "This server has no sign-in method for MCP clients."                    | Neither passwords nor single sign-on are set up. See [Authentication](../deployment/environment.md#authentication) |
+| "Invalid or expired login request."                                     | The sign-in took longer than 10 minutes. Start it again from the client                                            |
+| "Bot accounts cannot authorize MCP clients."                            | Give the client the bot's key                                                                                      |
 
 For health checks and metrics, see [Monitoring](../deployment/monitoring.md).

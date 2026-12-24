@@ -245,18 +245,15 @@ def create_combined_app(host: str | None = None, port: int | None = None) -> Sta
     )
 
 
-def run_server(
-    host: str | None = None,
-    port: int | None = None,
-    transport: str = "streamable-http",
-) -> None:
-    """Run the MCP server.
+def run_server(host: str | None = None, port: int | None = None) -> None:
+    """Run the REST API and the MCP endpoint over HTTP.
 
     Args:
         host: Host to bind to (defaults to settings.server_host)
         port: Port to listen on (defaults to settings.server_port)
-        transport: Transport type ('streamable-http', 'sse', or 'stdio')
     """
+    import uvicorn
+
     from sibyl.banner import print_banner
     from sibyl_core.tools.admin import mark_server_started
 
@@ -274,32 +271,21 @@ def run_server(
     log.info(
         "Starting Sibyl Server",
         name=settings.server_name,
-        transport=transport,
         host=host,
         port=port,
     )
 
-    if transport == "stdio":
-        # Legacy stdio mode - MCP only
-        from sibyl.server import create_mcp_server
+    app = create_combined_app(host, port)
 
-        mcp = create_mcp_server()
-        mcp.run(transport="stdio")
-    else:
-        # HTTP mode - combined app with REST API + MCP
-        import uvicorn
+    log.info(
+        "Server endpoints",
+        api=f"http://{host}:{port}/api",
+        mcp=f"http://{host}:{port}/mcp",
+        docs=f"http://{host}:{port}/api/docs",
+    )
 
-        app = create_combined_app(host, port)
-
-        log.info(
-            "Server endpoints",
-            api=f"http://{host}:{port}/api",
-            mcp=f"http://{host}:{port}/mcp",
-            docs=f"http://{host}:{port}/api/docs",
-        )
-
-        server = uvicorn.Server(uvicorn_config(app, host, port))
-        server.run()
+    server = uvicorn.Server(uvicorn_config(app, host, port))
+    server.run()
 
 
 def uvicorn_config(app: Starlette, host: str, port: int) -> "uvicorn.Config":
@@ -331,7 +317,6 @@ def create_dev_app() -> Starlette:
 
 def main() -> None:
     """Main entry point for CLI."""
-    # Default to streamable-http daemon mode
     run_server()
 
 
