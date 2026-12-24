@@ -747,6 +747,7 @@ async def _changed_metadata(
     existing: Any,
     metadata: dict[str, Any],
     *,
+    entity_manager: Any,
     ctx: AuthContext,
     content_session: Any,
     project_id: str | None,
@@ -754,13 +755,18 @@ async def _changed_metadata(
     """The keys an edit changes, once the caller may change them.
 
     An edit that takes a row out of recall does what a correction does, and
-    takes the same: being its author, or what a delete takes.
+    takes the same: being its author, or what a delete takes. A task is filed
+    only under an epic that the tasks route would take.
     """
     changed = _changed_keys(existing, metadata)
     author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
     if not author and not graph_metadata_recallable({**existing.metadata, **changed}):
         await _require_delete_access(
             existing, ctx=ctx, content_session=content_session, project_id=project_id
+        )
+    if existing.entity_type == EntityType.TASK and changed.get("epic_id"):
+        await policy.verify_epic(
+            ctx, entity_manager, str(changed["epic_id"]), changed.get("project_id", project_id)
         )
     return changed
 
@@ -853,6 +859,7 @@ async def update_entity(
                 update_data["metadata"] = await _changed_metadata(
                     existing,
                     update_data["metadata"],
+                    entity_manager=runtime.entity_manager,
                     ctx=ctx,
                     content_session=content_session,
                     project_id=project_id,

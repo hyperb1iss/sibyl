@@ -1418,11 +1418,7 @@ async def update_task(
 
             # Auto-start epic if task moves to forward-progress state
             if new_status:
-                task_entity = updated or await entity_manager.get(task_id)
-                resolved_epic = epic_id or (
-                    task_entity.metadata.get("epic_id") if task_entity else None
-                )
-                await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
+                await start_planned_epic(entity_manager, updated, new_status)
 
         # Broadcast outside the lock
         await _safe_broadcast(

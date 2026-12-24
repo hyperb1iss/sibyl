@@ -12,6 +12,7 @@ import structlog
 from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.tasks import EpicStatus, Task, TaskStatus
+from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
 from sibyl_core.tasks.notes import shared_task_note_contents
@@ -63,34 +64,47 @@ def _after_save[**ArgsT, ResultT](
     return best_effort
 
 
+async def _epic_of(entity_manager: Any, task: Entity) -> Entity | None:
+    """The epic that work on a task counts toward, or None when there is none.
+
+    A queued task names its epic unchecked, and a task can leave the project
+    of its epic. Work on it still changes nothing outside its own project.
+    """
+    epic_id = getattr(task, "epic_id", None) or task.metadata.get("epic_id")
+    if not epic_id:
+        return None
+    try:
+        epic = await entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError):
+        epic = None
+    if (
+        epic is None
+        or epic.entity_type != EntityType.EPIC
+        or row_project(epic) not in (None, row_project(task))
+    ):
+        log.warning("Task names no epic of its project", epic_id=epic_id, task_id=task.id)
+        return None
+    return epic
+
+
 @_after_save
-async def start_planned_epic(
-    entity_manager: Any, task_id: str, epic_id: str | None, task_status: str
-) -> Entity | None:
+async def start_planned_epic(entity_manager: Any, task: Entity, task_status: str) -> Entity | None:
     """Start an epic that is still in planning, once one of its tasks moves forward.
 
     Returns:
         The started epic, or None when it was not started
     """
-    if not epic_id or task_status not in FORWARD_PROGRESS_STATUSES:
+    if task_status not in FORWARD_PROGRESS_STATUSES:
         return None
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError):
-        log.warning(
-            "Epic referenced by task no longer exists; skipping auto-start",
-            epic_id=epic_id,
-            task_id=task_id,
-        )
-        return None
-    if epic.metadata.get("status", "planning") != "planning":
+    epic = await _epic_of(entity_manager, task)
+    if epic is None or epic.metadata.get("status", "planning") != "planning":
         return None
 
     started = await entity_manager.update(
-        epic_id,
+        epic.id,
         {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
     )
-    log.info("Epic auto-started", epic_id=epic_id, task_id=task_id, task_status=str(task_status))
+    log.info("Epic auto-started", epic_id=epic.id, task_id=task.id, task_status=str(task_status))
     return started
 
 
@@ -348,9 +362,7 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning
-        await start_planned_epic(
-            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
-        )
+        await start_planned_epic(self._entity_manager, updated_task, updated_task.status)
 
         log.info("Task started successfully", task_id=task_id, branch=updated_task.branch_name)
         return updated_task
@@ -406,9 +418,7 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning
-        await start_planned_epic(
-            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
-        )
+        await start_planned_epic(self._entity_manager, updated_task, updated_task.status)
 
         log.info("Task submitted for review", task_id=task_id, commits=len(commit_shas))
         return updated_task
@@ -538,9 +548,7 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning (blocked = still working on it)
-        await start_planned_epic(
-            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
-        )
+        await start_planned_epic(self._entity_manager, updated_task, updated_task.status)
 
         log.info("Task blocked", task_id=task_id, blocker=blocker_description)
         return updated_task
@@ -807,21 +815,10 @@ class TaskWorkflowEngine:
         Returns:
             True if epic was auto-completed, False if not, None if it could not be tried
         """
-        epic_id = task.epic_id
-        if not epic_id:
+        epic = await _epic_of(self._entity_manager, task)
+        if epic is None:
             return False
-
-        log.debug("Checking epic auto-completion", epic_id=epic_id, task_id=task.id)
-
-        try:
-            epic = await self._entity_manager.get(epic_id)
-        except (EntityNotFoundError, KeyError):
-            log.warning(
-                "Epic referenced by task no longer exists; skipping auto-completion",
-                epic_id=epic_id,
-                task_id=task.id,
-            )
-            return False
+        epic_id = epic.id
         current_status = str((epic.metadata or {}).get("status") or "planning")
         counts = await self._entity_manager.count_by_status(
             EntityType.TASK,

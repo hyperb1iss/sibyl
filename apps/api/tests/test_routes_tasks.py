@@ -34,7 +34,7 @@ from sibyl_core.auth import (
     ProjectRole,
 )
 from sibyl_core.errors import RevisionConflictError
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import Note, Task, TaskPriority, TaskStatus
 
 
@@ -1183,15 +1183,26 @@ async def _start_task_in_epic(entity_manager: SimpleNamespace, **patches: AsyncM
 
 
 def _task_and_epic(epic_status: str, epic_update: object) -> SimpleNamespace:
+    task = Entity(
+        id="task-1",
+        entity_type=EntityType.TASK,
+        name="Task",
+        metadata={"epic_id": "epic-1"},
+        revision=2,
+    )
+    epic = Entity(
+        id="epic-1", entity_type=EntityType.EPIC, name="Epic", metadata={"status": epic_status}
+    )
+
     async def update(entity_id: str, _updates: dict, **_kwargs):
         if entity_id == "task-1":
-            return SimpleNamespace(name="Task", metadata={"epic_id": "epic-1"}, revision=2)
+            return task
         if isinstance(epic_update, Exception):
             raise epic_update
-        return epic_update
+        return epic.model_copy(update=epic_update)
 
     return SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(metadata={"status": epic_status})),
+        get=AsyncMock(return_value=epic),
         update=AsyncMock(side_effect=update),
     )
 
@@ -1204,7 +1215,7 @@ def _task_and_epic(epic_status: str, epic_update: object) -> SimpleNamespace:
 async def test_an_epic_start_reports_the_epics_new_revision(
     status: str, expected: dict | None
 ) -> None:
-    response, _ = await _start_task_in_epic(_task_and_epic(status, SimpleNamespace(revision=3)))
+    response, _ = await _start_task_in_epic(_task_and_epic(status, {"revision": 3}))
 
     assert response.data.get("epic_started") == expected
 
@@ -1216,7 +1227,7 @@ async def test_a_saved_update_answers_success_when_its_follow_up_fails(fails: st
     response, saved = await _start_task_in_epic(
         _task_and_epic(
             "planning",
-            broken if fails == "the epic start" else SimpleNamespace(revision=3),
+            broken if fails == "the epic start" else {"revision": 3},
         ),
         publish=AsyncMock(side_effect=broken if fails == "the announcement" else None),
     )

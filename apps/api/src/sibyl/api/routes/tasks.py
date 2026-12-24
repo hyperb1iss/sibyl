@@ -582,12 +582,11 @@ async def _link_updated_task(
 
     epic_started: dict[str, Any] | None = None
     if request.status:
-        epic_id = request.epic_id or updated.metadata.get("epic_id")
-        started = await start_planned_epic(runtime.entity_manager, task_id, epic_id, request.status)
+        started = await start_planned_epic(runtime.entity_manager, updated, request.status)
         if started is not None and type(started.revision) is int:
             # The epic moved because of this write; a client that
             # tracks its own writes needs that revision too.
-            epic_started = {"epic_id": epic_id, "revision": started.revision}
+            epic_started = {"epic_id": started.id, "revision": started.revision}
     return epic_started
 
 
