@@ -279,6 +279,20 @@ def test_change_that_skips_the_suites_still_runs_the_tests_that_read_it(
     assert any(lint in run for run in runs[2:]), runs
 
 
+@pytest.mark.parametrize(
+    ("path", "job"),
+    [
+        ("docs/admin/backup-restore.md", "run_helm"),
+        ("hooks/moon.yml", "run_trust"),
+        ("infra/moon.yml", "run_trust"),
+        (".devcontainer/devcontainer.json", "run_trust"),
+    ],
+)
+def test_a_file_that_a_later_job_reads_starts_that_job(path: str, job: str) -> None:
+    assert classify_changed_paths((path,)).outputs()[job] == "true"
+    assert classify_changed_paths(("docs/index.md",)).outputs()["run_helm"] == "false"
+
+
 def test_infra_change_checks_the_versions_the_collection_carries(tmp_path: Path) -> None:
     assert any(
         "root:sync-versions-check" in run

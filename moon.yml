@@ -310,7 +310,9 @@ tasks:
 
   # Finds every lockfile, so one in a new folder is covered from its first day.
   lock-check:
-    script: git ls-files '*uv.lock' | xargs -n1 dirname | xargs -n1 uv lock --check --directory
+    script: >-
+      git ls-files '*uv.lock' | xargs -n1 dirname | xargs -I{}
+      sh -c 'uv lock --check --directory "{}" || { echo "Out of date: {}/uv.lock. Run: uv lock --directory {}"; exit 1; }'
     options:
       cache: false
 

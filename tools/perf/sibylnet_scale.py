@@ -81,9 +81,10 @@ KEY_BATCH = 500
 FEED_SAMPLES = 200
 LISTING_SAMPLES = 100
 WATCH_WAIT_SECONDS = 25
-# uvicorn closes a keep-alive connection after 5 idle seconds. A client that
-# keeps one as long (httpx's default) can send on it just as the server closes
-# it and get RemoteProtocolError, so the harness lets its own go first.
+# uvicorn's own default closes a keep-alive connection after 5 idle seconds, as
+# releases up to 1.7.0 and `--reload` do. A client that keeps one as long
+# (httpx's default) can send on it just as the server closes it and get
+# RemoteProtocolError, so the harness lets its own go first.
 KEEPALIVE_EXPIRY_SECONDS = 2.0
 LOAD_POLL_SECONDS = 10.0
 WATCHERS_PER_WORKER = 50
