@@ -21,6 +21,7 @@ from sibyl.persistence.auth_runtime import verify_entity_project_access
 from sibyl.services.work_item_workflow import WorkItemAction, transition_work_item
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.models.entities import EntityType
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 
 log = structlog.get_logger()
 _WRITE_ROLES = (
@@ -124,6 +125,7 @@ async def _verify_epic_access(
         entity_project_id=project_id,
         required_role=required_role,
         require_existing_project=True,
+        only_reader=graph_row_only_reader(epic),
     )
     if epic.entity_type != EntityType.EPIC:
         raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")

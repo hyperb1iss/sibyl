@@ -15,7 +15,12 @@ async def test_view_rechecks_source_after_relationship_validation(
     runtime, content_store, monkeypatch
 ):
     memory, parent = await captured_note(runtime, monkeypatch)
-    ordinary = Entity(id="snapshot-ordinary", name="Resource", entity_type=EntityType.NOTE)
+    ordinary = Entity(
+        id="snapshot-ordinary",
+        name="Resource",
+        entity_type=EntityType.NOTE,
+        created_by="user_a",
+    )
     await runtime.entity_manager.create_direct(ordinary, generate_embedding=False)
     visible = partial(
         graph_row_read_allowed,

@@ -41,12 +41,6 @@ from sibyl_core.models.memory_extraction import (
     MemoryExtractionEntityType,
 )
 from sibyl_core.models.memory_scope import MemoryScope
-from sibyl_core.models.projects import (
-    SHARED_PROJECT_DESCRIPTION,
-    SHARED_PROJECT_NAME,
-    SHARED_PROJECT_SLUG,
-    is_shared_project_slug,
-)
 from sibyl_core.models.relations import (
     DECLARABLE_PREDICATE_HELP,
     DECLARABLE_RELATIONSHIP_PREDICATES,
@@ -117,9 +111,6 @@ __all__ = [
     "DECLARABLE_PREDICATE_HELP",
     "DECLARABLE_RELATIONSHIP_PREDICATES",
     "RELATION_DECLARATION_SEPARATOR",
-    "SHARED_PROJECT_DESCRIPTION",
-    "SHARED_PROJECT_NAME",
-    "SHARED_PROJECT_SLUG",
     "AuthorType",
     "ChunkType",
     "Community",
@@ -205,7 +196,6 @@ __all__ = [
     "Topic",
     "declared_relation_targets",
     "derive_container_status",
-    "is_shared_project_slug",
     "parse_relation_declaration",
     "parse_relation_declarations",
 ]

@@ -100,15 +100,37 @@ async def test_resolve_id_prefix_hides_a_co_members_private_memory(
                 "attributes": {"memory_scope": "private", "principal_id": "victim"},
             },
             {
+                "uuid": "decision_column12345",
+                "entity_type": "episode",
+                "name": "Acquisition target has a column scope",
+                "memory_scope": "private",
+                "attributes": {"principal_id": "victim"},
+            },
+            {
+                "uuid": "note_unscoped123456",
+                "entity_type": "note",
+                "name": "Acquisition target in a loose note",
+                "created_by": "victim",
+                "attributes": {"created_by": ctx.user_id},
+            },
+            {
+                "uuid": "note_mine1234567890",
+                "entity_type": "note",
+                "name": "My loose note",
+                "created_by": ctx.user_id,
+                "attributes": {},
+            },
+            {
                 "uuid": "episode_shared12345",
                 "entity_type": "episode",
                 "name": "Shared episode",
+                "project_id": "project-visible",
                 "attributes": {},
             },
         ]
 
     async def fake_accessible(_: AuthContext) -> set[str]:
-        return set()
+        return {"project-visible"}
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
     monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
@@ -121,7 +143,10 @@ async def test_resolve_id_prefix_hides_a_co_members_private_memory(
         limit=20,
     )
 
-    assert [match.id for match in response.matches] == ["episode_shared12345"]
+    assert [match.id for match in response.matches] == [
+        "note_mine1234567890",
+        "episode_shared12345",
+    ]
     assert "Acquisition target" not in str(response.matches)
 
 

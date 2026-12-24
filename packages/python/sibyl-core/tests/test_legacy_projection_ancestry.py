@@ -208,6 +208,7 @@ async def test_authorized_bound_publication_remains_readable_to_project_member(
         return memory_metadata_read_allowed(
             row.metadata,
             principal_id="user_b",
+            row_author_id=row.created_by,
             private_scope_granted=True,
             accessible_projects={"project_a"},
         )

@@ -378,11 +378,20 @@ async def enforce_memory_policy_decision(
             policy_reason=deny_decision.reason,
             details={"policy_action": deny_decision.action.value},
         )
-        raise HTTPException(
-            status_code=_policy_http_status(deny_decision.reason),
-            detail=deny_decision.reason,
-        )
+        detail = deny_decision.reason
+        if decision.action is MemoryPolicyAction.WRITE:
+            detail = f"{detail}: {_scopes_a_key_writes(ctx)}"
+        raise HTTPException(status_code=_policy_http_status(deny_decision.reason), detail=detail)
     return decision
+
+
+def _scopes_a_key_writes(ctx: AuthContext) -> str:
+    """What a refused write tells the caller to name instead."""
+    spaces = [granted.partition("\x1f") for granted in sorted(ctx.api_key_memory_scope_keys or ())]
+    names = [scope if scope == "private" else f'{scope} "{key}"' for scope, _, key in spaces]
+    if not names:
+        return "this API key has no memory space left to write to"
+    return f"this API key writes only to {', '.join(names)}"
 
 
 async def authorize_project_filter(

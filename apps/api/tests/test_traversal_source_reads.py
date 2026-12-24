@@ -27,7 +27,12 @@ async def test_registered_traversal_checks_retained_source_audience(membership_e
     runtime.active_token["value"] = token
     allowed = condition == "session"
     graph = await get_surreal_graph_runtime(runtime.org)
-    far = Entity(id=str(uuid4()), entity_type=EntityType.NOTE, name="Independent far row")
+    far = Entity(
+        id=str(uuid4()),
+        entity_type=EntityType.NOTE,
+        name="Independent far row",
+        metadata={"project_id": runtime.project},
+    )
     await graph.entity_manager.create_direct(far)
     await graph.relationship_manager.create(
         Relationship(
@@ -253,7 +258,12 @@ async def test_modern_traversal_fresh_authority_and_retirement(
     target = await runtime.graph.entity_manager.get(result.promoted_id)
     assert target.derivation_required
     anchor, far = [
-        Entity(id=str(uuid4()), entity_type=EntityType.NOTE, name=name)
+        Entity(
+            id=str(uuid4()),
+            entity_type=EntityType.NOTE,
+            name=name,
+            metadata={"project_id": runtime.project},
+        )
         for name in ("Independent anchor", "Independent far row")
     ]
     await runtime.graph.entity_manager.create_direct_bulk([anchor, far])

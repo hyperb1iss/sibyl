@@ -740,7 +740,7 @@ class TestWorkflowEngine:
         mock_entity_manager.entities[task.id] = make_entity(
             entity_id=task.id,
             name=task.title,
-            metadata={"status": TaskStatus.DOING},
+            metadata={"status": TaskStatus.DOING, "project_id": "project_keys"},
         )
         mock_entity_manager.notes_by_task = {
             task.id: [
@@ -749,6 +749,7 @@ class TestWorkflowEngine:
                     name="Support note",
                     entity_type=EntityType.NOTE,
                     content="- Notify dependents\n- Verify traffic and logs",
+                    metadata={"project_id": "project_keys"},
                 )
             ]
         }

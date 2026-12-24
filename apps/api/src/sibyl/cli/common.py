@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from functools import wraps
+from importlib.metadata import PackageNotFoundError, version as pkg_version
 from typing import TYPE_CHECKING, NoReturn
 
 import typer
@@ -32,6 +33,15 @@ if TYPE_CHECKING:
 
 # Shared console instance (for styled output only, NOT for JSON)
 console = Console()
+
+
+def get_version() -> str:
+    try:
+        return pkg_version("sibyld")
+    except PackageNotFoundError:
+        from sibyl import __version__
+
+        return __version__
 
 
 def _strip_embeddings(obj: object) -> object:

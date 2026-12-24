@@ -2220,30 +2220,31 @@ class TestAddNoteAudienceChannel:
         assert written["note"].metadata["project_id"] == "proj-secret"
 
     @pytest.mark.asyncio
-    async def test_note_without_the_project_would_be_ungated(self) -> None:
+    async def test_note_without_the_project_would_be_lost_to_its_members(self) -> None:
         """Pins why the project id matters rather than just that it is set."""
         from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
 
         ungated = {}
         gated = {"project_id": "proj-secret"}
 
-        # A row with no project and no scope is org-visible; one carrying a
-        # project is now gated by the shared rule itself.
-        assert memory_metadata_read_allowed(
+        assert not memory_metadata_read_allowed(
             ungated,
-            principal_id="outsider",
-            accessible_projects=set(),
+            principal_id="member",
+            row_author_id=None,
+            accessible_projects={"proj-secret"},
             private_scope_granted=True,
         )
         assert not memory_metadata_read_allowed(
             gated,
             principal_id="outsider",
+            row_author_id=None,
             accessible_projects=set(),
             private_scope_granted=True,
         )
         assert memory_metadata_read_allowed(
             gated,
             principal_id="member",
+            row_author_id=None,
             accessible_projects={"proj-secret"},
             private_scope_granted=True,
         )

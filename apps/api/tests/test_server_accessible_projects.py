@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -566,6 +566,9 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         # request rather than re-deriving one.
         accessible_projects={"project-a"},
         allowed_memory_scope_keys=None,
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        may_change=ANY,
         # This capture declares no exact-match keys, and None says exactly that,
         # so the write preserves whatever keys the row already carries.
         retrieval_keys=None,
@@ -875,6 +878,9 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         principal_id=ctx.user_id,
         accessible_projects={"project-a"},
         allowed_memory_scope_keys=None,
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+        may_change=ANY,
     )
 
 
@@ -1159,7 +1165,7 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )
@@ -1395,7 +1401,7 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )
@@ -1573,7 +1579,7 @@ async def test_manage_mcp_action_denies_missing_actor_with_policy_reason() -> No
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )
@@ -2017,7 +2023,7 @@ async def test_remember_refuses_hidden_target_before_reservation_or_write(
             idempotency_key="hidden-target-1",
         )
 
-    entity_manager.get.assert_awaited_once_with("decision_hidden")
+    entity_manager.get.assert_awaited_with("decision_hidden")
     reserve.assert_not_awaited()
     remember_raw.assert_not_awaited()
     add.assert_not_awaited()
@@ -2261,6 +2267,8 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
     """
     for grant in ("get_accessible_projects", "get_writable_projects"):
         monkeypatch.setattr(mcp_context_module, grant, AsyncMock(return_value={"project-shared"}))
+    # Their role in the project is read from the account store, which is not here.
+    monkeypatch.setattr(management_module, "_require_project_write", AsyncMock())
     bob = str(uuid4())
     ctx = McpContext(org_id=str(uuid4()), user_id=bob, scopes=["mcp"])
 
@@ -2314,6 +2322,8 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
     monkeypatch.setattr(
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-shared"})
     )
+    # Their role in the project is read from the account store, which is not here.
+    monkeypatch.setattr(management_module, "_require_project_write", AsyncMock())
     bob = str(uuid4())
     transitions: list[str] = []
     reservations: list[str] = []

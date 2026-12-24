@@ -32,7 +32,13 @@ def sent(graph, monkeypatch):
 
 
 def _note(entity_id: str = "note") -> Entity:
-    return Entity(id=entity_id, entity_type=EntityType.SESSION, name=entity_id, content=SECRET)
+    return Entity(
+        id=entity_id,
+        entity_type=EntityType.SESSION,
+        name=entity_id,
+        content=SECRET,
+        metadata={"project_id": "project_1"},
+    )
 
 
 async def _set_lifecycle(graph, stamp) -> None:

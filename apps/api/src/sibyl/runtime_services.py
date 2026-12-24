@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from typing import Any, Literal
 
 from sibyl import gc_tuning
@@ -24,6 +26,7 @@ class RuntimeServices:
         self._cache_invalidation_initialized = False
         self._locks_initialized = False
         self._live_queries_initialized = False
+        self._scope_backfill_notice: asyncio.Task[None] | None = None
 
     async def startup(self) -> None:
         self._coordination_backend = settings.resolved_coordination_backend
@@ -47,10 +50,12 @@ class RuntimeServices:
         await self._startup_locks()
         await self._startup_live_queries()
         await self._recover_stuck_sources()
+        self._start_scope_backfill_notice()
         # Last, so the frozen heap is everything startup built and nothing more.
         gc_tuning.tune_gc_for_long_running_process()
 
     async def shutdown(self) -> None:
+        await self._stop_scope_backfill_notice()
         await self._drain_deferred_usage_stamps()
         await self._shutdown_live_queries()
         await self._shutdown_scheduler()
@@ -174,6 +179,19 @@ class RuntimeServices:
             await recover_stuck_sources()
         except Exception as e:
             self._log.warning("Startup source recovery failed", error=str(e))
+
+    def _start_scope_backfill_notice(self) -> None:
+        """Count in the background, so a large graph never delays startup."""
+        from sibyl.services.scope_backfill_notice import log_scope_backfill_notices
+
+        self._scope_backfill_notice = asyncio.create_task(log_scope_backfill_notices())
+
+    async def _stop_scope_backfill_notice(self) -> None:
+        if (notice := self._scope_backfill_notice) is None:
+            return
+        notice.cancel()
+        with suppress(asyncio.CancelledError):
+            await notice
 
     async def _shutdown_scheduler(self) -> None:
         if not self._scheduler_initialized:

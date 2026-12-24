@@ -91,6 +91,9 @@ def _run_live_roundtrip(api_url: str) -> dict[str, Any]:
         org = signup.get("organization") if isinstance(signup.get("organization"), dict) else {}
         client.headers.update({"Authorization": f"Bearer {token}"})
 
+        # The benchmark shares its sessions with a team, so the probe does too.
+        team = _post_json(client, "/teams", payload={"name": "Benchmark readers"})
+        scope = {"memory_scope": "team", "scope_key": team["id"]}
         entity_payload = {
             "name": f"LongMemEval preflight session {suffix}",
             "description": "Contract probe session for live LongMemEval.",
@@ -101,6 +104,7 @@ def _run_live_roundtrip(api_url: str) -> dict[str, Any]:
             "entity_type": "session",
             "skip_conflicts": True,
             "metadata": {
+                **scope,
                 "longmemeval_session_id": session_id,
                 "longmemeval_question_id": question_id,
                 "valid_at": "2026-05-19T12:00:00+00:00",
@@ -120,6 +124,7 @@ def _run_live_roundtrip(api_url: str) -> dict[str, Any]:
             payload={
                 "query": needle,
                 "types": ["session"],
+                **scope,
                 "include_documents": False,
                 "include_graph": True,
                 "include_content": True,

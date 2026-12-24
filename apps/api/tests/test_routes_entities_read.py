@@ -96,6 +96,7 @@ async def test_get_entity_uses_knowledge_service_for_graph_entities() -> None:
         id="task-1",
         entity_type=EntityType.TASK,
         name="Ship the seam",
+        created_by=_ctx().user_id,
         metadata={"priority": "high"},
     )
     project = Entity(
@@ -196,6 +197,7 @@ def test_entity_visibility_matches_the_search_rule_on_every_scope(
     search_allows = memory_metadata_read_allowed(
         metadata,
         principal_id=reader,
+        row_author_id=None,
         accessible_projects=set(),
         private_scope_granted=True,
     )
@@ -224,13 +226,21 @@ def test_related_summaries_hide_a_private_neighbour_but_keep_your_own() -> None:
         entity_type="episode",
         metadata={"memory_scope": "private", "principal_id": reader},
     )
-    unscoped = SimpleNamespace(
-        id="episode_shared",
-        name="Shared episode",
+    others_unscoped = SimpleNamespace(
+        id="episode_theirs",
+        name="Their loose note",
         entity_type="episode",
+        created_by="victim",
         metadata={},
     )
-    neighbours = [others_private, own_private, unscoped]
+    own_unscoped = SimpleNamespace(
+        id="episode_mine",
+        name="My loose note",
+        entity_type="episode",
+        created_by=reader,
+        metadata={},
+    )
+    neighbours = [others_private, own_private, others_unscoped, own_unscoped]
     relationships = [
         SimpleNamespace(
             source_id="task-1",
@@ -248,7 +258,7 @@ def test_related_summaries_hide_a_private_neighbour_but_keep_your_own() -> None:
         reader_user_id=reader,
     )
 
-    assert [summary.id for summary in summaries or []] == ["decision_mine", "episode_shared"]
+    assert [summary.id for summary in summaries or []] == ["decision_mine", "episode_mine"]
     assert "Acquisition target" not in str(summaries)
 
 
@@ -392,6 +402,7 @@ async def test_get_entity_graph_mode_skips_bundle_loading() -> None:
         id="task-1",
         entity_type=EntityType.TASK,
         name="Ship the seam",
+        created_by=_ctx().user_id,
         metadata={"priority": "high"},
     )
     service = AsyncMock()
@@ -506,6 +517,7 @@ async def test_get_entity_preserves_preloaded_project_related_context() -> None:
         id="pattern-1",
         entity_type=EntityType.PATTERN,
         name="Prefer graph-light sidebars",
+        created_by=_ctx().user_id,
     )
     relationship = Relationship(
         id="rel-1",
@@ -633,10 +645,17 @@ async def test_get_entity_filters_inaccessible_related_entities() -> None:
         name="Hidden task",
         metadata={"project_id": "project-hidden"},
     )
-    unassigned_pattern = Entity(
+    own_pattern = Entity(
         id="pattern-1",
         entity_type=EntityType.PATTERN,
         name="Visible pattern",
+        created_by=_ctx().user_id,
+    )
+    other_pattern = Entity(
+        id="pattern-2",
+        entity_type=EntityType.PATTERN,
+        name="Another member's pattern",
+        created_by="another-member",
     )
     service = AsyncMock()
     service.get_entity_bundle.return_value = EntityBundle(
@@ -654,8 +673,14 @@ async def test_get_entity_filters_inaccessible_related_entities() -> None:
                 source_id="task-1",
                 target_id="pattern-1",
             ),
+            Relationship(
+                id="rel-other",
+                relationship_type=RelationshipType.RELATED_TO,
+                source_id="task-1",
+                target_id="pattern-2",
+            ),
         ],
-        related_entities=[hidden_task, unassigned_pattern],
+        related_entities=[hidden_task, own_pattern, other_pattern],
     )
 
     with (
@@ -703,6 +728,7 @@ async def test_get_entity_graph_mode_filters_fetched_related_entities() -> None:
         id="pattern-unassigned",
         entity_type=EntityType.PATTERN,
         name="Unassigned pattern",
+        created_by=_ctx().user_id,
     )
     service = AsyncMock()
     service.get_entity.return_value = task
@@ -864,6 +890,7 @@ def test_archived_task_stays_readable_when_memory_correction_is_restored() -> No
         id="task-archived",
         entity_type=EntityType.TASK,
         name="Closed work",
+        created_by="reader-1",
         metadata={
             "status": "archived",
             "correction_blockers": {"raw-1": {"revision": 3, "blocking": False}},

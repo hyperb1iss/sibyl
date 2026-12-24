@@ -31,6 +31,27 @@ from sibyl_core.services.memory_source_validation import _stored_source_ids
 log = structlog.get_logger()
 
 
+class SourceLookupError(RuntimeError):
+    """What a graph row was made from couldn't be looked up, so nobody knows who may read it."""
+
+
+_LOOKED_UP = {
+    "graph_capture_lifecycle_lookup_failed": "raw captures",
+    "graph_parent_lookup_failed": "the memories that others were taken from",
+    "graph_publication_proof_failed": "the records of what rows were made from",
+}
+
+
+def _lookup_failed(event: str, error: Exception, *, strict: bool, **dependents: int) -> None:
+    """Log a lookup that failed, and pass it on to a caller that can't go on without it."""
+    if isinstance(error, SourceLookupError):
+        raise error
+    log.warning(event, **dependents, error_type=type(error).__name__)
+    if strict:
+        reason = f"{type(error).__name__}: {error}"
+        raise SourceLookupError(f"looking up {_LOOKED_UP[event]} failed ({reason})") from error
+
+
 def _capture_ids(metadata: Mapping[str, object]) -> set[str]:
     if not isinstance(metadata, Mapping):
         raise ValueError("capture metadata must be a mapping")
@@ -66,12 +87,15 @@ async def available_capture_projection_rows[T](
     graph_client=None,
     source_visible: Callable[[Any], bool] | None = None,
     read=None,
+    strict: bool = False,
 ) -> dict[str, T]:
     """Apply current source verdicts virtually without updating rows or bindings.
 
     Canonical capture IDs are exact identities, never source grouping keys.
     Batch loads share roots across rows and walk retained capture ancestry.
     Lookup failures exclude dependent rows while unrelated rows remain readable.
+    With ``strict`` they raise SourceLookupError instead, for a caller that
+    takes a row's absence as a fact about the row.
     Source bindings describe observed content, never audience authority.
     Audience expansion requires a verified protected publication association.
     """
@@ -85,6 +109,7 @@ async def available_capture_projection_rows[T](
             {identifier: candidates[identifier] for identifier in dependent_ids},
             graph_client=graph_client,
             read=read,
+            strict=strict,
         )
         if dependent_ids
         else {}
@@ -109,6 +134,7 @@ async def available_capture_projection_rows[T](
         graph_client,
         refresh_ids=dependent_ids & legacy_rows.keys(),
         read=read,
+        strict=strict,
     )
     references: dict[str, set[str]] = await compute_rows(
         len(legacy_rows),
@@ -168,10 +194,11 @@ async def available_capture_projection_rows[T](
                                 raise RuntimeError(error)
                             records = content_client.normalize_records(result)
                     except Exception as exc:
-                        log.warning(
+                        _lookup_failed(
                             "graph_capture_lifecycle_lookup_failed",
+                            exc,
+                            strict=strict,
                             dependent_capture_count=len(batch),
-                            error_type=type(exc).__name__,
                         )
                         continue
                     for record in records:
@@ -201,10 +228,11 @@ async def available_capture_projection_rows[T](
                         except (TypeError, ValueError):
                             continue
         except Exception as exc:
-            log.warning(
+            _lookup_failed(
                 "graph_capture_lifecycle_lookup_failed",
+                exc,
+                strict=strict,
                 dependent_capture_count=len(requested),
-                error_type=type(exc).__name__,
             )
         frontier = set().union(*(dependencies.get(key, set()) for key in requested))
     available.update(
@@ -324,7 +352,7 @@ def _capture_available_rows(
     return available
 
 
-async def _publication_verdicts(organization_id, rows, *, graph_client, read):
+async def _publication_verdicts(organization_id, rows, *, graph_client, read, strict=False):
     from sibyl_core.services.graph_derivations import graph_publication_verdicts
     from sibyl_core.services.graph_read_validation import GraphReadValidation
 
@@ -345,19 +373,22 @@ async def _publication_verdicts(organization_id, rows, *, graph_client, read):
                         {identifier: rows[identifier] for identifier in batch},
                         client=graph_client,
                         read=read,
+                        strict=strict,
                     )
                 )
             except Exception as exc:
-                log.warning(
+                _lookup_failed(
                     "graph_publication_proof_failed",
+                    exc,
+                    strict=strict,
                     dependent_publication_count=len(batch),
-                    error_type=type(exc).__name__,
                 )
     except Exception as exc:
-        log.warning(
+        _lookup_failed(
             "graph_publication_proof_failed",
+            exc,
+            strict=strict,
             dependent_publication_count=len(rows),
-            error_type=type(exc).__name__,
         )
     return verdicts
 
@@ -394,7 +425,9 @@ def _parent_ids(row: Any) -> set[str]:
     return ids
 
 
-async def _graph_ancestry(organization_id, rows, graph_client, *, refresh_ids, read=None):
+async def _graph_ancestry(
+    organization_id, rows, graph_client, *, refresh_ids, read=None, strict=False
+):
     from sibyl_core.backends.surreal.records import normalize_records
     from sibyl_core.services.graph_records import entity_from_surreal_row
 
@@ -451,16 +484,18 @@ async def _graph_ancestry(organization_id, rows, graph_client, *, refresh_ids, r
                         ):
                             current[parent.id] = parent
                 except Exception as exc:
-                    log.warning(
+                    _lookup_failed(
                         "graph_parent_lookup_failed",
+                        exc,
+                        strict=strict,
                         dependent_parent_count=len(batch),
-                        error_type=type(exc).__name__,
                     )
         except Exception as exc:
-            log.warning(
+            _lookup_failed(
                 "graph_parent_lookup_failed",
+                exc,
+                strict=strict,
                 dependent_parent_count=len(requested),
-                error_type=type(exc).__name__,
             )
         frontier = requested
     if read is not None:

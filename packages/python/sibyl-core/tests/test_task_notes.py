@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -39,21 +40,22 @@ from tests.test_ordinary_cohort import content_store as content_store
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("audience", "stranger_reads"),
+    ("audience", "readers"),
     [
-        ({"project_id": "project_a1b2c3d4e5f6"}, False),
-        ({"memory_scope": "private", "principal_id": "ada"}, False),
-        ({"memory_scope": "team", "scope_key": "platform", "principal_id": "ada"}, False),
-        ({}, True),
+        ({"project_id": "project_a1b2c3d4e5f6"}, {"member"}),
+        ({"memory_scope": "private", "principal_id": "ada"}, {"ada"}),
+        ({"memory_scope": "team", "scope_key": "platform", "principal_id": "ada"}, {"member"}),
+        ({}, {"ada"}),
     ],
 )
 async def test_a_note_has_the_audience_of_its_task(
-    audience: dict[str, Any], stranger_reads: bool
+    audience: dict[str, Any], readers: set[str]
 ) -> None:
     task = Task(
         id="task_1",
         title="Rotate the keys",
         project_id=audience.get("project_id"),
+        created_by="ada",
         metadata=audience,
     )
     entities, relationships = AsyncMock(), AsyncMock()
@@ -70,16 +72,29 @@ async def test_a_note_has_the_audience_of_its_task(
         created_at=datetime.now(UTC),
     )
 
-    def readable(row: Task | Any) -> bool:
-        return memory_metadata_read_allowed(
-            row.metadata,
-            principal_id="stranger",
-            private_scope_granted=True,
-            accessible_projects=set(),
-            accessible_teams=set(),
-        )
+    # Ada wrote the task and belongs to nothing; the member belongs to its
+    # project and team; the stranger to neither.
+    memberships = {
+        "ada": (set(), set()),
+        "member": ({"project_a1b2c3d4e5f6"}, {"platform"}),
+        "stranger": (set(), set()),
+    }
 
-    assert readable(note) is readable(task) is stranger_reads
+    def readable_by(row: Task | Any) -> set[str]:
+        return {
+            reader
+            for reader, (projects, teams) in memberships.items()
+            if memory_metadata_read_allowed(
+                row.metadata,
+                principal_id=reader,
+                row_author_id=row.created_by,
+                private_scope_granted=True,
+                accessible_projects=projects,
+                accessible_teams=teams,
+            )
+        }
+
+    assert readable_by(note) == readable_by(task) == readers
     entities.create_direct_if_absent.assert_awaited_once_with(note, generate_embedding=True)
     link = relationships.create.await_args.args[0]
     assert (link.source_id, link.target_id) == ("note_1", "task_1")
@@ -179,13 +194,23 @@ async def _task_with(
     *,
     project: str | None = "a",
     passages: int = 2,
+    readers: dict[str, Any] | None = None,
 ) -> None:
     """Store a task and its notes, each with the passages cut from it."""
 
     def row(name: str, kind: EntityType, **metadata: Any) -> Entity:
-        return Entity(id=name, entity_type=kind, name=name, content=name, metadata=metadata)
+        return Entity(
+            id=name,
+            entity_type=kind,
+            name=name,
+            content=name,
+            created_by="grace",
+            metadata=metadata,
+        )
 
-    task = row("task_1", EntityType.TASK, **({"project_id": project} if project else {}))
+    task = row(
+        "task_1", EntityType.TASK, **(readers or {}), **({"project_id": project} if project else {})
+    )
     rows = [row(name, EntityType.NOTE, task_id="task_1", **notes[name]) for name in notes]
     cut = [
         row(
@@ -249,21 +274,35 @@ async def test_only_what_the_old_projects_people_read_moves_with_a_task(
     assert await _everything(store) == before
 
 
-async def test_a_task_that_leaves_every_project_takes_the_notes_without_a_scope(
-    store: SimpleNamespace,
+@pytest.mark.parametrize(
+    ("readers", "left"),
+    [
+        ({}, {"memory_scope": "private", "principal_id": "grace"}),
+        (_ADAS, _ADAS),
+        (
+            {"memory_scope": "team", "scope_key": "platform"},
+            {"memory_scope": "team", "scope_key": "platform"},
+        ),
+    ],
+    ids=["its writer's", "somebody's", "a team's"],
+)
+async def test_a_task_that_leaves_every_project_leaves_its_readers_on_the_notes(
+    store: SimpleNamespace, readers: dict[str, Any], left: dict[str, Any]
 ) -> None:
+    """Without a project the task is still read by somebody, and a note by its own writer."""
     notes = {"ordinary": {"project_id": "a"}, "scoped": _for("a"), "hers": _ADAS}
-    await _task_with(store, notes)
+    await _task_with(store, notes, readers=readers)
 
     await _move(store, None)
     [_, moved, passages] = await _everything(store)
-    assert moved == {**notes, "ordinary": {}}
-    assert passages["ordinary, passage 0"] == {}
+    assert moved == {**notes, "ordinary": left}
+    assert passages["ordinary, passage 0"] == left
 
+    # What was private outside a project is not opened by joining one.
     await _move(store, "b")
     [_, moved, passages] = await _everything(store)
-    assert moved == {**notes, "ordinary": {"project_id": "b"}}
-    assert passages["ordinary, passage 0"] == {"project_id": "b"}
+    assert moved == {**notes, "ordinary": left}
+    assert passages["ordinary, passage 0"] == left
 
 
 @pytest.mark.parametrize("statement", range(NOTES_GO_ALONG.count(";\n")))
@@ -309,7 +348,10 @@ _WRITES = {
     "once": lambda manager, row: manager.create_direct_if_absent(row),
     "over": lambda manager, row: manager.create_direct(row, generate_embedding=False),
     "authorized": lambda manager, row: manager.create_direct_authorized(
-        row, principal_id="ada", project_id=row.metadata["project_id"]
+        row,
+        principal_id="ada",
+        project_id=row.metadata["project_id"],
+        can_read=lambda _row: True,
     ),
     "bulk": lambda manager, row: manager.create_direct_bulk([row]),
 }
@@ -359,6 +401,30 @@ async def test_a_note_and_its_passages_are_stored_where_the_task_is_by_then(
     # Only a move or a delete of the task may get in the way of a note.
     after = await store.entity_manager.get("task_1")
     assert (after.revision, after.metadata) == (before.revision, before.metadata)
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@pytest.mark.parametrize("project", [5, 0, False, [], ["a"], {}, b"a"])
+async def test_a_note_is_stored_though_its_tasks_project_is_not_text(
+    store: SimpleNamespace, write: str, project: object
+) -> None:
+    """Nothing says where the note belongs then, so it stays where it says it is."""
+    manager = store.entity_manager
+    await manager.create_direct_if_absent(_task({"project_id": "a"}))
+    await manager._client.execute_query(
+        "UPDATE entity SET attributes.project_id = $project WHERE uuid = 'task_1';", project=project
+    )
+    note = Entity(
+        id="note_1",
+        name="note_1",
+        entity_type=EntityType.NOTE,
+        metadata={"task_id": "task_1", "project_id": "b"},
+    )
+
+    async with asyncio.timeout(20):
+        await _WRITES[write](manager, note)
+
+    assert await _audiences(store, EntityType.NOTE) == {"note_1": {"project_id": "b"}}
 
 
 @pytest.mark.parametrize("write", _WRITES)
@@ -421,7 +487,10 @@ async def _rewrite_while(
 
     monkeypatch.setattr(graph_write_authority, "execute_graph_transaction", then_it_happens)
     return await _stored_note(store), lambda: manager.create_direct_authorized(
-        note.model_copy(update={"content": "legal has agreed"}), principal_id="ada", project_id="a"
+        note.model_copy(update={"content": "legal has agreed"}),
+        principal_id="ada",
+        project_id="a",
+        can_read=lambda _row: True,
     )
 
 
@@ -522,3 +591,27 @@ async def test_a_task_shares_only_the_notes_its_whole_project_may_read() -> None
     )
 
     assert shared == ["project", "project scope"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "task",
+    [{"created_by": "ada"}, {"project_id": "project_a", "metadata": _ADAS}],
+    ids=["outside every project", "private in a project"],
+)
+async def test_what_a_private_task_taught_includes_its_owners_notes(task: dict[str, Any]) -> None:
+    def note(name: str, **audience: Any) -> Note:
+        return Note(id=name, name=name, task_id="task_1", content=name, metadata=audience)
+
+    manager = AsyncMock()
+    manager.get_notes_for_task.return_value = [
+        note("hers", **_ADAS),
+        note("his", memory_scope="private", principal_id="bo"),
+        note("other project", project_id="project_b"),
+    ]
+
+    shared = await shared_task_note_contents(
+        Task(id="task_1", title="Rotate the keys", **task), entity_manager=manager, group_id="org"
+    )
+
+    assert shared == ["hers"]

@@ -9,6 +9,9 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.models.tasks import Task, TaskStatus
 from sibyl_core.tasks.manager import TaskManager
 
+# Who wrote every stored row below, and who asks for it.
+READER = "reader"
+
 
 @pytest.fixture
 def mock_entity_manager() -> MagicMock:
@@ -254,6 +257,7 @@ class TestSuggestTaskKnowledge:
             task_title="Fix auth bug",
             task_description="Token refresh fails",
             technologies=["python"],
+            principal_id=READER,
         )
 
         assert hasattr(result, "patterns")
@@ -272,6 +276,7 @@ class TestSuggestTaskKnowledge:
             task_title="Implement feature",
             task_description="New feature",
             technologies=["python"],
+            principal_id=READER,
         )
 
         # Should make 6 search calls (one per knowledge type)
@@ -285,6 +290,7 @@ class TestSuggestTaskKnowledge:
         pattern = Entity(
             id="pattern_1",
             entity_type=EntityType.PATTERN,
+            created_by=READER,
             name="Pattern",
             description="",
             content="",
@@ -292,7 +298,7 @@ class TestSuggestTaskKnowledge:
         mock_entity_manager.search = AsyncMock(return_value=[(pattern, 0.9)])
 
         result = await task_manager.suggest_task_knowledge(
-            task_title="Test", task_description="", technologies=[]
+            task_title="Test", task_description="", technologies=[], principal_id=READER
         )
 
         # Patterns should be list of (id, score) tuples
@@ -304,10 +310,7 @@ class TestSuggestTaskKnowledge:
     ) -> None:
         """Should pass limit to search calls."""
         await task_manager.suggest_task_knowledge(
-            task_title="Test",
-            task_description="",
-            technologies=[],
-            limit=3,
+            task_title="Test", task_description="", technologies=[], limit=3, principal_id=READER
         )
 
         # All search calls should use the specified limit
@@ -328,6 +331,7 @@ class TestSuggestTaskKnowledge:
                     Entity(
                         id="procedure_1",
                         entity_type=EntityType.PROCEDURE,
+                        created_by=READER,
                         name="Rollback deploy",
                         description="Rollback a deployment safely",
                         content="",
@@ -348,6 +352,7 @@ class TestSuggestTaskKnowledge:
             task_title="Recover bad deploy",
             task_description="Need a safe rollback path",
             technologies=["python"],
+            principal_id=READER,
         )
 
         assert result.procedures == [("procedure_1", 0.88)]
@@ -364,6 +369,7 @@ class TestFindSimilarTasks:
         similar_entity = Entity(
             id="task_other",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Similar Task",
             description="Related task",
             content="",
@@ -371,7 +377,7 @@ class TestFindSimilarTasks:
         )
         mock_entity_manager.search = AsyncMock(return_value=[(similar_entity, 0.85)])
 
-        result = await task_manager.find_similar_tasks(sample_task)
+        result = await task_manager.find_similar_tasks(sample_task, principal_id=READER)
 
         assert len(result) == 1
         assert result[0][1] == 0.85  # Score
@@ -385,6 +391,7 @@ class TestFindSimilarTasks:
         self_entity = Entity(
             id=sample_task.id,
             entity_type=EntityType.TASK,
+            created_by=READER,
             name=sample_task.name,
             description=sample_task.description,
             content="",
@@ -392,7 +399,7 @@ class TestFindSimilarTasks:
         )
         mock_entity_manager.search = AsyncMock(return_value=[(self_entity, 1.0)])
 
-        result = await task_manager.find_similar_tasks(sample_task)
+        result = await task_manager.find_similar_tasks(sample_task, principal_id=READER)
 
         assert len(result) == 0
 
@@ -404,6 +411,7 @@ class TestFindSimilarTasks:
         done_entity = Entity(
             id="task_done",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Done Task",
             description="",
             content="",
@@ -412,6 +420,7 @@ class TestFindSimilarTasks:
         todo_entity = Entity(
             id="task_todo",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Todo Task",
             description="",
             content="",
@@ -421,7 +430,9 @@ class TestFindSimilarTasks:
             return_value=[(done_entity, 0.9), (todo_entity, 0.8)]
         )
 
-        result = await task_manager.find_similar_tasks(sample_task, status_filter=[TaskStatus.DONE])
+        result = await task_manager.find_similar_tasks(
+            sample_task, principal_id=READER, status_filter=[TaskStatus.DONE]
+        )
 
         assert len(result) == 1
         assert result[0][0].status == TaskStatus.DONE
@@ -435,6 +446,7 @@ class TestFindSimilarTasks:
             Entity(
                 id=f"task_{i}",
                 entity_type=EntityType.TASK,
+                created_by=READER,
                 name=f"Task {i}",
                 description="",
                 content="",
@@ -446,7 +458,7 @@ class TestFindSimilarTasks:
             return_value=[(e, 0.9 - i * 0.05) for i, e in enumerate(entities)]
         )
 
-        result = await task_manager.find_similar_tasks(sample_task, limit=3)
+        result = await task_manager.find_similar_tasks(sample_task, principal_id=READER, limit=3)
 
         assert len(result) == 3
 
@@ -461,7 +473,7 @@ class TestEstimateTaskEffort:
         """Should return no estimate when no similar tasks found."""
         mock_entity_manager.search = AsyncMock(return_value=[])
 
-        result = await task_manager.estimate_task_effort(sample_task)
+        result = await task_manager.estimate_task_effort(sample_task, principal_id=READER)
 
         assert result.estimated_hours is None
         assert result.confidence == 0.0
@@ -476,6 +488,7 @@ class TestEstimateTaskEffort:
         entity = Entity(
             id="task_other",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Similar",
             description="",
             content="",
@@ -483,7 +496,7 @@ class TestEstimateTaskEffort:
         )
         mock_entity_manager.search = AsyncMock(return_value=[(entity, 0.8)])
 
-        result = await task_manager.estimate_task_effort(sample_task)
+        result = await task_manager.estimate_task_effort(sample_task, principal_id=READER)
 
         assert result.estimated_hours is None
         assert "time tracking" in result.reason
@@ -497,6 +510,7 @@ class TestEstimateTaskEffort:
             Entity(
                 id="task_1",
                 entity_type=EntityType.TASK,
+                created_by=READER,
                 name="Task 1",
                 description="",
                 content="",
@@ -505,6 +519,7 @@ class TestEstimateTaskEffort:
             Entity(
                 id="task_2",
                 entity_type=EntityType.TASK,
+                created_by=READER,
                 name="Task 2",
                 description="",
                 content="",
@@ -516,7 +531,7 @@ class TestEstimateTaskEffort:
             return_value=[(entities[0], 0.9), (entities[1], 0.6)]
         )
 
-        result = await task_manager.estimate_task_effort(sample_task)
+        result = await task_manager.estimate_task_effort(sample_task, principal_id=READER)
 
         # Weighted avg: (4*0.9 + 8*0.6) / (0.9+0.6) = 8.4/1.5 = 5.6
         assert result.estimated_hours is not None
@@ -531,6 +546,7 @@ class TestEstimateTaskEffort:
         entity = Entity(
             id="task_ref",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Reference Task",
             description="",
             content="",
@@ -538,7 +554,7 @@ class TestEstimateTaskEffort:
         )
         mock_entity_manager.search = AsyncMock(return_value=[(entity, 0.85)])
 
-        result = await task_manager.estimate_task_effort(sample_task)
+        result = await task_manager.estimate_task_effort(sample_task, principal_id=READER)
 
         assert len(result.similar_tasks) >= 1
         assert result.similar_tasks[0].task_id == "task_ref"
@@ -565,6 +581,7 @@ class TestGetTaskDependencies:
         dep_entity = Entity(
             id="task_dep",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Dependency Task",
             description="",
             content="",
@@ -615,6 +632,7 @@ class TestGetBlockingTasks:
         blocked_entity = Entity(
             id="task_blocked",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Blocked Task",
             description="",
             content="",
@@ -686,6 +704,7 @@ class TestEntityToTask:
         entity = Entity(
             id="entity_123",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Test Task",
             description="Description",
             content="Content",
@@ -706,6 +725,7 @@ class TestEntityToTask:
         entity = Entity(
             id="entity_123",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Test Task",
             description="",
             content="",
@@ -735,6 +755,7 @@ class TestEntityToTask:
         entity = Entity(
             id="entity_123",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Test",
             description="",
             content="",

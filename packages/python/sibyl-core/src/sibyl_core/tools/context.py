@@ -14,6 +14,7 @@ import structlog
 from sibyl_core.auth.memory_policy import (
     EVAL_CONSOLIDATION_METADATA_KEY,
     memory_metadata_read_allowed,
+    memory_row_names_audience,
     memory_row_project_id,
     memory_scope_policy_key,
     private_scope_granted_for,
@@ -443,6 +444,7 @@ def _related_scope_allowed(
     return memory_metadata_read_allowed(
         getattr(entity, "metadata", None),
         principal_id=principal_id,
+        row_author_id=getattr(entity, "created_by", None),
         accessible_projects=accessible_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
@@ -753,6 +755,9 @@ def _lean_item_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     deadline = lean.get("expires_at")
     if deadline is not None and str(deadline) <= capture_expiry_stamp(datetime.now(UTC)):
         del lean["expires_at"]
+    if not memory_row_names_audience(lean) and metadata.get("created_by"):
+        # Such a row is its writer's own, so the same gates need the writer.
+        lean["created_by"] = metadata["created_by"]
     return lean
 
 
@@ -998,6 +1003,8 @@ def context_item_source_id(item: ContextItem) -> str:
 
 
 def context_item_project_id(item: ContextItem) -> str | None:
+    if item.type == "project":
+        return item.id
     quality = getattr(item, "quality", item.metadata.get("quality", {}))
     return (
         _quality_value(quality, "project_id")
@@ -1402,6 +1409,7 @@ async def _default_active_work(
         if memory_metadata_read_allowed(
             getattr(entity, "metadata", None),
             principal_id=principal_id,
+            row_author_id=getattr(entity, "created_by", None),
             accessible_projects=accessible_projects,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,

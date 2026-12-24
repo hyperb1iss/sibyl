@@ -67,6 +67,7 @@ class PerfUser:
     access_token: str
     user_id: str | None
     organization_id: str | None
+    team_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,16 +425,33 @@ async def _create_user(
         message = sample.error or "authentication failed"
         raise RuntimeError(f"failed to create perf user {index}: {message}")
 
+    access_token = str(data["access_token"])
     return (
         PerfUser(
             index=index,
             email=email,
-            access_token=str(data["access_token"]),
+            access_token=access_token,
             user_id=_nested_str(data, "user", "id"),
             organization_id=_nested_str(data, "organization", "id"),
+            team_id=await _create_team(client, access_token),
         ),
         sample,
     )
+
+
+async def _create_team(client: Any, access_token: str) -> str:
+    """The team a user's graph writes are shared with.
+
+    A write that names no scope is private, and the server derives nothing from
+    a private memory, so it would cost less than the writes this test stands for.
+    """
+    response = await client.post(
+        "/teams",
+        headers={"Authorization": f"Bearer {access_token}"},
+        json={"name": "Performance test"},
+    )
+    response.raise_for_status()
+    return str(response.json()["id"])
 
 
 async def _run_user_operations(
@@ -526,7 +544,12 @@ async def _request_entity_create(
         "entity_type": "episode",
         "skip_conflicts": True,
         "tags": ["perf", f"perf-run-{config.run_id}", f"perf-user-{user.index}"],
-        "metadata": {"run_id": config.run_id, "iteration": iteration},
+        "metadata": {
+            "run_id": config.run_id,
+            "iteration": iteration,
+            "memory_scope": "team",
+            "scope_key": user.team_id,
+        },
     }
     sample, _ = await _timed_json_request(
         client=client,

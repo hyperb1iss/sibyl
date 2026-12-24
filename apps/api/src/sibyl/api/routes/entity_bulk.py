@@ -1,13 +1,15 @@
 """Canonical bulk ownership for entity routes."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
-from sibyl.api.errors import constraint_violation
+from sibyl.api.errors import title_taken
 from sibyl.api.routes import (
     entity_contracts as contracts,
     entity_policy as policy,
@@ -19,9 +21,10 @@ from sibyl.api.schemas import (
     EntityBackgroundJobsRequeueResponse,
     EntityBulkCreateRequest,
     EntityBulkCreateResponse,
+    EntityCreate,
 )
 from sibyl.api.stored_text import readable_body
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import may_change_row, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -32,13 +35,14 @@ from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
-from sibyl_core.errors import EntityExistsError, EntityNotFoundError
+from sibyl_core.errors import EntityExistsError, EntityNotFoundError, SharedEntryError
 from sibyl_core.models.entities import Entity, EntityType, Relationship
 from sibyl_core.projection import (
     MANIFEST_STATE_COMPLETE,
     extract_projected_memory_entities,
 )
-from sibyl_core.tools.add import resolve_write_id
+from sibyl_core.tools.add import ChangeCheck, refuse_narrower_scope, resolve_write_target
+from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
 
@@ -128,7 +132,7 @@ async def _authorize_bulk_entries(
     ctx: AuthContext,
     content_session: Any,
     entity_manager: Any,
-    reader_scope: policy.ReaderScope | None,
+    reader_scope: policy.ReaderScope,
 ) -> list[str | None]:
     """Admit every entry before anything is written, returning each one's scope key.
 
@@ -154,22 +158,68 @@ async def _authorize_bulk_entries(
             )
             verified_project_ids.add(project_id)
         fields = entity.metadata or {}
+        # Bulk takes no work items, so these fields settle the audience.
         audience = (repr(fields.get("memory_scope")), repr(fields.get("scope_key")), project_id)
         if audience not in scope_key_by_audience:
             scope_key_by_audience[audience] = await policy.authorized_graph_scope_key(
                 ctx,
+                entity_type=entity.entity_type,
                 metadata=entity.metadata,
                 verified_project_id=project_id,
                 surface="entities_bulk_create",
             )
         scope_keys.append(scope_key_by_audience[audience])
-        if reader_scope is not None:
-            await policy.validate_related_to_targets_for_write(
-                entity_manager=entity_manager,
-                related_to=entity.related_to,
-                scope=reader_scope,
-            )
+        await policy.validate_related_to_targets_for_write(
+            entity_manager=entity_manager,
+            related_to=entity.related_to,
+            scope=reader_scope,
+        )
     return scope_keys
+
+
+async def _place_bulk_entry(
+    requested: EntityCreate,
+    scope_key: str | None,
+    *,
+    build: Callable[..., Entity],
+    entity_manager: Any,
+    principal_id: str | None,
+    can_read: ScopeGuard,
+    may_change: ChangeCheck,
+) -> tuple[Entity, EntityCreate, str | None]:
+    """The row an entry becomes, and the entry and scope key as they were stored.
+
+    Bulk rows go through the same rules as single writes, so a batch can't
+    replace another member's memory, move a row out of another project, or
+    change who reads one, by reusing its title.
+    """
+    built = build(requested, authorized_scope_key=scope_key)
+    project = str(built.metadata.get("project_id") or "") or None
+    try:
+        entity_id, edited = await resolve_write_target(
+            entity_manager,
+            entity_type=requested.entity_type.value,
+            base_parts=serialization.bulk_identity_parts(requested, built.metadata),
+            title=requested.name,
+            principal_id=principal_id,
+            project=project,
+            can_read=can_read,
+            may_change=may_change,
+        )
+        if edited is not None and (requested.metadata or {}).get("memory_scope") is None:
+            metadata, scope_key = serialization.keep_scope(requested.metadata, edited, scope_key)
+            requested = requested.model_copy(update={"metadata": metadata})
+            built = build(requested, authorized_scope_key=scope_key)
+        refuse_narrower_scope(
+            edited,
+            memory_scope=built.metadata.get("memory_scope"),
+            scope_key=built.metadata.get("scope_key"),
+            project=project,
+        )
+    except EntityExistsError as exc:
+        shared = str(exc) if isinstance(exc, SharedEntryError) else None
+        raise title_taken(requested.entity_type.value, shared=shared) from exc
+    return built.model_copy(update={"id": entity_id}), requested, scope_key
 
 
 @router.post(
@@ -198,11 +248,7 @@ async def create_entities_bulk(
     # change mid-request make sibling order matter, and re-resolving after
     # persistence meant an auth-store failure could raise with rows already in
     # the graph.
-    reader_scope = (
-        await policy.reader_scope(ctx)
-        if any(entity.related_to for entity in batch.entities)
-        else None
-    )
+    reader_scope = await policy.reader_scope(ctx)
     scope_keys = await _authorize_bulk_entries(
         batch,
         ctx=ctx,
@@ -213,34 +259,23 @@ async def create_entities_bulk(
 
     now = datetime.now(UTC)
     principal_id = str(ctx.user.id) if ctx.user is not None else None
+    build = partial(
+        serialization.entity_from_bulk_create, group_id=group_id, now=now, principal_id=principal_id
+    )
     entities: list[Entity] = []
+    saved: list[tuple[EntityCreate, str | None]] = []
     for requested, scope_key in zip(batch.entities, scope_keys, strict=True):
-        built = serialization.entity_from_bulk_create(
+        entity, stored, stored_key = await _place_bulk_entry(
             requested,
-            group_id=group_id,
-            now=now,
+            scope_key,
+            build=build,
+            entity_manager=runtime.entity_manager,
             principal_id=principal_id,
-            authorized_scope_key=scope_key,
+            can_read=reader_scope.can_read,
+            may_change=partial(may_change_row, ctx),
         )
-        # Bulk rows go through the same id guard as single writes, so a
-        # batch cannot replace another member's memory or move a row out of
-        # another project by reusing its title.
-        try:
-            entity_id = await resolve_write_id(
-                runtime.entity_manager,
-                entity_type=requested.entity_type.value,
-                base_parts=serialization.bulk_identity_parts(requested, built.metadata),
-                title=requested.name,
-                principal_id=principal_id,
-                project=str(built.metadata.get("project_id") or "") or None,
-            )
-        except EntityExistsError as exc:
-            raise constraint_violation(
-                "duplicate entity name in scope",
-                remediation="Use a different title or update the existing entity.",
-                details={"field": "name", "entity_type": requested.entity_type.value},
-            ) from exc
-        entities.append(built.model_copy(update={"id": entity_id}))
+        entities.append(entity)
+        saved.append((stored, stored_key))
     try:
         created_ids = await runtime.entity_manager.create_direct_bulk(
             entities,
@@ -265,8 +300,8 @@ async def create_entities_bulk(
                 entity.related_to,
                 entity_manager=runtime.entity_manager,
                 principal_id=principal_id,
-                accessible_projects=(reader_scope.accessible_projects if reader_scope else set()),
-                allowed_memory_scope_keys=(reader_scope.memory_grants if reader_scope else None),
+                accessible_projects=reader_scope.accessible_projects,
+                allowed_memory_scope_keys=reader_scope.memory_grants,
                 now=now,
             )
         )
@@ -392,9 +427,7 @@ async def create_entities_bulk(
             principal_id=principal_id,
             authorized_scope_key=scope_key,
         )
-        for entity_id, entity, scope_key in zip(
-            created_ids, batch.entities, scope_keys, strict=True
-        )
+        for entity_id, (entity, scope_key) in zip(created_ids, saved, strict=True)
     ]
     return EntityBulkCreateResponse(
         entities=responses,

@@ -47,6 +47,7 @@ def _entity(
         description="",
         content=content,
         metadata=metadata,
+        created_by=READER_ID,
         languages=[],
         tags=[],
         revision=4,

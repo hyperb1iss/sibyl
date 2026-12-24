@@ -228,20 +228,29 @@ async def write_memory_capture(
         capture: MemoryCaptureRequest,
         graph_metadata: Mapping[str, Any],
     ) -> dict[str, Any]:
-        return await client.create_entity(
-            name=capture.title,
-            content=capture.content,
-            entity_type=capture.entity_type,
-            languages=list(capture.languages) if capture.languages is not None else None,
-            tags=list(capture.tags) if capture.tags is not None else None,
-            related_to=list(capture.related_to) if capture.related_to is not None else None,
-            metadata=dict(graph_metadata),
-            sync=capture.wait_searchable,
-            skip_conflicts=capture.skip_conflicts,
-            retrieval_keys=list(capture.retrieval_keys)
-            if capture.retrieval_keys is not None
-            else None,
-        )
+        try:
+            return await client.create_entity(
+                name=capture.title,
+                content=capture.content,
+                entity_type=capture.entity_type,
+                languages=list(capture.languages) if capture.languages is not None else None,
+                tags=list(capture.tags) if capture.tags is not None else None,
+                related_to=list(capture.related_to) if capture.related_to is not None else None,
+                metadata=dict(graph_metadata),
+                sync=capture.wait_searchable,
+                skip_conflicts=capture.skip_conflicts,
+                retrieval_keys=list(capture.retrieval_keys)
+                if capture.retrieval_keys is not None
+                else None,
+            )
+        except SibylClientError as exc:
+            if exc.error_code == "constraint_violation" and "raw_memory_id" in graph_metadata:
+                kept = (
+                    f"Your text is not lost. It is kept as a {graph_metadata['memory_scope']} "
+                    f"memory: {graph_metadata['raw_memory_id']}"
+                )
+                exc.remediation = f"{exc.remediation} {kept}" if exc.remediation else kept
+            raise
 
     service = MemoryCaptureService(
         remember_raw_memory=remember_raw_memory,

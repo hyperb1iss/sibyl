@@ -56,7 +56,10 @@ async def test_no_write_stores_a_copy(manager: EntityManager, copy: object) -> N
     await manager.create_direct(_entity("one", metadata=copy, kept=1), generate_embedding=False)
     await manager.create_direct_bulk([_entity("two", metadata=copy, kept=1)])
     await manager.create_direct_authorized(
-        _entity("three", metadata=copy, kept=1), principal_id="grace", project_id=None
+        _entity("three", metadata=copy, kept=1),
+        principal_id="grace",
+        project_id=None,
+        can_read=lambda _row: True,
     )
     await manager.create_direct(_entity("four"), generate_embedding=False)
     await manager.update("four", {"metadata": {"metadata": copy, "kept": 1}})

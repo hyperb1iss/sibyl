@@ -9,7 +9,6 @@ For client commands (task, search, add, etc.), use the `sibyl` CLI.
 import asyncio
 import contextlib
 import os
-from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
 from typing import Annotated
 
@@ -21,6 +20,7 @@ from sibyl.cli.common import (
     NEON_CYAN,
     console,
     create_panel,
+    get_version,
     info,
 )
 
@@ -44,15 +44,6 @@ app.add_typer(bootstrap_app, name="bootstrap")
 app.add_typer(export_app, name="export")
 app.add_typer(generate_app, name="generate")
 app.add_typer(migrate_app, name="migrate")
-
-
-def get_version() -> str:
-    try:
-        return pkg_version("sibyld")
-    except PackageNotFoundError:
-        from sibyl import __version__
-
-        return __version__
 
 
 def version_callback(value: bool) -> None:

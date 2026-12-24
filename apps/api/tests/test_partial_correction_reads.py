@@ -95,6 +95,7 @@ async def test_partial_correction_never_serves_canonical_source_text(
             entity_id = await _create_entity_record(
                 runtime.entity_manager,
                 entity,
+                can_read=lambda _row: True,
                 generate_embeddings=False,
                 organization_id=str(org.id),
             )

@@ -280,6 +280,7 @@ class TestFindSimilarEntities:
             entity_type=EntityType.EPISODE,
             description="Similar content here",
             content="Similar content here",
+            created_by="user_a",
         )
 
         mock_entity_manager = AsyncMock()
@@ -303,6 +304,7 @@ class TestFindSimilarEntities:
                 title="New Entity",
                 content="New content",
                 organization_id="org_123",
+                principal_id="user_a",
             )
             assert len(results) == 1
             assert results[0][0] == "entity_1"

@@ -107,6 +107,8 @@ async def _planned_materialized_run(
     run = await synthesis_service.plan_synthesis(
         core_request,
         organization_id=str(org.id),
+        principal_id=ctx.user_id,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         accessible_projects=accessible_projects,
         search_fn=synthesis_service.default_search,
         related_fn=synthesis_service.default_related_sources,

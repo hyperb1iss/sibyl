@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.errors import EntityExistsError, WriteRefusedError
-from sibyl_core.models.entities import Entity
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
@@ -40,6 +41,19 @@ def row_project(row: Entity) -> str | None:
     return str(project) if project else None
 
 
+def creates_project(row: Entity, principal_id: str | None) -> bool:
+    """Whether a row is a project that this person made.
+
+    A project's record follows its row. Until then nobody can open the project,
+    and whoever creates it has to reach the row to finish it.
+    """
+    return (
+        row.entity_type is EntityType.PROJECT
+        and principal_id is not None
+        and row_author(row) == principal_id
+    )
+
+
 async def replace_authorized_entity(
     client: SurrealGraphClient,
     entity: Entity,
@@ -47,8 +61,14 @@ async def replace_authorized_entity(
     group_id: str,
     principal_id: str,
     project_id: str | None,
+    can_read: Callable[[Entity], bool],
 ) -> Entity:
-    """Commit only while the exact row authorized by this request still exists."""
+    """Commit only while the exact row authorized by this request still exists.
+
+    A stored row that the caller may not read is somebody else's, whether or
+    not it says whose. Whether they may still change a project they made was
+    settled when the write took its id.
+    """
     if not principal_id:
         raise WriteRefusedError("Protected entity writes require an authenticated principal")
     _enforce_entity_limits([entity])
@@ -75,7 +95,11 @@ async def replace_authorized_entity(
             raise EntityExistsError("Entity identity already exists in another organization")
         stored = entity_from_surreal_row(row)
         owner, project = row_author(stored), row_project(stored)
-        if (owner and owner != principal_id) or (project and project != project_id):
+        if (
+            (owner and owner != principal_id)
+            or (project and project != project_id)
+            or not (can_read(stored) or creates_project(stored, principal_id))
+        ):
             raise EntityExistsError("Entity identity already exists under another owner or project")
         # Fold a legacy snapshot into the replacement, never mutate it before
         # the authority fence. The canonical upsert preserves flattened keys.

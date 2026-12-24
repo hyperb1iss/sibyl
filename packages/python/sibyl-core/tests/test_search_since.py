@@ -52,7 +52,11 @@ def test_since_refuses_what_it_cannot_read(since: str) -> None:
 )
 def test_since_filters_graph_entities(created_at: object, kept: bool) -> None:
     entity = SimpleNamespace(
-        id="decision_1", entity_type="decision", created_at=created_at, metadata={}
+        id="decision_1",
+        entity_type="decision",
+        created_at=created_at,
+        created_by="user_a",
+        metadata={},
     )
 
     assert kept is _matches_graph_filters(
@@ -61,7 +65,7 @@ def test_since_filters_graph_entities(created_at: object, kept: bool) -> None:
         category=None,
         status=None,
         project=None,
-        principal_id=None,
+        principal_id="user_a",
         allowed_memory_scope_keys=None,
         source=None,
         assignee=None,

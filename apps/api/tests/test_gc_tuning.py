@@ -93,6 +93,7 @@ async def test_api_startup_tunes_gc_after_every_other_step(
         "_startup_locks",
         "_startup_live_queries",
         "_recover_stuck_sources",
+        "_start_scope_backfill_notice",
     ):
         monkeypatch.setattr(services, step, record(step))
     monkeypatch.setattr(

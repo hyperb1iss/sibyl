@@ -967,6 +967,7 @@ async def test_a_tightened_parent_restamps_its_spans_private() -> None:
             memory_metadata_read_allowed(
                 span.metadata,
                 principal_id="user-1",
+                row_author_id=span.created_by,
                 private_scope_granted=True,
                 accessible_projects={"project_x"},
             )
@@ -976,6 +977,7 @@ async def test_a_tightened_parent_restamps_its_spans_private() -> None:
             memory_metadata_read_allowed(
                 span.metadata,
                 principal_id="user-2",
+                row_author_id=span.created_by,
                 private_scope_granted=True,
                 accessible_projects={"project_x"},
             )

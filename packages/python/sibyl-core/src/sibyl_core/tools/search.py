@@ -497,6 +497,7 @@ def _matches_memory_scope_policy(
     return memory_metadata_read_allowed(
         metadata,
         principal_id=principal_id,
+        row_author_id=getattr(entity, "created_by", None),
         accessible_projects=effective_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,

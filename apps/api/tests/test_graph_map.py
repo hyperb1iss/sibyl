@@ -274,11 +274,19 @@ def test_naming_someone_elses_project_opens_nothing(world: World) -> None:
     assert named.json() == world.get().json()
 
 
-def test_an_unscoped_item_without_a_project_is_open_to_the_organization(world: World) -> None:
-    world.items = [_item("loose", EntityType.NOTE, created_by=BEN)]
+def test_an_unscoped_item_without_a_project_is_on_its_writers_map_only(world: World) -> None:
+    world.items = [
+        _item("loose", EntityType.NOTE, created_by=BEN),
+        _item("nobodys", EntityType.NOTE),
+    ]
+    world.links = [_link("between", "loose", "nobodys")]
 
     assert world.reader == ADA
-    assert _rows(world.get().json())["loose"]["person"] == "Ben"
+    assert _rows(world.get().json()) == {}
+    world.reader = BEN
+    bens = world.get().json()
+    assert {name: row["person"] for name, row in _rows(bens).items()} == {"loose": "Ben"}
+    assert _links(bens) == []
 
 
 def test_stats_count_the_view_the_map_was_drawn_from(world: World) -> None:

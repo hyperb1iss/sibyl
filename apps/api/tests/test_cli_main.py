@@ -44,7 +44,7 @@ def _clear_embedded_runtime_env(monkeypatch) -> None:
 
 
 def test_top_level_version_uses_package_metadata(monkeypatch) -> None:
-    monkeypatch.setattr(cli_main, "pkg_version", lambda package_name: "9.9.9")
+    monkeypatch.setattr("sibyl.cli.common.pkg_version", lambda package_name: "9.9.9")
 
     result = runner.invoke(app, ["--version"])
 
@@ -53,7 +53,7 @@ def test_top_level_version_uses_package_metadata(monkeypatch) -> None:
 
 
 def test_version_command_uses_package_metadata(monkeypatch) -> None:
-    monkeypatch.setattr(cli_main, "pkg_version", lambda package_name: "9.9.9")
+    monkeypatch.setattr("sibyl.cli.common.pkg_version", lambda package_name: "9.9.9")
 
     result = runner.invoke(app, ["version"])
 

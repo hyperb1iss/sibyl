@@ -20,6 +20,7 @@ from tools.bench import eval_gate
 from sibyl_core.evals.longmemeval import LongMemEvalCorpusDocument
 
 PREFERENCE_CASE_INDEX = 2
+FIXTURE_TEAM_ID = "team-q1"
 EXPECTED_CREATED_ENTITIES = 3
 EXPECTED_CHUNKED_ENTITIES = 2
 EXPECTED_EXTRACTION_QUEUE_DEPTH = 3
@@ -188,11 +189,18 @@ def _json_response(request: httpx.Request, payload: dict[str, Any], status_code:
     return httpx.Response(status_code, json=payload, request=request)
 
 
+def _assert_names_the_team(payload: dict[str, Any]) -> None:
+    assert (payload["memory_scope"], payload["scope_key"]) == ("team", FIXTURE_TEAM_ID)
+
+
 def _bulk_create_fixture_entities(
     state: dict[str, Any], payload: dict[str, Any]
 ) -> list[dict[str, Any]]:
     created = []
     for entity_payload in payload["entities"]:
+        # Without these the server keeps a session private and derives nothing
+        # from it, so the run would measure a different corpus.
+        _assert_names_the_team(entity_payload["metadata"])
         entity = {
             "id": f"entity-{len(state['entities'])}",
             "entity_type": entity_payload["entity_type"],
@@ -280,6 +288,7 @@ def _assert_gate_valid_report(module: ModuleType, report: dict[str, Any]) -> Non
     assert report["runtime"]["sample_strategy"] == module.DEFAULT_SAMPLE_STRATEGY
     assert report["runtime"]["diagnostic_search_limit"] == module.DEFAULT_DIAGNOSTIC_SEARCH_LIMIT
     assert report["runtime"]["wait_for_memory_extraction"] is True
+    assert report["runtime"]["memory_scope"] == "team"
     assert report["dataset"]["corpus_text_policy"] == module.CORPUS_TEXT_POLICY
     assert report["dataset"]["sample_strategy"] == module.DEFAULT_SAMPLE_STRATEGY
     assert report["dataset"]["diagnostic_search_limit"] == module.DEFAULT_DIAGNOSTIC_SEARCH_LIMIT
@@ -500,11 +509,12 @@ def test_longmemeval_live_builds_gate_valid_report(
         encoding="utf-8",
     )
     state: dict[str, Any] = {"token": None, "entities": [], "jobs": {}}
+    fixed_answers = {"/api/health": {"status": "ok"}, "/api/teams": {"id": FIXTURE_TEAM_ID}}
 
     async def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        if path == "/api/health":
-            return _json_response(request, {"status": "ok"})
+        if path in fixed_answers:
+            return _json_response(request, fixed_answers[path])
         if path == "/api/auth/local/signup":
             state["token"] = "fixture-access-token"  # noqa: S105
             return _json_response(
@@ -576,6 +586,7 @@ def test_longmemeval_live_builds_gate_valid_report(
             return _json_response(request, state["jobs"][job_id])
         if path == "/api/search":
             payload = json.loads(request.content)
+            _assert_names_the_team(payload)
             query = payload["query"]
             entities = list(state["entities"])
             if query != "LongMemEval":
@@ -659,6 +670,8 @@ def test_longmemeval_live_stall_timeout_reports_active_case(tmp_path: Path) -> N
                 {"access_token": "fixture-token", "organization": {"id": "org", "slug": "org"}},
                 status_code=201,
             )
+        if path == "/api/teams":
+            return _json_response(request, {"id": FIXTURE_TEAM_ID})
         if path == "/api/entities/bulk":
             await asyncio.sleep(1.0)
         return _json_response(request, {"results": []})
@@ -738,12 +751,15 @@ def test_longmemeval_live_stratified_selection_and_diagnostics(tmp_path: Path) -
                 {"access_token": "fixture-token", "organization": {"id": "org", "slug": "org"}},
                 status_code=201,
             )
+        if path == "/api/teams":
+            return _json_response(request, {"id": FIXTURE_TEAM_ID})
         if path == "/api/entities/bulk":
             payload = json.loads(request.content)
             created = _bulk_create_fixture_entities(state, payload)
             return _json_response(request, {"entities": created}, status_code=201)
         if path == "/api/search":
             payload = json.loads(request.content)
+            _assert_names_the_team(payload)
             entities = list(state["entities"])
             if payload["query"] != "LongMemEval":
                 if "snack" in payload["query"]:

@@ -119,6 +119,7 @@ async def _list_task_entities(
             if memory_metadata_read_allowed(
                 getattr(entity, "metadata", None),
                 principal_id=principal_id,
+                row_author_id=getattr(entity, "created_by", None),
                 accessible_projects=accessible_projects,
                 allowed_memory_scope_keys=allowed_memory_scope_keys,
                 private_scope_granted=private_scope_granted_for(

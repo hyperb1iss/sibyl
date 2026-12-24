@@ -41,7 +41,11 @@ async def _store_for_later(writers, entity: Entity, writer: str) -> None:
         await writers.entities.create_direct_bulk([entity], generate_embeddings=False)
     elif writer == "authorized":
         await writers.entities.create_direct_authorized(
-            entity, principal_id="alice", project_id=None, generate_embedding=False
+            entity,
+            principal_id="alice",
+            project_id=None,
+            can_read=lambda _row: True,
+            generate_embedding=False,
         )
     else:
         await writers.entities.create_direct(entity, generate_embedding=False)

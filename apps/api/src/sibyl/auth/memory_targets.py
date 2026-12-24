@@ -29,6 +29,8 @@ class RelationshipReaderScope:
     user_id: str | None
     accessible_projects: frozenset[str]
     memory_grants: frozenset[str] | None
+    accessible_teams: frozenset[str]
+    accessible_delegations: frozenset[str]
 
     @classmethod
     def from_values(
@@ -37,6 +39,8 @@ class RelationshipReaderScope:
         user_id: str | None,
         accessible_projects: Iterable[str] | None,
         memory_grants: Iterable[str] | None,
+        accessible_teams: Iterable[str],
+        accessible_delegations: Iterable[str],
     ) -> RelationshipReaderScope:
         return cls(
             user_id=user_id,
@@ -46,6 +50,8 @@ class RelationshipReaderScope:
                 if memory_grants is not None
                 else None
             ),
+            accessible_teams=frozenset(accessible_teams),
+            accessible_delegations=frozenset(accessible_delegations),
         )
 
 
@@ -77,7 +83,10 @@ def relationship_target_visible(entity: Any, *, scope: RelationshipReaderScope) 
     return memory_metadata_read_allowed(
         getattr(entity, "metadata", None),
         principal_id=scope.user_id,
+        row_author_id=getattr(entity, "created_by", None),
         accessible_projects=scope.accessible_projects,
+        accessible_teams=scope.accessible_teams,
+        accessible_delegations=scope.accessible_delegations,
         allowed_memory_scope_keys=scope.memory_grants,
         private_scope_granted=private_scope_granted_for(
             scope.memory_grants,
