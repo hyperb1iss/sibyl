@@ -168,6 +168,42 @@ async def test_protected_projection_parent_change_rolls_back_handles(
     assert not await runtime.entity_manager.get_many(attempted)
 
 
+async def test_protected_projection_never_writes_another_groups_row(
+    runtime, content_store, monkeypatch
+):
+    _, target, _ = await protected_session(runtime, monkeypatch)
+    handles = [row.id for row in (await project(runtime, target)).created_projected_entities]
+    execute = runtime.client.execute_query
+    # The projection finds the uuid free and only then does another group take it.
+    writer = runtime.entity_manager.create_direct_bulk
+    stored = None
+
+    async def rows():
+        return [
+            await execute(f"SELECT * FROM {table} ORDER BY id;")
+            for table in ("entity", "source_states", "memory_derivations")
+        ]
+
+    async def taken_before_write(entities, **kwargs):
+        nonlocal stored
+        if kwargs.get("projection_source") and stored is None:
+            await execute("DELETE entity WHERE uuid=$uuid;", uuid=handles[0])
+            await execute(
+                "CREATE entity CONTENT {uuid:$uuid, group_id:'another-group', name:'theirs',"
+                " entity_type:'note', content:'theirs', created_at:time::now(),"
+                " updated_at:time::now()};",
+                uuid=handles[0],
+            )
+            stored = await rows()
+        return await writer(entities, **kwargs)
+
+    monkeypatch.setattr(runtime.entity_manager, "create_direct_bulk", taken_before_write)
+    result = await project(runtime, target)
+    assert result.errors
+    assert stored is not None
+    assert await rows() == stored
+
+
 @pytest.mark.parametrize("mutate", [False, True])
 async def test_external_extraction_keeps_captured_parent(
     runtime, content_store, monkeypatch, mutate

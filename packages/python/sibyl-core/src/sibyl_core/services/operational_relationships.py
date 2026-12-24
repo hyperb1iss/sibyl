@@ -96,7 +96,7 @@ def snapshot_statement(
         "snapshot_ids",
         ordered_ids,
     )
-    associations, _ = clumped(_ASSOCIATION_LOOKUP, "snapshot_ids", ordered_ids)
+    associations, _ = association_rows(ordered_ids)
     relationships, relationship_params = relationship_rows(relationship_ids, vectors=vectors)
     statement = f"""
 LET $targets = SELECT * FROM {targets} ORDER BY uuid;
@@ -125,7 +125,7 @@ def target_snapshot_statement(
     """
     ordered_ids = list(dict.fromkeys(sorted(ids)))
     targets, id_params = clumped(_STORED_TARGET_LOOKUP, "snapshot_ids", ordered_ids)
-    associations, _ = clumped(_ASSOCIATION_LOOKUP, "snapshot_ids", ordered_ids)
+    associations, _ = association_rows(ordered_ids)
     statement = f"""
 LET $targets = SELECT * FROM {targets} ORDER BY uuid;
 LET $associations = SELECT * FROM {associations} ORDER BY target_id;
@@ -139,6 +139,11 @@ LET $states = SELECT * FROM ({_STATE_LOOKUP}) ORDER BY source_id;
 
 def _state_identities(organization_id: str, ids: Iterable[str]) -> list[list[str]]:
     return [[organization_id, "graph_entity", identity] for identity in ids]
+
+
+def association_rows(target_ids: Iterable[str]) -> tuple[str, dict[str, list]]:
+    """An array of the stored associations of `$org` with these targets, and its params."""
+    return clumped(_ASSOCIATION_LOOKUP, "snapshot_ids", list(target_ids))
 
 
 def relationship_rows(

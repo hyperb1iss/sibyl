@@ -1,6 +1,7 @@
 """Retained operational evidence controls actual graph publication and recall."""
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -268,3 +269,93 @@ async def test_operational_projection_cannot_adopt_changed_creator(
     )
     with pytest.raises(SourceUnavailableError):
         await runtime.entity_manager.publish_operational_entities(source)
+
+
+async def _graph_rows(runtime):
+    return [
+        await runtime.client.execute_query(f"SELECT * FROM {table} ORDER BY id;")
+        for table in ("entity", "source_states", "memory_derivations")
+    ]
+
+
+async def _give_to_another_group(runtime, uuid):
+    """Leave `uuid` to a row of another group; uuid is unique across the table."""
+    await runtime.client.execute_query("DELETE entity WHERE uuid=$uuid;", uuid=uuid)
+    now = datetime.now(UTC)
+    await runtime.client.execute_query(
+        "CREATE entity CONTENT $row;",
+        row={
+            "uuid": uuid,
+            "group_id": "another-group",
+            "name": "theirs",
+            "entity_type": "note",
+            "content": "theirs",
+            "created_at": now,
+            "updated_at": now,
+        },
+    )
+
+
+@pytest.mark.parametrize("role", ["published", "retired"])
+@pytest.mark.parametrize("moment", ["before the snapshot", "after the snapshot", "past the fence"])
+async def test_operational_publication_never_writes_another_groups_row(
+    runtime, content_store, authority, monkeypatch, role, moment
+):
+    """Rows are written by record id, so the group has to be checked beside the id."""
+    first, source = await capture(runtime, authority, observations=3)
+    before = await runtime.entity_manager.publish_operational_entities(source)
+    _, source = await capture(
+        runtime, authority, revision=first.revision, metadata={"encoding_revision": 2}
+    )
+    after = await source.projection()
+    kept = {entity.id for entity in after.entities}
+    dropped = sorted({entity.id for entity in before.entities} - kept)
+    contested = dropped[0] if role == "retired" else after.entities[0].id
+    assert dropped
+    execute = runtime.client.execute_query
+    rows = None
+
+    async def race(query, **params):
+        nonlocal rows
+        if "FOR $entry IN $entries" in query and rows is None:
+            await _give_to_another_group(runtime, contested)
+            rows = await _graph_rows(runtime)
+            if moment == "past the fence":
+                snapshot = query.split("IF crypto::sha256", 1)[0]
+                params["fingerprint"] = await execute(
+                    snapshot
+                    + "RETURN crypto::sha256(type::string([$targets,$associations,$states])); };",
+                    **params,
+                )
+        return await execute(query, **params)
+
+    if moment == "before the snapshot":
+        await _give_to_another_group(runtime, contested)
+        rows = await _graph_rows(runtime)
+    else:
+        monkeypatch.setattr(runtime.client, "execute_query", race)
+
+    async def publish():
+        await runtime.entity_manager.publish_operational_entities(
+            source, retired_ids=tuple(dropped)
+        )
+
+    if moment == "past the fence" and role == "retired":
+        await publish()
+        theirs = "SELECT * FROM entity WHERE group_id='another-group';"
+        assert await execute(theirs) == [row for row in rows[0] if row["uuid"] == contested]
+        return
+    refusal = {
+        "before the snapshot": SourceUnavailableError,
+        "after the snapshot": Exception,
+        "past the fence": Exception,
+    }[moment]
+    message = {
+        "before the snapshot": None,
+        "after the snapshot": "operational graph target changed",
+        "past the fence": "source identity is immutable",
+    }[moment]
+    with pytest.raises(refusal, match=message):
+        await publish()
+    monkeypatch.setattr(runtime.client, "execute_query", execute)
+    assert await _graph_rows(runtime) == rows
