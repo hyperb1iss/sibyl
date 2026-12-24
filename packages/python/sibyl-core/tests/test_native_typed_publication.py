@@ -29,6 +29,7 @@ from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import content_client, graph_derivations, graph_entity_store
+from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_publication_fence import stage_native_typed_graph_publication
@@ -284,7 +285,8 @@ async def test_native_typed_native_unknown_values_hash_before_normalization(nati
     )
     expected = normalize_records(
         await s.content.execute_query(
-            "RETURN {sha256:crypto::sha256(type::string((SELECT * FROM raw_captures WHERE uuid=$uuid)[0]))};",
+            f"RETURN {{sha256:crypto::sha256(type::string("
+            f"(SELECT {EDITED_CAPTURE_FIELDS} FROM raw_captures WHERE uuid=$uuid)[0]))}};",
             uuid=s.raw.id,
         )
     )[0]["sha256"]
