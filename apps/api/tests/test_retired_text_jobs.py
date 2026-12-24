@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from sibyl.jobs import entities as jobs, memory_extraction
+from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.projection.passages import project_entity_passages
 from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
 from tests.test_edited_entity_embeddings import graph as graph  # noqa: PLC0414
 
@@ -77,6 +79,46 @@ async def test_a_queued_projection_of_a_retired_note_sends_nothing(graph, sent) 
 
     assert result["projected_entities"] > 0
     assert not sent
+
+
+async def test_a_queued_projection_does_not_bring_back_a_deleted_note(graph, sent) -> None:
+    """The job holds a copy of the text, which must not outlive the row it came from."""
+    await graph.manager.create_direct_bulk([_note(), _note("kept")], generate_embeddings=False)
+    await graph.manager.delete("note")
+
+    result = await jobs.project_memory_batch(
+        {}, [_note().model_dump(mode="json"), _note("kept").model_dump(mode="json")], graph.org
+    )
+
+    assert (result["skipped"], result["errors"]) == (1, [])
+    assert result["projected_entities"] > 0
+    rows = normalize_records(
+        await graph.manager._client.execute_query("SELECT source_id FROM relates_to;")
+    )
+    assert {row["source_id"] for row in rows} == {"kept"}
+
+
+async def test_the_passages_of_a_deleted_note_are_not_cut(graph, sent) -> None:
+    paragraphs = [f"Paragraph {index}. {SECRET} " + "word " * 80 for index in range(30)]
+    long = _note().model_copy(update={"content": "\n\n".join(paragraphs)})
+    runtime = await jobs.get_surreal_graph_runtime(graph.org)
+
+    async def project():
+        return await project_entity_passages(
+            entity_manager=graph.manager,
+            relationship_manager=runtime.relationship_manager,
+            source=long,
+            group_id=graph.org,
+        )
+
+    await graph.manager.create_direct(long, generate_embedding=False)
+    assert (await project()).passages > 1
+    await graph.manager.delete("note")
+    sent.clear()
+
+    projected = await project()
+
+    assert (projected.passages, projected.reason, sent) == (0, "source_gone", [])
 
 
 @pytest.mark.parametrize("gone", ["retired", "removed"])

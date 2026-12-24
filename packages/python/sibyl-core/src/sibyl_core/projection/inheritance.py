@@ -61,7 +61,7 @@ async def parent_lifecycle_as_stored(
     *,
     source_id: str,
 ) -> Any:
-    """Re-read the parent's lifecycle, keeping the caller's body and scope.
+    """The caller's copy with the stored lifecycle, or None if the row is gone.
 
     Projection is never one write. A correction landing between the parent
     write and this one stamps the parent, finds no derived rows because none
@@ -80,8 +80,9 @@ async def parent_lifecycle_as_stored(
     not have to choose between poisoning its job and minting a recallable copy
     of possibly-retired text.
 
-    A parent that is simply absent is not a failure. Nothing has been stamped
-    on a row that does not exist, so there is no verdict to inherit.
+    Every projection runs after its parent was written, and a queued one long
+    after, so a parent that is not there was deleted. Its text must not live on
+    in rows derived from the caller's copy.
     """
 
     get = getattr(entity_manager, "get", None)
@@ -90,15 +91,13 @@ async def parent_lifecycle_as_stored(
     try:
         stored = await get(source_id)
     except KeyError:
-        # The real manager raises this for a row that is not there
-        # (`services/graph.py`). An absent parent is not an unreadable one:
-        # nothing was stamped on a row that does not exist, so there is no
-        # verdict to inherit and nothing to fail over.
-        return source
-    stored_metadata = getattr(stored, "metadata", None) if stored is not None else None
+        stored = None
+    if stored is None:
+        log.info("projection_parent_gone", source_id=source_id)
+        return None
+    stored_metadata = getattr(stored, "metadata", None)
     if not isinstance(stored_metadata, Mapping):
-        if stored is not None:
-            log.warning("projection_parent_metadata_unreadable", source_id=source_id)
+        log.warning("projection_parent_metadata_unreadable", source_id=source_id)
         return source
     carried = inherited_lifecycle_metadata(stored_metadata)
     if not carried:
