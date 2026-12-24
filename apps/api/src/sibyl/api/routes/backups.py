@@ -29,6 +29,7 @@ from sibyl.backup_archives import (
     backup_archives_shared,
 )
 from sibyl.backup_ids import generate_backup_id
+from sibyl.config import settings
 from sibyl.persistence.backups_common import (
     BackupRuntimeOptions,
     BackupSettingsRecord,
