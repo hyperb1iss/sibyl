@@ -6,14 +6,16 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from functools import partial
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from mcp.server.auth.provider import AuthorizationParams
+from fastapi import FastAPI, HTTPException, Request
+from mcp.server.auth.provider import AuthorizationParams, TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 
@@ -24,14 +26,21 @@ from sibyl.auth.mcp_oauth import SibylMcpOAuthProvider
 from sibyl.auth.passwords import hash_password
 from sibyl.auth.primitives import DeviceTokenError
 from sibyl.persistence.auth_runtime import request_user_deletion
+from sibyl.persistence.surreal import organization_runtime
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common, users as auth_users
 from sibyl.persistence.surreal.auth_runtime.device_authorization import (
     approve_device_authorization,
     exchange_device_code,
     start_device_authorization,
 )
+from sibyl.persistence.surreal.auth_runtime.login import login_local_user
 from sibyl.persistence.surreal.auth_runtime.password_reset import _hash_reset_token
-from sibyl.persistence.surreal.auth_runtime.sessions import list_user_sessions
+from sibyl.persistence.surreal.auth_runtime.sessions import (
+    create_session_record,
+    list_user_sessions,
+    revoke_all_user_sessions,
+    validate_access_session,
+)
 from sibyl_core.backends.surreal import SurrealAuthClient
 from sibyl_core.backends.surreal.auth_schema import bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import utcnow
@@ -206,6 +215,14 @@ async def _delete_account(client: httpx.AsyncClient) -> httpx.Response:
     return httpx.Response(204)
 
 
+async def _browser(user: UUID) -> UUID:
+    """The session of a browser this person is signed in with."""
+    session = await create_session_record(
+        user_id=user, token=secrets.token_urlsafe(), expires_at=utcnow() + timedelta(hours=1)
+    )
+    return session.id
+
+
 async def _approved_device(user: UUID) -> str:
     """A device code its owner approved, before the device came back for its tokens."""
     pending, device_code = await start_device_authorization(
@@ -215,7 +232,10 @@ async def _approved_device(user: UUID) -> str:
         poll_interval_seconds=5,
     )
     assert await approve_device_authorization(
-        user_id=user, user_code=pending.user_code, request=None
+        user_id=user,
+        session_id=await _browser(user),
+        user_code=pending.user_code,
+        request=None,
     )
     return device_code
 
@@ -225,8 +245,8 @@ MCP_CLIENT = OAuthClientInformationFull(
 )
 
 
-async def _approved_mcp_code(provider: SibylMcpOAuthProvider, user: UUID) -> str:
-    """An authorization code its owner approved, before the client exchanged it."""
+async def _mcp_request(provider: SibylMcpOAuthProvider) -> str:
+    """The key of a sign-in an MCP client asked for."""
     login = await provider.authorize(
         MCP_CLIENT,
         AuthorizationParams(
@@ -237,9 +257,15 @@ async def _approved_mcp_code(provider: SibylMcpOAuthProvider, user: UUID) -> str
             redirect_uri_provided_explicitly=True,
         ),
     )
+    return httpx.URL(login).params["req"]
+
+
+async def _approved_mcp_code(provider: SibylMcpOAuthProvider, user: UUID) -> str:
+    """An authorization code its owner approved, before the client exchanged it."""
     sent_back = await provider._issue_code(
-        httpx.URL(login).params["req"],
+        await _mcp_request(provider),
         user_id=user,
+        session_id=await _browser(user),
         organization_id=uuid4(),
         require_authenticated=False,
     )
@@ -278,6 +304,179 @@ async def test_a_sign_in_approved_earlier_ends_with_the_sessions(
     assert await provider.load_authorization_code(MCP_CLIENT, other_mcp_code)
 
 
+async def _new_password() -> None:
+    await auth_users.update_auth_user(
+        user_id=USER,
+        name=None,
+        avatar_url=None,
+        current_password="the old password",
+        new_password="the new password",
+        organization_id=None,
+        request=None,
+    )
+
+
+async def _sign_out_everywhere() -> None:
+    await revoke_all_user_sessions(user_id=USER)
+
+
+# A sign-in in two parts: what overlaps the end of all sessions, and how the
+# result becomes an access token once both are over.
+type SignIn = tuple[Callable[[], Awaitable[object]], Callable[[object], Awaitable[str | None]]]
+
+
+async def _collect_device(device_code: object) -> str | None:
+    try:
+        return str((await exchange_device_code(device_code=str(device_code)))["access_token"])
+    except DeviceTokenError:
+        return None
+
+
+async def _collect_mcp(code: object) -> str | None:
+    provider = SibylMcpOAuthProvider()
+    approved = await provider.load_authorization_code(MCP_CLIENT, str(code))
+    if approved is None:
+        return None
+    try:
+        return (await provider.exchange_authorization_code(MCP_CLIENT, approved)).access_token
+    except TokenError:
+        return None
+
+
+async def _collected(token: object) -> str | None:
+    return token if isinstance(token, str) else None
+
+
+async def _password_sign_in(auth: SurrealAuthClient) -> SignIn:
+    old = hash_password("the old password")
+    await auth.execute_query(
+        "UPDATE users SET password_salt = $salt, password_hash = $hash WHERE uuid = $user;",
+        salt=old.salt_hex,
+        hash=old.hash_hex,
+        user=str(USER),
+    )
+
+    async def sign_in() -> str | None:
+        issued = await login_local_user(
+            email="ada@example.test", password="the old password", request=None
+        )
+        return issued.access_token if issued else None
+
+    return sign_in, _collected
+
+
+async def _device_exchange(auth: SurrealAuthClient) -> SignIn:
+    return partial(_collect_device, await _approved_device(USER)), _collected
+
+
+async def _mcp_exchange(auth: SurrealAuthClient) -> SignIn:
+    code = await _approved_mcp_code(SibylMcpOAuthProvider(), USER)
+    return partial(_collect_mcp, code), _collected
+
+
+async def _device_approval(auth: SurrealAuthClient) -> SignIn:
+    session_id = await _browser(USER)
+    pending, device_code = await start_device_authorization(
+        client_name="a laptop",
+        scope="mcp",
+        expires_in=timedelta(minutes=10),
+        poll_interval_seconds=5,
+    )
+
+    async def approve() -> str:
+        await approve_device_authorization(
+            user_id=USER, session_id=session_id, user_code=pending.user_code, request=None
+        )
+        return device_code
+
+    return approve, _collect_device
+
+
+async def _mcp_approval(auth: SurrealAuthClient) -> SignIn:
+    provider = SibylMcpOAuthProvider()
+    session_id = await _browser(USER)
+    request_id = await _mcp_request(provider)
+
+    async def approve() -> str | None:
+        sent_back = await provider._issue_code(
+            request_id,
+            user_id=USER,
+            session_id=session_id,
+            organization_id=uuid4(),
+            require_authenticated=False,
+        )
+        return httpx.URL(sent_back.headers.get("location", "")).params.get("code")
+
+    return approve, _collect_mcp
+
+
+async def _run_with(
+    auth: SurrealAuthClient,
+    outer: Callable[[], Awaitable[object]],
+    inner: Callable[[], Awaitable[object]],
+    *,
+    query_number: int,
+    before: bool,
+) -> tuple[object, object, bool]:
+    """Run ``outer``, and all of ``inner`` right before or after one of its queries."""
+    execute = auth.execute_query
+    queries = count()
+    inner_result: list[object] = []
+
+    async def execute_beside_inner(query: str, **params: object) -> object:
+        if next(queries) != query_number:
+            return await execute(query, **params)
+        with pytest.MonkeyPatch.context() as undisturbed:
+            undisturbed.setattr(auth, "execute_query", execute)
+            if before:
+                inner_result.append(await inner())
+            answer = await execute(query, **params)
+            if not before:
+                inner_result.append(await inner())
+        return answer
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(auth, "execute_query", execute_beside_inner)
+        outer_result = await outer()
+    return outer_result, next(iter(inner_result), None), bool(inner_result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [True, False], ids=["before_a_query", "after_a_query"])
+@pytest.mark.parametrize("end_first", [True, False], ids=["end_overlapped", "sign_in_overlapped"])
+@pytest.mark.parametrize(
+    ("prepare", "end"),
+    [
+        (_password_sign_in, _new_password),
+        (_device_exchange, _sign_out_everywhere),
+        (_mcp_exchange, _sign_out_everywhere),
+        (_device_approval, _sign_out_everywhere),
+        (_mcp_approval, _sign_out_everywhere),
+    ],
+)
+async def test_no_sign_in_outlives_the_end_of_all_sessions_it_overlaps(
+    auth: SurrealAuthClient,
+    prepare: Callable[[SurrealAuthClient], Awaitable[SignIn]],
+    end: Callable[[], Awaitable[None]],
+    end_first: bool,
+    before: bool,
+) -> None:
+    """One runs whole at every query of the other, so each order they can take is tried."""
+    for query_number in count():
+        sign_in, collect = await prepare(auth)
+        outer, inner = (end, sign_in) if end_first else (sign_in, end)
+        outer_result, inner_result, overlapped = await _run_with(
+            auth, outer, inner, query_number=query_number, before=before
+        )
+        if not overlapped:
+            assert end_first or await validate_access_session(await collect(outer_result) or "")
+            break
+        token = await collect(inner_result if end_first else outer_result)
+        assert token is None or not await validate_access_session(token), query_number
+        assert await _signed_in_devices(USER) == set(), query_number
+    assert query_number, "the two never overlapped"
+
+
 @pytest.mark.asyncio
 async def test_an_mcp_client_is_signed_out_with_the_other_sessions(
     auth: SurrealAuthClient,
@@ -313,3 +512,40 @@ async def test_a_signed_in_browser_cannot_move_the_account_to_another_address(
     assert alone.status_code == 400
     assert beside_a_name.json()["user"]["email"] == "ada@example.test"
     assert beside_a_name.json()["user"]["name"] == "Ada"
+
+
+@pytest.mark.asyncio
+async def test_a_request_let_in_before_its_session_ended_gets_no_new_one(
+    auth: SurrealAuthClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Moving to another organization replaces the session's tokens, never the session."""
+    monkeypatch.setattr(
+        organization_runtime, "surreal_auth_client_scope", auth_common.surreal_auth_client_scope
+    )
+    organization_id = uuid4()
+    await auth.execute_query(
+        "CREATE organizations CONTENT $organization; "
+        "CREATE organization_members CONTENT $membership;",
+        organization={"uuid": str(organization_id), "name": "Acme", "slug": "acme"},
+        membership={
+            "uuid": str(uuid4()),
+            "organization_id": str(organization_id),
+            "user_id": str(USER),
+            "role": "member",
+        },
+    )
+    session_id = uuid4()
+    token = create_access_token(user_id=USER, session_id=session_id)
+    await create_session_record(
+        user_id=USER, token=token, expires_at=utcnow() + timedelta(hours=1), session_id=session_id
+    )
+    request = Request({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]})
+    moved = await organization_runtime.switch_org(request=request, slug="acme", user_id=USER)
+    assert await validate_access_session(moved.access_token)
+
+    await _sign_out_everywhere()
+
+    with pytest.raises(HTTPException) as refused:
+        await organization_runtime.switch_org(request=request, slug="acme", user_id=USER)
+    assert refused.value.status_code == 401
+    assert await _signed_in_devices(USER) == set()

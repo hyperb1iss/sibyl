@@ -17,6 +17,7 @@ from sibyl.auth.jwt import (
 from sibyl.auth.session_cache import access_session_cache
 from sibyl.persistence.surreal.auth_runtime._common import (
     RefreshRotation,
+    SessionGrant,
     SurrealRecord,
     SurrealSessionRepository,
     _auth_client_scope,
@@ -62,6 +63,7 @@ async def create_session_record(
     ip_address: str | None = None,
     user_agent: str | None = None,
     location: str | None = None,
+    grant: SessionGrant | None = None,
 ):
     async with _auth_client_scope() as client:
         sessions = SurrealSessionRepository.from_client(client)
@@ -80,6 +82,7 @@ async def create_session_record(
             ip_address=ip_address,
             user_agent=user_agent,
             location=location,
+            grant=grant,
         )
         return _auth_session_namespace(session)
 

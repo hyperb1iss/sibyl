@@ -1186,7 +1186,8 @@ async def test_device_verify_post_approve_uses_active_session_claims(
             "user_code": "ABCD-EFGH",
         }
     )
-    claims = AsyncMock(return_value={"sub": str(user_id)})
+    session_id = uuid4()
+    claims = AsyncMock(return_value={"sub": str(user_id), "sid": str(session_id)})
     get_user = AsyncMock(return_value=SimpleNamespace(id=user_id))
     approve = AsyncMock(return_value=(SimpleNamespace(id=uuid4()), SimpleNamespace(id=uuid4())))
 
@@ -1205,6 +1206,7 @@ async def test_device_verify_post_approve_uses_active_session_claims(
     get_user.assert_awaited_once_with(user_id)
     approve.assert_awaited_once_with(
         user_id=user_id,
+        session_id=session_id,
         user_code="ABCD-EFGH",
         request=request,
     )
@@ -1285,7 +1287,9 @@ async def test_device_verify_post_refuses_a_bot(
     # Approving would sign the bot in and mint it a personal org it owns.
     bot_id = uuid4()
     request = FakeRequest(form_data={"action": action, "user_code": "ABCD-EFGH"})
-    claims = AsyncMock(return_value={"sub": str(bot_id), "org": str(uuid4()), "typ": "access"})
+    claims = AsyncMock(
+        return_value={"sub": str(bot_id), "sid": str(uuid4()), "org": str(uuid4()), "typ": "access"}
+    )
     get_user = AsyncMock(return_value=SimpleNamespace(id=bot_id, kind=PrincipalKind.SERVICE))
     approve = AsyncMock()
     deny = AsyncMock()

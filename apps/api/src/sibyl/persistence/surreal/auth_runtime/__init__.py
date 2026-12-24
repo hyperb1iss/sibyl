@@ -23,6 +23,7 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     IssuedAuthSession,
     IssuedOidcSession,
     RefreshRotation,
+    SessionGrantEndedError,
     SurrealSessionRepository,
     UserDeletionRequestResult,
     _auth_client_scope,  # noqa: F401
@@ -167,6 +168,7 @@ __all__ = [
     "OrganizationMembershipRepository",
     "OrganizationRepository",
     "RefreshRotation",
+    "SessionGrantEndedError",
     "SessionRepository",
     "SurrealAuthContextResolver",
     "SurrealOAuthAuthorizationStore",

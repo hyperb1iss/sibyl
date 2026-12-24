@@ -21,10 +21,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlencode, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -40,12 +41,15 @@ from starlette.routing import Route
 from sibyl.auth.jwt import verify_access_token
 from sibyl.auth.mcp_oauth import SibylMcpOAuthProvider
 from sibyl.config import settings
-from sibyl.persistence.surreal.auth_runtime import sessions as session_runtime
+from sibyl.persistence.surreal.auth_runtime import (
+    SessionGrantEndedError,
+    sessions as session_runtime,
+)
 from sibyl.persistence.surreal.auth_runtime.oauth_authorization import (
     SurrealOAuthAuthorizationStore,
 )
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
-from sibyl_core.backends.surreal.records import utcnow
+from sibyl_core.backends.surreal.records import normalize_records, utcnow
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from tests.live_namespaces import drop_namespace
 
@@ -100,10 +104,13 @@ def _jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "server_url", ISSUER)
 
 
-def _scope_for(client: SurrealAuthClient):
+def _scope_for(*clients: SurrealAuthClient):
+    """Each call takes the next client, as successive requests would."""
+    turn = count()
+
     @asynccontextmanager
     async def scope() -> AsyncIterator[SurrealAuthClient]:
-        yield client
+        yield clients[next(turn) % len(clients)]
 
     return scope
 
@@ -112,17 +119,17 @@ def _scope_for(client: SurrealAuthClient):
 class Replica:
     provider: SibylMcpOAuthProvider
     http: httpx.AsyncClient
-    sessions_created: AsyncMock
 
 
-def _build_replica(client: SurrealAuthClient, *, user: object, orgs: list[object]) -> Replica:
+def _build_replica(
+    client: SurrealAuthClient, *, user: object, session_id: UUID, orgs: list[object]
+) -> Replica:
     provider = SibylMcpOAuthProvider(
         authorization_store=SurrealOAuthAuthorizationStore(_scope_for(client))
     )
-    sessions_created = AsyncMock()
     provider._session_user = AsyncMock(return_value=user)  # type: ignore[method-assign]
+    provider._session_id = lambda _request: session_id  # type: ignore[method-assign]
     provider._list_user_orgs = AsyncMock(return_value=orgs)  # type: ignore[method-assign]
-    provider._create_session_record = sessions_created  # type: ignore[method-assign]
     routes = [
         *create_auth_routes(
             provider,
@@ -139,7 +146,7 @@ def _build_replica(client: SurrealAuthClient, *, user: object, orgs: list[object
     http = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=Starlette(routes=routes)), base_url=ISSUER
     )
-    return Replica(provider=provider, http=http, sessions_created=sessions_created)
+    return Replica(provider=provider, http=http)
 
 
 @asynccontextmanager
@@ -151,11 +158,14 @@ async def _replicas(
     orgs: list[object],
 ) -> AsyncIterator[tuple[list[Replica], SimpleNamespace]]:
     user = SimpleNamespace(id=uuid4())
-    # Client registrations already persist through the auth runtime; point it
-    # at this store so a client registered on one replica resolves on another.
-    monkeypatch.setattr(session_runtime, "_auth_client_scope", _scope_for(clients[0]))
+    # Client registrations and sessions persist through the auth runtime; point
+    # it at this store so what one replica wrote resolves on another.
+    monkeypatch.setattr(session_runtime, "_auth_client_scope", _scope_for(*clients))
+    browser = await session_runtime.create_session_record(
+        user_id=user.id, token="browser", expires_at=utcnow() + timedelta(hours=1)
+    )
     replicas = [
-        _build_replica(clients[index % len(clients)], user=user, orgs=orgs)
+        _build_replica(clients[index % len(clients)], user=user, session_id=browser.id, orgs=orgs)
         for index in range(count)
     ]
     try:
@@ -163,6 +173,18 @@ async def _replicas(
     finally:
         for replica in replicas:
             await replica.http.aclose()
+
+
+async def _tool_sessions(client: SurrealAuthClient, user: SimpleNamespace) -> int:
+    """How many MCP clients are signed in as this person."""
+    return len(
+        normalize_records(
+            await client.execute_query(
+                "SELECT uuid FROM user_sessions WHERE user_id = $user AND device_type = 'mcp';",
+                user=str(user.id),
+            )
+        )
+    )
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -259,7 +281,7 @@ async def test_one_authorization_completes_with_every_step_on_a_different_replic
         for http in (a, b, c, d):
             reused = await http.get("/_oauth/login", params={"req": request_id})
             assert reused.status_code == 400
-        assert sum(r.sessions_created.await_count for r in replicas) == 1
+        assert await _tool_sessions(store_clients[0], user) == 1
 
 
 def _authorization_params(challenge: str = "challenge") -> AuthorizationParams:
@@ -307,7 +329,7 @@ async def test_concurrent_exchanges_of_one_code_admit_exactly_one(
     client = OAuthClientInformationFull(client_id="race-client", redirect_uris=[REDIRECT_URI])
     async with _replicas(store_clients, monkeypatch, count=RACE_REPLICAS, orgs=[org]) as (
         replicas,
-        _user,
+        user,
     ):
         for _ in range(RACE_ROUNDS):
             code = await _issue_code(replicas, client)
@@ -329,7 +351,7 @@ async def test_concurrent_exchanges_of_one_code_admit_exactly_one(
             outcomes = await asyncio.gather(*(exchange(replica) for replica in replicas))
             assert outcomes.count("tokens") == 1, outcomes
             assert set(outcomes) == {"tokens", "invalid_grant"}, outcomes
-        assert sum(r.sessions_created.await_count for r in replicas) == RACE_ROUNDS
+        assert await _tool_sessions(store_clients[0], user) == RACE_ROUNDS
 
 
 async def test_concurrent_logins_for_one_request_issue_one_code(
@@ -393,6 +415,7 @@ async def test_expired_requests_and_codes_are_refused_on_read(
             "short-code",
             code="already-expired-code",
             user_id=user.id,
+            session_id=replicas[0].provider._session_id(_form_request("/", {})),
             organization_id=org.id,
             code_expires_at=past,
             require_authenticated=False,
@@ -403,7 +426,13 @@ async def test_expired_requests_and_codes_are_refused_on_read(
                 await replica.provider.load_authorization_code(client, "already-expired-code")
                 is None
             )
-        assert await store.consume_code("already-expired-code") is None
+        with pytest.raises(SessionGrantEndedError):
+            await session_runtime.create_session_record(
+                user_id=user.id,
+                token="late",
+                expires_at=utcnow() + timedelta(hours=1),
+                grant=store.code_grant("already-expired-code", client_id="expiry"),
+            )
 
         # Creating a request sweeps expired rows; reads never depended on it.
         await store.create_request(

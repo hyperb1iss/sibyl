@@ -350,6 +350,11 @@ class SurrealUserRepository(_SurrealAuthRepository):
         return _user_from_record(created[0])
 
     async def authenticate_local(self, *, email: str, password: str) -> AuthUser | None:
+        record = await self.check_password(email=email, password=password)
+        return _user_from_record(record) if record is not None else None
+
+    async def check_password(self, *, email: str, password: str) -> SurrealRecord | None:
+        """The account ``password`` opens, as it was when the password was checked."""
         if not password:
             verify_password_timing_floor(
                 password,
@@ -388,7 +393,7 @@ class SurrealUserRepository(_SurrealAuthRepository):
             )
         except PasswordError:
             return None
-        return _user_from_record(record) if ok else None
+        return record if ok else None
 
 
 class SurrealOrganizationRepository(_SurrealAuthRepository):

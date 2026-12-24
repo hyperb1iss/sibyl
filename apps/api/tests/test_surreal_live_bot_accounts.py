@@ -825,7 +825,10 @@ async def test_live_a_bot_never_owns_an_organization_or_acts_above_member() -> N
         )
         with pytest.raises(HTTPException) as refused:
             await device_runtime.approve_device_authorization(
-                user_id=bot_id, user_code=device_request.user_code, request=None
+                user_id=bot_id,
+                session_id=uuid4(),
+                user_code=device_request.user_code,
+                request=None,
             )
         assert refused.value.detail["error"] == "bot_cannot_sign_in"
         with pytest.raises(HTTPException) as refused:

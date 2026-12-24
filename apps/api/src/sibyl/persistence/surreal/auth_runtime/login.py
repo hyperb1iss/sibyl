@@ -19,9 +19,12 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     IssuedAuthSession,
     IssuedOidcSession,
     QueryClient,
+    SessionGrant,
+    SessionGrantEndedError,
     SurrealRecord,
     _auth_client_scope,
     _auth_org_namespace,
+    _auth_user_model,
     _auth_user_namespace,
     _ensure_personal_org_membership_record,
     _execute_raw_statement_records,
@@ -489,6 +492,13 @@ def _break_glass_audit_details(
     return details
 
 
+# The account still opens with the password a sign-in was checked against.
+_ACCOUNT_UNCHANGED = (
+    "UPDATE users SET last_login_at = $now "
+    "WHERE uuid = $record.user_id AND password_hash = $password_hash AND deleted_at = NONE"
+)
+
+
 async def login_local_user(
     *,
     email: str,
@@ -498,8 +508,9 @@ async def login_local_user(
 ):
     async with _auth_client_scope() as client:
         users = SurrealUserRepository.from_client(client)
-        user = await users.authenticate_local(email=email, password=password)
-        if user is None:
+        account = await users.check_password(email=email, password=password)
+        user = _auth_user_model(account)
+        if account is None or user is None:
             return None
         organization = _require_namespace(
             _auth_org_namespace(await _ensure_personal_org_membership_record(client, user)),
@@ -512,26 +523,18 @@ async def login_local_user(
             if break_glass
             else {"break_glass": False, "email": user.email}
         )
-        return await _issue_auth_session(
-            client,
-            user=_require_namespace(
-                _auth_user_namespace(
-                    {
-                        "uuid": str(user.id),
-                        "email": user.email,
-                        "name": user.name,
-                        "avatar_url": user.avatar_url,
-                        "github_id": user.github_id,
-                        "is_admin": user.is_admin,
-                        "bio": user.bio,
-                        "timezone": user.timezone,
-                        "preferences": dict(user.preferences),
-                    }
+        try:
+            return await _issue_auth_session(
+                client,
+                user=_require_namespace(_auth_user_namespace(account), label="user"),
+                organization=organization,
+                request=request,
+                action="auth.break_glass.login" if break_glass else "auth.local.login",
+                details=details,
+                grant=SessionGrant(
+                    _ACCOUNT_UNCHANGED,
+                    {"password_hash": account["password_hash"], "now": _utcnow()},
                 ),
-                label="user",
-            ),
-            organization=organization,
-            request=request,
-            action="auth.break_glass.login" if break_glass else "auth.local.login",
-            details=details,
-        )
+            )
+        except SessionGrantEndedError:
+            return None

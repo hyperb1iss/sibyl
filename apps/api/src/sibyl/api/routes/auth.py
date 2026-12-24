@@ -1310,6 +1310,7 @@ async def device_verify_post(request: Request) -> Response:
 
     try:
         user_id = UUID(str(claims.get("sub", "")))
+        session_id = UUID(str(claims.get("sid", "")))
     except ValueError:
         return RedirectResponse(url=verify_url + "&error=invalid_token", status_code=302)
 
@@ -1344,6 +1345,7 @@ async def device_verify_post(request: Request) -> Response:
 
     approved = await approve_device_authorization(
         user_id=user.id,
+        session_id=session_id,
         user_code=user_code,
         request=request,
     )

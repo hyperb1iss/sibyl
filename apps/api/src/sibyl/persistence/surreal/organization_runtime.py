@@ -40,6 +40,7 @@ from sibyl.persistence.surreal.auth_runtime import SurrealSessionRepository
 from sibyl.persistence.surreal.auth_runtime._common import (
     BOT_FORBIDDEN_ORG_ROLES,
     BOT_FORBIDDEN_PROJECT_ROLES,
+    _session_id_from_access_token,
     bot_role_ceiling_error,
     is_service_record,
 )
@@ -242,10 +243,15 @@ async def _rotate_or_create_org_session(
         minutes=config_module.settings.access_token_expire_minutes
     )
     sessions = SurrealSessionRepository.from_client(client)
+    if existing_session_id is None and current:
+        existing_session_id = _session_id_from_access_token(current)
     if existing_session_id is not None:
         existing = await sessions.get_session_by_id(existing_session_id)
-        if existing is not None and existing.user_id != user_id:
-            existing = None
+        if existing is None or existing.user_id != user_id:
+            # It ended after this request was let in. A new one would outlive that.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+            )
     else:
         existing = await sessions.get_session_by_token(current) if current else None
     session_id = existing.id if existing is not None else uuid4()

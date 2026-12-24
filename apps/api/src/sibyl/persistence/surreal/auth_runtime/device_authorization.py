@@ -18,8 +18,11 @@ from sibyl.auth.primitives import (
     hash_device_code,
 )
 from sibyl.persistence.surreal.auth_runtime._common import (
+    APPROVING_SESSION,
     DeviceBrowserLogin,
     QueryClient,
+    SessionGrant,
+    SessionGrantEndedError,
     SurrealRecord,
     SurrealSessionRepository,
     _auth_client_scope,
@@ -31,6 +34,7 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _record_payload,
     _require_namespace,
     _SurrealRepository,
+    only_while,
 )
 from sibyl.persistence.surreal.auth_runtime.login import login_local_user
 from sibyl_core.auth import (
@@ -98,6 +102,16 @@ async def start_device_authorization(
     raise RuntimeError(msg)
 
 
+# Spending the request is the whole claim: when exchanges race on different
+# replicas, the row goes to whichever commits first and every other exchange
+# matches nothing, so only one gets a session.
+_SPEND_APPROVED_REQUEST = """
+    UPDATE device_authorization_requests
+    SET status = 'consumed', consumed_at = $now, updated_at = $now
+    WHERE uuid = $uuid AND status = 'approved' AND expires_at > $now
+"""
+
+
 async def exchange_device_code(*, device_code: str) -> dict[str, object]:
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
@@ -139,27 +153,6 @@ async def exchange_device_code(*, device_code: str) -> dict[str, object]:
 
         if request_row.user_id is None:
             raise DeviceTokenError("server_error", "Approved request missing user_id")
-        # The conditional UPDATE is the whole claim: when exchanges race on
-        # different replicas, the row goes to whichever commits first and
-        # every other exchange matches nothing, so only one mints a session.
-        claimed = _normalize_records(
-            await client.execute_query(
-                """
-                    UPDATE device_authorization_requests
-                    SET status = $status,
-                        consumed_at = $consumed_at,
-                        updated_at = $updated_at
-                    WHERE uuid = $uuid AND status = 'approved' AND expires_at > $consumed_at
-                    RETURN BEFORE;
-                """,
-                uuid=str(request_row.id),
-                status="consumed",
-                consumed_at=now,
-                updated_at=now,
-            )
-        )
-        if not claimed:
-            raise DeviceTokenError("invalid_grant", "Device code already used")
         session_id = uuid4()
         access_token = create_access_token(
             user_id=request_row.user_id,
@@ -173,17 +166,23 @@ async def exchange_device_code(*, device_code: str) -> dict[str, object]:
             session_id=session_id,
         )
         access_expires = now + timedelta(minutes=config_module.settings.access_token_expire_minutes)
-        await sessions.create_session(
-            user_id=request_row.user_id,
-            organization_id=request_row.organization_id,
-            token=access_token,
-            expires_at=access_expires,
-            session_id=session_id,
-            refresh_token=refresh_token,
-            refresh_token_expires_at=refresh_expires,
-            device_name=request_row.client_name,
-            device_type="device",
-        )
+        try:
+            await sessions.create_session(
+                user_id=request_row.user_id,
+                organization_id=request_row.organization_id,
+                token=access_token,
+                expires_at=access_expires,
+                session_id=session_id,
+                refresh_token=refresh_token,
+                refresh_token_expires_at=refresh_expires,
+                device_name=request_row.client_name,
+                device_type="device",
+                grant=SessionGrant(
+                    _SPEND_APPROVED_REQUEST, {"uuid": str(request_row.id), "now": now}
+                ),
+            )
+        except SessionGrantEndedError as exc:
+            raise DeviceTokenError("invalid_grant", "Device code already used") from exc
         return {
             "access_token": access_token,
             "refresh_token": refresh_token,
@@ -272,7 +271,6 @@ _APPROVE_PENDING_REQUEST = """
         organization_id = $organization_id,
         updated_at = $now
     WHERE uuid = $uuid AND status = 'pending' AND expires_at > $now
-    RETURN AFTER;
 """
 
 
@@ -318,7 +316,8 @@ async def deny_device_authorization(*, user_id: UUID, user_code: str, request):
         return _device_request_namespace(written)
 
 
-async def approve_device_authorization(*, user_id: UUID, user_code: str, request):
+async def approve_device_authorization(*, user_id: UUID, session_id: UUID, user_code: str, request):
+    """Let the device in as this person, if the session they approve from has not ended."""
     async with _auth_client_scope() as client:
         user, record, request_row = await _load_device_authorization_user_and_request(
             client, user_id=user_id, user_code=user_code
@@ -337,10 +336,11 @@ async def approve_device_authorization(*, user_id: UUID, user_code: str, request
         organization = _require_namespace(_auth_org_namespace(organization_record), label="org")
         written = await _decide_pending_request(
             client,
-            _APPROVE_PENDING_REQUEST,
+            only_while(APPROVING_SESSION, _APPROVE_PENDING_REQUEST),
             uuid=request_row.id,
             now=now,
             user_id=str(user.id),
+            session_id=str(session_id),
             organization_id=str(organization.id),
         )
         if written is None:

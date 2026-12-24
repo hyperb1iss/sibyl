@@ -4,7 +4,7 @@ An MCP OAuth authorization spans several requests (/authorize, the login and
 organization pages, then /token), and behind a load balancer each one can land
 on a different API replica. The flow therefore lives in one auth-store row
 that moves through ``pending`` -> ``authenticated`` -> ``code_issued`` and is
-deleted when its code is exchanged. Every transition is a single conditional
+deleted by the statement that creates its session. Every transition is a single conditional
 statement, so concurrent requests for one flow serialize on the row: a request
 issues at most one code, and a code is exchanged at most once.
 
@@ -21,7 +21,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sibyl.persistence.surreal.auth_runtime._common import QueryClient, _auth_client_scope
+from sibyl.persistence.surreal.auth_runtime._common import (
+    APPROVING_SESSION,
+    QueryClient,
+    SessionGrant,
+    _auth_client_scope,
+    only_while,
+)
 from sibyl_core.backends.surreal.records import (
     SurrealRecord,
     coerce_datetime as _coerce_datetime,
@@ -45,13 +51,17 @@ _ISSUE_CODE = """
         expires_at = $code_expires_at,
         updated_at = $now
     WHERE request_key_hash = $request_key_hash AND expires_at > $now AND {condition}
-    RETURN AFTER;
 """
-_ISSUE_CODE_FROM_OPEN = _ISSUE_CODE.format(condition="status IN $open_statuses")
-_ISSUE_CODE_FROM_LOGIN = _ISSUE_CODE.format(
-    condition=(
-        "status = 'authenticated' AND user_id = $user_id AND authenticated_expires_at > $now"
-    )
+_ISSUE_CODE_FROM_OPEN = only_while(
+    APPROVING_SESSION, _ISSUE_CODE.format(condition="status IN $open_statuses")
+)
+_ISSUE_CODE_FROM_LOGIN = only_while(
+    APPROVING_SESSION,
+    _ISSUE_CODE.format(
+        condition=(
+            "status = 'authenticated' AND user_id = $user_id AND authenticated_expires_at > $now"
+        )
+    ),
 )
 
 
@@ -215,12 +225,16 @@ class SurrealOAuthAuthorizationStore:
         *,
         code: str,
         user_id: UUID,
+        session_id: UUID,
         organization_id: UUID,
         code_expires_at: datetime,
         require_authenticated: bool,
         now: datetime | None = None,
     ) -> OAuthAuthorizationRecord | None:
         """Turn an open flow into an issued code, at most once per flow.
+
+        ``session_id`` is the session the person approves from; once it has
+        ended, no code is issued.
 
         With ``require_authenticated`` the flow must still hold a fresh login
         by ``user_id``; the organization picker issues codes that way.
@@ -234,6 +248,7 @@ class SurrealOAuthAuthorizationStore:
                     open_statuses=list(_OPEN_STATUSES),
                     code_hash=_key_hash(code),
                     user_id=str(user_id),
+                    session_id=str(session_id),
                     organization_id=str(organization_id),
                     code_expires_at=_coerce_datetime(code_expires_at),
                     now=now or _utcnow(),
@@ -269,24 +284,19 @@ class SurrealOAuthAuthorizationStore:
                 )
             )
 
-    async def consume_code(
-        self, code: str, *, now: datetime | None = None
-    ) -> OAuthAuthorizationRecord | None:
-        """Delete an issued code and return it, or None if another exchange won.
+    @staticmethod
+    def code_grant(code: str, *, client_id: str) -> SessionGrant:
+        """A session for this client that spends an issued code.
 
         The DELETE is the whole claim: when two exchanges race, the row goes
         to whichever commits first and the other deletes nothing.
         """
-        async with self._client_scope() as client:
-            return _first_record(
-                await client.execute_query(
-                    "DELETE oauth_authorization_requests "
-                    "WHERE code_hash = $code_hash AND status = 'code_issued' "
-                    "AND expires_at > $now RETURN BEFORE;",
-                    code_hash=_key_hash(code),
-                    now=now or _utcnow(),
-                )
-            )
+        return SessionGrant(
+            "DELETE oauth_authorization_requests "
+            "WHERE code_hash = $code_hash AND client_id = $client_id "
+            "AND status = 'code_issued' AND expires_at > $now RETURN BEFORE",
+            {"code_hash": _key_hash(code), "client_id": client_id, "now": _utcnow()},
+        )
 
     async def _purge_expired(self, client: QueryClient, *, now: datetime) -> None:
         # Opportunistic: reads already ignore expired rows, so a purge that

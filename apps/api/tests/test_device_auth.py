@@ -176,9 +176,8 @@ class TestDeviceApprovalForm:
         user = SimpleNamespace(id=uuid4())
         settled = AsyncMock(return_value=SimpleNamespace())
         monkeypatch.setattr(config_module.settings, "jwt_secret", SecretStr("x" * 32))
-        monkeypatch.setattr(
-            auth_routes, "_session_claims", AsyncMock(return_value={"sub": str(user.id)})
-        )
+        claims = {"sub": str(user.id), "sid": str(uuid4())}
+        monkeypatch.setattr(auth_routes, "_session_claims", AsyncMock(return_value=claims))
         monkeypatch.setattr(auth_routes, "get_user_by_id", AsyncMock(return_value=user))
         monkeypatch.setattr(auth_routes, "require_local_auth_allowed", AsyncMock())
         for write in (
