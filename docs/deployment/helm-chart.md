@@ -885,6 +885,15 @@ They have no `helm.sh/resource-policy: keep` by default, so set it in
 volume claim. To delete the data for good, also run
 `kubectl delete pvc <database service> -n sibyl`.
 
+**An upgrade with `--reuse-values` does not turn this on,** because it keeps the old chart's
+defaults. Upgrade with your values file, or with `--reset-then-reuse-values` (Helm 3.14 or later),
+which takes the new defaults and then applies the values you set. Before you uninstall, check that
+this prints `keep`:
+
+```bash
+helm get manifest sibyl-surrealdb -n sibyl | grep resource-policy
+```
+
 :::
 
 ### Connection of the Jobs
