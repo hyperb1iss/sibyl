@@ -171,6 +171,22 @@ async def test_a_refused_create_is_still_a_client_error(world: SimpleNamespace) 
     assert homeless.status_code == 400, homeless.text
 
 
+@pytest.mark.parametrize("names", [[3], [None], 3], ids=["number", "null", "not-a-list"])
+@pytest.mark.parametrize("field", ["technologies", "depends_on"])
+async def test_names_that_are_not_text_are_a_client_error(
+    world: SimpleNamespace, field: str, names: object
+) -> None:
+    refused = await _create(
+        world,
+        world.ada,
+        entity_type="task",
+        metadata={"project_id": world.shared, field: names},
+    )
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == f"{field} must be a list of strings"
+
+
 async def test_a_lost_connection_is_not_a_missing_epic_or_a_taken_name(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

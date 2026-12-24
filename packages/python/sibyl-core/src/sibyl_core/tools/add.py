@@ -867,6 +867,13 @@ async def add(
     if len(content) > MAX_CONTENT_LENGTH:
         return _failed("refused", f"Content exceeds {MAX_CONTENT_LENGTH} characters")
 
+    # A surface may forward these from a metadata bag, which nothing has checked.
+    for field, names in (("technologies", technologies), ("depends_on", depends_on)):
+        if names and not (
+            isinstance(names, list | tuple) and all(isinstance(name, str) for name in names)
+        ):
+            return _failed("refused", f"{field} must be a list of strings")
+
     # The structure keys are server-owned. A surface that forwards a request body
     # cannot plant a span plan nothing validated, nor hand itself a rehearsal
     # receipt no search produced, for the same reason it cannot name the
