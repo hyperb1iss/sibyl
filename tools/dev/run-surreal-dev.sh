@@ -432,7 +432,7 @@ main() {
   export SIBYL_API_URL="${SIBYL_API_URL:-http://127.0.0.1:3334/api}"
   export SIBYL_EMAIL_OUTBOX_PATH="${SIBYL_EMAIL_OUTBOX_PATH:-$repo_root/.moon/cache/auth-flow-email-outbox.jsonl}"
 
-  local api_reload_dir=""
+  local api_reload_dirs=""
   local forwarded_allow_ips=""
   local default_api_command=""
   local surreal_url="${SIBYL_SURREAL_URL:-}"
@@ -448,9 +448,11 @@ main() {
   # the ring buffer, and the logger now filters at the configured level, so
   # the dev stack runs at DEBUG unless the operator picks a level.
   export SIBYL_LOG_LEVEL="${SIBYL_LOG_LEVEL:-DEBUG}"
-  printf -v api_reload_dir "%q" "$repo_root/apps/api/src"
+  # The API runs sibyl-core in process, so it restarts for edits to either.
+  printf -v api_reload_dirs -- "--reload-dir %q " \
+    "$repo_root/apps/api/src" "$repo_root/packages/python/sibyl-core/src"
   printf -v forwarded_allow_ips "%q" "$(resolve_forwarded_allow_ips)"
-  default_api_command="uv run --directory apps/api python -m uvicorn sibyl.main:create_dev_app --factory --host ${SIBYL_SERVER_HOST} --port ${SIBYL_SERVER_PORT} --reload --reload-dir $api_reload_dir --timeout-graceful-shutdown 5 --log-level warning --forwarded-allow-ips $forwarded_allow_ips"
+  default_api_command="uv run --directory apps/api python -m uvicorn sibyl.main:create_dev_app --factory --host ${SIBYL_SERVER_HOST} --port ${SIBYL_SERVER_PORT} --reload ${api_reload_dirs}--timeout-graceful-shutdown 5 --log-level warning --forwarded-allow-ips $forwarded_allow_ips"
   local api_command="${SIBYL_DEV_API_COMMAND:-$default_api_command}"
 
   coordination_backend="$(resolve_coordination_backend)"

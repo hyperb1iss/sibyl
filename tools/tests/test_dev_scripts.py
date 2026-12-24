@@ -670,6 +670,46 @@ main
     assert "extra_commands[@]: unbound variable" not in result.stderr
 
 
+def test_the_dev_api_reloads_for_its_own_code_and_for_sibyl_core() -> None:
+    env = {key: value for key, value in os.environ.items() if key != "SIBYL_DEV_API_COMMAND"}
+    env |= {
+        "SIBYL_COORDINATION_BACKEND": "local",
+        "SIBYL_SURREAL_URL": "ws://127.0.0.1:8000/rpc",
+        "SIBYL_DEV_WEB_COMMAND": "true",
+    }
+    script = """
+source tools/dev/run-surreal-dev.sh
+pid_file=/dev/null
+rm() { :; }
+sleep() { :; }
+launch_command() { printf 'launch %s\n' "$1"; child_pids+=("99999"); }
+wait_for_api_ready() { return 0; }
+wait_for_commands() { child_pids=(); return 0; }
+cleanup() { exit "${1:-0}"; }
+main
+"""
+
+    result = subprocess.run(  # noqa: S603
+        [str(which("bash")), "-c", script],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    (api,) = [
+        shlex.split(line) for line in result.stdout.splitlines() if "sibyl.main:create_dev" in line
+    ]
+    watched = [api[i + 1] for i, arg in enumerate(api) if arg == "--reload-dir"]
+    assert watched == [
+        str(REPO_ROOT / "apps/api/src"),
+        str(REPO_ROOT / "packages/python/sibyl-core/src"),
+    ]
+    assert all(Path(folder).is_dir() for folder in watched)
+
+
 def test_dev_main_only_touches_docker_to_start_services(tmp_path: Path) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
