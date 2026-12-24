@@ -468,13 +468,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The API and core suites run as hash shards. When one outgrows the
+          # budget, add a shard here rather than raising timeout-minutes.
+          # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
+          # takes one shard's cached result for the other's.
           - suite: api
-            command: moon run api:test-cov
+            shard: 1/2
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - suite: api
+            shard: 2/2
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
           - suite: cli
             command: moon run cli:test-cov
-          # Core is CPU-bound, so it runs as hash shards that each use every
-          # runner core through xdist. When it outgrows the budget, add a
-          # shard here rather than raising timeout-minutes.
+          # Core is CPU-bound, so each shard uses every runner core through xdist.
           - suite: core
             shard: 1/2
             command: moon run core:test-cov
@@ -542,6 +548,8 @@ jobs:
 
       - name: Run test suite
         if: matrix.suite != 'core'
+        env:
+          SHARD: ${{ matrix.shard }}
         run: ${{ matrix.command }}
 
       - name: Install core diagnostic tools
