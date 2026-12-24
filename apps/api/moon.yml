@@ -288,22 +288,17 @@ tasks:
       - ~:typecheck
       - ~:test
 
-  # Live SurrealDB runtime tests (requires the CI SurrealDB service)
+  # Every test file that names one of these variables, or the fixture that reads
+  # them, so a new one runs here without being listed. Needs a running SurrealDB,
+  # and Valkey for the tests that partition it.
   test-live:
-    command: SIBYL_LIVE_SURREAL_TESTS=1 uv run pytest tests/test_surreal_live_runtime.py tests/test_surreal_live_raw_embedding_space.py tests/test_mcp_oauth_replicas.py tests/test_cache_invalidation.py tests/test_surreal_live_query_shapes.py tests/test_session_reannouncement.py tests/test_surreal_live_bot_accounts.py tests/test_surreal_live_nested_fields.py tests/test_archive_source_revocation.py tests/test_jobs_privacy.py tests/test_team_project_access.py --no-cov -v
+    script: >-
+      SIBYL_LIVE_SURREAL_TESTS=1
+      uv run pytest $(grep -rlE 'SIBYL_LIVE_SURREAL_TESTS|SIBYL_LIVE_REDIS_HOST|SIBYL_ARCHIVE_TEST_SURREAL_URL|live_namespace'
+      tests --include='test_*.py' | sort) --no-cov -v
     inputs:
       - "@group(sources)"
-      - tests/test_surreal_live_runtime.py
-      - tests/test_surreal_live_raw_embedding_space.py
-      - tests/test_mcp_oauth_replicas.py
-      - tests/test_cache_invalidation.py
-      - tests/test_surreal_live_query_shapes.py
-      - tests/test_session_reannouncement.py
-      - tests/test_surreal_live_bot_accounts.py
-      - tests/test_surreal_live_nested_fields.py
-      - tests/test_archive_source_revocation.py
-      - tests/test_jobs_privacy.py
-      - tests/test_team_project_access.py
+      - "@group(tests)"
     options:
       cache: false
       runInCI: true
