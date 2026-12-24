@@ -743,9 +743,8 @@ async def test_a_lockout_that_gives_up_says_the_account_did_not_change(
 
     The web app waits 30 seconds for the answer. Here every try takes two.
     """
-    monkeypatch.setattr(
-        auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
-    )
+    hide_memories = AsyncMock(return_value=0)
+    monkeypatch.setattr(auth_users, "soft_delete_private_raw_captures_for_user", hide_memories)
     now = 0.0
     monkeypatch.setattr(auth_common, "time", SimpleNamespace(monotonic=lambda: now))
     execute = auth.execute_query
@@ -771,6 +770,7 @@ async def test_a_lockout_that_gives_up_says_the_account_did_not_change(
     assert str(shown["message"]).startswith("Your account did not change")
     assert "signed out already" in str(shown["message"])
     assert await _ada(auth) == before
+    hide_memories.assert_not_awaited()
     assert await _signed_in_devices(USER) <= {"here"}
     spent = "SELECT uuid FROM password_reset_tokens WHERE used_at != NONE;"
     assert not await auth.execute_query(spent), "the link is good for another try"

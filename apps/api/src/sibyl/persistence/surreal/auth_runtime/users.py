@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -46,9 +47,14 @@ from sibyl.persistence.surreal.member_handles import (
     organization_handles,
 )
 from sibyl_core.backends.surreal.records import (
+    coerce_datetime as _coerce_datetime,
+    coerce_uuid as _coerce_uuid,
     utcnow as _utcnow,
 )
 
+logger = logging.getLogger(__name__)
+
+ACCOUNT_PURGE_AFTER = timedelta(days=30)
 _USER_BY_ID = "SELECT * FROM users WHERE uuid = $user_id LIMIT 1;"
 
 
@@ -246,26 +252,11 @@ async def request_user_deletion(
     request: Request | None,
 ) -> UserDeletionRequestResult:
     now = _utcnow()
-    purge_after = now + timedelta(days=30)
-    async with _auth_client_scope() as client:
-        repo = _SurrealRepository(client)
-        user_record = await repo.select_one(
-            "SELECT * FROM users WHERE uuid = $user_id AND deleted_at = NONE LIMIT 1;",
-            user_id=str(user_id),
-        )
-        if user_record is None:
-            msg = f"User not found: {user_id}"
-            raise UserNotFoundError(msg)
-
-    private_memories_scheduled = await soft_delete_private_raw_captures_for_user(
-        user_id=user_id,
-        purge_after=purge_after,
-    )
-
+    purge_after = now + ACCOUNT_PURGE_AFTER
     async with _auth_client_scope() as client:
         deletion = await SurrealSessionRepository.from_client(client).change_account(
             user_id,
-            {"deleted_at": now, "purge_after": purge_after, "updated_at": now},
+            {"deleted_at": now, "updated_at": now},
             alongside=(
                 "UPDATE api_keys SET revoked_at = $now, updated_at = $now "
                 "WHERE user_id = $user_id AND revoked_at = NONE"
@@ -274,6 +265,9 @@ async def request_user_deletion(
         if deletion is None:
             msg = f"User not found: {user_id}"
             raise UserNotFoundError(msg)
+        private_memories_scheduled = await schedule_private_memory_purge(
+            user_id=user_id, purge_after=purge_after
+        )
         await _log_audit_event(
             client,
             action="auth.user.delete_requested",
@@ -288,20 +282,21 @@ async def request_user_deletion(
             },
         )
 
-    await log_memory_audit_event(
-        action="memory.delete.personal_scheduled",
-        user_id=user_id,
-        organization_id=organization_id,
-        request=request,
-        memory_scope="private",
-        scope_key=str(user_id),
-        policy_allowed=True,
-        policy_reason="user_deletion_requested",
-        details={
-            "purge_after": purge_after.isoformat(),
-            "private_memories_scheduled": private_memories_scheduled,
-        },
-    )
+    if private_memories_scheduled is not None:
+        await log_memory_audit_event(
+            action="memory.delete.personal_scheduled",
+            user_id=user_id,
+            organization_id=organization_id,
+            request=request,
+            memory_scope="private",
+            scope_key=str(user_id),
+            policy_allowed=True,
+            policy_reason="user_deletion_requested",
+            details={
+                "purge_after": purge_after.isoformat(),
+                "private_memories_scheduled": private_memories_scheduled,
+            },
+        )
     return UserDeletionRequestResult(
         user_id=user_id,
         purge_after=purge_after,
@@ -309,6 +304,46 @@ async def request_user_deletion(
         api_keys_revoked=deletion.rows_alongside,
         sessions_revoked=deletion.sessions_ended,
     )
+
+
+async def schedule_private_memory_purge(*, user_id: UUID, purge_after: datetime) -> int | None:
+    """Hide a deleted account's private memories until they are purged.
+
+    Only once the account is deleted: whoever hears that it was not must still
+    have them. Nobody can sign in to ask again by then, so ``purge_after`` on the
+    account says that this is done, and the hourly purge finishes an account that
+    has none. Returns how many it scheduled, or None if it failed.
+    """
+    try:
+        scheduled = await soft_delete_private_raw_captures_for_user(
+            user_id=user_id, purge_after=purge_after
+        )
+        async with _auth_client_scope() as client:
+            await client.execute_query(
+                "UPDATE users SET purge_after = $purge_after "
+                "WHERE uuid = $user_id AND deleted_at != NONE;",
+                user_id=str(user_id),
+                purge_after=purge_after,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Private memories of deleted account %s wait for the next purge: %s", user_id, exc
+        )
+        return None
+    return scheduled
+
+
+async def list_unfinished_deletions() -> list[tuple[UUID, datetime]]:
+    """Deleted accounts whose private memories are not scheduled yet, with their purge date."""
+    async with _auth_client_scope() as client:
+        records = await _SurrealRepository(client).select_many(
+            "SELECT uuid, deleted_at FROM users WHERE deleted_at != NONE AND purge_after = NONE;"
+        )
+    return [
+        (_coerce_uuid(record["uuid"], field_name="users.uuid"), deleted_at + ACCOUNT_PURGE_AFTER)
+        for record in records
+        if (deleted_at := _coerce_datetime(record["deleted_at"])) is not None
+    ]
 
 
 async def update_auth_user(

@@ -242,7 +242,7 @@ async def test_live_a_bot_lives_inside_its_sponsor_s_access(  # noqa: PLR0915
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        bot_runtime, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+        user_runtime, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
     )
     async with _live_auth_store() as client:
         world = await _seed(client)

@@ -7,7 +7,11 @@ from typing import Any
 
 import structlog
 
-from sibyl.persistence.auth_runtime import log_memory_audit_event
+from sibyl.persistence.auth_runtime import (
+    list_unfinished_deletions,
+    log_memory_audit_event,
+    schedule_private_memory_purge,
+)
 from sibyl.persistence.content_runtime import (
     clear_pending_purge_receipt,
     list_pending_purge_receipts,
@@ -29,8 +33,12 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
     its deletion minted, so a row left behind by an audit outage or a crash
     is written on the next run, one whose receipt had already landed is
     cleared without a second receipt, and a capture purged twice gets two.
+
+    For the same reason a deletion can stop between the account and its
+    memories. Those are scheduled here first.
     """
     del ctx
+    waiting = await _finish_deletions()
     purged = await purge_due_deleted_raw_captures()
     receipts = 0
     pending = 0
@@ -50,7 +58,21 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
     if pending:
         msg = f"{pending} personal memory purge receipts could not be written and stay pending"
         raise RuntimeError(msg)
+    if waiting:
+        msg = f"{waiting} deleted accounts still wait for their private memories to be scheduled"
+        raise RuntimeError(msg)
     return {"purged": purged, "receipts": receipts}
+
+
+async def _finish_deletions() -> int:
+    waiting = 0
+    for user_id, purge_after in await list_unfinished_deletions():
+        scheduled = await schedule_private_memory_purge(user_id=user_id, purge_after=purge_after)
+        if scheduled is None:
+            waiting += 1
+        else:
+            log.info("account_deletion_finished", user_id=str(user_id), count=scheduled)
+    return waiting
 
 
 async def _write_purge_receipt(row: dict[str, Any]) -> None:

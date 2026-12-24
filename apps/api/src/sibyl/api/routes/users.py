@@ -116,7 +116,8 @@ class UserDeletionResponse(BaseModel):
 
     status: Literal["scheduled"] = "scheduled"
     purge_after: datetime
-    private_memories_scheduled: int
+    # None when the hourly purge still has to schedule them.
+    private_memories_scheduled: int | None
     api_keys_revoked: int
     sessions_revoked: int
 

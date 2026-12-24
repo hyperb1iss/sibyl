@@ -852,8 +852,8 @@ async def test_request_user_deletion_schedules_private_memory_purge(
     }
     client = _SequenceAuthClient(
         [
-            [user_record],
             [{"account": user_record, "sessions_ended": 2, "rows_alongside": 1}],
+            [],
             [],
             [],
         ]
@@ -888,7 +888,7 @@ async def test_request_user_deletion_schedules_private_memory_purge(
     assert soft_delete.await_args.kwargs["user_id"] == user_id
     assert soft_delete.await_args.kwargs["purge_after"] == result.purge_after
 
-    lockout = client.calls[1][0]
+    lockout = client.calls[0][0]
     for ended_together in ("UPDATE users", "UPDATE api_keys", "UPDATE user_sessions"):
         assert ended_together in lockout
     audit_records = [

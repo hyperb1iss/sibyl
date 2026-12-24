@@ -150,10 +150,12 @@ from sibyl.persistence.surreal.auth_runtime.users import (
     get_users_by_ids,
     is_handle_retired,
     list_member_handles,
+    list_unfinished_deletions,
     list_user_organizations,
     merge_user_preferences,
     patch_auth_user,
     request_user_deletion,
+    schedule_private_memory_purge,
     update_auth_user,
 )
 
@@ -230,6 +232,7 @@ __all__ = [
     "list_memory_space_members",
     "list_memory_spaces",
     "list_team_records",
+    "list_unfinished_deletions",
     "list_user_organizations",
     "list_user_sessions",
     "load_oauth_client_registration",
@@ -260,6 +263,7 @@ __all__ = [
     "rotate_refresh_session_record",
     "signup_local_user",
     "save_oauth_client_registration",
+    "schedule_private_memory_purge",
     "start_device_authorization",
     "unlink_team_project_record",
     "update_auth_user",
