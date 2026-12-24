@@ -36,7 +36,7 @@ from tests.test_net import (
 EXAMPLES = int(os.environ.get("SIBYL_NET_FUZZ_EXAMPLES", "300"))
 SEED = int(os.environ.get("SIBYL_NET_FUZZ_SEED", "20261102"))
 BATCH = 12
-FIELDS = ("body", "name", "agent", "channel", "thread")
+FIELDS = ("body", "name", "handle", "agent", "channel", "thread")
 
 C0 = [chr(code) for code in range(0x00, 0x20)]
 C1 = [chr(code) for code in range(0x7F, 0xA0)]
@@ -101,6 +101,7 @@ def message_with(index: int, **fields: str | None) -> dict[str, Any]:
         kind="decision" if index % 3 == 0 else "message",
     )
     message["author"]["name"] = fields.get("name")
+    message["author"]["handle"] = fields.get("handle")
     return message
 
 
@@ -152,6 +153,7 @@ def minimal_failure(
     values = {
         "body": culprit["body"],
         "name": culprit["author"]["name"],
+        "handle": culprit["author"].get("handle"),
         "agent": culprit["author"]["agent"],
         "channel": culprit["channel"],
         "thread": culprit["thread"],

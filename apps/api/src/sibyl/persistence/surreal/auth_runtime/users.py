@@ -44,6 +44,7 @@ from sibyl.persistence.surreal.auth_runtime.audit import log_memory_audit_event
 from sibyl.persistence.surreal.member_handles import (
     handle_owner,
     handle_retired,
+    handles_of,
     member_handle,
     organization_handles,
 )
@@ -230,6 +231,12 @@ async def get_member_handle(*, organization_id: str, user_id: str) -> str | None
     """The handle a member holds in an organization, or None when they are not a member."""
     async with _auth_client_scope() as client:
         return await member_handle(client, organization_id=organization_id, user_id=user_id)
+
+
+async def get_member_handles(*, organization_id: str, user_ids: Iterable[str]) -> dict[str, str]:
+    """The handles these users hold in the organization, ``{user id: handle}``."""
+    async with _auth_client_scope() as client:
+        return await handles_of(client, organization_id=organization_id, user_ids=user_ids)
 
 
 async def find_handle_owner(*, organization_id: str, handle: str) -> str | None:

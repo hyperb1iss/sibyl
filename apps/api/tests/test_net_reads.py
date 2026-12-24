@@ -72,7 +72,8 @@ class FakeFeed:
             raise self.fail
         return individual_read(rows, since, limit)
 
-    async def authors(self, user_ids: Iterable[str]) -> Mapping[str, str]:
+    async def authors(self, organization_id: str, user_ids: Iterable[str]) -> Mapping[str, str]:
+        assert organization_id == QUESTION[0]
         ids = list(user_ids)
         self.author_lookups.append(ids)
         return {user_id: user_id.title() for user_id in ids}
@@ -231,7 +232,7 @@ async def test_different_questions_do_not_share() -> None:
         seen.append(question)
         return NetFeedPage(messages=[], next_since=since, more=False)
 
-    async def authors(user_ids: Iterable[str]) -> Mapping[str, str]:
+    async def authors(_organization_id: str, user_ids: Iterable[str]) -> Mapping[str, str]:
         return {}
 
     reads = SharedFeedReads(read_page, authors)
