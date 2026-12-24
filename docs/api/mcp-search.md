@@ -44,7 +44,7 @@ interface SearchInput {
 
   // Time
   since?: string; // An age ("24h", "7d", "2w"), or an ISO date or time
-  temporal_decay_days?: number; // Half-life, in days, of the boost for recent items
+  temporal_decay_days?: number; // Age in days at which the boost for recent items has fallen to 37%
   boost_recent?: boolean; // Rank recent items higher (default true)
 
   // Output

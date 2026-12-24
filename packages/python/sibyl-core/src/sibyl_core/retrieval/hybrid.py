@@ -169,7 +169,7 @@ class HybridConfig:
         rrf_k: RRF constant (higher = more uniform).
         graph_depth: Maximum depth for graph traversal.
         apply_temporal: Whether to apply temporal boosting.
-        temporal_decay_days: Decay half-life for temporal boosting.
+        temporal_decay_days: Age in days at which the temporal boost is 1/e.
         apply_reranking: Whether to apply cross-encoder reranking after RRF.
             Optional: requires the `reranking` extra (sentence-transformers);
             no-ops with a clean fallback when the extra is absent.
